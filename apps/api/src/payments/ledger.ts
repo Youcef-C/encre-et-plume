@@ -136,6 +136,20 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   }
 
   const earnedAt = new Date(event.created * 1000);
+  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
+  // Paid-through only ever moves forward, whatever order the provider's events arrive in.
+  const paidThrough = periodEnd !== undefined ? new Date(periodEnd * 1000) : null;
+  const advances = !!paidThrough && (!sub.currentPeriodEnd || paidThrough > sub.currentPeriodEnd);
+  const upgradeTierId = details?.metadata?.upgradeTierId;
+  const tierId =
+    sub.status === 'pending'
+      ? (details?.metadata?.tierId ?? sub.tierId) // the tier THIS checkout was for (the pending row may have been re-pointed)
+      : advances
+        ? (sub.nextTierId ?? sub.tierId) // a renewal: the downgrade scheduled for it lands
+        : await upgradeTier(tx, sub, upgradeTierId); // a charge inside the paid period: an upgrade
+  // MR-5: why this charge was made, recorded with it (« Activité récente »).
+  const reason = sub.status === 'pending' ? 'first' : !advances && upgradeTierId ? 'upgrade' : 'renewal';
+
   // Second idempotency key: the invoice id. A charge is counted once, whatever event redelivers it.
   if (invoice.amount_paid > 0 && !(await tx.earning.findUnique({ where: { providerRef: invoice.id }, select: { id: true } }))) {
     const split = await splitAt(tx, sub.scope, sub.scopeId, earnedAt);
@@ -149,6 +163,8 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
         earnedAt,
         providerRef: invoice.id,
         subscriptionId: sub.id,
+        tierId,
+        reason,
         splitId: split.id,
       },
     });
@@ -164,16 +180,6 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     return null;
   }
 
-  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  // Paid-through only ever moves forward, whatever order the provider's events arrive in.
-  const paidThrough = periodEnd !== undefined ? new Date(periodEnd * 1000) : null;
-  const advances = !!paidThrough && (!sub.currentPeriodEnd || paidThrough > sub.currentPeriodEnd);
-  const tierId =
-    sub.status === 'pending'
-      ? (details?.metadata?.tierId ?? sub.tierId) // the tier THIS checkout was for (the pending row may have been re-pointed)
-      : advances
-        ? (sub.nextTierId ?? sub.tierId) // a renewal: the downgrade scheduled for it lands
-        : await upgradeTier(tx, sub, details?.metadata?.upgradeTierId); // a charge inside the paid period: an upgrade
   await tx.subscription.update({
     where: { id: sub.id },
     data: {

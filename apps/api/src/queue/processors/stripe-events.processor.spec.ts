@@ -200,6 +200,8 @@ describe('StripeEventsProcessor', () => {
         earnedAt: new Date(1_765_000_000 * 1000),
         providerRef: 'in_1',
         subscriptionId: 'sub-1',
+        tierId: 'tier-3', // MR-5: what THIS charge paid for, recorded when earned
+        reason: 'first',
         splitId: 'split-v1',
       },
     });
@@ -577,6 +579,23 @@ describe('StripeEventsProcessor', () => {
       await run(foreign.prisma, 'evt_up');
       expect(foreign.tx.subscription.update.mock.calls[0][0].data.tierId).toBe('tier-1');
       warn.mockRestore();
+    });
+
+    it('MR-5: each charge records, when earned, the tier it paid for and why: a renewal at the scheduled tier, an upgrade\'s proration at its tier', async () => {
+      const renewal = makeDb(invoicePaid({ eventId: 'evt_ren', invoiceId: 'in_ren', amount: 300 }));
+      renewal.tx.subscription.findUnique.mockResolvedValue({
+        ...SUB, status: 'active', tierId: 'tier-mecene', nextTierId: 'tier-lecture', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: new Date('2025-12-01'),
+      });
+      await run(renewal.prisma, 'evt_ren');
+      expect(renewal.tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ tierId: 'tier-lecture', reason: 'renewal' }) });
+
+      // The API may have moved the row first (« whichever lands first »): still the upgrade's charge.
+      const up = invoicePaid({ eventId: 'evt_up', invoiceId: 'in_up', amount: 450 });
+      up.data.object.parent.subscription_details.metadata = { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId: 'tier-4' } as never;
+      const upgrade = makeDb(up);
+      upgrade.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', tierId: 'tier-4', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+      await run(upgrade.prisma, 'evt_up');
+      expect(upgrade.tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 450, tierId: 'tier-4', reason: 'upgrade' }) });
     });
 
     it('the provider ended the subscription: active / past_due → cancelled at the provider\'s time; a cancelled row keeps its own cancel time', async () => {

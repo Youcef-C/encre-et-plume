@@ -7,6 +7,7 @@ import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
 import { DonationsController } from './donations.controller';
 import { SubscribersController } from './subscribers.controller';
+import { RevenueController } from './revenue.controller';
 
 const guardsOf = (proto: object, method: string) =>
   (Reflect.getMetadata(GUARDS_METADATA, (proto as Record<string, unknown>)[method] as object) ?? []) as unknown[];
@@ -91,6 +92,26 @@ describe('payments controllers', () => {
     expect(roster.roster).toHaveBeenCalledWith('v', { scope: 'project', id: 'work-1', filter: 'at_risk', cursor: '30' });
     await sctrl.metrics({ scope: 'project', id: 'work-1' }, req);
     expect(roster.metrics).toHaveBeenCalledWith('v', 'project', 'work-1');
+  });
+
+  it('MR-5 authorization: every « Revenus » read needs a session and reads the CALLER\'s own figures only', async () => {
+    const methods = ['overview', 'projects', 'trend', 'byTier', 'activity'] as const;
+    for (const m of methods) expect(guardsOf(RevenueController.prototype, m)).toContain(SessionGuard);
+    const revenue = Object.fromEntries(methods.map((m) => [m, jest.fn().mockResolvedValue({})]));
+    const ctrl = new RevenueController(revenue as never);
+    const req = { accountId: 'acc-me' } as never;
+    await ctrl.overview(req);
+    expect(revenue.overview).toHaveBeenCalledWith('acc-me');
+    await ctrl.projects({ cursor: '20' }, req);
+    expect(revenue.projects).toHaveBeenCalledWith('acc-me', { cursor: '20' });
+    await ctrl.trend({}, req);
+    expect(revenue.trend).toHaveBeenCalledWith('acc-me', 8); // the 8 months drawn by default
+    await ctrl.trend({ months: '12' as never }, req);
+    expect(revenue.trend).toHaveBeenLastCalledWith('acc-me', 12);
+    await ctrl.byTier(req);
+    expect(revenue.byTier).toHaveBeenCalledWith('acc-me');
+    await ctrl.activity({}, req);
+    expect(revenue.activity).toHaveBeenCalledWith('acc-me', { cursor: undefined });
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {

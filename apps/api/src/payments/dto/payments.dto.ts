@@ -287,3 +287,26 @@ export class SubscribersQueryDto {
   @Matches(/^\d{1,6}$/, CURSOR)
   cursor?: string;
 }
+
+// MR-5 « Revenus » (the caller's own figures: no id names anyone else's).
+
+/** GET /revenue/projects — the next page's offset, as handed back in `nextCursor`. */
+export class RevenuePageQueryDto {
+  @IsOptional()
+  @Matches(/^\d{1,6}$/, CURSOR)
+  cursor?: string;
+}
+
+/** GET /revenue/activity — the keyset « <ISO time>~<uuid> » handed back in `nextCursor`. */
+export class RevenueActivityQueryDto {
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, CURSOR)
+  cursor?: string;
+}
+
+/** GET /revenue/trend?months= — a query string, hence matched as text: 1 to 24 months. */
+export class RevenueTrendQueryDto {
+  @IsOptional()
+  @Matches(/^([1-9]|1\d|2[0-4])$/, { message: 'La période va de 1 à 24 mois.' })
+  months?: string;
+}

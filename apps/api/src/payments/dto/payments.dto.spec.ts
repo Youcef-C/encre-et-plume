@@ -4,6 +4,9 @@ import {
   ChangeSubscriptionTierDto,
   CreateDonationDto,
   MySubscriptionsQueryDto,
+  RevenueActivityQueryDto,
+  RevenuePageQueryDto,
+  RevenueTrendQueryDto,
   SubscribersQueryDto,
   TierChangePreviewQueryDto,
   CreateFundingGoalDto,
@@ -93,5 +96,26 @@ describe('MR-4 queries', () => {
     expect(await messages(ChangeSubscriptionTierDto, { tierId: id, ...seen, expectedAmountCents: -1 })).toContain('Vérifiez le montant à payer avant de confirmer.');
     expect(await messages(ChangeSubscriptionTierDto, { tierId: id, ...seen, prorationDate: 'maintenant' })).toContain('Vérifiez le montant à payer avant de confirmer.');
     expect(await messages(TierChangePreviewQueryDto, { tierId: 'x' })).toContain('Palier introuvable');
+  });
+});
+
+describe('MR-5 « Revenus » queries', () => {
+  const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  it('a numeric page offset for the projects; a (time, id) keyset for the activity', async () => {
+    expect(await messages(RevenuePageQueryDto, {})).toEqual([]);
+    expect(await messages(RevenuePageQueryDto, { cursor: '20' })).toEqual([]);
+    expect(await messages(RevenuePageQueryDto, { cursor: '-1' })).toContain('Curseur de pagination invalide.');
+    expect(await messages(RevenueActivityQueryDto, { cursor: `2026-12-01T10:00:00.000Z~${id}` })).toEqual([]);
+    for (const cursor of ['20', `2026-12-01~${id}`, `2026-12-01T10:00:00.000Z~x'); DROP TABLE "Earning";--`]) {
+      expect(await messages(RevenueActivityQueryDto, { cursor })).toContain('Curseur de pagination invalide.');
+    }
+  });
+
+  it('the trend covers 1 to 24 months', async () => {
+    expect(await messages(RevenueTrendQueryDto, {})).toEqual([]);
+    expect(await messages(RevenueTrendQueryDto, { months: '8' })).toEqual([]);
+    for (const months of ['0', '25', 'huit', '1.5']) {
+      expect(await messages(RevenueTrendQueryDto, { months })).toContain('La période va de 1 à 24 mois.');
+    }
   });
 });

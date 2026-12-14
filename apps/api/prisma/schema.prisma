@@ -1806,6 +1806,7 @@ model SupportTier {
   createdAt         DateTime       @default(now())
   subscriptions     Subscription[] @relation("SubscriptionTier")
   nextSubscriptions Subscription[] @relation("SubscriptionNextTier") // MR-4: downgrades scheduled to it
+  earnings          Earning[] // MR-5: the charges that paid for it
 
   @@index([scope, scopeId, order])
 }
@@ -1877,6 +1878,11 @@ model Earning {
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
   donationId     String?       @db.Uuid // MR-3
   donation       Donation?     @relation(fields: [donationId], references: [id])
+  // MR-5: recorded when earned (a subscription charge; null for a donation): the tier it paid for, and
+  // 'first' | 'renewal' | 'upgrade' (an upgrade's proration). CHECK in SQL.
+  tierId         String?       @db.Uuid
+  tier           SupportTier?  @relation(fields: [tierId], references: [id], onDelete: Restrict)
+  reason         String?
   splitId        String        @db.Uuid
   split          RevenueSplit  @relation(fields: [splitId], references: [id])
   createdAt      DateTime      @default(now())
@@ -1885,6 +1891,7 @@ model Earning {
   @@index([subscriptionId])
   @@index([donationId])
   @@index([splitId])
+  @@index([tierId])
 }
 
 // MR-3 « Soutien libre »: a one-off payment through the same seam as MR-1. The row is written pending

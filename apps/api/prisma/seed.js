@@ -614,8 +614,12 @@ const SUPPORT_TIERS = [
 // runs (« À risque ») and one that ended ten days ago (the 30-day churn), plus a downgrade scheduled for
 // the next renewal (`nextTierId`: Atelier until the period end, then Mécène). The past_due row survives the
 // fake's renewal job (it renews `active` rows only). `periodEndInDays` defaults to the first month.
+// MR-5: every paid month is in the ledger (the first charge, then one renewal every 30 days up to the latest
+// paid month), so « Revenus » draws a real monthly series; Théo started at « Apprentissage » and upgraded
+// to « Mécène » two days ago (`upgradedFrom`: the first month's tier, and the proration of the change).
 const SUPPORT_SUBSCRIPTIONS = [
-  { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20 },
+  { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20,
+    upgradedFrom: { tierId: '00000000-0000-7000-8000-000000001802', daysAgo: 2 } },
   { id: '00000000-0000-7000-8000-000000001812', supporterSlug: 'mc1-ines-k', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 12 },
   { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
   { id: '00000000-0000-7000-8000-000000001814', supporterSlug: 'mc1-lea-b', tierId: '00000000-0000-7000-8000-000000001804', startedDaysAgo: 426, periodEndInDays: 10, nextTierId: '00000000-0000-7000-8000-000000001803' },
@@ -1542,10 +1546,27 @@ async function main() {
         nextTierId: s.nextTierId ?? null,
       };
       await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
-      // The month that paid up to `periodEnd` (a refused renewal: the month before it).
-      const earnedAt = new Date(Math.max(startedAt.getTime(), periodEnd.getTime() - 30 * DAY_MS));
-      const earning = { kind: 'subscription', scope: tier.scope, scopeId, amountCents: tier.priceCents, currency: 'eur', earnedAt, subscriptionId: s.id, splitId: split.id };
-      await prisma.earning.upsert({ where: { providerRef: `in_seed_${s.id.slice(-4)}` }, create: { providerRef: `in_seed_${s.id.slice(-4)}`, ...earning }, update: {} });
+      // Every paid month: the first charge at `startedAt`, then a renewal every 30 days up to the month that
+      // paid up to `periodEnd` (a refused renewal: the month before it), which keeps its historic ref.
+      const latest = new Date(Math.max(startedAt.getTime(), periodEnd.getTime() - 30 * DAY_MS));
+      const months = Math.floor((latest.getTime() - startedAt.getTime()) / (30 * DAY_MS));
+      const charge = (providerRef, earnedAt, reason, t, amountCents) => {
+        const earning = { kind: 'subscription', scope: tier.scope, scopeId, amountCents, currency: 'eur', earnedAt, subscriptionId: s.id, splitId: split.id, tierId: t.id, reason };
+        // update: earnedAt never moves (written once); the MR-5 tier and reason converge on older DBs.
+        return prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: { amountCents, tierId: t.id, reason } });
+      };
+      const first = SUPPORT_TIERS.find((t) => t.id === s.upgradedFrom?.tierId) ?? tier;
+      for (let k = 0; k <= months; k++) {
+        const ref = k === months ? `in_seed_${s.id.slice(-4)}` : `in_seed_${s.id.slice(-4)}_m${k}`;
+        const at = k === 0 ? startedAt : new Date(latest.getTime() - (months - k) * 30 * DAY_MS);
+        await charge(ref, at, k === 0 ? 'first' : 'renewal', k === 0 ? first : tier, k === 0 ? first.priceCents : tier.priceCents);
+      }
+      if (s.upgradedFrom) {
+        // The proration of the rest of the paid month at the new price (what the provider charges an upgrade).
+        const left = (periodEnd.getTime() - inDays(-s.upgradedFrom.daysAgo).getTime()) / (30 * DAY_MS);
+        const amount = Math.round((tier.priceCents - first.priceCents) * left);
+        await charge(`in_seed_${s.id.slice(-4)}_up`, inDays(-s.upgradedFrom.daysAgo), 'upgrade', tier, amount);
+      }
     }
   }
 

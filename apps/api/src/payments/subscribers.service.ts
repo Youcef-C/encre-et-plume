@@ -119,6 +119,11 @@ export class SubscribersService {
    */
   async metrics(viewerId: string, scope: SupportScope, scopeId: string): Promise<SubscriberMetrics> {
     await this.assertOwner(viewerId, scope, scopeId);
+    return this.tierMetrics(scope, scopeId);
+  }
+
+  /** The metrics alone: the caller checked who may read them (the owner here, a current member for MR-5). */
+  async tierMetrics(scope: SupportScope, scopeId: string): Promise<SubscriberMetrics> {
     const now = new Date();
     const start = new Date(now.getTime() - NEW_SUBSCRIBER_DAYS * DAY_MS);
     const ranAtStart = { scope, scopeId, status: { not: 'pending' }, startedAt: { lte: start }, currentPeriodEnd: { gt: start } };

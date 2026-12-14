@@ -21,13 +21,15 @@ import { DonationsService } from './donations.service';
 import { DonationsController } from './donations.controller';
 import { SubscribersService } from './subscribers.service';
 import { SubscribersController } from './subscribers.controller';
+import { RevenueService } from './revenue.service';
+import { RevenueController } from './revenue.controller';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
 import type { PaymentProvider } from './payment-provider';
 
 /**
  * MR-1 payments: support tiers, subscriptions, the provider seam and the webhook; MR-2 goals; MR-3 donations;
- * MR-4 subscriptions management (« Mes abonnements », the owner's roster). The money write itself is the
+ * MR-4 subscriptions management (« Mes abonnements », the owner's roster); MR-5 the « Revenus » read-side. The money write itself is the
  * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
  * QueueService comes from the @Global QueueModule.
  */
@@ -37,7 +39,7 @@ import type { PaymentProvider } from './payment-provider';
     BlocksModule, // MC-10 visibility gate on support pages / subscribing
     MessagingModule, // MR-3: « Remercier » is an MC-9 direct message
   ],
-  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController],
+  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController, RevenueController],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     PaymentEventsService,
@@ -46,6 +48,7 @@ import type { PaymentProvider } from './payment-provider';
     SubscriptionsService,
     DonationsService,
     SubscribersService,
+    RevenueService, // MR-5 « Revenus » read-side
     PrismaService,
     RedisService,
     SessionGuard,
