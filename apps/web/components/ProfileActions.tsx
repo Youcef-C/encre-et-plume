@@ -15,7 +15,7 @@ import OverflowMenu, { MenuItem } from './OverflowMenu';
 import BlockConfirmModal from './blocks/BlockConfirmModal';
 import type { ProfileTab } from './ProfileTabs';
 import { useMessaging } from '../lib/messaging';
-import { usePersonalAction } from '../lib/usePersonalAction';
+import { useReport } from '../lib/useReport';
 import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
 
 const btn: React.CSSProperties = { fontSize: 12, padding: '10px 14px', whiteSpace: 'nowrap' };
@@ -107,8 +107,7 @@ export default function ProfileActions({
 }) {
   const router = useRouter();
   const { openDm } = useMessaging();
-  // PUB-6 « Signaler » is not built yet: the app-wide personal-action stub (« Bientôt disponible »).
-  const report = usePersonalAction(account);
+  const report = useReport(account);
   const [blockOpen, setBlockOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -307,7 +306,7 @@ export default function ProfileActions({
                       Bloquer {profile.displayName}
                     </MenuItem>
                   )}
-                  <MenuItem onClick={() => { close(); report.trigger(); }}>Signaler</MenuItem>
+                  <MenuItem onClick={() => { close(); report.open({ type: 'profile', id: profile.userId }); }}>Signaler</MenuItem>
                   <div className="pp-menu-note">
                     Bloquer coupe les messages et retire le profil de vos listes, sans le prévenir.
                   </div>
@@ -321,7 +320,7 @@ export default function ProfileActions({
       {/* MC-10 (F9): the "Bloqué" pill is rendered next to the name by ProfilePageClient, not in
           this action row (it crowded the buttons). The overflow above still flips Bloquer/Débloquer. */}
       <p role="status" aria-live="polite" className="pp-notice">
-        {report.notice ? 'Bientôt disponible' : notice}
+        {notice}
       </p>
       {error && (
         <p role="alert" className="pp-notice" style={{ fontWeight: 700, color: 'var(--red-text)' }}>
@@ -329,6 +328,7 @@ export default function ProfileActions({
         </p>
       )}
 
+      {report.element}
       {blockOpen && (
         <BlockConfirmModal
           user={{ userId: profile.userId, name: profile.displayName }}

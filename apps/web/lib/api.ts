@@ -1421,3 +1421,9 @@ export const updateManuscriptChapter = (
 /** « Dupliquer » — the copy (manuscript draft included) lands right after the source. */
 export const duplicateChapter = (id: string): Promise<{ id: string }> =>
   request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
+
+import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
+
+// ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
+export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
+  request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });

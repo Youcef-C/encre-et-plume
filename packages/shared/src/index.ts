@@ -46,3 +46,4 @@ export * from './blocks.js';
 export * from './analytics.js';
 export * from './sitemap.js';
 export * from './admin.js';
+export * from './reports.js';
