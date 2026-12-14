@@ -88,7 +88,7 @@ describe('ProjectDeletionService (CS-16)', () => {
       await expect(service.remove('acc-co', 'lames-de-brume')).rejects.toBeInstanceOf(ForbiddenException);
       await expect(service.remove('acc-yuki', 'lames-de-brume')).rejects.toBeInstanceOf(ForbiddenException);
       await expect(service.remove('acc-stranger', 'lames-de-brume')).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.project.update).not.toHaveBeenCalled();
+      expect(prisma.project.updateMany).not.toHaveBeenCalled();
     });
 
     it('404 on an unknown slug', async () => {
@@ -132,7 +132,7 @@ describe('ProjectDeletionService (CS-16)', () => {
       load(project({ deletedAt: at }));
       const res = await service.remove('acc-lead', 'lames-de-brume');
       expect(res.deletedAt).toBe(at.toISOString());
-      expect(prisma.project.update).not.toHaveBeenCalled();
+      expect(prisma.project.updateMany).not.toHaveBeenCalled();
       expect(prisma.groupEvent.create).not.toHaveBeenCalled();
       expect(notifications.create).not.toHaveBeenCalled();
     });
@@ -151,17 +151,25 @@ describe('ProjectDeletionService (CS-16)', () => {
       load(deleted(3));
       const res = await service.restore('acc-lead', 'lames-de-brume');
       expect(res).toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.project.update).toHaveBeenCalledWith({ where: { id: 'proj-1' }, data: { deletedAt: null, deletedById: null } });
+      expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { id: 'proj-1', deletedAt: { not: null } }, data: { deletedAt: null, deletedById: null } });
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
         data: expect.objectContaining({ kind: 'project_restored', actorId: 'acc-lead' }),
       });
       expect(notifications.create).toHaveBeenCalledTimes(2);
     });
 
+    it('a concurrent restore that lost the race writes no event and notifies nobody', async () => {
+      load(deleted(3));
+      prisma.project.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.restore('acc-lead', 'lames-de-brume')).resolves.toEqual({ deletedAt: null, purgeAt: null });
+      expect(prisma.groupEvent.create).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
     it('410 once the grace window is over but the purge has not run yet', async () => {
       load(deleted(PROJECT_DELETION_GRACE_DAYS + 1));
       await expect(service.restore('acc-lead', 'lames-de-brume')).rejects.toBeInstanceOf(GoneException);
-      expect(prisma.project.update).not.toHaveBeenCalled();
+      expect(prisma.project.updateMany).not.toHaveBeenCalled();
     });
 
     it('404 once purged (the row is gone)', async () => {
@@ -188,7 +196,7 @@ describe('ProjectDeletionService (CS-16)', () => {
     it('restoring an active project is a harmless no-op', async () => {
       const res = await service.restore('acc-lead', 'lames-de-brume');
       expect(res).toEqual({ deletedAt: null, purgeAt: null });
-      expect(prisma.project.update).not.toHaveBeenCalled();
+      expect(prisma.project.updateMany).not.toHaveBeenCalled();
     });
   });
 });

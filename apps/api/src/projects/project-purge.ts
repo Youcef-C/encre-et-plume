@@ -10,8 +10,8 @@ const logger = new Logger('ProjectPurge');
 /**
  * CS-16 purge, run by the nightly maintenance sweep (off the request path): hard-deletes projects
  * soft-deleted longer than the grace window, with the data the PROJECT owns (cards and their
- * children, files and versions and scenario documents via cascade, labels, group history, invitations,
- * calls and applications). The Work is deliberately kept: its credits (`WorkCreator`), earnings and
+ * children, files and versions and scenario documents via cascade, labels, invitations, calls and
+ * applications; the group history is kept). The Work is deliberately kept: its credits (`WorkCreator`), earnings and
  * chapters are the record of what happened, and a deleted project never rewrites it.
  * Blobs are removed after the commit, best effort, except any file a reader planche still displays.
  * @returns how many projects were purged.
@@ -66,7 +66,7 @@ async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'delete
     await tx.invitation.deleteMany({ where: { projectId: id } });
     await tx.projectCall.deleteMany({ where: { projectId: id } }); // applications + call assets cascade
     await tx.page.deleteMany({ where: { projectId: id } }); // card labels, comments, corrections cascade
-    await tx.project.delete({ where: { id } }); // assets (+ versions, scenario docs), labels, group history cascade
+    await tx.project.delete({ where: { id } }); // assets (+ versions, scenario docs) and labels cascade; group history is kept (projectId set null)
     return true;
   });
   if (!done) return 0;
