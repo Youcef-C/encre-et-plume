@@ -817,6 +817,10 @@ export const setAssetActiveVersion = (assetId: string, version: number): Promise
     body: JSON.stringify({ version }),
   });
 
+// CS-18: remove one version (author or project leader). Returns the asset, head repointed when it was the active one.
+export const deleteAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}`, { method: 'DELETE' });
+
 export const linkAssetToPage = (assetId: string, body: LinkAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/link`, {
     method: 'POST',

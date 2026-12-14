@@ -727,6 +727,75 @@ describe('AssetsService', () => {
     });
   });
 
+  // ── CS-18 deleteVersion ───────────────────────────────────────────────────
+  describe('deleteVersion', () => {
+    const row = (version: number, authorId = 'acc-yuki', mediaId = `media-${version}`) => ({ version, authorId, mediaId, size: 10 * version });
+    beforeEach(() => {
+      prisma.asset.findUnique.mockResolvedValue({
+        ...ASSET({ currentVersion: 3, mediaId: 'media-3' }),
+        project: PROJECT({ ownerId: 'acc-lead', work: { id: 'work-1', creators: [{ accountId: 'acc-me', groupRole: 'member' }, { accountId: 'acc-yuki', groupRole: 'member' }, { accountId: 'acc-lead', groupRole: 'leader' }] } }),
+      });
+      prisma.assetVersion.findUnique.mockResolvedValue(row(2));
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me'), row(3)]); // remaining after the delete
+      prisma.assetVersion.count = jest.fn().mockResolvedValue(3);
+      prisma.assetVersion.delete = jest.fn().mockResolvedValue({});
+      prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'media-2', bucketKey: 'k2', variants: null })]);
+    });
+
+    it('lets the version author delete a non-active version and removes its blob', async () => {
+      await service.deleteVersion('acc-yuki', 'asset-1', 2);
+      expect(prisma.assetVersion.delete).toHaveBeenCalledWith({ where: { assetId_version: { assetId: 'asset-1', version: 2 } } });
+      expect(prisma.asset.update).not.toHaveBeenCalled();
+      expect(media.deleteMediaById).toHaveBeenCalledWith('media-2');
+    });
+
+    it('lets a project leader delete someone else’s version', async () => {
+      await service.deleteVersion('acc-lead', 'asset-1', 2);
+      expect(prisma.assetVersion.delete).toHaveBeenCalled();
+    });
+
+    it('403 for a member who is neither the author nor a leader, nothing deleted', async () => {
+      await expect(service.deleteVersion('acc-me', 'asset-1', 2)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('404 for an unknown version', async () => {
+      prisma.assetVersion.findUnique.mockResolvedValue(null);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 9)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('409 for the only remaining version', async () => {
+      prisma.assetVersion.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('deleting the active version repoints the head to the nearest remaining one first', async () => {
+      prisma.assetVersion.findUnique.mockResolvedValue(row(3));
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me'), row(2)]);
+      await service.deleteVersion('acc-lead', 'asset-1', 3);
+      expect(prisma.asset.update).toHaveBeenCalledWith({ where: { id: 'asset-1' }, data: { currentVersion: 2, mediaId: 'media-2', size: 20 } });
+      expect(prisma.asset.update.mock.invocationCallOrder[0]).toBeLessThan(prisma.assetVersion.delete.mock.invocationCallOrder[0]);
+    });
+
+    it('keeps a blob another version still uses', async () => {
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me', 'media-2'), row(3)]);
+      await service.deleteVersion('acc-lead', 'asset-1', 2);
+      expect(media.deleteMediaById).not.toHaveBeenCalled();
+    });
+
+    it('409 while a published planche still shows the version’s file', async () => {
+      prisma.planche.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('never serves a soft-deleted project’s asset (404)', async () => {
+      prisma.asset.findUnique.mockResolvedValue(null);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
   // ── createFromUrl (B3) — SSRF-guarded ─────────────────────────────────────
   describe('createFromUrl', () => {
     const origFetch = global.fetch;

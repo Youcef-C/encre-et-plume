@@ -40,7 +40,7 @@ import { CorrectionsService } from './corrections.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OPEN_CORRECTION_STATUS } from './open-corrections';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_CREATORS, assertCanWrite, type ProjectWithCreators } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, type ProjectWithCreators } from './members.service';
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
@@ -358,6 +358,35 @@ export class AssetsService {
         };
       }),
     );
+  }
+
+  // ── CS-18: delete ONE version (author or project leader); the chain stays linear and never empty ──
+  async deleteVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId); // soft-deleted projects 404 here
+    const row = await this.prisma.assetVersion.findUnique({ where: { assetId_version: { assetId, version } } });
+    if (!row) throw new NotFoundException('Version introuvable');
+    if (row.authorId !== accountId && !canManageProject(asset.project as never, accountId)) {
+      throw new ForbiddenException('Seuls l’auteur de la version et les responsables du projet peuvent la supprimer.');
+    }
+    // 5F — same rule as a whole-file delete: a published reader planche may still display this file.
+    const media = await this.prisma.media.findMany({ where: { id: row.mediaId }, select: { bucketKey: true, variants: true } });
+    const keys = media.flatMap((m) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)]).filter(Boolean);
+    if (keys.length > 0 && (await this.prisma.planche.count({ where: { image: { in: keys } } })) > 0) {
+      throw new ConflictException('Cette version illustre un chapitre publié : elle ne peut pas être supprimée.');
+    }
+    const blobStillUsed = await this.prisma.$transaction(async (tx) => {
+      if ((await tx.assetVersion.count({ where: { assetId } })) <= 1) throw new ConflictException('Impossible de supprimer la seule version du fichier.');
+      const rest = await tx.assetVersion.findMany({ where: { assetId, version: { not: version } }, orderBy: { version: 'asc' }, select: { version: true, mediaId: true, size: true } });
+      if (version === asset.currentVersion) {
+        // CS-3 active-version rule: repoint the head to the nearest remaining version (older first) BEFORE the row goes.
+        const nearest = [...rest].reverse().find((v) => v.version < version) ?? rest[0]!;
+        await tx.asset.update({ where: { id: assetId }, data: { currentVersion: nearest.version, mediaId: nearest.mediaId, size: nearest.size } });
+      }
+      await tx.assetVersion.delete({ where: { assetId_version: { assetId, version } } });
+      return rest.some((v) => v.mediaId === row.mediaId);
+    });
+    if (!blobStillUsed) await this.media.deleteMediaById(row.mediaId).catch(() => {}); // best effort, like deleteAsset
+    return this.getAssetItem(assetId);
   }
 
   // ── link asset → card (2026-07-14: scenario/texte/ref = many cards; dessin/page = one; B8 re-type) ──

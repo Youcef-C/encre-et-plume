@@ -1070,6 +1070,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
       {versionModal && (
         <AssetVersionsModal
           slug={slug}
+          canManage={workspace.viewer.canManage}
           asset={versionModal}
           onClose={() => setVersionModal(null)}
           onUpdated={() => {

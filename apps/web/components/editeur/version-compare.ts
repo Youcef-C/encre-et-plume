@@ -59,18 +59,20 @@ function renderRuns(el: HTMLElement, runs: WordDiffRun[], side: 'from' | 'to') {
 }
 
 /**
- * Annotate two sanitized version HTMLs with a block+word diff. Returns the annotated HTML for each pane.
+ * Annotate two sanitized version HTMLs with a block+word diff. Returns the annotated HTML for each pane
+ * and whether anything changed (the one pure entry point CS-18 and the CS-19 merge validation share).
  * When DOMParser is unavailable (SSR), returns the inputs unchanged.
  */
-export function annotateCompare(fromHtml: string, toHtml: string): { from: string; to: string } {
-  if (typeof DOMParser === 'undefined') return { from: fromHtml, to: toHtml };
+export function annotateCompare(fromHtml: string, toHtml: string): { from: string; to: string; changed: boolean } {
+  if (typeof DOMParser === 'undefined') return { from: fromHtml, to: toHtml, changed: fromHtml !== toHtml };
   const parse = (h: string) => new DOMParser().parseFromString(h, 'text/html');
   const fromDoc = parse(fromHtml);
   const toDoc = parse(toHtml);
   const fromB = leafBlocks(fromDoc.body);
   const toB = leafBlocks(toDoc.body);
 
-  for (const op of diffLines(fromB.map(norm), toB.map(norm))) {
+  const ops = diffLines(fromB.map(norm), toB.map(norm));
+  for (const op of ops) {
     if (op.kind === 'del' && op.aIndex != null) markWhole(fromB[op.aIndex]!, 'del');
     else if (op.kind === 'ins' && op.bIndex != null) markWhole(toB[op.bIndex]!, 'ins');
     else if (op.kind === 'change' && op.aIndex != null && op.bIndex != null) {
@@ -79,5 +81,5 @@ export function annotateCompare(fromHtml: string, toHtml: string): { from: strin
       renderRuns(toB[op.bIndex]!, runs, 'to');
     }
   }
-  return { from: fromDoc.body.innerHTML, to: toDoc.body.innerHTML };
+  return { from: fromDoc.body.innerHTML, to: toDoc.body.innerHTML, changed: ops.some((o) => o.kind !== 'same') };
 }
