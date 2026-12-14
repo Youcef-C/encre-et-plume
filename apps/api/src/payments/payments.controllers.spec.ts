@@ -2,6 +2,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { TiersController } from './tiers.controller';
+import { GoalsController } from './goals.controller';
 import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
 
@@ -16,6 +17,14 @@ describe('payments controllers', () => {
     expect(guardsOf(WebhooksController.prototype, 'paySimulated')).toContain(SessionGuard);
     // The provider authenticates the webhook by its signature, never by a session.
     expect(guardsOf(WebhooksController.prototype, 'stripe')).toEqual([]);
+  });
+
+  it('authorization: goals are public to read, owner writes need a session; the viewer reaches the service', async () => {
+    expect(guardsOf(GoalsController.prototype, 'list')).toContain(OptionalSessionGuard);
+    for (const m of ['create', 'update', 'remove']) expect(guardsOf(GoalsController.prototype, m)).toContain(SessionGuard);
+    const goals = { list: jest.fn().mockResolvedValue({}) };
+    await new GoalsController(goals as never).list({ scope: 'profile', id: 'acc-1' }, { accountId: 'v', identityDegraded: false } as never);
+    expect(goals.list).toHaveBeenCalledWith('v', 'profile', 'acc-1', false);
   });
 
   it('GET /support/tiers hands the optional viewer to the service', async () => {

@@ -38,7 +38,7 @@ const work = {
     { id: 'c1', name: 'Camille Roux', slug: 'dr1-camille-roux', role: 'scenariste', city: 'Lyon', avatar: null },
     { id: 'c2', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'dessinateur', city: 'Lyon', avatar: null },
   ],
-  fundingGoals: [{ id: 'g1', title: 'Impression papier', currentCents: 45000, targetCents: 60000, pct: 75 }],
+  fundingGoals: [{ id: 'g1', title: 'Impression papier', description: '', currentCents: 45000, targetCents: 60000, pct: 75 }],
   reviews: [{ id: 'r1', authorName: 'Léa B.', storyRating: 5, artRating: 4, text: 'Superbe.', hidden: false }],
 };
 

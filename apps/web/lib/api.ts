@@ -1452,7 +1452,10 @@ export const duplicateChapter = (id: string): Promise<{ id: string }> =>
 import type {
   CreateSubscriptionRequest,
   CreateSubscriptionResponse,
+  CreateFundingGoalRequest,
   CreateSupportTierRequest,
+  FundingGoalsResponse,
+  UpdateFundingGoalRequest,
   SupportScope,
   SupportTiersResponse,
   UpdateSupportTierRequest,
@@ -1471,6 +1474,19 @@ export const updateSupportTier = (id: string, body: UpdateSupportTierRequest): P
 
 export const deleteSupportTier = (id: string): Promise<SupportTiersResponse> =>
   request(`/support/tiers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** MR-2 funding goals. Public read; owner writes, each answering the refreshed list. */
+export const getFundingGoals = (scope: SupportScope, id: string): Promise<FundingGoalsResponse> =>
+  request(`/support/goals?scope=${scope}&id=${encodeURIComponent(id)}`);
+
+export const createFundingGoal = (body: CreateFundingGoalRequest): Promise<FundingGoalsResponse> =>
+  request('/support/goals', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateFundingGoal = (id: string, body: UpdateFundingGoalRequest): Promise<FundingGoalsResponse> =>
+  request(`/support/goals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const deleteFundingGoal = (id: string): Promise<FundingGoalsResponse> =>
+  request(`/support/goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
 /** Starts a monthly subscription; the caller then goes to `checkoutUrl` (the provider's payment page). */
 export const createSubscription = (body: CreateSubscriptionRequest): Promise<CreateSubscriptionResponse> =>

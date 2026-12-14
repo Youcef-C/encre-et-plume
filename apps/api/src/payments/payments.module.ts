@@ -11,6 +11,8 @@ import { PAYMENT_PROVIDER, createPaymentProvider } from './payment-provider';
 import { PaymentEventsService } from './payment-events.service';
 import { TiersService } from './tiers.service';
 import { SubscriptionsService } from './subscriptions.service';
+import { GoalsService } from './goals.service';
+import { GoalsController } from './goals.controller';
 import { TiersController } from './tiers.controller';
 import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
@@ -25,11 +27,12 @@ import { WebhooksController } from './webhooks.controller';
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
     BlocksModule, // MC-10 visibility gate on support pages / subscribing
   ],
-  controllers: [TiersController, SubscriptionsController, WebhooksController],
+  controllers: [TiersController, GoalsController, SubscriptionsController, WebhooksController],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     PaymentEventsService,
     TiersService,
+    GoalsService,
     SubscriptionsService,
     PrismaService,
     RedisService,

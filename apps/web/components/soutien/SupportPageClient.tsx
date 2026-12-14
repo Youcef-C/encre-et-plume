@@ -22,6 +22,7 @@ import { CheckIcon, PlusIcon } from '../icons';
 import { PerkList, TierCard, tierPrice } from './TierCard';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import TierEditorModal from './TierEditorModal';
+import GoalsSection from './GoalsSection';
 
 export type SupportPageScope = 'oeuvre' | 'profil';
 const API_SCOPE: Record<SupportPageScope, SupportScope> = { oeuvre: 'project', profil: 'profile' };
@@ -249,6 +250,8 @@ export default function SupportPageClient({
           </button>
         )}
       </section>
+
+      {page && <GoalsSection scope={page.scope} scopeId={page.scopeId} />}
 
       {canSubscribe && chosen && (
         <div

@@ -119,6 +119,7 @@ enum ConsentDocument {
 }
 
 model Account {
+  fundingGoals FundingGoal[] // MR-2 (profile scope)
   id                         String                    @id @default(uuid(7)) @db.Uuid
   displayName                String
   email                      String                    @unique
@@ -865,16 +866,23 @@ model Reaction {
   @@index([targetType, targetId, kind])
 }
 
+// MR-2: a goal belongs to EITHER a work (project scope) OR an account (profile scope); the CHECK in the
+// migration enforces exactly one. currentCents is legacy and unused: the current amount is the sum of
+// the scope's ACTIVE subscriptions' monthly prices, computed on read.
 model FundingGoal {
-  id           String @id @default(uuid(7)) @db.Uuid
-  workId       String @db.Uuid
-  work         Work   @relation(fields: [workId], references: [id])
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workId       String?  @db.Uuid
+  work         Work?    @relation(fields: [workId], references: [id], onDelete: Restrict)
+  accountId    String?  @db.Uuid
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
   title        String
-  currentCents Int    @default(0)
-  targetCents  Int
-  order        Int    @default(0)
+  description  String   @default("")
+  currentCents Int      @default(0)
+  targetCents  Int // monthly target, EUR cents
+  order        Int      @default(0)
 
   @@index([workId, order])
+  @@index([accountId, order])
 }
 
 enum ReviewStatus {

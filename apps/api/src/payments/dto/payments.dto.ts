@@ -96,3 +96,60 @@ export class CreateSubscriptionDto {
   @IsUUID('all', TIER)
   tierId!: string;
 }
+
+// MR-2 funding goals: the monthly target is whole euros, like the tier prices.
+const MAX_TARGET_CENTS = 10_000_000; // 100 000 € a month: a typo guard, not a business rule
+const GOAL_TITLE = { message: "Le titre de l'objectif doit être un texte." };
+const GOAL_TITLE_MAX = { message: "Le titre de l'objectif ne peut pas dépasser 80 caractères." };
+const GOAL_DESC = { message: "La description de l'objectif doit être un texte." };
+const GOAL_DESC_MAX = { message: "La description de l'objectif ne peut pas dépasser 300 caractères." };
+const TARGET_INT = { message: "L'objectif doit être un montant en centimes." };
+const TARGET_MIN = { message: "L'objectif doit être supérieur à 0 €." };
+const TARGET_MAX = { message: "L'objectif ne peut pas dépasser 100 000 € par mois." };
+const TARGET_WHOLE = { message: "L'objectif se fixe en euros entiers." };
+
+export class CreateFundingGoalDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  scopeId!: string;
+
+  @IsString(GOAL_TITLE)
+  @MaxLength(80, GOAL_TITLE_MAX)
+  title!: string;
+
+  @IsString(GOAL_DESC)
+  @MaxLength(300, GOAL_DESC_MAX)
+  description!: string;
+
+  @IsInt(TARGET_INT)
+  @Min(1, TARGET_MIN)
+  @Max(MAX_TARGET_CENTS, TARGET_MAX)
+  @IsDivisibleBy(100, TARGET_WHOLE)
+  targetCents!: number;
+}
+
+export class UpdateFundingGoalDto {
+  @IsOptional()
+  @IsString(GOAL_TITLE)
+  @MaxLength(80, GOAL_TITLE_MAX)
+  title?: string;
+
+  @IsOptional()
+  @IsString(GOAL_DESC)
+  @MaxLength(300, GOAL_DESC_MAX)
+  description?: string;
+
+  @IsOptional()
+  @IsInt(TARGET_INT)
+  @Min(1, TARGET_MIN)
+  @Max(MAX_TARGET_CENTS, TARGET_MAX)
+  @IsDivisibleBy(100, TARGET_WHOLE)
+  targetCents?: number;
+
+  @IsOptional()
+  @IsInt(ORDER)
+  @Min(0, ORDER)
+  order?: number;
+}
