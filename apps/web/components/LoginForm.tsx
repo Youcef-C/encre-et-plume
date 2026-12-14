@@ -33,7 +33,9 @@ export function safeRedirect(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
   try {
     const url = new URL(raw, window.location.origin);
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/';
+    // Dot segments can leave "//host" behind ("/.//evil.com"): a protocol-relative result is refused.
+    if (url.origin !== window.location.origin || /^[/\\]{2}/.test(url.pathname)) return '/';
+    return url.pathname + url.search + url.hash;
   } catch {
     return '/';
   }

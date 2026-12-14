@@ -339,7 +339,7 @@ describe('LoginForm', () => {
       await loginWith('//evil.example');
       expect(mockPush).toHaveBeenCalledWith('/');
     });
-    it.each(['/\t/evil.com', '/\n/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com'])('rejects %j', async (raw) => {
+    it.each(['/.//evil.com', '/a/..//evil.com', '/%2e//evil.com', '/\t/evil.com', '/\n/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com'])('rejects %j', async (raw) => {
       await loginWith(raw);
       expect(mockPush).toHaveBeenCalledWith('/');
     });

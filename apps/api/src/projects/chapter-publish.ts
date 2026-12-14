@@ -84,6 +84,7 @@ export async function commitChapterPublish(
         readingVersion: Boolean(body.readingVersion),
         notifyFollowers: Boolean(body.notifyFollowers),
         announcedAt: null,
+        announceDoneAt: null,
       },
     });
     if (rhythm) await tx.project.updateMany({ where: { workId: chapter.workId }, data: { rhythm } });

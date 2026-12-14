@@ -4,7 +4,7 @@ import { releaseChapter, releaseDueChapters, scheduleNextRelease } from './chapt
 // publisher ticked « Prévenir les abonnés ») fans a `release` notification out to every follower.
 describe('releaseChapter', () => {
   const AT = new Date(Date.now() - 1000);
-  const ROW = (o: Record<string, unknown> = {}) => ({ id: 'ch-1', workId: 'work-1', status: 'scheduled', publishAt: AT, notifyFollowers: true, announcedAt: null, number: 1, ...o });
+  const ROW = (o: Record<string, unknown> = {}) => ({ id: 'ch-1', workId: 'work-1', status: 'scheduled', publishAt: AT, notifyFollowers: true, announceDoneAt: null, number: 1, ...o });
   let prisma: any;
   let queue: { enqueue: jest.Mock };
 
@@ -63,8 +63,8 @@ describe('releaseChapter', () => {
     prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published', publishAt: AT }));
     prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
     await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
-    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(1); // the announce claim only, no flip
-    expect(prisma.chapter.updateMany).toHaveBeenCalledWith({ where: { id: 'ch-1', announcedAt: null }, data: { announcedAt: expect.any(Date) } });
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(2); // claim + completion, no flip
+    expect(prisma.chapter.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'ch-1', announceDoneAt: null }, data: { announcedAt: expect.any(Date) } });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
 
@@ -87,7 +87,7 @@ describe('releaseChapter', () => {
   });
 
   it('announces exactly once: a second run finds the claim taken and stays silent', async () => {
-    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published', announcedAt: new Date() }));
+    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published', announceDoneAt: new Date() }));
     await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
     prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published' }));
     prisma.chapter.updateMany.mockResolvedValue({ count: 0 }); // a concurrent instance won the claim
@@ -99,16 +99,40 @@ describe('releaseChapter', () => {
     prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
     queue.enqueue.mockRejectedValueOnce(new Error('redis down'));
     await expect(releaseChapter(prisma, queue as never, job())).rejects.toThrow('redis down');
-    expect(prisma.chapter.updateMany).toHaveBeenLastCalledWith({ where: { id: 'ch-1' }, data: { announcedAt: null } });
+    expect(prisma.chapter.updateMany).toHaveBeenLastCalledWith({ where: { id: 'ch-1', announceDoneAt: null }, data: { announcedAt: null } });
     // the retry (chapter now published, claim released) announces
-    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published', announcedAt: null }));
+    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published' }));
     await releaseChapter(prisma, queue as never, job());
     expect(queue.enqueue).toHaveBeenCalledTimes(2);
   });
 
   it('sweep also picks recently published chapters whose announce was never claimed', async () => {
     await releaseDueChapters(prisma, queue as never);
-    expect(JSON.stringify(prisma.chapter.findMany.mock.calls[0][0].where)).toContain('"announcedAt":null');
+    expect(JSON.stringify(prisma.chapter.findMany.mock.calls[0][0].where)).toContain('"announceDoneAt":null');
+  });
+
+  it('a claim older than 10 minutes that never completed can be retaken (crash mid fan-out); a fresh one cannot', async () => {
+    await releaseChapter(prisma, queue as never, job());
+    const claim = prisma.chapter.updateMany.mock.calls[1][0]; // [0] is the flip
+    expect(claim.where.OR).toEqual([{ announcedAt: null }, { announcedAt: { lt: expect.any(Date) } }]);
+    const cutoff = claim.where.OR[1].announcedAt.lt as Date;
+    expect(Date.now() - cutoff.getTime()).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);
+    // completion is recorded after the fan-out
+    expect(prisma.chapter.updateMany).toHaveBeenLastCalledWith({ where: { id: 'ch-1' }, data: { announceDoneAt: expect.any(Date) } });
+  });
+
+  it('a failing next-slot scheduling never blocks the announce', async () => {
+    prisma.project.findFirst.mockResolvedValueOnce({ id: 'p-1' }).mockRejectedValueOnce(new Error('db blip'));
+    prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
+    await releaseChapter(prisma, queue as never, job());
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('the next release never goes to an archived or deleted project (same conditions as the manual publish)', async () => {
+    prisma.project.findFirst.mockResolvedValue(null);
+    await scheduleNextRelease(prisma, queue as never, 'work-1', new Date());
+    expect(prisma.project.findFirst.mock.calls[0][0].where).toMatchObject({ workId: 'work-1', deletedAt: null, archivedAt: null });
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   describe('scheduleNextRelease (rhythm)', () => {

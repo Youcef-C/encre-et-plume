@@ -728,7 +728,8 @@ model Chapter {
   warnings        String[]          @default([]) // chapter-only warnings, ADDED to the work's (never removed)
   tags            String[]          @default([]) // « Étiquettes du chapitre »
   endNote         String? // « Mot de fin », shown after the last planche
-  announcedAt     DateTime? // CS-9: claimed (guarded updateMany) before the follower fan-out, cleared if it fails
+  announcedAt     DateTime? // CS-9: announce CLAIM time (guarded updateMany); a claim older than 10 min without announceDoneAt is stale and retaken
+  announceDoneAt  DateTime? // CS-9: set once the follower fan-out finished
   notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)

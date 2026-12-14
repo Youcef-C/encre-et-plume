@@ -1,5 +1,6 @@
 import type { QueueService } from '../queue/queue.service';
 import type { PrismaService } from '../prisma/prisma.service';
+import { Logger } from '@nestjs/common';
 import { nextReleaseSlot } from '@encre-et-plume/shared';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { commitChapterPublish } from './chapter-publish';
@@ -17,6 +18,8 @@ export interface ChapterReleaseJob {
 }
 
 const FOLLOWER_PAGE = 500;
+const STALE_CLAIM_MS = 10 * 60 * 1000;
+const logger = new Logger('chapter-release');
 
 /** `Project.nextReleaseAt` (the Studio dashboard's « prochaine sortie »): the soonest scheduled chapter. */
 export async function syncNextRelease(prisma: Pick<PrismaService, 'chapter' | 'project'>, workId: string): Promise<void> {
@@ -37,7 +40,8 @@ type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'proj
  *     reschedule to a LATER date is a no-op and a re-delivery changes nothing; the rhythm then proposes
  *     the next slot (`scheduleNextRelease`);
  *  2. when the publisher ticked « Prévenir les abonnés de l'œuvre », every follower (`Favorite`) gets a
- *     `release` notification. The announce is claimed first (`announcedAt`, a guarded updateMany) and the
+ *     `release` notification. The announce is claimed first (`announcedAt`, a guarded updateMany; `announceDoneAt` marks completion, and a
+ *     claim older than 10 minutes that never completed is retaken) and the
  *     claim is released if the fan-out fails, so a crash or a queue outage after the flip is retried by
  *     the job's retry or the sweep, and a follower is told exactly once.
  */
@@ -49,7 +53,7 @@ export async function releaseChapter(
   const now = new Date();
   const chapter = await prisma.chapter.findUnique({
     where: { id: job.chapterId },
-    select: { id: true, workId: true, status: true, publishAt: true, notifyFollowers: true, announcedAt: true },
+    select: { id: true, workId: true, status: true, publishAt: true, notifyFollowers: true, announceDoneAt: true },
   });
   if (!chapter || chapter.publishAt > now) return;
   // CS-16: a soft-deleted project never publishes; its chapters stay scheduled (a restore releases them).
@@ -65,17 +69,31 @@ export async function releaseChapter(
       online = true;
       await syncWorkChapterCount(prisma, chapter.workId);
       await syncNextRelease(prisma, chapter.workId);
-      await scheduleNextRelease(prisma as PrismaService, queue, chapter.workId, chapter.publishAt);
+      try {
+        await scheduleNextRelease(prisma as PrismaService, queue, chapter.workId, chapter.publishAt);
+      } catch (e) {
+        // Never let the rhythm's next slot delay this chapter's announce.
+        logger.error(`next release scheduling failed for ${chapter.workId}: ${(e as Error).message}`);
+      }
     }
   }
 
-  if (!online || !chapter.notifyFollowers || chapter.announcedAt) return;
-  const { count: claimed } = await prisma.chapter.updateMany({ where: { id: chapter.id, announcedAt: null }, data: { announcedAt: now } });
+  if (!online || !chapter.notifyFollowers || chapter.announceDoneAt) return;
+  // Claim = a timestamp; a claim older than STALE_CLAIM_MS that never completed (crash mid fan-out) is retaken.
+  const { count: claimed } = await prisma.chapter.updateMany({
+    where: {
+      id: chapter.id,
+      announceDoneAt: null,
+      OR: [{ announcedAt: null }, { announcedAt: { lt: new Date(now.getTime() - STALE_CLAIM_MS) } }],
+    },
+    data: { announcedAt: now },
+  });
   if (claimed === 0) return;
   try {
     await fanOutRelease(prisma, queue, chapter.id, chapter.workId);
+    await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announceDoneAt: new Date() } });
   } catch (e) {
-    await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announcedAt: null } });
+    await prisma.chapter.updateMany({ where: { id: chapter.id, announceDoneAt: null }, data: { announcedAt: null } });
     throw e;
   }
 }
@@ -117,7 +135,7 @@ export async function scheduleNextRelease(
   from: Date,
 ): Promise<void> {
   const project = await prisma.project.findFirst({
-    where: { workId, deletedAt: null },
+    where: { workId, deletedAt: null, archivedAt: null }, // same conditions as the manual publish
     select: { id: true, ownerId: true, rhythm: true, work: { select: { creators: { where: { retiredAt: null, groupRole: { in: ['leader', 'coleader'] } }, select: { accountId: true } } } } },
   });
   const slot = nextReleaseSlot(from, project?.rhythm);
@@ -169,7 +187,7 @@ export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<Queu
       work: { project: { deletedAt: null } },
       OR: [
         { status: 'scheduled', publishAt: { lte: now } },
-        { status: 'published', notifyFollowers: true, announcedAt: null, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
+        { status: 'published', notifyFollowers: true, announceDoneAt: null, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
       ],
     },
     select: { id: true, publishAt: true, notifyFollowers: true },
