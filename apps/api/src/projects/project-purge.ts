@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { ConflictException, Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -5,6 +6,10 @@ import type { MediaService } from '../media/media.service';
 import type { ProjectDeletionService } from './project-deletion.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 
+// An article (AD-8) stores CDN URLs (cover; inline images in its markdown body): a media key is a substring of them.
+const ARTICLE_SHOWS = Prisma.sql`strpos(ar."coverImage", m."bucketKey") > 0 OR strpos(ar.body, m."bucketKey") > 0
+  OR strpos(ar."coverImage", m.variants->>'web') > 0 OR strpos(ar.body, m.variants->>'web') > 0
+  OR strpos(ar."coverImage", m.variants->>'orig') > 0 OR strpos(ar.body, m.variants->>'orig') > 0`;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const logger = new Logger('ProjectPurge');
 
@@ -95,43 +100,52 @@ export async function deleteSoleProjects(
  * review, a pick...): the delete is then rolled back whole and the row, credit and history stay. Blobs go
  * after the commit, best effort, only the erased person's own files that no other Work, project or
  * illustration still displays (a cover or planche file can be reused: resolveCoverMedia, createAsset).
- * ponytail: one page of 500 candidates; a person with more never-published Works retries on the next run.
+ * The erasure runs once, so every candidate is paged through in the same run (sweepPaged, by id cursor);
+ * an ineligible one is skipped without starving the page.
  */
 async function dropDraftWorks(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, accountId: string): Promise<void> {
-  const works = await prisma.work.findMany({
-    where: { publishedAt: null, project: null, creators: { some: { accountId }, every: { accountId } } },
-    take: 500,
-    orderBy: { id: 'asc' },
-    select: { id: true, coverImage: true, chapters: { select: { status: true, announcedAt: true, coverImage: true } } },
-  });
-  if (works.length === 0) return;
-  const earned = new Set(
-    (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: works.map((w) => w.id) } }, select: { scopeId: true } })).map((e) => e.scopeId),
+  await sweepPaged<DraftWork>(
+    (cursor) =>
+      prisma.work.findMany({
+        where: { publishedAt: null, project: null, creators: { some: { accountId }, every: { accountId } }, ...afterCursor(cursor) },
+        take: SWEEP_PAGE,
+        orderBy: { id: 'asc' },
+        select: { id: true, coverImage: true, chapters: { select: { status: true, announcedAt: true, coverImage: true } } },
+      }),
+    async (works) => {
+      const earned = new Set(
+        (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: works.map((w) => w.id) } }, select: { scopeId: true } })).map((e) => e.scopeId),
+      );
+      for (const w of works) {
+        if (earned.has(w.id) || w.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) continue;
+        if ((await prisma.readingProgress.count({ where: { workId: w.id } })) > 0) continue;
+        await dropDraftWork(prisma, media, w, accountId);
+      }
+      return 0;
+    },
   );
-  for (const w of works) {
-    if (earned.has(w.id) || w.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) continue;
-    if ((await prisma.readingProgress.count({ where: { workId: w.id } })) > 0) continue;
-    await dropDraftWork(prisma, media, w, accountId);
-  }
 }
+
+type DraftWork = { id: string; coverImage: string | null; chapters: { status?: string; announcedAt?: Date | null; coverImage: string | null }[] };
 
 async function dropDraftWork(
   prisma: PrismaService,
   media: Pick<MediaService, 'deleteMediaById'>,
-  work: { id: string; coverImage: string | null; chapters: { coverImage: string | null }[] },
+  work: DraftWork,
   accountId: string,
 ): Promise<void> {
   const workId = work.id;
   const shown = (await prisma.planche.findMany({ where: { workId }, select: { image: true } })).map((p) => p.image);
   const keys = [...shown, work.coverImage, ...work.chapters.map((c) => c.coverImage)].filter((k): k is string => !!k);
   const owned = keys.length
-    ? await prisma.$queryRaw<{ id: string }[]>`
-        SELECT m.id FROM "Media" m WHERE m."ownerId" = ${accountId}::uuid
+    ? await prisma.$queryRaw<{ id: string; bucketKey?: string; web?: string | null; orig?: string | null }[]>`
+        SELECT m.id, m."bucketKey", m.variants->>'web' AS web, m.variants->>'orig' AS orig FROM "Media" m WHERE m."ownerId" = ${accountId}::uuid
           AND (m."bucketKey" = ANY(${keys}) OR m.variants->>'web' = ANY(${keys}) OR m.variants->>'orig' = ANY(${keys}))
           AND NOT EXISTS (SELECT 1 FROM "Planche" p WHERE p."workId" <> ${workId}::uuid AND p.image IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
           AND NOT EXISTS (SELECT 1 FROM "Work" w WHERE w.id <> ${workId}::uuid AND w."coverImage" IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
           AND NOT EXISTS (SELECT 1 FROM "Chapter" c WHERE c."workId" <> ${workId}::uuid AND c."coverImage" IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
           AND NOT EXISTS (SELECT 1 FROM "Project" pr WHERE pr.cover IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Article" ar WHERE ${ARTICLE_SHOWS})
           AND NOT EXISTS (SELECT 1 FROM "Illustration" i WHERE i.image IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
           AND NOT EXISTS (SELECT 1 FROM "Asset" a WHERE a."mediaId" = m.id)
           AND NOT EXISTS (SELECT 1 FROM "AssetVersion" v WHERE v."mediaId" = m.id)`
@@ -141,12 +155,16 @@ async function dropDraftWork(
     prisma.planche.deleteMany({ where: { workId } }),
     prisma.chapter.deleteMany({ where: { workId } }),
   ]);
-  await prisma
+  const gone = await prisma
     .$transaction([prisma.groupEvent.deleteMany({ where: { workId } }), prisma.workCreator.deleteMany({ where: { workId } }), prisma.work.delete({ where: { id: workId } })])
+    .then(() => true)
     .catch((e: { code?: string }) => {
       if (e.code !== 'P2003') throw e; // referenced elsewhere: the Work (credit and history with it) stays
+      return false;
     });
-  for (const m of owned) await media.deleteMediaById(m.id).catch((e: Error) => logger.error(`erasure: blob ${m.id} of work ${workId} not deleted: ${e.message}`));
+  // A kept Work still shows its own cover: that file stays. (The chapters went either way.)
+  const kept = !gone;
+  for (const m of owned.filter((m) => !(kept && work.coverImage && [m.bucketKey, m.web, m.orig].includes(work.coverImage)))) await media.deleteMediaById(m.id).catch((e: Error) => logger.error(`erasure: blob ${m.id} of work ${workId} not deleted: ${e.message}`));
 }
 
 async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, { id, workId }: { id: string; workId: string }, cutoff: Date): Promise<number> {
@@ -154,9 +172,14 @@ async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'delete
   const mediaIds = [...new Set(assets.flatMap((a) => [a.mediaId, ...a.versions.map((v) => v.mediaId)]))];
   const rows = await prisma.media.findMany({ where: { id: { in: mediaIds } }, select: { id: true, bucketKey: true, variants: true } });
   const keysOf = (m: { bucketKey: string; variants: unknown }) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)].filter(Boolean);
-  const shown = new Set(
-    (await prisma.planche.findMany({ where: { image: { in: rows.flatMap(keysOf) } }, select: { image: true } })).map((p) => p.image),
-  );
+  const allKeys = rows.flatMap(keysOf);
+  const shown = new Set([
+    ...(await prisma.planche.findMany({ where: { image: { in: allKeys } }, select: { image: true } })).map((p) => p.image),
+    // an article (AD-8) can show any CDN file, as its cover or inline
+    ...(allKeys.length
+      ? (await prisma.$queryRaw<{ k: string }[]>`SELECT k FROM unnest(${allKeys}::text[]) k WHERE EXISTS (SELECT 1 FROM "Article" ar WHERE strpos(ar."coverImage", k) > 0 OR strpos(ar.body, k) > 0)`).map((r) => r.k)
+      : []),
+  ]);
   const doomed = mediaIds.filter((mid) => {
     const m = rows.find((r) => r.id === mid);
     return !m || !keysOf(m).some((k) => shown.has(k));
