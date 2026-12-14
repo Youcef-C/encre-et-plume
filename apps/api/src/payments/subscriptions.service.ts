@@ -31,6 +31,7 @@ import { PaymentEventsService } from './payment-events.service';
 import { assertScopeVisible, resolveSupportScope } from './scope';
 import { heldSubscription } from './entitlement';
 import { renewLapsedSimulated } from './ledger';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const MONTH_S = 30 * 24 * 3600;
 const PAGE = 20;
@@ -100,6 +101,7 @@ export class SubscriptionsService {
     private readonly ageGate: AgeGateService,
     private readonly blocks: BlocksService,
     private readonly redis: RedisService,
+    private readonly actionLog: ActionLogService, // AD-10: the supporter's tier change, cancel and resume
   ) {}
 
   async create(accountId: string, dto: CreateSubscriptionRequest, identityDegraded = false): Promise<CreateSubscriptionResponse> {
@@ -239,6 +241,7 @@ export class SubscriptionsService {
           data: { nextTierId: plan.kind === 'keep' ? null : plan.tier.id },
         });
         if (count !== 1) this.moved(sub.id, 'tier change scheduled');
+        await this.logged(accountId, 'subscription_change', sub);
         return { subscription: (await this.items(this.prisma, [await this.owned(this.prisma, accountId, id)]))[0], confirmUrl: null };
       }
       if (outcome.status === 'requires_confirmation') {
@@ -266,6 +269,7 @@ export class SubscriptionsService {
       });
       const after = await this.owned(this.prisma, accountId, id);
       if (moved.count === 0 && after.tierId !== plan.tier.id) this.moved(sub.id, `tier change to ${plan.tier.id} charged`);
+      await this.logged(accountId, 'subscription_change', sub);
       return { subscription: (await this.items(this.prisma, [after]))[0], confirmUrl: null };
     });
   }
@@ -292,6 +296,7 @@ export class SubscriptionsService {
       });
       const after = await this.owned(this.prisma, accountId, id);
       if (count !== 1 && after.status !== 'cancelled') this.moved(sub.id, 'cancelled at the provider');
+      await this.logged(accountId, 'subscription_cancel', sub);
       return (await this.items(this.prisma, [after]))[0];
     });
   }
@@ -324,8 +329,17 @@ export class SubscriptionsService {
         if (!isUniqueViolation(e)) throw e;
       }
       if (count !== 1) this.moved(sub.id, 'resumed at the provider');
+      await this.logged(accountId, 'subscription_resume', sub);
       return (await this.items(this.prisma, [await this.owned(this.prisma, accountId, id)]))[0];
     });
+  }
+
+  /**
+   * AD-10: a change that happened, on the supported scope (a work, or the creator's account). Never a no-op, nor an
+   * upgrade still waiting for the bank's confirmation. Best-effort: record() never rejects.
+   */
+  private logged(accountId: string, action: 'subscription_cancel' | 'subscription_change' | 'subscription_resume', sub: OwnedRow): Promise<void> {
+    return this.actionLog.record({ actorId: accountId, action, targetType: sub.scope === 'project' ? 'work' : 'account', targetId: sub.scopeId });
   }
 
   /** The provider did something the row could not follow (it moved under us): 409, loud for reconciliation. */

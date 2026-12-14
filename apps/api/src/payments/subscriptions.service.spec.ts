@@ -67,8 +67,9 @@ function makeDeps(simulated = true) {
     setNx: jest.fn().mockResolvedValue(true), // the change mutex is free
     delIfEquals: jest.fn().mockResolvedValue(undefined),
   };
-  const service = new SubscriptionsService(prisma as never, provider as never, events as never, ageGate as never, blocks as never, redis as never);
-  return { prisma, provider, events, ageGate, blocks, redis, service };
+  const actionLog = { record: jest.fn().mockResolvedValue(undefined) };
+  const service = new SubscriptionsService(prisma as never, provider as never, events as never, ageGate as never, blocks as never, redis as never, actionLog as never);
+  return { prisma, provider, events, ageGate, blocks, redis, actionLog, service };
 }
 
 describe('SubscriptionsService', () => {
@@ -763,6 +764,59 @@ describe('SubscriptionsService', () => {
         prisma.subscription.findFirst.mockResolvedValue({ ...CANCELLED, currentPeriodEnd: new Date(Date.now() - DAY) });
         await expect(service.resume('acc-fan', 'sub-1')).rejects.toBeInstanceOf(ConflictException);
         expect(provider.resumeSubscription).not.toHaveBeenCalled();
+      });
+    });
+
+    // AD-10 x MR-4: the supporter's action log holds only a change that happened, on the supported scope.
+    describe('action log', () => {
+      const ON_WORK = (action: string) => ({ actorId: 'acc-fan', action, targetType: 'work', targetId: 'work-1' });
+      const CANCELLED = { ...ACTIVE, status: 'cancelled', cancelledAt: new Date() };
+
+      it('an applied upgrade, a scheduled downgrade, a cancel and a resume are each logged once', async () => {
+        const up = makeDeps();
+        up.prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
+        up.prisma.supportTier.findFirst.mockResolvedValue(MECENE);
+        await up.service.changeTier('acc-fan', 'sub-1', req('tier-3'));
+        expect(up.actionLog.record.mock.calls).toEqual([[ON_WORK('subscription_change')]]);
+
+        const down = makeDeps();
+        const mecene = { ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW };
+        down.prisma.subscription.findFirst.mockResolvedValue(mecene);
+        down.prisma.supportTier.findFirst.mockResolvedValue({ ...TIER_ROW });
+        await down.service.changeTier('acc-fan', 'sub-1', req('tier-1'));
+        expect(down.actionLog.record.mock.calls).toEqual([[ON_WORK('subscription_change')]]);
+
+        const cancel = makeDeps();
+        cancel.prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue(CANCELLED); // owned() twice: before and inside the mutex
+        await cancel.service.cancel('acc-fan', 'sub-1');
+        expect(cancel.actionLog.record.mock.calls).toEqual([[ON_WORK('subscription_cancel')]]);
+
+        const resume = makeDeps();
+        resume.prisma.subscription.findFirst.mockResolvedValueOnce(CANCELLED).mockResolvedValueOnce(CANCELLED).mockResolvedValue(ACTIVE);
+        await resume.service.resume('acc-fan', 'sub-1');
+        expect(resume.actionLog.record.mock.calls).toEqual([[ON_WORK('subscription_resume')]]);
+      });
+
+      it('nothing is logged for a no-op (the scheduled tier again, already cancelled, already active) or an upgrade waiting for the bank', async () => {
+        const { service, prisma, provider, actionLog } = makeDeps();
+        prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, nextTierId: 'tier-0', nextTier: { id: 'tier-0', name: 'Soutien', priceCents: 100 } });
+        await service.changeTier('acc-fan', 'sub-1', req('tier-0'));
+        prisma.subscription.findFirst.mockResolvedValue(CANCELLED);
+        await service.cancel('acc-fan', 'sub-1');
+        prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
+        await service.resume('acc-fan', 'sub-1');
+        prisma.supportTier.findFirst.mockResolvedValue(MECENE);
+        provider.changeSubscriptionTier.mockResolvedValue({ status: 'requires_confirmation', confirmUrl: 'http://localhost:3000/soutenir/paiement-simule?session=cs_sim_y', sessionId: 'cs_sim_y' });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3'))).resolves.toMatchObject({ confirmUrl: expect.any(String) });
+        expect(actionLog.record).not.toHaveBeenCalled();
+      });
+
+      it('a refused change logs nothing', async () => {
+        const { service, prisma, provider, actionLog } = makeDeps();
+        prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
+        provider.cancelSubscription.mockRejectedValue(new Error('timeout'));
+        await expect(service.cancel('acc-fan', 'sub-1')).rejects.toBeInstanceOf(BadGatewayException);
+        expect(actionLog.record).not.toHaveBeenCalled();
       });
     });
   });

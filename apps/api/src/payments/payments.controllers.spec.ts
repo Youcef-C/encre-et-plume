@@ -73,7 +73,7 @@ describe('payments controllers', () => {
 
     const item = { scope: 'project', scopeId: 'work-1' };
     const subs = { listMine: jest.fn(), previewTierChange: jest.fn(), changeTier: jest.fn().mockResolvedValue({ subscription: item }), cancel: jest.fn().mockResolvedValue(item), resume: jest.fn().mockResolvedValue(item) };
-    const ctrl = new SubscriptionsController(subs as never, { record: jest.fn() } as never); // AD-10 log: subscriptions.controller.spec.ts
+    const ctrl = new SubscriptionsController(subs as never); // AD-10 log: in the service (subscriptions.service.spec.ts)
     await ctrl.mine({ cursor: 'sub-9' }, req);
     expect(subs.listMine).toHaveBeenCalledWith('v', 'sub-9');
     await ctrl.previewTierChange('sub-1', { tierId: 'tier-3' }, req);

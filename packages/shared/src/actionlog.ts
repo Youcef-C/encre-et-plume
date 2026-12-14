@@ -25,7 +25,7 @@ export const ACTION_TYPES = [
   'group_change', // CS-10/16 GroupEvent
   'contract_status', // PE-4 ContractEvent
   'article_action', // AD-8 ArticleEvent
-  'subscription_cancel', // MR-4, recorded by the endpoint
+  'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened
   'subscription_change',
   'subscription_resume',
 ] as const;

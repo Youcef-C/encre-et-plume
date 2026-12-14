@@ -254,6 +254,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
       { assertMayView18Plus: jest.fn() } as never,
       { hiddenContent: jest.fn().mockResolvedValue(null) } as never,
       redis as never,
+      { record: jest.fn().mockResolvedValue(undefined) } as never,
     );
   /** The event the service just pushed through the webhook path (the queue is the stand-in). */
   const lastEnqueued = () => {
