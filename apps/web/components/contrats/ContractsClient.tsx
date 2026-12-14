@@ -117,7 +117,7 @@ function ContractRow({ c, side, onMoved }: { c: ContractDto; side: ContractSide;
       <ol aria-label="Historique" style={{ listStyle: 'none', margin: 0, padding: 0, fontSize: 11, color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
         {c.history.map((h, i) => (
           <li key={i}>
-            {CONTRACT_STATUS_LABEL[h.status]} le {date(h.at)} par {who(h.side)}
+            {h.status === 'declined' && h.side === 'editor' ? 'Retirée' : CONTRACT_STATUS_LABEL[h.status]} le {date(h.at)} par {who(h.side)}
           </li>
         ))}
       </ol>

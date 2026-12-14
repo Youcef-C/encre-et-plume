@@ -74,6 +74,7 @@ describe('ContractsClient, editor side (PE-4)', () => {
     await user.click(screen.getByRole('button', { name: 'Confirmer le retrait' }));
     expect(api.moveEditorContract).toHaveBeenCalledWith('c1', 'declined');
     expect(await screen.findByText('Refusé')).toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Historique' })).toHaveTextContent('Retirée le 2 déc. 2026 par Maison Kodama');
     expect(screen.queryByRole('button', { name: 'Passer en négociation' })).not.toBeInTheDocument();
   });
 
