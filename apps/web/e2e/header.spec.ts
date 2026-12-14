@@ -93,31 +93,29 @@ test('F4-E2E-2: header is sticky (position:sticky) and persists on long pages', 
   expect(position).toBe('sticky');
 });
 
-test('F4-E2E-3: header persists when navigating to /connexion', async ({ page }) => {
+// Redesign P23: /connexion swaps the site header for the minimal auth bar (logo home + « S'inscrire »).
+test('F4-E2E-3: /connexion shows the minimal auth bar, not the primary nav', async ({ page }) => {
   await page.goto('/connexion');
-  await expect(page.getByRole('link', { name: /encre & plume/i })).toBeVisible();
-  // Primary nav still visible
-  await expect(page.getByRole('navigation', { name: /navigation principale/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Encre & Plume, accueil' })).toHaveAttribute('href', '/');
+  await expect(page.getByRole('link', { name: "S'inscrire" })).toHaveAttribute('href', '/inscription');
+  await expect(page.getByRole('navigation', { name: /navigation principale/i })).toHaveCount(0);
 });
 
 // ---------------------------------------------------------------------------
 // Primary nav links — labels + hrefs + active state
 // ---------------------------------------------------------------------------
 
-test('F4-E2E-4: primary nav renders the 7 prototype links with correct hrefs', async ({ page }) => {
+test('F4-E2E-4: primary nav renders the redesign links with correct hrefs', async ({ page }) => {
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: 'Navigation principale', exact: true });
   await expect(nav).toBeVisible();
 
-  // Prototype TOP NAV: Accueil · Découvrir · Galerie · Actualités · Lire · Trouver · Calendrier
-  // MC-1 §11: "Trouver" is now a dropdown button (2 destinations), not a plain link — asserted
-  // separately below, not in this link-href loop.
+  // Redesign top bar: Découvrir, Galerie, Actualités, Trouver, Calendrier. « Accueil » and « Lire »
+  // are gone (the logo is the way home). MC-1 §11: "Trouver" is a dropdown button, asserted below.
   const links = [
-    { label: 'Accueil', href: '/' },
     { label: 'Découvrir', href: '/decouvrir' },
     { label: 'Galerie', href: '/galerie' },
     { label: 'Actualités', href: '/actualites' },
-    { label: 'Lire', href: '/lire' },
     { label: 'Calendrier', href: '/calendrier' },
   ];
   for (const { label, href } of links) {
@@ -127,6 +125,8 @@ test('F4-E2E-4: primary nav renders the 7 prototype links with correct hrefs', a
   }
 
   await expect(nav.getByRole('button', { name: 'Trouver' })).toBeVisible();
+  await expect(nav.getByRole('link', { name: /^(accueil|lire)$/i })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Encre & Plume, accueil' })).toHaveAttribute('href', '/');
 });
 
 // MC-1 §11 — "Trouver" navbar dropdown (2 destinations) + active state shared with /appels.
@@ -162,12 +162,11 @@ test('MC1-E2E-NAV-3: "Trouver" nav stays active (aria-current) on both /trouver 
   await expect(nav.getByRole('button', { name: 'Trouver' })).toHaveAttribute('aria-current', 'page');
 });
 
-test('F4-E2E-5: active nav link has aria-current="page" on home route', async ({ page }) => {
+test('F4-E2E-5: no primary nav entry is marked current on the home route', async ({ page }) => {
   await page.goto('/');
-  const nav = page.getByRole('navigation', { name: /navigation principale/i });
-  await expect(nav.getByRole('link', { name: /accueil/i })).toHaveAttribute('aria-current', 'page');
-  // Others must NOT have aria-current
-  await expect(nav.getByRole('link', { name: /découvrir/i })).not.toHaveAttribute('aria-current');
+  const nav = page.getByRole('navigation', { name: 'Navigation principale', exact: true });
+  await expect(nav.getByRole('link', { name: 'Découvrir', exact: true })).toBeVisible();
+  await expect(nav.locator('[aria-current]')).toHaveCount(0);
 });
 
 test('F4-E2E-6: active nav link has accent fill on /decouvrir (aria-current + accent background)', async ({ page }) => {
@@ -209,10 +208,10 @@ test('F4-E2E-9: avatar menu shows Mon profil linking to user slug', async ({ pag
   await expect(item).toHaveAttribute('href', '/yuki-tanaka');
 });
 
-test('F4-E2E-10: avatar menu shows Likes & ma liste', async ({ page }) => {
+test('F4-E2E-10: avatar menu shows Ma liste & coups de cœur', async ({ page }) => {
   await mockLoginAndLandHome(page, { displayName: 'Ma Liste User' });
   await page.getByRole('button', { name: /menu de ma liste user/i }).click();
-  const item = page.getByRole('menuitem', { name: /likes & ma liste/i });
+  const item = page.getByRole('menuitem', { name: 'Ma liste & coups de cœur' });
   await expect(item).toBeVisible();
   await expect(item).toHaveAttribute('href', '/ma-liste');
 });
@@ -266,7 +265,7 @@ test('F4-E2E-15: logged-out header shows "Se connecter" and no avatar menu', asy
 test('F4-E2E-16: utilisateur sees no role-gated links by default', async ({ page }) => {
   await mockLoginAndLandHome(page, { displayName: 'Role None' });
   await page.getByRole('button', { name: /menu de role none/i }).click();
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).not.toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
@@ -278,11 +277,11 @@ test('F4-E2E-17: demo switcher Admin reveals Panneau admin', async ({ page }) =>
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).toBeVisible();
 });
 
-test('F4-E2E-18: demo switcher Éditeur reveals Espace éditeur', async ({ page }) => {
+test('F4-E2E-18: demo switcher Édition reveals Espace édition', async ({ page }) => {
   await mockLoginAndLandHome(page, { displayName: 'Demo Editeur F4' });
   await page.getByRole('button', { name: /menu de demo editeur f4/i }).click();
-  await page.getByRole('button', { name: /^éditeur$/i }).click();
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).toBeVisible();
+  await page.getByRole('button', { name: /^édition$/i }).click();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
 

@@ -8,7 +8,7 @@
 import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSummary, type ReactionViewerState } from '@encre-et-plume/shared';
+import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSummary, type ReactionViewerState, type CreatorRole } from '@encre-et-plume/shared';
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
@@ -22,10 +22,9 @@ import ResumeProgress from './ResumeProgress';
 import { dotAvatar } from './Sidebar';
 import InviteModal from '../collab/InviteModal';
 import { CREDIT_ROLE } from '../../lib/credits';
+import { ROLE_LABEL } from '../../lib/calls';
 import './oeuvre.css';
 
-// Same French labels the invite modal used; fall back to the raw role string.
-const ROLE_LABEL: Record<string, string> = { scenariste: 'Scénariste', dessinateur: 'Dessinateur' };
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
 /** Credits row under the title: avatar · name (profile link) · muted role. */
@@ -321,7 +320,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               userId: c.id,
               name: c.name,
               avatarUrl: c.avatar,
-              subtitle: [ROLE_LABEL[c.role] ?? c.role, c.city].filter(Boolean).join(', '),
+              subtitle: [ROLE_LABEL[c.role as CreatorRole] ?? c.role, c.city].filter(Boolean).join(', '),
             })),
           }}
           onClose={() => setInviteOpen(false)}

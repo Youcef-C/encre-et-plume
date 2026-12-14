@@ -234,7 +234,7 @@ export default function EspaceEditeurClient() {
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
-            Espace éditeur
+            Espace édition
           </div>
           <h1 className="ed-title">Repérer, suivre, contacter</h1>
           {account && (

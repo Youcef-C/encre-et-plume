@@ -6,7 +6,7 @@
 import Link from 'next/link';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSession } from '../lib/session';
-import { useEffectiveRole } from '../lib/role';
+import { canReach, demoRolesEnabled, useEffectiveRole } from '../lib/role';
 import { useUnreadCount, useUnreadCounts } from '../lib/unread';
 import CountBadge from './CountBadge';
 import type { UserRole } from '@encre-et-plume/shared';
@@ -48,15 +48,15 @@ export function AvatarFallback({ name, size = 30 }: { name: string; size?: numbe
 // ponytail: config array keeps role-gating in one place, no per-link copy/paste
 const ROLE_LINKS: { role: UserRole; href: string; label: string }[] = [
   { role: 'maintainer', href: '/espace-redaction', label: 'Espace rédaction' },
-  { role: 'editor',     href: '/espace-editeur',   label: 'Espace éditeur' },
+  { role: 'editor',     href: '/espace-editeur',   label: 'Espace édition' },
   { role: 'admin',      href: '/admin',             label: 'Panneau admin' },
 ];
 
-// Demo role labels matching prototype copy verbatim
+// Demo role labels: gender-neutral crafts (inclusive-writing rule, no masculine-only nouns)
 const DEMO_ROLES: { role: UserRole; label: string }[] = [
-  { role: 'utilisateur', label: 'Lecteur' },
-  { role: 'maintainer',  label: 'Rédacteur' },
-  { role: 'editor',      label: 'Éditeur' },
+  { role: 'utilisateur', label: 'Membre' },
+  { role: 'maintainer',  label: 'Rédaction' },
+  { role: 'editor',      label: 'Édition' },
   { role: 'admin',       label: 'Admin' },
 ];
 
@@ -92,7 +92,7 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
   const menuRef = useRef<HTMLDivElement>(null);
   const avatarButtonRef = useRef<HTMLButtonElement>(null);
 
-  const gatedLinks = ROLE_LINKS.filter((l) => l.role === effectiveRole);
+  const gatedLinks = ROLE_LINKS.filter((l) => canReach(l.role, effectiveRole, account));
 
   // Role display for the account menu's header (real account role, not simulated)
   const roleLabel = account ? (DEMO_ROLES.find(r => r.role === account.role)?.label ?? account.role) : '';
@@ -293,53 +293,56 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               </button>
 
               {/* Induced: the demo role switcher (F-2) is not drawn in the redesign; kept as the
-                  menu's footer note so demos and the role suites can still switch roles. */}
-              <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)' }}>
-                <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', marginBottom: 7 }}>
-                  <Parts
-                    lead
-                    items={[
-                      'MODE DÉMO',
-                      <>
-                        RÔLE{' '}
-                        <strong style={{ color: 'var(--red-text)' }}>
-                          {DEMO_ROLES.find((r) => r.role === effectiveRole)?.label ?? effectiveRole}
-                        </strong>
-                      </>,
-                    ]}
-                  />
+                  menu's footer note so demos and the role suites can still switch roles. Never in a
+                  deployed build unless it opts in (demoRolesEnabled). */}
+              {demoRolesEnabled() && (
+                <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)' }}>
+                  <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', marginBottom: 7 }}>
+                    <Parts
+                      lead
+                      items={[
+                        'MODE DÉMO',
+                        <>
+                          RÔLE{' '}
+                          <strong style={{ color: 'var(--red-text)' }}>
+                            {DEMO_ROLES.find((r) => r.role === effectiveRole)?.label ?? effectiveRole}
+                          </strong>
+                        </>,
+                      ]}
+                    />
+                  </div>
+                  <fieldset
+                    role="group"
+                    aria-label="Changer de rôle (démo)"
+                    style={{ border: 'none', padding: 0, margin: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}
+                  >
+                    {DEMO_ROLES.map(({ role, label }) => (
+                      <button
+                        key={role}
+                        type="button"
+                        aria-label={label}
+                        aria-pressed={effectiveRole === role}
+                        onClick={() => setSimulatedRole(role === effectiveRole ? null : role)}
+                        className="ep-toggle-btn"
+                        style={{
+                          textAlign: 'center',
+                          border: '1px solid var(--line)',
+                          borderRadius: 4,
+                          padding: '5px 4px',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          background: effectiveRole === role ? 'var(--ink)' : 'var(--surface)',
+                          color: effectiveRole === role ? 'var(--paper)' : 'var(--ink)',
+                          fontFamily: 'var(--font-body)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </fieldset>
                 </div>
-                <fieldset
-                  role="group"
-                  aria-label="Changer de rôle (démo)"
-                  style={{ border: 'none', padding: 0, margin: 0, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}
-                >
-                  {DEMO_ROLES.map(({ role, label }) => (
-                    <button
-                      key={role}
-                      type="button"
-                      aria-label={label}
-                      aria-pressed={effectiveRole === role}
-                      onClick={() => setSimulatedRole(role === effectiveRole ? null : role)}
-                      className="ep-toggle-btn"
-                      style={{
-                        textAlign: 'center',
-                        border: '1px solid var(--line)',
-                        borderRadius: 4,
-                        padding: '5px 4px',
-                        fontSize: 11,
-                        fontWeight: 700,
-                        cursor: 'pointer',
-                        background: effectiveRole === role ? 'var(--ink)' : 'var(--surface)',
-                        color: effectiveRole === role ? 'var(--paper)' : 'var(--ink)',
-                        fontFamily: 'var(--font-body)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </fieldset>
-              </div>
+              )}
             </div>
           )}
         </div>

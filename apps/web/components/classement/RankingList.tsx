@@ -1,6 +1,6 @@
 // DR-7 FE-3 — ranked list. Replica of the redesign CLASSEMENT list (Plateforme - Ecrans, p21): rank
 // tile (ink → grey ramp, a red crown over Nº1), 52px 3/4 cover, title + meta, outlined row action.
-// The « Dessinateurs & Scénaristes » tab (`creators`) swaps the cover for a round avatar and uses the
+// The « Artistes » tab (`creators`) swaps the cover for a round avatar and uses the
 // tighter row the redesign draws for it. Title and the action are two separate links (no nested
 // interactive elements inside the <li>). Only the first INITIAL_ROWS show until « Voir les N
 // premiers » (the API returns the top 50).

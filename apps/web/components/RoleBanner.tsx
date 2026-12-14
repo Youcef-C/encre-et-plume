@@ -14,7 +14,7 @@ export default function RoleBanner() {
   return (
     <div
       role="status"
-      aria-label="Session éditeur"
+      aria-label="Session édition"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -30,7 +30,7 @@ export default function RoleBanner() {
       }}
     >
       <span>◆</span>
-      <Parts items={['Session éditeur', 'Maison partenaire']} />
+      <Parts items={['Session édition', 'Maison partenaire']} />
       {account?.verified === true && (
         <span
           aria-label="Compte vérifié"

@@ -35,7 +35,7 @@ const DAY = 86_400_000;
 const pad = (n: number) => String(n).padStart(2, '0');
 const firstName = (name: string) => name.split(' ')[0] ?? name;
 const ROLE_WORD: Record<string, string> = { scenariste: 'scénario', dessinateur: 'dessin' };
-const ROLE_GROUP: Record<string, string> = { scenariste: 'Scénaristes', dessinateur: 'Dessin' };
+const ROLE_GROUP: Record<string, string> = { scenariste: 'Scénario', dessinateur: 'Dessin' };
 const ROLE_NOUN: Record<string, [string, string]> = {
   scenariste: ['scénariste', 'scénaristes'],
   dessinateur: ['artiste au dessin', 'artistes au dessin'],
@@ -539,7 +539,7 @@ export default function RelaisTab() {
               const g = ROLE_GROUP[memberRoles(m)[0] ?? ''] ?? 'Autres';
               groups.set(g, [...(groups.get(g) ?? []), m]);
             }
-            const order = ['Scénaristes', 'Dessin', 'Autres'].filter((g) => groups.has(g));
+            const order = ['Scénario', 'Dessin', 'Autres'].filter((g) => groups.has(g));
             return (
               <ContextMenu at={menu.at} label={label.join(', ')} onClose={close} width={272}>
                 <MenuHead title={<Parts items={label} />} />

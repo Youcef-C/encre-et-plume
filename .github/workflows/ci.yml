@@ -114,6 +114,9 @@ jobs:
       CDN_BASE_URL: http://localhost:9000/encre-et-plume-media
       MEDIA_SIGNED_URL_TTL: "300"
       DISABLE_RATE_LIMIT: "true"
+      # The role suites drive the demo role switcher, which deployed builds leave out (F-2,
+      # apps/web/lib/role.tsx demoRolesEnabled). Inlined at `pnpm build` time, so it lives on the job.
+      NEXT_PUBLIC_DEMO_ROLES: "1"
     steps:
       - uses: actions/checkout@v7
 

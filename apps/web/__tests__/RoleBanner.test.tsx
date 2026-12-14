@@ -36,7 +36,7 @@ function wrap(account: AccountSummary | null) {
 describe('RoleBanner', () => {
   it('renders banner when effectiveRole is editor', () => {
     wrap({ ...base, role: 'editor', verified: false });
-    expect(screen.getByText(/Session éditeur/)).toBeInTheDocument();
+    expect(screen.getByText(/Session édition/)).toBeInTheDocument();
   });
 
   it('shows verified pill when editor is verified', () => {
@@ -51,16 +51,16 @@ describe('RoleBanner', () => {
 
   it('does not render banner for utilisateur role', () => {
     wrap({ ...base, role: 'utilisateur', verified: false });
-    expect(screen.queryByText(/Session éditeur/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session édition/)).not.toBeInTheDocument();
   });
 
   it('does not render banner for maintainer role', () => {
     wrap({ ...base, role: 'maintainer', verified: false });
-    expect(screen.queryByText(/Session éditeur/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session édition/)).not.toBeInTheDocument();
   });
 
   it('does not render banner when account is null', () => {
     wrap(null);
-    expect(screen.queryByText(/Session éditeur/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Session édition/)).not.toBeInTheDocument();
   });
 });
