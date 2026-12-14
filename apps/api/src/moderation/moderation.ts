@@ -39,7 +39,7 @@ export async function applyModeration(
   id: string,
   action: ModerationAction,
   actorId: string,
-  { reportId = null, note = null }: { reportId?: string | null; note?: string | null } = {},
+  { reportId = null, note = null, sanctionId = null }: { reportId?: string | null; note?: string | null; sanctionId?: string | null } = {},
 ): Promise<ModerationStatus> {
   const actor = await tx.account.findUnique({ where: { id: actorId }, select: { role: true } });
   const staff = isStaff(actor?.role);
@@ -49,7 +49,7 @@ export async function applyModeration(
   // also wins over a state mismatch: an owner acting on staff-moderated content hears why (403, not 409).
   if (!staff && (await staffLockedIds(tx, kind, [id])).has(id)) throw new ForbiddenException("Ce contenu a été modéré par l'équipe éditoriale.");
   if (!written) throw new ConflictException("Ce contenu n'est plus dans un état compatible avec cette action.");
-  await tx.moderationAction.create({ data: { targetType: kind, targetId: id, action, actorId, actorWasStaff: staff, reportId, note } });
+  await tx.moderationAction.create({ data: { targetType: kind, targetId: id, action, actorId, actorWasStaff: staff, reportId, note, ...(sanctionId ? { sanctionId } : {}) } });
   return TO[action];
 }
 

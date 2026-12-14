@@ -15,6 +15,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
 import { ContentModerationService } from '../moderation/content-moderation.service';
+import { BansService } from '../accounts/bans.service';
+import { applyBan, type BanResult } from '../accounts/ban';
 
 const PAGE_SIZE = 20;
 
@@ -36,6 +38,7 @@ export class ReportsAdminService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly contentModeration: ContentModerationService,
+    private readonly bans: BansService,
   ) {}
 
   async list(filter: AdminReportFilter, page: number): Promise<AdminReportsResponse> {
@@ -87,6 +90,7 @@ export class ReportsAdminService {
       resolvedAt: r.resolvedAt?.toISOString() ?? null,
       resolutionNote: r.resolutionNote,
       targetStatus: (target?.status as ModerationStatus | undefined) ?? null,
+      targetBanned: r.targetType === 'profile' ? !!(await this.prisma.account.findFirst({ where: { id: r.targetId, bannedAt: { not: null } }, select: { id: true } })) : false,
       history: r.actions.map((a) => ({
         id: a.id,
         action: a.action as ReportAction,
@@ -100,7 +104,7 @@ export class ReportsAdminService {
   async act(id: string, actorId: string, dto: ReportActionRequest): Promise<AdminReportDetail> {
     const note = dto.note?.trim() || null;
     const content = CONTENT_ACTION[dto.action];
-    if ((dto.action === 'resolve' || dto.action === 'hide' || dto.action === 'remove') && !note) {
+    if ((dto.action === 'resolve' || dto.action === 'hide' || dto.action === 'remove' || dto.action === 'ban') && !note) {
       throw new BadRequestException('Une note est requise pour clore avec une action.');
     }
     let kind: ModerationKind | null = null;
@@ -112,6 +116,15 @@ export class ReportsAdminService {
       if (!kind) throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
       targetId = r.targetId;
     }
+    // AD-6: « Bannir » on a profile report: the note is the ban reason, the target is the reported account.
+    let banTarget = '';
+    if (dto.action === 'ban') {
+      const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
+      if (!r) throw new NotFoundException('Signalement introuvable.');
+      if (r.targetType !== 'profile') throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
+      banTarget = r.targetId;
+    }
+    let banned = null as BanResult | null;
     const closes = dto.action !== 'claim' && dto.action !== 'restore';
     const { count } = await this.prisma.$transaction(async (tx) => {
       // restore leaves the report as it is (it may be long closed); every other action is a conditional status update.
@@ -131,6 +144,7 @@ export class ReportsAdminService {
                 : { status: 'reviewing' },
             });
       if (res.count) {
+        if (dto.action === 'ban') banned = await applyBan(tx, this.redis, actorId, banTarget, { reason: note!, sourceContext: 'profil', sourceId: banTarget, reportId: id });
         if (content && kind) await applyModeration(tx, kind, targetId, content, actorId, { reportId: id, note });
         await tx.reportAction.create({ data: { reportId: id, actorId, action: dto.action, note } });
       }
@@ -141,6 +155,7 @@ export class ReportsAdminService {
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
+    if (banned) await this.bans.afterBan(banned, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit

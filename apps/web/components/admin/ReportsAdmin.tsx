@@ -19,6 +19,7 @@ import {
   type ReportStatus,
 } from '@encre-et-plume/shared';
 import { actOnReport, getAdminReport, getAdminReports } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
@@ -38,6 +39,7 @@ const ACTION_LABEL: Record<ReportAction, string> = {
   hide: 'Contenu masqué',
   remove: 'Contenu supprimé',
   restore: 'Contenu rétabli',
+  ban: 'Compte banni',
 };
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -194,6 +196,8 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   const [needNote, setNeedNote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [confirmBan, setConfirmBan] = useState(false);
+  const isAdmin = useSession().account?.role === 'admin'; // the API re-checks: only an admin bans
   const { state, data, retry } = useFetchState(() => getAdminReport(id), [id]);
   const report = saved ?? data;
   useModalDialog(dialogRef, onClose, busy);
@@ -206,7 +210,7 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
 
   const run = async (action: ReportAction) => {
     if (busy) return;
-    if ((action === 'resolve' || action === 'hide' || action === 'remove') && !note.trim()) return setNeedNote(true);
+    if ((action === 'resolve' || action === 'hide' || action === 'remove' || action === 'ban') && !note.trim()) return setNeedNote(true);
     setNeedNote(false);
     setBusy(true);
     try {
@@ -366,6 +370,17 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
               )}
             </>
           )}
+          {open && isAdmin && report.targetType === 'profile' && !report.targetBanned && (
+            <button
+              type="button"
+              className="ep-btn-danger-outline"
+              aria-disabled={busy}
+              onClick={() => (note.trim() ? setConfirmBan(true) : setNeedNote(true))}
+              style={{ minHeight: 44, padding: '0 16px' }}
+            >
+              Bannir ce compte
+            </button>
+          )}
           {open && (
             <>
               {report.status === 'queued' && (
@@ -386,6 +401,19 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           </button>
         </div>
       </div>
+      {confirmBan && (
+        <ConfirmDialog
+          title="Bannir ce compte ?"
+          message="Le compte est banni, ses sessions s'arrêtent et ses contenus publics sont masqués. La note est envoyée comme motif à la personne. Le signalement est clos."
+          confirmLabel="Bannir"
+          zIndex={70}
+          onCancel={() => setConfirmBan(false)}
+          onConfirm={() => {
+            setConfirmBan(false);
+            void run('ban');
+          }}
+        />
+      )}
       {confirmRemove && (
         <ConfirmDialog
           title="Supprimer ce contenu ?"

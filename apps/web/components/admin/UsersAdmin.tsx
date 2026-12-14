@@ -4,12 +4,16 @@
 // labelled role switcher that always asks for confirmation before persisting. The API is the authority
 // (last-admin guard, admin-only); a failed change leaves the controlled switcher on the previous role.
 import { useEffect, useRef, useState } from 'react';
-import { USER_ROLES, type AdminUser, type UserRole } from '@encre-et-plume/shared';
-import { changeUserRole, getAdminUsers } from '../../lib/api';
+import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, BAN_REASON_MAX, USER_ROLES, type AdminUser, type AdminUserStatus, type UserRole } from '@encre-et-plume/shared';
+import { banUser, changeUserRole, getAdminUsers, unbanUser } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import { ROLE_LABELS } from '../../lib/role';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
+import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import OnBrandSelect from '../form/OnBrandSelect';
+import ConfirmDialog from '../projet/ConfirmDialog';
+import Spinner from '../Spinner';
 import Toast from '../Toast';
 
 const TOAST_MS = 4000;
@@ -26,6 +30,10 @@ export default function UsersAdmin() {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [role, setRole] = useState<UserRole | ''>('');
+  const [status, setStatus] = useState<AdminUserStatus | ''>('');
+  const [banning, setBanning] = useState<AdminUser | null>(null);
+  const [unbanning, setUnbanning] = useState<AdminUser | null>(null);
+  const me = useSession().account?.id;
   const [page, setPage] = useState(1);
   const [pending, setPending] = useState<{ user: AdminUser; role: UserRole } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -42,8 +50,8 @@ export default function UsersAdmin() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const { state, data, retry } = useFetchState(
-    () => getAdminUsers({ role: role || undefined, search: debounced || undefined, page }),
-    [role, debounced, page],
+    () => getAdminUsers({ role: role || undefined, status: status || undefined, search: debounced || undefined, page }),
+    [role, status, debounced, page],
   );
 
   const say = (message: string) => {
@@ -64,6 +72,21 @@ export default function UsersAdmin() {
     } finally {
       setSaving(false);
       setPending(null);
+    }
+  };
+
+  const unban = async () => {
+    if (!unbanning) return;
+    setSaving(true);
+    try {
+      await unbanUser(unbanning.id);
+      say(`${unbanning.displayName} est débanni.`);
+      retry();
+    } catch (err) {
+      say((err as { message?: string }).message ?? 'Le débannissement a échoué.');
+    } finally {
+      setSaving(false);
+      setUnbanning(null);
     }
   };
 
@@ -97,6 +120,22 @@ export default function UsersAdmin() {
           <option value="">Tous les rôles</option>
           {roleOptions()}
         </OnBrandSelect>
+        <OnBrandSelect
+          aria-label="Filtrer par statut"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as AdminUserStatus | '');
+            setPage(1);
+          }}
+          style={{ flex: '0 1 200px', minHeight: 44 }}
+        >
+          <option value="">Tous les statuts</option>
+          {ADMIN_USER_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {ADMIN_USER_STATUS_LABEL[st]}
+            </option>
+          ))}
+        </OnBrandSelect>
       </div>
 
       {state === 'error' ? (
@@ -124,6 +163,9 @@ export default function UsersAdmin() {
                 <th scope="col" style={cell}>Compte</th>
                 <th scope="col" style={cell}>Adresse e-mail</th>
                 <th scope="col" style={{ ...cell, width: 200 }}>Rôle</th>
+                <th scope="col" style={cell}>Statut</th>
+                <th scope="col" style={cell}>Inscription</th>
+                <th scope="col" style={cell}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -143,6 +185,22 @@ export default function UsersAdmin() {
                     >
                       {roleOptions()}
                     </OnBrandSelect>
+                  </td>
+                  <td style={cell}>
+                    <span style={{ fontWeight: u.status === 'banned' ? 700 : 500, color: u.status === 'banned' ? 'var(--red-text)' : undefined }}>{ADMIN_USER_STATUS_LABEL[u.status]}</span>
+                    {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
+                  </td>
+                  <td style={cell}>{new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                  <td style={cell}>
+                    {u.status === 'banned' ? (
+                      <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
+                        Débannir
+                      </button>
+                    ) : u.id !== me ? (
+                      <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir ${u.displayName}`} onClick={() => setBanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
+                        Bannir
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -167,6 +225,29 @@ export default function UsersAdmin() {
 
       {pending && (
         <RoleConfirmDialog user={pending.user} next={pending.role} saving={saving} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
+      )}
+
+      {banning && (
+        <BanDialog
+          user={banning}
+          onCancel={() => setBanning(null)}
+          onDone={() => {
+            say(`${banning.displayName} est banni.`);
+            setBanning(null);
+            retry();
+          }}
+          onError={say}
+        />
+      )}
+      {unbanning && (
+        <ConfirmDialog
+          title="Débannir ce compte ?"
+          message={`${unbanning.displayName} retrouve l'accès à son compte, ses contenus masqués par le bannissement sont rétablis et la personne est prévenue par e-mail.`}
+          confirmLabel="Débannir"
+          confirmIntent="success"
+          onCancel={() => !saving && setUnbanning(null)}
+          onConfirm={() => void unban()}
+        />
       )}
 
       <Toast message={toast} />
@@ -223,6 +304,91 @@ function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
           </button>
           <button type="button" className={lowering ? 'ep-btn-danger' : 'ep-btn-primary'} disabled={saving} onClick={onConfirm} style={{ minHeight: 44, padding: '0 16px' }}>
             Confirmer
+          </button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** AD-6: reason required, the context of the entry point is shown, banning an admin needs an explicit confirmation. */
+function BanDialog({ user, onCancel, onDone, onError }: { user: AdminUser; onCancel: () => void; onDone: () => void; onError: (m: string) => void }) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const [reason, setReason] = useState('');
+  const [needReason, setNeedReason] = useState(false);
+  const [confirmAdmin, setConfirmAdmin] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useModalDialog(dialogRef, onCancel, busy, cancelRef);
+
+  const isAdmin = user.role === 'admin';
+  const submit = async () => {
+    if (busy) return;
+    if (!reason.trim()) return setNeedReason(true);
+    if (isAdmin && !confirmAdmin) return;
+    setBusy(true);
+    try {
+      await banUser(user.id, { reason: reason.trim(), sourceContext: 'profil', sourceId: user.id, confirmAdmin: isAdmin || undefined });
+      onDone();
+    } catch (err) {
+      onError((err as { message?: string }).message ?? 'Le bannissement a échoué.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      <div aria-hidden="true" onClick={() => !busy && onCancel()} style={{ position: 'fixed', inset: 0, background: 'rgba(22, 19, 15, 0.65)', zIndex: 60 }} />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="ban-title"
+        aria-busy={busy}
+        style={{ position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: 61, width: 'min(460px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 32px)', overflowY: 'auto', background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 4, padding: 18 }}
+      >
+        <h3 id="ban-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '0 0 10px' }}>
+          Bannir ce compte
+        </h3>
+        <p style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 6px' }}>
+          {user.displayName} ne pourra plus se connecter, ses sessions s&apos;arrêtent tout de suite et ses contenus publics sont masqués. La personne est prévenue par e-mail avec le motif.
+        </p>
+        <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 12px' }}>Contexte : profil</p>
+        <label htmlFor="ban-reason" style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
+          Motif du bannissement
+        </label>
+        <textarea
+          id="ban-reason"
+          className="ep-input"
+          rows={4}
+          maxLength={BAN_REASON_MAX}
+          value={reason}
+          aria-invalid={needReason}
+          aria-describedby={needReason ? 'ban-reason-err' : undefined}
+          onChange={(e) => setReason(e.target.value)}
+          style={{ width: '100%', resize: 'vertical' }}
+        />
+        {needReason && (
+          <p id="ban-reason-err" role="alert" style={{ color: 'var(--red-text)', fontSize: 13, margin: '4px 0 0' }}>
+            Indiquez le motif du bannissement.
+          </p>
+        )}
+        {isAdmin && (
+          <div style={{ marginTop: 12 }}>
+            <OnBrandCheckbox checked={confirmAdmin} onChange={(e) => setConfirmAdmin(e.target.checked)} label="Je confirme vouloir bannir un compte admin" />
+          </div>
+        )}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 16 }}>
+          {busy && (
+            <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginRight: 'auto', fontSize: 13, color: 'var(--muted)' }}>
+              <Spinner /> Bannissement en cours
+            </span>
+          )}
+          <button ref={cancelRef} type="button" className="ep-btn-secondary" disabled={busy} onClick={onCancel} style={{ minHeight: 44, padding: '0 16px' }}>
+            Annuler
+          </button>
+          <button type="button" className="ep-btn-danger" disabled={busy || (isAdmin && !confirmAdmin)} onClick={() => void submit()} style={{ minHeight: 44, padding: '0 16px' }}>
+            Bannir
           </button>
         </div>
       </div>

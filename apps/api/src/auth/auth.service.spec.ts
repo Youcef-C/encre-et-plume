@@ -559,6 +559,21 @@ describe('AuthService', () => {
     });
   });
 
+  describe('login (AD-6: banned account)', () => {
+    it('403 ACCOUNT_BANNED after the credentials were proven, and no token is issued', async () => {
+      const bcrypt = await import('bcryptjs');
+      const hash = await bcrypt.hash('password123', 10);
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, passwordHash: hash, emailVerifiedAt: new Date(), bannedAt: new Date() });
+      await expect(service.login({ email: 'yuki@test.com', password: 'password123' })).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
+      await expect(service.login({ email: 'yuki@test.com', password: 'wrong-password' })).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('also refuses the post-2FA session', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.loginByAccountId('cuid-1', false)).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
+    });
+  });
+
   describe('me', () => {
     it('returns AccountSummary for existing account', async () => {
       prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);

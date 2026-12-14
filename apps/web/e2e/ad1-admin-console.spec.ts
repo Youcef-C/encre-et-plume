@@ -8,8 +8,8 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const USERS = {
   items: [
-    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z' },
-    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', createdAt: '2026-01-02T00:00:00.000Z' },
+    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
+    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', createdAt: '2026-01-02T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
   ],
   page: 1,
   pageSize: 20,

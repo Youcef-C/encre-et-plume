@@ -1,11 +1,15 @@
 import { IsIn, IsNumberString, Matches, IsOptional, IsString } from 'class-validator';
-import { USER_ROLES, type UserRole } from '@encre-et-plume/shared';
+import { ADMIN_USER_STATUSES, USER_ROLES, type AdminUserStatus, type UserRole } from '@encre-et-plume/shared';
 
 // The global ValidationPipe does not transform, so `page` arrives as a string.
 export class ListUsersQueryDto {
   @IsOptional()
   @IsIn(USER_ROLES)
   role?: UserRole;
+
+  @IsOptional()
+  @IsIn(ADMIN_USER_STATUSES)
+  status?: AdminUserStatus;
 
   @IsOptional()
   @IsString()

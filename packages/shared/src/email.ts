@@ -14,7 +14,9 @@ export type EmailTemplateKey =
   | 'data_export_ready'      // F-14: notifies when a data export archive is ready
   | 'email_change_verification' // F-18: sent to new address during email-change flow
   | 'email_change_notice'    // F-18: sent to old address after email-change commits
-  | 'support_ticket_received'; // F-21: notifies the staff inbox of a new support ticket
+  | 'support_ticket_received' // F-21: notifies the staff inbox of a new support ticket
+  | 'account_banned' // AD-6
+  | 'account_unbanned'; // AD-6
 
 export interface EmailCatalogEntry {
   key: EmailTemplateKey;
@@ -35,6 +37,8 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   email_change_verification: { key: 'email_change_verification', group: 'compte', mandatory: true }, // F-18
   email_change_notice: { key: 'email_change_notice', group: 'compte', mandatory: true }, // F-18
   support_ticket_received: { key: 'support_ticket_received', group: 'compte', mandatory: true }, // F-21 (staff inbox → skips F-15 preference check)
+  account_banned: { key: 'account_banned', group: 'moderation', mandatory: true }, // AD-6
+  account_unbanned: { key: 'account_unbanned', group: 'moderation', mandatory: true }, // AD-6
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -82,6 +86,15 @@ export interface SupportTicketReceivedEmailData {
   contextSummary: string;
 }
 
+export interface AccountBannedEmailData {
+  displayName: string;
+  reason: string;
+}
+
+export interface AccountUnbannedEmailData {
+  displayName: string;
+}
+
 /**
  * Map from EmailTemplateKey → its typed params.
  * Used by EmailService.send<K>(template: K, to, data: EmailDataByTemplate[K]).
@@ -95,4 +108,6 @@ export type EmailDataByTemplate = {
   email_change_verification: EmailChangeVerificationEmailData; // F-18
   email_change_notice: EmailChangeNoticeEmailData; // F-18
   support_ticket_received: SupportTicketReceivedEmailData; // F-21
+  account_banned: AccountBannedEmailData; // AD-6
+  account_unbanned: AccountUnbannedEmailData; // AD-6
 };

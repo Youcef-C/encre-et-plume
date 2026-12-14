@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AdminReportDetail, AdminReportsResponse } from '@encre-et-plume/shared';
+import type { AccountSummary } from '@encre-et-plume/shared';
+import { SessionContext } from '../lib/session';
 import ReportsAdmin from '../components/admin/ReportsAdmin';
 
 const api = vi.hoisted(() => ({ getAdminReports: vi.fn(), getAdminReport: vi.fn(), actOnReport: vi.fn() }));
@@ -17,7 +19,7 @@ vi.mock('next/link', () => ({
 const item = { id: 'r1', targetType: 'work', targetTitle: 'Néon Sutra', targetOwnerName: 'Aya', reason: 'spam', status: 'queued', createdAt: '2026-12-01T10:00:00.000Z' } as const;
 const LIST: AdminReportsResponse = { items: [item, { ...item, id: 'r2', targetType: 'profile', targetTitle: 'Théo M.', reason: 'usurpation', status: 'reviewing' }], total: 2, page: 1, pageSize: 20 };
 const DETAIL: AdminReportDetail = {
-  ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, history: [],
+  ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, targetBanned: false, history: [],
 };
 
 beforeEach(() => {
@@ -190,5 +192,37 @@ describe('ReportsAdmin (AD-2)', () => {
       await user.click(screen.getByRole('button', { name: 'Rétablir le contenu' }));
       expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'restore', note: undefined });
     });
+  });
+});
+
+describe('ReportsAdmin (AD-6 ban action)', () => {
+  const profile = { ...DETAIL, targetType: 'profile' as const, targetTitle: 'Théo M.', targetId: 'u9', targetPath: '/profil/theo' };
+  const panel = async (role: 'admin' | 'maintainer') => {
+    api.getAdminReport.mockResolvedValue(profile);
+    const user = userEvent.setup();
+    render(
+      <SessionContext.Provider value={{ account: { id: 'a', role } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <ReportsAdmin />
+      </SessionContext.Provider>,
+    );
+    await user.click(await screen.findByRole('button', { name: /Examiner, Profil/ }));
+    return { user, dialog: await screen.findByRole('dialog', { name: 'Examiner le signalement' }) };
+  };
+
+  it('an admin bans the reported profile: the note is the reason, confirmed first', async () => {
+    api.actOnReport.mockResolvedValue({ ...profile, status: 'resolved', targetBanned: true });
+    const { user, dialog } = await panel('admin');
+    await user.click(await within(dialog).findByRole('button', { name: 'Bannir ce compte' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez le motif');
+    await user.type(within(dialog).getByLabelText('Note interne'), 'Harcèlement');
+    await user.click(within(dialog).getByRole('button', { name: 'Bannir ce compte' }));
+    await user.click(within(await screen.findByRole('alertdialog', { name: 'Bannir ce compte ?' })).getByRole('button', { name: 'Bannir' }));
+    await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r2', { action: 'ban', note: 'Harcèlement' }));
+  });
+
+  it('is offered to an admin only, on a profile that is not banned yet', async () => {
+    const { dialog } = await panel('maintainer');
+    await within(dialog).findByText('Pub répétée');
+    expect(within(dialog).queryByRole('button', { name: 'Bannir ce compte' })).not.toBeInTheDocument();
   });
 });

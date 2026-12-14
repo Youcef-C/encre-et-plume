@@ -54,6 +54,7 @@ export class OptionalSessionGuard implements CanActivate {
 
     let epochStr: string | null;
     try {
+      if ((await this.redis.getOrThrow(`banned:${payload.sub}`)) !== null) return true; // AD-6: banned = visitor
       epochStr = await this.redis.getOrThrow(`session-epoch-ms:${payload.sub}`);
     } catch {
       req.identityDegraded = true;

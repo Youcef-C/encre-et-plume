@@ -58,8 +58,9 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
  * claim = « Prendre en charge », dismiss = « Rejeter », resolve = « Marquer comme traité » (note required).
  * AD-5, comment and review targets only: hide = « Masquer le contenu » and remove = « Supprimer le contenu »
  * (both close the report, note required), restore = « Rétablir le contenu » (any status, report unchanged).
+ * AD-6, profile targets only: ban = « Bannir l'auteur » (admin only, closes the report, the note is the ban reason).
  */
-export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve', 'hide', 'remove', 'restore'] as const;
+export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve', 'hide', 'remove', 'restore', 'ban'] as const;
 export type ReportAction = (typeof REPORT_ACTIONS)[number];
 export const REPORT_NOTE_MAX = 1000;
 
@@ -98,6 +99,8 @@ export interface AdminReportDetail extends AdminReportItem {
   resolutionNote: string | null;
   /** AD-5: current state of a reported comment or review (null for other targets, or when it is gone). */
   targetStatus: ModerationStatus | null;
+  /** AD-6: a reported profile whose account is banned. */
+  targetBanned: boolean;
   history: AdminReportHistoryEntry[];
 }
 export interface ReportActionRequest {

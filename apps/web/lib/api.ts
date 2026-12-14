@@ -189,11 +189,12 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
 
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
-import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, UserRole as AdminUserRole } from '@encre-et-plume/shared';
+import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, AdminUserStatus, BanRequest, UnbanRequest, UserRole as AdminUserRole } from '@encre-et-plume/shared';
 
-export const getAdminUsers = (q: { role?: AdminUserRole; search?: string; page?: number }): Promise<AdminUsersResponse> => {
+export const getAdminUsers = (q: { role?: AdminUserRole; status?: AdminUserStatus; search?: string; page?: number }): Promise<AdminUsersResponse> => {
   const params = new URLSearchParams();
   if (q.role) params.set('role', q.role);
+  if (q.status) params.set('status', q.status);
   if (q.search) params.set('search', q.search);
   if (q.page && q.page > 1) params.set('page', String(q.page));
   const qs = params.toString();
@@ -202,6 +203,13 @@ export const getAdminUsers = (q: { role?: AdminUserRole; search?: string; page?:
 
 export const changeUserRole = (userId: string, role: AdminUserRole): Promise<AdminAccountSummary> =>
   request<AdminAccountSummary>(`/admin/users/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
+
+// AD-6: ban / unban (204, admin only; the API answers 409 for the last admin or a repeat).
+export const banUser = (userId: string, body: BanRequest): Promise<void> =>
+  request<void>(`/admin/users/${encodeURIComponent(userId)}/ban`, { method: 'POST', body: JSON.stringify(body) });
+
+export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void> =>
+  request<void>(`/admin/users/${encodeURIComponent(userId)}/unban`, { method: 'POST', body: JSON.stringify(body) });
 
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {

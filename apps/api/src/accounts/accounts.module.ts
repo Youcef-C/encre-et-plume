@@ -3,6 +3,8 @@ import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { AccountsController, AdminUsersController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
+import { BansService } from './bans.service';
+import { EmailModule } from '../email/email.module';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,6 +17,7 @@ import { BlocksModule } from '../blocks/blocks.module';
   imports: [
     MediaModule, // exports MediaService → AccountsService.setAvatar
     ConnectionsModule, // MC-13: connectedIds for reachable-user search
+    EmailModule, // AD-6: ban notice
     BlocksModule, // MC-13: blockedPairIds for reachable-user search
     JwtModule.register({
       secret: getJwtSecret(),
@@ -22,6 +25,7 @@ import { BlocksModule } from '../blocks/blocks.module';
     }),
   ],
   controllers: [AccountsController, AdminUsersController],
-  providers: [AccountsService, SessionGuard, RolesGuard, PrismaService, RedisService],
+  providers: [AccountsService, BansService, SessionGuard, RolesGuard, PrismaService, RedisService],
+  exports: [BansService], // AD-2: the report « Bannir » action
 })
 export class AccountsModule {}
