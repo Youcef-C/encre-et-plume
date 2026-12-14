@@ -73,7 +73,7 @@ export default function CalendrierClient() {
     () => api.getReleases({ from: period.start.toISOString(), to: period.end.toISOString(), scope: account ? scope : 'all', genre, format }),
     fetchKey,
   );
-  const items = feed.data?.items ?? [];
+  const items = useMemo(() => feed.data?.items ?? [], [feed.data]);
   const byDay = useMemo(() => {
     const m = new Map<string, ReleaseItem[]>();
     for (const i of items) m.set(dayKey(new Date(i.releaseAt)), [...(m.get(dayKey(new Date(i.releaseAt))) ?? []), i]);
