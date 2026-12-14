@@ -1,0 +1,95 @@
+import { ConflictException } from '@nestjs/common';
+import { canPublishChapter, chapterPublishBlockers, plancheArt, type PublishBlocker, type PublishChapterRequest } from '@encre-et-plume/shared';
+import type { PrismaService } from '../prisma/prisma.service';
+import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
+
+/** What the publish gate reads per board page: stage, files (for `plancheArt`) and the open
+ *  corrections on the current version, the same against-current rule the board card counts. */
+const PUBLISH_PAGE_SELECT = {
+  id: true,
+  title: true,
+  stage: true,
+  assetLinks: { select: { asset: { select: { kind: true, type: true, filename: true, mediaId: true } } } },
+  corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true, asset: { select: { currentVersion: true } } } },
+} as const;
+
+type PublishPageRow = {
+  id: string;
+  title: string;
+  stage: string;
+  assetLinks: { asset: { kind: string | null; type: string; filename: string; mediaId: string } }[];
+  corrections: OpenCorrectionRow[];
+};
+
+export type PublishOptions = Pick<PublishChapterRequest, 'premium' | 'allowComments' | 'allowOffline' | 'readingVersion' | 'notifyFollowers'>;
+
+/**
+ * The publish gate + commit, shared by POST /chapters/:id/publish (a member's click) and the rhythm's
+ * automatic next release (no member): the checklist is re-run on the database; if it blocks, nothing is
+ * written and the blockers come back. Otherwise, in ONE transaction, the reader planches are rebuilt,
+ * the chapter goes `published` (live) or `scheduled`, and the œuvre enters the catalog.
+ */
+export async function commitChapterPublish(
+  prisma: PrismaService,
+  chapter: { id: string; workId: string; coverImage: string | null; resume: string | null },
+  body: PublishOptions,
+  publishAt: Date,
+  now: Date,
+  live: boolean,
+  rhythm?: string,
+): Promise<{ blockers: PublishBlocker[] } | { planches: number }> {
+  const chapterId = chapter.id;
+  const pages = (await prisma.page.findMany({
+    where: { chapterId },
+    orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+    select: PUBLISH_PAGE_SELECT,
+  })) as unknown as PublishPageRow[];
+  const checked = pages.map((p) => {
+    const art = plancheArt(p.assetLinks.map((l) => l.asset));
+    return { page: p, art, stage: p.stage, openCorrectionCount: tallyAgainstCurrent(p.corrections), hasArt: art !== null };
+  });
+  const blockers = chapterPublishBlockers({ pages: checked, coverImage: chapter.coverImage, resume: chapter.resume });
+  if (!canPublishChapter(blockers, body.readingVersion, pages.length)) return { blockers };
+
+  // The reader keeps the media KEY (private asset → signed at read time by DR-4, public → its URL).
+  const media = (await prisma.media.findMany({
+    where: { id: { in: checked.map((c) => c.art!.mediaId) } },
+    select: { id: true, bucketKey: true, variants: true },
+  })) as unknown as { id: string; bucketKey: string; variants: Record<string, string> | null }[];
+  const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
+
+  await prisma.$transaction(async (tx) => {
+    // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its
+    // offline check and our commit; once that delete has committed the row no longer matches.
+    const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+    if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+    await tx.planche.deleteMany({ where: { chapterId } });
+    await tx.planche.createMany({
+      data: checked.map((c, i) => ({
+        workId: chapter.workId,
+        chapterId,
+        image: imageOf.get(c.art!.mediaId) ?? null,
+        caption: c.page.title,
+        order: i,
+      })),
+    });
+    await tx.chapter.update({
+      where: { id: chapterId },
+      data: {
+        status: live ? 'published' : 'scheduled',
+        publishAt,
+        premium: Boolean(body.premium),
+        allowComments: Boolean(body.allowComments),
+        allowOffline: Boolean(body.allowOffline),
+        readingVersion: Boolean(body.readingVersion),
+        notifyFollowers: Boolean(body.notifyFollowers),
+        announcedAt: null,
+      },
+    });
+    if (rhythm) await tx.project.updateMany({ where: { workId: chapter.workId }, data: { rhythm } });
+    await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
+    // CS-14: a one-shot is Terminé as soon as it is online.
+    await tx.work.updateMany({ where: { id: chapter.workId, format: 'One-shot', complete: false }, data: { complete: true } });
+  });
+  return { planches: checked.length };
+}

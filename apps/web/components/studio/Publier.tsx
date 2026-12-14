@@ -219,8 +219,38 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
     setBusy('publish');
     setMsg(null);
     try {
-      const res = await publishChapter(chapter.id, { ...options, notifyFollowers, ...(future ? { publishAt: whenDate.toISOString() } : {}) });
+      const res = await publishChapter(chapter.id, { ...options, notifyFollowers, ...(rhythm ? { cadence: rhythm } : {}), ...(future ? { publishAt: whenDate.toISOString() } : {}) });
       setMsg({ ok: true, text: res.status === 'published' ? 'Le chapitre est en ligne.' : `Sortie programmée le ${whenLabel(res.publishAt)}.` });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: apiErrorMessage(e, 'La publication n’a pas abouti. Réessayez.') });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  // CS-9: the other chapters still to come, each with « Publier maintenant » / « Programmer » (same endpoint;
+  // the server re-runs the checklist, so a chapter that is not ready answers with its refusal).
+  const others = ws.chapters.filter((c) => c.id !== chapter.id && c.status !== 'published');
+  async function releaseOther(c: WorkspaceChapter, mode: 'now' | 'scheduled') {
+    setMsg(null);
+    const slot = mode === 'scheduled' ? slotFor(rhythm || null) : null;
+    if (mode === 'scheduled' && !slot) {
+      setMsg({ ok: false, text: 'Choisissez un rythme pour programmer une série de chapitres.' });
+      return;
+    }
+    setBusy('publish');
+    try {
+      const res = await publishChapter(c.id, {
+        premium: !!c.premium,
+        allowComments: c.allowComments ?? true,
+        allowOffline: !!c.allowOffline,
+        readingVersion: !!c.readingVersion,
+        notifyFollowers: true,
+        ...(rhythm ? { cadence: rhythm } : {}),
+        ...(slot ? { publishAt: slot.toISOString() } : {}),
+      });
+      setMsg({ ok: true, text: res.status === 'published' ? `${chapterLabel(c)} est en ligne.` : `${chapterLabel(c)}, sortie programmée le ${whenLabel(res.publishAt)}.` });
       reload();
     } catch (e) {
       setMsg({ ok: false, text: apiErrorMessage(e, 'La publication n’a pas abouti. Réessayez.') });
@@ -434,6 +464,33 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
               Modifier la fiche du chapitre
             </Link>
           </section>
+
+          {others.length > 0 && (
+            <section className="ep-pub-card" style={{ padding: 16 }} aria-label="Autres chapitres">
+              <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: '0 0 11px' }}>Autres chapitres</h2>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {others.map((c) => (
+                  <li key={c.id} style={{ fontSize: 12, lineHeight: 1.45 }}>
+                    <b>{chapterLabel(c)}</b>
+                    <br />
+                    <span style={{ color: 'var(--muted2)' }}>
+                      {c.status === 'scheduled' && c.publishAt ? `Programmé le ${whenLabel(c.publishAt)}` : 'Pas encore programmé'}
+                    </span>
+                    {canManage && (
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+                        <button type="button" className="ep-btn-compact ep-btn-compact--secondary" disabled={busy !== null} onClick={() => void releaseOther(c, 'now')}>
+                          Publier maintenant
+                        </button>
+                        <button type="button" className="ep-btn-compact ep-btn-compact--secondary" disabled={busy !== null} onClick={() => void releaseOther(c, 'scheduled')}>
+                          Programmer
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
 
           <section className="ep-pub-card" style={{ padding: 16, flex: 1 }}>
             <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: '0 0 11px' }}>Dernière publication</h2>

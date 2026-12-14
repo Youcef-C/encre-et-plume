@@ -339,5 +339,17 @@ describe('LoginForm', () => {
       await loginWith('//evil.example');
       expect(mockPush).toHaveBeenCalledWith('/');
     });
+    it.each(['/\t/evil.com', '/\n/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com'])('rejects %j', async (raw) => {
+      await loginWith(raw);
+      expect(mockPush).toHaveBeenCalledWith('/');
+    });
+    it('keeps path, query and hash', async () => {
+      await loginWith('/projets?x=1#y');
+      expect(mockPush).toHaveBeenCalledWith('/projets?x=1#y');
+    });
+    it('keeps an encoded slash as data', async () => {
+      await loginWith('/%09/evil.com');
+      expect(mockPush).toHaveBeenCalledWith('/%09/evil.com');
+    });
   });
 });

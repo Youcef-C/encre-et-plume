@@ -86,6 +86,38 @@ describe('Publier — CS-9 rythme', () => {
   });
 });
 
+describe('Publier — CS-9 autres chapitres', () => {
+  const withThird = (ws: ProjectWorkspaceResponse, rhythm: string | null) => {
+    ws.chapters.push({ id: 'c3', number: 3, title: 'Le large', status: 'draft', plancheCount: 1, targetPages: 18, progressPct: 0 } as WorkspaceChapter);
+    ws.chapters[0] = { ...ws.chapters[0]!, status: 'scheduled', publishAt: '2099-01-05T10:00:00.000Z' };
+    (ws as unknown as { rhythm: string | null }).rhythm = rhythm;
+    return ws;
+  };
+
+  it('lists the other chapters; « Programmer » without a rhythm asks for one and publishes nothing', async () => {
+    workspace = withThird(makeWorkspace(READY), null);
+    const user = userEvent.setup();
+    render(<Publier />);
+    const list = screen.getByRole('region', { name: 'Autres chapitres' });
+    await user.click(within(list).getAllByRole('button', { name: 'Programmer' })[0]!);
+    expect(await screen.findByText(/Choisissez un rythme/)).toBeInTheDocument();
+    expect(mocked.publishChapter).not.toHaveBeenCalled();
+  });
+
+  it('« Programmer » sends the rhythm slot and the cadence; « Publier maintenant » sends no date', async () => {
+    workspace = withThird(makeWorkspace(READY), 'Un chapitre par semaine');
+    mocked.publishChapter!.mockResolvedValue({ status: 'scheduled', publishAt: '2099-01-12T10:00:00.000Z', planches: 1 });
+    const user = userEvent.setup();
+    render(<Publier />);
+    const list = screen.getByRole('region', { name: 'Autres chapitres' });
+    await user.click(within(list).getAllByRole('button', { name: 'Programmer' })[1]!);
+    await waitFor(() => expect(mocked.publishChapter).toHaveBeenCalledWith('c3', expect.objectContaining({ cadence: 'Un chapitre par semaine', publishAt: expect.stringMatching(/^2099-01-1[12]/) })));
+    await user.click(within(list).getAllByRole('button', { name: 'Publier maintenant' })[1]!);
+    const last = mocked.publishChapter!.mock.calls.at(-1)![1] as Record<string, unknown>;
+    expect(last['publishAt']).toBeUndefined();
+  });
+});
+
 describe('Publier — checklist', () => {
   it('draws the head, every row, and an enabled « Publier le chapitre » when nothing blocks', () => {
     render(<Publier />);

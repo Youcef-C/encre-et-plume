@@ -23,6 +23,7 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
       type: data.type,
       refId: data.refId,
       sourceUserId: data.sourceUserId,
+      message: data.message,
     });
   }
 }

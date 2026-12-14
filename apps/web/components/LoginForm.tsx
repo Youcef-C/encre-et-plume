@@ -26,9 +26,17 @@ function validate(email: string, password: string): FieldErrors {
   return errors;
 }
 
-// Same-origin relative path only ("/x", never "//host" or "/\\host" or a scheme); else home.
+// Same-origin relative path only. Parsed the way the browser will (tabs/newlines are stripped by URL
+// parsing, so "/\t/evil.com" would become "//evil.com"): any control char is refused, and the result
+// must stay on our origin. Else home.
 export function safeRedirect(raw: string | null): string {
-  return raw && /^\/(?![/\\])/.test(raw) && !/[\r\n]/.test(raw) ? raw : '/';
+  if (!raw || !raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+  try {
+    const url = new URL(raw, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/';
+  } catch {
+    return '/';
+  }
 }
 
 const redirectTarget = () => safeRedirect(new URLSearchParams(window.location.search).get('redirect'));
