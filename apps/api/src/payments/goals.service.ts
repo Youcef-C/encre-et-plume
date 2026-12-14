@@ -7,6 +7,7 @@ import {
   type UpdateFundingGoalRequest,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
@@ -19,6 +20,7 @@ export class GoalsService {
     private readonly prisma: PrismaService,
     private readonly ageGate: AgeGateService,
     private readonly blocks: BlocksService,
+    private readonly redis: RedisService,
   ) {}
 
   async list(viewerId: string | undefined, scope: SupportScope, scopeId: string, identityDegraded = false): Promise<FundingGoalsResponse> {
@@ -32,18 +34,26 @@ export class GoalsService {
 
   async create(accountId: string, dto: CreateFundingGoalRequest): Promise<FundingGoalsResponse> {
     const { scope, scopeId } = dto;
-    this.assertOwner(await this.target(scope, scopeId), accountId);
+    const target = await this.target(scope, scopeId);
+    this.assertOwner(target, accountId);
     const title = cleanTitle(dto.title);
-    const count = await this.prisma.fundingGoal.count({ where: where(scope, scopeId) });
-    if (count >= MAX_FUNDING_GOALS) throw new BadRequestException(`Vous avez déjà ${MAX_FUNDING_GOALS} objectifs, le maximum.`);
-    await this.prisma.fundingGoal.create({
-      data: { ...(scope === 'project' ? { workId: scopeId } : { accountId: scopeId }), title, description: dto.description.trim(), targetCents: dto.targetCents, order: count },
+    // Count, cap and insert under a row lock on the scope's owner row (transaction-scoped, PgBouncer-safe):
+    // two concurrent creates cannot both pass the cap or take the same order.
+    await this.prisma.$transaction(async (tx) => {
+      if (scope === 'project') await tx.$queryRaw`SELECT id FROM "Work" WHERE id = ${scopeId}::uuid FOR UPDATE`;
+      else await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ${scopeId}::uuid FOR UPDATE`;
+      const count = await tx.fundingGoal.count({ where: where(scope, scopeId) });
+      if (count >= MAX_FUNDING_GOALS) throw new BadRequestException(`Vous avez déjà ${MAX_FUNDING_GOALS} objectifs, le maximum.`);
+      await tx.fundingGoal.create({
+        data: { ...(scope === 'project' ? { workId: scopeId } : { accountId: scopeId }), title, description: dto.description.trim(), targetCents: dto.targetCents, order: count },
+      });
     });
+    await this.dropWorkCache(target);
     return this.list(accountId, scope, scopeId);
   }
 
   async update(accountId: string, id: string, dto: UpdateFundingGoalRequest): Promise<FundingGoalsResponse> {
-    const { goal, scope, scopeId } = await this.owned(accountId, id);
+    const { goal, scope, scopeId, target } = await this.owned(accountId, id);
     const data: { title?: string; description?: string; targetCents?: number } = {};
     if (dto.title !== undefined) data.title = cleanTitle(dto.title);
     if (dto.description !== undefined) data.description = dto.description.trim();
@@ -60,14 +70,21 @@ export class GoalsService {
         for (const [order, goalId] of ids.entries()) await tx.fundingGoal.update({ where: { id: goalId }, data: { order } });
       }
     });
+    await this.dropWorkCache(target);
     return this.list(accountId, scope, scopeId);
   }
 
   /** A goal carries no money, so it is really deleted (« ✕ »). */
   async remove(accountId: string, id: string): Promise<FundingGoalsResponse> {
-    const { goal, scope, scopeId } = await this.owned(accountId, id);
+    const { goal, scope, scopeId, target } = await this.owned(accountId, id);
     await this.prisma.fundingGoal.delete({ where: { id: goal.id } });
+    await this.dropWorkCache(target);
     return this.list(accountId, scope, scopeId);
+  }
+
+  /** The work page (cached 60 s, WorksService) shows the goals: drop it so the aside card is not stale. */
+  private async dropWorkCache(target: SupportTarget): Promise<void> {
+    if (target.workSlug) await this.redis.del(`work:${target.workSlug}`).catch(() => {});
   }
 
   private async owned(accountId: string, id: string) {
@@ -76,8 +93,9 @@ export class GoalsService {
     const scope: SupportScope = goal.workId ? 'project' : 'profile';
     const scopeId = (goal.workId ?? goal.accountId) as string;
     // A goal on an unpublished work or an erased account answers the same 404 as an unknown one.
-    this.assertOwner(await this.target(scope, scopeId, 'Objectif introuvable'), accountId);
-    return { goal, scope, scopeId };
+    const target = await this.target(scope, scopeId, 'Objectif introuvable');
+    this.assertOwner(target, accountId);
+    return { goal, scope, scopeId, target };
   }
 
   private async target(scope: SupportScope, scopeId: string, message = 'Soutien introuvable'): Promise<SupportTarget> {

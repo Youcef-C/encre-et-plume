@@ -1,12 +1,13 @@
 import type { SupportScope, FundingGoalDto } from '@encre-et-plume/shared';
+import { liveSubscription } from './entitlement';
 import type { PrismaService } from '../prisma/prisma.service';
 
 /**
- * MR-2: what a scope earns each month = the sum of its ACTIVE subscriptions' tier prices. A soft-deleted
+ * MR-2: what a scope earns each month = the sum of its LIVE subscriptions' (entitlement.ts: active and not past their period end) tier prices. A soft-deleted
  * tier still counts (its subscribers keep paying it). Two queries, however many tiers.
  */
 export async function currentMonthlyCents(db: Pick<PrismaService, 'subscription' | 'supportTier'>, scope: SupportScope, scopeId: string): Promise<number> {
-  const counts = await db.subscription.groupBy({ by: ['tierId'], where: { scope, scopeId, status: 'active' }, _count: { _all: true } });
+  const counts = await db.subscription.groupBy({ by: ['tierId'], where: { scope, scopeId, ...liveSubscription() }, _count: { _all: true } });
   if (counts.length === 0) return 0;
   const tiers = await db.supportTier.findMany({ where: { id: { in: counts.map((c) => c.tierId) } }, select: { id: true, priceCents: true } });
   const price = new Map(tiers.map((t) => [t.id, t.priceCents]));

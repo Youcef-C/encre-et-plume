@@ -7,7 +7,10 @@ const WORK = { slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 
 const row = (id: string, order: number, extra: Record<string, unknown> = {}) => ({ id, workId: 'work-1', accountId: null, title: `Objectif ${id}`, description: '', targetCents: 30000, order, ...extra });
 
 function makeDeps() {
-  const tx = { fundingGoal: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) } };
+  const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    fundingGoal: { update: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0), create: jest.fn().mockResolvedValue({}) },
+  };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
     work: { findFirst: jest.fn().mockResolvedValue(WORK) },
@@ -24,7 +27,8 @@ function makeDeps() {
   };
   const ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
   const blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
-  return { tx, prisma, ageGate, blocks, service: new GoalsService(prisma as never, ageGate as never, blocks as never) };
+  const redis = { del: jest.fn().mockResolvedValue(1) };
+  return { tx, prisma, ageGate, blocks, redis, service: new GoalsService(prisma as never, ageGate as never, blocks as never, redis as never) };
 }
 const INPUT = { title: 'Impression papier', description: 'Un premier tirage', targetCents: 30000 };
 
@@ -34,7 +38,7 @@ describe('currentMonthlyCents / goalDto', () => {
     prisma.subscription.groupBy.mockResolvedValue([{ tierId: 'a', _count: { _all: 2 } }, { tierId: 'b', _count: { _all: 1 } }]);
     prisma.supportTier.findMany.mockResolvedValue([{ id: 'a', priceCents: 300 }, { id: 'b', priceCents: 1200 }]);
     expect(await currentMonthlyCents(prisma as never, 'project', 'work-1')).toBe(1800);
-    expect(prisma.subscription.groupBy.mock.calls[0][0].where).toEqual({ scope: 'project', scopeId: 'work-1', status: 'active' });
+    expect(prisma.subscription.groupBy.mock.calls[0][0].where).toEqual({ scope: 'project', scopeId: 'work-1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } });
     expect(goalDto({ id: 'g', title: 't', description: '', targetCents: 3600 }, 1800).pct).toBe(50);
     expect(goalDto({ id: 'g', title: 't', description: '', targetCents: 1000 }, 1800).pct).toBe(100);
   });
@@ -81,20 +85,22 @@ describe('GoalsService.list', () => {
 
 describe('GoalsService writes', () => {
   it('create: owner only, trims, appends at the end, scope column follows the scope', async () => {
-    const { service, prisma } = makeDeps();
-    prisma.fundingGoal.count.mockResolvedValue(2);
+    const { service, prisma, tx, redis } = makeDeps();
+    tx.fundingGoal.count.mockResolvedValue(2);
     await service.create('acc-owner', { scope: 'project', scopeId: 'work-1', ...INPUT, title: '  Impression  ' });
-    expect(prisma.fundingGoal.create).toHaveBeenCalledWith({ data: { workId: 'work-1', title: 'Impression', description: 'Un premier tirage', targetCents: 30000, order: 2 } });
+    expect(tx.$queryRaw).toHaveBeenCalled(); // the scope row lock
+    expect(redis.del).toHaveBeenCalledWith('work:lames-de-brume');
+    expect(tx.fundingGoal.create).toHaveBeenCalledWith({ data: { workId: 'work-1', title: 'Impression', description: 'Un premier tirage', targetCents: 30000, order: 2 } });
     await service.create('acc-1', { scope: 'profile', scopeId: 'acc-1', ...INPUT });
-    expect(prisma.fundingGoal.create.mock.calls[1][0].data).toMatchObject({ accountId: 'acc-1' });
+    expect(tx.fundingGoal.create.mock.calls[1][0].data).toMatchObject({ accountId: 'acc-1' });
     await expect(service.create('intrus', { scope: 'project', scopeId: 'work-1', ...INPUT })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.create('acc-owner', { scope: 'project', scopeId: 'work-1', ...INPUT, title: '   ' })).rejects.toBeInstanceOf(BadRequestException);
   });
   it('create: bounded per scope', async () => {
-    const { service, prisma } = makeDeps();
-    prisma.fundingGoal.count.mockResolvedValue(MAX_FUNDING_GOALS);
+    const { service, tx } = makeDeps();
+    tx.fundingGoal.count.mockResolvedValue(MAX_FUNDING_GOALS);
     await expect(service.create('acc-owner', { scope: 'project', scopeId: 'work-1', ...INPUT })).rejects.toBeInstanceOf(BadRequestException);
-    expect(prisma.fundingGoal.create).not.toHaveBeenCalled();
+    expect(tx.fundingGoal.create).not.toHaveBeenCalled();
   });
   it('update: owner only; edits fields; order renumbers the scope', async () => {
     const { service, prisma, tx } = makeDeps();
@@ -109,12 +115,13 @@ describe('GoalsService writes', () => {
     await expect(service.update('acc-owner', 'nope', {})).rejects.toBeInstanceOf(NotFoundException);
   });
   it('delete: owner only; the goal row is removed', async () => {
-    const { service, prisma } = makeDeps();
+    const { service, prisma, redis } = makeDeps();
     prisma.fundingGoal.findFirst.mockResolvedValue(row('g1', 0));
     await expect(service.remove('intrus', 'g1')).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.fundingGoal.delete).not.toHaveBeenCalled();
     await service.remove('acc-owner', 'g1');
     expect(prisma.fundingGoal.delete).toHaveBeenCalledWith({ where: { id: 'g1' } });
+    expect(redis.del).toHaveBeenCalledWith('work:lames-de-brume');
   });
   it('a goal on a work that is no longer public answers 404, even for its owner', async () => {
     const { service, prisma } = makeDeps();
