@@ -137,6 +137,10 @@ model Account {
   emailVerifiedAt            DateTime? // F-11: null = unverified; set on confirmation
   birthdate                  DateTime?                 @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
+  bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
+  sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
+  sanctionsIssued            Sanction[]                @relation("SanctionActor")
+  sanctionsLifted            Sanction[]                @relation("SanctionLifter")
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
   notificationsReceived      Notification[]            @relation("NotifRecipient")
@@ -211,6 +215,7 @@ model Account {
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
+  @@index([bannedAt]) // AD-6: status filter of the admin user list
 }
 
 // ── F-10 Media model ──────────────────────────────────────────────────────────
@@ -1887,6 +1892,7 @@ model Report {
   resolutionNote   String?
   actions          ReportAction[]
   moderationActions ModerationAction[]
+  sanctions Sanction[] // AD-6
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -1923,10 +1929,43 @@ model ModerationAction {
   actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
   reportId   String?  @db.Uuid // set when a report decision triggered it (AD-2)
   report     Report?  @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  sanctionId String?  @db.Uuid // AD-6: set when a ban hid this content (the unban restores exactly these)
+  sanction   Sanction? @relation(fields: [sanctionId], references: [id], onDelete: SetNull)
   createdAt  DateTime @default(now())
 
   @@index([targetType, targetId, createdAt])
   @@index([actorId])
+  @@index([reportId])
+  @@index([sanctionId])
+}
+
+// ── AD-6: a sanction on an account (type 'ban' today; AD-13 adds warning / suspension on the same row) ───
+// Append-only history: a row is never deleted, lifting only fills liftedBy/liftedAt/liftReason. endsAt null = until lifted.
+// Partial unique index "Sanction_active_ban" (one active ban per account), raw SQL in migration 20261216200000.
+model Sanction {
+  id            String             @id @default(uuid(7)) @db.Uuid
+  userId        String?            @db.Uuid // SetNull: the history survives a hard account delete
+  user          Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
+  type          String             @default("ban")
+  reason        String
+  sourceContext String? // profil | oeuvre | illustration: where the ban was triggered
+  sourceId      String?  @db.Uuid
+  startsAt      DateTime           @default(now())
+  endsAt        DateTime?
+  actorId       String?            @db.Uuid
+  actor         Account?           @relation("SanctionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId      String?            @db.Uuid // set when a report decision triggered it (AD-2)
+  report        Report?            @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  liftedById    String?            @db.Uuid
+  liftedBy      Account?           @relation("SanctionLifter", fields: [liftedById], references: [id], onDelete: SetNull)
+  liftedAt      DateTime?
+  liftReason    String?
+  createdAt     DateTime           @default(now())
+  moderationActions ModerationAction[]
+
+  @@index([userId, startsAt])
+  @@index([actorId])
+  @@index([liftedById])
   @@index([reportId])
 }
 

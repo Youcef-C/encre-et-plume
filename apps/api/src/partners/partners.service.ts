@@ -78,14 +78,14 @@ export class PartnersService {
   private buildWhere(input: PartnersServiceInput, viewerAccountId: string): Record<string, any> {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const where: Record<string, any> = {
-      account: { deletedAt: null }, // tombstoned out; AD-6 ban flag joins here later
+      account: { deletedAt: null, bannedAt: null }, // tombstoned and banned accounts are out
       accountId: { not: viewerAccountId }, // own card excluded
       NOT: { creatorRoles: { isEmpty: true } }, // creator-role holders only = "public creator profile"
     };
     if (input.role) where['creatorRoles'] = { has: input.role };
     if (input.availability) where['availability'] = input.availability;
     // CS-1 invite search: match the account's displayName (case-insensitive contains), AND with facets.
-    if (input.q?.trim()) where['account'] = { deletedAt: null, displayName: { contains: input.q.trim(), mode: 'insensitive' } };
+    if (input.q?.trim()) where['account'] = { deletedAt: null, bannedAt: null, displayName: { contains: input.q.trim(), mode: 'insensitive' } };
     // OR within a facet (any selected genre / location), AND across facets — catalog precedent.
     if (input.genres?.length) where['tags'] = { hasSome: input.genres.map((id) => catalogGenreLabel(id)) };
     if (input.locations?.length) {

@@ -516,10 +516,16 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('BE-4: issueSessionToken returns a signed JWT string', () => {
-      const token = (service as unknown as { issueSessionToken: (id: string) => string }).issueSessionToken('cuid-1');
+    it('BE-4: issueSessionToken returns a signed JWT string', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const token = await service.issueSessionToken('cuid-1');
       expect(typeof token).toBe('string');
       expect(token).toBe('jwt-token'); // matches jwtService.sign mock
+    });
+
+    it('AD-6: issueSessionToken refuses a banned account (e-mail confirmation gives no session)', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.issueSessionToken('cuid-1')).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
     });
 
     it('F-13: login result has needsCguReconsent: false (default — live flag only on /me)', async () => {
@@ -556,6 +562,21 @@ describe('AuthService', () => {
           error: 'INVALID_CREDENTIALS',
         });
       }
+    });
+  });
+
+  describe('login (AD-6: banned account)', () => {
+    it('403 ACCOUNT_BANNED after the credentials were proven, and no token is issued', async () => {
+      const bcrypt = await import('bcryptjs');
+      const hash = await bcrypt.hash('password123', 10);
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, passwordHash: hash, emailVerifiedAt: new Date(), bannedAt: new Date() });
+      await expect(service.login({ email: 'yuki@test.com', password: 'password123' })).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
+      await expect(service.login({ email: 'yuki@test.com', password: 'wrong-password' })).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('also refuses the post-2FA session', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.loginByAccountId('cuid-1', false)).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
     });
   });
 

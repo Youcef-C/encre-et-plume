@@ -28,6 +28,7 @@ import { getProfile, getProfileCollections, updateMyProfile, setAvatar, buildSrc
 import { apiErrorMessage } from '../lib/apiError';
 import { useFetchState, useOverride } from '../lib/useFetchState';
 import { useSession } from '../lib/session';
+import { canBan, useBan } from './moderation/BanDialog';
 import { coverStyle } from '../lib/cover';
 import ProfileTags from './ProfileTags';
 import ProfileTabs, { type ProfileTab } from './ProfileTabs';
@@ -224,6 +225,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const [blockedOverride, setBlockedOverride] = useState<boolean | null>(null);
 
   const isOwner = !!account && account.slug === slug;
+  const ban = useBan('profil');
 
   const hasBlocked = blockedOverride ?? Boolean(feed.data?.viewerHasBlocked);
 
@@ -948,6 +950,13 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
               onFollowChange={(viewerIsFollowing, followers) => setFollowEdit({ slug, viewerIsFollowing, followers })}
             />
           )}
+          {/* AD-6: the admin entry point (the API re-checks the role). */}
+          {!isOwner && canBan(account) && (
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir ce compte, ${profile.displayName}`} onClick={() => ban.open([{ id: profile.userId, name: profile.displayName }], profile.userId)} style={{ fontSize: 12, padding: '10px 14px' }}>
+              Bannir ce compte
+            </button>
+          )}
+          {ban.element}
         </div>
       </div>
 

@@ -72,7 +72,7 @@ export class ProfilesService {
       where: { profileSlug: slug },
       include: { profile: true },
     });
-    if (!account) throw new NotFoundException();
+    if (!account || account.bannedAt) throw new NotFoundException(); // AD-6: a banned profile is not public
     // PUB-4: real follower count (everyone sees it) + the viewer's own follow flag below.
     const composed = this.compose(account, account.profile);
     const base = { ...composed, counters: { ...composed.counters, followers: await this.follows.countFollowers(account.id) } };
@@ -160,8 +160,8 @@ export class ProfilesService {
    * publiées" grouped section. Public — no viewer gating (collections are public œuvres).
    */
   async getCollections(slug: string): Promise<ProfileCollectionsResponse> {
-    const account = await this.prisma.account.findUnique({ where: { profileSlug: slug }, select: { id: true } });
-    if (!account) throw new NotFoundException();
+    const account = await this.prisma.account.findUnique({ where: { profileSlug: slug }, select: { id: true, bannedAt: true } });
+    if (!account || account.bannedAt) throw new NotFoundException();
 
     const [works, illustrations] = await Promise.all([
       this.prisma.work.findMany({

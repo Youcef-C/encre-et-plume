@@ -1616,6 +1616,23 @@ async function seedModeration() {
   });
 }
 
+// AD-6: one banned account (no published content) so the « Utilisateurs » console's « Banni » filter and the
+// Débannir action have a real case. Idempotent: the account is upserted, the sanction only created when it has none.
+async function seedBan() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  if (!admin) return;
+  const at = new Date('2026-12-01T10:00:00Z');
+  const account = await prisma.account.upsert({
+    where: { email: 'lucas.perrin@seed.encre-et-plume.local' },
+    create: { email: 'lucas.perrin@seed.encre-et-plume.local', displayName: 'Lucas Perrin', passwordHash: bcrypt.hashSync('password123', 10), profileSlug: 'ad6-lucas-perrin', birthdate: new Date('1998-06-12'), emailVerifiedAt: at, bannedAt: at },
+    update: {},
+  });
+  if (await prisma.sanction.findFirst({ where: { userId: account.id }, select: { id: true } })) return;
+  await prisma.sanction.create({
+    data: { userId: account.id, type: 'ban', reason: "Messages injurieux répétés envers d'autres membres, malgré deux avertissements.", sourceContext: 'profil', sourceId: account.id, startsAt: at, actorId: admin.id },
+  });
+}
+
 // AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
 // and one already approved, idempotent (a request per account is only created when it has none).
 // PE-5: a fortnight of daily reads per public work (the F-23 rollup series), the last week climbing for
@@ -1740,6 +1757,7 @@ main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
+  .then(() => seedBan().catch((err) => console.warn('[seed] ban failed (non-fatal):', err.message)))
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))

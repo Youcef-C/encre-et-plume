@@ -28,6 +28,7 @@ vi.mock('../lib/api', () => ({
   buildSrcSet: vi.fn().mockReturnValue(''),
   // F-10 delete avatar
   deleteAvatar: vi.fn().mockResolvedValue({ avatar: null }),
+  banUser: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Stub AvatarCropModal so no canvas/react-easy-crop needed here
@@ -66,7 +67,7 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-import { getProfile, updateMyProfile, deleteAvatar } from '../lib/api';
+import { getProfile, updateMyProfile, deleteAvatar, banUser } from '../lib/api';
 import ProfilePageClient from '../components/ProfilePageClient';
 
 const mockProfile: ProfileResponse = {
@@ -132,6 +133,31 @@ async function pickCountry(user: ReturnType<typeof userEvent.setup>, optionLabel
 
 beforeEach(() => {
   capturedOnBusyChange = undefined;
+});
+
+describe('ProfilePageClient — AD-6 ban entry point', () => {
+  beforeEach(() => vi.mocked(getProfile).mockResolvedValue(mockProfile));
+
+  it('an admin sees « Bannir ce compte » (accessible name contains the visible text) and bans with the profil context', async () => {
+    const user = userEvent.setup();
+    renderProfile(mockProfile.slug, { ...mockAccount, id: 'admin-1', slug: 'admin', role: 'admin' });
+    const button = await screen.findByRole('button', { name: /Bannir ce compte/ });
+    expect(button).toHaveAccessibleName(expect.stringContaining('Bannir ce compte'));
+    await user.click(button);
+    const dialog = await screen.findByRole('dialog', { name: 'Bannir ce compte' });
+    await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'Harcèlement');
+    await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
+    await waitFor(() => expect(banUser).toHaveBeenCalledWith(mockProfile.userId, expect.objectContaining({ reason: 'Harcèlement', sourceContext: 'profil', sourceId: mockProfile.userId })));
+  });
+
+  it('nobody else sees it: members, the rédaction, visitors', async () => {
+    for (const account of [{ ...mockAccount, id: 'x1', slug: 'x1' }, { ...mockAccount, id: 'x2', slug: 'x2', role: 'maintainer' as const }, null]) {
+      const { unmount } = renderProfile(mockProfile.slug, account);
+      await screen.findByText(mockProfile.displayName, { exact: false });
+      expect(screen.queryByRole('button', { name: /Bannir ce compte/ })).not.toBeInTheDocument();
+      unmount();
+    }
+  });
 });
 
 describe('ProfilePageClient — loading', () => {

@@ -8,7 +8,16 @@ export interface AdminUser {
   role: UserRole;
   slug: string;
   createdAt: string;
+  /** AD-6 */
+  status: AdminUserStatus;
+  /** AD-6: the active ban's reason, null when active. */
+  banReason: string | null;
+  bannedAt: string | null;
 }
+
+export const ADMIN_USER_STATUSES = ['active', 'banned'] as const;
+export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
+export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active: 'Actif', banned: 'Banni' };
 
 export interface AdminUsersResponse {
   items: AdminUser[];
@@ -21,5 +30,22 @@ export const ADMIN_USERS_PAGE_SIZE = 20;
 
 export interface ChangeRoleRequest {
   role: UserRole;
+  reason?: string;
+}
+
+// AD-6: ban. Permanent until lifted (the sanction record keeps endsAt for AD-13's graduated sanctions).
+export const BAN_CONTEXTS = ['profil', 'oeuvre', 'illustration'] as const;
+export type BanContext = (typeof BAN_CONTEXTS)[number];
+export const BAN_REASON_MAX = 1000;
+
+export interface BanRequest {
+  reason: string;
+  sourceContext?: BanContext;
+  sourceId?: string;
+  /** Explicit elevation: required to ban another admin. */
+  confirmAdmin?: boolean;
+}
+
+export interface UnbanRequest {
   reason?: string;
 }

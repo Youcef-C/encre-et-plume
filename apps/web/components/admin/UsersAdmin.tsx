@@ -4,12 +4,15 @@
 // labelled role switcher that always asks for confirmation before persisting. The API is the authority
 // (last-admin guard, admin-only); a failed change leaves the controlled switcher on the previous role.
 import { useEffect, useRef, useState } from 'react';
-import { USER_ROLES, type AdminUser, type UserRole } from '@encre-et-plume/shared';
-import { changeUserRole, getAdminUsers } from '../../lib/api';
+import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminUser, type AdminUserStatus, type UserRole } from '@encre-et-plume/shared';
+import { changeUserRole, getAdminUsers, unbanUser } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import { ROLE_LABELS } from '../../lib/role';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
+import ConfirmDialog from '../projet/ConfirmDialog';
+import { useBan } from '../moderation/BanDialog';
 import Toast from '../Toast';
 
 const TOAST_MS = 4000;
@@ -26,6 +29,11 @@ export default function UsersAdmin() {
   const [search, setSearch] = useState('');
   const [debounced, setDebounced] = useState('');
   const [role, setRole] = useState<UserRole | ''>('');
+  const [status, setStatus] = useState<AdminUserStatus | ''>('');
+  const [unbanning, setUnbanning] = useState<AdminUser | null>(null);
+  const me = useSession().account?.id;
+  const retryRef = useRef<() => void>(() => {});
+  const ban = useBan('profil', () => retryRef.current());
   const [page, setPage] = useState(1);
   const [pending, setPending] = useState<{ user: AdminUser; role: UserRole } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -42,9 +50,11 @@ export default function UsersAdmin() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const { state, data, retry } = useFetchState(
-    () => getAdminUsers({ role: role || undefined, search: debounced || undefined, page }),
-    [role, debounced, page],
+    () => getAdminUsers({ role: role || undefined, status: status || undefined, search: debounced || undefined, page }),
+    [role, status, debounced, page],
   );
+
+  retryRef.current = retry;
 
   const say = (message: string) => {
     setToast(message);
@@ -64,6 +74,21 @@ export default function UsersAdmin() {
     } finally {
       setSaving(false);
       setPending(null);
+    }
+  };
+
+  const unban = async () => {
+    if (!unbanning || saving) return;
+    setSaving(true);
+    try {
+      await unbanUser(unbanning.id);
+      say(`Le compte de ${unbanning.displayName} n'est plus banni.`);
+      retry();
+    } catch (err) {
+      say((err as { message?: string }).message ?? 'Le débannissement a échoué.');
+    } finally {
+      setSaving(false);
+      setUnbanning(null);
     }
   };
 
@@ -97,6 +122,22 @@ export default function UsersAdmin() {
           <option value="">Tous les rôles</option>
           {roleOptions()}
         </OnBrandSelect>
+        <OnBrandSelect
+          aria-label="Filtrer par statut"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as AdminUserStatus | '');
+            setPage(1);
+          }}
+          style={{ flex: '0 1 200px', minHeight: 44 }}
+        >
+          <option value="">Tous les statuts</option>
+          {ADMIN_USER_STATUSES.map((st) => (
+            <option key={st} value={st}>
+              {ADMIN_USER_STATUS_LABEL[st]}
+            </option>
+          ))}
+        </OnBrandSelect>
       </div>
 
       {state === 'error' ? (
@@ -124,6 +165,9 @@ export default function UsersAdmin() {
                 <th scope="col" style={cell}>Compte</th>
                 <th scope="col" style={cell}>Adresse e-mail</th>
                 <th scope="col" style={{ ...cell, width: 200 }}>Rôle</th>
+                <th scope="col" style={cell}>Statut</th>
+                <th scope="col" style={cell}>Inscription</th>
+                <th scope="col" style={cell}>Action</th>
               </tr>
             </thead>
             <tbody>
@@ -143,6 +187,22 @@ export default function UsersAdmin() {
                     >
                       {roleOptions()}
                     </OnBrandSelect>
+                  </td>
+                  <td style={cell}>
+                    <span style={{ fontWeight: u.status === 'banned' ? 700 : 500, color: u.status === 'banned' ? 'var(--red-text)' : undefined }}>{ADMIN_USER_STATUS_LABEL[u.status]}</span>
+                    {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
+                  </td>
+                  <td style={cell}>{new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
+                  <td style={cell}>
+                    {u.status === 'banned' ? (
+                      <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
+                        Débannir
+                      </button>
+                    ) : u.id !== me ? (
+                      <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir ${u.displayName}`} onClick={() => ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id)} style={{ minHeight: 44, padding: '0 16px' }}>
+                        Bannir
+                      </button>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -167,6 +227,18 @@ export default function UsersAdmin() {
 
       {pending && (
         <RoleConfirmDialog user={pending.user} next={pending.role} saving={saving} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
+      )}
+
+      {ban.element}
+      {unbanning && (
+        <ConfirmDialog
+          title="Débannir ce compte ?"
+          message={`${unbanning.displayName} retrouve l'accès à son compte, ses contenus masqués par le bannissement sont rétablis et la personne est prévenue par e-mail.`}
+          confirmLabel={saving ? 'Débannissement en cours' : 'Débannir'}
+          confirmIntent="success"
+          onCancel={() => !saving && setUnbanning(null)}
+          onConfirm={() => void unban()}
+        />
       )}
 
       <Toast message={toast} />

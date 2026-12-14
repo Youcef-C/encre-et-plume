@@ -151,6 +151,36 @@ export function renderSupportTicketReceivedEmail(params: Record<string, string>)
   };
 }
 
+export function renderAccountBannedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre compte a été suspendu | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `L'équipe d'Encre & Plume a suspendu votre compte. Vous ne pouvez plus vous connecter, publier ni commenter, et vos contenus publics ne sont plus visibles.`,
+      ``,
+      `Motif : ${params['reason'] ?? ''}`,
+      ``,
+      `Si vous pensez qu'il s'agit d'une erreur, répondez à cet e-mail ou écrivez-nous depuis la page d'aide.`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre compte est de nouveau actif | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `Votre compte Encre & Plume est de nouveau actif : vous pouvez vous reconnecter. Vos contenus masqués lors de la suspension sont rétablis, sauf ceux que l'équipe éditoriale a retirés pour une autre raison.`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 // ── html helper ───────────────────────────────────────────────────────────────
 
 /** Convert newline-delimited plain text to simple HTML paragraphs (e-mail-safe). */
@@ -196,6 +226,12 @@ export function renderEmail(
       break;
     case 'support_ticket_received': // F-21
       raw = renderSupportTicketReceivedEmail(params);
+      break;
+    case 'account_banned': // AD-6
+      raw = renderAccountBannedEmail(params);
+      break;
+    case 'account_unbanned': // AD-6
+      raw = renderAccountUnbannedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

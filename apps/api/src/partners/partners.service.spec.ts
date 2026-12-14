@@ -49,7 +49,7 @@ describe('PartnersService', () => {
 
     const where = prisma.profile.findMany.mock.calls[0][0].where;
     expect(where.accountId).toEqual({ not: 'viewer-1' });
-    expect(where.account).toEqual({ deletedAt: null });
+    expect(where.account).toEqual({ deletedAt: null, bannedAt: null });
     expect(where.NOT).toEqual({ creatorRoles: { isEmpty: true } });
   });
 
@@ -90,6 +90,7 @@ describe('PartnersService', () => {
     await service.findPartners({ ...base, q: 'yuki' }, 'viewer-1');
     expect(prisma.profile.findMany.mock.calls[0][0].where.account).toEqual({
       deletedAt: null,
+      bannedAt: null,
       displayName: { contains: 'yuki', mode: 'insensitive' },
     });
   });
@@ -103,7 +104,7 @@ describe('PartnersService', () => {
 
   it('applies no q filter for an empty/whitespace q', async () => {
     await service.findPartners({ ...base, q: '   ' }, 'viewer-1');
-    expect(prisma.profile.findMany.mock.calls[0][0].where.account).toEqual({ deletedAt: null });
+    expect(prisma.profile.findMany.mock.calls[0][0].where.account).toEqual({ deletedAt: null, bannedAt: null });
   });
 
   it('narrows by partner role', async () => {
