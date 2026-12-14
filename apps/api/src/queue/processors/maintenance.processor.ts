@@ -14,7 +14,7 @@ import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
-import { CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -69,6 +69,17 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     return due.length;
   }
 
+  /** AD-9: a published contest whose deadline passed (it closed by itself, or an explicit close whose fan-out was lost) and was never announced. */
+  private async reannounceContestClosures(): Promise<number> {
+    const due = await this.prisma.contest.findMany({
+      where: { publishedAt: { not: null }, endsAt: { lt: new Date(Date.now() - 10 * 60_000) }, closedAnnouncedAt: null },
+      select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
+    });
+    const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', CONTEST_CLOSED_JOB, { contestId: c.id, bucket }, { idempotencyKey: `${CONTEST_CLOSED_JOB}-${c.id}-${bucket}` });
+    return due.length;
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -80,6 +91,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
+      await this.reannounceContestClosures();
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue

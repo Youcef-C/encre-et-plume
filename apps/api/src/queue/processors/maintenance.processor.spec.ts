@@ -306,6 +306,18 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.notification.deleteMany).not.toHaveBeenCalled(); // the nightly gc sweeps were not run
   });
 
+  it('AD-9 · the */10 sweep announces a contest that closed on its own, with a bucketed job id', async () => {
+    const enqueue = jest.fn();
+    prisma.contest.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.closedAnnouncedAt === null ? [{ id: 'c9' }] : []));
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue } as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    const w = prisma.contest.findMany.mock.calls.map((c: any) => c[0].where).find((x: any) => x.closedAnnouncedAt === null);
+    expect(w.publishedAt).toEqual({ not: null });
+    expect(w.endsAt.lt.getTime()).toBeLessThan(Date.now() - 9 * 60_000);
+    expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-closed', { contestId: 'c9', bucket: expect.any(Number) }, { idempotencyKey: expect.stringMatching(/^contest-closed-c9-\d+$/) });
+  });
+
   it('PE-6 · the nightly gc no longer carries the results sweep (a lost enqueue must not wait a day)', async () => {
     await processor.process({}, { name: 'gc' } as Job);
     expect(prisma.contest.findMany).not.toHaveBeenCalled();
@@ -316,7 +328,7 @@ describe('MaintenanceProcessor (F-25)', () => {
     const failed = new Set<string>();
     const accepted: string[] = [];
     const queue = { enqueue: jest.fn(async (_q: string, _n: string, _d: unknown, o: { idempotencyKey: string }) => { if (!failed.has(o.idempotencyKey)) accepted.push(o.idempotencyKey); }) };
-    prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
+    prisma.contest.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.closedAnnouncedAt === null ? [] : [{ id: 'c1' }]));
     const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, queue as never, {} as never, {} as never);
     jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
     const now = jest.spyOn(Date, 'now');

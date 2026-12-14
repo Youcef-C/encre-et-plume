@@ -95,21 +95,34 @@ export class ContestsService {
     };
   }
 
-  /** The caller's own published works (active creator) and illustrations: what they may enter. */
-  async submissionOptions(accountId: string): Promise<ContestSubmissionOptions> {
+  /**
+   * The caller's own published works (active creator) and illustrations: what they may enter. `viewer` is set when
+   * someone else looks (staff adding an entry for a creator): 18+ items are then dropped unless that viewer passes the DR-10 gate.
+   */
+  async submissionOptions(accountId: string, viewer?: { accountId: string; identityDegraded: boolean }): Promise<ContestSubmissionOptions> {
     const [works, illustrations] = await Promise.all([
       this.prisma.work.findMany({
         where: { ...PUBLIC_CONTENT, creators: { some: { accountId, retiredAt: null } } },
-        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, coverImage: true },
+        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, coverImage: true, audienceRating: true },
       }),
       this.prisma.illustration.findMany({
         where: { artistId: accountId, ...PUBLIC_CONTENT },
-        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, image: true },
+        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, image: true, genres: true },
       }),
     ]);
+    const is18 = { work: (w: { audienceRating: string }) => isWork18Plus(w.audienceRating), illustration: (i: { genres: string[] }) => hasPlus18Genre(i.genres) };
+    let keepAdult = true;
+    if (viewer && (works.some(is18.work) || illustrations.some(is18.illustration))) {
+      try {
+        await this.ageGate.assertMayView18Plus(viewer.accountId, viewer.identityDegraded);
+      } catch (e) {
+        if (!(e instanceof ForbiddenException)) throw e; // degraded identity is a 503, never a leak
+        keepAdult = false;
+      }
+    }
     return {
-      works: works.map((w) => ({ id: w.id, title: w.title, image: w.coverImage })),
-      illustrations: illustrations.map((i) => ({ id: i.id, title: i.title, image: i.image })),
+      works: works.filter((w) => keepAdult || !is18.work(w)).map((w) => ({ id: w.id, title: w.title, image: w.coverImage })),
+      illustrations: illustrations.filter((i) => keepAdult || !is18.illustration(i)).map((i) => ({ id: i.id, title: i.title, image: i.image })),
     };
   }
 

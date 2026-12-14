@@ -63,10 +63,12 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   }
 
   /** AD-9: the contest was closed; each accepted entrant is told once (per-entrant keys make a retry harmless). */
-  private async contestClosed({ contestId }: ContestResultsFanoutJob): Promise<void> {
-    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true } });
-    if (!c) return;
-    await this.tellEntrants(contestId, `Le concours « ${c.title} » est clôturé : les participations ne changent plus.`, 'contest-closed-%');
+  private async contestClosed({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, closedAnnouncedAt: true } });
+    if (!c || c.closedAnnouncedAt) return;
+    await this.tellEntrants(contestId, `Le concours « ${c.title} » est clôturé : les participations ne changent plus.`, `contest-closed-%-${bucket ?? 'first'}`);
+    // Done: the */10 sweep stops re-queuing it. A crash before this line means a re-run, harmless (per-entrant guards).
+    await this.prisma.contest.updateMany({ where: { id: contestId, closedAnnouncedAt: null }, data: { closedAnnouncedAt: new Date() } });
   }
 
   /** One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. */
