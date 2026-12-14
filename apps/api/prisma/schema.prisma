@@ -46,6 +46,7 @@ enum NotifType {
   connection_accepted // MC-8: the recipient accepted the connection request
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
+  review // PUB-3: a new review on your work
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -180,6 +181,8 @@ model Account {
   reportsResolved            Report[]                  @relation("ReportsResolved")
   comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
   commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
+  reviews                    Review[]                  @relation("ReviewAuthor") // PUB-3
+  reviewsModerated           Review[]                  @relation("ReviewModerator") // PUB-3 / AD-5
   commentHearts              CommentHeart[] // PUB-2
   reportActions              ReportAction[]            @relation("ReportActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
@@ -863,19 +866,37 @@ model FundingGoal {
   @@index([workId, order])
 }
 
-model Review {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  workId      String   @db.Uuid
-  work        Work     @relation(fields: [workId], references: [id])
-  authorId    String?  @db.Uuid // nullable: seed fixtures have no real Account
-  authorName  String
-  storyRating Int
-  artRating   Int
-  text        String
-  hidden      Boolean  @default(false) // AD-4/PUB-3 moderation flag; text blanked on the FE when true
-  createdAt   DateTime @default(now())
+enum ReviewStatus {
+  visible
+  hidden
+  deleted
+}
 
+model Review {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  workId        String       @db.Uuid
+  work          Work         @relation(fields: [workId], references: [id])
+  authorId      String?      @db.Uuid // nullable: seed fixtures have no real Account
+  author        Account?     @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  authorName    String
+  storyRating   Int
+  artRating     Int
+  text          String
+  hidden        Boolean      @default(false) // legacy (pre-PUB-3), superseded by `status`; kept, schema changes are additive
+  status        ReviewStatus @default(visible) // PUB-3 / AD-5: a hidden review keeps its slot, a deleted one is never read back
+  moderatedById String?      @db.Uuid // AD-5: who moderated it and when (never a hard delete)
+  moderatedBy   Account?     @relation("ReviewModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @default(now()) @updatedAt
+
+  // One review per person per work (nulls never collide). No dedupe step in the migration on purpose: before
+  // PUB-3 the only writer was prisma/seed.js (deleteMany then one row per distinct author), so no duplicate pair existed.
+  @@unique([workId, authorId])
   @@index([workId, createdAt])
+  @@index([workId, id]) // paged read, newest first (UUIDv7)
+  @@index([authorId])
+  @@index([moderatedById])
 }
 
 // ── MC-10: block & mute ─────────────────────────────────────────────────────
@@ -1587,6 +1608,7 @@ enum ReportTargetType {
   illustration
   comment
   profile
+  review
 }
 
 enum ReportReason {

@@ -15,7 +15,8 @@ export type NotifType =
   | 'connection_request' // MC-8: someone sent a connection request ("souhaite se connecter")
   | 'connection_accepted' // MC-8: the recipient accepted the connection request
   | 'group_removed' // MC-12: the group creator removed you from a group
-  | 'mention'; // CS-2: mentioned via @name in a card comment
+  | 'mention' // CS-2: mentioned via @name in a card comment
+  | 'review'; // PUB-3: a new review on your work
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

@@ -1,28 +1,72 @@
 'use client';
 
-// DR-3 FE-6 — « Avis du lectorat ». Replica of the redesign P2: section head with the count +
-// average and an ink « Laisser un avis » button, review cards two by two, and the « Votre avis » modal
-// the button opens. Submit is still a stub (PUB-3 owns the real write path).
-import { useEffect, useRef, useState } from 'react';
-import type { WorkDetail, WorkReviewDto, AccountSummary } from '@encre-et-plume/shared';
+// DR-3 FE-6 + PUB-3 — « Avis du lectorat ». Replica of the redesign P2 (section head, ink « Laisser un
+// avis » button, review cards two by two, the « Votre avis » modal). Induced deviations, recorded in the
+// PUB-3 report: the modal carries two pickers (Histoire, Dessin) as the story requires instead of one note,
+// and the « Contient des spoilers » checkbox is dropped (no field behind it).
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  REVIEW_TEXT_MAX,
+  type AccountSummary,
+  type ApiError,
+  type ReviewAggregates,
+  type ReviewDto,
+  type WorkDetail,
+} from '@encre-et-plume/shared';
 import { ratingLabel } from '../../lib/work';
-import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useScrollLock } from '../../lib/useScrollLock';
-import { createBlock } from '../../lib/api';
+import { radioArrowKeys } from '../../lib/radioKeys';
+import { useReport } from '../../lib/useReport';
+import { createBlock, listReviews, saveReview } from '../../lib/api';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
-import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import { XIcon } from '../icons';
 import { sectionTitle } from './SynopsisBlock';
 import { dotAvatar } from './Sidebar';
 import Parts from '../Parts';
 
-/** « Votre avis » — the modal the redesign draws under « Laisser un avis ». */
-function ReviewModal({ account, onClose }: { account: AccountSummary | null; onClose: () => void }) {
+const messageOf = (e: unknown) => (e as Partial<ApiError>)?.message ?? 'Une erreur est survenue, réessayez.';
+
+/** Five squares, 1 to 5, a labelled radio group (« Note Histoire »). */
+function Rating({ label, value, onChange }: { label: string; value: number; onChange: (n: number) => void }) {
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+      <span style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 }}>
+        {label}
+      </span>
+      <span role="radiogroup" aria-label={`Note ${label}`} style={{ marginLeft: 'auto', display: 'flex' }}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <button
+            key={n}
+            type="button"
+            role="radio"
+            aria-checked={n === value}
+            aria-label={`${n} sur 5, ${label}`}
+            tabIndex={n === (value || 1) ? 0 : -1}
+            onClick={() => onChange(n)}
+            onKeyDown={(e) => radioArrowKeys(e, n - 1, 5, (i) => onChange(i + 1))}
+            className="ep-oeuvre-tap"
+            style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer' }}
+          >
+            <span style={{ display: 'block', width: 18, height: 18, borderRadius: 4, background: n <= value ? 'var(--red)' : 'var(--line)' }} />
+          </button>
+        ))}
+      </span>
+      <span aria-live="polite" style={{ fontSize: 11, color: 'var(--muted2)', minWidth: 24, textAlign: 'right' }}>
+        {value ? `${value} / 5` : ''}
+      </span>
+    </div>
+  );
+}
+
+/** « Votre avis » — the modal the redesign draws under « Laisser un avis »; prefilled when editing. */
+function ReviewModal({ workId, mine, onClose, onSaved }: { workId: string; mine: ReviewDto | null; onClose: () => void; onSaved: (r: ReviewDto & ReviewAggregates) => void }) {
   useScrollLock();
-  const { trigger, notice } = usePersonalAction(account);
-  const [note, setNote] = useState(0);
-  const [draft, setDraft] = useState('');
-  const [spoilers, setSpoilers] = useState(false);
+  const [story, setStory] = useState(mine?.storyRating ?? 0);
+  const [art, setArt] = useState(mine?.artRating ?? 0);
+  const [draft, setDraft] = useState(mine?.text ?? '');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const firstRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -40,91 +84,62 @@ function ReviewModal({ account, onClose }: { account: AccountSummary | null; onC
     };
   }, []);
 
+  async function submit() {
+    if (!story || !art) {
+      setError('Notez l’histoire et le dessin pour publier votre avis.');
+      return;
+    }
+    setPending(true);
+    setError(null);
+    try {
+      const res = await saveReview(workId, { storyRating: story, artRating: art, text: draft.trim() });
+      onSaved({ ...res.review, global: res.global, story: res.story, art: res.art, count: res.count });
+    } catch (e) {
+      setError(messageOf(e)); // ratings and text stay
+      setPending(false);
+    }
+  }
+
   return (
     <div
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 70,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 16,
-        background: 'color-mix(in srgb, var(--bar) 55%, transparent)',
-      }}
+      style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, background: 'color-mix(in srgb, var(--bar) 55%, transparent)' }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ep-avis-title"
-        style={{ width: '100%', maxWidth: 300, background: 'var(--surface)', border: '1px solid var(--ink)', borderRadius: 4, overflow: 'hidden' }}
-      >
+      <div role="dialog" aria-modal="true" aria-labelledby="ep-avis-title" style={{ width: '100%', maxWidth: 320, background: 'var(--surface)', border: '1px solid var(--ink)', borderRadius: 4, overflow: 'hidden' }}>
         <div style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center' }}>
           <h2 id="ep-avis-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', margin: 0 }}>
             Votre avis
           </h2>
-          <button
-            ref={firstRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 4, cursor: 'pointer', color: 'var(--muted2)' }}
-          >
+          <button ref={firstRef} type="button" onClick={onClose} aria-label="Fermer" style={{ marginLeft: 'auto', background: 'none', border: 'none', padding: 4, cursor: 'pointer', color: 'var(--muted2)' }}>
             <XIcon size={14} />
           </button>
         </div>
         <div style={{ padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 11 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span id="ep-avis-note" style={{ fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 }}>
-              Note
-            </span>
-            <span role="radiogroup" aria-labelledby="ep-avis-note" style={{ marginLeft: 'auto', display: 'flex' }}>
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  role="radio"
-                  aria-checked={n === note}
-                  aria-label={`${n} sur 5`}
-                  onClick={() => setNote(n)}
-                  className="ep-oeuvre-tap"
-                  style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer' }}
-                >
-                  <span style={{ display: 'block', width: 18, height: 18, borderRadius: 4, background: n <= note ? 'var(--red)' : 'var(--line)' }} />
-                </button>
-              ))}
-            </span>
-          </div>
+          <Rating label="Histoire" value={story} onChange={setStory} />
+          <Rating label="Dessin" value={art} onChange={setArt} />
           <textarea
             aria-label="Votre avis"
             value={draft}
+            maxLength={REVIEW_TEXT_MAX}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Ce que vous en avez pensé…"
             className="ep-input"
             style={{ minHeight: 70, fontSize: 12, lineHeight: 1.45, padding: 10, resize: 'vertical' }}
           />
-          <OnBrandCheckbox
-            label={<span style={{ fontSize: 12 }}>Contient des spoilers</span>}
-            checked={spoilers}
-            onChange={(e) => setSpoilers(e.target.checked)}
-          />
-          <div style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>
-            Un avis par personne, modifiable. Le groupe est prévenu mais ne peut pas le supprimer.
-          </div>
+          <div style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>Un avis par personne, modifiable.</div>
+          {error && (
+            <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
+              {error}
+            </p>
+          )}
           <div style={{ display: 'flex', gap: 7 }}>
             <button type="button" onClick={onClose} className="ep-btn-secondary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
               Annuler
             </button>
-            <button type="button" onClick={trigger} className="ep-btn-primary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
-              Publier l&apos;avis
+            <button type="button" onClick={submit} disabled={pending} className="ep-btn-primary ep-oeuvre-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
+              {pending ? 'Publication…' : 'Publier mon avis'}
             </button>
           </div>
-          {notice && (
-            <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--muted)', fontWeight: 700, textAlign: 'right' }}>
-              Bientôt disponible
-            </p>
-          )}
         </div>
       </div>
     </div>
@@ -133,22 +148,56 @@ function ReviewModal({ account, onClose }: { account: AccountSummary | null; onC
 
 export default function ReviewsSection({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
   const [modalOpen, setModalOpen] = useState(false);
-  // MC-10 F7 — mute (masquer) rides the review rows since PUB-2 comments are stubbed (deviation D2).
-  const [reviews, setReviews] = useState<WorkReviewDto[]>(work.reviews);
-  const [muteNotice, setMuteNotice] = useState<string | null>(null);
+  // The work payload carries the first page; the list endpoint (blocks, mine, paging) takes over on mount.
+  const [reviews, setReviews] = useState<ReviewDto[]>(work.reviews.map((r) => ({ ...r, authorSlug: null, createdAt: '', updatedAt: '' })));
+  const [stats, setStats] = useState<ReviewAggregates>({ global: work.ratingAvg, story: work.ratingStoryAvg, art: work.ratingArtAvg, count: work.reviewCount });
+  const [mine, setMine] = useState<ReviewDto | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const report = useReport(account);
+  const router = useRouter();
 
-  // The lighter "mute" option — no confirm modal (story calls it the lighter action). On success
-  // the server already omits that author for this viewer on the next read; hide their rows now.
-  function muteAuthor(review: WorkReviewDto) {
+  const load = useCallback(
+    (cursor?: string) =>
+      listReviews(work.id, cursor)
+        .then((res) => {
+          setReviews((prev) => (cursor ? [...prev, ...res.reviews] : res.reviews));
+          setStats({ global: res.global, story: res.story, art: res.art, count: res.count });
+          setMine(res.mine);
+          setNext(res.nextCursor);
+        })
+        .catch((e) => setNotice(messageOf(e)))
+        .finally(() => setLoading(false)),
+    [work.id],
+  );
+  useEffect(() => {
+    void load();
+  }, [load, account?.id]);
+
+  function saved(r: ReviewDto & ReviewAggregates) {
+    const { global, story, art, count, ...review } = r;
+    setStats({ global, story, art, count });
+    setMine(review);
+    setReviews((prev) => (prev.some((x) => x.id === review.id) ? prev.map((x) => (x.id === review.id ? review : x)) : [review, ...prev]));
+    setModalOpen(false);
+    setNotice('Avis publié.');
+  }
+
+  // The lighter "mute" option: the server already omits that author for this viewer on the next read.
+  function muteAuthor(review: ReviewDto) {
     if (!review.authorId) return;
     const authorId = review.authorId;
     void createBlock({ userId: authorId, kind: 'mute' })
       .then(() => {
         setReviews((prev) => prev.filter((r) => r.authorId !== authorId));
-        setMuteNotice('Commentaires masqués.');
+        setNotice('Commentaires masqués.');
       })
-      .catch(() => setMuteNotice('Impossible de masquer ce compte. Réessayez.'));
+      .catch(() => setNotice('Impossible de masquer ce compte. Réessayez.'));
   }
+
+  const isCreator = !!account && work.team.some((m) => m.id === account.id);
+  const canWrite = !isCreator && !mine?.hidden;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -159,38 +208,51 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
             peers
             items={[
               <>
-                <b>{work.reviewCount}</b> avis
+                <b>{stats.count}</b> avis
               </>,
               <>
-                <b>{ratingLabel(work.ratingAvg)}</b> / 5
+                <b>{ratingLabel(stats.global)}</b> / 5
+              </>,
+              <>
+                Histoire <b>{ratingLabel(stats.story)}</b> / 5
+              </>,
+              <>
+                Dessin <b>{ratingLabel(stats.art)}</b> / 5
               </>,
             ]}
           />
         </span>
         <span style={{ flex: 1 }} />
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="ep-btn-dark ep-oeuvre-tap"
-          style={{ fontSize: 12, padding: '8px 13px' }}
-        >
-          Laisser un avis
-        </button>
+        {canWrite && (
+          <button
+            type="button"
+            onClick={() => (account ? setModalOpen(true) : router.push('/connexion'))}
+            className="ep-btn-dark ep-oeuvre-tap"
+            style={{ fontSize: 12, padding: '8px 13px' }}
+          >
+            {mine ? 'Modifier mon avis' : 'Laisser un avis'}
+          </button>
+        )}
       </div>
 
-      {muteNotice && (
+      {notice && (
         <p role="status" style={{ fontSize: 12, color: 'var(--muted)', fontWeight: 700, margin: 0 }}>
-          {muteNotice}
+          {notice}
         </p>
       )}
 
-      {reviews.length > 0 && (
+      {loading ? (
+        <div aria-busy="true" aria-label="Chargement des avis" className="ep-oeuvre-reviews">
+          {[0, 1].map((i) => (
+            <div key={i} style={{ height: 72, borderRadius: 4, background: 'repeating-linear-gradient(45deg,var(--hatch) 0 2px,transparent 2px 7px)' }} />
+          ))}
+        </div>
+      ) : reviews.length === 0 ? (
+        <p style={{ fontSize: 12, color: 'var(--muted2)', margin: 0 }}>Aucun avis pour le moment</p>
+      ) : (
         <div className="ep-oeuvre-reviews">
           {reviews.map((review) => {
-            // Mute is offered on other people's authored (non-null id) reviews to a signed-in viewer.
-            const canMute = Boolean(account) && !!review.authorId && review.authorId !== account?.id && !review.hidden;
-            // One score per card (redesign); the API rates story and art separately — show their mean.
-            const score = ratingLabel((review.storyRating + review.artRating) / 2);
+            const own = !!account && review.authorId === account.id;
             return (
               <div key={review.id} style={{ background: 'var(--surface)', borderRadius: 4, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {review.hidden ? (
@@ -202,28 +264,38 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <span aria-hidden="true" style={dotAvatar(24, null)} />
                       <b style={{ fontSize: 12 }}>{review.authorName}</b>
-                      <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>{score} / 5</span>
-                      {canMute && (
-                        <OverflowMenu
-                          label={`Actions sur l'avis de ${review.authorName}`}
-                          width={260}
-                          triggerStyle={{ minWidth: 28, minHeight: 28, padding: '2px 8px', fontSize: 13 }}
-                        >
+                      <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>
+                        <Parts items={[`Histoire ${review.storyRating} / 5`, `Dessin ${review.artRating} / 5`]} />
+                      </span>
+                      {!own && (
+                        <OverflowMenu label={`Actions sur l'avis de ${review.authorName}`} width={260} triggerStyle={{ minWidth: 28, minHeight: 28, padding: '2px 8px', fontSize: 13 }}>
                           {(close) => (
-                            <MenuItem
-                              accent
-                              onClick={() => {
-                                close();
-                                muteAuthor(review);
-                              }}
-                            >
-                              Masquer les commentaires de ce compte
-                            </MenuItem>
+                            <>
+                              {account && review.authorId && (
+                                <MenuItem
+                                  accent
+                                  onClick={() => {
+                                    close();
+                                    muteAuthor(review);
+                                  }}
+                                >
+                                  Masquer les commentaires de ce compte
+                                </MenuItem>
+                              )}
+                              <MenuItem
+                                onClick={() => {
+                                  close();
+                                  report.open({ type: 'review', id: review.id });
+                                }}
+                              >
+                                Signaler
+                              </MenuItem>
+                            </>
                           )}
                         </OverflowMenu>
                       )}
                     </div>
-                    <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' }}>{review.text}</div>
+                    {review.text && <div style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)', whiteSpace: 'pre-wrap' }}>{review.text}</div>}
                   </>
                 )}
               </div>
@@ -232,7 +304,14 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
         </div>
       )}
 
-      {modalOpen && <ReviewModal account={account} onClose={() => setModalOpen(false)} />}
+      {next && (
+        <button type="button" onClick={() => void load(next)} className="ep-btn-secondary ep-oeuvre-tap" style={{ alignSelf: 'center', fontSize: 12, padding: '8px 13px' }}>
+          Voir plus d&apos;avis
+        </button>
+      )}
+
+      {modalOpen && <ReviewModal workId={work.id} mine={mine} onClose={() => setModalOpen(false)} onSaved={saved} />}
+      {report.element}
     </div>
   );
 }

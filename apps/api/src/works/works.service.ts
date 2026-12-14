@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { CollectionItemDto, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
-import { WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
+import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
@@ -26,7 +26,12 @@ export class WorksService {
         include: {
           creators: { orderBy: { order: 'asc' }, include: { account: { include: { profile: true } } } },
           fundingGoals: { orderBy: { order: 'asc' } },
-          reviews: { orderBy: { createdAt: 'desc' } },
+          // PUB-3: first page only (ReviewsService pages the rest); a deleted review or an erased author is never served.
+          reviews: {
+            where: { status: { in: ['visible', 'hidden'] }, OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+            orderBy: { id: 'desc' },
+            take: REVIEWS_PAGE_SIZE,
+          },
           // DR-12: ordered member illustrations — mapped only for Illustration(s) (collection) works.
           // BE-9: the œuvre page is public — exclude private (unpublished) members.
           collectionItems: {
@@ -45,7 +50,12 @@ export class WorksService {
         where: { workId: work.id, status: 'published', publishAt: { lte: new Date() } },
       });
 
-      return mapWorkDetail(work, chapterCount);
+      const stats = await this.prisma.review.aggregate({
+        where: { workId: work.id, status: 'visible', OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+        _avg: { storyRating: true, artRating: true },
+        _count: { _all: true },
+      });
+      return mapWorkDetail(work, chapterCount, stats);
     });
   }
 
@@ -139,8 +149,13 @@ interface ReviewRow {
   storyRating: number;
   artRating: number;
   text: string;
-  hidden: boolean;
+  status: string;
   createdAt: Date;
+}
+
+interface ReviewStats {
+  _avg: { storyRating: number | null; artRating: number | null };
+  _count: { _all: number };
 }
 
 interface WorkRow {
@@ -183,11 +198,13 @@ interface ChapterRow {
   _count: { pages: number };
 }
 
-function mapWorkDetail(work: WorkRow, chapterCount: number): WorkDetail {
+function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats): WorkDetail {
   const team = work.creators.map(mapCreator);
   const fundingGoals = work.fundingGoals.map(mapFundingGoal);
   const reviews = work.reviews.map(mapReview);
-  const { ratingAvg, ratingStoryAvg, ratingArtAvg } = aggregateRatings(work.reviews);
+  const ratingStoryAvg = stats._avg.storyRating ?? 0;
+  const ratingArtAvg = stats._avg.artRating ?? 0;
+  const ratingAvg = (ratingStoryAvg + ratingArtAvg) / 2;
 
   return {
     id: work.id,
@@ -212,7 +229,7 @@ function mapWorkDetail(work: WorkRow, chapterCount: number): WorkDetail {
     ratingAvg,
     ratingStoryAvg,
     ratingArtAvg,
-    reviewCount: work.reviews.length,
+    reviewCount: stats._count._all,
     chapterCount,
     team,
     fundingGoals,
@@ -259,20 +276,8 @@ function mapReview(r: ReviewRow): WorkReviewDto {
     authorName: r.authorName,
     storyRating: r.storyRating,
     artRating: r.artRating,
-    text: r.hidden ? '' : r.text,
-    hidden: r.hidden,
-  };
-}
-
-function mean(values: number[]): number {
-  return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
-}
-
-function aggregateRatings(reviews: ReviewRow[]): { ratingAvg: number; ratingStoryAvg: number; ratingArtAvg: number } {
-  return {
-    ratingAvg: mean(reviews.map((r) => (r.storyRating + r.artRating) / 2)),
-    ratingStoryAvg: mean(reviews.map((r) => r.storyRating)),
-    ratingArtAvg: mean(reviews.map((r) => r.artRating)),
+    text: r.status === 'hidden' ? '' : r.text,
+    hidden: r.status === 'hidden',
   };
 }
 

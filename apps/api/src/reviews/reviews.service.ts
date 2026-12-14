@@ -1,0 +1,127 @@
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { REVIEWS_PAGE_SIZE, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { BlocksService } from '../blocks/blocks.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from '../comments/comment-target';
+
+interface ReviewRow {
+  id: string;
+  authorId: string | null;
+  authorName: string;
+  author?: { displayName: string; profileSlug: string } | null;
+  storyRating: number;
+  artRating: number;
+  text: string;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+const AUTHOR = { select: { displayName: true, profileSlug: true } };
+// Erased authors (F-14 tombstones, erasure is async) are never served; null-author rows are seed fixtures.
+const shown = (hiddenAuthors: string[] = []) => [{ authorId: null }, { authorId: { notIn: hiddenAuthors }, author: { deletedAt: null } }];
+
+/**
+ * PUB-3. One review per person per work (upsert). A hidden review (AD-5) keeps its slot with its text
+ * blanked server-side, a deleted one is never read back; aggregates count the visible ones only. Block
+ * pairs and mutes are filtered per viewer, never from a shared cache.
+ */
+@Injectable()
+export class ReviewsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly blocks: BlocksService,
+    private readonly notifications: NotificationsService,
+    private readonly ageGate: AgeGateService,
+  ) {}
+
+  /** The public work as a comment target (published, creators), after the age gate and the block-pair 404. */
+  private async gate(workId: string, viewerId: string | undefined, identityDegraded: boolean): Promise<CommentTarget> {
+    const target = await findCommentTarget(this.prisma, 'work', workId);
+    if (!target) throw new NotFoundException('Œuvre introuvable');
+    await assertMayAccessTarget(target, this.ageGate, viewerId, identityDegraded);
+    if (viewerId && (await this.blocks.hiddenContent(viewerId))?.workIds.has(workId)) throw new NotFoundException('Œuvre introuvable');
+    return target;
+  }
+
+  async list(viewerId: string | undefined, workId: string, cursor: string | undefined, identityDegraded = false): Promise<ReviewsResponse> {
+    await this.gate(workId, viewerId, identityDegraded);
+    const hiddenAuthors = viewerId ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
+    const rows = (await this.prisma.review.findMany({
+      where: { workId, status: { in: ['visible', 'hidden'] }, OR: shown(hiddenAuthors), ...(cursor ? { id: { lt: cursor } } : {}) },
+      orderBy: { id: 'desc' }, // UUIDv7: id order is creation order
+      take: REVIEWS_PAGE_SIZE + 1,
+      include: { author: AUTHOR },
+    })) as ReviewRow[];
+    const more = rows.length > REVIEWS_PAGE_SIZE;
+    const page = more ? rows.slice(0, REVIEWS_PAGE_SIZE) : rows;
+    const mine = viewerId
+      ? ((await this.prisma.review.findFirst({ where: { workId, authorId: viewerId, status: { in: ['visible', 'hidden'] } }, include: { author: AUTHOR } })) as ReviewRow | null)
+      : null;
+    return { ...(await this.aggregates(workId)), reviews: page.map(toDto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && toDto(mine) };
+  }
+
+  async upsert(authorId: string, workId: string, dto: CreateReviewRequest, identityDegraded = false): Promise<CreateReviewResponse> {
+    const target = await this.gate(workId, authorId, identityDegraded);
+    if (target.ownerIds.includes(authorId)) throw new ForbiddenException('Vous ne pouvez pas noter votre propre œuvre.');
+    const account = await this.prisma.account.findUnique({ where: { id: authorId }, select: { displayName: true } });
+    const data = { storyRating: dto.storyRating, artRating: dto.artRating, text: dto.text.trim() };
+    // The state check and the write are one statement: a review hidden or deleted meanwhile is never rewritten (AD-5).
+    const updated = await this.prisma.review.updateMany({ where: { workId, authorId, status: 'visible' }, data });
+    let created = false;
+    if (!updated.count) {
+      try {
+        await this.prisma.review.create({ data: { workId, authorId, authorName: account?.displayName ?? '', ...data } });
+        created = true;
+      } catch (e) {
+        // The pair exists but is not visible (moderated), or a double submit lost the race on the unique pair.
+        if ((e as { code?: string }).code !== 'P2002') throw e;
+        const again = await this.prisma.review.updateMany({ where: { workId, authorId, status: 'visible' }, data });
+        if (!again.count) throw new ForbiddenException('Cet avis a été modéré et ne peut plus être modifié.');
+      }
+    }
+    const row = (await this.prisma.review.findFirstOrThrow({ where: { workId, authorId }, include: { author: AUTHOR } })) as ReviewRow;
+
+    if (created) await this.notify(authorId, row.authorName, target, row.id);
+    return { ...(await this.aggregates(workId)), review: toDto(row) };
+  }
+
+  private async aggregates(workId: string): Promise<ReviewAggregates> {
+    const a = await this.prisma.review.aggregate({
+      where: { workId, status: 'visible', OR: shown() },
+      _avg: { storyRating: true, artRating: true },
+      _count: { _all: true },
+    });
+    const story = a._avg.storyRating ?? 0;
+    const art = a._avg.artRating ?? 0;
+    return { global: (story + art) / 2, story, art, count: a._count._all };
+  }
+
+  /** The creators hear about a new review (not an edit). Best-effort, never blocks the post. */
+  private async notify(authorId: string, authorName: string, target: CommentTarget, reviewId: string): Promise<void> {
+    for (const recipientId of target.ownerIds.filter((id) => id !== authorId)) {
+      try {
+        await this.notifications.create({ recipientId, type: 'review', refId: reviewId, sourceUserId: authorId, message: `${authorName} a laissé un avis sur ${target.title}.` });
+      } catch {
+        /* best-effort */
+      }
+    }
+  }
+}
+
+function toDto(r: ReviewRow): ReviewDto {
+  const hidden = r.status === 'hidden';
+  return {
+    id: r.id,
+    authorId: r.authorId,
+    authorName: r.author?.displayName ?? r.authorName,
+    authorSlug: r.author?.profileSlug ?? null,
+    storyRating: r.storyRating,
+    artRating: r.artRating,
+    text: hidden ? '' : r.text,
+    hidden,
+    createdAt: r.createdAt.toISOString(),
+    updatedAt: r.updatedAt.toISOString(),
+  };
+}

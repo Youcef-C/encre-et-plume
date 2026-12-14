@@ -79,6 +79,18 @@ export class ReportsService {
         const excerpt = c.body.length > 80 ? `${c.body.slice(0, 80)}…` : c.body;
         return { targetTitle: excerpt, targetPath: t.path, targetOwnerName: c.author.displayName };
       }
+      case 'review': {
+        // Reportable while it is visible on a public work and its author is not erased.
+        const r = await this.prisma.review.findFirst({
+          where: { id, status: 'visible', OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+          select: { text: true, authorName: true, workId: true, author: { select: { displayName: true } } },
+        });
+        const t = r && (await findCommentTarget(this.prisma, 'work', r.workId));
+        if (!r || !t) return null;
+        await assertMayAccessTarget(t, this.ageGate, reporterId);
+        const excerpt = r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text;
+        return { targetTitle: excerpt || `Avis sur ${t.title}`, targetPath: t.path, targetOwnerName: r.author?.displayName ?? r.authorName };
+      }
       default:
         return null;
     }
