@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   hasPlus18Genre,
+  PLUS18_GENRE_LABELS,
   isWork18Plus,
   type ContestDetail,
   type ContestEntriesResponse,
@@ -26,6 +27,11 @@ const take = (limit?: number) => Math.min(Math.max(limit ?? DEFAULT_LIMIT, 1), M
 
 type ContestRow = { id: string; endsAt: Date | null; active: boolean; publicVoting: boolean; resultsPublishedAt: Date | null };
 
+/** Public voting is only open while the contest is, and until results are out. */
+function assertVotingOpen(c: ContestRow): void {
+  if (!c.publicVoting || !isOpen(c) || c.resultsPublishedAt) throw new BadRequestException('Le vote du public est fermé pour ce concours.');
+}
+
 /** One definition of « open », shared by the list filter, the status badge, entering and voting. */
 const isOpen = (c: Pick<ContestRow, 'endsAt' | 'active'>) => c.active && (!c.endsAt || c.endsAt > new Date());
 const statusOf = (c: Pick<ContestRow, 'endsAt' | 'active'>): ContestStatus => (isOpen(c) ? 'active' : 'closed');
@@ -44,24 +50,26 @@ export class ContestsService {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async list(opts: { status?: string; cursor?: string; limit?: number }): Promise<ContestListResponse> {
+  async list(opts: { status?: string; cursor?: string; limit?: number; viewerId?: string; identityDegraded?: boolean }): Promise<ContestListResponse> {
     if (opts.status && opts.status !== 'active' && opts.status !== 'closed') throw new BadRequestException('Statut inconnu.');
     const now = new Date();
+    const published = { publishedAt: { not: null } };
     const where: Prisma.ContestWhereInput =
       opts.status === 'active'
-        ? { active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] }
+        ? { ...published, active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] }
         : opts.status === 'closed'
-          ? { OR: [{ active: false }, { endsAt: { lte: now } }] }
-          : {};
+          ? { ...published, OR: [{ active: false }, { endsAt: { lte: now } }] }
+          : published;
     const n = take(opts.limit);
     const rows = await this.prisma.contest.findMany({
       where,
-      orderBy: [{ endsAt: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }],
+      // Open ones: soonest deadline first. Closed ones: most recently ended first.
+      orderBy: [{ endsAt: opts.status === 'closed' ? { sort: 'desc', nulls: 'last' } : { sort: 'asc', nulls: 'last' } }, { id: 'desc' }],
       take: n + 1,
       ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
     });
     const page = rows.slice(0, n);
-    const counts = await this.entryCounts(page.map((c) => c.id));
+    const counts = await this.entryCounts(page.map((c) => c.id), await this.hidesAdult(opts.viewerId, opts.identityDegraded));
     return {
       items: page.map((c) => ({
         id: c.id, title: c.title, description: c.description, theme: c.theme,
@@ -71,10 +79,10 @@ export class ContestsService {
     };
   }
 
-  async get(id: string, viewerId: string | undefined): Promise<ContestDetail> {
+  async get(id: string, viewerId: string | undefined, identityDegraded = false): Promise<ContestDetail> {
     const c = await this.find(id);
     const [counts, mine] = await Promise.all([
-      this.entryCounts([id]),
+      this.entryCounts([id], await this.hidesAdult(viewerId, identityDegraded)),
       viewerId ? this.prisma.contestEntry.findFirst({ where: { contestId: id, participantId: viewerId }, select: { id: true } }) : null,
     ]);
     return {
@@ -125,7 +133,7 @@ export class ContestsService {
         select: { id: true, contestId: true, createdAt: true },
       });
     } catch (e) {
-      if (isP2002(e)) throw new ConflictException('Vous participez déjà à ce concours.');
+      if (isP2002(e)) throw new ConflictException('Vous participez déjà à ce concours, ou cette œuvre y est déjà présentée.');
       throw e;
     }
     try {
@@ -168,7 +176,7 @@ export class ContestsService {
     const ids = page.map((r) => r.id);
     const [tally, mine] = c.publicVoting
       ? await Promise.all([
-          this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids } }, _count: { _all: true } }),
+          this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids }, voter: { deletedAt: null } }, _count: { _all: true } }),
           viewerId ? this.prisma.contestVote.findMany({ where: { entryId: { in: ids }, voterId: viewerId }, select: { entryId: true } }) : [],
         ])
       : [[], []];
@@ -201,7 +209,7 @@ export class ContestsService {
     // MC-10: a blocked pair gets the same neutral 404 as an unknown entry.
     if (!entry || (await this.blocks.isBlockedPair(voterId, entry.participantId))) throw new NotFoundException('Cette participation est introuvable.');
     if (entry.participantId === voterId) throw new ForbiddenException('Vous ne pouvez pas voter pour votre propre participation.');
-    if (!c.publicVoting || !isOpen(c) || c.resultsPublishedAt) throw new BadRequestException('Le vote du public est fermé pour ce concours.');
+    assertVotingOpen(c);
     if (entry.work ? isWork18Plus(entry.work.audienceRating) : hasPlus18Genre(entry.illustration?.genres ?? [])) {
       await this.ageGate.assertMayView18Plus(voterId);
     }
@@ -213,6 +221,7 @@ export class ContestsService {
   }
 
   async unvote(voterId: string, contestId: string, entryId: string): Promise<void> {
+    assertVotingOpen(await this.find(contestId));
     await this.prisma.contestVote.deleteMany({ where: { entryId, voterId, entry: { contestId } } }); // idempotent
   }
 
@@ -246,14 +255,29 @@ export class ContestsService {
   }
 
   private async find(id: string) {
-    const c = await this.prisma.contest.findUnique({ where: { id } });
+    const c = await this.prisma.contest.findFirst({ where: { id, publishedAt: { not: null } } }); // drafts are 404
     if (!c) throw new NotFoundException('Ce concours est introuvable.');
     return c;
   }
 
-  private async entryCounts(ids: string[]): Promise<Map<string, number>> {
+  /** True when this viewer may not see 18+ entries (known minor or unreadable identity). */
+  private async hidesAdult(viewerId: string | undefined, identityDegraded = false): Promise<boolean> {
+    if (identityDegraded) return true;
+    if (!viewerId) return false;
+    try {
+      await this.ageGate.assertMayView18Plus(viewerId);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  private async entryCounts(ids: string[], hideAdult = false): Promise<Map<string, number>> {
     if (!ids.length) return new Map();
-    const rows = await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { contestId: { in: ids }, ...this.visible() }, _count: { _all: true } });
+    const notAdult: Prisma.ContestEntryWhereInput = hideAdult
+      ? { NOT: { OR: [{ work: { audienceRating: '18+' } }, { illustration: { genres: { hasSome: PLUS18_GENRE_LABELS } } }] } }
+      : {};
+    const rows = await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { AND: [{ contestId: { in: ids }, ...this.visible() }, notAdult] }, _count: { _all: true } });
     return new Map(rows.map((r) => [r.contestId, r._count._all]));
   }
 }

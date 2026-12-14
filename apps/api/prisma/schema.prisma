@@ -1012,6 +1012,7 @@ model Contest {
   organizerId        String?        @db.Uuid
   organizer          Account?       @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
   publicVoting       Boolean        @default(false)
+  publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
   entries            ContestEntry[]
 
@@ -1038,6 +1039,8 @@ model ContestEntry {
   comments       ContestEntryComment[]
 
   @@unique([contestId, participantId]) // also indexes contestId (prefix)
+  @@unique([contestId, workId]) // co-creators cannot enter the same work twice
+  @@unique([contestId, illustrationId])
   @@index([participantId])
   @@index([workId])
   @@index([illustrationId])

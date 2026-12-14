@@ -8,8 +8,8 @@ describe('ContestsController', () => {
   const req = { accountId: 'a' } as AuthRequest;
   it('truncates a fractional limit and maps the status query', async () => {
     const service = { list: jest.fn().mockResolvedValue({ items: [], nextCursor: null }) };
-    await new ContestsController(service as unknown as ContestsService, {} as RedisService).list('active', undefined, '2.5');
-    expect(service.list).toHaveBeenCalledWith({ status: 'active', cursor: undefined, limit: 2 });
+    await new ContestsController(service as unknown as ContestsService, {} as RedisService).list(req, 'active', undefined, '2.5');
+    expect(service.list).toHaveBeenCalledWith({ status: 'active', cursor: undefined, limit: 2, viewerId: 'a', identityDegraded: false });
   });
 
   it('rate-limits vote toggles per account (429 past the cap) before touching the service', async () => {

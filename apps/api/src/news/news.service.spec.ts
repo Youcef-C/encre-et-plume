@@ -68,9 +68,14 @@ describe('NewsService.get', () => {
     expect(prisma.article.findFirst.mock.calls[0][0].where).toEqual({ id: 'a1', status: 'published' });
   });
 
+  it('hides the sidebar of a draft contest', async () => {
+    const { service } = build([], row({ contest: { id: 'c1', title: 'Prix', theme: null, endsAt: null, prizes: [], href: '/concours', publishedAt: null } }));
+    expect((await service.get('a1')).contest).toBeNull();
+  });
+
   it('returns the article with rendered html and its linked contest', async () => {
     const contest = { id: 'c1', title: 'Prix', theme: 'Ombre', endsAt: new Date('2026-07-20T00:00:00Z'), prizes: ['Contrat'], href: '/concours' };
-    const { service } = build([], row({ contest }));
+    const { service } = build([], row({ contest: { ...contest, publishedAt: new Date() } }));
     const a = await service.get('a1');
     expect(a.bodyHtml).toContain('<strong>Gras</strong>');
     expect(a.contest).toEqual({ ...contest, endsAt: '2026-07-20T00:00:00.000Z' });

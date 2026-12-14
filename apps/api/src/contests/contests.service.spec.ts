@@ -21,7 +21,7 @@ const entryRow = (over: Record<string, unknown> = {}) => ({
 function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boolean } = {}) {
   const prisma = {
     contest: {
-      findUnique: jest.fn().mockResolvedValue('contest' in opts ? opts.contest : contest()),
+      findFirst: jest.fn().mockResolvedValue('contest' in opts ? opts.contest : contest()),
       findMany: jest.fn().mockResolvedValue([]),
     },
     contestEntry: {
@@ -130,6 +130,13 @@ describe('ContestsService.entries visibility', () => {
     expect(ageGate.assertMayView18Plus).not.toHaveBeenCalled();
   });
 
+  it('ignores votes of soft-deleted accounts in the tally', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }) });
+    prisma.contestEntry.findMany.mockResolvedValue([entryRow()]);
+    await service.entries('c1', undefined, false);
+    expect(prisma.contestVote.groupBy.mock.calls[0][0].where).toMatchObject({ voter: { deletedAt: null } });
+  });
+
   it('serves vote tallies only with public voting, and ranks only after results', async () => {
     const off = build();
     off.prisma.contestEntry.findMany.mockResolvedValue([entryRow({ rank: 1 })]);
@@ -169,6 +176,21 @@ describe('ContestsService.vote', () => {
     b.prisma.contestEntry.findFirst.mockResolvedValue(entry());
     b.blocks.isBlockedPair.mockResolvedValue(true);
     await expect(b.service.vote('v', 'c1', 'e1')).rejects.toThrow(NotFoundException);
+  });
+
+  it('refuses a vote on an 18+ entry for a minor', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }), ageForbidden: true });
+    prisma.contestEntry.findFirst.mockResolvedValue(entry({ work: { audienceRating: '18+' } }));
+    await expect(service.vote('v', 'c1', 'e1')).rejects.toThrow(ForbiddenException);
+    expect(prisma.contestVote.create).not.toHaveBeenCalled();
+  });
+
+  it('unvote follows the same gate: closed, voting off or results out all refuse', async () => {
+    for (const c of [contest(), contest({ publicVoting: true, endsAt: PAST }), contest({ publicVoting: true, resultsPublishedAt: PAST })]) {
+      const { service, prisma } = build({ contest: c });
+      await expect(service.unvote('v', 'c1', 'e1')).rejects.toThrow(BadRequestException);
+      expect(prisma.contestVote.deleteMany).not.toHaveBeenCalled();
+    }
   });
 
   it('is idempotent on a repeated vote (P2002) and on unvote', async () => {
@@ -223,7 +245,29 @@ describe('ContestsService.list / get', () => {
     await expect(build().service.list({ status: 'nope' })).rejects.toThrow(BadRequestException);
   });
 
-  it('404s an unknown contest', async () => {
+  it('404s an unknown contest, and only ever reads published ones (drafts are 404)', async () => {
     await expect(build({ contest: null }).service.get('c1', undefined)).rejects.toThrow(NotFoundException);
+    const { service, prisma } = build();
+    await service.get('c1', undefined);
+    expect(prisma.contest.findFirst).toHaveBeenCalledWith({ where: { id: 'c1', publishedAt: { not: null } } });
+    await service.list({});
+    expect(prisma.contest.findMany.mock.calls[0][0].where).toMatchObject({ publishedAt: { not: null } });
+  });
+
+  it('lists closed contests newest-ended first', async () => {
+    const { service, prisma } = build();
+    await service.list({ status: 'closed' });
+    expect(prisma.contest.findMany.mock.calls[0][0].orderBy[0]).toEqual({ endsAt: { sort: 'desc', nulls: 'last' } });
+  });
+
+  it('does not count 18+ entries for a minor, but counts everything for a visitor', async () => {
+    const minor = build({ ageForbidden: true });
+    minor.prisma.contest.findMany.mockResolvedValue([contest()]);
+    await minor.service.list({ viewerId: 'kid' });
+    expect(JSON.stringify(minor.prisma.contestEntry.groupBy.mock.calls[0][0].where)).toContain('18+');
+    const visitor = build({ ageForbidden: true });
+    visitor.prisma.contest.findMany.mockResolvedValue([contest()]);
+    await visitor.service.list({});
+    expect(JSON.stringify(visitor.prisma.contestEntry.groupBy.mock.calls[0][0].where)).not.toContain('18+');
   });
 });

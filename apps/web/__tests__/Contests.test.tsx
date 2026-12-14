@@ -91,6 +91,17 @@ describe('ContestClient', () => {
     expect(await screen.findByText('Votre participation est enregistrée')).toBeInTheDocument();
   });
 
+  it('shows the server message on a 409 (already entered, or the work is already in), without confirming', async () => {
+    vi.mocked(api.enterContest).mockRejectedValue({ statusCode: 409, message: 'Vous participez déjà à ce concours, ou cette œuvre y est déjà présentée.', error: 'Conflict' });
+    render(<ContestClient id="c1" />);
+    await screen.findByRole('button', { name: /Participer au concours/ });
+    await userEvent.click(await screen.findByRole('combobox'));
+    await userEvent.click(await screen.findByRole('option', { name: /Mon one-shot/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Participer au concours/ }));
+    expect(await screen.findByText(/cette œuvre y est déjà présentée/)).toBeInTheDocument();
+    expect(screen.queryByText('Votre participation est enregistrée')).toBeNull();
+  });
+
   it('toggles a vote optimistically and rolls back with a message on failure', async () => {
     vi.mocked(api.voteContestEntry).mockRejectedValue({ message: 'Le vote du public est fermé pour ce concours.' });
     render(<ContestClient id="c1" />);

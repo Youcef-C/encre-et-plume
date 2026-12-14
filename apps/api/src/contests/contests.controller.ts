@@ -29,8 +29,9 @@ export class ContestsController {
   ) {}
 
   @Get()
-  list(@Query('status') status?: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string, @Query('limit') limit?: string): Promise<ContestListResponse> {
-    return this.service.list({ status, cursor, limit: num(limit) });
+  @UseGuards(OptionalSessionGuard)
+  list(@Req() req: AuthRequest, @Query('status') status?: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string, @Query('limit') limit?: string): Promise<ContestListResponse> {
+    return this.service.list({ status, cursor, limit: num(limit), viewerId: req.accountId, identityDegraded: req.identityDegraded ?? false });
   }
 
   @Get('submission-options')
@@ -42,7 +43,7 @@ export class ContestsController {
   @Get(':id')
   @UseGuards(OptionalSessionGuard)
   get(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<ContestDetail> {
-    return this.service.get(id, req.accountId);
+    return this.service.get(id, req.accountId, req.identityDegraded ?? false);
   }
 
   @Post(':id/entries')
