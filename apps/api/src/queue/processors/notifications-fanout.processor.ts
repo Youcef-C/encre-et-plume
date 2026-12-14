@@ -1,29 +1,63 @@
 import { Injectable } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
-import type { NotificationsFanoutJob } from '@encre-et-plume/shared';
+import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
+
+const RESULTS_BATCH = 500;
 
 /**
  * The demonstrable end-to-end processor that proves the worker shares real modules.
  * Reuses NotificationsService.create() — additive, F-5 sync callers are unchanged.
  * Future multi-recipient emitters (MC-9 etc.) enqueue to notifications-fanout instead
  * of calling create() inline.
+ *
+ * `contest-results` (PE-6) is the one multi-recipient job: it expands into one job per accepted entrant, each with
+ * its own idempotency key, so a retry of the expansion never notifies anyone twice.
  */
 @Injectable()
-export class NotificationsFanoutProcessor implements JobProcessor<NotificationsFanoutJob> {
+export class NotificationsFanoutProcessor implements JobProcessor<NotificationsFanoutJob | ContestResultsFanoutJob> {
   readonly queue = 'notifications-fanout' as const;
   readonly concurrency = 5;
 
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly prisma: PrismaService,
+    private readonly queues: QueueService,
+  ) {}
 
-  async process(data: NotificationsFanoutJob, _job: Job): Promise<void> {
+  async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
+    if (job.name === 'contest-results') return this.contestResults(data as ContestResultsFanoutJob);
+    const d = data as NotificationsFanoutJob;
     await this.notifications.create({
-      recipientId: data.recipientId,
-      type: data.type,
-      refId: data.refId,
-      sourceUserId: data.sourceUserId,
-      message: data.message,
+      recipientId: d.recipientId,
+      type: d.type,
+      refId: d.refId,
+      sourceUserId: d.sourceUserId,
+      message: d.message,
     });
+  }
+
+  private async contestResults({ contestId }: ContestResultsFanoutJob): Promise<void> {
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true } });
+    if (!c?.resultsPublishedAt) return; // the publishing transaction never committed: nothing to announce
+    for (let cursor: string | undefined; ; ) {
+      const batch = await this.prisma.contestEntry.findMany({
+        where: { contestId, accepted: true, participant: { deletedAt: null } },
+        orderBy: { id: 'asc' }, take: RESULTS_BATCH, select: { id: true, participantId: true },
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const e of batch) {
+        await this.queues.enqueue(
+          'notifications-fanout', 'contest',
+          { recipientId: e.participantId, type: 'contest', refId: contestId, message: `Les résultats de « ${c.title} » sont publiés.` },
+          { idempotencyKey: `contest-results-${e.id}` },
+        );
+      }
+      if (batch.length < RESULTS_BATCH) return;
+      cursor = batch[batch.length - 1].id;
+    }
   }
 }

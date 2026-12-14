@@ -1,7 +1,8 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 import {
   CONTEST_CONTENT_TYPES,
+  CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   CONTEST_PARTICIPATIONS,
   type CommentEntryRequest,
@@ -17,6 +18,7 @@ export class ContestBriefDto implements ContestBriefRequest {
   @IsOptional() @IsString() @MaxLength(4000) description!: string | null;
   @IsOptional() @IsString() @MaxLength(8000) rules!: string | null;
   @IsArray() @ArrayMaxSize(3) @IsIn([...CONTEST_CONTENT_TYPES], { each: true }) contentTypes!: ContestBriefRequest['contentTypes'];
+  @IsArray() @ArrayMaxSize(6) @IsIn([...CONTEST_LENGTH_TYPES], { each: true }) lengthTypes!: ContestBriefRequest['lengthTypes'];
   @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) genres!: string[];
   @IsIn([...CONTEST_LEVELS]) level!: ContestBriefRequest['level'];
   @IsIn([...CONTEST_PARTICIPATIONS]) participation!: ContestBriefRequest['participation'];
@@ -43,7 +45,8 @@ export class CommentEntryDto implements CommentEntryRequest {
 
 class RankDto {
   @IsUUID() entryId!: string;
-  @IsInt() @Min(1) rank!: number;
+  @ValidateIf((o: RankDto) => o.rank !== null)
+  @IsInt() @Min(1) rank!: number | null;
 }
 export class RankingDto implements RankingRequest {
   @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => RankDto) ranks!: RankDto[];

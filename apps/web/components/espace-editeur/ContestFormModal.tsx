@@ -6,17 +6,20 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   CONTEST_CONTENT_TYPES,
+  CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   type ContestBrief,
   type ContestContentType,
+  type ContestLengthType,
   type ContestLevel,
   type OrganizerContestDto,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
-import { CONTENT_TYPE_LABEL, LEVEL_LABEL, prizeText, rankLabel } from '../../lib/contestOrganizer';
+import { CONTENT_TYPE_LABEL, LENGTH_LABEL, LEVEL_LABEL, prizeText, rankLabel } from '../../lib/contestOrganizer';
 import { useScrollLock } from '../../lib/useScrollLock';
 import OnBrandSelect from '../form/OnBrandSelect';
+import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import GenreChip from '../GenreChip';
 import GenreSuggestInput from '../GenreSuggestInput';
@@ -48,6 +51,7 @@ export default function ContestFormModal({
   const [description, setDescription] = useState(contest?.description ?? '');
   const [rules, setRules] = useState(contest?.rules ?? '');
   const [types, setTypes] = useState<ContestContentType[]>(contest?.contentTypes ?? ['manga']);
+  const [lengths, setLengths] = useState<ContestLengthType[]>(contest?.lengthTypes ?? []);
   const [genres, setGenres] = useState<string[]>(contest?.genres ?? []);
   const [addingGenre, setAddingGenre] = useState(false);
   const [level, setLevel] = useState<ContestLevel>(contest?.level ?? 'ouvert');
@@ -77,7 +81,7 @@ export default function ContestFormModal({
     setError(null);
     const brief: ContestBrief = {
       title: title.trim(), theme: theme.trim(), description: description.trim() || null, rules: rules.trim() || null,
-      contentTypes: types, genres, level, participation: teams ? 'teams' : 'solo', maxTeamSize: teams && teamSize ? Number(teamSize) : null,
+      contentTypes: types, lengthTypes: lengths, genres, level, participation: teams ? 'teams' : 'solo', maxTeamSize: teams && teamSize ? Number(teamSize) : null,
       startAt: startAt ? startOfDay(startAt) : null, deadline: endOfDay(deadline), resultsAt: resultsAt ? endOfDay(resultsAt) : null,
       winnerCount: Number(winners) || 1, prizes: filled.map((p, i) => `${rankLabel(i)} : ${p}`),
       judgingCriteria: criteria.split(',').map((c) => c.trim()).filter(Boolean), scoreScale: Number(scale) || 10, publicVoting: voting,
@@ -137,6 +141,12 @@ export default function ContestFormModal({
                 <OnBrandCheckbox key={t} label={CONTENT_TYPE_LABEL[t]} checked={types.includes(t)} onChange={(e) => setTypes(e.target.checked ? [...types, t] : types.filter((x) => x !== t))} />
               ))}
             </div>
+            <OnBrandMultiSelect
+              label="Format et longueur"
+              options={CONTEST_LENGTH_TYPES.map((v) => ({ value: v, label: LENGTH_LABEL[v] }))}
+              values={lengths}
+              onChange={(next) => setLengths(next as ContestLengthType[])}
+            />
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <span style={sectionLabel}>Genres</span>
               {genres.length === 0 && !addingGenre && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Tous genres</span>}

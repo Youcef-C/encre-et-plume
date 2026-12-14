@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { OrganizerContestDto } from '@encre-et-plume/shared';
+import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('next/link', () => ({
@@ -9,7 +9,7 @@ vi.mock('next/link', () => ({
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
-  getMyContests: vi.fn(), createContest: vi.fn(), getMyContest: vi.fn(), getOrganizerContestEntries: vi.fn(), publishContest: vi.fn(),
+  getMyContests: vi.fn(), createContest: vi.fn(), getMyContest: vi.fn(), getOrganizerContestEntries: vi.fn(), publishContest: vi.fn(), rankContestEntries: vi.fn(),
 }));
 
 import * as api from '../lib/api';
@@ -17,7 +17,7 @@ import ContestsClient from '../components/espace-editeur/ContestsClient';
 import ContestDetailClient from '../components/espace-editeur/ContestDetailClient';
 
 const contest = (over: Partial<OrganizerContestDto> = {}): OrganizerContestDto => ({
-  id: 'c1', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null, contentTypes: ['manga'], genres: [], level: 'ouvert',
+  id: 'c1', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, deadline: '2027-03-01T22:59:00.000Z', resultsAt: null, winnerCount: 1,
   prizes: ['1re place : une rencontre'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false,
   state: 'draft', publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
@@ -86,5 +86,50 @@ describe('ContestDetailClient (PE-6)', () => {
     render(<ContestDetailClient id="c1" />);
     await user.click(await screen.findByRole('button', { name: 'Publier les résultats' }));
     expect(screen.getByRole('button', { name: 'Confirmer la publication' })).toBeInTheDocument();
+  });
+
+  const entry = (n: number, over: Partial<OrganizerEntryDto> = {}): OrganizerEntryDto => ({
+    id: `e${n}`, participant: { id: `p${n}`, name: `Artiste ${n}`, slug: null }, submission: { type: 'work', id: `w${n}`, title: `Titre ${n}`, href: `/oeuvre/w${n}` },
+    accepted: true, rank: null, scores: null, comments: [], createdAt: '2026-12-01T00:00:00Z', ...over,
+  });
+  const live = () => contest({ state: 'closed', publishedAt: '2026-12-01T00:00:00Z' });
+
+  it('loads further pages of entries', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContest).mockResolvedValue(live());
+    vi.mocked(api.getOrganizerContestEntries)
+      .mockResolvedValueOnce({ items: [entry(1)], nextCursor: 'e1' })
+      .mockResolvedValueOnce({ items: [entry(2)], nextCursor: null });
+    render(<ContestDetailClient id="c1" />);
+    expect(await screen.findByRole('link', { name: 'Titre 1' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Charger plus' }));
+    expect(await screen.findByRole('link', { name: 'Titre 2' })).toBeInTheDocument();
+    expect(api.getOrganizerContestEntries).toHaveBeenLastCalledWith('c1', { type: '', cursor: 'e1' });
+    expect(screen.queryByRole('button', { name: 'Charger plus' })).toBeNull();
+  });
+
+  it('saves only the ranks that were edited, so a filtered or paged list never clears the others', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContest).mockResolvedValue(live());
+    vi.mocked(api.getOrganizerContestEntries).mockResolvedValue({ items: [entry(1, { rank: 2 }), entry(2)], nextCursor: null });
+    vi.mocked(api.rankContestEntries).mockResolvedValue(undefined);
+    render(<ContestDetailClient id="c1" />);
+    await screen.findByRole('link', { name: 'Titre 1' });
+    expect(screen.getByRole('button', { name: 'Enregistrer le classement' })).toBeDisabled();
+    const [r1, r2] = screen.getAllByLabelText('Rang');
+    await user.clear(r1); // clearing an existing rank is sent as null
+    await user.type(r2, '1');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le classement' }));
+    expect(api.rankContestEntries).toHaveBeenCalledWith('c1', { ranks: [{ entryId: 'e1', rank: null }, { entryId: 'e2', rank: 1 }] });
+  });
+
+  it('filters by the contest content types and refetches', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContest).mockResolvedValue(live());
+    vi.mocked(api.getOrganizerContestEntries).mockResolvedValue({ items: [entry(1)], nextCursor: null });
+    render(<ContestDetailClient id="c1" />);
+    await screen.findByRole('link', { name: 'Titre 1' });
+    await user.click(screen.getByRole('button', { name: 'Illustration' }));
+    expect(api.getOrganizerContestEntries).toHaveBeenLastCalledWith('c1', { type: 'illustration', cursor: undefined });
   });
 });

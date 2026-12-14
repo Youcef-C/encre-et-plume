@@ -3,12 +3,12 @@
 // PE-6 — one contest for its organizer: state, publish, entries to scout (accept / reject, notes, scores,
 // ranking) and the final « Publier les résultats ». Every action is a server decision that is audited;
 // results publication is explicit, final, and confirmed in two steps.
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { OrganizerContestDto, OrganizerEntriesResponse, OrganizerEntryDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
-import { CONTENT_TYPE_LABEL, LEVEL_LABEL, STATE_LABEL } from '../../lib/contestOrganizer';
+import { CONTENT_TYPE_LABEL, LENGTH_LABEL, LEVEL_LABEL, STATE_LABEL } from '../../lib/contestOrganizer';
 import { useFetchState } from '../../lib/useFetchState';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import Parts from '../Parts';
@@ -18,10 +18,9 @@ import './espace-editeur.css';
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const small = { fontSize: 12, padding: '8px 12px' } as const;
 
-function EntryRow({ contest, e, frozen, onChanged }: { contest: OrganizerContestDto; e: OrganizerEntryDto; frozen: boolean; onChanged: () => void }) {
+function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: OrganizerContestDto; e: OrganizerEntryDto; frozen: boolean; rank: string; onRank: (v: string) => void; onChanged: () => void }) {
   const [note, setNote] = useState('');
   const [visible, setVisible] = useState(false);
-  const [rank, setRank] = useState(e.rank ? String(e.rank) : '');
   const [scores, setScores] = useState<Record<string, string>>(Object.fromEntries(Object.entries(e.scores ?? {}).map(([k, v]) => [k, String(v)])));
   const [error, setError] = useState<string | null>(null);
 
@@ -63,7 +62,7 @@ function EntryRow({ contest, e, frozen, onChanged }: { contest: OrganizerContest
           {!frozen && contest.judgingCriteria.length > 0 && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={saveScores}>Enregistrer les notes</button>}
           <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
             Rang
-            <input className="ep-input" inputMode="numeric" disabled={frozen} value={rank} onChange={(ev) => setRank(ev.target.value)} style={{ width: 72, padding: '8px 10px' }} data-entry-rank={e.id} />
+            <input className="ep-input" inputMode="numeric" disabled={frozen} value={rank} onChange={(ev) => onRank(ev.target.value)} style={{ width: 72, padding: '8px 10px' }} />
           </label>
         </div>
       )}
@@ -91,12 +90,53 @@ function EntryRow({ contest, e, frozen, onChanged }: { contest: OrganizerContest
 export default function ContestDetailClient({ id }: { id: string }) {
   const contest = useFetchState<OrganizerContestDto>(() => api.getMyContest(id), [id]);
   const [type, setType] = useState('');
-  const entries = useFetchState<OrganizerEntriesResponse>(() => api.getOrganizerContestEntries(id, { type }), [id, type]);
+  const [items, setItems] = useState<OrganizerEntryDto[]>([]);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [ranks, setRanks] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [override, setOverride] = useState<OrganizerContestDto | null>(null);
   const c = override ?? contest.data;
+
+  // Loads `pages` pages from the start (a refresh keeps what was already loaded), then adopts the server ranks.
+  const load = useCallback(async (pages: number) => {
+    setLoadState('loading');
+    try {
+      const all: OrganizerEntryDto[] = [];
+      let next: string | undefined;
+      let last: string | null = null;
+      for (let i = 0; i < pages; i++) {
+        const r = await api.getOrganizerContestEntries(id, { type, cursor: next });
+        all.push(...r.items);
+        last = r.nextCursor;
+        if (!last) break;
+        next = last;
+      }
+      setItems(all);
+      setCursor(last);
+      setRanks(Object.fromEntries(all.map((e) => [e.id, e.rank ? String(e.rank) : ''])));
+      setLoadState('ready');
+    } catch {
+      setLoadState('error');
+    }
+  }, [id, type]);
+  const [pageCount, setPageCount] = useState(1);
+  useEffect(() => { setPageCount(1); void load(1); }, [load]);
+  const refresh = () => { void load(pageCount); contest.retry(); };
+  async function more() {
+    if (!cursor) return;
+    try {
+      const r = await api.getOrganizerContestEntries(id, { type, cursor });
+      setItems((cur) => [...cur, ...r.items]);
+      setRanks((cur) => ({ ...Object.fromEntries(r.items.map((e) => [e.id, e.rank ? String(e.rank) : ''])), ...cur }));
+      setCursor(r.nextCursor);
+      setPageCount((n) => n + 1);
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    }
+  }
 
   async function run(fn: () => Promise<unknown>, after?: () => void) {
     setError(null);
@@ -107,20 +147,17 @@ export default function ContestDetailClient({ id }: { id: string }) {
       setError(apiErrorMessage(e));
     }
   }
-  const refresh = () => { entries.retry(); contest.retry(); };
-  const saveRanking = () => {
-    const ranks = [...document.querySelectorAll<HTMLInputElement>('[data-entry-rank]')];
-    return run(
-      () => api.rankContestEntries(id, { ranks: ranks.filter((i) => i.value.trim()).map((i) => ({ entryId: i.dataset.entryRank!, rank: Number(i.value) })) }),
-      refresh,
-    );
-  };
+  // Only the rows whose rank was edited are sent (null clears one): the rest of the podium, filtered out or not loaded, is untouched.
+  const changed = items.filter((e) => (ranks[e.id] ?? '') !== (e.rank ? String(e.rank) : ''));
+  const saveRanking = () =>
+    run(() => api.rankContestEntries(id, { ranks: changed.map((e) => ({ entryId: e.id, rank: ranks[e.id].trim() ? Number(ranks[e.id]) : null })) }), refresh);
 
-  if (contest.state === 'error' || entries.state === 'error') {
+  if (contest.state === 'error' || loadState === 'error') {
     return <p role="alert" style={{ padding: 30, textAlign: 'center', color: 'var(--red-text)', fontWeight: 700 }}>Impossible de charger le concours.</p>;
   }
   if (!c) return <div role="status" aria-label="Chargement du concours" className="ep-skeleton-delayed ed-row" style={{ minHeight: 56 }} />;
   const frozen = c.state === 'results' || c.state === 'draft';
+  const filters: [string, string][] = [['', 'Toutes'], ...c.contentTypes.map((t): [string, string] => [t, CONTENT_TYPE_LABEL[t]])];
 
   return (
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
@@ -129,7 +166,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
           <Link href="/espace-editeur/concours" style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
           <h1 className="ed-title">{c.title}</h1>
           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-            <Parts items={[STATE_LABEL[c.state], `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', ')]} />
+            <Parts items={[STATE_LABEL[c.state], `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', '), ...(c.lengthTypes.length ? [c.lengthTypes.map((t) => LENGTH_LABEL[t]).join(', ')] : [])]} />
           </span>
         </div>
         <div className="ed-spacer" />
@@ -155,17 +192,24 @@ export default function ContestDetailClient({ id }: { id: string }) {
             <h2 id="ce-entries" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 15, textTransform: 'uppercase', margin: 0, flex: 1 }}>
               Participations ({c.entryCount})
             </h2>
-            <div role="group" aria-label="Type de participation" style={{ display: 'flex', gap: 8 }}>
-              {[['', 'Toutes'], ['work', 'Œuvres'], ['illustration', 'Illustrations']].map(([v, l]) => (
+            <div role="group" aria-label="Type de contenu" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {filters.map(([v, l]) => (
                 <button key={v} type="button" aria-pressed={type === v} className={`${type === v ? 'ep-btn-dark' : 'ep-btn-secondary'} ed-tap`} style={small} onClick={() => setType(v)}>{l}</button>
               ))}
             </div>
-            {c.state !== 'results' && c.state !== 'draft' && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={saveRanking}>Enregistrer le classement</button>}
+            {!frozen && <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!changed.length} onClick={saveRanking}>Enregistrer le classement</button>}
           </div>
-          {entries.data && entries.data.items.length === 0 && <p style={{ padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' }}>Aucune participation pour l&apos;instant.</p>}
+          {loadState === 'ready' && items.length === 0 && <p style={{ padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' }}>Aucune participation pour l&apos;instant.</p>}
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {entries.data?.items.map((e) => <EntryRow key={e.id} contest={c} e={e} frozen={frozen} onChanged={refresh} />)}
+            {items.map((e) => (
+              <EntryRow key={`${e.id}-${e.accepted}-${e.rank}`} contest={c} e={e} frozen={frozen} rank={ranks[e.id] ?? ''} onRank={(v) => setRanks((cur) => ({ ...cur, [e.id]: v }))} onChanged={refresh} />
+            ))}
           </ul>
+          {cursor && (
+            <div style={{ padding: 14, textAlign: 'center' }}>
+              <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={more}>Charger plus</button>
+            </div>
+          )}
         </section>
       </div>
       {editing && <ContestFormModal contest={c} onClose={() => setEditing(false)} onSaved={(n) => { setOverride(n); setEditing(false); }} />}

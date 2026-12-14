@@ -7,7 +7,7 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const CONTEST = {
   id: '11111111-1111-4111-8111-111111111111', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null,
-  contentTypes: ['manga'], genres: [], level: 'ouvert', participation: 'solo', maxTeamSize: null, startAt: null,
+  contentTypes: ['manga'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert', participation: 'solo', maxTeamSize: null, startAt: null,
   deadline: '2027-03-01T22:59:00.000Z', resultsAt: null, winnerCount: 1, prizes: ['1re place : une rencontre éditoriale'],
   judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, state: 'draft', publishedAt: null, resultsPublishedAt: null, entryCount: 0,
 };

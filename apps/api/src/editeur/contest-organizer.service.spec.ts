@@ -6,7 +6,7 @@ const DAY = 86_400_000;
 const future = (d: number) => new Date(Date.now() + d * DAY).toISOString();
 const brief = (over: Partial<ContestBrief> = {}): ContestBrief => ({
   title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null,
-  contentTypes: ['manga'], genres: [], level: 'ouvert', participation: 'solo', maxTeamSize: null,
+  contentTypes: ['manga'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert', participation: 'solo', maxTeamSize: null,
   startAt: null, deadline: future(30), resultsAt: null, winnerCount: 1,
   prizes: ['1re place : une rencontre éditoriale'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, ...over,
 });
@@ -28,7 +28,7 @@ function setup() {
   return { prisma, queue, svc: new ContestOrganizerService(prisma as never, queue as never, blocks as never, ageGate as never) };
 }
 const row = (over: Record<string, unknown> = {}) => ({
-  id: 'c1', organizerId: 'ed1', title: 'T', theme: 'th', description: null, rules: null, contentTypes: ['manga'], genres: [], level: 'ouvert',
+  id: 'c1', organizerId: 'ed1', title: 'T', theme: 'th', description: null, rules: null, contentTypes: ['manga'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, endsAt: new Date(Date.now() + 30 * DAY), resultsAt: null, winnerCount: 1,
   prizes: ['1re place : x'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, active: true, publishedAt: null,
   resultsPublishedAt: null, ...over,
@@ -40,7 +40,9 @@ describe('ContestOrganizerService', () => {
     prisma.contest.create.mockResolvedValue(row());
     prisma.contest.update.mockResolvedValue(row());
     await svc.create(actor, brief());
-    expect(prisma.contest.create.mock.calls[0][0].data).toMatchObject({ organizerId: 'ed1', publishedAt: null, endsAt: expect.any(Date) });
+    expect(prisma.contest.create.mock.calls[0][0].data).toMatchObject({ organizerId: 'ed1', publishedAt: null, endsAt: expect.any(Date), lengthTypes: ['oneshot'] });
+    expect(prisma.$transaction).toHaveBeenCalled(); // create + href in one transaction
+    expect(prisma.contest.update.mock.calls[0][0].data).toEqual({ href: '/concours/c1' });
   });
 
   it.each([
@@ -110,7 +112,7 @@ describe('ContestOrganizerService', () => {
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
 
-  it('results need a closed contest and a ranking, and are final', async () => {
+  it('results need a closed contest and a ranking, queue ONE fan-out job before committing, and are final', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() })); // still open
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
@@ -119,18 +121,88 @@ describe('ContestOrganizerService', () => {
     prisma.contestEntry.count.mockResolvedValue(0); // nobody ranked
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
     prisma.contestEntry.count.mockResolvedValue(2);
-    prisma.contestEntry.findMany.mockResolvedValueOnce([{ id: 'e1', participantId: 'p1' }, { id: 'e2', participantId: 'p2' }]).mockResolvedValue([]);
+    // A queue outage aborts with nothing committed, so the call stays retryable.
+    queue.enqueue.mockRejectedValueOnce(new Error('redis down'));
+    await expect(svc.publishResults(actor, 'c1')).rejects.toThrow('redis down');
+    expect(prisma.contest.update).not.toHaveBeenCalled();
     await svc.publishResults(actor, 'c1');
+    expect(queue.enqueue).toHaveBeenLastCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, expect.objectContaining({ idempotencyKey: 'contest-results-c1' }));
     expect(prisma.contest.update.mock.calls.at(-1)[0].data.resultsPublishedAt).toBeInstanceOf(Date);
-    expect(queue.enqueue).toHaveBeenCalledTimes(2);
     prisma.contest.findFirst.mockResolvedValue({ ...closed, resultsPublishedAt: new Date() });
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
     await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(ConflictException);
   });
 
-  it('rejects a ranking with duplicate ranks or entries', async () => {
+  describe('setRanking', () => {
+    const open = () => {
+      const t = setup();
+      t.prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+      return t;
+    };
+
+    it('only touches the entries it is given (a filtered or paged client cannot wipe the rest)', async () => {
+      const { svc, prisma } = open();
+      prisma.contestEntry.count.mockResolvedValue(1);
+      prisma.contestEntry.findMany.mockResolvedValue([{ rank: 2 }]); // an illustration ranked 2nd, not in this request
+      await svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] });
+      expect(prisma.contestEntry.updateMany).not.toHaveBeenCalled();
+      expect(prisma.contestEntry.update.mock.calls.map((c: any) => c[0].where.id)).toEqual(['e1', 'e1']);
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ action: 'ranking', actorId: 'ed1' });
+    });
+
+    it('clears a rank with null', async () => {
+      const { svc, prisma } = open();
+      prisma.contestEntry.count.mockResolvedValue(1);
+      await svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: null }] });
+      expect(prisma.contestEntry.update).toHaveBeenCalledTimes(1);
+      expect(prisma.contestEntry.update).toHaveBeenCalledWith({ where: { id: 'e1' }, data: { rank: null } });
+    });
+
+    it('refuses a rank already held by an entry outside the request, or duplicated inside it', async () => {
+      const { svc, prisma } = open();
+      prisma.contestEntry.count.mockResolvedValue(1);
+      prisma.contestEntry.findMany.mockResolvedValue([{ rank: 1 }]);
+      await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(BadRequestException);
+      prisma.contestEntry.count.mockResolvedValue(2);
+      prisma.contestEntry.findMany.mockResolvedValue([]);
+      await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }, { entryId: 'e2', rank: 1 }] })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('counts only visible, accepted entries of this contest', async () => {
+      const { svc, prisma } = open();
+      prisma.contestEntry.count.mockResolvedValue(0); // hidden / unknown entry
+      await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e9', rank: 1 }] })).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.contestEntry.count.mock.calls[0][0].where).toMatchObject({ contestId: 'c1', accepted: true, participant: { deletedAt: null }, OR: expect.any(Array) });
+    });
+  });
+
+  it('decide and comment 404 on a hidden entry (same gate as the list)', async () => {
     const { svc, prisma } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }, { entryId: 'e2', rank: 1 }] })).rejects.toBeInstanceOf(BadRequestException);
+    prisma.contestEntry.findFirst.mockResolvedValue(null);
+    await expect(svc.decide(actor, 'c1', 'e1', { accepted: true })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(svc.comment(actor, 'c1', 'e1', { body: 'x', visibleToApplicant: false })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toMatchObject({ participant: { deletedAt: null }, OR: expect.any(Array) });
+  });
+
+  it('a decision notification key does not change when toggled (no spam)', async () => {
+    const { svc, prisma, queue } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false });
+    const keys = queue.enqueue.mock.calls.map((c: any) => c[3].idempotencyKey);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('filters entries by the declared content type and pages with a cursor', async () => {
+    const { svc, prisma } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+    const mk = (n: number) => ({ id: `e${n}`, accepted: true, rank: null, scores: null, createdAt: new Date(), participant: { id: 'p', displayName: 'P', profileSlug: 'p', deletedAt: null }, work: { id: 'w', slug: 'w', title: 'W', audienceRating: 'Tout public' }, illustration: null, comments: [] });
+    prisma.contestEntry.findMany.mockResolvedValue(Array.from({ length: 21 }, (_, i) => mk(i)));
+    const r = await svc.entries(actor, 'c1', { type: 'roman' });
+    expect(prisma.contestEntry.findMany.mock.calls[0][0].where.AND[0]).toEqual({ work: { format: 'Roman' } });
+    expect(r.items).toHaveLength(20);
+    expect(r.nextCursor).toBe('e19');
   });
 });

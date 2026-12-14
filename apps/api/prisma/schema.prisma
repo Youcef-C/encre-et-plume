@@ -1098,6 +1098,7 @@ model Contest {
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
   contentTypes    String[]  @default([])
+  lengthTypes     String[]  @default([])
   genres          String[]  @default([])
   level           String    @default("ouvert")
   participation   String    @default("solo")

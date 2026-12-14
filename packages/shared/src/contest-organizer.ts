@@ -4,6 +4,9 @@ export const CONTEST_CONTENT_TYPES = ['manga', 'roman', 'illustration'] as const
 export type ContestContentType = (typeof CONTEST_CONTENT_TYPES)[number];
 export const CONTEST_LEVELS = ['debutant', 'intermediaire', 'confirme', 'expert', 'ouvert'] as const;
 export type ContestLevel = (typeof CONTEST_LEVELS)[number];
+/** Format / longueur: works reuse the DR-2 longueur facet (+ complete story), illustrations their own two. */
+export const CONTEST_LENGTH_TYPES = ['oneshot', 'court', 'long', 'complete', 'illustration-seule', 'serie'] as const;
+export type ContestLengthType = (typeof CONTEST_LENGTH_TYPES)[number];
 export const CONTEST_PARTICIPATIONS = ['solo', 'teams'] as const;
 export type ContestParticipation = (typeof CONTEST_PARTICIPATIONS)[number];
 
@@ -16,6 +19,7 @@ export interface ContestBrief {
   description: string | null;
   rules: string | null;
   contentTypes: ContestContentType[];
+  lengthTypes: ContestLengthType[];
   genres: string[];
   level: ContestLevel;
   participation: ContestParticipation;
@@ -72,5 +76,6 @@ export interface CommentEntryRequest {
   visibleToApplicant: boolean;
 }
 export interface RankingRequest {
-  ranks: { entryId: string; rank: number }[];
+  /** Only the entries listed change; `rank: null` clears one. Everything else keeps its rank. */
+  ranks: { entryId: string; rank: number | null }[];
 }
