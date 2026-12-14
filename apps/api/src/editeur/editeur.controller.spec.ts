@@ -71,3 +71,15 @@ describe('MyContractsController guard stack (PE-4)', () => {
     expect(contracts.transition).toHaveBeenCalledWith('c1', 'me', 'talent', 'signed');
   });
 });
+
+describe('ContestOrganizerController guard stack (PE-6)', () => {
+  it('is verified editors only, with no route opting out', () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { ContestOrganizerController } = require('./contest-organizer.controller');
+    const r = new Reflector();
+    expect(r.get(ROLES_KEY, ContestOrganizerController)).toEqual(['editor']);
+    for (const k of Object.getOwnPropertyNames(ContestOrganizerController.prototype).filter((n) => n !== 'constructor' && n !== 'actor')) {
+      expect(r.getAllAndOverride(ROLES_KEY, [ContestOrganizerController.prototype[k], ContestOrganizerController])).toEqual(['editor']);
+    }
+  });
+});
