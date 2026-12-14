@@ -95,13 +95,24 @@ describe('TalentsService shortlist (PE-3)', () => {
   });
 
   it('add answers 404 for a talent that is not radar-eligible, and writes nothing', async () => {
-    const { service, prisma } = build([]);
+    const { service, prisma } = build([{ ok: false }] as never);
     await expect(service.addToShortlist('ed1', 'x')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.shortlistEntry.upsert).not.toHaveBeenCalled();
   });
 
+  it('the eligibility check is one targeted EXISTS on the radar gates, not the ranked page', () => {
+    const { service } = build();
+    const q = service.eligibilityQuery('ed1', 'c1');
+    expect(q.sql).toContain('SELECT EXISTS');
+    for (const gate of [`"retiredAt" IS NULL`, `"publishedAt" IS NOT NULL`, `"audienceRating" <> `, `"deletedAt" IS NULL`, `"UserBlock"`, `a."role" = 'utilisateur'`, `"Follow"`]) {
+      expect(q.sql).toContain(gate);
+    }
+    for (const rankOnly of ['LIMIT', 'OVER ()', 'GROUP BY', 'ORDER BY']) expect(q.sql).not.toContain(rankOnly);
+    expect(q.values).toEqual(expect.arrayContaining(['c1', 'ed1', '18+']));
+  });
+
   it('add is an idempotent upsert on the editor + talent pair', async () => {
-    const { service, prisma } = build();
+    const { service, prisma } = build([{ ok: true }] as never);
     await service.addToShortlist('ed1', 'c1');
     await service.addToShortlist('ed1', 'c1');
     expect(prisma.shortlistEntry.upsert).toHaveBeenCalledWith(

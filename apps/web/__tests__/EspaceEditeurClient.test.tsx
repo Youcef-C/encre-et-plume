@@ -119,6 +119,13 @@ describe('EspaceEditeurClient (P22)', () => {
     expect(screen.getByText('Voir les 24 séries repérées')).toHaveAttribute('href', '/decouvrir?format=Manga&format=One-shot&format=Roman');
   });
 
+  it('the head links to the radar and the shortlist', async () => {
+    wrap();
+    await screen.findByText('Marée noire');
+    expect(screen.getByRole('link', { name: 'Radar de talents' })).toHaveAttribute('href', '/espace-editeur/talents');
+    expect(screen.getByRole('link', { name: 'Shortlist' })).toHaveAttribute('href', '/espace-editeur/shortlist');
+  });
+
   it('Filtrer ▾ refetches the catalogue with the picked genre', async () => {
     const user = userEvent.setup();
     wrap();

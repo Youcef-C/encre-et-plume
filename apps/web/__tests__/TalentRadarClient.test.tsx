@@ -138,4 +138,11 @@ describe('TalentRadarClient shortlist (PE-3)', () => {
     expect(api.getTalents).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { name: 'Shortlist' })).toBeInTheDocument();
   });
+
+  it('the shortlist view names the shortlist in its load error', async () => {
+    vi.mocked(api.getShortlist).mockRejectedValue({ statusCode: 403, message: 'Interdit' });
+    render(<TalentRadarClient view="shortlist" />);
+    expect(await screen.findByText('Impossible de charger la shortlist.')).toBeInTheDocument();
+    expect(screen.queryByText('Impossible de charger le radar.')).not.toBeInTheDocument();
+  });
 });

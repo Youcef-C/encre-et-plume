@@ -245,9 +245,12 @@ export default function EspaceEditeurClient() {
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
-          {/* PE-2 entry point: the redesign draws no radar, so one secondary action in the head (deviation, see report). */}
+          {/* PE-2 / PE-3 entry points: the redesign draws neither, so secondary actions in the head (deviation, see report). */}
           <Link href="/espace-editeur/talents" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
             Radar de talents
+          </Link>
+          <Link href="/espace-editeur/shortlist" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
+            Shortlist
           </Link>
           <button type="button" onClick={exportVeille} className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
             Exporter la veille

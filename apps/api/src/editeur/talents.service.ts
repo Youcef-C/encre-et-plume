@@ -21,7 +21,20 @@ interface Row {
   abonnes: number; growth: number; shortlisted: boolean; completed: number; total: number;
 }
 
-export interface TalentScope { shortlistOnly?: boolean; talentId?: string }
+export interface TalentScope { shortlistOnly?: boolean }
+
+// The radar's visibility gates, shared by the ranked page and the single-talent eligibility check so the
+// two can never drift. `wc` / `k` = a WorkCreator credit and its Work; `a` / `p` = the Account and Profile.
+/** A credit that counts: current (not retired), on a published, non-18+ work. */
+const CREDIT_GATE = Prisma.sql`wc."retiredAt" IS NULL AND k."publishedAt" IS NOT NULL AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}`;
+/** A live creator account the viewer may see: not tombstoned, not staff, not the viewer, no block or mute either way. */
+const accountGate = (viewerId: string) => Prisma.sql`
+  a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND a."id" <> ${viewerId}::uuid
+  AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]
+  AND NOT EXISTS (
+    SELECT 1 FROM "UserBlock" b
+    WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
+       OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))`;
 
 const norm = (t: string) => t.trim().toLowerCase();
 
@@ -66,7 +79,6 @@ export class TalentsService {
     if (scope.shortlistOnly) {
       conds.push(Prisma.sql`a."id" IN (SELECT "talentId" FROM "ShortlistEntry" WHERE "editorId" = ${viewerId}::uuid)`);
     }
-    if (scope.talentId) conds.push(Prisma.sql`a."id" = ${scope.talentId}::uuid`);
     if (q.dispoSignature) conds.push(Prisma.sql`p."availability" = ${q.dispoSignature}`);
     if (q.region) {
       const exp = expandLocationToken(q.region);
@@ -88,7 +100,7 @@ export class TalentsService {
                array_agg(DISTINCT k."genre") AS genres
         FROM "WorkCreator" wc
         JOIN "Work" k ON k."id" = wc."workId"
-        WHERE wc."retiredAt" IS NULL AND k."publishedAt" IS NOT NULL AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}
+        WHERE ${CREDIT_GATE}
         GROUP BY wc."accountId"
       ), f AS (
         SELECT "creatorId" AS id,
@@ -108,12 +120,7 @@ export class TalentsService {
       JOIN "Profile" p ON p."accountId" = a."id"
       JOIN w ON w.id = a."id"
       JOIN f ON f.id = a."id"
-      WHERE a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND a."id" <> ${viewerId}::uuid
-        AND p."creatorRoles" && ${[...CREATOR_ROLES]}::text[]
-        AND NOT EXISTS (
-          SELECT 1 FROM "UserBlock" b
-          WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
-             OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))
+      WHERE ${accountGate(viewerId)}
         ${extra}
       ORDER BY ${sort} ${dir}, abonnes DESC, a."id"
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
@@ -142,10 +149,26 @@ export class TalentsService {
     return { items, total: rows[0]?.total ?? 0, page, pageSize };
   }
 
+  /** Exposed for tests: would the radar show this talent to this viewer? Same gates, one indexed lookup. */
+  eligibilityQuery(viewerId: string, talentId: string): Prisma.Sql {
+    return Prisma.sql`
+      SELECT EXISTS (
+        SELECT 1 FROM "Account" a JOIN "Profile" p ON p."accountId" = a."id"
+        WHERE a."id" = ${talentId}::uuid AND ${accountGate(viewerId)}
+          AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Work" k ON k."id" = wc."workId" WHERE wc."accountId" = a."id" AND ${CREDIT_GATE})
+          AND EXISTS (SELECT 1 FROM "Follow" fo WHERE fo."creatorId" = a."id")
+      ) AS ok`;
+  }
+
+  /** 404 unless the radar would show this talent to this editor (PE-3 shortlist, PE-4 contract proposals). */
+  async assertEligible(viewerId: string, talentId: string): Promise<void> {
+    const [row] = await this.prisma.$queryRaw<{ ok: boolean }[]>(this.eligibilityQuery(viewerId, talentId));
+    if (!row?.ok) throw new NotFoundException('Talent introuvable.');
+  }
+
   /** PE-3: idempotent add. Only a talent the radar would show this editor can be shortlisted (same 404 otherwise). */
   async addToShortlist(editorId: string, talentId: string): Promise<void> {
-    const rows = await this.prisma.$queryRaw<Row[]>(this.buildQuery(editorId, {}, 1, 1, { talentId }));
-    if (!rows.length) throw new NotFoundException('Talent introuvable.');
+    await this.assertEligible(editorId, talentId);
     await this.prisma.shortlistEntry.upsert({
       where: { editorId_talentId: { editorId, talentId } },
       create: { editorId, talentId },

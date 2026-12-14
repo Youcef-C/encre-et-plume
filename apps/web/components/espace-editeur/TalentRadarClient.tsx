@@ -212,7 +212,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
 
           {feed.state === 'error' && (
             <div role="alert" style={{ padding: '30px 16px', textAlign: 'center' }}>
-              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 12px' }}>Impossible de charger le radar.</p>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 12px' }}>{isShortlist ? 'Impossible de charger la shortlist.' : 'Impossible de charger le radar.'}</p>
               <button type="button" onClick={feed.retry} className="ep-btn-primary">Réessayer</button>
             </div>
           )}
