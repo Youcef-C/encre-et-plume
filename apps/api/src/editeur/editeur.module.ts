@@ -13,6 +13,9 @@ import { ContractsService } from './contracts.service';
 import { MyContractsController } from './my-contracts.controller';
 import { ContestOrganizerController } from './contest-organizer.controller';
 import { ContestOrganizerService } from './contest-organizer.service';
+import { ContestJudgingController } from './contest-judging.controller';
+import { ContestJudgingService } from './contest-judging.service';
+import { AdminContestsController } from './admin-contests.controller';
 import { BlocksModule } from '../blocks/blocks.module';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -24,7 +27,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
  *  contract proposals (MessagingModule: a proposal is also posted in the pair's MC-9 conversation). */
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule, BlocksModule],
-  controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController],
-  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController, ContestJudgingController, AdminContestsController],
+  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
 })
 export class EditeurModule {}

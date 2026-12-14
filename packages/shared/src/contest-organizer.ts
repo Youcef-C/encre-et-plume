@@ -33,6 +33,8 @@ export interface ContestBrief {
   judgingCriteria: string[];
   scoreScale: number;
   publicVoting: boolean;
+  /** AD-9: percent (0 to 100) of the ranking given to the public vote; ignored unless publicVoting. Default 0 = jury only. */
+  publicWeight?: number;
 }
 export type ContestBriefRequest = ContestBrief;
 
@@ -40,6 +42,7 @@ export type OrganizerContestState = 'draft' | 'live' | 'closed' | 'results';
 
 export interface OrganizerContestDto extends ContestBrief {
   id: string;
+  publicWeight: number;
   state: OrganizerContestState;
   publishedAt: string | null;
   resultsPublishedAt: string | null;
@@ -58,6 +61,8 @@ export interface OrganizerEntryDto {
   accepted: boolean;
   rank: number | null;
   scores: Record<string, number> | null;
+  /** AD-9: this reviewer's own scores (`scores` is the jury mean). */
+  myScores: Record<string, number> | null;
   comments: { id: string; body: string; visibleToApplicant: boolean; createdAt: string }[];
   createdAt: string;
 }
@@ -69,7 +74,10 @@ export interface OrganizerEntriesResponse {
 
 export interface DecideEntryRequest {
   accepted?: boolean;
+  /** This reviewer's scores; the jury mean is derived. */
   scores?: Record<string, number>;
+  /** AD-9: required when someone other than the organizer disqualifies an entry. */
+  reason?: string;
 }
 export interface CommentEntryRequest {
   body: string;
@@ -78,4 +86,64 @@ export interface CommentEntryRequest {
 export interface RankingRequest {
   /** Only the entries listed change; `rank: null` clears one. Everything else keeps its rank. */
   ranks: { entryId: string; rank: number | null }[];
+}
+
+// ── AD-9: contest administration and judging ──
+
+/** The contest's lifecycle moves a staff member can make (`publish` = approve a platform draft). */
+export const CONTEST_STATUS_ACTIONS = ['publish', 'close', 'publish_results'] as const;
+export type ContestStatusAction = (typeof CONTEST_STATUS_ACTIONS)[number];
+export interface ContestStatusRequest {
+  status: ContestStatusAction;
+}
+
+export interface AdminContestDto extends OrganizerContestDto {
+  /** The editor's name, null for a platform contest. */
+  owner: string | null;
+}
+export interface AdminContestsResponse {
+  items: AdminContestDto[];
+  nextCursor: string | null;
+}
+
+export interface ContestReviewerDto {
+  accountId: string;
+  name: string;
+  slug: string | null;
+  /** Entries this person scored, out of `ContestReviewersResponse.entryCount`. */
+  scored: number;
+}
+export interface ContestReviewersResponse {
+  items: ContestReviewerDto[];
+  entryCount: number;
+  /** The owning editor, a reviewer by default (staff are too, and are not listed). */
+  owner: { name: string } | null;
+  /** True when the caller may appoint or remove reviewers. */
+  canManage: boolean;
+}
+export interface AddReviewerRequest {
+  accountId: string;
+}
+
+export interface ScoresRequest {
+  scores: { criterion: string; value: number }[];
+}
+
+export interface ContestRankingItem {
+  entryId: string;
+  participant: { id: string; name: string };
+  title: string;
+  /** Jury mean as a percentage of the maximum, 0 when nobody scored it. */
+  juryScore: number;
+  publicVotes: number;
+  /** Jury and public vote blended per the contest's weighting, 0 to 100. */
+  score: number;
+  /** The rank already designated (a winner), null otherwise. */
+  rank: number | null;
+}
+export interface ContestRankingResponse {
+  items: ContestRankingItem[];
+  publicWeight: number;
+  publicVoting: boolean;
+  winnerCount: number;
 }

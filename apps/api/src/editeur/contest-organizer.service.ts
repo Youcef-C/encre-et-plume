@@ -7,6 +7,7 @@ import {
   resolveGenre,
   type CommentEntryRequest,
   type ContestBrief,
+  type ContestRankingResponse,
   type DecideEntryRequest,
   type OrganizerContestDto,
   type OrganizerContestState,
@@ -33,9 +34,10 @@ export interface ContestActor {
 
 const COMMENT_MAX = 2000;
 const isOpen = (c: { active: boolean; endsAt: Date | null }) => c.active && (!c.endsAt || c.endsAt > new Date());
-const bad = (m: string) => new BadRequestException(m);
+const RANKING_MAX = 500; // ponytail: one capped read, a contest past this many entries pages the leaderboard
+export const bad = (m: string) => new BadRequestException(m);
 
-type Row = Prisma.ContestGetPayload<object>;
+export type Row = Prisma.ContestGetPayload<object>;
 
 function stateOf(c: Row): OrganizerContestState {
   if (!c.publishedAt) return 'draft';
@@ -43,12 +45,12 @@ function stateOf(c: Row): OrganizerContestState {
   return isOpen(c) ? 'live' : 'closed';
 }
 
-const toDto = (c: Row, entryCount: number): OrganizerContestDto => ({
+export const toDto = (c: Row, entryCount: number): OrganizerContestDto => ({
   id: c.id, title: c.title, theme: c.theme ?? '', description: c.description, rules: c.rules,
   contentTypes: c.contentTypes as ContestBrief['contentTypes'], lengthTypes: c.lengthTypes as ContestBrief['lengthTypes'], genres: c.genres, level: c.level as ContestBrief['level'],
   participation: c.participation as ContestBrief['participation'], maxTeamSize: c.maxTeamSize,
   startAt: c.startAt?.toISOString() ?? null, deadline: c.endsAt!.toISOString(), resultsAt: c.resultsAt?.toISOString() ?? null,
-  winnerCount: c.winnerCount, prizes: c.prizes, judgingCriteria: c.judgingCriteria, scoreScale: c.scoreScale, publicVoting: c.publicVoting,
+  winnerCount: c.winnerCount, prizes: c.prizes, judgingCriteria: c.judgingCriteria, scoreScale: c.scoreScale, publicVoting: c.publicVoting, publicWeight: c.publicWeight,
   state: stateOf(c), publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
 });
 
@@ -61,6 +63,8 @@ function columns(b: ContestBrief, requireFutureDeadline: boolean) {
   const prizes = b.prizes.map((p) => p.trim()).filter(Boolean);
   if (!prizes.length) throw bad('Ajoutez au moins une récompense.');
   if (b.winnerCount < 1) throw bad('Il faut au moins une personne gagnante.');
+  const publicWeight = b.publicWeight ?? 0;
+  if (!Number.isInteger(publicWeight) || publicWeight < 0 || publicWeight > 100) throw bad('La part du vote public doit être comprise entre 0 et 100.');
   if (b.participation !== 'teams' && b.maxTeamSize != null) throw bad("La taille d'équipe n'a de sens que pour la participation en équipe.");
   const genres = b.genres.map((g) => resolveGenre(g));
   if (genres.some((g) => !g)) throw bad('Genre inconnu.');
@@ -73,7 +77,7 @@ function columns(b: ContestBrief, requireFutureDeadline: boolean) {
     title, theme, description: b.description?.trim() || null, rules: b.rules?.trim() || null,
     contentTypes: b.contentTypes, lengthTypes: b.lengthTypes, genres: genres as string[], level: b.level, participation: b.participation,
     maxTeamSize: b.maxTeamSize, startAt, endsAt: deadline, resultsAt, winnerCount: b.winnerCount, prizes,
-    judgingCriteria: b.judgingCriteria.map((c) => c.trim()).filter(Boolean), scoreScale: b.scoreScale, publicVoting: b.publicVoting,
+    judgingCriteria: b.judgingCriteria.map((c) => c.trim()).filter(Boolean), scoreScale: b.scoreScale, publicVoting: b.publicVoting, publicWeight: b.publicVoting ? publicWeight : 0,
   };
 }
 
@@ -118,6 +122,7 @@ export class ContestOrganizerService {
       const c = await tx.contest.create({
         data: { ...data, category: 'CONCOURS', subtitle: data.theme, ctaLabel: 'Participer', href: '', organizerId: a.organizerId, publishedAt: null },
       });
+      await tx.contestEntryAudit.create({ data: { contestId: c.id, actorId: a.accountId, action: 'create' } });
       return tx.contest.update({ where: { id: c.id }, data: { href: `/concours/${c.id}` } });
     });
     return toDto(row, 0);
@@ -136,7 +141,10 @@ export class ContestOrganizerService {
         throw new ConflictException('Après publication, seuls la description, le règlement et une date limite plus tardive sont modifiables.');
       }
     }
-    const row = await this.prisma.contest.update({ where: { id }, data: next });
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'update' } });
+      return tx.contest.update({ where: { id }, data: next });
+    });
     return toDto(row, (await this.counts([id])).get(id) ?? 0);
   }
 
@@ -145,7 +153,22 @@ export class ContestOrganizerService {
     if (c.publishedAt) throw new ConflictException('Ce concours est déjà publié.');
     if (!c.endsAt || c.endsAt <= new Date()) throw bad('La date limite doit être dans le futur.');
     if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
-    return toDto(await this.prisma.contest.update({ where: { id }, data: { publishedAt: new Date() } }), 0);
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'publish' } });
+      return tx.contest.update({ where: { id }, data: { publishedAt: new Date() } });
+    });
+    return toDto(row, 0);
+  }
+
+  /** AD-9: freeze entries now (the deadline becomes this instant). The owning editor is told when someone else closed it. */
+  async close(a: ContestActor, id: string): Promise<void> {
+    const c = await this.openForDecisions(a, id);
+    if (!isOpen(c)) throw new ConflictException('Ce concours est déjà clôturé.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.contest.update({ where: { id }, data: { endsAt: new Date() } });
+      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'close' } });
+    });
+    if (c.organizerId && c.organizerId !== a.accountId) await this.notify(c.organizerId, id, `Votre concours « ${c.title} » a été clôturé par l'équipe.`, `close-${id}`);
   }
 
   async entries(a: ContestActor, id: string, q: { cursor?: string; type?: string; accepted?: string }, identityDegraded = false): Promise<OrganizerEntriesResponse> {
@@ -169,6 +192,7 @@ export class ContestOrganizerService {
         participant: { select: { id: true, displayName: true, profileSlug: true, deletedAt: true } },
         work: { select: { id: true, slug: true, title: true, audienceRating: true } },
         illustration: { select: { id: true, title: true, genres: true } },
+        juryScores: { where: { reviewerId: a.accountId }, select: { criterion: true, value: true } },
         comments: { orderBy: { id: 'asc' }, take: 50, select: { id: true, body: true, visibleToApplicant: true, createdAt: true } },
       },
     });
@@ -192,6 +216,7 @@ export class ContestOrganizerService {
           ? { type: 'work', id: r.work.id, title: r.work.title, href: `/oeuvre/${r.work.slug}` }
           : { type: 'illustration', id: r.illustration!.id, title: r.illustration!.title, href: `/illustration/${r.illustration!.id}` },
         accepted: r.accepted, rank: r.rank, scores: r.scores as Record<string, number> | null,
+        myScores: r.juryScores.length ? Object.fromEntries(r.juryScores.map((j) => [j.criterion, j.value])) : null,
         comments: r.comments.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
         createdAt: r.createdAt.toISOString(),
       })),
@@ -203,27 +228,86 @@ export class ContestOrganizerService {
     const c = await this.openForDecisions(a, id);
     const e = await this.entry(a, id, entryId);
     const data: Prisma.ContestEntryUpdateInput = {};
-    if (dto.scores) {
-      for (const [k, v] of Object.entries(dto.scores)) {
-        if (!c.judgingCriteria.includes(k)) throw bad(`Critère inconnu : ${k}.`);
-        if (!Number.isFinite(v) || v < 0 || v > c.scoreScale) throw bad(`La note doit être comprise entre 0 et ${c.scoreScale}.`);
-      }
-      data.scores = dto.scores;
-    }
+    if (dto.scores) this.validateScores(c, dto.scores);
+    const reason = dto.reason?.trim();
     if (dto.accepted !== undefined) {
+      // Disqualifying someone else's contest entry is a consequential decision: it carries a reason, recorded in the audit.
+      if (!dto.accepted && c.organizerId !== a.accountId && !reason) throw bad('Indiquez le motif de la disqualification.');
       data.accepted = dto.accepted;
       if (!dto.accepted) data.rank = null; // a rejected entry cannot stay on the podium
     }
-    if (!Object.keys(data).length) throw bad('Rien à modifier.');
+    if (!dto.scores && !Object.keys(data).length) throw bad('Rien à modifier.');
     await this.prisma.$transaction(async (tx) => {
-      await tx.contestEntry.update({ where: { id: entryId }, data });
+      if (dto.scores) await this.writeScores(tx, entryId, a.accountId, dto.scores);
+      if (Object.keys(data).length) await tx.contestEntry.update({ where: { id: entryId }, data });
       await tx.contestEntryAudit.create({
-        data: { contestId: id, entryId, actorId: a.accountId, action: dto.accepted === undefined ? 'score' : dto.accepted ? 'accept' : 'reject', detail: { ...(dto.scores ? { scores: dto.scores } : {}) } },
+        data: { contestId: id, entryId, actorId: a.accountId, action: dto.accepted === undefined ? 'score' : dto.accepted ? 'accept' : 'reject', detail: { ...(dto.scores ? { scores: dto.scores } : {}), ...(reason ? { reason } : {}) } },
       });
     });
     if (dto.accepted !== undefined) {
       await this.notify(e.participantId, id, dto.accepted ? `Votre participation à « ${c.title} » a été acceptée.` : `Votre participation à « ${c.title} » n'a pas été retenue.`, `decision-${entryId}-${dto.accepted ? 'accept' : 'reject'}`);
     }
+  }
+
+  /** AD-9: upserts THIS reviewer's scores (one row per reviewer, entry and criterion) and refreshes the jury mean. */
+  async score(a: ContestActor, id: string, entryId: string, scores: Record<string, number>): Promise<void> {
+    await this.decide(a, id, entryId, { scores });
+  }
+
+  private validateScores(c: Row, scores: Record<string, number>) {
+    for (const [k, v] of Object.entries(scores)) {
+      if (!c.judgingCriteria.includes(k)) throw bad(`Critère inconnu : ${k}.`);
+      if (!Number.isInteger(v) || v < 0 || v > c.scoreScale) throw bad(`La note doit être un entier compris entre 0 et ${c.scoreScale}.`);
+    }
+  }
+
+  /** The per-reviewer rows are the truth; `ContestEntry.scores` (what PUB-7 shows) is their mean per criterion, refreshed in the same transaction. */
+  private async writeScores(tx: Prisma.TransactionClient, entryId: string, reviewerId: string, scores: Record<string, number>) {
+    for (const [criterion, value] of Object.entries(scores)) {
+      await tx.contestEntryScore.upsert({ where: { entryId_reviewerId_criterion: { entryId, reviewerId, criterion } }, create: { entryId, reviewerId, criterion, value }, update: { value } });
+    }
+    const all = await tx.contestEntryScore.findMany({ where: { entryId }, select: { criterion: true, value: true } });
+    const sums = new Map<string, { sum: number; n: number }>();
+    for (const r of all) sums.set(r.criterion, { sum: (sums.get(r.criterion)?.sum ?? 0) + r.value, n: (sums.get(r.criterion)?.n ?? 0) + 1 });
+    await tx.contestEntry.update({ where: { id: entryId }, data: { scores: Object.fromEntries([...sums].map(([k, v]) => [k, Math.round((v.sum / v.n) * 10) / 10])) } });
+  }
+
+  /**
+   * AD-9: the live leaderboard. Jury = mean per criterion, as a percentage of the maximum; public = votes against the
+   * most-voted entry; blended with the contest's weighting when public voting is on. Stable tiebreak: oldest entry first.
+   * Winners are then designated from it through `setRanking`.
+   */
+  async leaderboard(a: ContestActor, id: string): Promise<ContestRankingResponse> {
+    const c = await this.owned(a, id);
+    const entries = await this.prisma.contestEntry.findMany({
+      where: { contestId: id, accepted: true, ...(await this.visible(a)) },
+      orderBy: { id: 'asc' }, take: RANKING_MAX,
+      select: { id: true, rank: true, participant: { select: { id: true, displayName: true } }, work: { select: { title: true } }, illustration: { select: { title: true } } },
+    });
+    const ids = entries.map((e) => e.id);
+    const [avgs, votes] = ids.length
+      ? await Promise.all([
+          this.prisma.contestEntryScore.groupBy({ by: ['entryId', 'criterion'], where: { entryId: { in: ids } }, _avg: { value: true } }),
+          this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids } }, _count: { _all: true } }),
+        ])
+      : [[], []];
+    const total = new Map<string, number>();
+    for (const r of avgs) if (c.judgingCriteria.includes(r.criterion)) total.set(r.entryId, (total.get(r.entryId) ?? 0) + (r._avg.value ?? 0));
+    const tally = new Map(votes.map((v) => [v.entryId, v._count._all]));
+    const maxVotes = Math.max(0, ...tally.values());
+    const max = Math.max(1, c.judgingCriteria.length * c.scoreScale);
+    const w = c.publicVoting ? c.publicWeight / 100 : 0;
+    const round = (n: number) => Math.round(n * 10) / 10;
+    const items = entries.map((e) => {
+      const jury = ((total.get(e.id) ?? 0) / max) * 100;
+      const pub = maxVotes ? ((tally.get(e.id) ?? 0) / maxVotes) * 100 : 0;
+      return {
+        entryId: e.id, participant: { id: e.participant.id, name: e.participant.displayName }, title: (e.work ?? e.illustration)?.title ?? '',
+        juryScore: round(jury), publicVotes: tally.get(e.id) ?? 0, score: round((1 - w) * jury + w * pub), rank: e.rank,
+      };
+    });
+    items.sort((x, y) => y.score - x.score || (x.entryId < y.entryId ? -1 : 1)); // UUIDv7 ids order by creation
+    return { items, publicWeight: c.publicWeight, publicVoting: c.publicVoting, winnerCount: c.winnerCount };
   }
 
   async comment(a: ContestActor, id: string, entryId: string, dto: CommentEntryRequest): Promise<void> {

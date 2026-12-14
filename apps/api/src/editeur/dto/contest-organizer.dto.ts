@@ -5,6 +5,10 @@ import {
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   CONTEST_PARTICIPATIONS,
+  CONTEST_STATUS_ACTIONS,
+  type AddReviewerRequest,
+  type ContestStatusRequest,
+  type ScoresRequest,
   type CommentEntryRequest,
   type ContestBriefRequest,
   type DecideEntryRequest,
@@ -31,11 +35,13 @@ export class ContestBriefDto implements ContestBriefRequest {
   @IsArray() @ArrayMaxSize(10) @IsString({ each: true }) @MaxLength(60, { each: true }) judgingCriteria!: string[];
   @IsInt() @Min(1) @Max(100) scoreScale!: number;
   @IsBoolean() publicVoting!: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(100) publicWeight?: number;
 }
 
 export class DecideEntryDto implements DecideEntryRequest {
   @IsOptional() @IsBoolean() accepted?: boolean;
   @IsOptional() @IsObject() scores?: Record<string, number>;
+  @IsOptional() @IsString() @MaxLength(500) reason?: string;
 }
 
 export class CommentEntryDto implements CommentEntryRequest {
@@ -50,4 +56,21 @@ class RankDto {
 }
 export class RankingDto implements RankingRequest {
   @IsArray() @ArrayMaxSize(100) @ValidateNested({ each: true }) @Type(() => RankDto) ranks!: RankDto[];
+}
+
+// ── AD-9 ──
+export class ContestStatusDto implements ContestStatusRequest {
+  @IsIn([...CONTEST_STATUS_ACTIONS]) status!: ContestStatusRequest['status'];
+}
+
+export class AddReviewerDto implements AddReviewerRequest {
+  @IsUUID() accountId!: string;
+}
+
+class ScoreDto {
+  @IsString() @MaxLength(60) criterion!: string;
+  @IsInt() @Min(0) @Max(100) value!: number;
+}
+export class ScoresDto implements ScoresRequest {
+  @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => ScoreDto) scores!: ScoreDto[];
 }
