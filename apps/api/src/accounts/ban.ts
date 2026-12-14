@@ -201,8 +201,10 @@ export async function reconcileBanFlags(prisma: Pick<PrismaService, 'account'>, 
     const chunk = keys.slice(i, i + 500);
     const live = new Set((await prisma.account.findMany({ where: { id: { in: chunk.map((k) => k.slice('banned:'.length)) }, bannedAt: { not: null } }, select: { id: true } })).map((a) => a.id));
     for (const k of chunk) {
-      if (live.has(k.slice('banned:'.length))) continue;
-      await redis.delOrThrow(k);
+      const id = k.slice('banned:'.length);
+      if (live.has(id)) continue;
+      // Re-read before deleting: a ban committed since the scan above keeps its flag (syncBanFlag sets or clears from the DB).
+      await syncBanFlag(prisma, redis, id);
       fixed++;
     }
   }

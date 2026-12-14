@@ -16,6 +16,7 @@ import { RedisService } from '../redis/redis.service';
 import { MediaModule } from '../media/media.module';
 import { ConnectionsModule } from '../connections/connections.module';
 import { BlocksModule } from '../blocks/blocks.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -24,6 +25,7 @@ import { BlocksModule } from '../blocks/blocks.module';
     EmailModule, // AD-6: ban notice
     ModerationModule, // AD-6: cache invalidation of hidden content
     MessagingModule, // AD-6: disconnect the sockets of a banned person
+    NotificationsModule, // AD-13: the in-app notice of a sanction or a decision
     BlocksModule, // MC-13: blockedPairIds for reachable-user search
     JwtModule.register({
       secret: getJwtSecret(),

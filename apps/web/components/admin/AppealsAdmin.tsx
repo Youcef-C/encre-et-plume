@@ -23,17 +23,18 @@ const FILTERS = [
   { value: 'pending', label: 'En attente' },
   { value: 'all', label: 'Tous' },
 ] as const;
-const DECISION_LABEL: Record<AppealDecision, string> = { upheld: 'Maintenir', reduced: 'Réduire', lifted: 'Lever' };
+const DECISION_LABEL: Record<AppealDecision, string> = { upheld: 'Maintenir', reduced: 'Réduire', lifted: 'Lever', closed: 'Classer' };
 
 function AppealCard({ a, onDone }: { a: AdminAppealItem; onDone: (message: string) => void }) {
-  const [decision, setDecision] = useState<AppealDecision>('upheld');
+  // An ended sanction can only be « Classée » (closed without change); a running one is maintained, reduced or lifted.
+  const [decision, setDecision] = useState<AppealDecision>(a.sanction.active ? 'upheld' : 'closed');
   const [hours, setHours] = useState<number>(SUSPENSION_DURATIONS[0]);
   const [note, setNote] = useState('');
   const [needNote, setNeedNote] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const who = a.userName ?? 'Compte supprimé';
-  const decisions = (Object.keys(DECISION_LABEL) as AppealDecision[]).filter((d) => d !== 'reduced' || (a.sanction.level === 'suspension' && a.sanction.active));
+  const decisions = (Object.keys(DECISION_LABEL) as AppealDecision[]).filter((d) => (d === 'closed' ? !a.sanction.active : a.sanction.active && (d !== 'reduced' || a.sanction.level === 'suspension')));
 
   const submit = async () => {
     if (busy) return;

@@ -14,6 +14,7 @@ import type { CaseCommentDto, WsEditorJoin, WsEditorUpdate, WsEditorAwareness, W
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { verifySessionToken } from '../auth/session-token';
+import { suspendedKey } from '../accounts/sanction';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, hasGroupPermission } from './members.service';
 
@@ -95,7 +96,9 @@ export class EditorGateway implements OnGatewayInit {
     // Membership gate — a non-member never joins the room (silent, no existence probe).
     if (!scope || !isMemberOf(scope.project as never, accountId)) return;
     // CS-10 write gate — a member without « Écriture » joins read-only (presence still works).
-    const canWrite = hasGroupPermission(scope.project as never, accountId, 'ecriture');
+    // AD-13: a suspended account is read-only here too (strict read: a Redis outage fails closed).
+    let canWrite = hasGroupPermission(scope.project as never, accountId, 'ecriture');
+    canWrite &&= (await this.redis.getOrThrow(suspendedKey(accountId))) === null;
     socket.data['canWrite'] = canWrite;
 
     // D9 — explicit assetId opens a CHOSEN scenario/texte asset room. Invalid (foreign project / wrong

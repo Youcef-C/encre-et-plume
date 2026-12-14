@@ -5,7 +5,7 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RedisService } from '../redis/redis.service';
 import { SanctionsService } from './sanctions.service';
-import { DecideAppealDto, FileAppealByTokenDto, FileAppealDto, IssueSanctionDto, LiftSanctionDto, ListAppealsQueryDto } from './dto/sanction.dto';
+import { AppealLookupDto, DecideAppealDto, FileAppealByTokenDto, FileAppealDto, IssueSanctionDto, LiftSanctionDto, ListAppealsQueryDto } from './dto/sanction.dto';
 
 /** AD-13 staff side: admin or maintainer (a ban, its lift and its appeal stay admin only, enforced in the service from the DB role). */
 @Controller('admin')
@@ -21,8 +21,8 @@ export class SanctionsAdminController {
   }
 
   @Get('users/:id/sanctions')
-  history(@Param('id', ParseUUIDPipe) id: string, @Query('page') page?: string): Promise<AdminSanctionsResponse> {
-    return this.sanctions.history(id, /^\d{1,6}$/.test(page ?? '') ? Number(page) : 1);
+  history(@Param('id', ParseUUIDPipe) id: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string): Promise<AdminSanctionsResponse> {
+    return this.sanctions.history(id, cursor);
   }
 
   @Post('sanctions/:id/lift')
@@ -50,8 +50,8 @@ export class MySanctionsController {
   constructor(private readonly sanctions: SanctionsService) {}
 
   @Get()
-  mine(@Req() req: AuthRequest): Promise<MySanctionsResponse> {
-    return this.sanctions.mine(req.accountId);
+  mine(@Req() req: AuthRequest, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string): Promise<MySanctionsResponse> {
+    return this.sanctions.mine(req.accountId, cursor);
   }
 
   @Post(':id/acknowledge')
@@ -77,10 +77,12 @@ export class AppealsLinkController {
     private readonly redis: RedisService,
   ) {}
 
-  @Get('sanction')
-  async sanction(@Req() req: AuthRequest, @Query('token') token: string): Promise<AppealByTokenResponse> {
+  // POST, not GET: the token is a credential and must stay out of URLs (proxy and access logs).
+  @Post('lookup')
+  @HttpCode(200)
+  async sanction(@Req() req: AuthRequest, @Body() dto: AppealLookupDto): Promise<AppealByTokenResponse> {
     await this.rateLimit(req.ip);
-    return this.sanctions.byToken(token ?? '');
+    return this.sanctions.byToken(dto.token);
   }
 
   @Post()

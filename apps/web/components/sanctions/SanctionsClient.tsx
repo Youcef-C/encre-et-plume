@@ -7,11 +7,15 @@ import { acknowledgeSanction, appealMySanction, getMySanctions } from '../../lib
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import SanctionCard from './SanctionCard';
-import { SANCTIONS_CHANGED } from './sanctionsEvents';
+import { useState } from 'react';
+import type { SanctionDto } from '@encre-et-plume/shared';
 
 export default function SanctionsClient() {
-  const { account, loading } = useSession();
-  const { state, data, retry } = useFetchState(() => (account ? getMySanctions() : Promise.resolve({ items: [] })), [account?.id]);
+  const { account, loading, refresh } = useSession();
+  const { state, data, retry } = useFetchState(() => (account ? getMySanctions() : Promise.resolve({ items: [], nextCursor: null })), [account?.id]);
+  const [more, setMore] = useState<{ items: SanctionDto[]; nextCursor: string | null } | null>(null);
+  const items = [...(data?.items ?? []), ...(more?.items ?? [])];
+  const next = more ? more.nextCursor : (data?.nextCursor ?? null);
 
   if (loading) return <div aria-busy="true" style={{ minHeight: 300 }} />;
   if (!account) {
@@ -38,24 +42,30 @@ export default function SanctionsClient() {
         </div>
       ) : state === 'loading' || !data ? (
         <div role="status" aria-busy="true" aria-label="Chargement de vos sanctions" className="ep-skeleton-delayed ep-card" style={{ height: 120 }} />
-      ) : data.items.length === 0 ? (
+      ) : items.length === 0 ? (
         <div className="ep-card" style={{ padding: 17 }}>
           <p style={{ margin: 0, color: 'var(--muted)' }}>Aucune sanction sur votre compte.</p>
         </div>
       ) : (
         <div style={{ display: 'grid', gap: 14 }}>
-          {data.items.map((s) => (
+          {items.map((s) => (
             <SanctionCard
               key={s.id}
               s={s}
               onAppeal={(m) => appealMySanction(s.id, m)}
               onAcknowledge={() => acknowledgeSanction(s.id)}
               onChanged={() => {
+                setMore(null);
                 retry();
-                window.dispatchEvent(new Event(SANCTIONS_CHANGED));
+                void refresh(); // the banner reads /auth/me
               }}
             />
           ))}
+          {next && (
+            <button type="button" className="ep-btn-secondary" onClick={() => void getMySanctions(next).then((r) => setMore({ items: [...(more?.items ?? []), ...r.items], nextCursor: r.nextCursor }))} style={{ minHeight: 44, padding: '0 16px', justifySelf: 'start' }}>
+              Voir plus
+            </button>
+          )}
         </div>
       )}
     </div>

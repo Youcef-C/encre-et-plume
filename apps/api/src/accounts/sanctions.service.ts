@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 import {
   ADMIN_APPEALS_PAGE_SIZE,
+  SANCTIONS_PAGE_SIZE,
   APPEAL_STATUS_LABEL,
   SANCTION_LEVEL_LABEL,
   SUSPENSION_DURATIONS,
@@ -21,12 +22,13 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { EmailService } from '../email/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { MessagingGateway } from '../messaging/messaging.gateway';
 import { BansService } from './bans.service';
 import { applyUnban, BAN_TX_OPTIONS } from './ban';
 import { appealUrl, verifyAppealToken } from './appeal-token';
-import { activeSanction, applyLiftTemporary, applyTemporary, isActive, setSuspensionFlag, staffRole, syncSuspensionFlag, type SanctionResult } from './sanction';
+import { activeSanction, applyLiftTemporary, applyTemporary, assertMayAct, isActive, setSuspensionFlag, staffRole, syncSuspensionFlag, type SanctionResult } from './sanction';
 
-const PAGE = 50;
 const frDate = (d: Date) => d.toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Paris' });
 
 type SanctionRow = Prisma.SanctionGetPayload<{ include: { appeal: true } }>;
@@ -64,7 +66,18 @@ export class SanctionsService {
     private readonly email: EmailService,
     private readonly bans: BansService,
     private readonly jwt: JwtService,
+    private readonly notifications: NotificationsService,
+    private readonly gateway: MessagingGateway,
   ) {}
+
+  /** F-5: the in-app notice next to the e-mail. Best-effort (the decision is committed and recorded). */
+  async tell(recipientId: string, message: string, refId: string): Promise<void> {
+    try {
+      await this.notifications.create({ recipientId, type: 'sanction', refId, message });
+    } catch (e) {
+      this.logger.error(`sanction notification failed: ${(e as Error).message}`);
+    }
+  }
 
   // ── staff: issue / lift / history ───────────────────────────────────────────────────────────
 
@@ -92,8 +105,17 @@ export class SanctionsService {
 
   /** After a committed warning or suspension (here or from a report decision): tell the person, with the motif and the way to appeal. Best-effort, the decision is committed. */
   async afterTemporary(r: SanctionResult, reason: string): Promise<void> {
+    if (r.type === 'suspension') {
+      // A socket joined before the suspension must not keep writing (the editor): a re-join comes back read-only.
+      try {
+        await this.gateway.disconnectUser(r.userId);
+      } catch (e) {
+        this.logger.error(`suspension socket disconnect failed: ${(e as Error).message}`);
+      }
+    }
     try {
       const link = appealUrl(this.jwt, r.sanctionId);
+      await this.tell(r.userId, r.type === 'warning' ? 'Vous avez reçu un avertissement. Consultez le motif et faites appel si vous contestez.' : `Votre compte est suspendu jusqu'au ${frDate(r.endsAt!)}. Consultez le motif et faites appel si vous contestez.`, r.sanctionId);
       if (r.type === 'warning') await this.email.send('account_warned', r.email, { displayName: r.displayName, reason, appealUrl: link });
       else await this.email.send('account_suspended', r.email, { displayName: r.displayName, reason, until: frDate(r.endsAt!), appealUrl: link });
     } catch (e) {
@@ -109,6 +131,7 @@ export class SanctionsService {
     if (!s?.userId) throw new NotFoundException('Sanction introuvable.');
     if (s.type === 'ban') return this.bans.unban(actorId, s.userId, { reason });
     const r = await this.guardedTemp(s.userId, () => this.prisma.$transaction((tx) => applyLiftTemporary(tx, this.redis, actorId, sanctionId, reason)));
+    await this.tell(s.userId, `Une sanction a été levée : ${SANCTION_LEVEL_LABEL[r.type as SanctionLevel]}.`, sanctionId);
     try {
       await this.email.send('sanction_lifted', r.email, { displayName: r.displayName, level: SANCTION_LEVEL_LABEL[r.type as SanctionLevel], note: reason });
     } catch (e) {
@@ -117,15 +140,17 @@ export class SanctionsService {
   }
 
   /** GET /admin/users/:id/sanctions: the append-only history, newest first (paged). */
-  async history(userId: string, page = 1): Promise<AdminSanctionsResponse> {
-    const rows = await this.prisma.sanction.findMany({
+  async history(userId: string, cursor?: string): Promise<AdminSanctionsResponse> {
+    const all = await this.prisma.sanction.findMany({
       where: { userId },
       orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
-      skip: (Math.max(1, page) - 1) * PAGE,
-      take: PAGE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: SANCTIONS_PAGE_SIZE + 1,
       include: { appeal: true, actor: { select: { displayName: true } }, liftedBy: { select: { displayName: true } } },
     });
+    const rows = all.slice(0, SANCTIONS_PAGE_SIZE);
     return {
+      nextCursor: all.length > SANCTIONS_PAGE_SIZE ? rows[rows.length - 1].id : null,
       items: rows.map((s): AdminSanctionDto => ({ ...toSanction(s), actorName: s.actor?.displayName ?? null, liftedByName: s.liftedBy?.displayName ?? null })),
     };
   }
@@ -133,9 +158,16 @@ export class SanctionsService {
   // ── the sanctioned person ───────────────────────────────────────────────────────────────────
 
   /** GET /me/sanctions: strictly the caller's own, newest first. */
-  async mine(accountId: string): Promise<MySanctionsResponse> {
-    const rows = await this.prisma.sanction.findMany({ where: { userId: accountId }, orderBy: [{ startsAt: 'desc' }, { id: 'desc' }], take: PAGE, include: { appeal: true } });
-    return { items: rows.map(toSanction) };
+  async mine(accountId: string, cursor?: string): Promise<MySanctionsResponse> {
+    const all = await this.prisma.sanction.findMany({
+      where: { userId: accountId },
+      orderBy: [{ startsAt: 'desc' }, { id: 'desc' }],
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: SANCTIONS_PAGE_SIZE + 1,
+      include: { appeal: true },
+    });
+    const rows = all.slice(0, SANCTIONS_PAGE_SIZE);
+    return { items: rows.map(toSanction), nextCursor: all.length > SANCTIONS_PAGE_SIZE ? rows[rows.length - 1].id : null };
   }
 
   /** « J'ai compris »: a warning acknowledged by its owner, once. */
@@ -176,7 +208,12 @@ export class SanctionsService {
   /** GET /admin/appeals. A maintainer does not see ban appeals (only an admin decides them). */
   async listAppeals(actorId: string, status: AppealStatus | 'all' = 'pending', page = 1): Promise<AdminAppealsResponse> {
     const role = await this.prisma.account.findUnique({ where: { id: actorId }, select: { role: true } });
-    const where: Prisma.AppealWhereInput = { ...(status === 'all' ? {} : { status }), ...(role?.role === 'admin' ? {} : { sanction: { type: { not: 'ban' } } }) };
+    // Same target rule as the decision: never your own appeal; a maintainer sees members' and editors' (no ban, no staff).
+    const where: Prisma.AppealWhereInput = {
+      ...(status === 'all' ? {} : { status }),
+      NOT: { userId: actorId },
+      ...(role?.role === 'admin' ? {} : { sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } }),
+    };
     const [rows, total] = await Promise.all([
       this.prisma.appeal.findMany({
         where,
@@ -224,9 +261,11 @@ export class SanctionsService {
     const run = () =>
       this.prisma.$transaction(async (tx) => {
         const role = await staffRole(tx, actorId);
+        assertMayAct({ id: actorId, role }, s.user!);
         if (s.type === 'ban' && role !== 'admin') throw new ForbiddenException('Seul un compte admin décide un appel de bannissement.');
         const claim = await tx.appeal.updateMany({ where: { id: appealId, status: 'pending' }, data: { status: dto.status, decidedById: actorId, decisionNote: note, decidedAt: new Date() } });
         if (!claim.count) throw new ConflictException('Cet appel a déjà reçu une décision.');
+        if (isActive(s) === (dto.status === 'closed')) throw new BadRequestException(dto.status === 'closed' ? "Cette sanction est encore active : maintenez-la, réduisez-la ou levez-la." : "Cette sanction a déjà pris fin : classez l'appel.");
         if (dto.status === 'reduced') {
           if (s.type !== 'suspension' || !s.endsAt) throw new BadRequestException('Seule une suspension peut être réduite : maintenez ou levez la sanction.');
           if (!dto.durationHours || !(SUSPENSION_DURATIONS as readonly number[]).includes(dto.durationHours)) throw new BadRequestException('Choisissez la nouvelle durée.');
@@ -245,8 +284,9 @@ export class SanctionsService {
 
     await (s.type === 'ban' ? this.bans.guarded(userId, run) : this.guardedTemp(userId, run));
     if (touched) await this.bans.sideEffects(touched, async () => undefined);
+    await this.tell(s.user.id, `Votre appel a été examiné : ${APPEAL_STATUS_LABEL[dto.status]}.`, s.id);
     try {
-      const outcome = dto.status === 'upheld' ? 'La sanction est maintenue.' : dto.status === 'lifted' ? 'La sanction est levée.' : `La suspension se termine le ${frDate(newEndsAt!)}.`;
+      const outcome = dto.status === 'upheld' ? 'La sanction est maintenue.' : dto.status === 'lifted' ? 'La sanction est levée.' : dto.status === 'closed' ? "La sanction avait déjà pris fin : l'appel est classé sans changement." : `La suspension se termine le ${frDate(newEndsAt!)}.`;
       await this.email.send('appeal_decided', s.user.email, { displayName: s.user.displayName, decision: APPEAL_STATUS_LABEL[dto.status], outcome, note });
     } catch (e) {
       this.logger.error(`appeal e-mail failed: ${(e as Error).message}`); // the decision is committed and recorded

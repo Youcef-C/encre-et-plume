@@ -186,8 +186,11 @@ describe('SessionGuard — fail closed on Redis errors (M3)', () => {
     it('lets reads through', async () => {
       await expect(guard.canActivate(makeContext('jwt', { method: 'GET', path: '/works' }))).resolves.toBe(true);
     });
-    it.each(['/auth/logout', '/me/sanctions/s1/appeal', '/me/sanctions/s1/acknowledge', '/support/tickets', '/me/data-export', '/me/account'])('keeps %s open (sign out, notice, appeal, support, RGPD)', async (path) => {
+    it.each(['/auth/logout', '/me/sanctions/s1/appeal', '/me/sanctions/s1/acknowledge', '/support/tickets', '/me/data-export', '/me/account', '/me/blocks/u9', '/me/sessions', '/me/sessions/j1', '/me/password', '/me/2fa/setup', '/me/notification-preferences'] as string[])('keeps %s open (sign out, notice, appeal, support, RGPD, protective actions)', async (path) => {
       await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path }))).resolves.toBe(true);
+    });
+    it.each(['/support/tiers', '/support/goals', '/support/tiers/t1', '/comments', '/messages'])('refuses the write %s (paid tiers and goals are creator writes)', async (path) => {
+      await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path }))).rejects.toMatchObject({ status: 403 });
     });
     it('a Redis outage on the check never lets a write through', async () => {
       redis.getOrThrow.mockImplementation((key: string) => (key.startsWith('suspended:') ? Promise.reject(new Error('redis down')) : Promise.resolve(null)));

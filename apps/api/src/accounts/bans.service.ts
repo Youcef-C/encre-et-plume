@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { EmailService } from '../email/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ContentModerationService } from '../moderation/content-moderation.service';
 import { MessagingGateway } from '../messaging/messaging.gateway';
 import { appealUrl } from './appeal-token';
@@ -21,6 +22,7 @@ export class BansService {
     private readonly content: ContentModerationService,
     private readonly gateway: MessagingGateway,
     private readonly jwt: JwtService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async ban(actorId: string, userId: string, dto: BanRequest): Promise<void> {
@@ -33,6 +35,7 @@ export class BansService {
   async unban(actorId: string, userId: string, dto: UnbanRequest): Promise<void> {
     const reason = dto.reason?.trim() || null;
     const result = await this.guarded(userId, () => this.prisma.$transaction((tx) => applyUnban(tx, this.redis, actorId, userId, reason), BAN_TX_OPTIONS));
+    await this.notify(userId, 'Votre compte est de nouveau actif.', userId);
     await this.sideEffects(result.touched, () => this.email.send('account_unbanned', result.email, { displayName: result.displayName }));
   }
 
@@ -53,7 +56,17 @@ export class BansService {
     } catch (e) {
       this.logger.error(`ban socket disconnect failed: ${(e as Error).message}`); // the token check already refuses every new request
     }
+    await this.notify(userId, 'Votre compte a été banni. Le motif et le lien pour faire appel figurent dans votre e-mail.', r.sanctionId);
     await this.sideEffects(r.touched, () => this.email.send('account_banned', r.email, { displayName: r.displayName, reason, appealUrl: appealUrl(this.jwt, r.sanctionId) })); // AD-13: the only way back for a person without a session
+  }
+
+  /** F-5 in-app notice next to the e-mail (stored for when the account is active again); best-effort. */
+  private async notify(recipientId: string, message: string, refId: string): Promise<void> {
+    try {
+      await this.notifications.create({ recipientId, type: 'sanction', refId, message });
+    } catch (e) {
+      this.logger.error(`ban notification failed: ${(e as Error).message}`);
+    }
   }
 
   async sideEffects(t: Touched, notify: () => Promise<void>): Promise<void> {

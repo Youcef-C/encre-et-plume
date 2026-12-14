@@ -17,7 +17,7 @@ function make() {
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const content = { dropCaches: jest.fn().mockResolvedValue(undefined) };
   const gateway = { disconnectUser: jest.fn().mockResolvedValue(undefined) };
-  return { svc: new BansService(prisma as never, redis as never, email as never, content as never, gateway as never, { sign: jest.fn().mockReturnValue('tok') } as never), tx, prisma, redis, email, content, gateway };
+  return { svc: new BansService(prisma as never, redis as never, email as never, content as never, gateway as never, { sign: jest.fn().mockReturnValue('tok') } as never, { create: jest.fn().mockResolvedValue(null) } as never), tx, prisma, redis, email, content, gateway };
 }
 
 describe('BansService', () => {

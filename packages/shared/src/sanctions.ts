@@ -15,16 +15,18 @@ export const SANCTION_REASON_MAX = 1000;
 export const APPEAL_MESSAGE_MAX = 2000;
 export const APPEAL_NOTE_MAX = 1000;
 
-export const APPEAL_STATUSES = ['pending', 'upheld', 'reduced', 'lifted'] as const;
+export const APPEAL_STATUSES = ['pending', 'upheld', 'reduced', 'lifted', 'closed'] as const;
 export type AppealStatus = (typeof APPEAL_STATUSES)[number];
 export const APPEAL_STATUS_LABEL: Record<AppealStatus, string> = {
   pending: 'En cours d’examen',
   upheld: 'Sanction maintenue',
   reduced: 'Sanction réduite',
   lifted: 'Sanction levée',
+  closed: 'Appel classé',
 };
 /** What staff can decide (pending is the initial state). */
-export const APPEAL_DECISIONS = ['upheld', 'reduced', 'lifted'] as const;
+/** `closed` = « Classer »: the sanction already ended, the appeal is closed without change. */
+export const APPEAL_DECISIONS = ['upheld', 'reduced', 'lifted', 'closed'] as const;
 export type AppealDecision = (typeof APPEAL_DECISIONS)[number];
 
 export interface IssueSanctionRequest {
@@ -51,6 +53,21 @@ export interface FileAppealRequest {
 }
 export interface FileAppealByTokenRequest extends FileAppealRequest {
   token: string;
+}
+/** POST /appeals/lookup: the token travels in the body, never in a URL (proxy and access logs). */
+export interface AppealLookupRequest {
+  token: string;
+}
+
+/** Cursor pagination of the person's and the staff's sanction lists. */
+export const SANCTIONS_PAGE_SIZE = 20;
+
+/** The notice folded into /auth/me: the banner needs no extra request. */
+export interface SanctionNotice {
+  id: string;
+  level: 'warning' | 'suspension';
+  endsAt: string | null;
+  appealed: boolean;
 }
 
 export interface AppealDto {
@@ -79,6 +96,7 @@ export interface SanctionDto {
 }
 export interface MySanctionsResponse {
   items: SanctionDto[];
+  nextCursor: string | null;
 }
 
 /** GET /appeals/sanction?token= : what a banned person (no session) sees. */
@@ -92,6 +110,7 @@ export interface AdminSanctionDto extends SanctionDto {
 }
 export interface AdminSanctionsResponse {
   items: AdminSanctionDto[];
+  nextCursor: string | null;
 }
 
 export interface AdminAppealItem {

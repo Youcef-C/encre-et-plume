@@ -45,7 +45,7 @@ beforeEach(() => {
 describe('the sanctioned person: notice and appeal (AD-13)', () => {
   it('shows level, motif and end date, then files one appeal and reloads', async () => {
     const user = userEvent.setup();
-    api.getMySanctions.mockResolvedValueOnce({ items: [sanction()] }).mockResolvedValue({ items: [sanction({ appeal: { id: 'a1', status: 'pending', message: 'Erreur', decisionNote: null, decidedAt: null, createdAt: '2026-12-14T11:00:00.000Z' } })] });
+    api.getMySanctions.mockResolvedValueOnce({ items: [sanction()], nextCursor: null }).mockResolvedValue({ nextCursor: null, items: [sanction({ appeal: { id: 'a1', status: 'pending', message: 'Erreur', decisionNote: null, decidedAt: null, createdAt: '2026-12-14T11:00:00.000Z' } })] });
     api.appealMySanction.mockResolvedValue({});
     as(<SanctionsClient />);
     expect(await screen.findByText(/Votre compte est suspendu jusqu'au/)).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
   });
 
   it('shows the decision and the note once decided, with no new appeal', async () => {
-    api.getMySanctions.mockResolvedValue({ items: [sanction({ appeal: { id: 'a1', status: 'reduced', message: 'Erreur', decisionNote: 'Durée revue', decidedAt: '2026-12-15T10:00:00.000Z', createdAt: '2026-12-14T11:00:00.000Z' } })] });
+    api.getMySanctions.mockResolvedValue({ nextCursor: null, items: [sanction({ appeal: { id: 'a1', status: 'reduced', message: 'Erreur', decisionNote: 'Durée revue', decidedAt: '2026-12-15T10:00:00.000Z', createdAt: '2026-12-14T11:00:00.000Z' } })] });
     as(<SanctionsClient />);
     expect(await screen.findByText('Appel examiné : Sanction réduite.')).toBeInTheDocument();
     expect(screen.getByText(/Durée revue/)).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
 
   it('a warning is acknowledged with « J\'ai compris »', async () => {
     const user = userEvent.setup();
-    api.getMySanctions.mockResolvedValue({ items: [sanction({ level: 'warning', endsAt: null })] });
+    api.getMySanctions.mockResolvedValue({ items: [sanction({ level: 'warning', endsAt: null })], nextCursor: null });
     api.acknowledgeSanction.mockResolvedValue(undefined);
     as(<SanctionsClient />);
     await user.click(await screen.findByRole('button', { name: "J'ai compris" }));
@@ -79,7 +79,7 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
   });
 
   it('empty state', async () => {
-    api.getMySanctions.mockResolvedValue({ items: [] });
+    api.getMySanctions.mockResolvedValue({ items: [], nextCursor: null });
     as(<SanctionsClient />);
     expect(await screen.findByText('Aucune sanction sur votre compte.')).toBeInTheDocument();
   });
@@ -103,11 +103,24 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Ce lien d'appel n'est plus valable.");
   });
 
-  it('the banner announces a running suspension and links to the detail; nothing for a lifted one', async () => {
-    api.getMySanctions.mockResolvedValue({ items: [sanction(), sanction({ id: 's2', level: 'warning', liftedAt: '2026-12-10T10:00:00.000Z' })] });
-    as(<SanctionBanner />);
-    expect(await screen.findByRole('status', { name: 'Sanction sur votre compte' })).toHaveTextContent("Votre compte est suspendu jusqu'au");
+  it('the banner reads /auth/me (no request of its own): a running suspension links to the detail, nothing without a notice', async () => {
+    const { unmount } = render(<SessionContext.Provider value={{ ...session(), account: { id: 'me', role: 'utilisateur', sanctionNotice: { id: 's1', level: 'suspension', endsAt: '2026-12-21T10:00:00.000Z', appealed: false } } as AccountSummary }}><SanctionBanner /></SessionContext.Provider>);
+    expect(screen.getByRole('status', { name: 'Sanction sur votre compte' })).toHaveTextContent("Votre compte est suspendu jusqu'au");
     expect(screen.getByRole('link', { name: /Voir le détail et faire appel/ })).toHaveAttribute('href', '/sanctions');
+    expect(api.getMySanctions).not.toHaveBeenCalled();
+    unmount();
+    as(<SanctionBanner />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('a long list shows « Voir plus » and appends the next page', async () => {
+    const user = userEvent.setup();
+    api.getMySanctions.mockResolvedValueOnce({ items: [sanction()], nextCursor: 's1' }).mockResolvedValueOnce({ items: [sanction({ id: 's0', reason: 'Ancien motif' })], nextCursor: null });
+    as(<SanctionsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Voir plus' }));
+    expect(await screen.findByText('Ancien motif')).toBeInTheDocument();
+    expect(api.getMySanctions).toHaveBeenLastCalledWith('s1');
+    expect(screen.queryByRole('button', { name: 'Voir plus' })).not.toBeInTheDocument();
   });
 });
 
@@ -143,6 +156,19 @@ describe('staff: appeals queue (AD-13)', () => {
     expect(screen.getByRole('option', { name: 'Lever' })).toBeInTheDocument();
   });
 
+  it('an appeal on an ended suspension can only be « Classé » (no Lever, no Réduire)', async () => {
+    const user = userEvent.setup();
+    api.getAdminAppeals.mockResolvedValue({ ...queue, items: [{ ...queue.items[0], sanction: { ...queue.items[0].sanction, active: false } }] });
+    api.decideAppeal.mockResolvedValue(undefined);
+    as(<AppealsAdmin />);
+    await user.click(await screen.findByRole('combobox', { name: 'Décision pour Hugo Meyer' }));
+    expect(screen.queryByRole('option', { name: 'Lever' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('option', { name: 'Classer' }));
+    await user.type(screen.getByLabelText('Réponse envoyée à la personne'), 'Suspension terminée');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }));
+    await waitFor(() => expect(api.decideAppeal).toHaveBeenCalledWith('a1', { status: 'closed', decisionNote: 'Suspension terminée', durationHours: undefined }));
+  });
+
   it('empty and error states', async () => {
     api.getAdminAppeals.mockResolvedValueOnce({ items: [], page: 1, pageSize: 20, total: 0 });
     const { unmount } = as(<AppealsAdmin />);
@@ -163,7 +189,7 @@ describe('staff: users console (AD-13)', () => {
   it('shows « Suspendu jusqu\'au … », opens the history and lifts the active sanction with a motif', async () => {
     const user = userEvent.setup();
     api.getAdminUsers.mockResolvedValue(users);
-    api.getUserSanctions.mockResolvedValue({ items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] });
+    api.getUserSanctions.mockResolvedValue({ nextCursor: null, items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] });
     api.liftSanction.mockResolvedValue(undefined);
     as(<UsersAdmin />, 'admin');
     expect(await screen.findByText(/Suspendu jusqu'au/)).toBeInTheDocument();

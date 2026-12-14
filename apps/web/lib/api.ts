@@ -232,8 +232,8 @@ import type {
 export const sanctionUser = (userId: string, body: IssueSanctionRequest): Promise<void> =>
   request<void>(`/admin/users/${encodeURIComponent(userId)}/sanctions`, { method: 'POST', body: JSON.stringify(body) });
 
-export const getUserSanctions = (userId: string): Promise<AdminSanctionsResponse> =>
-  request<AdminSanctionsResponse>(`/admin/users/${encodeURIComponent(userId)}/sanctions`);
+export const getUserSanctions = (userId: string, cursor?: string): Promise<AdminSanctionsResponse> =>
+  request<AdminSanctionsResponse>(`/admin/users/${encodeURIComponent(userId)}/sanctions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
 export const liftSanction = (id: string, reason: string): Promise<void> =>
   request<void>(`/admin/sanctions/${encodeURIComponent(id)}/lift`, { method: 'POST', body: JSON.stringify({ reason }) });
@@ -249,7 +249,8 @@ export const getAdminAppeals = (q: { status?: AppealStatus | 'all'; page?: numbe
 export const decideAppeal = (id: string, body: DecideAppealRequest): Promise<void> =>
   request<void>(`/admin/appeals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
-export const getMySanctions = (): Promise<MySanctionsResponse> => request<MySanctionsResponse>('/me/sanctions');
+export const getMySanctions = (cursor?: string): Promise<MySanctionsResponse> =>
+  request<MySanctionsResponse>(`/me/sanctions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
 export const acknowledgeSanction = (id: string): Promise<void> =>
   request<void>(`/me/sanctions/${encodeURIComponent(id)}/acknowledge`, { method: 'POST' });
@@ -259,7 +260,7 @@ export const appealMySanction = (id: string, message: string): Promise<AppealDto
 
 /** The signed e-mail link: no session (a banned person has none). */
 export const getSanctionByToken = (token: string): Promise<AppealByTokenResponse> =>
-  request<AppealByTokenResponse>(`/appeals/sanction?token=${encodeURIComponent(token)}`);
+  request<AppealByTokenResponse>('/appeals/lookup', { method: 'POST', body: JSON.stringify({ token }) }); // POST: a credential never goes in a URL
 
 export const appealByToken = (token: string, message: string): Promise<AppealDto> =>
   request<AppealDto>('/appeals', { method: 'POST', body: JSON.stringify({ token, message }) });

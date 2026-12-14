@@ -81,6 +81,12 @@ export class FileAppealByTokenDto extends FileAppealDto implements FileAppealByT
   token!: string;
 }
 
+export class AppealLookupDto {
+  @IsString()
+  @MaxLength(2000)
+  token!: string;
+}
+
 export class ListAppealsQueryDto {
   @IsOptional()
   @IsIn([...APPEAL_STATUSES, 'all'])

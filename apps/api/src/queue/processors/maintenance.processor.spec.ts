@@ -332,7 +332,7 @@ describe('MaintenanceProcessor (F-25)', () => {
 
   it('AD-6: the nightly gc reconciles the ban flags (re-set for banned accounts, orphans dropped)', async () => {
     const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn(), scanKeys: jest.fn().mockResolvedValue(['banned:22222222-2222-4222-8222-222222222222']) };
-    prisma.account = { findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [] : [{ id: 'u9' }])) };
+    prisma.account = { findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [] : [{ id: 'u9' }])), findUnique: jest.fn().mockResolvedValue({ bannedAt: null }) };
     prisma.sanction = { findMany: jest.fn().mockResolvedValue([]) };
     const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn() } as never, { blockedPairIds: jest.fn() } as never, redis as never);
     jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);

@@ -1,5 +1,6 @@
 // Shared auth contracts for F-1 (account sign-up & login).
 // Both apps/web and apps/api import these so request/response shapes never drift.
+import type { SanctionNotice } from './sanctions.js';
 
 /**
  * The four platform roles (see F-2). Defined here because the account created
@@ -63,6 +64,8 @@ export interface AccountSummary {
    * on next 18+ access).
    */
   isAdult: boolean | null;
+  /** AD-13: a running suspension or a warning not yet acknowledged (only /auth/me fills it). */
+  sanctionNotice?: SanctionNotice | null;
 }
 
 /** PATCH /accounts/{id}/role body — admin-only role change (F-2). */

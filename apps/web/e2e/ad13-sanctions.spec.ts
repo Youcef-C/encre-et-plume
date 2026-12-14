@@ -10,7 +10,7 @@ const account = (role: string) => ({
   createdAt: new Date().toISOString(), slug: 'sam', avatar: null, emailVerified: true,
   needsCguReconsent: false, onboarded: true, isAdult: true, preferences: { theme: 'system', dmPolicy: 'requests' },
 });
-const as = (page: Page, role: string) => page.route('**/auth/me', (route) => route.fulfill({ json: account(role) }));
+const as = (page: Page, role: string, extra: Record<string, unknown> = {}) => page.route('**/auth/me', (route) => route.fulfill({ json: { ...account(role), ...extra } }));
 
 const suspension = {
   id: 's1', level: 'suspension', reason: 'Liens promotionnels', startsAt: '2026-12-14T10:00:00.000Z', endsAt: '2026-12-21T10:00:00.000Z',
@@ -18,9 +18,9 @@ const suspension = {
 };
 
 test('a suspended person sees the notice, the banner and files one appeal', async ({ page }) => {
-  await as(page, 'utilisateur');
+  await as(page, 'utilisateur', { sanctionNotice: { id: 's1', level: 'suspension', endsAt: '2026-12-21T10:00:00.000Z', appealed: false } });
   let appealed: unknown = null;
-  await page.route(`${API}/me/sanctions`, (route) => route.fulfill({ json: { items: [appealed ? { ...suspension, appeal: { id: 'a1', status: 'pending', message: 'Erreur', decisionNote: null, decidedAt: null, createdAt: '2026-12-14T11:00:00.000Z' } } : suspension] } }));
+  await page.route(`${API}/me/sanctions`, (route) => route.fulfill({ json: { nextCursor: null, items: [appealed ? { ...suspension, appeal: { id: 'a1', status: 'pending', message: 'Erreur', decisionNote: null, decidedAt: null, createdAt: '2026-12-14T11:00:00.000Z' } } : suspension] } }));
   await page.route(`${API}/me/sanctions/s1/appeal`, async (route) => {
     appealed = route.request().postDataJSON();
     await route.fulfill({ status: 201, json: { id: 'a1', status: 'pending', message: 'Erreur', decisionNote: null, decidedAt: null, createdAt: '2026-12-14T11:00:00.000Z' } });
@@ -37,7 +37,7 @@ test('a suspended person sees the notice, the banner and files one appeal', asyn
 
 test('a banned person appeals from the signed link without a session', async ({ page }) => {
   await page.route('**/auth/me', (route) => route.fulfill({ status: 401, json: { statusCode: 401, message: 'Unauthorized' } }));
-  await page.route(`${API}/appeals/sanction?**`, (route) => route.fulfill({ json: { sanction: { ...suspension, level: 'ban', endsAt: null } } }));
+  await page.route(`${API}/appeals/lookup`, (route) => route.fulfill({ json: { sanction: { ...suspension, level: 'ban', endsAt: null } } }));
   let body: unknown = null;
   await page.route(`${API}/appeals`, async (route) => {
     body = route.request().postDataJSON();

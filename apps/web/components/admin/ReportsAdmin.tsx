@@ -201,13 +201,14 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmBan, setConfirmBan] = useState(false);
-  const [confirmSuspend, setConfirmSuspend] = useState(false);
+  const [suspending, setSuspending] = useState(false); // AD-13: « Suspendre » reveals the duration, then confirms
   const [hours, setHours] = useState<number>(SUSPENSION_DURATIONS[1]); // AD-13
   const isAdmin = useSession().account?.role === 'admin'; // the API re-checks: only an admin bans
   const { state, data, retry } = useFetchState(() => getAdminReport(id), [id]);
   const report = saved ?? data;
   useModalDialog(dialogRef, onClose, busy);
 
+  const who = report?.targetOwnerName ?? 'la personne';
   const open = report && (report.status === 'queued' || report.status === 'reviewing');
   // AD-5: a reported comment or review can be hidden, deleted or brought back from here, whatever the report's status.
   // AD-4: a work or an illustration is revoked (« Masquer ») or restored the same way, never deleted.
@@ -378,19 +379,40 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           )}
           {open && report.targetBanned === false && (
             <>
-              <OnBrandSelect aria-label="Durée de la suspension" value={String(hours)} onChange={(e) => setHours(Number(e.target.value))} style={{ minHeight: 44, minWidth: 90 }}>
-                {SUSPENSION_DURATIONS.map((h) => (
-                  <option key={h} value={String(h)}>
-                    {SUSPENSION_DURATION_LABEL[h]}
-                  </option>
-                ))}
-              </OnBrandSelect>
-              <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('warn')} style={{ minHeight: 44, padding: '0 16px' }}>
+              <button type="button" className="ep-btn-dark" aria-disabled={busy} aria-label={`Avertir ${who}`} onClick={() => void run('warn')} style={{ minHeight: 44, padding: '0 16px' }}>
                 Avertir
               </button>
-              <button type="button" className="ep-btn-danger-outline" aria-disabled={busy} onClick={() => (note.trim() ? setConfirmSuspend(true) : setNeedNote(true))} style={{ minHeight: 44, padding: '0 16px' }}>
-                Suspendre
-              </button>
+              {suspending ? (
+                <>
+                  <OnBrandSelect aria-label="Durée de la suspension" value={String(hours)} onChange={(e) => setHours(Number(e.target.value))} style={{ minHeight: 44, minWidth: 90 }}>
+                    {SUSPENSION_DURATIONS.map((h) => (
+                      <option key={h} value={String(h)}>
+                        {SUSPENSION_DURATION_LABEL[h]}
+                      </option>
+                    ))}
+                  </OnBrandSelect>
+                  <button type="button" className="ep-btn-secondary" onClick={() => setSuspending(false)} style={{ minHeight: 44, padding: '0 16px' }}>
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    className="ep-btn-danger"
+                    aria-disabled={busy}
+                    aria-label={`Confirmer la suspension de ${who}`}
+                    onClick={() => {
+                      setSuspending(false);
+                      void run('suspend');
+                    }}
+                    style={{ minHeight: 44, padding: '0 16px' }}
+                  >
+                    Suspendre
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="ep-btn-danger-outline" aria-disabled={busy} aria-label={`Suspendre ${who}`} onClick={() => (note.trim() ? setSuspending(true) : setNeedNote(true))} style={{ minHeight: 44, padding: '0 16px' }}>
+                  Suspendre
+                </button>
+              )}
             </>
           )}
           {open && isAdmin && report.targetBanned === false && (
@@ -434,19 +456,6 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           onConfirm={() => {
             setConfirmBan(false);
             void run('ban');
-          }}
-        />
-      )}
-      {confirmSuspend && (
-        <ConfirmDialog
-          title="Suspendre ce compte ?"
-          message={`Le compte de la personne reste lisible mais ne peut plus publier, commenter, écrire ni payer pendant ${SUSPENSION_DURATION_LABEL[hours]}. La note est envoyée comme motif, avec un lien pour faire appel. Le signalement est clos.`}
-          confirmLabel="Suspendre"
-          zIndex={70}
-          onCancel={() => setConfirmSuspend(false)}
-          onConfirm={() => {
-            setConfirmSuspend(false);
-            void run('suspend');
           }}
         />
       )}

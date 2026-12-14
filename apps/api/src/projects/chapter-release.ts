@@ -8,6 +8,11 @@ import { commitChapterPublish } from './chapter-publish';
 import type { FollowsService } from '../follows/follows.service';
 import type { BlocksService } from '../blocks/blocks.service';
 
+/**
+ * AD-13 ruling: a suspension blocks the person's own actions (SessionGuard), NOT chapters they scheduled earlier: those
+ * still publish on their date. A ban is different (its cascade hides the person's published works and the account's
+ * content stays out of PUBLIC_CONTENT).
+ */
 /** Studio 5F — the job name on the `maintenance` queue (see MaintenanceProcessor.process). */
 export const CHAPTER_RELEASE_JOB = 'chapter-release';
 

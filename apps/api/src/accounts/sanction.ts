@@ -14,10 +14,21 @@ export const isActive = (s: { liftedAt: Date | null; endsAt: Date | null }, now 
 
 export interface SanctionResult {
   sanctionId: string;
+  userId: string;
   type: 'warning' | 'suspension';
   email: string;
   displayName: string;
   endsAt: Date | null;
+}
+
+/**
+ * THE one target check for every staff action on a sanction (issue, lift, appeal decision): nobody acts on
+ * their own account or their own case, a maintainer acts on members and editors only (utilisateur, editor),
+ * staff accounts are an admin matter. Roles come from the DB, never from the client.
+ */
+export function assertMayAct(actor: { id: string; role: string }, target: { id: string; role: string }): void {
+  if (actor.id === target.id) throw new ForbiddenException('Vous ne pouvez pas traiter une sanction ou un appel qui vous concerne.');
+  if (actor.role === 'maintainer' && target.role !== 'utilisateur' && target.role !== 'editor') throw new ForbiddenException("Seul un compte admin peut traiter un compte de l'équipe.");
 }
 
 /** Staff who may issue the lower levels (a ban stays admin only, ban.ts). The role is read from the DB, never from the client. */
@@ -45,12 +56,11 @@ export async function applyTemporary(
   input: { type: 'warning' | 'suspension'; reason: string; durationHours?: number; sourceContext?: BanContext; sourceId?: string; reportId?: string | null },
 ): Promise<SanctionResult> {
   const role = await staffRole(tx, actorId);
-  if (userId === actorId) throw new BadRequestException('Vous ne pouvez pas vous sanctionner vous-même.');
   const target = await tx.account.findUnique({ where: { id: userId } });
   if (!target || target.deletedAt) throw new NotFoundException('Compte introuvable.');
   if (target.bannedAt) throw new ConflictException('Ce compte est déjà banni.');
-  // A maintainer sanctions members only; an admin cannot be suspended (a read-only admin could no longer lift anything).
-  if (role === 'maintainer' && (target.role === 'admin' || target.role === 'maintainer')) throw new ForbiddenException("Seul un compte admin peut sanctionner un compte de l'équipe.");
+  assertMayAct({ id: actorId, role }, { id: userId, role: target.role });
+  // An admin cannot be suspended (a read-only admin could no longer lift anything).
   if (input.type === 'suspension' && target.role === 'admin') throw new BadRequestException('Un compte admin ne peut pas être suspendu : avertissez-le ou bannissez-le.');
 
   let endsAt: Date | null = null;
@@ -66,7 +76,7 @@ export async function applyTemporary(
     data: { userId, type: input.type, reason: input.reason, sourceContext: input.sourceContext ?? null, sourceId: input.sourceId ?? null, endsAt, actorId, reportId: input.reportId ?? null },
   });
   if (endsAt) await setSuspensionFlag(redis, userId, endsAt); // last step
-  return { sanctionId: s.id, type: input.type, email: target.email, displayName: target.displayName, endsAt };
+  return { sanctionId: s.id, userId, type: input.type, email: target.email, displayName: target.displayName, endsAt };
 }
 
 /**
@@ -80,9 +90,10 @@ export async function applyLiftTemporary(
   sanctionId: string,
   reason: string,
 ): Promise<{ email: string; displayName: string; type: string }> {
-  await staffRole(tx, actorId);
+  const role = await staffRole(tx, actorId);
   const s = await tx.sanction.findUnique({ where: { id: sanctionId }, include: { user: true } });
   if (!s || !s.user) throw new NotFoundException('Sanction introuvable.');
+  assertMayAct({ id: actorId, role }, s.user);
   if (s.type === 'ban') throw new BadRequestException('Un bannissement se lève par le compte (admin).');
   const closed = await tx.sanction.updateMany({ where: { id: sanctionId, ...activeSanction() }, data: { liftedById: actorId, liftedAt: new Date(), liftReason: reason } });
   if (!closed.count) throw new ConflictException("Cette sanction n'est plus active.");
@@ -124,8 +135,13 @@ export async function reconcileSuspensionFlags(prisma: Pick<PrismaService, 'sanc
   for (const k of await redis.scanKeys('suspended:*')) {
     const id = k.slice('suspended:'.length);
     if (!UUID.test(id) || live.has(id)) continue;
-    await redis.delOrThrow(k);
-    fixed++;
+    // Re-read before deleting: a suspension committed since the page scan above keeps its flag.
+    const s = await prisma.sanction.findFirst({ where: { userId: id, type: 'suspension', ...activeSanction() }, select: { endsAt: true } });
+    if (s?.endsAt) await setSuspensionFlag(redis, id, s.endsAt);
+    else {
+      await redis.delOrThrow(k);
+      fixed++;
+    }
   }
   return fixed;
 }

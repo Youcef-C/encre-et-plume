@@ -37,7 +37,9 @@ let sharedSessionStore: SessionStoreApi | undefined;
 // AD-13: a suspended account signs in but is read-only. Reads pass; these write routes stay open (sign out, security,
 // support, the sanction notice and appeal, RGPD export/erasure), everything else answers 403 until the end date.
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const SUSPENDED_WRITE_OK = /^\/(auth|support|me\/sanctions|me\/data-export|me\/account)(\/|$)/;
+// Protective actions stay open too (blocks, sessions, password, 2FA, notification settings), and only the support TICKETS
+// of /support: its tiers and goals are paid-content writes.
+const SUSPENDED_WRITE_OK = /^\/(auth|support\/tickets|me\/(sanctions|data-export|account|blocks|sessions|password|2fa|notification-preferences))(\/|$)/;
 
 @Injectable()
 export class SessionGuard implements CanActivate {

@@ -12,6 +12,10 @@ export function sanctionHeadline(s: SanctionDto): string {
   return `Votre compte est suspendu jusqu'au ${fmtDateTime(s.endsAt!)}.`;
 }
 
+/** The banner's line, from the notice folded into /auth/me. */
+export const noticeHeadline = (n: { level: 'warning' | 'suspension'; endsAt: string | null }) =>
+  n.level === 'warning' ? 'Vous avez reçu un avertissement.' : `Votre compte est suspendu jusqu'au ${fmtDateTime(n.endsAt!)}.`;
+
 /** The level, with the length of a suspension (« Suspension temporaire, 7 j »). */
 export function levelWithDuration(level: SanctionDto['level'], startsAt: string, endsAt: string | null): string {
   if (level !== 'suspension' || !endsAt) return SANCTION_LEVEL_LABEL[level];

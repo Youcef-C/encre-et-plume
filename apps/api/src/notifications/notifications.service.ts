@@ -43,6 +43,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   contract_reply: 'autres',
   moderation: 'autres', // AD-4: your work or illustration was revoked or restored
   donation: 'autres', // MR-3: a one-off donation, informational like a new supporter
+  sanction: 'autres', // AD-13
 };
 
 /**

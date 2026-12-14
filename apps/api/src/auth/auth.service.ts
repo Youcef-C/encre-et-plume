@@ -24,6 +24,7 @@ import type { LoginDto } from './dto/login.dto';
 import { Prisma } from '@prisma/client';
 import type { Account } from '@prisma/client';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
+import { activeSanction } from '../accounts/sanction';
 
 const BCRYPT_ROUNDS = 10;
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
@@ -285,7 +286,20 @@ export class AuthService {
     return {
       ...this.toSummary(account),
       needsCguReconsent: await this.legal.needsCguReconsent(accountId), // F-13: live flag
+      sanctionNotice: await this.sanctionNotice(accountId),
     };
+  }
+
+  /** AD-13: the banner's data, folded into /auth/me (no extra request per page): a running suspension first, else a warning not yet acknowledged. */
+  private async sanctionNotice(userId: string): Promise<AccountSummary['sanctionNotice']> {
+    const rows = await this.prisma.sanction.findMany({
+      where: { userId, OR: [{ type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] },
+      orderBy: { startsAt: 'desc' },
+      take: 5,
+      select: { id: true, type: true, endsAt: true, appeal: { select: { id: true } } },
+    });
+    const s = rows.find((r) => r.type === 'suspension') ?? rows[0];
+    return s ? { id: s.id, level: s.type as 'warning' | 'suspension', endsAt: s.endsAt?.toISOString() ?? null, appealed: !!s.appeal } : null;
   }
 
   private signToken(

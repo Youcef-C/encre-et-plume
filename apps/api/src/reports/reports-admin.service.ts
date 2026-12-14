@@ -32,9 +32,9 @@ const PAGE_SIZE = 20;
  * restore = restore; remove is refused by applyModeration (a work is never deleted).
  */
 const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 'hide', remove: 'delete', restore: 'unhide' };
-/** AD-6: where a report-driven ban was triggered (comments and reviews have no listed context). */
 /** AD-13: report decisions that sanction the author (the note is the motif; ban admin only, the lower levels admin or maintainer). */
 const SANCTIONS: string[] = ['ban', 'warn', 'suspend'];
+/** AD-6: where a report-driven sanction was triggered (comments and reviews have no listed context). */
 const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
 const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
@@ -152,7 +152,7 @@ export class ReportsAdminService {
       const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
       if (!r) throw new NotFoundException('Signalement introuvable.');
       const author = await this.author(r.targetType, r.targetId);
-      if (!author) throw new BadRequestException("Ce contenu n'a pas une seule personne à bannir : utilisez la liste des utilisateurs.");
+      if (!author) throw new BadRequestException("Ce contenu n'a pas une seule personne à sanctionner : utilisez la liste des utilisateurs.");
       banTarget = author;
       banContext = BAN_CONTEXT[r.targetType];
       banSource = r.targetId;

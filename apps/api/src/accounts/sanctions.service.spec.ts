@@ -5,7 +5,7 @@ import { signAppealToken } from './appeal-token';
 
 const jwt = new JwtService({ secret: 'dev-secret-change-in-prod' });
 const future = (h: number) => new Date(Date.now() + h * 3_600_000);
-const user = { id: 'u2', email: 'a@b.fr', displayName: 'Aya' };
+const user = { id: 'u2', role: 'utilisateur', email: 'a@b.fr', displayName: 'Aya' };
 const row = (over: Record<string, unknown> = {}) => ({ id: 's1', userId: 'u2', type: 'suspension', reason: 'Spam', startsAt: new Date(Date.now() - 3_600_000), endsAt: future(48), liftedAt: null, liftReason: null, acknowledgedAt: null, appeal: null, user, ...over });
 
 function make(actorRole = 'maintainer') {
@@ -23,7 +23,9 @@ function make(actorRole = 'maintainer') {
   const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn(), del: jest.fn() };
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const bans = { ban: jest.fn(), unban: jest.fn(), guarded: jest.fn((_: string, run: () => unknown) => run()), sideEffects: jest.fn() };
-  return { tx, prisma, redis, email, bans, svc: new SanctionsService(prisma as never, redis as never, email as never, bans as never, jwt) };
+  const notifications = { create: jest.fn().mockResolvedValue(null) };
+  const gateway = { disconnectUser: jest.fn().mockResolvedValue(undefined) };
+  return { tx, prisma, redis, email, bans, notifications, gateway, svc: new SanctionsService(prisma as never, redis as never, email as never, bans as never, jwt, notifications as never, gateway as never) };
 }
 
 describe('issue', () => {
@@ -39,16 +41,18 @@ describe('issue', () => {
 
 describe('afterTemporary', () => {
   it('tells the person with the motif, the end date and a signed appeal link', async () => {
-    const { svc, email } = make();
-    await svc.afterTemporary({ sanctionId: 's1', type: 'suspension', email: 'a@b.fr', displayName: 'Aya', endsAt: future(24) }, 'Spam');
+    const { svc, email, notifications, gateway } = make();
+    await svc.afterTemporary({ sanctionId: 's1', userId: 'u2', type: 'suspension', email: 'a@b.fr', displayName: 'Aya', endsAt: future(24) }, 'Spam');
+    expect(gateway.disconnectUser).toHaveBeenCalledWith('u2'); // a socket joined before the suspension must re-join read-only
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'u2', type: 'sanction', refId: 's1', message: expect.stringContaining('suspendu jusqu') }));
     expect(email.send).toHaveBeenCalledWith('account_suspended', 'a@b.fr', expect.objectContaining({ reason: 'Spam', until: expect.any(String), appealUrl: expect.stringContaining('/sanctions/appel?token=') }));
-    await svc.afterTemporary({ sanctionId: 's2', type: 'warning', email: 'a@b.fr', displayName: 'Aya', endsAt: null }, 'Ton');
+    await svc.afterTemporary({ sanctionId: 's2', userId: 'u2', type: 'warning', email: 'a@b.fr', displayName: 'Aya', endsAt: null }, 'Ton');
     expect(email.send).toHaveBeenLastCalledWith('account_warned', 'a@b.fr', expect.objectContaining({ reason: 'Ton' }));
   });
   it('a failing e-mail never undoes the committed sanction', async () => {
     const { svc, email } = make();
     email.send.mockRejectedValue(new Error('queue'));
-    await expect(svc.afterTemporary({ sanctionId: 's1', type: 'warning', email: 'a@b.fr', displayName: 'Aya', endsAt: null }, 'x')).resolves.toBeUndefined();
+    await expect(svc.afterTemporary({ sanctionId: 's1', userId: 'u2', type: 'warning', email: 'a@b.fr', displayName: 'Aya', endsAt: null }, 'x')).resolves.toBeUndefined();
   });
 });
 
@@ -149,6 +153,47 @@ describe('decide', () => {
     prisma.appeal.findUnique.mockResolvedValue(pending(row({ type: 'ban', endsAt: null })));
     await expect(svc.decide('u9', 'a1', { status: 'upheld', decisionNote: 'x' })).rejects.toThrow(ForbiddenException);
   });
+  it('refuses deciding your own appeal, and a maintainer deciding one from a staff account', async () => {
+    const a = make('admin');
+    a.prisma.appeal.findUnique.mockResolvedValue(pending(row({ user: { ...user, id: 'u9' } }))); // the actor IS the appellant
+    await expect(a.svc.decide('u9', 'a1', { status: 'lifted', decisionNote: 'x' })).rejects.toThrow('vous concerne');
+    expect(a.tx.appeal.updateMany).not.toHaveBeenCalled();
+    const b = make('maintainer');
+    b.prisma.appeal.findUnique.mockResolvedValue(pending(row({ user: { ...user, role: 'maintainer' } })));
+    await expect(b.svc.decide('u9', 'a1', { status: 'upheld', decisionNote: 'x' })).rejects.toThrow("compte de l'équipe");
+  });
+  it('an appeal on an already-ended suspension is « classé » (no 409 on Lever), and only that', async () => {
+    const ended = row({ endsAt: new Date(Date.now() - 1000) });
+    const a = make();
+    a.prisma.appeal.findUnique.mockResolvedValue(pending(ended));
+    await a.svc.decide('u9', 'a1', { status: 'closed', decisionNote: 'Terminée' });
+    expect(a.tx.appeal.updateMany).toHaveBeenCalledWith({ where: { id: 'a1', status: 'pending' }, data: expect.objectContaining({ status: 'closed' }) });
+    expect(a.email.send).toHaveBeenCalledWith('appeal_decided', 'a@b.fr', expect.objectContaining({ decision: 'Appel classé' }));
+    const b = make();
+    b.prisma.appeal.findUnique.mockResolvedValue(pending(ended));
+    await expect(b.svc.decide('u9', 'a1', { status: 'lifted', decisionNote: 'x' })).rejects.toThrow('classez');
+    const c = make();
+    c.prisma.appeal.findUnique.mockResolvedValue(pending());
+    await expect(c.svc.decide('u9', 'a1', { status: 'closed', decisionNote: 'x' })).rejects.toThrow('encore active');
+  });
+  it('a decision is notified in-app next to the e-mail', async () => {
+    const { svc, prisma, notifications } = make();
+    prisma.appeal.findUnique.mockResolvedValue(pending());
+    await svc.decide('u9', 'a1', { status: 'upheld', decisionNote: 'Maintenu' });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'u2', type: 'sanction', message: expect.stringContaining('Sanction maintenue') }));
+  });
+  it('history and mine page by cursor with a next cursor', async () => {
+    const { svc, prisma } = make();
+    const many = Array.from({ length: 21 }, (_, i) => ({ ...row({ id: `s${i}` }), actor: null, liftedBy: null }));
+    prisma.sanction.findMany.mockResolvedValue(many);
+    const r = await svc.mine('u2', 'c0');
+    expect(prisma.sanction.findMany).toHaveBeenCalledWith(expect.objectContaining({ cursor: { id: 'c0' }, skip: 1, take: 21 }));
+    expect(r.items).toHaveLength(20);
+    expect(r.nextCursor).toBe('s19');
+    expect((await svc.history('u2')).nextCursor).toBe('s19');
+    prisma.sanction.findMany.mockResolvedValue(many.slice(0, 3));
+    expect((await svc.mine('u2')).nextCursor).toBeNull();
+  });
   it('refuses a blank response note', async () => {
     await expect(make().svc.decide('u9', 'a1', { status: 'upheld', decisionNote: ' ' })).rejects.toThrow(BadRequestException);
   });
@@ -158,10 +203,10 @@ describe('listAppeals', () => {
   it('a maintainer never sees ban appeals; an admin sees all', async () => {
     const m = make('maintainer');
     await m.svc.listAppeals('u9');
-    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ status: 'pending', sanction: { type: { not: 'ban' } } });
+    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ status: 'pending', NOT: { userId: 'u9' }, sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } });
     const a = make('admin');
     await a.svc.listAppeals('u9', 'all');
-    expect(a.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({});
+    expect(a.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ NOT: { userId: 'u9' } }); // never your own appeal
   });
 });
 
