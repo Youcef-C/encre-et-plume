@@ -36,6 +36,7 @@ afterAll(async () => {
   if (dbAvailable) {
     const people = [ids.staff, ids.member, ids.editor].filter(Boolean);
     await prisma.userActionLog.deleteMany({ where: { actorId: { in: people } } });
+    await prisma.supportTicket.deleteMany({ where: { email: `st-${tag}@example.test` } }); // its events cascade
     await prisma.contractEvent.deleteMany({ where: { actorId: { in: people } } });
     await prisma.contractProposal.deleteMany({ where: { editorId: { in: people } } });
     await prisma.contest.deleteMany({ where: { title: `Concours ${tag}` } });
@@ -132,6 +133,30 @@ describe('UserActionLog triggers (real Postgres)', () => {
     await prisma.articleEvent.create({ data: { articleId: article.id, articleTitle: article.title, actorId: null, action: 'publish', detail: { scheduled: true } } });
     const rows = await prisma.userActionLog.findMany({ where: { targetId: article.id } });
     expect(rows.map((r) => [r.actorId, r.action, r.targetType, r.metadata])).toEqual([[ids.staff, 'article_action', 'article', { action: 'update' }]]);
+  });
+
+  maybe('AD-14: a support ticket change is mirrored with its kind, the status move and the assignee only, never a reply or note body', async () => {
+    const ticket = await prisma.supportTicket.create({ data: { category: 'account', name: `Visiteur ${tag}`, email: `st-${tag}@example.test`, message: 'Je ne peux plus me connecter' } });
+    const event = (kind: string, data: { body?: string; detail?: object }) => prisma.supportTicketEvent.create({ data: { ticketId: ticket.id, actorId: ids.staff, kind, ...data } });
+    await event('status', { detail: { from: 'new', to: 'open' } });
+    await event('assign', { detail: { from: null, to: ids.staff, toName: `Journal staff ${tag}` } });
+    const reply = await event('reply', { body: 'Bonjour, voici la marche à suivre', detail: { delivery: 'pending' } });
+    await event('note', { body: 'Personne déjà venue la semaine dernière' });
+    await event('assign', { detail: { from: ids.staff, to: null, toName: null } });
+    // The delivery flag is the one update an event ever gets: not an action.
+    await prisma.supportTicketEvent.update({ where: { id: reply.id }, data: { detail: { delivery: 'sent' } } });
+
+    const rows = await prisma.userActionLog.findMany({ where: { targetId: ticket.id } });
+    expect(rows).toHaveLength(5);
+    expect(rows.map((r) => [r.actorId, r.action, r.targetType, r.metadata])).toEqual(
+      expect.arrayContaining([
+        [ids.staff, 'support_ticket_action', 'support_ticket', { kind: 'status', from: 'new', to: 'open' }],
+        [ids.staff, 'support_ticket_action', 'support_ticket', { kind: 'assign', assigneeId: ids.staff }],
+        [ids.staff, 'support_ticket_action', 'support_ticket', { kind: 'reply' }],
+        [ids.staff, 'support_ticket_action', 'support_ticket', { kind: 'note' }],
+        [ids.staff, 'support_ticket_action', 'support_ticket', { kind: 'assign' }], // unassigned
+      ]),
+    );
   });
 
   maybe('same transaction: a rolled-back audit leaves no log row', async () => {

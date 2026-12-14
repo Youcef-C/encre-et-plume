@@ -14,6 +14,7 @@ import {
   CONTRACT_STATUS_LABEL,
   EDITOR_VERIFICATION_STATUS_LABEL,
   SANCTION_LEVEL_LABEL,
+  SUPPORT_STATUS_LABELS,
   type ActionLogPage,
   type ActionLogQuery,
   type ActionType,
@@ -50,6 +51,10 @@ export function actionDetail(i: UserActionLogItem): string | null {
       return label(EDITOR_VERIFICATION_STATUS_LABEL, m['status']);
     case 'contract_status':
       return label(CONTRACT_STATUS_LABEL, m['status']);
+    case 'support_ticket_action':
+      return m['kind'] === 'status'
+        ? `Statut : ${label(SUPPORT_STATUS_LABELS, m['from']) ?? ''} → ${label(SUPPORT_STATUS_LABELS, m['to']) ?? ''}`
+        : label(ACTION_DETAIL_LABEL.support_ticket_action ?? {}, m['kind']);
     default:
       return null;
   }

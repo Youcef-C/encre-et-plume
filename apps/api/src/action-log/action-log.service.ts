@@ -35,7 +35,7 @@ export const clientOf = (req: { ip?: string; headers: Record<string, string | st
  * AD-10. `record()` is the seam for actions that have no audit record of their own (session events, profile and
  * preference edits, MR-4 subscription changes). Every audit record (role change, report decision, moderation,
  * sanction, appeal, editor verification, contest decision, group change, contract status, article action) is
- * mirrored by a Postgres trigger instead, in its own transaction (migrations 20261216400000 and 20261219000000):
+ * mirrored by a Postgres trigger instead, in its own transaction (migrations 20261216400000, 20261219000000 and 20261219100000):
  * callers never write those twice.
  */
 @Injectable()

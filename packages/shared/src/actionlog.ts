@@ -4,7 +4,7 @@ import type { UserRole } from './auth.js';
 // admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
 // Two writers: the API's ActionLogService.record() (session events, subscription changes; best-effort) and
 // Postgres triggers that mirror every existing audit record in the same transaction (migrations
-// 20261216400000_ad10_user_action_log and 20261219000000_ad10_action_log_late_tables).
+// 20261216400000_ad10_user_action_log, 20261219000000_ad10_action_log_late_tables, 20261219100000_ad14_support_ticket_action_log).
 export const ACTION_TYPES = [
   'signup',
   'login',
@@ -25,6 +25,7 @@ export const ACTION_TYPES = [
   'group_change', // CS-10/16 GroupEvent
   'contract_status', // PE-4 ContractEvent
   'article_action', // AD-8 ArticleEvent
+  'support_ticket_action', // AD-14 SupportTicketEvent
   'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened
   'subscription_change',
   'subscription_resume',
@@ -51,6 +52,7 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   group_change: 'Changement dans un groupe',
   contract_status: 'Contrat mis à jour',
   article_action: "Gestion d'un article",
+  support_ticket_action: "Suivi d'un ticket d'assistance",
   subscription_cancel: 'Soutien résilié',
   subscription_change: 'Palier de soutien modifié',
   subscription_resume: 'Soutien réactivé',
@@ -67,6 +69,7 @@ export const ACTION_TARGET_LABEL: Record<string, string> = {
   contest: 'Concours',
   contract: 'Contrat',
   article: 'Article',
+  support_ticket: "Ticket d'assistance",
 };
 
 /**
@@ -122,6 +125,7 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     unpublish: 'Article dépublié',
     delete: 'Article supprimé',
   },
+  support_ticket_action: { status: 'Statut modifié', assign: 'Responsable modifié', reply: 'Réponse envoyée', note: 'Note interne ajoutée' },
 };
 
 export const ACTION_LOG_PAGE_SIZE = 20;
