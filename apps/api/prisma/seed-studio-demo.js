@@ -197,6 +197,7 @@ async function seedStudioDemo(prisma) {
         kind: spec.art,
         filename: `${chapter.number}-${numberLabel}-${spec.art}.png`,
         currentVersion: versions,
+        lastVersion: versions,
         size: media.size,
         mediaId: media.id,
         createdAt: at(-20 + position),
