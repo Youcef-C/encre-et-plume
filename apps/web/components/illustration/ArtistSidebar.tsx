@@ -8,6 +8,7 @@
 // count has no data behind it; Suivre stays the deferred stub, Message opens a DM (MC-9).
 import Link from 'next/link';
 import type { IllustrationArtist, GalleryIllustrationCard, AccountSummary } from '@encre-et-plume/shared';
+import FollowButton from '../FollowButton';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useMessaging } from '../../lib/messaging';
 import { formatPublishedDate } from '../../lib/illustration';
@@ -105,9 +106,7 @@ export default function ArtistSidebar({
         </div>
         {!isSelf && (
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" onClick={trigger} className="ep-btn-primary" style={{ flex: 1, padding: 9 }}>
-              Suivre
-            </button>
+            {artist.id && <FollowButton creatorId={artist.id} name={artist.name} account={account} style={{ flex: 1, padding: 9 }} />}
             <button
               type="button"
               onClick={() => (account && artist.id ? void openDm(artist.id) : trigger())}

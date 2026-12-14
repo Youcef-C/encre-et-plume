@@ -26,6 +26,7 @@ function makePrisma() {
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     connection: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    follow: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     workCreator: { findMany: jest.fn().mockResolvedValue([]) },
     illustration: { findMany: jest.fn().mockResolvedValue([]) },
     // array-form $transaction: resolve each op's mocked promise in order.
@@ -306,5 +307,21 @@ describe('BlocksService.hiddenContent (mutual content-hiding — B9)', () => {
     // the block-scoped query returns nothing because only a mute row exists.
     prisma.userBlock.findMany.mockResolvedValue([]);
     expect(await build(prisma).hiddenContent('acc-a')).toBeNull();
+  });
+});
+
+describe('BlocksService.create (PUB-4)', () => {
+  it('a block also deletes the follow graph in both directions, in the same transaction', async () => {
+    const prisma = makePrisma();
+    await build(prisma).create('acc-a', { userId: 'acc-b', kind: 'block' });
+    expect(prisma.follow.deleteMany).toHaveBeenCalledWith({
+      where: { OR: [{ followerId: 'acc-a', creatorId: 'acc-b' }, { followerId: 'acc-b', creatorId: 'acc-a' }] },
+    });
+  });
+
+  it('a mute leaves follows alone', async () => {
+    const prisma = makePrisma();
+    await build(prisma).create('acc-a', { userId: 'acc-b', kind: 'mute' });
+    expect(prisma.follow.deleteMany).not.toHaveBeenCalled();
   });
 });
