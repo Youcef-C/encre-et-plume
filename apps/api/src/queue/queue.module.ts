@@ -27,6 +27,7 @@ import { PreferencesModule } from '../preferences/preferences.module';
 import { FollowsService } from '../follows/follows.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { PrivacyService } from '../privacy/privacy.service';
+import { ProjectDeletionService } from '../projects/project-deletion.service';
 
 @Global()
 @Module({
@@ -66,6 +67,8 @@ import { PrivacyService } from '../privacy/privacy.service';
     // PUB-1: the release announce reads the creators' followers + blocks; plain services, provided directly (same circularity escape hatch).
     FollowsService,
     BlocksService,
+    // F-14: the erasure deletes sole-owned projects through CS-16 (Prisma + Notifications only; same escape hatch).
+    ProjectDeletionService,
     {
       // ponytail: factory collects processors; add new processors by extending inject + factory args
       provide: QUEUE_PROCESSORS,

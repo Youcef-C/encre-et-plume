@@ -22,6 +22,11 @@ export interface CommentDto {
   viewerHearted: boolean;
   createdAt: string;
   replies: CommentDto[];
+  /**
+   * F-14: the author erased the account and others replied under this comment. A « Commentaire supprimé »
+   * placeholder that keeps the thread: no author, no body, nothing to act on.
+   */
+  deleted?: boolean;
 }
 
 /** GET /comments. `total` counts every comment and reply on the target that is not deleted. */

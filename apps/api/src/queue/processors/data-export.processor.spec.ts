@@ -77,6 +77,14 @@ function makePrisma() {
     sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's-1', type: 'warning', reason: 'Ton' }]) }, // AD-13
     appeal: { findMany: jest.fn().mockResolvedValue([{ id: 'ap-1', message: 'Erreur' }]) },
     $queryRaw: jest.fn().mockResolvedValue([{ targetType: 'comment', targetId: 'c-1', action: 'hide' }]),
+    // RGPD follow-up part 2 (2026-12-14)
+    conversation: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'cv-1', type: 'dm', name: null, participants: [{ account: { displayName: 'Léa Martin' } }], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
+      ]),
+    },
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ role: 'dessinateur', work: { id: 'w-1', title: 'Ciel de cendre', chapters: [] } }]) },
+    project: { findMany: jest.fn().mockResolvedValue([{ id: 'p-1', title: 'Ciel de cendre' }]) },
   };
 }
 
@@ -298,5 +306,59 @@ describe('DataExportProcessor', () => {
     expect(entries.find((e) => e['id'] === 'ce-open')).toEqual({ id: 'ce-open', rank: null, scores: null });
     expect(entries.find((e) => e['id'] === 'ce-done')).toEqual({ id: 'ce-done', rank: 1, scores: { dessin: 9 } });
     expect(await json(zip, 'contest-votes.json')).toEqual([{ entryId: 'ce-x', contestId: 'k-1', createdAt: '2026-10-01T00:00:00.000Z' }]);
+  });
+
+  // ── RGPD follow-up part 2 (2026-12-14) ─────────────────────────────────────
+
+  it('messages, works and projects land in the archive and the README lists them', async () => {
+    const zip = await archived();
+    const readme = await zip.files['README.txt']!.async('string');
+    for (const f of ['messages.json', 'works.json', 'projects.json']) {
+      expect(zip.files[f]).toBeDefined();
+      expect(readme).toContain(f);
+    }
+  });
+
+  it('MC-9 messages: its own messages per conversation, the other participants reduced to display names', async () => {
+    const zip = await archived();
+    const args = prisma.conversation.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ OR: [{ participants: { some: { accountId: ACCOUNT_ID } } }, { messages: { some: { senderId: ACCOUNT_ID } } }] });
+    expect(args.select.messages.where).toEqual({ senderId: ACCOUNT_ID }); // others' messages are theirs
+    expect(args.select.participants.where).toEqual({ accountId: { not: ACCOUNT_ID }, conversation: { type: { not: 'salon' } } });
+    expect(args.select.participants.select).toEqual({ account: { select: { displayName: true } } });
+    expect(await json(zip, 'messages.json')).toEqual([
+      { id: 'cv-1', type: 'dm', name: null, participants: ['Léa Martin'], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
+    ]);
+  });
+
+  it('works it is credited on (with their chapters) and the projects it owns', async () => {
+    const zip = await archived();
+    expect(prisma.workCreator.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { accountId: ACCOUNT_ID } }));
+    expect(prisma.project.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: ACCOUNT_ID } }));
+    expect(await json(zip, 'works.json')).toEqual([{ role: 'dessinateur', work: { id: 'w-1', title: 'Ciel de cendre', chapters: [] } }]);
+    expect(await json(zip, 'projects.json')).toEqual([{ id: 'p-1', title: 'Ciel de cendre' }]);
+  });
+
+  it('works.json, retired credit: only the chapters published or created while it was a member', async () => {
+    const retiredAt = new Date('2026-10-01');
+    prisma.workCreator.findMany.mockResolvedValue([
+      {
+        role: 'dessinateur', retiredAt,
+        work: {
+          id: 'w-2', title: 'Lames de Brume',
+          chapters: [
+            { id: 'ch-1', status: 'published', createdAt: new Date('2026-09-01') },
+            { id: 'ch-2', status: 'draft', createdAt: new Date('2026-09-15') },
+            { id: 'ch-3', status: 'published', createdAt: new Date('2026-11-01') },
+            { id: 'ch-4', status: 'draft', createdAt: new Date('2026-11-02') }, // the others' work in progress since it left
+          ],
+        },
+      },
+      { role: 'scenariste', retiredAt: null, work: { id: 'w-3', title: 'Ciel', chapters: [{ id: 'ch-9', status: 'draft', createdAt: new Date('2026-12-01') }] } },
+    ]);
+    const zip = await archived();
+    const works = (await json(zip, 'works.json')) as unknown as { work: { chapters: { id: string }[] } }[];
+    expect(works[0]!.work.chapters.map((c) => c.id)).toEqual(['ch-1', 'ch-2', 'ch-3']);
+    expect(works[1]!.work.chapters.map((c) => c.id)).toEqual(['ch-9']);
   });
 });

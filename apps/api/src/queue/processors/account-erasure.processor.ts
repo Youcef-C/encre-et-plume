@@ -7,6 +7,8 @@ import type { AccountErasureJob } from '@encre-et-plume/shared';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
+import { ProjectDeletionService } from '../../projects/project-deletion.service';
+import { deleteSoleProjects } from '../../projects/project-purge';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -20,6 +22,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
   constructor(
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
+    private readonly deletion: ProjectDeletionService,
   ) {}
 
   async process(data: AccountErasureJob, _job: Job): Promise<void> {
@@ -39,8 +42,16 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       return;
     }
 
+    // F-14 « sole-owned unpublished projects are deleted », through the CS-16 delete + purge (same guards).
+    // Before the tombstone: a failure throws, and the retry redoes it (the idempotent skip is on the name).
+    // Before the media step: the attachments of a deleted project chat are unreferenced by then.
+    await deleteSoleProjects(this.prisma, this.media, this.deletion, accountId);
+
     // ── Best-effort S3 first (outside transaction) ────────────────────────
-    await this.media.deleteAllOwnerMedia(accountId).catch((err: unknown) =>
+    // Personal kinds only: the work media (chapter pages, assets, covers, illustrations...) stay, owned by
+    // the tombstone, because co-creators' chapters and kept publications serve them; so do the attachments
+    // its messages still reference (PERSONAL_MEDIA_KINDS, personalMediaWhere).
+    await this.media.deletePersonalMedia(accountId).catch((err: unknown) =>
       this.logger.warn(`S3 cleanup failed for ${accountId}: ${(err as Error).message}`),
     );
 
@@ -59,7 +70,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ Profile (accountId, 1-1) — deleteMany
     // ✓ Notification received (recipientId, required) — deleteMany (purge)
     // ✓ Notification sent (sourceUserId, nullable) — updateMany sourceUserId=null (anonymize)
-    // ✓ Media (ownerId, required) — deleteMany (S3 done above)
+    // ✓ Media (ownerId, required) — personal kinds deleteMany (S3 done above); work kinds KEPT on the tombstone
     // ✓ EmailVerificationToken (accountId) — deleteMany
     // ✓ PasswordResetToken (accountId) — deleteMany
     // ✓ NotificationPreference (accountId, required) — deleteMany (F-15)
@@ -93,8 +104,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         data: { sourceUserId: null, message: null },
       });
 
-      // 5. Media rows (S3 bytes already deleted above)
-      await p.media.deleteMany({ where: { ownerId: accountId } });
+      // 5. Personal Media rows (S3 bytes already deleted above). Work media and referenced attachments stay.
+      await p.media.deleteMany({ where: await this.media.personalMediaWhere(accountId) });
 
       // 6. NotificationPreference (F-15)
       await (p as never as { notificationPreference: { deleteMany: (q: unknown) => Promise<unknown> } })
@@ -200,6 +211,37 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id. Cancelling an active subscription at the PSP is MR-4's seam.
       // ContractProposal / ContractEvent (PE-4) → KEEP untouched (see the checklist above).
+
+      // RGPD follow-up part 2 (2026-12-14). Model → action → reason.
+      // Sanction (AD-6) about it → KEEP whole: the moderation audit and the statement of reasons (DSA
+      //   art. 17) outlive the account; the rows name the tombstone id. Where it ACTED as staff (actorId,
+      //   liftedById) → null, like every other audit row above (done with AD-13's appeals, higher up).
+      // ReadingProgress (DR-4), WatchlistItem (DR-8) → DELETE: its own reading state, no purpose left (the
+      //   trending score reads progress over a rolling 7 days, a score, not a record of the past).
+      // UserBlock (MC-10), Connection (MC-8), both directions → DELETE: personal relations, same rule as Follow.
+      await p.readingProgress.deleteMany({ where: { accountId } });
+      await p.watchlistItem.deleteMany({ where: { accountId } });
+      await p.userBlock.deleteMany({ where: { OR: [{ blockerId: accountId }, { blockedId: accountId }] } });
+      await p.connection.deleteMany({ where: { OR: [{ requesterId: accountId }, { addresseeId: accountId }] } });
+      // Favorite (DR-9), Reaction (DR-9), MessageLike (MC-15) → KEEP: they feed counts others see
+      //   (Work.favoriteCount, Chapter / Illustration.likeCount, a message's like count); tied to the
+      //   tombstone id they identify nobody, and the likers list drops a deleted account (listLikes).
+      // EditorVerificationRequest (AD-3) it filed → a still-pending one is DELETED (nothing left to decide);
+      //   a decided one is KEPT as the staff decision record, without its free text (house, site, message).
+      //   The staff's decisionNote stays: their statement, not the person's.
+      await p.editorVerificationRequest.deleteMany({ where: { accountId, status: 'pending' } });
+      await p.editorVerificationRequest.updateMany({ where: { accountId }, data: { houseName: '', website: null, message: null } });
+      // Application (MC-4) it sent → a PENDING one is DELETED (withdrawn: nobody can decide on an erased
+      //   account; its call's counter follows, like MC-7 remove). A decided one is KEPT as the call's record
+      //   (an accepted one fills a seat), its samples cleared: they show the person's work (rows + URL).
+      const pending = await p.application.findMany({ where: { applicantId: accountId, status: 'pending' }, select: { id: true, callId: true } });
+      if (pending.length) {
+        await p.application.deleteMany({ where: { id: { in: pending.map((a) => a.id) } } });
+        // one application per person per call (@@unique), so each call loses exactly one
+        await p.projectCall.updateMany({ where: { id: { in: pending.map((a) => a.callId) }, applicationCount: { gt: 0 } }, data: { applicationCount: { decrement: 1 } } });
+      }
+      await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
+      await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '' } });
 
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)

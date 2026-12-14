@@ -64,3 +64,16 @@ test('PUB2-E2: a member comments, replies, hearts and reaches the report flow', 
   await page.getByRole('menuitem', { name: 'Signaler' }).click();
   await expect(page.getByRole('dialog', { name: 'Signaler' })).toBeVisible();
 });
+
+test('PUB2-E3 (F-14): replies under an erased author stay, under a « Commentaire supprimé » placeholder', async ({ page, request }) => {
+  const id = await firstIllustrationId(request);
+  const reply = { id: 'r1', authorId: 'u2', authorName: 'Léa Martin', authorSlug: 'lea-martin', authorAvatar: null, body: 'Merci pour ce partage', hidden: false, heartCount: 1, viewerHearted: false, createdAt: new Date().toISOString(), replies: [] };
+  const gone = { ...reply, id: 'c1', authorId: '', authorName: 'Utilisateur supprimé', authorSlug: '', body: '', heartCount: 0, deleted: true, replies: [reply] };
+  await page.route('http://localhost:3001/comments?**', (route) =>
+    route.fulfill({ json: { items: [gone], total: 1, nextCursor: null, allowComments: true, canModerate: false } }),
+  );
+  await page.goto(`/illustration/${id}`);
+  await expect(page.getByText('Commentaire supprimé')).toBeVisible();
+  await expect(page.getByText('Merci pour ce partage')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Utilisateur supprimé' })).toHaveCount(0);
+});

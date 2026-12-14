@@ -62,7 +62,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         // accountId = null are aggregate-only and belong to nobody, so they are not exportable.
         this.prisma.event.findMany({ where: { accountId }, orderBy: { at: 'desc' } }),
       ]);
-      const more = await this.gatherSinceF14(accountId);
+      const more = { ...(await this.gatherSinceF14(accountId)), ...(await this.gatherPart2(accountId)) };
 
       // account.json — never include passwordHash
       const accountData = {
@@ -108,10 +108,12 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  contest-votes.json : vos votes aux concours',
         '  moderation.json : les décisions de modération sur vos contenus',
         '  sanctions.json : les sanctions sur votre compte (motif, dates, levée)',
-        '  appeals.json : vos appels contre ces sanctions, avec la réponse reçue',
+        '  appeals.json : vos appels contre ces sanctions, avec votre message et la réponse reçue',
+        '  messages.json : vos messages, par conversation (les autres membres par leur nom affiché)',
+        '  works.json : les œuvres que vous signez, avec leurs chapitres',
+        '  projects.json : les projets dont vous êtes responsable',
         '',
-        // seam: future files (works, chapters, messages, action-log, AD-6 sanctions) added as their
-        // epics land — no placeholders emitted.
+        // seam: the AD-10 action log is added when it lands; no placeholder emitted.
       ].join('\n');
 
       // ── Build zip ─────────────────────────────────────────────────────────
@@ -239,6 +241,64 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       'moderation.json': moderation,
       'sanctions.json': sanctions,
       'appeals.json': appeals,
+    };
+  }
+
+  /**
+   * RGPD follow-up part 2 (2026-12-14): MC-9 messages, and the works / chapters / projects
+   * F-14 names. Same rules: own rows, never a third party beyond a display name, never the staff who acted.
+   */
+  private async gatherPart2(accountId: string): Promise<Record<string, unknown[]>> {
+    const p = this.prisma;
+    const [conversations, works, projects] = await Promise.all([
+      // Its own messages only (the others' messages are theirs), in every conversation it is in or wrote to
+      // (a group it left still holds what it wrote). The other members are reduced to their display names;
+      // the public salon's roster (every member of the platform) is not its data and is left out.
+      p.conversation.findMany({
+        where: { OR: [{ participants: { some: { accountId } } }, { messages: { some: { senderId: accountId } } }] },
+        orderBy: { createdAt: 'asc' },
+        select: {
+          id: true, type: true, name: true, createdAt: true,
+          participants: {
+            where: { accountId: { not: accountId }, conversation: { type: { not: 'salon' } } },
+            select: { account: { select: { displayName: true } } },
+          },
+          messages: {
+            where: { senderId: accountId },
+            orderBy: { createdAt: 'asc' },
+            select: { id: true, body: true, attachments: true, replyToId: true, editedAt: true, createdAt: true },
+          },
+        },
+      }),
+      // Works it is credited on (a retired credit included: the credit is permanent), with their chapters.
+      p.workCreator.findMany({
+        where: { accountId },
+        orderBy: { work: { createdAt: 'desc' } },
+        select: {
+          role: true, groupRole: true, sharePct: true, retiredAt: true,
+          work: {
+            select: {
+              id: true, slug: true, title: true, format: true, genre: true, synopsis: true, publishedAt: true, createdAt: true,
+              chapters: { orderBy: { number: 'asc' }, select: { id: true, number: true, title: true, status: true, publishAt: true, createdAt: true } },
+            },
+          },
+        },
+      }),
+      p.project.findMany({
+        where: { ownerId: accountId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, slug: true, title: true, kind: true, genre: true, status: true, visibility: true, workId: true, createdAt: true, archivedAt: true, deletedAt: true },
+      }),
+    ]);
+
+    return {
+      'messages.json': conversations.map(({ participants, ...c }) => ({ ...c, participants: participants.map((x) => x.account.displayName) })),
+      // A retired credit covers what it took part in: the published chapters and those begun while it was a
+      // member, not the drafts the others started after it left (their work in progress, not its data).
+      'works.json': works.map((c) =>
+        c.retiredAt ? { ...c, work: { ...c.work, chapters: c.work.chapters.filter((ch) => ch.status === 'published' || ch.createdAt < c.retiredAt!) } } : c,
+      ),
+      'projects.json': projects,
     };
   }
 }

@@ -106,6 +106,19 @@ describe('CommentThread (PUB-2)', () => {
     expect(screen.queryByRole('button', { name: /Aimer/ })).not.toBeInTheDocument();
   });
 
+  it('F-14: an erased author\'s comment is a « Commentaire supprimé » placeholder that keeps its replies', async () => {
+    const gone = c({ id: 'gone', deleted: true, authorId: '', authorName: 'Utilisateur supprimé', authorSlug: '', body: '', heartCount: 0, replies: [c({ id: 'r1', body: 'Merci !' })] });
+    vi.mocked(api.getComments).mockResolvedValue(page([gone]));
+    renderThread();
+    expect(await screen.findByText('Commentaire supprimé')).toBeInTheDocument();
+    expect(screen.getByText('Merci !')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Utilisateur supprimé' })).not.toBeInTheDocument();
+    // Nothing to act on: one reply's hearts and menu, none on the placeholder.
+    expect(screen.getAllByRole('button', { name: /Aimer/ })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /Actions sur le commentaire/ })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Répondre' })).not.toBeInTheDocument();
+  });
+
   it('drops the composer and replies when the chapter turned comments off', async () => {
     vi.mocked(api.getComments).mockResolvedValue(page([c()], { allowComments: false }));
     renderThread();
