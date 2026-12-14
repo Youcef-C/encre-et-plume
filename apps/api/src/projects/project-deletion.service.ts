@@ -65,10 +65,14 @@ export class ProjectDeletionService {
     const none = { deletedAt: null, purgeAt: null };
     if (!project.deletedAt) return none;
     if (Date.now() - project.deletedAt.getTime() > graceMs) throw new GoneException('Le délai de restauration est dépassé.');
-    await this.prisma.$transaction(async (tx) => {
-      await tx.project.update({ where: { id: project.id }, data: { deletedAt: null, deletedById: null } });
+    // conditional, so two concurrent restores write one history event and notify once
+    const restored = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.project.updateMany({ where: { id: project.id, deletedAt: { not: null } }, data: { deletedAt: null, deletedById: null } });
+      if (!count) return false;
       await tx.groupEvent.create({ data: { projectId: project.id, workId: project.workId, actorId: accountId, kind: 'project_restored' } });
+      return true;
     });
+    if (!restored) return none;
     await this.notifyOthers(project, accountId, (who) => `${who} a restauré le projet « ${project.title} ».`);
     return none;
   }

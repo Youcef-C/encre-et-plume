@@ -31,6 +31,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   connection_accepted: 'autres',
   // MC-12: kicked from a group — informational, not an actionable request.
   group_removed: 'autres',
+  review: 'autres',
   // CS-2: @name mention in a card comment — informational.
   mention: 'autres',
   contest: 'autres', // PUB-7

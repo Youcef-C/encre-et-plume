@@ -1,5 +1,5 @@
 // PUB-6 — « Signaler ». MC-10 extends REPORT_TARGET_TYPES with 'message'.
-export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile'] as const;
+export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile', 'review'] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
 
 export const REPORT_REASONS = ['spam', 'contenu_sensible', 'usurpation', 'autre'] as const;
@@ -50,6 +50,7 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
   illustration: 'Illustration',
   comment: 'Commentaire',
   profile: 'Profil',
+  review: 'Avis',
 };
 
 /** claim = « Prendre en charge », dismiss = « Rejeter », resolve = « Marquer comme traité » (note required). */

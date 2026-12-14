@@ -35,6 +35,7 @@ import { ContestsModule } from './contests/contests.module';
 import { ReportsModule } from './reports/reports.module';
 import { CommentsModule } from './comments/comments.module';
 import { EditeurModule } from './editeur/editeur.module';
+import { ReviewsModule } from './reviews/reviews.module';
 import { BlocksModule } from './blocks/blocks.module';
 import { FollowsModule } from './follows/follows.module';
 import { ShareModule } from './share/share.module';
@@ -74,6 +75,6 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
   // CollectionsModule (DR-12): /collections* — illustration collections "Collection"; exports CollectionsService to GalleryModule.
   // AnalyticsModule (DR-13): no routes — owns the nightly `analytics` cron that recomputes the trending columns.
   // MaintenanceModule (F-25): no routes — owns the nightly `maintenance` cron that runs the retention sweeps.
-  imports: [ObservabilityModule, PreferencesModule, EmailModule, LegalModule, AuthModule, AccountsModule, ProfilesModule, NotificationsModule, SearchModule, QueueModule, PrivacyModule, OnboardingModule, SecurityModule, HomeModule, RankingModule, CatalogModule, WorksModule, ReaderModule, ReadingHistoryModule, GalleryModule, ListModule, ReactionsModule, SupportModule, PartnersModule, CallsModule, MatchesModule, ProjectsModule, InvitationsModule, ConnectionsModule, MessagingModule, SalonModule, BlocksModule, FollowsModule, ShareModule, CollectionsModule, AnalyticsModule, MaintenanceModule, ReportsModule, NewsModule, ContestsModule, CommentsModule, EditeurModule],
+  imports: [ObservabilityModule, PreferencesModule, EmailModule, LegalModule, AuthModule, AccountsModule, ProfilesModule, NotificationsModule, SearchModule, QueueModule, PrivacyModule, OnboardingModule, SecurityModule, HomeModule, RankingModule, CatalogModule, WorksModule, ReaderModule, ReadingHistoryModule, GalleryModule, ListModule, ReactionsModule, SupportModule, PartnersModule, CallsModule, MatchesModule, ProjectsModule, InvitationsModule, ConnectionsModule, MessagingModule, SalonModule, BlocksModule, FollowsModule, ShareModule, CollectionsModule, AnalyticsModule, MaintenanceModule, ReportsModule, NewsModule, ContestsModule, CommentsModule, EditeurModule, ReviewsModule],
 })
 export class AppModule {}

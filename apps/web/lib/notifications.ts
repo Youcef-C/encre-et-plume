@@ -25,6 +25,8 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   // CS-2: mentioned via @name in a card comment (fallback when message override is absent)
   mention:          (n) => `${n} vous mentionne dans un commentaire`,
   contest:          ()  => 'Votre participation au concours a bien été reçue',
+  // PUB-3: new review (fallback when the message override is absent)
+  review:           (n) => `${n} a laissé un avis sur votre œuvre`,
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -49,6 +51,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   // CS-2: comment mention
   mention:          PenIcon,
   contest:          StarIcon,
+  review:           PenIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -75,6 +78,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   // CS-2: mention lives in a project card — route to the projects surface (same as project_activity)
   mention:          '/projets',
   contest:          '/concours',
+  review:           '/notifications',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

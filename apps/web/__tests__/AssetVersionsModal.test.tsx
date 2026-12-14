@@ -7,10 +7,15 @@ vi.mock('../lib/api', () => ({
   getAssetVersions: vi.fn(),
   addAssetVersion: vi.fn(),
   setAssetActiveVersion: vi.fn(),
+  deleteAssetVersion: vi.fn(),
+  getReview: vi.fn(),
+  getChapterScenarioVersion: vi.fn(),
   requestUpload: vi.fn(),
   finalizeMedia: vi.fn(),
   getMedia: vi.fn(),
 }));
+
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: { id: 'u1' } }) }));
 
 import * as api from '../lib/api';
 import AssetVersionsModal from '../components/projet/AssetVersionsModal';
@@ -192,5 +197,73 @@ describe('AssetVersionsModal', () => {
     await screen.findByText('v2');
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe('CS-18 compare + delete a version', () => {
+    const scenario: AssetItem = { ...asset, type: 'scenario', filename: 'scenario.html', linkedPages: [{ id: 'p1', title: 'Ch. 1' }] };
+
+    it('"Comparer" opens the diff between a version and its previous one', async () => {
+      vi.mocked(api.getReview).mockImplementation((_p, o) =>
+        Promise.resolve({ selected: { fromHtml: `<p>Avant ${o?.from}</p>`, toHtml: `<p>Après ${o?.to}</p>` } } as never),
+      );
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Comparer la version 2 avec la précédente' }));
+      await waitFor(() => expect(api.getReview).toHaveBeenCalledWith('p1', { file: 'a1', from: 1, to: 2 }));
+      expect(await screen.findByText('Comparer les versions')).toBeInTheDocument();
+    });
+
+    it('the oldest version has no previous one to compare with', async () => {
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Comparer la version 1/ })).not.toBeInTheDocument();
+    });
+
+    it('a single version disables compare with a hint', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue([versions[1]!]);
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v1');
+      expect(screen.getByText('Une seule version : rien à comparer.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Comparer/ })).not.toBeInTheDocument();
+    });
+
+    it('non-scenario files offer no compare', async () => {
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Comparer/ })).not.toBeInTheDocument();
+    });
+
+    it('the author deletes a version after confirming, and the list reloads', async () => {
+      const updated: AssetItem = { ...asset, currentVersion: 1 };
+      vi.mocked(api.deleteAssetVersion).mockResolvedValue(updated);
+      const onUpdated = vi.fn();
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={onUpdated} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer la version 1' }));
+      expect(api.deleteAssetVersion).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+      await waitFor(() => expect(api.deleteAssetVersion).toHaveBeenCalledWith('a1', 1));
+      expect(onUpdated).toHaveBeenCalledWith(updated);
+    });
+
+    it('no trash for a member who is neither the author nor a leader, nor on the only version', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue(versions.map((v) => ({ ...v, authorId: 'someone-else' })));
+      const { unmount } = render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Supprimer la version/ })).not.toBeInTheDocument();
+      unmount();
+      render(<AssetVersionsModal slug="s1" asset={asset} canManage onClose={vi.fn()} onUpdated={vi.fn()} />);
+      expect(await screen.findAllByRole('button', { name: /Supprimer la version/ })).toHaveLength(2);
+    });
+
+    it('a delete error is shown and the row stays', async () => {
+      vi.mocked(api.deleteAssetVersion).mockRejectedValue(new Error('Impossible de supprimer la seule version du fichier.'));
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer la version 2' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('seule version');
+      expect(screen.getByText('v2')).toBeInTheDocument();
+    });
   });
 });
