@@ -37,8 +37,18 @@ test('CS14-E1: a Manga creator toggles En cours / Terminé, it autosaves and per
   await expect(page.getByRole('combobox', { name: 'Statut' })).toContainText('Terminé');
 });
 
-test('CS14-E2: the server rejects complete from a non-member', async ({ page }) => {
-  await login(page, 'qa_e2e_cs13_stranger@test.com');
-  const res = await page.request.patch(`http://localhost:3001/projects/does-not-exist`, { data: { complete: true } });
+test('CS14-E2: a non-member cannot change complete on a real project (403)', async ({ browser }) => {
+  const ownerCtx = await browser.newContext({ storageState: undefined });
+  const owner = await ownerCtx.newPage();
+  await login(owner, OWNER_EMAIL);
+  const slug = await createManga(owner, `Statut authz ${Date.now()}`);
+  await ownerCtx.close();
+
+  const strangerCtx = await browser.newContext({ storageState: undefined });
+  const stranger = await strangerCtx.newPage();
+  await login(stranger, 'qa_e2e_cs13_stranger@test.com');
+  const res = await stranger.request.patch(`http://localhost:3001/projects/${slug}`, { data: { complete: true } });
+  // Private project: 404 (no existence leak); public: 403. Either way, never 2xx.
   expect([403, 404]).toContain(res.status());
+  await strangerCtx.close();
 });

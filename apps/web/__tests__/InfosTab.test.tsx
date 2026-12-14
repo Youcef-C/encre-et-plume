@@ -77,6 +77,19 @@ describe('CS-14 « Statut » En cours / Terminé', () => {
     expect(await screen.findByText('Enregistré')).toBeInTheDocument();
   });
 
+  it('reverts the Statut select and shows the error when the save fails', async () => {
+    projectPatch().mockRejectedValueOnce(new Error('boom'));
+    const { user } = mount(workspace({ format: 'Manga', complete: false }));
+    await user.click(screen.getByRole('combobox', { name: 'Statut' }));
+    await user.click(screen.getByRole('option', { name: 'Terminé' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Statut' })).toHaveTextContent('En cours'));
+  });
+
+  it('locks a scheduled-only one-shot too (the server forces Terminé once publishedAt is set)', () => {
+    mount(workspace({ format: 'One-shot', chapters: [chapter({ status: 'scheduled' })] }));
+    expect(screen.getByRole('combobox', { name: 'Statut' })).toBeDisabled();
+  });
+
   it('is hidden for an Illustration(s) œuvre', () => {
     mount(workspace({ format: 'Illustration(s)' }));
     expect(screen.queryByRole('combobox', { name: 'Statut' })).not.toBeInTheDocument();

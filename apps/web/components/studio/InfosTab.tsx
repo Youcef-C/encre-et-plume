@@ -119,7 +119,12 @@ function WorkSheet() {
   const lastOnline = published.length ? Math.max(...published) : null;
   // CS-14: no completion axis for illustrations; a one-shot that is online is always Terminé.
   const hasStatut = ws.format !== 'Illustration(s)';
-  const oneShotOnline = ws.format === 'One-shot' && published.length > 0;
+  // Same rule as the server (Work.publishedAt is set when a chapter is published OR scheduled).
+  const oneShotOnline = ws.format === 'One-shot' && ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled');
+  // Failed save: revert to the value the server holds (ws only changes on success).
+  useEffect(() => {
+    if (state === 'error') setComplete(ws.complete ?? false);
+  }, [state, ws.complete]);
   const todo = toComplete(ws, chapter);
   const nf = new Intl.NumberFormat('fr-FR');
 

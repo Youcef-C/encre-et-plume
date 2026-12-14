@@ -986,6 +986,12 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(res.complete).toBe(true);
     });
 
+    it('CS-14: a non-member gets 403 when sending complete', async () => {
+      build(WORKSPACE({ visibility: 'public' }));
+      await expect(service.updateInfo('stranger', 'lames-de-brume', { complete: true })).rejects.toThrow(ForbiddenException);
+      expect(prisma.work.update).not.toHaveBeenCalled();
+    });
+
     it('CS-14: rejects complete on an Illustration(s) work (400)', async () => {
       withWork({ format: 'Illustration(s)' });
       await expect(service.updateInfo('acc-me', 'lames-de-brume', { complete: true })).rejects.toThrow(BadRequestException);
