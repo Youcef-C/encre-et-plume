@@ -191,6 +191,11 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
 // ─── Platform stats (AD-7, admin only) ───────────────────────────────────────
 import type { AdminStats } from '@encre-et-plume/shared';
 
+import type { RedactionOverview } from '@encre-et-plume/shared';
+
+// PE-7: the editorial desk (maintainer only).
+export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
+
 export const getAdminStats = (): Promise<AdminStats> => request<AdminStats>('/admin/stats');
 
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
