@@ -27,6 +27,7 @@ import InviteModal from '../collab/InviteModal';
 import SupportChooser from '../soutien/SupportChooser';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
+import { canBan, useBan } from '../moderation/BanDialog';
 import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
 import './oeuvre.css';
 
@@ -80,6 +81,7 @@ export default function WorkHero({
   const revoked = work.moderation ?? null;
   const staff = isModerationStaff(account);
   const moderation = useContentModeration('work', (m) => onModerationChange?.(m));
+  const ban = useBan('oeuvre');
   const report = useReport(account);
   const resume = useResumePosition(work.slug, account);
 
@@ -348,9 +350,11 @@ export default function WorkHero({
                     <FlagIcon size={12} /> Révoquer l&apos;œuvre
                   </button>
                 )}
-                <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
-                  <BanIcon size={12} /> Bannir l&apos;artiste
-                </button>
+                {canBan(account) && work.team.length > 0 && (
+                  <button type="button" onClick={() => ban.open(work.team.map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
+                    <BanIcon size={12} /> Bannir ce compte
+                  </button>
+                )}
                 <Link href="/admin" className="ep-btn-primary" style={{ padding: '7px 12px', fontSize: 12, textDecoration: 'none' }}>
                   ↪ Dashboard
                 </Link>
@@ -397,7 +401,7 @@ export default function WorkHero({
         />
       )}
       {report.element}
-      {moderation.element}
+      {moderation.element}{ban.element}
     </section>
   );
 }

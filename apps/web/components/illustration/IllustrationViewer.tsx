@@ -11,6 +11,7 @@ import { coverStyle } from '../../lib/cover';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { FlagIcon, ShieldIcon, BanIcon } from '../icons';
 import IllustrationFullscreen from './IllustrationFullscreen';
+import { canBan, useBan } from '../moderation/BanDialog';
 import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
 
 export default function IllustrationViewer({
@@ -27,6 +28,7 @@ export default function IllustrationViewer({
   const revoked = detail.moderation ?? null;
   const staff = isModerationStaff(account);
   const moderation = useContentModeration('illustration', (m) => onModerationChange?.(m));
+  const ban = useBan('illustration');
   const [fullscreen, setFullscreen] = useState(false);
 
   return (
@@ -95,14 +97,16 @@ export default function IllustrationViewer({
               <FlagIcon size={12} /> Révoquer l&apos;illustration
             </button>
           )}
-          <button
-            type="button"
-            onClick={trigger}
-            className="ep-btn-compact ep-btn-compact--secondary"
-            style={{ marginLeft: revoked ? 'auto' : undefined, display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <BanIcon size={12} /> Bannir l&apos;artiste
-          </button>
+          {canBan(account) && detail.artist.id && (
+            <button
+              type="button"
+              onClick={() => ban.open([{ id: detail.artist.id!, name: detail.artist.name }], detail.id)}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              style={{ marginLeft: revoked ? 'auto' : undefined, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <BanIcon size={12} /> Bannir ce compte
+            </button>
+          )}
           <Link href="/admin" className="ep-btn-compact ep-btn-compact--primary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>
             ↪ Dashboard
           </Link>
@@ -124,7 +128,7 @@ export default function IllustrationViewer({
         </p>
       )}
 
-      {moderation.element}
+      {moderation.element}{ban.element}
 
       {fullscreen && <IllustrationFullscreen detail={detail} onClose={() => setFullscreen(false)} />}
     </div>

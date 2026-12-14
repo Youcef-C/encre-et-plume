@@ -81,6 +81,7 @@ export class EditorGateway implements OnGatewayInit {
     }
     if (!verified) return next(new Error('unauthorized'));
     socket.data['accountId'] = verified.accountId;
+    await socket.join(`user:${verified.accountId}`); // AD-6: a ban disconnects every socket of the person
     next();
   }
 

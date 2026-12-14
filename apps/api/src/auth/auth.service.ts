@@ -241,7 +241,10 @@ export class AuthService {
   }
 
   /** BE-4 R2: public seam so AuthController can issue a session token after email confirm. */
-  issueSessionToken(accountId: string): string {
+  async issueSessionToken(accountId: string): Promise<string> {
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) throw new UnauthorizedException();
+    this.assertNotBanned(account); // AD-6: a banned account that confirms its e-mail gets no session
     return this.signToken(accountId);
   }
 

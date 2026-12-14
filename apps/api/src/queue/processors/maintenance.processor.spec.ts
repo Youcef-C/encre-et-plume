@@ -291,4 +291,14 @@ describe('MaintenanceProcessor (F-25)', () => {
     await expect(processor.process({}, compactionJob)).rejects.toThrow(/doc-bad/);
     expect(prisma.scenarioDocument.update).toHaveBeenCalledTimes(1); // doc-ok still went through
   });
+
+  it('AD-6: the nightly gc reconciles the ban flags (re-set for banned accounts, orphans dropped)', async () => {
+    const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn(), scanKeys: jest.fn().mockResolvedValue(['banned:22222222-2222-4222-8222-222222222222']) };
+    prisma.account = { findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [] : [{ id: 'u9' }])) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn() } as never, { blockedPairIds: jest.fn() } as never, redis as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'gc' } as Job);
+    expect(redis.setOrThrow).toHaveBeenCalledWith('banned:u9', '1');
+    expect(redis.delOrThrow).toHaveBeenCalledWith('banned:22222222-2222-4222-8222-222222222222');
+  });
 });

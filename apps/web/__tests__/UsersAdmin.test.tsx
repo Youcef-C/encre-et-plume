@@ -181,7 +181,7 @@ describe('UsersAdmin (AD-6 ban)', () => {
     await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'Harcèlement répété');
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
     await waitFor(() => expect(api.banUser).toHaveBeenCalledWith('u1', { reason: 'Harcèlement répété', sourceContext: 'profil', sourceId: 'u1', confirmAdmin: undefined }));
-    expect(await screen.findByText('Yuki Moreau est banni.')).toBeInTheDocument();
+    expect(await screen.findByText('Le compte de Yuki Moreau est banni.')).toBeInTheDocument();
   });
 
   it('banning an admin needs the explicit confirmation; one cannot ban oneself', async () => {

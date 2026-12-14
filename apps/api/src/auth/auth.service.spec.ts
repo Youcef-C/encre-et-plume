@@ -516,10 +516,16 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('BE-4: issueSessionToken returns a signed JWT string', () => {
-      const token = (service as unknown as { issueSessionToken: (id: string) => string }).issueSessionToken('cuid-1');
+    it('BE-4: issueSessionToken returns a signed JWT string', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const token = await service.issueSessionToken('cuid-1');
       expect(typeof token).toBe('string');
       expect(token).toBe('jwt-token'); // matches jwtService.sign mock
+    });
+
+    it('AD-6: issueSessionToken refuses a banned account (e-mail confirmation gives no session)', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.issueSessionToken('cuid-1')).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
     });
 
     it('F-13: login result has needsCguReconsent: false (default — live flag only on /me)', async () => {

@@ -220,6 +220,23 @@ describe('ReportsAdmin (AD-6 ban action)', () => {
     await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r2', { action: 'ban', note: 'Harcèlement' }));
   });
 
+  it('is offered on any report with a single author (work, comment...), hidden when there is none or the author is banned', async () => {
+    for (const [targetBanned, shown] of [[false, true], [null, false], [true, false]] as const) {
+      api.getAdminReport.mockResolvedValue({ ...DETAIL, targetBanned });
+      const user = userEvent.setup();
+      const { unmount } = render(
+        <SessionContext.Provider value={{ account: { id: 'a', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+          <ReportsAdmin />
+        </SessionContext.Provider>,
+      );
+      await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+      const dialog = await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+      await within(dialog).findByText('Pub répétée');
+      expect(!!within(dialog).queryByRole('button', { name: 'Bannir ce compte' })).toBe(shown);
+      unmount();
+    }
+  });
+
   it('is offered to an admin only, on a profile that is not banned yet', async () => {
     const { dialog } = await panel('maintainer');
     await within(dialog).findByText('Pub répétée');

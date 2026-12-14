@@ -24,10 +24,10 @@ function make() {
   const tx = {
     report: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     reportAction: { create: jest.fn().mockResolvedValue({}) },
-    comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
-    review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', work: { slug: 'neon-sutra' } }) },
+    comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', authorId: 'u2' }) },
+    review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', authorId: 'u2', work: { slug: 'neon-sutra' } }) },
     work: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'visible' }) },
-    illustration: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'hidden' }) },
+    illustration: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'hidden', artistId: 'u2' }) },
     moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }), findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     sanction: { create: jest.fn().mockResolvedValue({ id: 's1' }) },
@@ -46,12 +46,13 @@ function make() {
     },
     comment: tx.comment,
     review: tx.review,
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'u2' }]) },
     work: tx.work,
     illustration: tx.illustration,
     account: tx.account,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
-  const redis = { setOrThrow: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
+  const redis = { setOrThrow: jest.fn().mockResolvedValue(undefined), delOrThrow: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
   const content = { afterChange: jest.fn().mockResolvedValue(undefined) };
   const bans = { afterBan: jest.fn().mockResolvedValue(undefined) };
   return { tx, prisma, redis, content, bans, svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never) };
@@ -229,25 +230,66 @@ describe('ReportsAdminService', () => {
     });
   });
 
-  describe('AD-6 ban action on a profile report', () => {
-    const profileReport = () => row({ targetType: 'profile', targetId: 'u2' });
-    const admin = (tx: ReturnType<typeof make>['tx']) =>
+  describe('AD-6 ban action (the author of the reported thing)', () => {
+    const asReport = (prisma: ReturnType<typeof make>['prisma'], targetType: string) => prisma.report.findUnique.mockResolvedValue(row({ targetType, targetId: 't1' }));
+    const admin = (tx: ReturnType<typeof make>['tx']) => {
       tx.account.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
         Promise.resolve(where.id === 'u2' ? { id: 'u2', role: 'utilisateur', email: 'a@b.fr', displayName: 'Aya', deletedAt: null, bannedAt: null } : { role: 'admin' }),
       );
+      const t = tx as unknown as Record<string, Record<string, jest.Mock>>;
+      for (const k of ['work', 'illustration']) t[k]['findMany'] = jest.fn().mockResolvedValue([]);
+      t['comment'] = { ...t['comment'], findMany: jest.fn().mockResolvedValue([]) };
+      t['review'] = { ...t['review'], findMany: jest.fn().mockResolvedValue([]) };
+      (tx as unknown as { sanction: unknown }).sanction = { create: jest.fn().mockResolvedValue({ id: 's1' }) };
+      (tx as unknown as { $queryRaw: jest.Mock }).$queryRaw = jest.fn().mockResolvedValue([{ id: 'a1' }, { id: 'a2' }]);
+    };
 
-    it('closes the report, bans the account and records the sanction in one transaction', async () => {
+    it.each([
+      ['profile', 'profil'],
+      ['comment', undefined],
+      ['review', undefined],
+      ['work', 'oeuvre'],
+      ['illustration', 'illustration'],
+    ])('a %s report: closes the report and bans its author in one transaction, Redis last', async (type, context) => {
       const { svc, prisma, tx, redis, bans } = make();
-      prisma.report.findUnique.mockResolvedValue(profileReport());
+      asReport(prisma, type);
+      if (type === 'profile') prisma.account.findFirst.mockResolvedValue({ id: 'u2' });
       admin(tx);
-      (tx as unknown as { work: { findMany: jest.Mock } }).work.findMany = jest.fn().mockResolvedValue([]);
-      (tx as unknown as { illustration: { findMany: jest.Mock } }).illustration.findMany = jest.fn().mockResolvedValue([]);
+      const order: string[] = [];
+      tx.reportAction.create.mockImplementation(async () => void order.push('reportAction'));
+      redis.setOrThrow.mockImplementation(async () => void order.push('redis'));
       await svc.act('r1', 'u1', { action: 'ban', note: 'Harcèlement répété' });
       expect(tx.report.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'resolved', resolutionAction: 'ban' }) }));
-      expect(tx.sanction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'u2', reason: 'Harcèlement répété', reportId: 'r1', sourceContext: 'profil' }) });
-      expect(redis.setOrThrow).toHaveBeenCalledWith('banned:u2', '1');
-      expect(tx.reportAction.create).toHaveBeenCalledWith({ data: { reportId: 'r1', actorId: 'u1', action: 'ban', note: 'Harcèlement répété' } });
-      expect(bans.afterBan).toHaveBeenCalled();
+      expect((tx as unknown as { sanction: { create: jest.Mock } }).sanction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'u2', reason: 'Harcèlement répété', reportId: 'r1', sourceContext: context ?? null, sourceId: 't1' }) });
+      expect(order).toEqual(['reportAction', 'redis', 'redis']);
+      expect(bans.afterBan).toHaveBeenCalledWith('u2', expect.anything(), 'Harcèlement répété');
+    });
+
+    it('a work with several current creators has no single author to ban', async () => {
+      const { svc, prisma } = make();
+      asReport(prisma, 'work');
+      prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'u2' }, { accountId: 'u3' }]);
+      await expect(svc.act('r1', 'u1', { action: 'ban', note: 'x' })).rejects.toThrow(BadRequestException);
+    });
+
+    it('the detail says whether the author can be banned (null) or already is (true)', async () => {
+      const { svc, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'work' }));
+      prisma.workCreator.findMany.mockResolvedValue([]);
+      expect((await svc.detail('r1')).targetBanned).toBeNull();
+      prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'u2' }]);
+      prisma.account.findFirst.mockResolvedValue({ id: 'u2' });
+      expect((await svc.detail('r1')).targetBanned).toBe(true);
+    });
+
+    it('a rejected ban transaction reconciles the Redis flag', async () => {
+      const { svc, prisma, tx, redis } = make();
+      asReport(prisma, 'comment');
+      admin(tx);
+      prisma.account.findUnique = jest.fn().mockResolvedValue({ bannedAt: null });
+      (prisma.$transaction as jest.Mock).mockRejectedValue(new Error('commit failed'));
+      await expect(svc.act('r1', 'u1', { action: 'ban', note: 'x' })).rejects.toThrow('commit failed');
+      expect(redis.delOrThrow).toHaveBeenCalledWith('banned:u2');
     });
 
     it('requires a note (the ban reason)', async () => {
@@ -255,16 +297,11 @@ describe('ReportsAdminService', () => {
       await expect(svc.act('r1', 'u1', { action: 'ban' })).rejects.toThrow(BadRequestException);
     });
 
-    it('refuses a non-profile report', async () => {
-      const { svc } = make();
-      await expect(svc.act('r1', 'u1', { action: 'ban', note: 'x' })).rejects.toThrow(BadRequestException);
-    });
-
     it('refuses a maintainer: only an admin bans (role read from the DB)', async () => {
       const { svc, prisma, tx } = make();
-      prisma.report.findUnique.mockResolvedValue(profileReport());
+      asReport(prisma, 'comment');
       await expect(svc.act('r1', 'u1', { action: 'ban', note: 'x' })).rejects.toThrow('Seul un compte admin');
-      expect(tx.sanction.create).not.toHaveBeenCalled();
+      expect(tx.reportAction.create).toHaveBeenCalled(); // inside the transaction: rolled back by the throw
     });
   });
 });

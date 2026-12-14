@@ -38,7 +38,7 @@ test('banning requires a reason, then posts the ban with the profile context', a
   await dialog.getByLabel('Motif du bannissement').fill('Harcèlement répété');
   await dialog.getByRole('button', { name: 'Bannir' }).click();
   await expect.poll(() => body).toEqual({ reason: 'Harcèlement répété', sourceContext: 'profil', sourceId: 'u1' });
-  await expect(page.getByText('Yuki Moreau est banni.')).toBeVisible();
+  await expect(page.getByText('Le compte de Yuki Moreau est banni.')).toBeVisible();
 });
 
 test('a banned account shows its status and reason and can be unbanned after a confirmation', async ({ page }) => {

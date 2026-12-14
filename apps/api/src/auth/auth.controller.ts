@@ -138,7 +138,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<VerifyEmailConfirmResponse> {
     const { accountId } = await this.emailVerificationService.confirm(dto.token);
-    const token = this.authService.issueSessionToken(accountId);
+    const token = await this.authService.issueSessionToken(accountId);
     this.setCookie(res, token);
     return { emailVerified: true };
   }

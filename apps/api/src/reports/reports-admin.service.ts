@@ -16,7 +16,8 @@ import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
 import { ContentModerationService } from '../moderation/content-moderation.service';
 import { BansService } from '../accounts/bans.service';
-import { applyBan, type BanResult } from '../accounts/ban';
+import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
+import type { BanContext } from '@encre-et-plume/shared';
 
 const PAGE_SIZE = 20;
 
@@ -29,6 +30,8 @@ const PAGE_SIZE = 20;
  * restore = restore; remove is refused by applyModeration (a work is never deleted).
  */
 const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 'hide', remove: 'delete', restore: 'unhide' };
+/** AD-6: where a report-driven ban was triggered (comments and reviews have no listed context). */
+const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
 const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
 
@@ -40,6 +43,26 @@ export class ReportsAdminService {
     private readonly contentModeration: ContentModerationService,
     private readonly bans: BansService,
   ) {}
+
+  /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
+  private async author(type: string, id: string): Promise<string | null> {
+    if (type === 'profile') return (await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select: { id: true } }))?.id ?? null;
+    if (type === 'comment') return (await this.prisma.comment.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
+    if (type === 'review') return (await this.prisma.review.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
+    if (type === 'illustration') return (await this.prisma.illustration.findUnique({ where: { id }, select: { artistId: true } }))?.artistId ?? null;
+    if (type === 'work') {
+      const creators = await this.prisma.workCreator.findMany({ where: { workId: id, retiredAt: null }, select: { accountId: true }, take: 2 });
+      return creators.length === 1 ? creators[0].accountId : null;
+    }
+    return null;
+  }
+
+  /** Detail flag: null = nobody to ban from this report, else whether the author is banned already. */
+  private async authorBanned(type: string, id: string): Promise<boolean | null> {
+    const author = await this.author(type, id);
+    if (!author) return null;
+    return !!(await this.prisma.account.findFirst({ where: { id: author, bannedAt: { not: null } }, select: { id: true } }));
+  }
 
   async list(filter: AdminReportFilter, page: number): Promise<AdminReportsResponse> {
     const where = { status: { in: ADMIN_REPORT_FILTER_STATUSES[filter] } };
@@ -90,7 +113,7 @@ export class ReportsAdminService {
       resolvedAt: r.resolvedAt?.toISOString() ?? null,
       resolutionNote: r.resolutionNote,
       targetStatus: (target?.status as ModerationStatus | undefined) ?? null,
-      targetBanned: r.targetType === 'profile' ? !!(await this.prisma.account.findFirst({ where: { id: r.targetId, bannedAt: { not: null } }, select: { id: true } })) : false,
+      targetBanned: await this.authorBanned(r.targetType, r.targetId),
       history: r.actions.map((a) => ({
         id: a.id,
         action: a.action as ReportAction,
@@ -116,13 +139,18 @@ export class ReportsAdminService {
       if (!kind) throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
       targetId = r.targetId;
     }
-    // AD-6: « Bannir » on a profile report: the note is the ban reason, the target is the reported account.
+    // AD-6: « Bannir l'auteur » on any report: the note is the ban reason, the target is the author of the reported thing.
     let banTarget = '';
+    let banContext: BanContext | undefined;
+    let banSource = '';
     if (dto.action === 'ban') {
       const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
       if (!r) throw new NotFoundException('Signalement introuvable.');
-      if (r.targetType !== 'profile') throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
-      banTarget = r.targetId;
+      const author = await this.author(r.targetType, r.targetId);
+      if (!author) throw new BadRequestException("Ce signalement n'a pas un auteur unique à bannir : utilisez la liste des utilisateurs.");
+      banTarget = author;
+      banContext = BAN_CONTEXT[r.targetType];
+      banSource = r.targetId;
     }
     let banned = null as BanResult | null;
     const closes = dto.action !== 'claim' && dto.action !== 'restore';
@@ -144,18 +172,22 @@ export class ReportsAdminService {
                 : { status: 'reviewing' },
             });
       if (res.count) {
-        if (dto.action === 'ban') banned = await applyBan(tx, this.redis, actorId, banTarget, { reason: note!, sourceContext: 'profil', sourceId: banTarget, reportId: id });
         if (content && kind) await applyModeration(tx, kind, targetId, content, actorId, { reportId: id, note });
         await tx.reportAction.create({ data: { reportId: id, actorId, action: dto.action, note } });
+        // The ban is the LAST step: its Redis writes must not run before anything that can still fail.
+        if (dto.action === 'ban') banned = await applyBan(tx, this.redis, actorId, banTarget, { reason: note!, sourceContext: banContext, sourceId: banSource, reportId: id });
       }
       return res;
+    }, dto.action === 'ban' ? BAN_TX_OPTIONS : undefined).catch(async (e: unknown) => {
+      if (dto.action === 'ban') await syncBanFlag(this.prisma, this.redis, banTarget);
+      throw e;
     });
     if (!count) {
       const exists = await this.prisma.report.findUnique({ where: { id }, select: { id: true } });
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
-    if (banned) await this.bans.afterBan(banned, note!);
+    if (banned) await this.bans.afterBan(banTarget, banned, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit
