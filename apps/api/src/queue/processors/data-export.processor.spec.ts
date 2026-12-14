@@ -75,6 +75,15 @@ function makePrisma() {
     },
     contestVote: { findMany: jest.fn().mockResolvedValue([{ entryId: 'ce-x', createdAt: new Date('2026-10-01'), entry: { contestId: 'k-1' } }]) },
     $queryRaw: jest.fn().mockResolvedValue([{ targetType: 'comment', targetId: 'c-1', action: 'hide' }]),
+    // RGPD follow-up part 2 (2026-12-14)
+    sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's-1', type: 'ban', reason: 'Spam répété' }]) },
+    conversation: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'cv-1', type: 'dm', name: null, participants: [{ account: { displayName: 'Léa Martin' } }], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
+      ]),
+    },
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ role: 'dessinateur', work: { id: 'w-1', title: 'Ciel de cendre', chapters: [] } }]) },
+    project: { findMany: jest.fn().mockResolvedValue([{ id: 'p-1', title: 'Ciel de cendre' }]) },
   };
 }
 
@@ -284,5 +293,46 @@ describe('DataExportProcessor', () => {
     expect(entries.find((e) => e['id'] === 'ce-open')).toEqual({ id: 'ce-open', rank: null, scores: null });
     expect(entries.find((e) => e['id'] === 'ce-done')).toEqual({ id: 'ce-done', rank: 1, scores: { dessin: 9 } });
     expect(await json(zip, 'contest-votes.json')).toEqual([{ entryId: 'ce-x', contestId: 'k-1', createdAt: '2026-10-01T00:00:00.000Z' }]);
+  });
+
+  // ── RGPD follow-up part 2 (2026-12-14) ─────────────────────────────────────
+
+  it('sanctions, messages, works and projects land in the archive and the README lists them', async () => {
+    const zip = await archived();
+    const readme = await zip.files['README.txt']!.async('string');
+    for (const f of ['sanctions.json', 'messages.json', 'works.json', 'projects.json']) {
+      expect(zip.files[f]).toBeDefined();
+      expect(readme).toContain(f);
+    }
+  });
+
+  it('AD-6 sanctions about the account, never the staff who decided or lifted them', async () => {
+    const zip = await archived();
+    const args = prisma.sanction.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ userId: ACCOUNT_ID });
+    expect(args.select).not.toHaveProperty('actorId');
+    expect(args.select).not.toHaveProperty('liftedById');
+    expect(args.select).toEqual(expect.objectContaining({ type: true, reason: true, sourceContext: true, startsAt: true, endsAt: true, liftedAt: true, liftReason: true }));
+    expect(await json(zip, 'sanctions.json')).toEqual([{ id: 's-1', type: 'ban', reason: 'Spam répété' }]);
+  });
+
+  it('MC-9 messages: its own messages per conversation, the other participants reduced to display names', async () => {
+    const zip = await archived();
+    const args = prisma.conversation.findMany.mock.calls[0][0];
+    expect(args.where).toEqual({ OR: [{ participants: { some: { accountId: ACCOUNT_ID } } }, { messages: { some: { senderId: ACCOUNT_ID } } }] });
+    expect(args.select.messages.where).toEqual({ senderId: ACCOUNT_ID }); // others' messages are theirs
+    expect(args.select.participants.where).toEqual({ accountId: { not: ACCOUNT_ID }, conversation: { type: { not: 'salon' } } });
+    expect(args.select.participants.select).toEqual({ account: { select: { displayName: true } } });
+    expect(await json(zip, 'messages.json')).toEqual([
+      { id: 'cv-1', type: 'dm', name: null, participants: ['Léa Martin'], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
+    ]);
+  });
+
+  it('works it is credited on (with their chapters) and the projects it owns', async () => {
+    const zip = await archived();
+    expect(prisma.workCreator.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { accountId: ACCOUNT_ID } }));
+    expect(prisma.project.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: ACCOUNT_ID } }));
+    expect(await json(zip, 'works.json')).toEqual([{ role: 'dessinateur', work: { id: 'w-1', title: 'Ciel de cendre', chapters: [] } }]);
+    expect(await json(zip, 'projects.json')).toEqual([{ id: 'p-1', title: 'Ciel de cendre' }]);
   });
 });

@@ -8,6 +8,7 @@
 
 import { AccountErasureProcessor } from './account-erasure.processor';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
+import { PERSONAL_MEDIA_KINDS } from '../../media/media.service';
 
 const ACCOUNT_ID = 'acc-1';
 
@@ -76,6 +77,15 @@ function makePrisma() {
     contractProposal: makeTxModel('contractProposal'),
     contractEvent: makeTxModel('contractEvent'),
     commentHeart: makeTxModel('commentHeart'),
+    // RGPD follow-up part 2 (2026-12-14)
+    sanction: makeTxModel('sanction'),
+    readingProgress: makeTxModel('readingProgress'),
+    watchlistItem: makeTxModel('watchlistItem'),
+    userBlock: makeTxModel('userBlock'),
+    connection: makeTxModel('connection'),
+    favorite: makeTxModel('favorite'),
+    reaction: makeTxModel('reaction'),
+    messageLike: makeTxModel('messageLike'),
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   Object.assign(tx, {
@@ -98,7 +108,7 @@ function makePrisma() {
 }
 
 function makeMedia() {
-  return { deleteAllOwnerMedia: jest.fn().mockResolvedValue(undefined) };
+  return { deletePersonalMedia: jest.fn().mockResolvedValue(undefined) };
 }
 
 describe('AccountErasureProcessor', () => {
@@ -127,7 +137,7 @@ describe('AccountErasureProcessor', () => {
 
     await processor.process({ accountId: ACCOUNT_ID }, {} as never);
 
-    expect(media.deleteAllOwnerMedia).not.toHaveBeenCalled();
+    expect(media.deletePersonalMedia).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
@@ -141,11 +151,11 @@ describe('AccountErasureProcessor', () => {
 
   // ── S3 best-effort ────────────────────────────────────────────────────────
 
-  it('calls deleteAllOwnerMedia (S3 best-effort) before the DB transaction', async () => {
+  it('calls deletePersonalMedia (S3 best-effort) before the DB transaction', async () => {
     let s3CallOrder = 0;
     let txCallOrder = 0;
 
-    media.deleteAllOwnerMedia.mockImplementation(() => {
+    media.deletePersonalMedia.mockImplementation(() => {
       s3CallOrder = 1;
       return Promise.resolve();
     });
@@ -157,7 +167,7 @@ describe('AccountErasureProcessor', () => {
 
     await processor.process({ accountId: ACCOUNT_ID }, {} as never);
 
-    expect(media.deleteAllOwnerMedia).toHaveBeenCalledWith(ACCOUNT_ID);
+    expect(media.deletePersonalMedia).toHaveBeenCalledWith(ACCOUNT_ID);
     expect(s3CallOrder).toBe(1);
     expect(txCallOrder).toBe(2);
   });
@@ -207,11 +217,13 @@ describe('AccountErasureProcessor', () => {
     });
   });
 
-  it('CHECKLIST: Media rows deleted (S3 bytes done above by deleteAllOwnerMedia)', async () => {
+  it('CHECKLIST: personal Media rows deleted (S3 bytes done above by deletePersonalMedia); work media rows kept', async () => {
     await processor.process({ accountId: ACCOUNT_ID }, {} as never);
 
+    // Chapter pages, assets, covers, illustrations, contest and call files serve co-creators and published
+    // works: their rows (and bytes) stay, owned by the tombstone (CS-10, droit de paternité).
     expect(prisma._tx.media.deleteMany).toHaveBeenCalledWith({
-      where: { ownerId: ACCOUNT_ID },
+      where: { ownerId: ACCOUNT_ID, kind: { in: PERSONAL_MEDIA_KINDS } },
     });
   });
 
@@ -420,6 +432,38 @@ describe('AccountErasureProcessor', () => {
     for (const m of ['subscription', 'earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
       expect(callsOn(m)).toHaveLength(0);
     }
+  });
+
+  // ── RGPD follow-up part 2 (2026-12-14) ─────────────────────────────────────
+
+  it('AD-6: sanctions ABOUT the account KEPT (audit, statement of reasons); an erased staff member is dissociated', async () => {
+    await run();
+    expect(prisma._tx.sanction.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+    expect(prisma._tx.sanction.updateMany).toHaveBeenCalledWith({ where: { liftedById: ACCOUNT_ID }, data: { liftedById: null } });
+    expect(prisma._tx.sanction.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma._tx.sanction.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('personal relations deleted: reading progress, watchlist, blocks and connections (both directions)', async () => {
+    await run();
+    expect(prisma._tx.readingProgress.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.watchlistItem.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.userBlock.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ blockerId: ACCOUNT_ID }, { blockedId: ACCOUNT_ID }] } });
+    expect(prisma._tx.connection.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ requesterId: ACCOUNT_ID }, { addresseeId: ACCOUNT_ID }] } });
+  });
+
+  it('favorites, reactions and message likes KEPT: they feed counts others see', async () => {
+    await run();
+    for (const m of ['favorite', 'reaction', 'messageLike']) expect(callsOn(m)).toHaveLength(0);
+  });
+
+  it('AD-3: its editor verification requests lose their free text, a still-pending one is deleted', async () => {
+    await run();
+    expect(prisma._tx.editorVerificationRequest.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID, status: 'pending' } });
+    expect(prisma._tx.editorVerificationRequest.updateMany).toHaveBeenCalledWith({
+      where: { accountId: ACCOUNT_ID },
+      data: { houseName: '', website: null, message: null },
+    });
   });
 
   it('everything runs inside the ONE erasure transaction', async () => {

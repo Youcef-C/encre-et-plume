@@ -47,6 +47,14 @@ const RATE_LIMIT_WINDOW_S = 3600;
 // CS-3: project asset WIP files are private by default (F-10 "private attachments").
 const PRIVATE_KINDS = new Set<MediaKind>(['attachment', 'chapter_page', 'asset']);
 
+// F-14 erasure (RGPD follow-up 2026-12-14): the kinds that are the person's alone and go with the account.
+// Every other kind is WORK and stays, owned by the tombstone: chapter_page / asset (co-creators' published
+// chapters and studio files, CS-10), cover (project / collection / chapter covers), illustration (kept
+// published under the tombstone name: droit de paternité, CPI L121-1), contest, article (editorial),
+// call_sample / call_document (the kept ProjectCall points at them). A profile cover has no upload path
+// (Profile.coverImage has no writer), so `cover` is never personal; the Profile row goes with the account.
+export const PERSONAL_MEDIA_KINDS: MediaKind[] = ['avatar', 'portfolio', 'attachment', 'application_sample', 'application_document'];
+
 // CS-3: magic-byte signatures for the asset-only formats (docx = zip container, psd = 8BPS).
 const DOCX_ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // "PK\x03\x04"
 const PSD_MAGIC = Buffer.from('8BPS');
@@ -672,11 +680,11 @@ export class MediaService {
   }
 
   /**
-   * Delete ALL Media rows for an owner across all kinds.
-   * Used by AccountErasureProcessor as the S3 best-effort step before the DB transaction.
+   * F-14 erasure: delete the owner's PERSONAL media (rows + S3 bytes, best-effort), never its work.
+   * Used by AccountErasureProcessor as the S3 step before the DB transaction.
    */
-  async deleteAllOwnerMedia(ownerId: string): Promise<void> {
-    const rows = await this.prisma.media.findMany({ where: { ownerId } });
+  async deletePersonalMedia(ownerId: string): Promise<void> {
+    const rows = await this.prisma.media.findMany({ where: { ownerId, kind: { in: PERSONAL_MEDIA_KINDS } } });
     if (rows.length === 0) return;
 
     for (const row of rows) {

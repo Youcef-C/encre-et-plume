@@ -5,7 +5,7 @@
  */
 
 import { BadRequestException, ForbiddenException, NotFoundException, HttpException } from '@nestjs/common';
-import { MediaService, sanitizeDocxHtml, sanitizeScenarioHtml } from './media.service';
+import { MediaService, PERSONAL_MEDIA_KINDS, sanitizeDocxHtml, sanitizeScenarioHtml } from './media.service';
 import { S3StorageService } from './s3-storage.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -584,18 +584,18 @@ describe('MediaService', () => {
     });
   });
 
-  // ── F-14: deleteAllOwnerMedia ─────────────────────────────────────────────
+  // ── F-14: deletePersonalMedia ─────────────────────────────────────────────
 
-  describe('deleteAllOwnerMedia() [F-14]', () => {
-    it('deletes all media for owner across all kinds, S3 best-effort + DB deleteMany', async () => {
+  describe('deletePersonalMedia() [F-14]', () => {
+    it('deletes only the personal kinds (avatar, portfolio, attachment, application samples), S3 best-effort + DB deleteMany', async () => {
       const m1 = makeMedia({ id: 'm1', kind: 'avatar', bucketKey: 'avatar/acc-1/m1.jpg', ownerId: 'acc-1' });
       const m2 = makeMedia({ id: 'm2', kind: 'attachment', bucketKey: 'attachment/acc-1/m2.zip', ownerId: 'acc-1' });
       prisma.media.findMany.mockResolvedValue([m1, m2]);
       prisma.media.deleteMany.mockResolvedValue({ count: 2 });
 
-      await service.deleteAllOwnerMedia('acc-1');
+      await service.deletePersonalMedia('acc-1');
 
-      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1' } });
+      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1', kind: { in: PERSONAL_MEDIA_KINDS } } });
       expect(s3.deleteObject).toHaveBeenCalledWith('avatar/acc-1/m1.jpg');
       expect(s3.deleteObject).toHaveBeenCalledWith('attachment/acc-1/m2.zip');
       expect(prisma.media.deleteMany).toHaveBeenCalledWith({
@@ -603,10 +603,14 @@ describe('MediaService', () => {
       });
     });
 
+    it('work and project kinds are never personal: co-creators\' pages, assets, covers, illustrations, contest and call files keep their bytes', () => {
+      expect([...PERSONAL_MEDIA_KINDS].sort()).toEqual(['application_document', 'application_sample', 'attachment', 'avatar', 'portfolio']);
+    });
+
     it('no-ops when owner has no media', async () => {
       prisma.media.findMany.mockResolvedValue([]);
 
-      await service.deleteAllOwnerMedia('acc-1');
+      await service.deletePersonalMedia('acc-1');
 
       expect(s3.deleteObject).not.toHaveBeenCalled();
       expect(prisma.media.deleteMany).not.toHaveBeenCalled();
