@@ -240,6 +240,12 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <Link href="/mes-candidatures" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes candidatures
               </Link>
+              {/* PE-4 (induced, not drawn): the talent's door to contract proposals besides their notification. */}
+              {account.role === 'utilisateur' && (
+                <Link href="/contrats" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+                  Mes contrats
+                </Link>
+              )}
               <Link href="/candidatures-recues" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes appels à projets
                 {counts.demandes > 0 && (

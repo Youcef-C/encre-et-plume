@@ -4,7 +4,8 @@
 // (kicker, Anton title, rule-under-header card with hairline rows) but not this list, so the radar
 // reuses those patterns and the shared OnBrandSelect (filters auto-apply on change).
 // PE-3: the « Shortlist » star toggles each row; the same component renders the shortlist view
-// (view="shortlist", /espace-editeur/shortlist). « Proposer un contrat » belongs to PE-4, not drawn yet.
+// (view="shortlist", /espace-editeur/shortlist). PE-4: « Proposer un contrat » opens the contract modal;
+// ink (dark) like the redesign's row action « Contacter », red stays the page's states.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -23,6 +24,7 @@ import { useFetchState } from '../../lib/useFetchState';
 import OnBrandSelect from '../form/OnBrandSelect';
 import { ArrowUpIcon, BrushIcon, PenNibIcon, StarIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
+import ContractProposalModal from '../contrats/ContractProposalModal';
 import './espace-editeur.css';
 
 const SORT_LABEL: Record<TalentSort, string> = { growth: 'croissance', abonnes: 'abonnés', works: 'œuvres complètes' };
@@ -42,7 +44,7 @@ function Metric({ label, children, aria }: { label: string; children: React.Reac
   );
 }
 
-function TalentRow({ t, on, busy, onToggle }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void }) {
+function TalentRow({ t, on, busy, onToggle, onPropose }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void; onPropose: () => void }) {
   const Icon = t.role === 'dessinateur' ? BrushIcon : PenNibIcon;
   const growth = t.growth30d;
   return (
@@ -78,18 +80,29 @@ function TalentRow({ t, on, busy, onToggle }: { t: TalentDto; on: boolean; busy:
           </Metric>
         )}
       </span>
-      <button
-        type="button"
-        className="ep-btn-secondary ed-tap"
-        aria-pressed={on}
-        aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
-        disabled={busy}
-        onClick={onToggle}
-        style={{ padding: '8px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
-      >
-        <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
-        Shortlist
-      </button>
+      <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className="ep-btn-secondary ed-tap"
+          aria-pressed={on}
+          aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
+          disabled={busy}
+          onClick={onToggle}
+          style={{ padding: '8px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+        >
+          <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
+          Shortlist
+        </button>
+        <button
+          type="button"
+          className="ep-btn-dark ed-tap"
+          aria-label={`Proposer un contrat, ${t.name}`}
+          onClick={onPropose}
+          style={{ padding: '8px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+        >
+          Proposer un contrat
+        </button>
+      </span>
     </li>
   );
 }
@@ -102,6 +115,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
   const [marks, setMarks] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<string | null>(null);
+  const [proposing, setProposing] = useState<TalentDto | null>(null);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(null), 4000);
@@ -227,7 +241,14 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
             <div aria-busy={refetching} style={{ opacity: refetching ? 0.5 : 1, transition: 'opacity .15s' }}>
               <ul aria-label="Talents" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {shown.items.map((t) => (
-                  <TalentRow key={t.creatorId} t={t} on={marks[t.creatorId] ?? t.shortlisted} busy={!!busy[t.creatorId]} onToggle={() => toggle(t)} />
+                  <TalentRow
+                    key={t.creatorId}
+                    t={t}
+                    on={marks[t.creatorId] ?? t.shortlisted}
+                    busy={!!busy[t.creatorId]}
+                    onToggle={() => toggle(t)}
+                    onPropose={() => setProposing(t)}
+                  />
                 ))}
               </ul>
               {lastPage > 1 && (
@@ -241,6 +262,7 @@ export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' |
           )}
         </section>
       </div>
+      {proposing && <ContractProposalModal talent={proposing} onClose={() => setProposing(null)} />}
       {toast && (
         <div role="alert" className="ep-card" style={{ position: 'fixed', left: 16, right: 16, bottom: 16, maxWidth: 420, margin: '0 auto', padding: '12px 16px', fontSize: 13, fontWeight: 700, color: 'var(--red-text)', zIndex: 50 }}>
           {toast}

@@ -103,6 +103,13 @@ describe('Header', () => {
     expect(await screen.findByRole('menuitem', { name: /déconnexion/i })).toBeInTheDocument();
   });
 
+  it('PE-4: the account menu leads to « Mes contrats »', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await user.click(screen.getByRole('button', { name: /menu de yuki moreau/i }));
+    expect(await screen.findByRole('menuitem', { name: 'Mes contrats' })).toHaveAttribute('href', '/contrats');
+  });
+
   it('calls logout and closes menu when "Déconnexion" clicked', async () => {
     const mockLogout = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -137,6 +144,8 @@ describe('Header — role-gated links', () => {
     expect(await screen.findByRole('menuitem', { name: /espace édition/i })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
+    // PE-4: editors propose contracts from their space; « Mes contrats » is the talent side.
+    expect(screen.queryByRole('menuitem', { name: 'Mes contrats' })).not.toBeInTheDocument();
   });
 
   it('hides "Espace édition" from an editor the admin has not verified yet', async () => {

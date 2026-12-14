@@ -3,7 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { TalentDto, TalentsResponse } from '@encre-et-plume/shared';
 
-vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn() }));
+vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), getTalents: vi.fn(), getShortlist: vi.fn(), addToShortlist: vi.fn(), removeFromShortlist: vi.fn(), proposeContract: vi.fn() }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>{children}</a>
@@ -144,5 +144,23 @@ describe('TalentRadarClient shortlist (PE-3)', () => {
     render(<TalentRadarClient view="shortlist" />);
     expect(await screen.findByText('Impossible de charger la shortlist.')).toBeInTheDocument();
     expect(screen.queryByText('Impossible de charger le radar.')).not.toBeInTheDocument();
+  });
+});
+
+describe('TalentRadarClient contract (PE-4)', () => {
+  it('« Proposer un contrat » on a row opens the contract modal for that talent, Annuler closes it', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
+    render(<TalentRadarClient />);
+    await user.click(await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' }));
+    expect(screen.getByRole('dialog', { name: 'Proposition de contrat, Yuki Moreau' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('the shortlist view offers it too', async () => {
+    vi.mocked(api.getShortlist).mockResolvedValue(page([talent({ shortlisted: true })]));
+    render(<TalentRadarClient view="shortlist" />);
+    expect(await screen.findByRole('button', { name: 'Proposer un contrat, Yuki Moreau' })).toBeInTheDocument();
   });
 });

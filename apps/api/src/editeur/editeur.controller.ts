@@ -1,5 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { EditorAccessDto, EditorVerificationRequestDto, TalentsResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type {
+  ContractDto,
+  ContractsResponse,
+  CreateContractResponse,
+  EditorAccessDto,
+  EditorVerificationRequestDto,
+  TalentsResponse,
+} from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -7,6 +14,8 @@ import { EditeurService } from './editeur.service';
 import { VerificationRequestDto } from './dto/verification-request.dto';
 import { ShortlistAddDto, TalentsQueryDto } from './dto/talents-query.dto';
 import { TalentsService } from './talents.service';
+import { ContractsService } from './contracts.service';
+import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -18,6 +27,7 @@ export class EditeurController {
   constructor(
     private readonly service: EditeurService,
     private readonly talents: TalentsService,
+    private readonly contracts: ContractsService,
   ) {}
 
   @Get('access')
@@ -64,5 +74,23 @@ export class EditeurController {
   @HttpCode(204)
   async removeShortlist(@Req() req: AuthRequest, @Param('talentId', ParseUUIDPipe) talentId: string): Promise<void> {
     await this.talents.removeFromShortlist(req.accountId, talentId);
+  }
+
+  /** PE-4: propose a contract to a radar-eligible talent. Class default applies (verified editors only). */
+  @Post('contracts')
+  propose(@Req() req: AuthRequest, @Body() dto: CreateContractDto): Promise<CreateContractResponse> {
+    return this.contracts.propose(req.accountId, dto);
+  }
+
+  /** PE-4: the editor's own proposals with their status and history. */
+  @Get('contracts')
+  contractsList(@Req() req: AuthRequest, @Query('page') page?: string): Promise<ContractsResponse> {
+    return this.contracts.list('editor', req.accountId, page);
+  }
+
+  /** PE-4: the editor's moves (negotiation, or declined = withdraw). Signing is the talent's (403 here). */
+  @Patch('contracts/:id')
+  moveContract(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UpdateContractStatusDto): Promise<ContractDto> {
+    return this.contracts.transition(id, req.accountId, 'editor', dto.status);
   }
 }

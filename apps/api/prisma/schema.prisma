@@ -50,6 +50,8 @@ enum NotifType {
   contest // PUB-7: your contest entry was received
   review // PUB-3: a new review on your work
   editor_verification // AD-3: decision on your editor-account verification
+  contract // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
+  contract_reply // PE-4: the talent answered your contract proposal
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -155,6 +157,9 @@ model Account {
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
+  contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
+  contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
+  contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -1950,4 +1955,48 @@ model ShortlistEntry {
 
   @@unique([editorId, talentId])
   @@index([talentId])
+}
+
+// ── PE-4: contract proposals, editor to talent, answered in-app ───────────────
+// No editor-house entity yet (PE-1 verifies the account), so the proposal belongs to the editor account and
+// snapshots the house name it was sent under. The terms are fixed once proposed (a changed offer is a new
+// proposal). The status only moves along CONTRACT_TRANSITIONS (shared), each move appends a ContractEvent
+// (who, when) in the same transaction; events are never updated or deleted. Accounts are tombstoned, never
+// deleted, so both relations keep the default RESTRICT. `signedAt` + the terms are the billing record the
+// platform percentage reads (MR-5); no money moves here.
+model ContractProposal {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  editorId     String          @db.Uuid
+  editor       Account         @relation("ContractEditor", fields: [editorId], references: [id])
+  talentId     String          @db.Uuid
+  talent       Account         @relation("ContractTalent", fields: [talentId], references: [id])
+  houseName    String
+  scope        String
+  contractType String // edition | commande | licence
+  amountCents  Int? // guaranteed amount (à-valoir or fee), euro cents
+  royaltyBps   Int? // royalty rate in hundredths of a percent (850 = 8,5 %)
+  currency     String          @default("eur")
+  message      String?
+  status       String          @default("proposed") // proposed | negotiation | signed | declined
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  signedAt     DateTime?
+  events       ContractEvent[]
+
+  // + partial unique index (migration SQL): one OPEN (proposed | negotiation) proposal per editor and talent.
+  @@index([editorId, createdAt])
+  @@index([talentId, createdAt])
+}
+
+model ContractEvent {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  status     String // the status entered
+  actorId    String           @db.Uuid
+  actor      Account          @relation("ContractEventActor", fields: [actorId], references: [id])
+  at         DateTime         @default(now())
+
+  @@index([contractId, at])
+  @@index([actorId])
 }

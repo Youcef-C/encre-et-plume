@@ -1,6 +1,6 @@
 import type { ComponentType, CSSProperties } from 'react';
 import type { NotifType, NotificationItem } from '@encre-et-plume/shared';
-import { CheckIcon, DiamondIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
+import { CheckIcon, DiamondIcon, FileTextIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
 
 // French label composer per notification type (single source of truth on web)
 export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
@@ -30,6 +30,9 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   // PUB-3: new review (fallback when the message override is absent)
   review:           (n) => `${n} a laissé un avis sur votre œuvre`,
   editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
+  // PE-4: fallbacks; the server names the house (to the talent) or the talent (to the editor) per move
+  contract:         (n) => `${n} vous propose un contrat`,
+  contract_reply:   (n) => `${n} a répondu à votre proposition de contrat`,
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -58,6 +61,8 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   contest:          StarIcon,
   review:           PenIcon,
   editor_verification: PenIcon,
+  contract:         FileTextIcon,
+  contract_reply:   FileTextIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -88,6 +93,8 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   contest:          '/concours',
   review:           '/notifications',
   editor_verification: '/espace-editeur',
+  contract:         '/contrats',
+  contract_reply:   '/espace-editeur/contrats',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

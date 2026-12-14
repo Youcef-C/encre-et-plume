@@ -19,7 +19,9 @@ export type NotifType =
   | 'support' // MR-1: someone started supporting your work / profile
   | 'contest' // PUB-7: contest entry received
   | 'review' // PUB-3: a new review on your work
-  | 'editor_verification'; // AD-3: decision on your editor-account verification
+  | 'editor_verification' // AD-3: decision on your editor-account verification
+  | 'contract' // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
+  | 'contract_reply'; // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

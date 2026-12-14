@@ -1,7 +1,10 @@
 import 'reflect-metadata';
 import { Reflector } from '@nestjs/core';
+import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { EditeurController } from './editeur.controller';
+import { MyContractsController } from './my-contracts.controller';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
+import { SessionGuard } from '../auth/guards/session.guard';
 
 describe('EditeurController guard stack', () => {
   const r = new Reflector();
@@ -24,5 +27,27 @@ describe('EditeurController guard stack', () => {
     for (const h of [proto.shortlist, proto.addShortlist, proto.removeShortlist]) {
       expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
     }
+  });
+
+  it('the contract routes keep the verified-editor default (no opt-out)', () => {
+    for (const h of [proto.propose, proto.contractsList, proto.moveContract]) {
+      expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
+    }
+  });
+});
+
+describe('MyContractsController guard stack (PE-4)', () => {
+  it('is session-only (any account can be the talent) and carries no role gate', () => {
+    expect(Reflect.getMetadata(GUARDS_METADATA, MyContractsController)).toEqual([SessionGuard]);
+    expect(new Reflector().get(ROLES_KEY, MyContractsController)).toBeUndefined();
+  });
+
+  it('scopes every route to the caller as the talent', async () => {
+    const contracts = { list: jest.fn().mockResolvedValue({}), transition: jest.fn().mockResolvedValue({}) };
+    const c = new MyContractsController(contracts as never);
+    await c.list({ accountId: 'me' } as never, '2');
+    expect(contracts.list).toHaveBeenCalledWith('talent', 'me', '2');
+    await c.move({ accountId: 'me' } as never, 'c1', { status: 'signed' });
+    expect(contracts.transition).toHaveBeenCalledWith('c1', 'me', 'talent', 'signed');
   });
 });
