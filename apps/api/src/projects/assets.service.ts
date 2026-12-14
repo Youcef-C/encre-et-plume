@@ -332,8 +332,9 @@ export class AssetsService {
     return { ...(await this.getAssetItem(asset.id)), proposedVersion: version };
   }
 
-  /** The ONE head repoint (CS-3 active version, CS-19 integrate, CS-18 delete): currentVersion drives
-   *  linkedFiles[].version, the "⎘ vN" badge, the preview (getPreview signs asset.mediaId), the grid. */
+  /** The head repoint (CS-3 active version, new integrated version, CS-18 delete; CS-19 integrate uses its
+   *  forward-only form): currentVersion drives linkedFiles[].version, the "⎘ vN" badge, the preview
+   *  (getPreview signs asset.mediaId), the grid. */
   private async repointHead(db: Prisma.TransactionClient, assetId: string, to: { version: number; mediaId: string; size: number }): Promise<void> {
     await db.asset.update({ where: { id: assetId }, data: { currentVersion: to.version, mediaId: to.mediaId, size: to.size } });
   }
@@ -364,7 +365,13 @@ export class AssetsService {
       // Conditional: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
       const { count } = await tx.assetVersion.updateMany({ where: { assetId, version, status: 'proposee' }, data: { status: 'integree' } });
       if (count === 0) return false;
-      await this.repointHead(tx, assetId, { version, mediaId: row.mediaId, size: row.size });
+      // The forward-only form of repointHead: integrating an older proposal over a newer integrated head
+      // would silently roll the œuvre back. The WHERE is re-checked under the row lock, so it holds under races.
+      const { count: forward } = await tx.asset.updateMany({
+        where: { id: assetId, currentVersion: { lt: version } },
+        data: { currentVersion: version, mediaId: row.mediaId, size: row.size },
+      });
+      if (forward === 0) throw new ConflictException('Une version plus récente est déjà intégrée.');
       return true;
     });
     if (integrated) {
@@ -445,6 +452,8 @@ export class AssetsService {
     }
     // CS-19: a proposal is withdrawn through reject (row + blob); this path is for integrated history only.
     if (row.status === 'proposee') throw new ConflictException('Cette version attend sa fusion : rejetez-la plutôt.');
+    // Deleting the active version MOVES the head, which is a merge: « Fusion » (leadership implies it).
+    if (version === asset.currentVersion) assertCanMerge(asset.project, accountId);
     const blobStillUsed = await this.prisma.$transaction(async (tx) => {
       // A correction still open against this number would silently point at nothing: refuse, the past stays readable.
       if ((await tx.correction.count({ where: { assetId, filedAgainstVersion: version, ...OPEN_CORRECTION_STATUS } })) > 0) {

@@ -188,6 +188,18 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
       expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
     });
 
+    it('CS-19: in a multi-file import, one proposed file is enough for the notice', async () => {
+      vi.mocked(api.createProjectAsset).mockResolvedValueOnce({ ...list.items[0]!, proposedVersion: 6 }).mockResolvedValueOnce(list.items[1]!);
+      const dialog = await openImport();
+      await userEvent.upload(within(dialog).getByLabelText('Fichiers à importer'), [
+        new File(['x'], 'P02.png', { type: 'image/png' }),
+        new File(['y'], 'P02-bis.png', { type: 'image/png' }),
+      ]);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 2 fichiers' }));
+      await waitFor(() => expect(api.createProjectAsset).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
+    });
+
     it('a chapter type attaches to the chapter, a project type to nothing', async () => {
       const dialog = await openImport();
       await userEvent.click(within(dialog).getByRole('radio', { name: 'Références' }));

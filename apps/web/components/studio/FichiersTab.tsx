@@ -163,7 +163,15 @@ export default function FichiersTab() {
             <option value="size">Trier : poids</option>
           </OnBrandSelect>
           {canWrite && (
-            <button type="button" className="ep-btn-dark ep-fichiers-import-btn" onClick={() => setImportOpen(true)} style={{ fontSize: 12, padding: '9px 15px' }}>
+            <button
+              type="button"
+              className="ep-btn-dark ep-fichiers-import-btn"
+              onClick={() => {
+                setNotice(null); // a new import says only what IT did
+                setImportOpen(true);
+              }}
+              style={{ fontSize: 12, padding: '9px 15px' }}
+            >
               ＋ Importer
             </button>
           )}
@@ -330,7 +338,7 @@ export default function FichiersTab() {
           chapterPages={chapterPages}
           meId={account?.id ?? null}
           onImported={(proposed) => {
-            setNotice(proposed ? PROPOSED_NOTICE : null);
+            if (proposed) setNotice(PROPOSED_NOTICE); // one proposed file in the batch is enough
             refresh();
           }}
           onClose={() => setImportOpen(false)}

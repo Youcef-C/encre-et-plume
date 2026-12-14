@@ -181,7 +181,7 @@ export class ScenarioDocumentsService {
 
   async snapshotChapter(accountId: string, chapterId: string, body: SnapshotVersionRequest): Promise<AssetItem> {
     const { project, asset } = await this.resolveChapterAsset(accountId, chapterId, true);
-    return this.snapshotAsset(accountId, project.slug, asset, body);
+    return this.snapshotAsset(accountId, project.slug, asset, body, hasGroupPermission(project as never, accountId, 'fusion'));
   }
 
   async addChapterComment(accountId: string, chapterId: string, caseNo: number, body: CreateCaseCommentRequest): Promise<CaseCommentDto> {
@@ -247,15 +247,16 @@ export class ScenarioDocumentsService {
     const page = await this.resolveWritablePage(accountId, pageId);
     const asset = await this.resolveEditorAsset(page, assetId);
     if (!asset) throw new BadRequestException('Aucun scénario à versionner');
-    return this.snapshotAsset(accountId, page.project.slug, asset, body);
+    return this.snapshotAsset(accountId, page.project.slug, asset, body, hasGroupPermission(page.project as never, accountId, 'fusion'));
   }
 
-  private async snapshotAsset(accountId: string, slug: string, asset: LinkedAsset, body: SnapshotVersionRequest): Promise<AssetItem> {
+  /** `canMerge` = the caller holds « Fusion » (their snapshot integrates; CS-19). */
+  private async snapshotAsset(accountId: string, slug: string, asset: LinkedAsset, body: SnapshotVersionRequest, canMerge: boolean): Promise<AssetItem> {
     // Fb-6 — dedupe guard: autosave writes the draft in place but does NOT bump the head; a re-click of
     // "Enregistrer une nouvelle version" without edits would otherwise clone the head (V3 == V4). If this
     // snapshot's bytes equal the current head version's (only comparable when the head is text/html — an
     // imported .docx/.txt head is never byte-equal to editor HTML), create nothing and return the head.
-    const duplicate = await this.duplicatedVersion(accountId, asset, body.html);
+    const duplicate = await this.duplicatedVersion(accountId, asset, body.html, canMerge);
     if (duplicate) {
       const item = await this.assets.getAssetItem(asset.id);
       return duplicate.status === 'proposee' ? { ...item, proposedVersion: duplicate.version } : item; // CS-19: still waiting
@@ -450,12 +451,16 @@ export class ScenarioDocumentsService {
   }
 
   /** Fb-6 — the version this editor snapshot would duplicate byte for byte, or null. Compared against the
-   *  head, or the caller's own newer pending proposal (CS-19: a member without « Fusion » leaves the head
-   *  in place, so re-clicking would otherwise stack identical proposals). Only text/html media compare; a
+   *  head, or, for a caller WITHOUT « Fusion », their own pending proposal newer than it (CS-19: their
+   *  snapshot leaves the head in place, so re-clicking would otherwise stack identical proposals). A Fusion
+   *  holder's snapshot integrates, so only the head can be its duplicate. Only text/html media compare; a
    *  binary one is treated as always-different. */
-  private async duplicatedVersion(accountId: string, asset: LinkedAsset, html: string): Promise<{ version: number; status: string } | null> {
+  private async duplicatedVersion(accountId: string, asset: LinkedAsset, html: string, canMerge: boolean): Promise<{ version: number; status: string } | null> {
+    const head = { version: asset.currentVersion };
     const latest = await this.prisma.assetVersion.findFirst({
-      where: { assetId: asset.id, OR: [{ version: asset.currentVersion }, { status: 'proposee', authorId: accountId }] },
+      where: canMerge
+        ? { assetId: asset.id, ...head }
+        : { assetId: asset.id, OR: [head, { status: 'proposee', authorId: accountId, version: { gt: asset.currentVersion } }] },
       orderBy: { version: 'desc' },
       select: { version: true, status: true, mediaId: true },
     });

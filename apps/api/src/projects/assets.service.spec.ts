@@ -1324,6 +1324,7 @@ describe('AssetsService', () => {
       prisma.asset.findFirst.mockResolvedValue(ASSET({ currentVersion: 2 }));
       prisma.assetVersion.updateMany = jest.fn().mockResolvedValue({ count: 1 });
       prisma.assetVersion.deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+      prisma.asset.updateMany = jest.fn().mockResolvedValue({ count: 1 });
       prisma.assetVersion.count = jest.fn().mockResolvedValue(0);
       prisma.media.findUnique.mockImplementation(({ where }: any) => Promise.resolve(MEDIA({ id: where.id, ownerId: 'acc-writer' })));
     });
@@ -1394,7 +1395,10 @@ describe('AssetsService', () => {
       it('flips the proposal to integree and repoints the head, then tells the proposer', async () => {
         await service.integrateVersion('acc-fus', 'asset-1', 3);
         expect(prisma.assetVersion.updateMany).toHaveBeenCalledWith({ where: { assetId: 'asset-1', version: 3, status: 'proposee' }, data: { status: 'integree' } });
-        expect(prisma.asset.update).toHaveBeenCalledWith({ where: { id: 'asset-1' }, data: { currentVersion: 3, mediaId: 'media-3', size: 30 } });
+        expect(prisma.asset.updateMany).toHaveBeenCalledWith({
+          where: { id: 'asset-1', currentVersion: { lt: 3 } },
+          data: { currentVersion: 3, mediaId: 'media-3', size: 30 },
+        });
         expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-writer', message: expect.stringContaining('intégrée') }));
         expect(corrections.notifyNewVersion).toHaveBeenCalledWith('asset-1', 'acc-fus');
       });
@@ -1416,8 +1420,16 @@ describe('AssetsService', () => {
       it('someone else integrated it first: no second repoint, no second notification', async () => {
         prisma.assetVersion.updateMany.mockResolvedValue({ count: 0 });
         await expect(service.integrateVersion('acc-fus', 'asset-1', 3)).resolves.toBeDefined();
-        expect(prisma.asset.update).not.toHaveBeenCalled();
+        expect(prisma.asset.updateMany).not.toHaveBeenCalled();
         expect(notifications.create).not.toHaveBeenCalled();
+      });
+
+      it('409 for an OLDER proposal over a newer integrated head: the head never moves backwards', async () => {
+        // v3 was proposed, then a Fusion holder uploaded v4 (integrated); the repoint only goes forward.
+        prisma.asset.updateMany.mockResolvedValue({ count: 0 });
+        await expect(service.integrateVersion('acc-fus', 'asset-1', 3)).rejects.toThrow(/plus récente est déjà intégrée/);
+        expect(notifications.create).not.toHaveBeenCalled();
+        expect(corrections.notifyNewVersion).not.toHaveBeenCalled();
       });
 
       it('404 for an unknown version', async () => {
@@ -1507,6 +1519,21 @@ describe('AssetsService', () => {
         prisma.media.findMany.mockResolvedValue([]);
       });
 
+      // CS-19 review: deleting the head MOVES it — that is a merge, so it needs « Fusion ».
+      it('403 for an author without « Fusion » deleting the ACTIVE version; their older one still goes', async () => {
+        prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ currentVersion: 2, mediaId: 'media-2' }), project: project() });
+        prisma.assetVersion.count.mockResolvedValue(2);
+        prisma.assetVersion.findUnique.mockResolvedValue(row(2, 'integree', 'acc-writer'));
+        await expect(service.deleteVersion('acc-writer', 'asset-1', 2)).rejects.toBeInstanceOf(ForbiddenException);
+        expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+        expect(prisma.asset.update).not.toHaveBeenCalled();
+
+        prisma.assetVersion.findUnique.mockResolvedValue(row(1, 'integree', 'acc-writer'));
+        prisma.assetVersion.findMany.mockResolvedValue([row(2, 'integree')]);
+        await service.deleteVersion('acc-writer', 'asset-1', 1);
+        expect(prisma.assetVersion.delete).toHaveBeenCalledWith({ where: { assetId_version: { assetId: 'asset-1', version: 1 } } });
+      });
+
       it('409 on a proposal: rejecting is that path', async () => {
         prisma.assetVersion.findUnique.mockResolvedValue(row(3, 'proposee', 'acc-lead'));
         await expect(service.deleteVersion('acc-lead', 'asset-1', 3)).rejects.toBeInstanceOf(ConflictException);
@@ -1582,6 +1609,11 @@ describe('AssetsService', () => {
         const v = state.chain.get(where.version);
         if (!v || v.status !== where.status) return Promise.resolve({ count: 0 });
         v.status = data.status;
+        return Promise.resolve({ count: 1 });
+      });
+      prisma.asset.updateMany.mockImplementation(({ where, data }: any) => {
+        if (state.cur >= where.currentVersion.lt) return Promise.resolve({ count: 0 });
+        state.cur = data.currentVersion;
         return Promise.resolve({ count: 1 });
       });
 

@@ -405,6 +405,9 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.queryByRole('button', { name: 'Enregistrer une nouvelle version' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Proposer une nouvelle version' }));
     const dialog = await screen.findByRole('dialog', { name: 'Proposer une nouvelle version' });
+    // Plain terms: no screen names a « Fusion » right.
+    expect(dialog).toHaveTextContent('une personne responsable du projet');
+    expect(dialog).not.toHaveTextContent('Fusion');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Proposer' }));
     expect(await screen.findByText('Version proposée : en attente de validation')).toBeInTheDocument();
     expect(screen.getByText('v1')).toBeInTheDocument();

@@ -68,7 +68,7 @@ export default function SnapshotConfirmModal({
         </div>
         {propose && (
           <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '0 0 10px', lineHeight: 1.5 }}>
-            Elle restera en attente jusqu’à ce qu’une personne ayant le droit « Fusion » l’intègre.
+            Elle restera en attente jusqu’à ce qu’une personne responsable du projet l’intègre.
           </p>
         )}
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', fontFamily: 'var(--font-mono, monospace)', marginBottom: 10 }}>

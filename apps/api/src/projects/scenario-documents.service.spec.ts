@@ -561,11 +561,28 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
     const { service } = makeService(prisma, { s3, assets });
     const res = await service.snapshotVersion('acc-yuki', 'page-1', { html: '<p>proposed</p>' });
     expect(prisma.assetVersion.findFirst).toHaveBeenCalledWith(expect.objectContaining({
-      where: { assetId: 'asset-1', OR: [{ version: 3 }, { status: 'proposee', authorId: 'acc-yuki' }] },
+      where: { assetId: 'asset-1', OR: [{ version: 3 }, { status: 'proposee', authorId: 'acc-yuki', version: { gt: 3 } }] },
       orderBy: { version: 'desc' },
     }));
     expect(assets.addVersion).not.toHaveBeenCalled();
     expect(res).toMatchObject({ currentVersion: 3, proposedVersion: 5 });
+  });
+
+  // CS-19 review: a « Fusion » holder's snapshot integrates, so an old pending proposal of theirs (from
+  // before they held the right) is no duplicate of it, and they are never told « en attente ».
+  it('a « Fusion » holder dedupes against the head only, never their own old proposal', async () => {
+    const prisma = buildPrisma();
+    prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.html', currentVersion: 3 } });
+    prisma.assetVersion.findFirst.mockImplementation(({ where }: any) =>
+      Promise.resolve(where.OR ? { version: 5, status: 'proposee', mediaId: 'media-prop' } : { version: 3, status: 'integree', mediaId: 'media-head' }),
+    );
+    prisma.media.findUnique.mockImplementation(({ where }: any) => Promise.resolve({ bucketKey: where.id, contentType: 'text/html' }));
+    const s3 = { getObjectBuffer: jest.fn((key: string) => Promise.resolve(Buffer.from(key === 'media-prop' ? '<p>proposed</p>' : '<p>old</p>'))) };
+    const { service, assets } = makeService(prisma, { s3 });
+    const res = await service.snapshotVersion('acc-me', 'page-1', { html: '<p>proposed</p>' });
+    expect(prisma.assetVersion.findFirst.mock.calls[0][0].where).toEqual({ assetId: 'asset-1', version: 3 });
+    expect(assets.addVersion).toHaveBeenCalled();
+    expect(res).not.toHaveProperty('proposedVersion');
   });
 
   it('omits the note key when none is given (no empty note)', async () => {

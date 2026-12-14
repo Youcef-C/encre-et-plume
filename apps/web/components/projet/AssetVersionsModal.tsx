@@ -127,7 +127,11 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
   const comparable = (asset.type === 'scenario' || asset.type === 'texte') && (asset.linkedPages.length > 0 || !!asset.chapterId);
   // CS-18 deletes integrated history only (a proposal is rejected instead), and never the last integrated one.
   const integratedCount = versions?.filter((v) => !proposed(v)).length ?? 0;
-  const canDelete = (v: AssetVersionItem) => !readOnly && !proposed(v) && integratedCount > 1 && (canManage || v.authorId === account?.id);
+  // Deleting the active version moves the head, which is a merge: « Fusion » only.
+  const canDelete = (v: AssetVersionItem) =>
+    !readOnly && !proposed(v) && integratedCount > 1 && (canManage || v.authorId === account?.id) && (!v.active || canMerge);
+  // The head only moves forward: a proposal older than the active version can be rejected, not integrated.
+  const head = versions?.find((x) => x.active)?.version ?? asset.currentVersion;
   // An integrated version compares with the previous integrated one; a proposal with the active version
   // (what integrating it would change).
   const compareFrom = (v: AssetVersionItem, i: number) =>
@@ -261,7 +265,7 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
                         {switching === v.version ? 'Activation…' : 'Rendre active'}
                       </button>
                     ) : null}
-                    {proposed(v) && canMerge && (
+                    {proposed(v) && canMerge && v.version > head && (
                       <button
                         type="button"
                         onClick={() => void integrate(v.version)}

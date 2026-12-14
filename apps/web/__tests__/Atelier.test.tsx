@@ -267,6 +267,17 @@ describe('Atelier — corrections (CS-5 / CS-24)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Vérification impossible');
   });
 
+  // CS-19 — the fix was resolved in a version still waiting for a responsable: say so on the card.
+  it('a correction resolved in a not-yet-integrated version says so', async () => {
+    const pending = correction({ status: 'corrige', filedAgainstVersion: 5, resolvedInVersion: 6, resolvedById: 'theo', resolvedByName: 'Théo Lambert', addressed: false });
+    mocked.getReview.mockResolvedValue(payload([pending, { ...pending, id: 'corr-2', description: 'Trame du ciel.', addressed: true }]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    const lines = screen.getAllByText(/^Résolu par Théo/).map((el) => el.closest('.ep-atelier-resolved')!);
+    expect(lines[0]).toHaveTextContent('pas encore intégrée');
+    expect(lines[1]).not.toHaveTextContent('pas encore intégrée');
+  });
+
   it('shows « Aucune demande » on an untouched planche', async () => {
     mocked.getReview.mockResolvedValue(payload([]));
     render(<Atelier pageId="p7" />);

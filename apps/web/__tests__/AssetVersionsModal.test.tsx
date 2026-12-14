@@ -256,13 +256,21 @@ describe('AssetVersionsModal', () => {
       await screen.findByText('v2');
       expect(screen.queryByRole('button', { name: /Supprimer la version/ })).not.toBeInTheDocument();
       unmount();
-      render(<AssetVersionsModal slug="s1" asset={asset} canManage onClose={vi.fn()} onUpdated={vi.fn()} />);
+      render(<AssetVersionsModal slug="s1" asset={asset} canManage canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
       expect(await screen.findAllByRole('button', { name: /Supprimer la version/ })).toHaveLength(2);
+    });
+
+    // CS-19 review: deleting the ACTIVE version moves the head, a merge: « Fusion » only.
+    it('an author without « Fusion » can delete an older version of theirs, not the active one', async () => {
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: 'Supprimer la version 2' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Supprimer la version 1' })).toBeInTheDocument();
     });
 
     it('a delete error is shown and the row stays', async () => {
       vi.mocked(api.deleteAssetVersion).mockRejectedValue(new Error('Impossible de supprimer la seule version du fichier.'));
-      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
       await screen.findByText('v2');
       await userEvent.click(screen.getByRole('button', { name: 'Supprimer la version 2' }));
       await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
@@ -297,6 +305,19 @@ describe('AssetVersionsModal', () => {
       expect(screen.queryByRole('button', { name: /Intégrer/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Rejeter/ })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /Rendre active/ })).not.toBeInTheDocument(); // repointing is a merge too
+    });
+
+    // CS-19 review: the head never moves backwards — an older proposal can only be rejected.
+    it('a proposal older than the active version offers Rejeter but no Intégrer', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue([
+        { ...versions[0]!, version: 3, active: true },
+        { ...proposal, version: 2 },
+        versions[1]!,
+      ]);
+      render(<AssetVersionsModal slug="s1" asset={{ ...asset, currentVersion: 3 }} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v3');
+      expect(screen.queryByRole('button', { name: 'Intégrer la version 2' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Rejeter la version 2' })).toBeInTheDocument();
     });
 
     it('the proposer without « Fusion » can withdraw their own proposal', async () => {

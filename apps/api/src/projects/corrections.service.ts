@@ -216,14 +216,14 @@ export class CorrectionsService {
       if (dto.assigneeId && !isMemberOf(page.project, dto.assigneeId)) throw new BadRequestException('Personne assignée invalide');
       data.assigneeId = dto.assigneeId; // null unassigns
     }
-    // corrige stamps the resolving head + WHO pressed it (CS-24); reopening (a_corriger/en_cours)
+    // corrige stamps the resolving version + WHO pressed it (CS-24); reopening (a_corriger/en_cours)
     // clears the whole resolution, verification included — the loop starts over.
     const resolving = dto.status === 'corrige';
     if (dto.status !== undefined) {
       Object.assign(
         data,
         resolving
-          ? { status: dto.status, resolvedInVersion: correction.asset.currentVersion, resolvedById: accountId }
+          ? { status: dto.status, resolvedInVersion: await this.resolvingVersion(correction.assetId, correction.asset.currentVersion, accountId), resolvedById: accountId }
           : { status: dto.status, resolvedInVersion: null, resolvedById: null, verifiedAt: null },
       );
     }
@@ -232,6 +232,7 @@ export class CorrectionsService {
       data,
       include: CORRECTION_INCLUDE,
     })) as unknown as CorrectionRow;
+    const [result] = await this.toDtos([updated]);
 
     if (dto.status !== undefined) {
       if (resolving) {
@@ -249,7 +250,18 @@ export class CorrectionsService {
     if (dto.assigneeId && dto.assigneeId !== accountId && dto.assigneeId !== correction.assigneeId) {
       await this.notifyUsers([dto.assigneeId], accountId, page.projectId, `Correction « ${short(correction.description)} » vous a été assignée`, correction.id);
     }
-    return this.toDto(updated);
+    return result!;
+  }
+
+  /** CS-19 — the version a fix lands in: the resolver's own pending proposal newer than the head (a member
+   *  without « Fusion » fixes by proposing; the head does not move), else the head. */
+  private async resolvingVersion(assetId: string, head: number, accountId: string): Promise<number> {
+    const own = await this.prisma.assetVersion.findFirst({
+      where: { assetId, status: 'proposee', authorId: accountId, version: { gt: head } },
+      orderBy: { version: 'desc' },
+      select: { version: true },
+    });
+    return own?.version ?? head;
   }
 
   // ── verify (POST /corrections/:id/verify) — the filer acknowledges the fix ─
@@ -264,14 +276,14 @@ export class CorrectionsService {
     // Filer only — the whole point of the loop is that the resolver cannot close it alone.
     if (correction.authorId !== accountId) throw new ForbiddenException("Seule la personne qui a fait la demande peut vérifier");
     if (correction.status !== 'corrige') throw new ConflictException("La correction n'est pas marquée corrigée");
-    if (correction.verifiedAt) return this.toDto(correction); // idempotent
-
-    const updated = (await this.prisma.correction.update({
-      where: { id: correctionId },
-      data: { verifiedAt: new Date() },
-      include: CORRECTION_INCLUDE,
-    })) as unknown as CorrectionRow;
-    return this.toDto(updated);
+    const updated = correction.verifiedAt
+      ? correction // idempotent
+      : ((await this.prisma.correction.update({
+          where: { id: correctionId },
+          data: { verifiedAt: new Date() },
+          include: CORRECTION_INCLUDE,
+        })) as unknown as CorrectionRow);
+    return (await this.toDtos([updated]))[0]!;
   }
 
   // ── location (GET /corrections/:id/location) — deep-link resolver ──────────
@@ -331,7 +343,7 @@ export class CorrectionsService {
       include: CORRECTION_INCLUDE,
     })) as unknown as CorrectionRow[];
 
-    return { items: rows.map((r) => this.toDto(r)), total, page, pageSize: CORRECTIONS_PAGE_SIZE, totalPages: Math.max(1, Math.ceil(total / CORRECTIONS_PAGE_SIZE)) };
+    return { items: await this.toDtos(rows), total, page, pageSize: CORRECTIONS_PAGE_SIZE, totalPages: Math.max(1, Math.ceil(total / CORRECTIONS_PAGE_SIZE)) };
   }
 
   // ── validate (POST /pages/:id/review/validate) — member-gated, idempotent ─
@@ -505,7 +517,21 @@ export class CorrectionsService {
     return { ...toCommentDto(comment), correction: { id: correction.id, status: correction.status, assigneeId: correction.assigneeId } };
   }
 
-  private toDto(c: CorrectionRow): CorrectionDto {
+  /** CS-19 — CS-5's « addressed » (resolvedInVersion > filedAgainstVersion) also needs that version
+   *  INTEGRATED: a fix still waiting for « Fusion », or rejected, addresses nothing. One batched read. */
+  private async toDtos(rows: CorrectionRow[]): Promise<CorrectionDto[]> {
+    const candidates = rows.filter((c) => c.resolvedInVersion != null && c.resolvedInVersion > c.filedAgainstVersion);
+    const integrated = candidates.length
+      ? ((await this.prisma.assetVersion.findMany({
+          where: { status: 'integree', OR: candidates.map((c) => ({ assetId: c.assetId, version: c.resolvedInVersion! })) },
+          select: { assetId: true, version: true },
+        })) as { assetId: string; version: number }[])
+      : [];
+    const ok = new Set(integrated.map((v) => `${v.assetId}:${v.version}`));
+    return rows.map((c) => this.toDto(c, ok.has(`${c.assetId}:${c.resolvedInVersion}`)));
+  }
+
+  private toDto(c: CorrectionRow, addressed = false): CorrectionDto {
     return {
       id: c.id,
       pageId: c.pageId,
@@ -524,6 +550,7 @@ export class CorrectionsService {
       resolvedByName: c.resolvedBy?.displayName ?? null,
       verifiedAt: c.verifiedAt?.toISOString() ?? null,
       createdAt: c.createdAt.toISOString(),
+      addressed,
     };
   }
 }
