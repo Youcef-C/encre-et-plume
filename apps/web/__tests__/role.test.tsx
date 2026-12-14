@@ -124,6 +124,8 @@ describe('canReach', () => {
     expect(canReach('maintainer', 'maintainer', { ...base, role: 'maintainer' })).toBe(true);
     expect(canReach('admin', 'maintainer', { ...base, role: 'maintainer' })).toBe(false);
     expect(canReach('editor', 'utilisateur', base)).toBe(false);
+    expect(canReach(['admin', 'maintainer'], 'maintainer', { ...base, role: 'maintainer' })).toBe(true);
+    expect(canReach(['admin', 'maintainer'], 'editor', { ...base, role: 'editor', verified: true })).toBe(false);
   });
 
   it('a real editor also needs the admin-set verified flag', () => {

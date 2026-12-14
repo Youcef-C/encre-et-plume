@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: 'Administration et modération', robo
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <StaffGate role="admin">
+    <StaffGate role={['admin', 'maintainer']}>
       <div style={{ maxWidth: 1100, margin: '0 auto', padding: '40px 20px 60px' }}>
         <div className="ep-eyebrow" style={{ marginBottom: 6 }}>
           Administration

@@ -1,12 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AdminUsersResponse } from '@encre-et-plume/shared';
+import type { AccountSummary, AdminUsersResponse, UserRole } from '@encre-et-plume/shared';
+import { SessionContext } from '../lib/session';
+import { RoleSimulationProvider } from '../lib/role';
 import UsersAdmin from '../components/admin/UsersAdmin';
 import AdminNav from '../components/admin/AdminNav';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn() }));
+const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn(), getAdminReportCounts: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -30,13 +32,32 @@ const PAGE: AdminUsersResponse = {
 beforeEach(() => {
   api.getAdminUsers.mockReset().mockResolvedValue(PAGE);
   api.changeUserRole.mockReset();
+  api.getAdminReportCounts.mockReset().mockResolvedValue({ a_traiter: 3, en_cours: 0, resolu: 0 });
 });
 
+const navAs = (role: UserRole) =>
+  render(
+    <SessionContext.Provider value={{ account: { id: 'a', role } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+      <RoleSimulationProvider>
+        <AdminNav />
+      </RoleSimulationProvider>
+    </SessionContext.Provider>,
+  );
+
 describe('AdminNav', () => {
-  it('renders every section from the single list and marks the active one', () => {
-    render(<AdminNav />);
-    for (const s of ADMIN_SECTIONS) expect(screen.getByRole('link', { name: s.label })).toBeInTheDocument();
+  it('admin sees every section from the single list, marks the active one and the open-reports badge', async () => {
+    navAs('admin');
+    for (const s of ADMIN_SECTIONS) expect(screen.getByRole('link', { name: new RegExp(s.label) })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Utilisateurs' })).toHaveAttribute('aria-current', 'page');
+    expect(await screen.findByRole('link', { name: 'Signalements 3 à traiter' })).toBeInTheDocument();
+  });
+
+  it('maintainer only sees the moderation sections', async () => {
+    navAs('maintainer');
+    await screen.findByText('à traiter');
+    expect(screen.getByRole('link', { name: /Signalements/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: "Files d'attente" })).not.toBeInTheDocument();
   });
 });
 

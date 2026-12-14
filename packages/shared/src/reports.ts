@@ -29,3 +29,70 @@ export interface CreateReportResponse {
   reportId: string;
   status: ReportStatus;
 }
+
+// ── AD-2 « Signalements » (staff queue) ───────────────────────────────────────
+/** Queue filter: à traiter = queued, en cours = reviewing, résolu = resolved or dismissed. */
+export const ADMIN_REPORT_FILTERS = ['a_traiter', 'en_cours', 'resolu'] as const;
+export type AdminReportFilter = (typeof ADMIN_REPORT_FILTERS)[number];
+export const ADMIN_REPORT_FILTER_LABEL: Record<AdminReportFilter, string> = {
+  a_traiter: 'à traiter',
+  en_cours: 'en cours',
+  resolu: 'résolu',
+};
+export const ADMIN_REPORT_FILTER_STATUSES: Record<AdminReportFilter, ReportStatus[]> = {
+  a_traiter: ['queued'],
+  en_cours: ['reviewing'],
+  resolu: ['resolved', 'dismissed'],
+};
+
+export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
+  work: 'Œuvre',
+  illustration: 'Illustration',
+  comment: 'Commentaire',
+  profile: 'Profil',
+};
+
+/** claim = « Prendre en charge », dismiss = « Rejeter », resolve = « Marquer comme traité » (note required). */
+export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve'] as const;
+export type ReportAction = (typeof REPORT_ACTIONS)[number];
+export const REPORT_NOTE_MAX = 1000;
+
+export interface AdminReportItem {
+  id: string;
+  targetType: ReportTargetType;
+  targetTitle: string | null;
+  targetOwnerName: string | null;
+  reason: ReportReason;
+  status: ReportStatus;
+  createdAt: string;
+}
+export interface AdminReportsResponse {
+  items: AdminReportItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+export type AdminReportCounts = Record<AdminReportFilter, number>;
+
+export interface AdminReportHistoryEntry {
+  id: string;
+  action: ReportAction;
+  note: string | null;
+  actorName: string | null;
+  createdAt: string;
+}
+export interface AdminReportDetail extends AdminReportItem {
+  targetId: string;
+  /** Web path of the target (null when unknown). */
+  targetPath: string | null;
+  details: string | null;
+  reporterName: string | null;
+  resolvedByName: string | null;
+  resolvedAt: string | null;
+  resolutionNote: string | null;
+  history: AdminReportHistoryEntry[];
+}
+export interface ReportActionRequest {
+  action: ReportAction;
+  note?: string;
+}

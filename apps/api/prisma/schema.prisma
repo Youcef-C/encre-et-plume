@@ -175,6 +175,8 @@ model Account {
   roleChangesAbout           RoleChangeAudit[]         @relation("RoleAuditUser") // AD-1
   roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
   reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
+  reportsResolved            Report[]                  @relation("ReportsResolved")
+  reportActions              ReportAction[]            @relation("ReportActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
@@ -1550,8 +1552,35 @@ model Report {
   createdAt  DateTime         @default(now())
   updatedAt  DateTime         @updatedAt
 
+  // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
+  targetTitle      String?
+  targetOwnerName  String?
+  targetPath       String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById     String?        @db.Uuid
+  resolvedBy       Account?       @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt       DateTime?
+  resolutionAction String? // dismiss | resolve
+  resolutionNote   String?
+  actions          ReportAction[]
+  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
+
   @@index([status, createdAt]) // AD-2: open reports, newest first
   @@index([targetType, targetId]) // all reports about one target
   @@index([reporterId, targetType, targetId]) // de-dup lookup + FK index
-  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
+  @@index([resolvedById]) // FK
+}
+
+// ── AD-2: append-only record of who did what to a report (never edited, never deleted) ───
+model ReportAction {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  reportId  String   @db.Uuid
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  actorId   String?  @db.Uuid
+  actor     Account? @relation("ReportActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action    String // claim | dismiss | resolve
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([reportId, createdAt])
+  @@index([actorId])
 }

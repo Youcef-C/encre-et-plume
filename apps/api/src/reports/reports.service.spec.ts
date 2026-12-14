@@ -4,9 +4,9 @@ import type { PrismaService } from '../prisma/prisma.service';
 
 function makePrisma() {
   return {
-    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }) },
-    illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }) },
-    account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1' }) },
+    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1', title: 'Néon Sutra', slug: 'neon-sutra', creators: [{ account: { displayName: 'Aya' } }] }) },
+    illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1', title: 'Aube', artistName: 'Mei' }) },
+    account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1', displayName: 'Théo M.', profileSlug: 'theo-m' }) },
     report: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({ id: 'r1', status: 'queued' }),
@@ -24,7 +24,10 @@ describe('ReportsService.create', () => {
       status: 'queued',
     });
     expect(p.report.create).toHaveBeenCalledWith({
-      data: { targetType: 'work', targetId: 'w1', reporterId: 'acc-a', reason: 'spam', details: 'texte' },
+      data: {
+        targetType: 'work', targetId: 'w1', reporterId: 'acc-a', reason: 'spam', details: 'texte',
+        targetTitle: 'Néon Sutra', targetPath: '/oeuvre/neon-sutra', targetOwnerName: 'Aya',
+      },
       select: { id: true, status: true },
     });
   });
@@ -42,9 +45,9 @@ describe('ReportsService.create', () => {
     await build(p).create('acc-a', { targetType: 'profile', targetId: 'p1', reason: 'usurpation' });
     expect(p.illustration.findFirst).toHaveBeenCalledWith({
       where: { id: 'i1', publishedAt: { not: null } },
-      select: { id: true },
+      select: { id: true, title: true, artistName: true },
     });
-    expect(p.account.findFirst).toHaveBeenCalledWith({ where: { id: 'p1', deletedAt: null }, select: { id: true } });
+    expect(p.account.findFirst).toHaveBeenCalledWith({ where: { id: 'p1', deletedAt: null }, select: { id: true, displayName: true, profileSlug: true } });
   });
 
   it('refuses to report your own profile', async () => {
@@ -77,7 +80,7 @@ describe('ReportsService.create', () => {
     await build(p).create('acc-a', dto);
     expect(p.work.findFirst).toHaveBeenCalledWith({
       where: { id: 'w1', publishedAt: { not: null } },
-      select: { id: true },
+      select: expect.objectContaining({ id: true, title: true, slug: true }),
     });
   });
 
