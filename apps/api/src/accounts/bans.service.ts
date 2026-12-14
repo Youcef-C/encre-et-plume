@@ -1,10 +1,12 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { BanRequest, UnbanRequest } from '@encre-et-plume/shared';
+import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { EmailService } from '../email/email.service';
 import { ContentModerationService } from '../moderation/content-moderation.service';
 import { MessagingGateway } from '../messaging/messaging.gateway';
+import { appealUrl } from './appeal-token';
 import { applyBan, applyUnban, syncBanFlag, BAN_TX_OPTIONS, type BanResult, type Touched } from './ban';
 
 /** AD-6: POST /admin/users/:id/ban and /unban. The decision is one transaction (ban.ts); sockets, caches and the e-mail follow it, best-effort. */
@@ -18,6 +20,7 @@ export class BansService {
     private readonly email: EmailService,
     private readonly content: ContentModerationService,
     private readonly gateway: MessagingGateway,
+    private readonly jwt: JwtService,
   ) {}
 
   async ban(actorId: string, userId: string, dto: BanRequest): Promise<void> {
@@ -50,10 +53,10 @@ export class BansService {
     } catch (e) {
       this.logger.error(`ban socket disconnect failed: ${(e as Error).message}`); // the token check already refuses every new request
     }
-    await this.sideEffects(r.touched, () => this.email.send('account_banned', r.email, { displayName: r.displayName, reason }));
+    await this.sideEffects(r.touched, () => this.email.send('account_banned', r.email, { displayName: r.displayName, reason, appealUrl: appealUrl(this.jwt, r.sanctionId) })); // AD-13: the only way back for a person without a session
   }
 
-  private async sideEffects(t: Touched, notify: () => Promise<void>): Promise<void> {
+  async sideEffects(t: Touched, notify: () => Promise<void>): Promise<void> {
     try {
       await this.content.dropCaches('work', t.work);
       await this.content.dropCaches('illustration', t.illustration);

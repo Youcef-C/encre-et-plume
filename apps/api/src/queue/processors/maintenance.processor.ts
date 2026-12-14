@@ -14,6 +14,7 @@ import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
+import { reconcileSuspensionFlags } from '../../accounts/sanction';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -80,6 +81,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),
+      // AD-13: same for the suspension flags (they also expire by themselves at the end date).
+      ...(this.redis ? [{ name: 'suspension-flags', run: () => reconcileSuspensionFlags(this.prisma, this.redis!) }] : []),
     ];
 
     const failed: string[] = [];

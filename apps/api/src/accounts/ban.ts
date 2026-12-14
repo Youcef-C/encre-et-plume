@@ -4,6 +4,7 @@ import type { BanContext } from '@encre-et-plume/shared';
 import type { RedisService } from '../redis/redis.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { REMEMBER_ME_MAX_AGE_S } from '../auth/session-epoch.constants';
+import { closePendingAppeal } from './sanction';
 
 export const BAN_NOTE = 'Compte banni';
 export const UNBAN_NOTE = 'Compte rétabli';
@@ -144,6 +145,7 @@ export async function applyUnban(
   const closed = await tx.sanction.updateMany({ where: { id: sanction.id, liftedAt: null }, data: { liftedById: actorId, liftedAt: new Date(), liftReason: reason } });
   if (!closed.count) throw new ConflictException("Ce compte n'est pas banni.");
   await tx.account.update({ where: { id: userId }, data: { bannedAt: null } });
+  await closePendingAppeal(tx, sanction.id, actorId, reason ?? 'Compte rétabli'); // AD-13: the appeal is moot once the ban is lifted
 
   const hides = await tx.moderationAction.findMany({ where: { sanctionId: sanction.id, action: 'hide' }, select: { id: true, targetType: true, targetId: true } });
   const touched = none();

@@ -20,6 +20,7 @@ function make(over: { actorRole?: string; target?: unknown; admins?: number } = 
     illustration: { findMany: jest.fn().mockResolvedValue([{ id: 'i1' }]) },
     comment: { findMany: jest.fn().mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]) },
     review: { findMany: jest.fn().mockResolvedValue([{ id: 'r1', work: { slug: 'neon' } }]) },
+    appeal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     moderationAction: { createMany: jest.fn().mockResolvedValue({ count: 0 }), findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');

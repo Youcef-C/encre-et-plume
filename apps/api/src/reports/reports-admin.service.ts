@@ -16,6 +16,8 @@ import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
 import { ContentModerationService } from '../moderation/content-moderation.service';
 import { BansService } from '../accounts/bans.service';
+import { SanctionsService } from '../accounts/sanctions.service';
+import { applyTemporary, syncSuspensionFlag, type SanctionResult } from '../accounts/sanction';
 import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
 import type { BanContext } from '@encre-et-plume/shared';
 
@@ -31,6 +33,8 @@ const PAGE_SIZE = 20;
  */
 const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 'hide', remove: 'delete', restore: 'unhide' };
 /** AD-6: where a report-driven ban was triggered (comments and reviews have no listed context). */
+/** AD-13: report decisions that sanction the author (the note is the motif; ban admin only, the lower levels admin or maintainer). */
+const SANCTIONS: string[] = ['ban', 'warn', 'suspend'];
 const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
 const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
@@ -42,6 +46,7 @@ export class ReportsAdminService {
     private readonly redis: RedisService,
     private readonly contentModeration: ContentModerationService,
     private readonly bans: BansService,
+    private readonly sanctions: SanctionsService,
   ) {}
 
   /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
@@ -127,7 +132,7 @@ export class ReportsAdminService {
   async act(id: string, actorId: string, dto: ReportActionRequest): Promise<AdminReportDetail> {
     const note = dto.note?.trim() || null;
     const content = CONTENT_ACTION[dto.action];
-    if ((dto.action === 'resolve' || dto.action === 'hide' || dto.action === 'remove' || dto.action === 'ban') && !note) {
+    if ((dto.action === 'resolve' || dto.action === 'hide' || dto.action === 'remove' || SANCTIONS.includes(dto.action)) && !note) {
       throw new BadRequestException('Une note est requise pour clore avec une action.');
     }
     let kind: ModerationKind | null = null;
@@ -143,7 +148,7 @@ export class ReportsAdminService {
     let banTarget = '';
     let banContext: BanContext | undefined;
     let banSource = '';
-    if (dto.action === 'ban') {
+    if (SANCTIONS.includes(dto.action)) {
       const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
       if (!r) throw new NotFoundException('Signalement introuvable.');
       const author = await this.author(r.targetType, r.targetId);
@@ -153,6 +158,7 @@ export class ReportsAdminService {
       banSource = r.targetId;
     }
     let banned = null as BanResult | null;
+    let temp = null as SanctionResult | null;
     const closes = dto.action !== 'claim' && dto.action !== 'restore';
     const { count } = await this.prisma.$transaction(async (tx) => {
       // restore leaves the report as it is (it may be long closed); every other action is a conditional status update.
@@ -175,11 +181,14 @@ export class ReportsAdminService {
         if (content && kind) await applyModeration(tx, kind, targetId, content, actorId, { reportId: id, note });
         await tx.reportAction.create({ data: { reportId: id, actorId, action: dto.action, note } });
         // The ban is the LAST step: its Redis writes must not run before anything that can still fail.
-        if (dto.action === 'ban') banned = await applyBan(tx, this.redis, actorId, banTarget, { reason: note!, sourceContext: banContext, sourceId: banSource, reportId: id });
+        const input = { reason: note!, sourceContext: banContext, sourceId: banSource, reportId: id };
+        if (dto.action === 'ban') banned = await applyBan(tx, this.redis, actorId, banTarget, input);
+        else if (dto.action === 'warn' || dto.action === 'suspend') temp = await applyTemporary(tx, this.redis, actorId, banTarget, { ...input, type: dto.action === 'warn' ? 'warning' : 'suspension', durationHours: dto.durationHours });
       }
       return res;
-    }, dto.action === 'ban' ? BAN_TX_OPTIONS : undefined).catch(async (e: unknown) => {
+    }, SANCTIONS.includes(dto.action) ? BAN_TX_OPTIONS : undefined).catch(async (e: unknown) => {
       if (dto.action === 'ban') await syncBanFlag(this.prisma, this.redis, banTarget);
+      if (dto.action === 'suspend') await syncSuspensionFlag(this.prisma, this.redis, banTarget);
       throw e;
     });
     if (!count) {
@@ -188,6 +197,7 @@ export class ReportsAdminService {
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
     if (banned) await this.bans.afterBan(banTarget, banned, note!);
+    if (temp) await this.sanctions.afterTemporary(temp, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit

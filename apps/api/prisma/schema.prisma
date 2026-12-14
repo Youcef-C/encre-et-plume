@@ -141,6 +141,8 @@ model Account {
   sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
   sanctionsIssued            Sanction[]                @relation("SanctionActor")
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")
+  appeals                    Appeal[]                  @relation("AppealUser") // AD-13
+  appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
   notificationsReceived      Notification[]            @relation("NotifRecipient")
@@ -1960,13 +1962,37 @@ model Sanction {
   liftedBy      Account?           @relation("SanctionLifter", fields: [liftedById], references: [id], onDelete: SetNull)
   liftedAt      DateTime?
   liftReason    String?
+  acknowledgedAt DateTime? // AD-13: a warning acknowledged by its owner (« J'ai compris »)
   createdAt     DateTime           @default(now())
   moderationActions ModerationAction[]
+  appeal        Appeal? // AD-13: one appeal per sanction
 
   @@index([userId, startsAt])
+  @@index([userId, endsAt]) // AD-13: the active-suspension lookup
   @@index([actorId])
   @@index([liftedById])
   @@index([reportId])
+}
+
+// ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───
+model Appeal {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  sanctionId     String   @unique @db.Uuid
+  sanction       Sanction @relation(fields: [sanctionId], references: [id], onDelete: Cascade)
+  userId         String?  @db.Uuid // SetNull: the record survives a hard account delete
+  user           Account? @relation("AppealUser", fields: [userId], references: [id], onDelete: SetNull)
+  message        String
+  status         String   @default("pending") // pending | upheld | reduced | lifted
+  decidedById    String?  @db.Uuid
+  decidedBy      Account? @relation("AppealDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote   String?
+  decidedAt      DateTime?
+  previousEndsAt DateTime? // `reduced`: the suspension end before the decision (the sanction row now holds the new one)
+  createdAt      DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@index([decidedById])
 }
 
 // ── AD-4: moderation visibility of a work or an illustration ─────────────────────────────

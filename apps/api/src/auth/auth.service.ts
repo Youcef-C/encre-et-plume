@@ -236,7 +236,7 @@ export class AuthService {
   /** AD-6: no new session for a banned account (403 after the credentials were proven, so nothing leaks to a guesser). */
   private assertNotBanned(account: Account): void {
     if (account.bannedAt) {
-      throw new ForbiddenException({ statusCode: 403, message: "Ce compte a été suspendu par l'équipe d'Encre & Plume.", error: 'ACCOUNT_BANNED' });
+      throw new ForbiddenException({ statusCode: 403, message: "Ce compte a été banni par l'équipe d'Encre & Plume. Le lien d'appel figure dans l'e-mail qui vous a été envoyé.", error: 'ACCOUNT_BANNED' });
     }
   }
 

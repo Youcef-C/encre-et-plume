@@ -21,8 +21,8 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/admin/utilisateurs' }))
 
 const PAGE: AdminUsersResponse = {
   items: [
-    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
-    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', createdAt: '2026-01-02T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null },
+    { id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null },
+    { id: 'u2', displayName: 'Sam Roche', email: 'sam@example.com', role: 'admin', slug: 'sam', createdAt: '2026-01-02T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null },
   ],
   page: 1,
   pageSize: 20,
@@ -172,13 +172,15 @@ describe('UsersAdmin (AD-6 ban)', () => {
   it('requires a reason, then bans with the profile context', async () => {
     const user = userEvent.setup();
     renderAs();
-    await user.click(await screen.findByRole('button', { name: 'Bannir Yuki Moreau' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Bannir ce compte' });
+    await user.click(await screen.findByRole('button', { name: 'Sanctionner Yuki Moreau' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sanctionner ce compte' });
+    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
+    await user.click(await screen.findByRole('option', { name: 'Bannissement définitif' }));
     expect(within(dialog).getByText('Contexte : profil')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez le motif');
     expect(api.banUser).not.toHaveBeenCalled();
-    await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'Harcèlement répété');
+    await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Harcèlement répété');
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
     await waitFor(() => expect(api.banUser).toHaveBeenCalledWith('u1', { reason: 'Harcèlement répété', sourceContext: 'profil', sourceId: 'u1', confirmAdmin: undefined }));
     expect(await screen.findByText('Le compte de Yuki Moreau est banni.')).toBeInTheDocument();
@@ -188,10 +190,12 @@ describe('UsersAdmin (AD-6 ban)', () => {
     const user = userEvent.setup();
     renderAs('u1');
     await screen.findByText('Sam Roche');
-    expect(screen.queryByRole('button', { name: 'Bannir Yuki Moreau' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Bannir Sam Roche' }));
+    expect(screen.queryByRole('button', { name: 'Sanctionner Yuki Moreau' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sanctionner Sam Roche' }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'Abus');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
+    await user.click(await screen.findByRole('option', { name: 'Bannissement définitif' }));
+    await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'Abus');
     expect(within(dialog).getByRole('button', { name: 'Bannir' })).toBeDisabled();
     await user.click(within(dialog).getByLabelText('Je confirme vouloir bannir un compte admin'));
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
@@ -202,9 +206,11 @@ describe('UsersAdmin (AD-6 ban)', () => {
     api.banUser.mockRejectedValue({ message: 'Impossible de bannir le dernier compte admin.' });
     const user = userEvent.setup();
     renderAs('u1');
-    await user.click(await screen.findByRole('button', { name: 'Bannir Sam Roche' }));
+    await user.click(await screen.findByRole('button', { name: 'Sanctionner Sam Roche' }));
     const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'x');
+    await user.click(within(dialog).getByRole('combobox', { name: 'Niveau de sanction' }));
+    await user.click(await screen.findByRole('option', { name: 'Bannissement définitif' }));
+    await user.type(within(dialog).getByLabelText('Motif de la sanction'), 'x');
     await user.click(within(dialog).getByLabelText('Je confirme vouloir bannir un compte admin'));
     await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
     expect(await screen.findByText('Impossible de bannir le dernier compte admin.')).toBeInTheDocument();
@@ -216,7 +222,7 @@ describe('UsersAdmin (AD-6 ban)', () => {
     renderAs();
     expect(await screen.findByText('Harcèlement')).toBeInTheDocument();
     expect(screen.getByText('Banni')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Bannir Yuki Moreau' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sanctionner Yuki Moreau' })).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Débannir Yuki Moreau' }));
     await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Débannir' }));
     await waitFor(() => expect(api.unbanUser).toHaveBeenCalledWith('u1'));

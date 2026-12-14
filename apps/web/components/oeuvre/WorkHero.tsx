@@ -352,7 +352,7 @@ export default function WorkHero({
                 )}
                 {canBan(account) && work.team.some((c) => c.id !== account?.id) && (
                   <button type="button" onClick={() => ban.open(work.team.filter((c) => c.id !== account?.id).map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
-                    <BanIcon size={12} /> Bannir ce compte
+                    <BanIcon size={12} /> Sanctionner ce compte
                   </button>
                 )}
                 <Link href="/admin" className="ep-btn-primary" style={{ padding: '7px 12px', fontSize: 12, textDecoration: 'none' }}>

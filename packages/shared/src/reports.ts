@@ -59,8 +59,9 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
  * AD-5, comment and review targets only: hide = « Masquer le contenu » and remove = « Supprimer le contenu »
  * (both close the report, note required), restore = « Rétablir le contenu » (any status, report unchanged).
  * AD-6: ban = « Bannir ce compte » (any target with a single author, admin only, closes the report, the note is the ban reason).
+ * AD-13: warn = « Avertir » and suspend = « Suspendre » (+ durationHours) issue the lower levels the same way (admin or maintainer).
  */
-export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve', 'hide', 'remove', 'restore', 'ban'] as const;
+export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve', 'hide', 'remove', 'restore', 'ban', 'warn', 'suspend'] as const;
 export type ReportAction = (typeof REPORT_ACTIONS)[number];
 export const REPORT_NOTE_MAX = 1000;
 
@@ -106,4 +107,6 @@ export interface AdminReportDetail extends AdminReportItem {
 export interface ReportActionRequest {
   action: ReportAction;
   note?: string;
+  /** AD-13: required for `suspend`. */
+  durationHours?: number;
 }
