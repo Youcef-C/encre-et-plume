@@ -14,6 +14,7 @@ import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
 import ShareModal from '../ShareModal';
 import { usePersonalAction } from '../../lib/usePersonalAction';
+import { useReport } from '../../lib/useReport';
 import { useResumePosition } from '../../lib/useResumePosition';
 import { useReaction } from '../../lib/useReaction';
 import * as api from '../../lib/api';
@@ -64,6 +65,7 @@ const menuRule = <div style={{ height: 1, background: 'var(--line)', margin: '5p
 
 export default function WorkHero({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
   const { trigger, notice } = usePersonalAction(account);
+  const report = useReport(account);
   const resume = useResumePosition(work.slug, account);
 
   // MC-3 — "Proposer une collab" from a work: open the invite modal in from-work mode so the
@@ -241,7 +243,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                   </MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
                   {menuRule}
-                  <MenuItem onClick={() => { close(); trigger(); }}>Signaler l&apos;œuvre</MenuItem>
+                  <MenuItem onClick={() => { close(); report.open({ type: 'work', id: work.id }); }}>Signaler l&apos;œuvre</MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
                   {menuRule}
                   <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
@@ -333,6 +335,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
           onClose={() => setInviteOpen(false)}
         />
       )}
+      {report.element}
     </section>
   );
 }

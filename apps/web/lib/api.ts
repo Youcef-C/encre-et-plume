@@ -1425,6 +1425,12 @@ export const updateManuscriptChapter = (
 export const duplicateChapter = (id: string): Promise<{ id: string }> =>
   request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
 
+import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
+
+// ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
+export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
+  request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });
+
 // PUB-4: follow a creator (idempotent both ways; the follower is the session account).
 export const followCreator = (creatorId: string): Promise<void> =>
   request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });

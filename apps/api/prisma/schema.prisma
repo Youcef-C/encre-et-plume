@@ -174,6 +174,7 @@ model Account {
   groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
   roleChangesAbout           RoleChangeAudit[]         @relation("RoleAuditUser") // AD-1
   roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
+  reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
@@ -1514,4 +1515,44 @@ model RoleChangeAudit {
 
   @@index([userId, createdAt])
   @@index([changedBy])
+}
+
+// ── PUB-6: reader reports (« Signaler »). AD-2 builds the moderation queue on this. ───
+enum ReportTargetType {
+  work
+  illustration
+  comment
+  profile
+}
+
+enum ReportReason {
+  spam
+  contenu_sensible
+  usurpation
+  autre
+}
+
+enum ReportStatus {
+  queued
+  reviewing
+  resolved
+  dismissed
+}
+
+model Report {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  targetType ReportTargetType
+  targetId   String           @db.Uuid // polymorphic: no FK, the target may be deleted later
+  reporterId String?          @db.Uuid // SetNull: the report outlives the reporter account
+  reporter   Account?         @relation("ReportsMade", fields: [reporterId], references: [id], onDelete: SetNull)
+  reason     ReportReason
+  details    String?
+  status     ReportStatus     @default(queued)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([status, createdAt]) // AD-2: open reports, newest first
+  @@index([targetType, targetId]) // all reports about one target
+  @@index([reporterId, targetType, targetId]) // de-dup lookup + FK index
+  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 }
