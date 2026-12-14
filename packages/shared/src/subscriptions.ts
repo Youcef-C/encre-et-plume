@@ -6,8 +6,12 @@ import type { FundingGoalDto } from './work.js';
 export const SUPPORT_SCOPES = ['project', 'profile'] as const;
 export type SupportScope = (typeof SUPPORT_SCOPES)[number];
 
-/** MR-1 owns pending → active; MR-4 adds the cancel / payment-failure states. */
-export type SubscriptionStatus = 'pending' | 'active';
+/**
+ * pending (checkout open) → active (paid, renews monthly) → past_due (MR-4: a renewal failed, the provider
+ * retries) | cancelled (MR-4: no further renewal; access runs until `currentPeriodEnd`, then it is over).
+ * Access is never the status alone: a subscription is LIVE while its paid period runs (API entitlement.ts).
+ */
+export type SubscriptionStatus = 'pending' | 'active' | 'past_due' | 'cancelled';
 
 /** Bound on tiers per scope: keeps the unpaginated tier list owner-bounded. */
 export const MAX_SUPPORT_TIERS = 12;
@@ -26,6 +30,8 @@ export interface MySubscriptionDto {
   id: string;
   tierId: string;
   status: SubscriptionStatus;
+  /** MR-4: the paid period still runs (chapters and perks open); false for a failing one past its end. */
+  access: boolean;
 }
 
 /** GET /support/tiers?scope=&id= */
@@ -33,7 +39,7 @@ export interface SupportTiersResponse {
   scope: SupportScope;
   scopeId: string;
   canEdit: boolean; // the viewer owns the scope (tier editor)
-  mySubscription: MySubscriptionDto | null; // the viewer's pending/active subscription on this scope
+  mySubscription: MySubscriptionDto | null; // the viewer's subscription holding this scope (MR-4: a held one over an open checkout)
   /** MR-3: the scope has someone to receive a « Soutien libre » (a work with no project has nobody). */
   acceptsDonations: boolean;
   tiers: SupportTierDto[];
@@ -162,4 +168,113 @@ export interface DonationsResponse {
 /** POST /donations/:id/thank — the message goes to the donor as a direct message (MC-9 limits). */
 export interface ThankDonationRequest {
   message: string;
+}
+
+// MR-4: subscriptions management: the owner's roster « Abonnements du projet » and the supporter's
+// « Mes abonnements ».
+
+/** The roster's segments: « Tous », « Nouveaux », « Mécènes », « À risque ». */
+export const SUBSCRIBER_FILTERS = ['all', 'new', 'patrons', 'at_risk'] as const;
+export type SubscriberFilter = (typeof SUBSCRIBER_FILTERS)[number];
+
+/** « Nouveaux »: started within this many days. Retention and churn are measured over the same window. */
+export const NEW_SUBSCRIBER_DAYS = 30;
+
+/** GET /subscribers — one row per current subscription (a failed renewal still shows, flagged). */
+export interface SubscriberRow {
+  id: string;
+  /** null: a deleted account, or a supporter hidden from the owner (MC-10), shown as « Anonyme ». */
+  supporter: { id: string; displayName: string; slug: string; avatar: string | null } | null;
+  tierName: string;
+  /** The « Mécène » tier and above (« Mécènes »). */
+  patron: boolean;
+  since: string;
+  monthlyCents: number;
+  /** Started within NEW_SUBSCRIBER_DAYS. */
+  isNew: boolean;
+  /**
+   * « À risque »: the last payment failed, or the supporter cancelled (access runs to the period end). The
+   * reason stays with the supporter (data minimisation): the creator sees the flag only.
+   */
+  atRisk: boolean;
+}
+
+export interface SubscribersResponse {
+  /** Every segment's size, for the chips. */
+  counts: Record<SubscriberFilter, number>;
+  /** The headline: subscriptions that renew (« personnes abonnées ») and those whose access still runs. */
+  totals: { recurring: number; withAccess: number };
+  /** Sorted by contribution (€ / mois), highest first. */
+  items: SubscriberRow[];
+  nextCursor: string | null;
+}
+
+/** GET /subscribers/metrics — the per-tier distribution and retention over NEW_SUBSCRIBER_DAYS. */
+export interface SubscriberMetrics {
+  total: number;
+  tiers: { id: string; name: string; priceCents: number; count: number }[];
+  /** Percentages with one decimal; null while nobody was subscribed at the start of the window. */
+  retentionRate: number | null;
+  churnRate: number | null;
+  periodDays: number;
+}
+
+/** GET /me/subscriptions — the supporter's own subscriptions (current and past), newest first. */
+export interface MySubscriptionItem {
+  id: string;
+  scope: SupportScope;
+  scopeId: string;
+  /** The work's title, or the creator's name. */
+  scopeTitle: string;
+  /** The scope's support page on the web; null when the work is gone (the subscription still lists, to be cancelled). */
+  scopePath: string | null;
+  tier: { id: string; name: string; priceCents: number };
+  /** A downgrade scheduled for the next renewal (« Palier X à partir du … »). */
+  nextTier: { id: string; name: string; priceCents: number } | null;
+  /** The creator's avatar for a profile subscription; null for a work (its cover placeholder). */
+  avatar: string | null;
+  status: Exclude<SubscriptionStatus, 'pending'>;
+  startedAt: string | null;
+  /** Paid until: the next renewal while active, the end of access once cancelled. */
+  currentPeriodEnd: string | null;
+  cancelledAt: string | null;
+}
+
+export interface MySubscriptionsResponse {
+  items: MySubscriptionItem[];
+  nextCursor: string | null;
+}
+
+/**
+ * GET /subscriptions/:id/tier-change?tierId= — what a tier change does BEFORE the supporter commits
+ * (Code de la consommation L221-5 / L221-14: the price is stated before any payment obligation).
+ * - `now`: an upgrade, the difference for the rest of the paid period charged at once (`amountDueCents`);
+ * - `renewal`: a downgrade, nothing charged, the new tier and price from the next renewal (`effectiveAt`);
+ * - `keep`: the current tier again, which cancels the downgrade already scheduled.
+ */
+export interface TierChangePreview {
+  tier: { id: string; name: string; priceCents: number };
+  when: 'now' | 'renewal' | 'keep';
+  amountDueCents: number;
+  effectiveAt: string | null;
+  /** Sent back with the PATCH: the charge is computed at this instant, so it is the amount shown. */
+  prorationDate: number;
+}
+
+/**
+ * PATCH /subscriptions/:id — echoes the preview the supporter saw: its instant, the amount charged now and
+ * the new monthly price. Any difference (a tier price edited, a renewal in between) is a 409: the amount
+ * charged is always the amount shown.
+ */
+export interface ChangeSubscriptionTierRequest {
+  tierId: string;
+  prorationDate: number;
+  expectedAmountCents: number;
+  expectedPriceCents: number;
+}
+
+export interface ChangeSubscriptionTierResponse {
+  subscription: MySubscriptionItem;
+  /** The bank asks the supporter to confirm the upgrade's payment (DSP2 strong authentication): go there. */
+  confirmUrl: string | null;
 }

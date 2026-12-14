@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { StripeEventsProcessor } from './stripe-events.processor';
+import { StripeEventsProcessor, SUBSCRIPTION_RENEWAL_JOB } from './stripe-events.processor';
 import { snapshotSplit } from '../../payments/ledger';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../../notifications/notifications.service';
@@ -20,6 +20,34 @@ function invoicePaid(overrides: { eventId?: string; invoiceId?: string; amount?:
         lines: { data: [{ period: { end: 1_767_600_000 } }] },
       },
     },
+  };
+}
+
+/** MR-4: a renewal (or a proration) the provider could not charge. */
+function invoiceFailed(periodEnd: number, subscription = 'sub_stripe_1') {
+  return {
+    id: 'evt_f1',
+    type: 'invoice.payment_failed',
+    created: 1_767_700_000,
+    data: {
+      object: {
+        id: 'in_f1',
+        amount_paid: 0,
+        currency: 'eur',
+        parent: { subscription_details: { subscription, metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
+        lines: { data: [{ period: { end: periodEnd } }] },
+      },
+    },
+  };
+}
+
+/** MR-4: the provider ended a subscription (the period of a cancelled one ran out, or its retries did). */
+function subscriptionDeleted(canceledAt: number | null = 1_767_600_000) {
+  return {
+    id: 'evt_del1',
+    type: 'customer.subscription.deleted',
+    created: 1_767_600_100,
+    data: { object: { id: 'sub_stripe_1', object: 'subscription', canceled_at: canceledAt, metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
   };
 }
 
@@ -69,6 +97,7 @@ const DONATION = {
 
 function makeDb(payload: unknown) {
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     paymentEvent: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: jest.fn().mockResolvedValue({ payload }),
@@ -76,6 +105,7 @@ function makeDb(payload: unknown) {
     subscription: {
       findUnique: jest.fn().mockResolvedValue(SUB),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     earning: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -104,6 +134,7 @@ function makeDb(payload: unknown) {
       findFirst: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-a' } }),
     },
     account: { findFirst: jest.fn() },
+    subscription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   return { tx, prisma };
 }
@@ -182,6 +213,7 @@ describe('StripeEventsProcessor', () => {
       data: {
         status: 'active',
         tierId: 'tier-3', // not the row's tier-1: a later checkout may have re-pointed the pending row
+        nextTierId: null,
         providerRef: 'sub_stripe_1',
         checkoutRef: null,
         startedAt: new Date(1_765_000_000 * 1000),
@@ -444,6 +476,203 @@ describe('StripeEventsProcessor', () => {
       expect(notifications.create).toHaveBeenCalledWith(
         expect.objectContaining({ recipientId: 'acc-yuki', type: 'donation', message: 'Théo Lambert vous a fait un don de 20 €' }),
       );
+    });
+  });
+  describe('MR-4 lifecycle (renewal, payment failure, end), idempotent in the event transaction', () => {
+    const PAID_THROUGH = new Date(1_767_600_000 * 1000);
+
+    it('a renewal that failed: the row goes past_due (« À risque »), nothing else moves', async () => {
+      const { tx, prisma } = makeDb(invoiceFailed(1_770_200_000));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(prisma, 'evt_f1');
+      expect(tx.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active' }, data: { status: 'past_due' } });
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('a failed charge for the PAID period (an upgrade\'s proration) or of another provider subscription leaves the row alone', async () => {
+      const proration = makeDb(invoiceFailed(1_767_600_000));
+      proration.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(proration.prisma, 'evt_f1');
+      expect(proration.tx.subscription.updateMany).not.toHaveBeenCalled();
+
+      const other = makeDb(invoiceFailed(1_770_200_000, 'sub_stripe_OTHER'));
+      other.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(other.prisma, 'evt_f1');
+      expect(other.tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('the retry went through (paid-through moves forward): past_due → active, the earning recorded, no « new supporter » notice', async () => {
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_r', invoiceId: 'in_r' }));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'past_due', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: new Date('2025-12-01') });
+      await run(prisma, 'evt_r');
+      expect(tx.earning.create).toHaveBeenCalled();
+      expect(tx.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({ status: 'active', currentPeriodEnd: PAID_THROUGH, startedAt: new Date('2026-06-01') }),
+      });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('…but a charge that does NOT move paid-through forward never revives a past_due subscription', async () => {
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_r2', invoiceId: 'in_r2', amount: 300 }));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'past_due', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+      await run(prisma, 'evt_r2');
+      const { data } = tx.subscription.update.mock.calls[0][0];
+      expect(data.status).toBe('past_due');
+      expect(data).not.toHaveProperty('currentPeriodEnd');
+    });
+
+    it('a charge landing on a CANCELLED row (an upgrade paid after the cancel) records the money but never revives it, nor moves its end back', async () => {
+      const later = new Date(1_769_000_000 * 1000);
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_p', invoiceId: 'in_p', amount: 400 }));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'cancelled', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: later });
+      await run(prisma, 'evt_p');
+      expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 400, providerRef: 'in_p' }) });
+      const { data } = tx.subscription.update.mock.calls[0][0];
+      expect(data.status).toBe('cancelled');
+      expect(data).not.toHaveProperty('currentPeriodEnd'); // the later paid-through date stays
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('DOWNGRADE AT THE PERIOD END: the renewal lands the scheduled tier and clears it', async () => {
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_ren', invoiceId: 'in_ren', amount: 300 }));
+      tx.subscription.findUnique.mockResolvedValue({
+        ...SUB, status: 'active', tierId: 'tier-mecene', nextTierId: 'tier-lecture', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: new Date('2025-12-01'),
+      });
+      await run(prisma, 'evt_ren');
+      expect(tx.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({ tierId: 'tier-lecture', nextTierId: null, currentPeriodEnd: PAID_THROUGH }),
+      });
+    });
+
+    it('…while a charge inside the paid period never lands it early (the row keeps its tier and its schedule)', async () => {
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_mid', invoiceId: 'in_mid', amount: 100 }));
+      tx.subscription.findUnique.mockResolvedValue({
+        ...SUB, status: 'active', tierId: 'tier-mecene', nextTierId: 'tier-lecture', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH,
+      });
+      await run(prisma, 'evt_mid');
+      const { data } = tx.subscription.update.mock.calls[0][0];
+      expect(data.tierId).toBe('tier-mecene');
+      expect(data).not.toHaveProperty('nextTierId');
+    });
+
+    it('an upgrade\'s proration (inside the paid period) moves the row to the tier it paid for, a tier of the same scope only', async () => {
+      const proration = (upgradeTierId: string) => {
+        const e = invoicePaid({ eventId: 'evt_up', invoiceId: 'in_up', amount: 450 });
+        e.data.object.parent.subscription_details.metadata = { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId } as never;
+        return e;
+      };
+      const ok = makeDb(proration('tier-4'));
+      Object.assign(ok.tx.supportTier, { findFirst: jest.fn().mockResolvedValue({ id: 'tier-4' }) });
+      ok.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', tierId: 'tier-1', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+      await run(ok.prisma, 'evt_up');
+      expect((ok.tx.supportTier as unknown as { findFirst: jest.Mock }).findFirst).toHaveBeenCalledWith({ where: { id: 'tier-4', scope: 'project', scopeId: 'work-1' }, select: { id: true } });
+      expect(ok.tx.subscription.update.mock.calls[0][0].data.tierId).toBe('tier-4');
+
+      const foreign = makeDb(proration('tier-elsewhere'));
+      Object.assign(foreign.tx.supportTier, { findFirst: jest.fn().mockResolvedValue(null) });
+      foreign.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', tierId: 'tier-1', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await run(foreign.prisma, 'evt_up');
+      expect(foreign.tx.subscription.update.mock.calls[0][0].data.tierId).toBe('tier-1');
+      warn.mockRestore();
+    });
+
+    it('the provider ended the subscription: active / past_due → cancelled at the provider\'s time; a cancelled row keeps its own cancel time', async () => {
+      const { tx, prisma } = makeDb(subscriptionDeleted());
+      await run(prisma, 'evt_del1');
+      expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: 'sub-1', providerRef: 'sub_stripe_1', status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: new Date(1_767_600_000 * 1000) },
+      });
+
+      const noTime = makeDb(subscriptionDeleted(null));
+      await run(noTime.prisma, 'evt_del1');
+      expect(noTime.tx.subscription.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: 'cancelled', cancelledAt: new Date(1_767_600_100 * 1000) } }),
+      );
+    });
+
+    it('a subscription event that is not ours (no subscription id in its metadata) writes nothing', async () => {
+      const { tx, prisma } = makeDb({ ...subscriptionDeleted(), data: { object: { id: 'sub_x', metadata: {} } } });
+      await run(prisma, 'evt_del1');
+      expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('the worker LOCKS the subscription row before reading it (short event transaction, no network call): a concurrent cancel is never overwritten', async () => {
+      const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+      const e = invoicePaid({ eventId: 'evt_l', invoiceId: 'in_l' });
+      e.data.object.parent.subscription_details.metadata = { subscriptionId: ID, tierId: 'tier-3' };
+      const { tx, prisma } = makeDb(e);
+      const order: string[] = [];
+      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => (order.push(sql.join('?')), []));
+      tx.subscription.findUnique.mockImplementation(async () => (order.push('read'), { ...SUB, id: ID }));
+      await run(prisma, 'evt_l');
+      expect(order[0]).toMatch(/SELECT id FROM "Subscription" WHERE id = \?::uuid FOR UPDATE/);
+      expect(order[1]).toBe('read');
+      expect(tx.$queryRaw.mock.calls[0].slice(1)).toEqual([ID]);
+
+      const failed = makeDb({ ...invoiceFailed(1_770_200_000), data: { object: { ...invoiceFailed(1_770_200_000).data.object, parent: { subscription_details: { subscription: 'sub_stripe_1', metadata: { subscriptionId: ID } } } } } });
+      await run(failed.prisma, 'evt_f1');
+      expect(failed.tx.$queryRaw).toHaveBeenCalled();
+    });
+
+    describe('the fake provider\'s renewals (it charges no card): the renewal job', () => {
+      const due = {
+        id: 'sub-1',
+        providerRef: 'sub_sim_sub-1',
+        tierId: 'tier-mecene',
+        nextTierId: 'tier-lecture',
+        currentPeriodEnd: PAID_THROUGH,
+        tier: { priceCents: 1200 },
+        nextTier: { priceCents: 300 },
+      };
+      const renewalDb = () => {
+        const { tx, prisma } = makeDb(null);
+        Object.assign(tx.paymentEvent, { createMany: jest.fn().mockResolvedValue({ count: 1 }) });
+        tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', tierId: 'tier-mecene', nextTierId: 'tier-lecture', providerRef: 'sub_sim_sub-1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+        Object.assign(prisma.subscription, { findMany: jest.fn().mockResolvedValue([due]) });
+        return { tx, prisma: prisma as typeof prisma & { subscription: { findMany: jest.Mock } } };
+      };
+
+      it('renews each running subscription whose period is over, as the provider event it would be: stored, applied once, in one transaction', async () => {
+        const { tx, prisma } = renewalDb();
+        await new StripeEventsProcessor(prisma as never, notifications as never).process({} as never, { name: SUBSCRIPTION_RENEWAL_JOB } as Job);
+        expect(prisma.subscription.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({ where: { status: 'active', currentPeriodEnd: { lte: expect.any(Date) } } }),
+        );
+        const stored = (tx.paymentEvent as unknown as { createMany: jest.Mock }).createMany.mock.calls[0][0];
+        expect(stored.skipDuplicates).toBe(true);
+        expect(stored.data[0].eventId).toBe(`evt_sim_renew_sub-1_${1_767_600_000}`);
+        // The next month at the SCHEDULED tier's price, which the renewal lands.
+        expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 300, providerRef: `in_sim_renew_sub-1_${1_767_600_000}` }) });
+        expect(tx.subscription.update).toHaveBeenCalledWith({
+          where: { id: 'sub-1' },
+          data: expect.objectContaining({ tierId: 'tier-lecture', nextTierId: null, currentPeriodEnd: new Date((1_767_600_000 + 30 * 24 * 3600) * 1000) }),
+        });
+      });
+
+      it('a period already renewed (a re-run, another worker) is not applied twice', async () => {
+        const { tx, prisma } = renewalDb();
+        (tx.paymentEvent as unknown as { createMany: jest.Mock }).createMany.mockResolvedValue({ count: 0 });
+        await new StripeEventsProcessor(prisma as never, notifications as never).process({} as never, { name: SUBSCRIPTION_RENEWAL_JOB } as Job);
+        expect(tx.earning.create).not.toHaveBeenCalled();
+        expect(tx.subscription.update).not.toHaveBeenCalled();
+      });
+
+      it('…and does nothing with a real provider (its own renewals do it), even if the job outlived a switch', async () => {
+        const key = process.env['STRIPE_SECRET_KEY'];
+        process.env['STRIPE_SECRET_KEY'] = 'sk_test_1';
+        try {
+          const { prisma } = renewalDb();
+          await new StripeEventsProcessor(prisma as never, notifications as never).process({} as never, { name: SUBSCRIPTION_RENEWAL_JOB } as Job);
+          expect(prisma.subscription.findMany).not.toHaveBeenCalled();
+        } finally {
+          if (key === undefined) delete process.env['STRIPE_SECRET_KEY'];
+          else process.env['STRIPE_SECRET_KEY'] = key;
+        }
+      });
     });
   });
 });

@@ -25,6 +25,11 @@ export function sinceLabel(iso: string | null): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
+/** Cents -> French amount, with cents only when there are some: 450 -> "4,50", 1200 -> "12" (MR-4 prorations). */
+export function formatCentsAmount(cents: number): string {
+  return (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 });
+}
+
 /** Cents -> whole-euro French label, e.g. 45000 -> "450" (funding goal current/target). */
 export function formatEuros(cents: number): string {
   return (cents / 100).toLocaleString('fr-FR', { maximumFractionDigits: 0 });

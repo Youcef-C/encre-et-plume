@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary, DonationItem, DonationsResponse } from '@encre-et-plume/shared';
+import { MESSAGE_MAX_LENGTH } from '@encre-et-plume/shared';
 
 const { session } = vi.hoisted(() => ({ session: { account: null as AccountSummary | null, loading: false } }));
 vi.mock('next/link', () => ({
@@ -108,7 +109,12 @@ describe('DonsClient (MR-3 « Revenus » › « Dons »)', () => {
     const remercier = await screen.findByRole('button', { name: 'Remercier Mira Kato' });
     expect(remercier.style.minHeight).toBe('44px');
     await user.click(remercier);
-    expect(within(screen.getByRole('dialog')).getByLabelText('Votre message')).toHaveValue('Merci beaucoup pour votre don !');
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByLabelText('Votre message')).toHaveValue('Merci beaucoup pour votre don !');
+    // The composer takes what a direct message takes (MC-9's bound), and its buttons are full tap targets.
+    expect(within(dialog).getByLabelText('Votre message')).toHaveAttribute('maxLength', String(MESSAGE_MAX_LENGTH));
+    expect(within(dialog).getByRole('button', { name: 'Annuler' }).style.minHeight).toBe('44px');
+    expect(within(dialog).getByRole('button', { name: 'Envoyer' }).style.minHeight).toBe('44px');
   });
 
   it('a thank-you that cannot be sent stays in the composer with the reason', async () => {

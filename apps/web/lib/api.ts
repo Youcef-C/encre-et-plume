@@ -1580,6 +1580,48 @@ export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
 /** « Remercier »: the message goes to the donor as a direct message; once per donation. */
 export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
+
+// ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
+import type {
+  ChangeSubscriptionTierRequest,
+  ChangeSubscriptionTierResponse,
+  MySubscriptionItem,
+  MySubscriptionsResponse,
+  SubscriberFilter,
+  SubscriberMetrics,
+  SubscribersResponse,
+  TierChangePreview,
+} from '@encre-et-plume/shared';
+
+/** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
+export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>
+  request(`/me/subscriptions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** What a tier change does, priced, before committing (an upgrade's charge now, a downgrade's renewal date). */
+export const previewTierChange = (id: string, tierId: string): Promise<TierChangePreview> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/tier-change?tierId=${encodeURIComponent(tierId)}`);
+
+/**
+ * Echoes the preview the supporter saw (instant, amount now, new price): a 409 when anything moved since.
+ * Upgrade: charged pro rata now (or a bank confirmation first); downgrade: at the period end.
+ */
+export const changeSubscriptionTier = (id: string, body: ChangeSubscriptionTierRequest): Promise<ChangeSubscriptionTierResponse> =>
+  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+/** Stops renewing; access and perks run until the end of the paid period. */
+export const cancelSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+
+export const resumeSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/resume`, { method: 'POST' });
+
+/** Owner only: one scope's roster, sorted by contribution; `cursor` pages on. */
+export const getSubscribers = (scope: SupportScope, id: string, filter: SubscriberFilter, cursor?: string): Promise<SubscribersResponse> =>
+  request(`/subscribers?scope=${scope}&id=${encodeURIComponent(id)}&filter=${filter}&sort=contribution${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** Owner only: per-tier distribution and retention. */
+export const getSubscriberMetrics = (scope: SupportScope, id: string): Promise<SubscriberMetrics> =>
+  request(`/subscribers/metrics?scope=${scope}&id=${encodeURIComponent(id)}`);
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
