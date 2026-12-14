@@ -77,9 +77,54 @@ export async function deleteSoleProjects(
     // CS-8: the project chat is not part of the CS-16 purge (no relation). Alone in it, its messages are the
     // person's own: it goes too, and its attachments, now unreferenced, fall to the personal media step.
     await prisma.conversation.deleteMany({ where: { projectId: p.id, participants: { every: { accountId } } } });
+    await dropDraftWork(prisma, media, p.workId, accountId);
     purged += 1;
   }
   return purged;
+}
+
+/**
+ * F-14 ruling (2026-12-15): the purge keeps the Work (credits, earnings, chapters are the record), but a Work
+ * the erased person alone created and that was NEVER published has no record to keep: its draft chapters,
+ * its planches and the private files those planches show were owned by the tombstone and reachable by
+ * nobody. Never published = no `publishedAt`, every chapter still a never-announced draft, no reader
+ * progress; the project delete already refused a parked publication and the caller already skipped any
+ * earning. Anything else is left exactly as the CS-16 purge left it (a published Work is never touched).
+ * The Work row goes too (with the erased person's credit on it: a never-public credit attributes nothing)
+ * unless something else still references it (a favorite, a review, a pick...): the delete is then rolled
+ * back whole and the row, with its credit, stays. Blobs go after the commit, best effort, only the erased
+ * person's own files.
+ */
+async function dropDraftWork(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, workId: string, accountId: string): Promise<void> {
+  const work = await prisma.work.findUnique({
+    where: { id: workId },
+    select: {
+      publishedAt: true,
+      coverImage: true,
+      creators: { select: { accountId: true } },
+      chapters: { select: { status: true, announcedAt: true, coverImage: true } },
+    },
+  });
+  if (!work || work.publishedAt || work.creators.some((c) => c.accountId !== accountId)) return;
+  if (work.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) return;
+  if ((await prisma.readingProgress.count({ where: { workId } })) > 0) return;
+
+  const shown = (await prisma.planche.findMany({ where: { workId }, select: { image: true } })).map((p) => p.image);
+  const keys = [...shown, work.coverImage, ...work.chapters.map((c) => c.coverImage)].filter((k): k is string => !!k);
+  const owned = keys.length
+    ? await prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM "Media" WHERE "ownerId" = ${accountId}::uuid
+          AND ("bucketKey" = ANY(${keys}) OR variants->>'web' = ANY(${keys}) OR variants->>'orig' = ANY(${keys}))`
+    : [];
+
+  await prisma.$transaction([
+    prisma.planche.deleteMany({ where: { workId } }),
+    prisma.chapter.deleteMany({ where: { workId } }),
+  ]);
+  await prisma.$transaction([prisma.workCreator.deleteMany({ where: { workId } }), prisma.work.delete({ where: { id: workId } })]).catch((e: { code?: string }) => {
+    if (e.code !== 'P2003') throw e; // referenced elsewhere: the Work (and its credit) stays
+  });
+  for (const m of owned) await media.deleteMediaById(m.id).catch((e: Error) => logger.error(`erasure: blob ${m.id} of work ${workId} not deleted: ${e.message}`));
 }
 
 async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, { id, workId }: { id: string; workId: string }, cutoff: Date): Promise<number> {

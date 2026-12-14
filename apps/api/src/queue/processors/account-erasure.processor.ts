@@ -233,7 +233,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.editorVerificationRequest.updateMany({ where: { accountId }, data: { houseName: '', website: null, message: null } });
       // Application (MC-4) it sent → a PENDING one is DELETED (withdrawn: nobody can decide on an erased
       //   account; its call's counter follows, like MC-7 remove). A decided one is KEPT as the call's record
-      //   (an accepted one fills a seat), its samples cleared: they show the person's work (rows + URL).
+      //   (an accepted one fills a seat), its samples cleared (they show the person's work: rows + URL) and its
+      //   cover message erased (free text with no purpose left, consistent with AD-3's decided rows).
       const pending = await p.application.findMany({ where: { applicantId: accountId, status: 'pending' }, select: { id: true, callId: true } });
       if (pending.length) {
         await p.application.deleteMany({ where: { id: { in: pending.map((a) => a.id) } } });
@@ -241,7 +242,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         await p.projectCall.updateMany({ where: { id: { in: pending.map((a) => a.callId) }, applicationCount: { gt: 0 } }, data: { applicationCount: { decrement: 1 } } });
       }
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
-      await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '' } });
+      await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
 
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)

@@ -29,6 +29,7 @@ process.env['DATABASE_URL'] = (
 const prisma = new PrismaClient();
 let dbAvailable = false;
 const tag = randomUUID().slice(0, 8);
+const startedAt = new Date();
 const NAME = `Yuki Moreau ${tag}`; // the erased person
 const OTHER = `Léa Martin ${tag}`;
 
@@ -193,6 +194,10 @@ beforeAll(async () => {
   Object.assign(ids, { p3Att: p3Att.id, p3Chat: p3Chat.id });
   const p3File = await prisma.media.create({ data: { ownerId: me.id, kind: 'asset', bucketKey: `asset/${me.id}/${tag}-p3.png`, contentType: 'image/png', size: 10, status: 'ready', visibility: 'private' } });
   await prisma.asset.create({ data: { projectId: p3.pr.id, type: 'dessin', filename: 'planche-01.png', size: 10, mediaId: p3File.id, versions: { create: [{ version: 1, mediaId: p3File.id, size: 10, authorId: me.id }] } } });
+  // P3's Work was never published: a draft chapter whose planche still shows the private file (a past publish kept it).
+  const p3Chapter = await prisma.chapter.create({ data: { workId: p3.w.id, number: 1, status: 'draft' } });
+  await prisma.planche.create({ data: { workId: p3.w.id, chapterId: p3Chapter.id, image: p3File.bucketKey } });
+  Object.assign(ids, { p3Chapter: p3Chapter.id });
   const p4Chapter = await prisma.chapter.create({ data: { workId: p4.w.id, number: 1, status: 'published' } });
   const p5Split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: p5.w.id, version: 1, shares: [{ accountId: me.id, pct: 100 }] } });
   const p5Earning = await prisma.earning.create({ data: { kind: 'donation', scope: 'project', scopeId: p5.w.id, amountCents: 300, earnedAt: new Date(), providerRef: `rgpd_p5_${tag}`, splitId: p5Split.id } });
@@ -234,6 +239,8 @@ afterAll(async () => {
     await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5] } } }); // versions cascade
     await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5] } } });
     await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
+    // the deleted Work's history lost both keys (SetNull): sweep this run's orphan
+    await prisma.groupEvent.deleteMany({ where: { workId: null, projectId: null, kind: 'project_deleted', createdAt: { gte: startedAt } } });
     await prisma.chapter.deleteMany({ where: { workId: { in: works } } });
     await prisma.sanction.deleteMany({ where: { id: { in: [ids.banOnMe, ids.banByMe] } } });
     await prisma.media.deleteMany({ where: { ownerId: { in: accounts } } });
@@ -523,9 +530,12 @@ describe('F-14 follow-up fix round 1 (real Postgres)', () => {
     expect(await prisma.media.findUnique({ where: { id: ids.p3Att } })).toBeNull();
     // the chat of the shared project stays
     expect(await prisma.conversation.findUnique({ where: { id: ids.chat } })).not.toBeNull();
-    // CS-16 keeps the Work (credits) and writes the history
-    expect(await prisma.work.findUnique({ where: { id: ids.w3 } })).not.toBeNull();
-    expect(await prisma.groupEvent.count({ where: { workId: ids.w3, kind: 'project_deleted' } })).toBe(1);
+    // the never-published Work goes too: draft chapter, planche and credit with it; the history stays (workId nulled)
+    expect(await prisma.work.findUnique({ where: { id: ids.w3 } })).toBeNull();
+    expect(await prisma.chapter.findUnique({ where: { id: ids.p3Chapter } })).toBeNull();
+    expect(await prisma.planche.count({ where: { workId: ids.w3 } })).toBe(0);
+    // a Work that was published is never touched
+    expect(await prisma.work.findUnique({ where: { id: ids.w4 } })).not.toBeNull();
     for (const id of [ids.p4, ids.p5, ids.project]) {
       expect(await prisma.project.findUniqueOrThrow({ where: { id } })).toMatchObject({ deletedAt: null });
     }
@@ -535,7 +545,7 @@ describe('F-14 follow-up fix round 1 (real Postgres)', () => {
     if (!dbAvailable) return;
     expect(await prisma.application.findUnique({ where: { id: ids.pendingApp } })).toBeNull();
     expect(await prisma.projectCall.findUniqueOrThrow({ where: { id: ids.openCall } })).toMatchObject({ applicationCount: 0 });
-    expect(await prisma.application.findUniqueOrThrow({ where: { id: ids.acceptedApp } })).toMatchObject({ status: 'accepted', sampleUrl: '' });
+    expect(await prisma.application.findUniqueOrThrow({ where: { id: ids.acceptedApp } })).toMatchObject({ status: 'accepted', sampleUrl: '', message: '' });
     expect(await prisma.applicationAsset.count({ where: { applicationId: ids.acceptedApp } })).toBe(0);
     expect(await prisma.projectCall.findUniqueOrThrow({ where: { id: ids.doneCall } })).toMatchObject({ applicationCount: 1 });
   });
