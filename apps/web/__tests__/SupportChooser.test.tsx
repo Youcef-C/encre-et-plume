@@ -11,7 +11,7 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: false }) }));
-vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn(), createSubscription: vi.fn() }));
+vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn(), createSubscription: vi.fn(), createDonation: vi.fn() }));
 
 import * as api from '../lib/api';
 import SupportChooser from '../components/soutien/SupportChooser';
@@ -22,6 +22,7 @@ const page = (over: Partial<SupportTiersResponse> = {}): SupportTiersResponse =>
   scopeId: 'w1',
   canEdit: false,
   mySubscription: null,
+  acceptsDonations: true,
   tiers: [
     { id: 't1', name: 'Marin', priceCents: 300, perks: ['Chapitres 7 jours avant', 'planches de travail'], popular: false, order: 0, subscriberCount: 4 },
     { id: 't2', name: 'Équipage', priceCents: 800, perks: ['Le salon privé'], popular: true, order: 1, subscriberCount: 2 },
@@ -51,8 +52,11 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     expect(within(dialog).getByRole('button', { name: 'Équipage, 8 € / mois, populaire' })).toHaveAttribute('aria-pressed', 'true'); // highlighted tier chosen by default
     expect(within(dialog).getByRole('button', { name: 'Annuler' })).toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Soutenir' })).toBeInTheDocument();
-    // Not built here: « Soutien libre » is MR-3, the « 70 % va au groupe » line waits for MR-5/MR-6.
-    expect(within(dialog).queryByText('Soutien libre')).not.toBeInTheDocument();
+    // MR-3: the drawn third option, « Soutien libre ».
+    const libre = within(dialog).getByRole('button', { name: 'Soutien libre, une fois, du montant que vous voulez' });
+    expect(within(libre).getByText('Une fois, du montant que vous voulez.')).toBeInTheDocument();
+    expect(libre).toHaveAttribute('aria-pressed', 'false');
+    // Not built here: the « 70 % va au groupe » line waits for MR-5/MR-6.
     expect(within(dialog).queryByText(/70 %/)).not.toBeInTheDocument();
   });
 
@@ -90,7 +94,7 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active' } }));
     render(<SupportChooser work={WORK} onClose={onClose} />);
     expect(await screen.findByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Soutenir' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /€ \/ mois/ })).not.toBeInTheDocument(); // no tier to pick (MR-3 « Soutien libre » stays)
   });
 
   it('the owner gets the way to the tier editor instead', async () => {
@@ -127,5 +131,87 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     expect(await screen.findByText("Aucun palier proposé pour l'instant.")).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Annuler' }));
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe('MR-3 « Soutien libre » (a one-off donation)', () => {
+    const LIBRE = 'Soutien libre, une fois, du montant que vous voulez';
+
+    it('choosing it asks for an amount and an optional message; « Soutenir » opens the one-off payment page', async () => {
+      session.account = { id: 'acc-fan' } as AccountSummary;
+      vi.mocked(api.createDonation).mockResolvedValue({ donation: { id: 'd1', status: 'pending', amountCents: 2000 }, checkoutUrl: 'https://pay.example/cs_d' });
+      const user = userEvent.setup();
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      expect(screen.queryByLabelText('Montant en euros')).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('button', { name: LIBRE }));
+      expect(screen.getByRole('button', { name: LIBRE })).toHaveAttribute('aria-pressed', 'true');
+      await user.type(screen.getByLabelText('Montant en euros'), '20');
+      await user.type(screen.getByLabelText('Message (facultatif)'), 'La planche de la pluie est sublime !');
+      expect(screen.getByLabelText('Message (facultatif)')).toHaveAttribute('maxLength', '500');
+      await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+      expect(api.createDonation).toHaveBeenCalledWith({ scope: 'project', scopeId: 'w1', amountCents: 2000, message: 'La planche de la pluie est sublime !' });
+      expect(api.createSubscription).not.toHaveBeenCalled();
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example/cs_d'));
+    });
+
+    it.each([
+      ['', 'Indiquez un montant en euros.'],
+      ['0', 'Le don minimum est de 1 €.'],
+      ['12,50', 'Le don se fait en euros entiers.'],
+      ['501', 'Le don ne peut pas dépasser 500 €.'],
+    ])('validates the amount before any payment: « %s »', async (amount, message) => {
+      session.account = { id: 'acc-fan' } as AccountSummary;
+      const user = userEvent.setup();
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      await user.click(await screen.findByRole('button', { name: LIBRE }));
+      if (amount) await user.type(screen.getByLabelText('Montant en euros'), amount);
+      await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      expect(api.createDonation).not.toHaveBeenCalled();
+    });
+
+    it('a visitor signs in first; a payment error stays in the chooser', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
+      await user.click(await screen.findByRole('button', { name: LIBRE }));
+      await user.type(screen.getByLabelText('Montant en euros'), '5');
+      await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+      expect(push).toHaveBeenCalledWith('/connexion?redirect=%2Foeuvre%2Flame-de-fond');
+      expect(api.createDonation).not.toHaveBeenCalled();
+      unmount();
+
+      session.account = { id: 'acc-fan' } as AccountSummary;
+      vi.mocked(api.createDonation).mockRejectedValue({ statusCode: 502, message: "Le paiement n'a pas pu démarrer. Réessayez dans un instant." });
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      await user.click(await screen.findByRole('button', { name: LIBRE }));
+      await user.type(screen.getByLabelText('Montant en euros'), '5');
+      await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent("Le paiement n'a pas pu démarrer. Réessayez dans un instant.");
+    });
+
+    it('an active supporter can still give once (it is chosen by default); with no tier at all it is the one option', async () => {
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active' } }));
+      const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
+      expect(await screen.findByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: LIBRE })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Soutenir' })).toBeInTheDocument();
+      unmount();
+
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ tiers: [] }));
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      expect(await screen.findByRole('button', { name: LIBRE })).toHaveAttribute('aria-pressed', 'true');
+    });
+
+    it('not offered to the owner, nor where nobody can receive it', async () => {
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ canEdit: true }));
+      const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
+      await screen.findByRole('link', { name: 'Gérer les paliers' });
+      expect(screen.queryByRole('button', { name: LIBRE })).not.toBeInTheDocument();
+      unmount();
+
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ acceptsDonations: false }));
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      await screen.findByRole('button', { name: 'Marin, 3 € / mois' });
+      expect(screen.queryByRole('button', { name: LIBRE })).not.toBeInTheDocument();
+    });
   });
 });

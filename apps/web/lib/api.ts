@@ -1495,6 +1495,21 @@ export const createSubscription = (body: CreateSubscriptionRequest): Promise<Cre
 /** The « paiement simulé » confirm of one checkout session — only exists while no payment provider key is configured. */
 export const paySimulated = (session: string): Promise<void> =>
   request(`/payments/simulated/${encodeURIComponent(session)}/pay`, { method: 'POST' });
+
+// ─── MR-3 · donations « Soutien libre » + the creator's « Dons » tab ───────────────────────────
+import type { CreateDonationRequest, CreateDonationResponse, DonationItem, DonationsResponse } from '@encre-et-plume/shared';
+
+/** A one-off donation; the caller then goes to `checkoutUrl` (the provider's payment page). */
+export const createDonation = (body: CreateDonationRequest): Promise<CreateDonationResponse> =>
+  request('/donations', { method: 'POST', body: JSON.stringify(body) });
+
+/** The signed-in owner's paid donations (every scope they own) + this month's figures; `cursor` pages on. */
+export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
+  request(`/donations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** « Remercier »: the message goes to the donor as a direct message; once per donation. */
+export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
+  request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────

@@ -5,8 +5,9 @@
 // and the tier name, a perk line, the chosen one on --red-soft), then Annuler / Soutenir. Opened by the
 // work hero, the aside « 3 € / mois » and the reader paywall. Real wiring: GET /support/tiers, then
 // POST /subscriptions and the provider's payment page (the return lands on /soutenir/oeuvre/<slug>).
-// Left out on purpose: the drawn « Soutien libre » option (one-off support is MR-3) and the
-// « 70 % va au groupe… » line (the platform's cut is not decided; MR-5/MR-6 own it).
+// MR-3: the drawn third option « Soutien libre » (a one-off donation, POST /donations); choosing it opens the
+// amount + message fields (DonationFields.tsx). An active supporter can still give once; the owner cannot.
+// Left out on purpose: the « 70 % va au groupe… » line (the platform's cut is not decided; MR-5/MR-6 own it).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -18,6 +19,10 @@ import { useSession } from '../../lib/session';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { ModalHeader, errText, focusTrap, footerBtn, overlayStyle, panelStyle } from '../appels/modalShell';
 import { TierOption, tierPrice } from './TierCard';
+import { DonationFields, LibreOption, parseDonation } from './DonationFields';
+
+/** The « Soutien libre » choice, next to the tier ids. */
+const LIBRE = 'libre';
 
 const note: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--muted)' };
 
@@ -35,6 +40,8 @@ export default function SupportChooser({
   const [page, setPage] = useState<SupportTiersResponse | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -46,8 +53,11 @@ export default function SupportChooser({
       .then((p) => {
         if (!live) return;
         setPage(p);
-        // The highlighted tier is chosen by default, like the drawn chooser.
-        setSelected((p.tiers.find((t) => t.popular) ?? p.tiers[0])?.id ?? null);
+        // The highlighted tier is chosen by default, like the drawn chooser; « Soutien libre » when no
+        // tier can be chosen (none offered, or already subscribed).
+        const subscribed = p.mySubscription?.status === 'active';
+        const tier = subscribed ? undefined : (p.tiers.find((t) => t.popular) ?? p.tiers[0]);
+        setSelected(tier?.id ?? (p.acceptsDonations && !p.canEdit ? LIBRE : null));
       })
       .catch(() => live && setLoadError(true));
     return () => {
@@ -56,7 +66,10 @@ export default function SupportChooser({
   }, [work.id]);
 
   const active = page?.mySubscription?.status === 'active' ? page.tiers.find((t) => t.id === page.mySubscription?.tierId) : undefined;
-  const canChoose = !!page && !page.canEdit && !active && page.tiers.length > 0;
+  const tiersOpen = !!page && !page.canEdit && !active && page.tiers.length > 0;
+  const libreOpen = !!page && !page.canEdit && page.acceptsDonations;
+  const canChoose = tiersOpen || libreOpen;
+  const libre = selected === LIBRE;
 
   async function soutenir() {
     if (!selected) return;
@@ -64,10 +77,17 @@ export default function SupportChooser({
       router.push(`/connexion?redirect=${encodeURIComponent(`/oeuvre/${work.slug}`)}`);
       return;
     }
+    const don = libre ? parseDonation(amount) : null;
+    if (don && 'error' in don) {
+      setError(don.error);
+      return;
+    }
     setPending(true);
     setError(null);
     try {
-      const { checkoutUrl } = await api.createSubscription({ scope: 'project', scopeId: work.id, tierId: selected });
+      const { checkoutUrl } = don
+        ? await api.createDonation({ scope: 'project', scopeId: work.id, amountCents: don.cents, message: message.trim() || undefined })
+        : await api.createSubscription({ scope: 'project', scopeId: work.id, tierId: selected });
       window.location.assign(checkoutUrl);
     } catch (e) {
       setError(apiErrorMessage(e, "Le paiement n'a pas pu démarrer. Réessayez."));
@@ -108,13 +128,17 @@ export default function SupportChooser({
             </p>
           ) : null}
 
-          {page && page.tiers.length > 0 && !active && (
+          {page && ((page.tiers.length > 0 && !active) || libreOpen) && (
             <div role="group" aria-label="Paliers" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-              {page.tiers.map((t) => (
-                <TierOption key={t.id} tier={t} selected={canChoose && selected === t.id} onSelect={canChoose ? () => setSelected(t.id) : undefined} />
-              ))}
+              {!active &&
+                page.tiers.map((t) => (
+                  <TierOption key={t.id} tier={t} selected={tiersOpen && selected === t.id} onSelect={tiersOpen ? () => setSelected(t.id) : undefined} />
+                ))}
+              {libreOpen && <LibreOption selected={libre} onSelect={() => setSelected(LIBRE)} />}
             </div>
           )}
+
+          {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={!!error} />}
 
           {page?.canEdit && (
             <Link href={`/soutenir/oeuvre/${work.slug}`} style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>

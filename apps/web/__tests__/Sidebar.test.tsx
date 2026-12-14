@@ -46,6 +46,7 @@ describe('SupportCard (DR-3 FE-7, MR-1)', () => {
     scopeId: 'w1',
     canEdit: false,
     mySubscription: null,
+    acceptsDonations: true,
     tiers: prices.map((priceCents, i) => ({ id: `t${i}`, name: `P${i}`, priceCents, perks: [], popular: false, order: i, subscriberCount: 0 })),
   });
 
