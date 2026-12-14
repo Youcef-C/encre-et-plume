@@ -95,6 +95,17 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     render(<SupportChooser work={WORK} onClose={onClose} />);
     expect(await screen.findByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /€ \/ mois/ })).not.toBeInTheDocument(); // no tier to pick (MR-3 « Soutien libre » stays)
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+  });
+
+  it('MR-4: a cancelled subscription still running, or a failing one, holds the scope too (managed, not doubled)', async () => {
+    for (const status of ['cancelled', 'past_due'] as const) {
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't2', status } }));
+      const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
+      expect(await screen.findByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+      expect(screen.queryByRole('button', { name: /€ \/ mois/ })).not.toBeInTheDocument();
+      unmount();
+    }
   });
 
   it('the owner gets the way to the tier editor instead', async () => {

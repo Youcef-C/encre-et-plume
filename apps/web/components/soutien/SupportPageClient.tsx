@@ -13,6 +13,7 @@
 // profile scope has no chooser), back with ?don=ok|annule. The provider only sends the donor back to
 // « ok » once it accepted the payment, so the thanks need no poll.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { SupportScope, SupportTierDto, SupportTierInput, SupportTiersResponse } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
@@ -26,6 +27,7 @@ import { PerkList, TierCard, tierPrice } from './TierCard';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import TierEditorModal from './TierEditorModal';
 import GoalsSection from './GoalsSection';
+import SubscribersSection from './SubscribersSection';
 import { DonationFields, parseDonation } from './DonationFields';
 
 export type SupportPageScope = 'oeuvre' | 'profil';
@@ -138,7 +140,10 @@ export default function SupportPageClient({
   const mine = page?.mySubscription ?? null;
   const myTier = mine ? tiers.find((t) => t.id === mine.tierId) ?? null : null;
   const chosen = tiers.find((t) => t.id === selected) ?? null;
-  const canSubscribe = !!page && !page.canEdit && !active;
+  // MR-4: a subscription the supporter holds (renewing, failing, or cancelled while it runs) is managed
+  // in « Mes abonnements », never doubled by a second checkout.
+  const held = !!mine && mine.status !== 'pending';
+  const canSubscribe = !!page && !page.canEdit && !held;
 
   const signIn = () => router.push(`/connexion?redirect=${encodeURIComponent(`/soutenir/${scope}/${slug}`)}`);
 
@@ -223,9 +228,14 @@ export default function SupportPageClient({
         </div>
       )}
 
-      {active && myTier && paiement !== 'ok' && (
-        <p style={{ ...panel, margin: 0, fontSize: 13 }}>
-          Vous soutenez {loaded?.title} : palier <b>{myTier.name}</b>, {tierPrice(myTier.priceCents)} par mois.
+      {held && myTier && paiement !== 'ok' && (
+        <p style={{ ...panel, margin: 0, fontSize: 13, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <span>
+            Vous soutenez {loaded?.title} : palier <b>{myTier.name}</b>, {tierPrice(myTier.priceCents)} par mois.
+          </span>
+          <Link href="/mes-abonnements" className="ep-btn-secondary" style={{ fontSize: 12, padding: '8px 14px', minHeight: 44, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+            Gérer mon abonnement
+          </Link>
         </p>
       )}
 
@@ -258,7 +268,7 @@ export default function SupportPageClient({
                 key={t.id}
                 tier={t}
                 selected={selected === t.id}
-                current={active && mine?.tierId === t.id}
+                current={held && mine?.tierId === t.id}
                 onChoose={canSubscribe ? () => setSelected(selected === t.id ? null : t.id) : undefined}
                 owner={
                   page?.canEdit
@@ -288,6 +298,8 @@ export default function SupportPageClient({
           </button>
         )}
       </section>
+
+      {page?.canEdit && <SubscribersSection scope={page.scope} scopeId={page.scopeId} title={loaded?.title ?? ''} />}
 
       {page && !page.canEdit && page.acceptsDonations && <LibreSection page={page} signedIn={!!account} onSignIn={signIn} />}
 

@@ -1518,6 +1518,32 @@ export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
 /** « Remercier »: the message goes to the donor as a direct message; once per donation. */
 export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
+
+// ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
+import type { MySubscriptionItem, MySubscriptionsResponse, SubscriberFilter, SubscriberMetrics, SubscribersResponse } from '@encre-et-plume/shared';
+
+/** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
+export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>
+  request(`/me/subscriptions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** Upgrade: the difference is charged pro rata now; downgrade: at once, unprorated. */
+export const changeSubscriptionTier = (id: string, tierId: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ tierId }) });
+
+/** Stops renewing; access and perks run until the end of the paid period. */
+export const cancelSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+
+export const resumeSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/resume`, { method: 'POST' });
+
+/** Owner only: one scope's roster, sorted by contribution; `cursor` pages on. */
+export const getSubscribers = (scope: SupportScope, id: string, filter: SubscriberFilter, cursor?: string): Promise<SubscribersResponse> =>
+  request(`/subscribers?scope=${scope}&id=${encodeURIComponent(id)}&filter=${filter}&sort=contribution${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** Owner only: per-tier distribution and retention. */
+export const getSubscriberMetrics = (scope: SupportScope, id: string): Promise<SubscriberMetrics> =>
+  request(`/subscribers/metrics?scope=${scope}&id=${encodeURIComponent(id)}`);
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────

@@ -24,6 +24,8 @@ vi.mock('../lib/api', () => ({
   updateSupportTier: vi.fn(),
   deleteSupportTier: vi.fn(),
   getFundingGoals: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'work-1', canEdit: false, goals: [] }),
+  getSubscribers: vi.fn().mockResolvedValue({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, items: [], nextCursor: null }),
+  getSubscriberMetrics: vi.fn().mockResolvedValue({ total: 0, tiers: [], retentionRate: null, churnRate: null, periodDays: 30 }),
 }));
 
 import * as api from '../lib/api';
@@ -165,6 +167,18 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     expect(await screen.findByText(/Vous soutenez Lames de Brume/)).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Mécène' })).getByText('Votre palier')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+  });
+
+  it('MR-4: a cancelled subscription still running (or a failing one) holds the scope: no second subscription, « Gérer »', async () => {
+    session.account = fan;
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'cancelled' } }));
+    render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+    expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
+    // The roster is the owner's only.
+    expect(screen.queryByRole('heading', { name: 'Abonnements du projet' })).not.toBeInTheDocument();
+    expect(api.getSubscribers).not.toHaveBeenCalled();
   });
 
   it('payment success: thanks + the granted perks once the payment is confirmed', async () => {
@@ -248,6 +262,12 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     beforeEach(() => {
       session.account = { ...fan, id: 'acc-owner' };
       vi.mocked(api.getSupportTiers).mockResolvedValue(page({ canEdit: true }));
+    });
+
+    it('MR-4: the owner sees the roster of the scope below the tiers', async () => {
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      expect(await screen.findByRole('heading', { name: 'Abonnements du projet' })).toBeInTheDocument();
+      await waitFor(() => expect(api.getSubscribers).toHaveBeenCalledWith('project', 'work-1', 'all'));
     });
 
     it('the owner manages tiers instead of subscribing', async () => {

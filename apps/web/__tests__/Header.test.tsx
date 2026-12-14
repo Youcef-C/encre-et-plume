@@ -432,6 +432,14 @@ describe('Header — dropdown entries', () => {
     expect(item).toHaveAttribute('href', '/revenus/dons');
   });
 
+  it('MR-4: shows the « Mes abonnements » link (the supporter manages their subscriptions)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await openMenu(user);
+    const item = await screen.findByRole('menuitem', { name: 'Mes abonnements' });
+    expect(item).toHaveAttribute('href', '/mes-abonnements');
+  });
+
   it('shows Ma liste & coups de cœur link', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
