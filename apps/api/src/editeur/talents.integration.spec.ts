@@ -30,11 +30,11 @@ async function account(k: string, extra: Record<string, unknown> = {}) {
 }
 
 /** A creator with one follower and one published work credit; `rating` / `retired` shape the credit. */
-async function creator(k: string, follower: string, opts: { rating?: string; retired?: boolean; deleted?: boolean } = {}) {
+async function creator(k: string, follower: string, opts: { rating?: string; retired?: boolean; deleted?: boolean; revoked?: boolean } = {}) {
   const a = await account(k, opts.deleted ? { deletedAt: new Date() } : {});
   await prisma.profile.create({ data: { accountId: a.id, creatorRoles: ['dessinateur'], city: 'Lyon' } });
   const w = await prisma.work.create({
-    data: { slug: slug(`w-${k}`), title: `PE-2 ${k}`, genre: 'Seinen', publishedAt: new Date(), audienceRating: opts.rating ?? 'Tous publics', complete: true },
+    data: { slug: slug(`w-${k}`), title: `PE-2 ${k}`, genre: 'Seinen', publishedAt: new Date(), audienceRating: opts.rating ?? 'Tous publics', complete: true, ...(opts.revoked ? { moderationStatus: 'hidden' as const } : {}) },
   });
   workIds.push(w.id);
   await prisma.workCreator.create({ data: { workId: w.id, accountId: a.id, role: 'dessinateur', retiredAt: opts.retired ? new Date() : null } });
@@ -59,6 +59,7 @@ beforeAll(async () => {
   const blocksMe = await creator('blocks-me', reader.id);
   await creator('only-18', reader.id, { rating: '18+' });
   await creator('retired', reader.id, { retired: true });
+  await creator('revoked', reader.id, { revoked: true }); // AD-4: a work revoked by the staff earns no radar credit
   await creator('tombstoned', reader.id, { deleted: true });
   await prisma.userBlock.create({ data: { blockerId: viewer.id, blockedId: blockedByMe.id, kind: 'block' } });
   await prisma.userBlock.create({ data: { blockerId: blocksMe.id, blockedId: viewer.id, kind: 'mute' } });
@@ -98,7 +99,7 @@ describe('shortlist (PE-3)', () => {
     if (!dbAvailable) return;
     const svc = new TalentsService(prisma as never);
     const byslug = async (k: string) => (await prisma.account.findFirstOrThrow({ where: { profileSlug: slug(k) } })).id;
-    for (const k of ['blocked-by-me', 'blocks-me', 'only-18', 'retired', 'tombstoned']) {
+    for (const k of ['blocked-by-me', 'blocks-me', 'only-18', 'retired', 'revoked', 'tombstoned']) {
       await expect(svc.addToShortlist(viewerId, await byslug(k))).rejects.toThrow('Talent introuvable.');
     }
     const normal = await byslug('normal');

@@ -60,3 +60,4 @@ export * from './contracts.js';
 export * from './reviews.js';
 export * from './moderation.js';
 export * from './releases.js';
+export * from './trends.js';

@@ -153,7 +153,7 @@ export default function ContractProposalModal({
               <p style={{ margin: 0, color: 'var(--muted)' }}>
                 {sent.conversationId
                   ? 'Elle a aussi été postée dans votre conversation.'
-                  : 'Ses réglages de messages ne permettent pas de lui écrire : la notification lui est bien parvenue.'}
+                  : 'Elle n\'a pas pu être postée dans une conversation : la personne la retrouvera dans ses contrats.'}
               </p>
               <p style={{ margin: 0, color: 'var(--muted)' }}>Suivez son statut dans vos contrats.</p>
             </div>

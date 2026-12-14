@@ -71,14 +71,14 @@ describe('ContractProposalModal (PE-4)', () => {
     expect(screen.getByRole('link', { name: 'Voir les contrats' })).toHaveAttribute('href', '/espace-editeur/contrats');
   });
 
-  it('says so when the talent message settings kept it out of the conversation', async () => {
+  it('says so, neutrally, when it could not be posted in a conversation', async () => {
     const user = userEvent.setup();
     vi.mocked(api.proposeContract).mockResolvedValue(sent({ conversationId: null }));
     open();
     await user.type(screen.getByLabelText('Objet du contrat'), 'Les Marées');
     await user.type(screen.getByLabelText('Montant garanti (€)'), '3000');
     await user.click(screen.getByRole('button', { name: 'Envoyer la proposition' }));
-    expect(await screen.findByText(/Ses réglages de messages ne permettent pas de lui écrire/)).toBeInTheDocument();
+    expect(await screen.findByText(/pas pu être postée dans une conversation/)).toBeInTheDocument();
   });
 
   it('on failure stays open with the inline error and the server reason', async () => {

@@ -81,7 +81,7 @@ const MOVE_COPY: Record<ContractSide, Partial<Record<ContractStatus, (name: stri
     declined: (house) => `${house} a retiré sa proposition de contrat`,
   },
   talent: {
-    negotiation: (name) => `${name} souhaite négocier votre proposition de contrat`,
+    negotiation: (name) => `${name} a répondu à votre proposition de contrat`,
     signed: (name) => `${name} a signé votre proposition de contrat`,
     declined: (name) => `${name} a refusé votre proposition de contrat`,
   },
@@ -108,8 +108,9 @@ export class ContractsService {
   async propose(editorId: string, dto: CreateContractRequest): Promise<CreateContractResponse> {
     const { talentId, terms } = dto;
     const scope = terms.scope.trim();
-    const amountCents = terms.amountCents ?? null;
-    const royaltyBps = terms.royaltyPct == null ? null : Math.round(terms.royaltyPct * 100);
+    // 0 € / 0 % is no term at all: stored as null, like an empty field.
+    const amountCents = terms.amountCents || null;
+    const royaltyBps = Math.round((terms.royaltyPct ?? 0) * 100) || null;
     if (!scope) throw new BadRequestException("Précisez l'objet du contrat.");
     if (!amountCents && !royaltyBps) throw new BadRequestException("Indiquez un montant garanti ou un taux de droits d'auteur.");
     await this.talents.assertEligible(editorId, talentId);
@@ -140,7 +141,7 @@ export class ContractsService {
       throw e;
     }
 
-    await this.notifications.create({
+    await this.notify({
       recipientId: talentId, type: 'contract', refId: row.id, sourceUserId: editorId, message: `${houseName} vous propose un contrat`,
     });
     return { ...toContractDto(row), conversationId: await this.postToConversation(row) };
@@ -159,6 +160,31 @@ export class ContractsService {
     } catch (e) {
       this.logger.warn(`contract ${row.id} not posted to messaging (${e instanceof HttpException ? e.getStatus() : 'error'})`);
       return null;
+    }
+  }
+
+  /**
+   * After commit, best-effort: a failed notification is logged, never a 500 on a move that already happened.
+   * A block placed after the proposal (either way) silences it: the move stands, nobody is pinged.
+   */
+  private async notify(n: Parameters<NotificationsService['create']>[0]): Promise<void> {
+    try {
+      const from = n.sourceUserId;
+      const blocked = from
+        ? await this.prisma.userBlock.findFirst({
+            where: {
+              kind: 'block',
+              OR: [
+                { blockerId: n.recipientId, blockedId: from },
+                { blockerId: from, blockedId: n.recipientId },
+              ],
+            },
+            select: { id: true },
+          })
+        : null;
+      if (!blocked) await this.notifications.create(n);
+    } catch (e) {
+      this.logger.warn(`contract ${n.refId} notification not sent (${e instanceof Error ? e.name : 'error'})`);
     }
   }
 
@@ -205,7 +231,7 @@ export class ContractsService {
     });
 
     const toEditor = side === 'talent';
-    await this.notifications.create({
+    await this.notify({
       recipientId: toEditor ? row.editorId : row.talentId,
       type: toEditor ? 'contract_reply' : 'contract',
       refId: id,

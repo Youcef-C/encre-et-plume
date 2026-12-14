@@ -32,6 +32,7 @@ function build(found: ReturnType<typeof row> | null = row()) {
       count: jest.fn().mockResolvedValue(1),
     },
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
+    userBlock: { findFirst: jest.fn().mockResolvedValue(null) },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
@@ -172,6 +173,34 @@ describe('ContractsService.transition (PE-4)', () => {
       recipientId: TA, type: 'contract', refId: 'c1', sourceUserId: ED, message: 'Maison Kodama a retiré sa proposition de contrat',
     });
     expect(r.signedAt).toBeNull();
+  });
+});
+
+describe('ContractsService notifications (PE-4 leftovers)', () => {
+  it('a failing notification never undoes or fails the move', async () => {
+    const { service, notifications } = build(row({ status: 'proposed' }));
+    notifications.create.mockRejectedValue(new Error('redis down'));
+    await expect(service.transition('c1', ED, 'editor', 'declined')).resolves.toMatchObject({ status: 'declined' });
+  });
+
+  it('a block placed after the proposal silences the notification, the editor can still withdraw', async () => {
+    const { service, prisma, notifications } = build(row({ status: 'proposed' }));
+    prisma.userBlock.findFirst.mockResolvedValue({ id: 'b1' });
+    await expect(service.transition('c1', ED, 'editor', 'declined')).resolves.toMatchObject({ status: 'declined' });
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('the talent reply does not claim a wish to negotiate', async () => {
+    const { service, notifications } = build(row({ status: 'proposed' }));
+    await service.transition('c1', TA, 'talent', 'negotiation');
+    expect(notifications.create.mock.calls[0][0].message).not.toMatch(/négocier/);
+  });
+
+  it('0 € and 0 % are no terms: stored as null, and a lone zero does not satisfy the money rule', async () => {
+    const { service, prisma } = build();
+    await service.propose(ED, { talentId: TA, terms: terms({ amountCents: 0, royaltyPct: 8 }) });
+    expect(prisma.contractProposal.create.mock.calls[0][0].data).toMatchObject({ amountCents: null, royaltyBps: 800 });
+    await expect(service.propose(ED, { talentId: TA, terms: terms({ amountCents: 0, royaltyPct: 0 }) })).rejects.toBeInstanceOf(BadRequestException);
   });
 });
 

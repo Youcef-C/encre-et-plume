@@ -4,6 +4,8 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { EditeurController } from './editeur.controller';
 import { MyContractsController } from './my-contracts.controller';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
+import { ExecutionContext, ForbiddenException } from '@nestjs/common';
+import { RolesGuard } from '../auth/guards/roles.guard';
 import { SessionGuard } from '../auth/guards/session.guard';
 
 describe('EditeurController guard stack', () => {
@@ -33,6 +35,24 @@ describe('EditeurController guard stack', () => {
     for (const h of [proto.propose, proto.contractsList, proto.moveContract]) {
       expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
     }
+  });
+});
+
+describe('GET /editeur/trends access (PE-5)', () => {
+  const guardFor = (account: { role: string; verified: boolean }) => {
+    const prisma = { account: { findUniqueOrThrow: jest.fn().mockResolvedValue(account) } };
+    const ctx = {
+      switchToHttp: () => ({ getRequest: () => ({ accountId: 'a1' }) }),
+      getHandler: () => EditeurController.prototype.trendsDashboard,
+      getClass: () => EditeurController,
+    } as unknown as ExecutionContext;
+    return () => new RolesGuard(new Reflector(), prisma as never).canActivate(ctx);
+  };
+
+  it('403 for an unverified editor and for a non-editor, 200 path for a verified editor', async () => {
+    await expect(guardFor({ role: 'editor', verified: false })()).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(guardFor({ role: 'utilisateur', verified: false })()).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(guardFor({ role: 'editor', verified: true })()).resolves.toBe(true);
   });
 });
 
