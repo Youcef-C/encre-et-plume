@@ -308,7 +308,7 @@ describe('LoginForm', () => {
     const okAccount = {
       account: {
         id: 'c1', displayName: 'Yuki', email: 'yuki@example.com',
-        role: 'utilisateur', verified: false, emailVerified: true,
+        role: 'utilisateur' as const, verified: false, emailVerified: true,
         slug: 'yuki', avatar: null, createdAt: new Date().toISOString(),
         preferences: { theme: 'system' as const, dmPolicy: 'requests' as const }, needsCguReconsent: false, onboarded: true,
         isAdult: true,
