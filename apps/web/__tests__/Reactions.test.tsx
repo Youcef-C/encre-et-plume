@@ -14,6 +14,10 @@ vi.mock('../lib/api', async (importOriginal) => {
 import * as api from '../lib/api';
 import ReactionsAside from '../components/lecteur/ReactionsAside';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const account: AccountSummary = {
   id: 'a1',
   slug: 'camille',
@@ -53,6 +57,12 @@ describe('ReactionsAside (DR-4 FE-6 / DR-9 FE5)', () => {
   it('has a labeled, stubbed comment composer', () => {
     renderAside();
     expect(screen.getByLabelText('Commenter')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Envoyer le commentaire' })).toHaveTextContent('Envoyer');
+  });
+
+  it('scopes the comments to the current page', () => {
+    renderAside({ pageLabel: 'planche 14' });
+    expect(screen.getByText(partsText('Commentaires planche 14'))).toBeInTheDocument();
   });
 
   it('signed-out ♥ click redirects to sign-in and never calls the API', async () => {

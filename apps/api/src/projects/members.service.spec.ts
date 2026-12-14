@@ -63,13 +63,24 @@ describe('MembersService', () => {
         findFirst: jest.fn().mockResolvedValue(PROJECT()),
       },
       account: { findUnique: jest.fn().mockResolvedValue({ profile: { creatorRoles: ['scenariste'] } }) },
+      // Studio 5B « Activité du groupe » — the project's invitation events.
+      invitation: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: {
         create: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 0 }),
         // N3: the revenue-split save re-reads the member set INSIDE its transaction.
         findMany: jest.fn().mockResolvedValue([{ id: 'wc-owner' }, { id: 'wc-yuki' }]),
         update: jest.fn().mockResolvedValue({}),
+        // Revoke RETIRES the row (never deletes it) — guarded on `retiredAt: null` so a concurrent
+        // second revoke matches nothing instead of transferring the share twice.
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         delete: jest.fn().mockResolvedValue({}),
+      },
+      // The append-only group history, written in the same transaction as each change.
+      groupEvent: {
+        create: jest.fn().mockResolvedValue({}),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
       // R2-1c: revoke evicts the member from the project's Discussion thread in the same transaction.
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
@@ -159,6 +170,14 @@ describe('MembersService', () => {
       });
     });
 
+    // « A membership change affects the FUTURE »: a removed / departed member keeps their credit on
+    // the work but is no longer in the group — the group page (and every gate) loads current rows only.
+    it('loads CURRENT members only — a retired row is not in the group', async () => {
+      await service.getMembers('acc-me', 'lames-de-brume');
+      const include = prisma.project.findUnique.mock.calls[0][0].include;
+      expect(include.work.include.creators.where).toEqual({ retiredAt: null });
+    });
+
     it('exposes viewer flags: a leader can manage, a plain member cannot', async () => {
       const asLeader = await service.getMembers('acc-me', 'lames-de-brume');
       expect(asLeader.viewer).toEqual({ memberId: 'wc-owner', groupRole: 'leader', canManage: true, isLeader: true });
@@ -175,11 +194,125 @@ describe('MembersService', () => {
     it('lists pending project invitations as display-only rows', async () => {
       setProject(
         PROJECT([CREATOR()], {
-          invitations: [{ id: 'inv-1', toUser: { displayName: 'Léa Bonnet', avatar: null } }],
+          invitations: [
+            {
+              id: 'inv-1',
+              createdAt: new Date('2026-12-11T09:00:00.000Z'),
+              toUser: { displayName: 'Léa Bonnet', avatar: null, profileSlug: 'lea', profile: { creatorRoles: ['dessinateur'] } },
+            },
+          ],
         }),
       );
       const res = await service.getMembers('acc-me', 'lames-de-brume');
-      expect(res.pending).toEqual([{ invitationId: 'inv-1', name: 'Léa Bonnet', avatar: null }]);
+      // Studio 5B: the craft they would join with (the accept path's rule) and when they were invited.
+      expect(res.pending).toEqual([
+        {
+          invitationId: 'inv-1',
+          name: 'Léa Bonnet',
+          avatar: null,
+          slug: 'lea',
+          creatorRole: 'dessinateur',
+          invitedAt: '2026-12-11T09:00:00.000Z',
+        },
+      ]);
+    });
+
+    // Studio 5B « Activité du groupe » — invitations are the only group events with a timestamp:
+    // sent (« X a invité Y »), accepted (« Y a rejoint le projet »), declined.
+    it('derives the group activity from the project invitations, newest first and capped', async () => {
+      prisma.invitation.findMany.mockResolvedValue([
+        {
+          status: 'accepted',
+          createdAt: new Date('2026-12-01T10:00:00.000Z'),
+          respondedAt: new Date('2026-12-02T10:00:00.000Z'),
+          fromUser: { displayName: 'Moi' },
+          toUser: { displayName: 'Yuki Moreau', profile: { creatorRoles: ['dessinateur'] } },
+        },
+        {
+          status: 'pending',
+          createdAt: new Date('2026-12-03T10:00:00.000Z'),
+          respondedAt: null,
+          fromUser: { displayName: 'Moi' },
+          toUser: { displayName: 'Léa Bonnet', profile: null },
+        },
+      ]);
+      const res = await service.getMembers('acc-me', 'lames-de-brume');
+      expect(prisma.invitation.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { projectId: 'proj-1' }, orderBy: { createdAt: 'desc' }, take: 20 }),
+      );
+      expect(res.activity).toEqual([
+        { kind: 'invited', at: '2026-12-03T10:00:00.000Z', actorName: 'Moi', targetName: 'Léa Bonnet', creatorRole: 'scenariste' },
+        { kind: 'joined', at: '2026-12-02T10:00:00.000Z', actorName: 'Yuki Moreau', targetName: null, creatorRole: 'dessinateur' },
+        { kind: 'invited', at: '2026-12-01T10:00:00.000Z', actorName: 'Moi', targetName: 'Yuki Moreau', creatorRole: 'dessinateur' },
+      ]);
+    });
+
+    // …merged with the append-only group history: removals, departures, role / leadership / share.
+    it('merges the group history into the activity: who changed what for whom, newest first', async () => {
+      prisma.invitation.findMany.mockResolvedValue([
+        {
+          status: 'pending',
+          createdAt: new Date('2026-12-01T10:00:00.000Z'),
+          respondedAt: null,
+          fromUser: { displayName: 'Moi' },
+          toUser: { displayName: 'Léa Bonnet', profile: null },
+        },
+      ]);
+      const ev = (kind: string, at: string, o: Record<string, unknown> = {}) => ({
+        kind,
+        createdAt: new Date(at),
+        actorId: 'acc-me',
+        subjectId: 'acc-yuki',
+        actor: { displayName: 'Moi' },
+        subject: { displayName: 'Yuki Moreau' },
+        before: null,
+        after: null,
+        ...o,
+      });
+      prisma.groupEvent.findMany.mockResolvedValue([
+        ev('removed', '2026-12-09T10:00:00.000Z', { before: { groupRole: 'member', permissions: [], sharePct: 10 } }),
+        ev('share_changed', '2026-12-08T10:00:00.000Z', { before: { sharePct: 0 }, after: { sharePct: 10 } }),
+        ev('role_changed', '2026-12-07T10:00:00.000Z', { before: { role: 'dessinateur' }, after: { role: 'lettreur' } }),
+        ev('role_changed', '2026-12-06T10:00:00.000Z', { before: { permissions: ['ecriture'] }, after: { permissions: [] } }),
+        ev('leader_changed', '2026-12-05T10:00:00.000Z', { before: { groupRole: 'member' }, after: { groupRole: 'coleader' } }),
+        // Their own move: no target — and a deleted account (SetNull) still reads as someone.
+        ev('left', '2026-12-04T10:00:00.000Z', { actorId: null, subjectId: null, actor: null, subject: null }),
+      ]);
+
+      const res = await service.getMembers('acc-me', 'lames-de-brume');
+      expect(prisma.groupEvent.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { projectId: 'proj-1' }, orderBy: { createdAt: 'desc' }, take: 20 }),
+      );
+      expect(res.activity).toEqual([
+        { kind: 'removed', at: '2026-12-09T10:00:00.000Z', actorName: 'Moi', targetName: 'Yuki Moreau', creatorRole: null },
+        {
+          kind: 'share_changed',
+          at: '2026-12-08T10:00:00.000Z',
+          actorName: 'Moi',
+          targetName: 'Yuki Moreau',
+          creatorRole: null,
+          share: { from: 0, to: 10 },
+        },
+        { kind: 'role_changed', at: '2026-12-07T10:00:00.000Z', actorName: 'Moi', targetName: 'Yuki Moreau', creatorRole: 'lettreur' },
+        {
+          kind: 'role_changed',
+          at: '2026-12-06T10:00:00.000Z',
+          actorName: 'Moi',
+          targetName: 'Yuki Moreau',
+          creatorRole: null,
+          permissions: [],
+        },
+        {
+          kind: 'leader_changed',
+          at: '2026-12-05T10:00:00.000Z',
+          actorName: 'Moi',
+          targetName: 'Yuki Moreau',
+          creatorRole: null,
+          groupRole: 'coleader',
+        },
+        { kind: 'left', at: '2026-12-04T10:00:00.000Z', actorName: 'Quelqu’un', targetName: null, creatorRole: null },
+        { kind: 'invited', at: '2026-12-01T10:00:00.000Z', actorName: 'Moi', targetName: 'Léa Bonnet', creatorRole: 'scenariste' },
+      ]);
     });
 
     it('404s an unknown slug', async () => {
@@ -202,6 +335,56 @@ describe('MembersService', () => {
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { groupRole: 'coleader' } });
     });
 
+    // « Every such change lands in an append-only history the whole group can read » — written in
+    // the SAME transaction as the change, so neither can exist without the other.
+    it('records the leadership change in the group history, in the same transaction', async () => {
+      const order: string[] = [];
+      prisma.$transaction.mockImplementation(async (cb: (tx: unknown) => Promise<unknown>) => {
+        order.push('tx-open');
+        const r = await cb(prisma);
+        order.push('tx-close');
+        return r;
+      });
+      prisma.workCreator.update.mockImplementation(async () => order.push('update'));
+      prisma.groupEvent.createMany.mockImplementation(async () => order.push('event'));
+
+      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' });
+      expect(prisma.groupEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            projectId: 'proj-1',
+            actorId: 'acc-me',
+            subjectId: 'acc-yuki',
+            kind: 'leader_changed',
+            before: { groupRole: 'member' },
+            after: { groupRole: 'coleader' },
+          },
+        ],
+      });
+      expect(order).toEqual(['tx-open', 'update', 'event', 'tx-close']);
+    });
+
+    it('records a craft / permission change as role_changed, with only the fields that moved', async () => {
+      await service.updateMember('acc-me', 'wc-yuki', { creatorRole: 'lettreur', permissions: ['corrections', 'ecriture'] });
+      expect(prisma.groupEvent.createMany).toHaveBeenCalledWith({
+        data: [
+          {
+            projectId: 'proj-1',
+            actorId: 'acc-me',
+            subjectId: 'acc-yuki',
+            kind: 'role_changed',
+            before: { role: 'dessinateur' },
+            after: { role: 'lettreur' },
+          },
+        ],
+      });
+    });
+
+    it('writes no history for a no-op patch', async () => {
+      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member', permissions: ['ecriture', 'corrections'] });
+      expect(prisma.groupEvent.createMany).not.toHaveBeenCalled();
+    });
+
     it('a co-leader may edit permissions and promote a member to co-leader', async () => {
       setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2 })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-lea', workId: 'work-1', accountId: 'acc-lea', groupRole: 'member', sharePct: 0 });
@@ -211,7 +394,7 @@ describe('MembersService', () => {
 
     it('403s a plain member (not a group manager)', async () => {
       await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: [] })).rejects.toThrow(
-        new ForbiddenException('Réservé aux chef·fes de groupe.'),
+        new ForbiddenException('Réservé aux responsables de groupe.'),
       );
     });
 
@@ -219,7 +402,7 @@ describe('MembersService', () => {
       setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2 })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-lea', workId: 'work-1', accountId: 'acc-lea', groupRole: 'member', sharePct: 0 });
       await expect(service.updateMember('acc-yuki', 'wc-lea', { groupRole: 'leader' })).rejects.toThrow(
-        new ForbiddenException('Seul·e un·e chef·fe de groupe peut modifier le statut de chef·fe.'),
+        new ForbiddenException('Seule une personne responsable de groupe peut modifier le statut de responsable.'),
       );
     });
 
@@ -232,15 +415,50 @@ describe('MembersService', () => {
     it('400s the demotion of the last leader (self-demotion included)', async () => {
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-owner', workId: 'work-1', accountId: 'acc-me', groupRole: 'leader', sharePct: 100 });
       await expect(service.updateMember('acc-me', 'wc-owner', { groupRole: 'member' })).rejects.toThrow(
-        new BadRequestException('Le groupe doit garder au moins un·e chef·fe de groupe.'),
+        new BadRequestException('Le groupe doit garder au moins une personne responsable.'),
       );
     });
 
-    it('allows demoting a leader when another leader remains', async () => {
+    // CLAUDE.md « nothing consequential is unilateral »: stepping down is the leader's own call.
+    it('a leader may step down when another leader remains', async () => {
       setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'leader' })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'leader', sharePct: 0 });
-      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' });
-      expect(prisma.workCreator.update).toHaveBeenCalled();
+      await service.updateMember('acc-yuki', 'wc-yuki', { groupRole: 'member' });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { groupRole: 'member' } });
+    });
+
+    it('403s demoting ANOTHER leader or co-leader — only with their consent', async () => {
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'leader' })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'leader', sharePct: 0 });
+      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' })).rejects.toThrow(
+        new ForbiddenException('Rétrograder une personne responsable exige son accord.'),
+      );
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
+      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' })).rejects.toThrow(ForbiddenException);
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+    });
+
+    it('a co-leader may step down to member', async () => {
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
+      await service.updateMember('acc-yuki', 'wc-yuki', { groupRole: 'member' });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { groupRole: 'member' } });
+    });
+
+    // Studio 5B « Rôle » menu — Scénario / Dessin / Lettrage set the credit on THIS work.
+    it('sets the member craft (WorkCreator.role) from the « Rôle » menu', async () => {
+      await service.updateMember('acc-me', 'wc-yuki', { creatorRole: 'lettreur', permissions: ['ecriture', 'corrections'] });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({
+        where: { id: 'wc-yuki' },
+        data: { role: 'lettreur', permissions: ['ecriture', 'corrections'] },
+      });
+    });
+
+    it('400s an unknown craft', async () => {
+      await expect(service.updateMember('acc-me', 'wc-yuki', { creatorRole: 'coloriste' as never })).rejects.toThrow(
+        new BadRequestException('Rôle invalide.'),
+      );
     });
 
     it('400s an unknown role or permission value (never trusts the client)', async () => {
@@ -258,18 +476,46 @@ describe('MembersService', () => {
 
   // ── DELETE /members/:id ────────────────────────────────────────────────────
   describe('revokeMember', () => {
-    it('deletes the row and transfers its share to the owner in one transaction', async () => {
+    // CLAUDE.md « WorkCreator is RETIRED, never deleted »: the credit (role, order) stays on the work;
+    // access, permissions and the share of FUTURE revenue go.
+    it('RETIRES the row (never deletes it) and transfers its share to the owner in one transaction', async () => {
       setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
       await service.revokeMember('acc-me', 'wc-yuki');
       expect(prisma.$transaction).toHaveBeenCalled();
-      expect(prisma.workCreator.delete).toHaveBeenCalledWith({ where: { id: 'wc-yuki' } });
+      expect(prisma.workCreator.delete).not.toHaveBeenCalled();
+      expect(prisma.workCreator.updateMany).toHaveBeenCalledWith({
+        where: { id: 'wc-yuki', retiredAt: null },
+        data: { retiredAt: expect.any(Date), groupRole: 'member', permissions: [], sharePct: 0 },
+      });
       // T-API-8 (N2): atomic increment, never a precomputed sum read outside the transaction —
       // two concurrent revokes would otherwise lose one transfer and break the "sum = 100" invariant.
       expect(prisma.workCreator.update).toHaveBeenCalledWith({
         where: { id: 'wc-owner' },
         data: { sharePct: { increment: 40 } },
       });
+    });
+
+    it('records the removal in the group history — what they held, by whom', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      await service.revokeMember('acc-me', 'wc-yuki');
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
+        data: {
+          projectId: 'proj-1',
+          actorId: 'acc-me',
+          subjectId: 'acc-yuki',
+          kind: 'removed',
+          before: { groupRole: 'member', permissions: ['ecriture', 'corrections'], sharePct: 40 },
+        },
+      });
+    });
+
+    it('a concurrent second revoke of the same member changes nothing (no double share transfer)', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      prisma.workCreator.updateMany.mockResolvedValue({ count: 0 }); // already retired under us
+      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow(new NotFoundException('Membre introuvable'));
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      expect(prisma.groupEvent.create).not.toHaveBeenCalled();
     });
 
     // R2-1c (review BLK-1): revocation must EVICT the member from the project's Discussion thread
@@ -291,7 +537,7 @@ describe('MembersService', () => {
     it('R2-1c: a project that has no thread yet still revokes cleanly', async () => {
       prisma.conversation.findUnique.mockResolvedValue(null);
       await service.revokeMember('acc-me', 'wc-yuki');
-      expect(prisma.workCreator.delete).toHaveBeenCalled();
+      expect(prisma.workCreator.updateMany).toHaveBeenCalled();
       expect(prisma.conversationParticipant.deleteMany).not.toHaveBeenCalled();
     });
 
@@ -302,22 +548,22 @@ describe('MembersService', () => {
         type: 'project_activity',
         refId: 'proj-1',
         sourceUserId: 'acc-me',
-        message: 'Vous avez été retiré·e du groupe « Lames de brume »',
+        message: 'Vous ne faites plus partie du groupe « Lames de brume »',
       });
     });
 
     it('400s revoking the project owner', async () => {
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-owner', workId: 'work-1', accountId: 'acc-me', groupRole: 'leader', sharePct: 100 });
       await expect(service.revokeMember('acc-me', 'wc-owner')).rejects.toThrow(
-        new BadRequestException('Le·la propriétaire du projet ne peut pas être révoqué·e.'),
+        new BadRequestException('Impossible de révoquer la personne propriétaire du projet.'),
       );
     });
 
     it('400s a revoke that would leave the group without a leader', async () => {
       setProject(PROJECT([CREATOR({ groupRole: 'coleader' }), YUKI({ groupRole: 'leader' })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'leader', sharePct: 0 });
-      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow(
-        new BadRequestException('Le groupe doit garder au moins un·e chef·fe de groupe.'),
+      await expect(service.revokeMember('acc-yuki', 'wc-yuki')).rejects.toThrow(
+        new BadRequestException('Le groupe doit garder au moins une personne responsable.'),
       );
     });
 
@@ -333,8 +579,42 @@ describe('MembersService', () => {
       await expect(service.revokeMember('acc-yuki', 'wc-lea')).rejects.toThrow(ForbiddenException);
     });
 
-    it('403s a plain member', async () => {
-      await expect(service.revokeMember('acc-yuki', 'wc-yuki')).rejects.toThrow(ForbiddenException);
+    it('403s a plain member removing SOMEONE ELSE', async () => {
+      setProject(PROJECT([CREATOR(), YUKI(), YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2 })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-lea', workId: 'work-1', accountId: 'acc-lea', groupRole: 'member', sharePct: 0 });
+      await expect(service.revokeMember('acc-yuki', 'wc-lea')).rejects.toThrow(ForbiddenException);
+      expect(prisma.workCreator.updateMany).not.toHaveBeenCalled();
+    });
+
+    // Leaving is everyone's own call — it needs no « gérer le groupe » right. Their credit stays, their
+    // share goes back to the owner, and the group reads « X a quitté le projet ».
+    it('a plain member may leave the project themself', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 70 }), YUKI({ sharePct: 30 })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 30 });
+      await service.revokeMember('acc-yuki', 'wc-yuki');
+      expect(prisma.workCreator.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'wc-yuki', retiredAt: null } }));
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-owner' }, data: { sharePct: { increment: 30 } } });
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'left', actorId: 'acc-yuki', subjectId: 'acc-yuki' }) });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('403s removing ANOTHER co-leader — only with their consent', async () => {
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
+      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow(
+        new ForbiddenException('Retirer une personne responsable du projet exige son accord.'),
+      );
+      expect(prisma.workCreator.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a co-leader may leave the project themself', async () => {
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
+      await service.revokeMember('acc-yuki', 'wc-yuki');
+      expect(prisma.workCreator.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'wc-yuki', retiredAt: null } }));
+      // Their own move is a departure, not a removal — and nobody is told they were removed.
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'left', actorId: 'acc-yuki', subjectId: 'acc-yuki' }) });
+      expect(notifications.create).not.toHaveBeenCalled();
     });
 
     it('404s an unknown member id', async () => {
@@ -355,6 +635,32 @@ describe('MembersService', () => {
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-owner' }, data: { sharePct: 60 } });
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { sharePct: 40 } });
       expect(prisma.$transaction).toHaveBeenCalled();
+      // The split is between CURRENT members: a retired row is not owed a share of future revenue.
+      expect(prisma.workCreator.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workId: 'work-1', retiredAt: null } }));
+    });
+
+    it('records each share that moved in the group history (and only those)', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([
+        { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
+        { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
+        { id: 'wc-lea', accountId: 'acc-lea', sharePct: 0 },
+      ]);
+      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
+        shares: [
+          { memberId: 'wc-owner', pct: 50 },
+          { memberId: 'wc-yuki', pct: 40 },
+          { memberId: 'wc-lea', pct: 10 },
+        ],
+      });
+      const event = (subjectId: string, from: number, to: number) => ({
+        projectId: 'proj-1',
+        actorId: 'acc-me',
+        subjectId,
+        kind: 'share_changed',
+        before: { sharePct: from },
+        after: { sharePct: to },
+      });
+      expect(prisma.groupEvent.createMany).toHaveBeenCalledWith({ data: [event('acc-me', 60, 50), event('acc-lea', 0, 10)] });
     });
 
     it('400s when the shares do not sum to 100', async () => {
@@ -402,6 +708,39 @@ describe('MembersService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
+    // CLAUDE.md « a change that reduces someone's share needs their consent »: without a proposal
+    // model the only consent the server can verify is the caller's own — so a leader may give from
+    // their share, never take from someone else's.
+    it('403s a split that reduces ANOTHER member share', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([
+        { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
+        { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
+      ]);
+      await expect(
+        service.updateRevenueSplit('acc-me', 'lames-de-brume', {
+          shares: [
+            { memberId: 'wc-owner', pct: 70 },
+            { memberId: 'wc-yuki', pct: 30 },
+          ],
+        }),
+      ).rejects.toThrow(new ForbiddenException('Seule la personne concernée peut réduire sa part.'));
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+    });
+
+    it('lets a leader give from their own share', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([
+        { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
+        { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
+      ]);
+      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
+        shares: [
+          { memberId: 'wc-owner', pct: 50 },
+          { memberId: 'wc-yuki', pct: 50 },
+        ],
+      });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { sharePct: 50 } });
+    });
+
     it('403s a plain member', async () => {
       await expect(
         service.updateRevenueSplit('acc-yuki', 'lames-de-brume', {
@@ -422,7 +761,10 @@ describe('MembersService', () => {
           workCreator: {
             findMany: jest.fn().mockImplementation(() => {
               seen.push('member-set-read');
-              return Promise.resolve([{ id: 'wc-owner' }, { id: 'wc-yuki' }]);
+              return Promise.resolve([
+                { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
+                { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
+              ]);
             }),
             update: jest.fn().mockImplementation(() => {
               seen.push('write');

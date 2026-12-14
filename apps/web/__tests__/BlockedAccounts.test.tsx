@@ -42,7 +42,9 @@ describe('BlockedAccounts', () => {
     vi.mocked(api.getMyBlocks).mockResolvedValue({ items: [blocked] });
     render(<BlockedAccounts />);
     expect(await screen.findByRole('link', { name: 'Théo M.' })).toBeInTheDocument();
-    expect(screen.getByText(/14\/03\/2026/)).toBeInTheDocument();
+    // P14 row hint: « Bloqué le 14 mars »
+    expect(screen.getByText('Bloqué')).toBeInTheDocument();
+    expect(screen.getByText(/le 14 mars/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Débloquer Théo M.' })).toBeInTheDocument();
   });
 

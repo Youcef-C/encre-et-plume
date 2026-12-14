@@ -21,7 +21,7 @@ const recipient: InviteRecipient = {
   userId: 'theo-1',
   name: 'Théo M.',
   avatarUrl: null,
-  subtitle: 'Dessinateur·rice · Lyon',
+  subtitle: 'Dessin · Lyon',
 };
 
 const projects: MyProjectsResponse = {
@@ -78,7 +78,7 @@ describe('InviteModal — prefilled (single recipient)', () => {
     renderPrefilled();
     const dialog = await screen.findByRole('dialog', { name: /inviter théo m\./i });
     expect(dialog).toBeInTheDocument();
-    expect(within(dialog).getByText(/dessinateur·rice · lyon/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/dessin · lyon/i)).toBeInTheDocument();
     // No contacts multi-select in prefilled mode.
     expect(screen.queryByRole('button', { name: /^contacts/i })).not.toBeInTheDocument();
   });
@@ -177,7 +177,7 @@ describe('InviteModal — picker mode (no recipient)', () => {
   it('shows the "Proposer une collab" title and the shared reachable-user search, never a contacts dropdown', async () => {
     renderPicker();
     expect(await screen.findByRole('dialog', { name: /proposer une collab/i })).toBeInTheDocument();
-    expect(await screen.findByRole('combobox', { name: /ajouter un·e destinataire/i })).toBeInTheDocument();
+    expect(await screen.findByRole('combobox', { name: /ajouter des destinataires/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^contacts$/i })).not.toBeInTheDocument();
     expect(api.getContacts).not.toHaveBeenCalled();
   });
@@ -191,9 +191,9 @@ describe('InviteModal — picker mode (no recipient)', () => {
   it('blocks send with 0 selected and does not call the API', async () => {
     const user = userEvent.setup();
     renderPicker();
-    await screen.findByRole('combobox', { name: /ajouter un·e destinataire/i });
+    await screen.findByRole('combobox', { name: /ajouter des destinataires/i });
     await user.click(screen.getByRole('button', { name: /envoyer l'invitation/i }));
-    expect(screen.getByRole('alert')).toHaveTextContent(/sélectionnez au moins un·e destinataire/i);
+    expect(screen.getByRole('alert')).toHaveTextContent(/sélectionnez au moins une personne/i);
     expect(api.createInvitation).not.toHaveBeenCalled();
   });
 
@@ -201,7 +201,7 @@ describe('InviteModal — picker mode (no recipient)', () => {
     const user = userEvent.setup();
     renderPicker();
     await user.click(await screen.findByRole('option', { name: /alma r\./i }));
-    const chips = screen.getByRole('list', { name: /destinataires sélectionnés/i });
+    const chips = screen.getByRole('list', { name: /personnes sélectionnées/i });
     expect(within(chips).getByText('Alma R.')).toBeInTheDocument();
     await user.click(within(chips).getByRole('button', { name: /retirer alma r\./i }));
     expect(within(chips).queryByText('Alma R.')).not.toBeInTheDocument();

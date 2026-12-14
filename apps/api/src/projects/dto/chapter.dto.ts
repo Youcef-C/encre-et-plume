@@ -1,5 +1,6 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
-import type { CreateChapterRequest, UpdateChapterPageOrderRequest, UpdateChapterRequest } from '@encre-et-plume/shared';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, MaxLength, Min, ValidateIf } from 'class-validator';
+import type { CreateChapterRequest, PublishChapterRequest, UpdateChapterPageOrderRequest, UpdateChapterRequest } from '@encre-et-plume/shared';
+import { CHAPTER_END_NOTE_MAX, CHAPTER_RESUME_MAX } from '@encre-et-plume/shared';
 
 // Shape validation only — membership, « Écriture », number uniqueness and page ownership live in
 // ChaptersService (the server is the truth for the collision warning, never the client).
@@ -19,7 +20,7 @@ export class CreateChapterDto implements Omit<CreateChapterRequest, 'targetPages
 
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(CHAPTER_RESUME_MAX) // Studio 5E « N / 400 caractères »
   resume?: string;
 
   // R3-2. Kept nullable at the wire so R2-7's retired "clear the target" body gets the service's
@@ -51,7 +52,7 @@ export class UpdateChapterDto implements Omit<UpdateChapterRequest, 'targetPages
 
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(CHAPTER_RESUME_MAX) // Studio 5E « N / 400 caractères »
   resume?: string;
 
   // CS-6 — « Couverture » toggle.
@@ -62,4 +63,69 @@ export class UpdateChapterDto implements Omit<UpdateChapterRequest, 'targetPages
   @IsOptional()
   @IsInt()
   targetPages?: number | null;
+
+  // ── Studio 5E — vocabulary, date and cover-media rules live in ChaptersService ──
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsObject()
+  coverImage?: { mediaId: string } | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  warnings?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  tags?: string[];
+
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  @MaxLength(CHAPTER_END_NOTE_MAX)
+  endNote?: string | null;
+
+  @IsOptional()
+  @IsString()
+  publishAt?: string;
+
+  // ── Studio 5F « Enregistrer le brouillon » — leadership gate lives in ChaptersService ──
+  @IsOptional()
+  @IsBoolean()
+  premium?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  allowComments?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  allowOffline?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  readingVersion?: boolean;
+}
+
+// Studio 5F — shape only; the checklist, the leadership gate and the date rule live in ChaptersService.
+export class PublishChapterDto implements PublishChapterRequest {
+  @IsOptional()
+  @IsString()
+  publishAt?: string;
+
+  @IsBoolean()
+  premium!: boolean;
+
+  @IsBoolean()
+  allowComments!: boolean;
+
+  @IsBoolean()
+  allowOffline!: boolean;
+
+  @IsBoolean()
+  readingVersion!: boolean;
+
+  @IsBoolean()
+  notifyFollowers!: boolean;
 }

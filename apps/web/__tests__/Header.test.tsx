@@ -237,14 +237,12 @@ describe('Header — primary nav', () => {
     expect(screen.getByRole('navigation', { name: /navigation principale/i })).toBeInTheDocument();
   });
 
-  it('renders the prototype nav links with correct hrefs ("Trouver" is a dropdown)', () => {
+  it('renders the redesign nav links with correct hrefs ("Trouver" is a dropdown)', () => {
     renderHeader({ account: null });
     const expected = [
-      { label: /accueil/i,    href: '/'           },
       { label: /découvrir/i,  href: '/decouvrir'  },
       { label: /galerie/i,    href: '/galerie'     },
       { label: /actualités/i, href: '/actualites'  },
-      { label: /lire/i,       href: '/lire'        },
       { label: /calendrier/i, href: '/calendrier'  },
     ];
     for (const { label, href } of expected) {
@@ -252,8 +250,11 @@ describe('Header — primary nav', () => {
     }
     // §11: "Trouver" is a menu button, not a link
     expect(screen.getByRole('button', { name: 'Trouver' })).toHaveAttribute('aria-haspopup', 'menu');
-    // Projets and Ma liste are auth-gated — must not appear when logged out
-    expect(screen.queryByRole('link', { name: /^projets$/i })).not.toBeInTheDocument();
+    // The redesign drops « Accueil » and « Lire »: the logo is the way home.
+    expect(screen.queryByRole('link', { name: /^lire$/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /accueil/i })).toHaveAttribute('href', '/');
+    // Studio and Ma liste are auth-gated — must not appear when logged out
+    expect(screen.queryByRole('link', { name: /^studio$/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /^ma liste$/i })).not.toBeInTheDocument();
   });
 
@@ -265,7 +266,7 @@ describe('Header — primary nav', () => {
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const menu = screen.getByRole('menu', { name: 'Trouver' });
-    expect(within(menu).getByRole('menuitem', { name: 'Trouver un·e partenaire' })).toHaveAttribute('href', '/trouver');
+    expect(within(menu).getByRole('menuitem', { name: 'Trouver des partenaires' })).toHaveAttribute('href', '/trouver');
     expect(within(menu).getByRole('menuitem', { name: 'Appels à projets' })).toHaveAttribute('href', '/appels');
   });
 
@@ -280,23 +281,22 @@ describe('Header — primary nav', () => {
     vi.mocked(usePathname).mockReturnValue('/decouvrir');
     renderHeader({ account: null });
     expect(screen.getByRole('link', { name: /découvrir/i })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: /accueil/i })).not.toHaveAttribute('aria-current');
-    expect(screen.getByRole('link', { name: /lire/i })).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: /galerie/i })).not.toHaveAttribute('aria-current');
   });
 });
 
-describe('Header — auth-gated nav items (Projets + Ma liste)', () => {
+describe('Header — auth-gated nav items (Studio + Ma liste)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('shows Projets link when logged in', () => {
+  it('shows Studio link when logged in', () => {
     renderHeader({ account: mockAccount });
-    const link = screen.getByRole('link', { name: /^projets$/i });
+    const link = screen.getByRole('link', { name: /^studio$/i });
     expect(link).toHaveAttribute('href', '/projets');
   });
 
-  it('does not show Projets link when logged out', () => {
+  it('does not show Studio link when logged out', () => {
     renderHeader({ account: null });
-    expect(screen.queryByRole('link', { name: /^projets$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^studio$/i })).not.toBeInTheDocument();
   });
 
   it('shows Ma liste button when logged in', () => {
@@ -310,10 +310,33 @@ describe('Header — auth-gated nav items (Projets + Ma liste)', () => {
     expect(screen.queryByRole('link', { name: /ma liste/i })).not.toBeInTheDocument();
   });
 
-  it('Projets link has aria-current="page" on /projets', () => {
+  // P23/P24 — auth pages get the minimal bar; onboarding draws its own; « Créer » sits under the Studio bar.
+  it('shows the minimal auth bar on /connexion and /mot-de-passe-oublie, nothing on /onboarding or /creer', () => {
+    vi.mocked(usePathname).mockReturnValue('/connexion');
+    const a = renderHeader({ account: null });
+    expect(screen.getByRole('link', { name: "S'inscrire" })).toHaveAttribute('href', '/inscription');
+    expect(screen.queryByRole('navigation', { name: /navigation principale/i })).toBeNull();
+    a.unmount();
+    vi.mocked(usePathname).mockReturnValue('/mot-de-passe-oublie');
+    const b = renderHeader({ account: null });
+    expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/connexion');
+    b.unmount();
+    for (const path of ['/onboarding', '/creer']) {
+      vi.mocked(usePathname).mockReturnValue(path);
+      const { container, unmount } = renderHeader({ account: mockAccount });
+      expect(container.querySelector('header, [class*="auth"]')).toBeNull();
+      unmount();
+    }
+  });
+
+  // The Studio (/projets, /projet/*) draws its own dark bar — the site header steps aside there.
+  it('renders nothing inside the Studio (/projets, /projet/*)', () => {
     vi.mocked(usePathname).mockReturnValue('/projets');
-    renderHeader({ account: mockAccount });
-    expect(screen.getByRole('link', { name: /^projets$/i })).toHaveAttribute('aria-current', 'page');
+    const { container } = renderHeader({ account: mockAccount });
+    expect(container.querySelector('header')).toBeNull();
+    vi.mocked(usePathname).mockReturnValue('/projet/lame-de-fond');
+    const second = renderHeader({ account: mockAccount });
+    expect(second.container.querySelector('header')).toBeNull();
   });
 
   it('Ma liste link has aria-current="page" on /ma-liste', () => {
@@ -333,7 +356,7 @@ describe('Header — hover/design class hooks', () => {
 
   it('nav links have ep-nav-link class (accent hover hook)', () => {
     renderHeader({ account: null });
-    expect(screen.getByRole('link', { name: /accueil/i })).toHaveClass('ep-nav-link');
+    expect(screen.getByRole('link', { name: /galerie/i })).toHaveClass('ep-nav-link');
     expect(screen.getByRole('link', { name: /découvrir/i })).toHaveClass('ep-nav-link');
   });
 
@@ -345,10 +368,10 @@ describe('Header — hover/design class hooks', () => {
     expect(logoutBtn).toHaveClass('ep-menu-item');
   });
 
-  it('auth-gated pill buttons have ep-pill-btn class', () => {
+  it('auth-gated bar entries carry the redesign bar classes', () => {
     renderHeader({ account: mockAccount });
-    expect(screen.getByRole('link', { name: /ma liste/i })).toHaveClass('ep-pill-btn');
-    expect(screen.getByRole('link', { name: /^projets$/i })).toHaveClass('ep-pill-btn');
+    expect(screen.getByRole('link', { name: /ma liste/i })).toHaveClass('ep-bar-link');
+    expect(screen.getByRole('link', { name: /^studio$/i })).toHaveClass('ep-bar-btn');
   });
 });
 
@@ -381,11 +404,11 @@ describe('Header — dropdown entries', () => {
     expect(item).toHaveAttribute('href', '/yuki-moreau');
   });
 
-  it('shows Likes & ma liste link', async () => {
+  it('shows Ma liste & coups de cœur link', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
     await openMenu(user);
-    const item = await screen.findByRole('menuitem', { name: /likes & ma liste/i });
+    const item = await screen.findByRole('menuitem', { name: /ma liste & coups de cœur/i });
     expect(item).toHaveAttribute('href', '/ma-liste');
   });
 
@@ -422,11 +445,11 @@ describe('Header — dropdown entries', () => {
     expect(item).toHaveAttribute('href', '/candidatures-recues');
   });
 
-  it('shows Contacts & connexions link (MC-8)', async () => {
+  it('shows Contacts link (MC-8)', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
     await openMenu(user);
-    const item = await screen.findByRole('menuitem', { name: /contacts & connexions/i });
+    const item = await screen.findByRole('menuitem', { name: /^contacts$/i });
     expect(item).toHaveAttribute('href', '/contacts');
   });
 
@@ -652,17 +675,15 @@ describe('Header — responsive mobile nav', () => {
 
   // §11: the hamburger degrades the "Trouver" dropdown to two plain entries.
   const NAV = [
-    'Accueil',
     'Découvrir',
     'Galerie',
     'Actualités',
-    'Lire',
-    'Trouver un·e partenaire',
+    'Trouver des partenaires',
     'Appels à projets',
     'Calendrier',
   ];
 
-  it('hamburger toggle opens a mobile nav with the 7 prototype links and closes on selection', async () => {
+  it('hamburger toggle opens a mobile nav with the redesign links and closes on selection', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
 
@@ -680,7 +701,7 @@ describe('Header — responsive mobile nav', () => {
       expect(within(mobileNav).getByRole('link', { name: label })).toBeInTheDocument();
     }
 
-    await user.click(within(mobileNav).getByRole('link', { name: 'Accueil' }));
+    await user.click(within(mobileNav).getByRole('link', { name: 'Découvrir' }));
     expect(
       screen.queryByRole('navigation', { name: /navigation principale \(mobile\)/i })
     ).toBeNull();

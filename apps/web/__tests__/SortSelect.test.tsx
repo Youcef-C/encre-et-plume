@@ -1,4 +1,4 @@
-// DR-5 FE-7 — sort control. Replica of prototype GALERIE line 607 "Trié par : Tendance ▾".
+// DR-5 FE-7 — sort control. Redesign P6 "Tri : tendance ▾".
 // On-brand form control rule: OnBrandSelect, never a bare native <select>; auto-apply on change,
 // no "Appliquer" button.
 import { describe, it, expect, vi } from 'vitest';
@@ -9,15 +9,15 @@ import SortSelect from '../components/galerie/SortSelect';
 import { EMPTY_GALLERY_FILTERS } from '../lib/gallery';
 
 describe('SortSelect (DR-5 FE-7)', () => {
-  it('renders the "Trié par :" label', () => {
+  it('renders the "Tri :" label', () => {
     render(<SortSelect filters={EMPTY_GALLERY_FILTERS} onChange={() => {}} />);
-    expect(screen.getByText('Trié par :')).toBeInTheDocument();
+    expect(screen.getByText('Tri :')).toBeInTheDocument();
   });
 
   it('lists the three sort options when opened', async () => {
     const user = userEvent.setup();
     render(<SortSelect filters={EMPTY_GALLERY_FILTERS} onChange={() => {}} />);
-    const select = screen.getByLabelText('Trié par :');
+    const select = screen.getByLabelText('Tri :');
     expect(select).toHaveTextContent('Tendance'); // current value shown on the trigger
     await user.click(select);
     expect(screen.getByRole('option', { name: 'Tendance' })).toBeInTheDocument();
@@ -29,7 +29,7 @@ describe('SortSelect (DR-5 FE-7)', () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<SortSelect filters={{ ...EMPTY_GALLERY_FILTERS, page: 2 }} onChange={onChange} />);
-    await user.click(screen.getByLabelText('Trié par :'));
+    await user.click(screen.getByLabelText('Tri :'));
     await user.click(screen.getByRole('option', { name: 'Populaires' }));
     const next: GalleryQuery = onChange.mock.calls[0]![0];
     expect(next.tri).toBe('populaires');

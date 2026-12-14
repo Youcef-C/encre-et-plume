@@ -25,7 +25,7 @@ story's acceptance criteria are met. You do not pass anything you have not actua
 - `.claude/pipeline/<ID>/plan.md` (the **Acceptance checklist** is your grading rubric),
   `backend-notes.md`, `frontend-notes.md`.
 - The story file. `CLAUDE.md` for how to run/test the apps.
-- The **prototype** = the ONLY replica source of truth: `Manga creator collaboration platform/Encre et Plume - Prototype.dc.html`.
+- The **prototype** = the ONLY replica source of truth: `Manga creator collaboration platform/Redesign/Plateforme - Ecrans.dc.html` (platform) and `Manga creator collaboration platform/Redesign/Studio - Directions.dc.html` (Studio rework) — the redesign replaced the old prototype on 2026-12-13 (see CLAUDE.md "Redesign REPLICA"; screens are delimited by `<!-- ══════════ NAME ══════════ -->` banners and drawn light + dark, with their menus/modals under them). The old `Encre et Plume - Prototype.dc.html` is a fallback only for screens the redesign does not draw.
   Grep it for the screen's banner `<!-- ============ NAME ============ -->` / `data-screen` (header = `TOP NAV`).
   Do NOT use the Wireframes file for fidelity — it's low-fi only; replicate the Prototype.
 

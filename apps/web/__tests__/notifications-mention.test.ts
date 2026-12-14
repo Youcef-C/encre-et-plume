@@ -5,7 +5,7 @@ import { NOTIF_LABEL, NOTIF_ICON, notificationHref, notificationLabel } from '..
 // CS-2 card-modal extension (B6/F7) — the `mention` type + the per-notification `message` override.
 describe('notifications — mention + message override (CS-2)', () => {
   it('has a mention label / icon / href', () => {
-    expect(NOTIF_LABEL.mention('Yuki M.')).toBe('Yuki M. vous a mentionné·e dans un commentaire');
+    expect(NOTIF_LABEL.mention('Yuki M.')).toBe('Yuki M. vous mentionne dans un commentaire');
     expect(NOTIF_ICON.mention).toBeDefined();
     expect(notificationHref('mention', null)).toBe('/projets');
   });
@@ -17,12 +17,12 @@ describe('notifications — mention + message override (CS-2)', () => {
       area: 'autres',
       refId: 'p1',
       sourceUser: { displayName: 'Léo', slug: 'leo', avatar: null },
-      message: 'Vous avez été mentionné·e sur « Page 7 »',
+      message: 'Nouvelle mention sur « Page 7 »',
       createdAt: '2026-07-11T10:00:00.000Z',
       readAt: null,
     };
-    expect(notificationLabel(base)).toBe('Vous avez été mentionné·e sur « Page 7 »');
+    expect(notificationLabel(base)).toBe('Nouvelle mention sur « Page 7 »');
     // Falls back to the type map when message is null.
-    expect(notificationLabel({ ...base, message: null })).toBe('Léo vous a mentionné·e dans un commentaire');
+    expect(notificationLabel({ ...base, message: null })).toBe('Léo vous mentionne dans un commentaire');
   });
 });

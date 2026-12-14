@@ -1,34 +1,34 @@
 # Conditions générales d'utilisation
 
-*Version [VERSION_CGU] — en vigueur au [DATE_ENTREE_EN_VIGUEUR]*
+*Version [VERSION_CGU], en vigueur au [DATE_ENTREE_EN_VIGUEUR]*
 
 ---
 
-## Article 1 — Objet
+## Article 1 : Objet
 
-Les présentes conditions générales d'utilisation (les « CGU ») régissent l'accès et l'utilisation de la plateforme **Encre & Plume** (le « Service »), éditée par [NOM_DE_LA_SOCIETE] (l'« Éditeur »), dont les coordonnées figurent dans les [Mentions légales](./mentions-legales.md).
+Les présentes conditions générales d'utilisation (les « CGU ») régissent l'accès et l'utilisation de la plateforme **Encre & Plume** (le « Service »), éditée par CAPELLA SE - FZCO (l'« Éditeur »), dont les coordonnées figurent dans les [Mentions légales](./mentions-legales.md).
 
 Encre & Plume est une plateforme collaborative dédiée à la création de manga en langue française. Elle permet à ses utilisateurs de se rencontrer, de constituer des équipes, de créer ensemble des œuvres, de les publier et de les faire lire.
 
 **Le Service poursuit une finalité de préparation professionnelle.** Il a pour objet de placer ses utilisateurs dans des conditions comparables à celles de l'édition réelle. Cette finalité fonde plusieurs obligations des présentes, notamment celles relatives aux formats de publication (article 7) et à la gouvernance des équipes (article 10).
 
-## Article 2 — Définitions
+## Article 2 : Définitions
 
 - **Utilisateur** : toute personne physique disposant d'un Compte.
 - **Compte** : l'espace personnel permettant d'accéder au Service.
-- **Contenu** : tout élément publié par un Utilisateur — œuvre, chapitre, planche, illustration, texte, image, fichier, commentaire, avis, message, élément de profil.
+- **Contenu** : tout élément publié par un Utilisateur : œuvre, chapitre, planche, illustration, texte, image, fichier, commentaire, avis, message, élément de profil.
 - **Œuvre** : un ensemble de Contenus publié comme une création suivie, notamment un manga.
 - **Projet** : l'espace de travail collaboratif réunissant plusieurs Utilisateurs autour d'une Œuvre.
 - **Groupe** : l'ensemble des Utilisateurs membres d'un Projet.
 - **Charte** : la [Charte de la communauté](./charte-communaute.md), qui fait partie intégrante des présentes.
 
-## Article 3 — Acceptation
+## Article 3 : Acceptation
 
 L'acceptation des CGU s'effectue par une case à cocher distincte et non pré-cochée lors de la création du Compte. La version acceptée et sa date sont conservées par l'Éditeur.
 
 L'utilisation du Service vaut acceptation de la Charte, laquelle a la même force obligatoire que les présentes.
 
-## Article 4 — Conditions d'accès et âge minimum
+## Article 4 : Conditions d'accès et âge minimum
 
 Le Service est ouvert aux personnes physiques âgées de **quinze (15) ans révolus**.
 
@@ -40,13 +40,13 @@ Ce seuil correspond à l'âge à partir duquel un mineur consent seul au traitem
 
 L'Utilisateur garantit l'exactitude de sa date de naissance. Une déclaration inexacte visant à contourner les restrictions d'âge constitue un manquement sanctionné selon l'article 9.
 
-## Article 5 — Compte
+## Article 5 : Compte
 
 L'Utilisateur crée un Compte unique, sous son identité ou sous un pseudonyme. Il est responsable de la confidentialité de ses identifiants et de toute activité effectuée depuis son Compte.
 
 L'Utilisateur peut à tout moment modifier ses informations, exporter ses données, et **supprimer son Compte** depuis ses paramètres, sans frais ni justification. Les effets de la suppression sont décrits à l'article 12.
 
-## Article 6 — Description et disponibilité du Service
+## Article 6 : Description et disponibilité du Service
 
 Le Service est fourni **à titre gratuit** dans sa version actuelle.
 
@@ -54,7 +54,7 @@ Le Service est fourni **à titre gratuit** dans sa version actuelle.
 
 L'Éditeur est tenu d'une **obligation de moyens**. Il ne garantit ni une disponibilité ininterrompue, ni l'absence d'anomalie. Il peut faire évoluer, suspendre ou interrompre tout ou partie du Service, notamment pour maintenance, en informant les Utilisateurs par tout moyen approprié et, sauf urgence, avec un préavis raisonnable.
 
-## Article 7 — Obligations de l'Utilisateur et règles de publication
+## Article 7 : Obligations de l'Utilisateur et règles de publication
 
 ### 7.1 Comportement
 
@@ -97,9 +97,9 @@ Le Service héberge des Contenus publiés par ses Utilisateurs, **parmi lesquels
 
 **Réclamations des titulaires de droits.** Tout titulaire de droits estimant qu'un Contenu porte atteinte à ses droits peut le signaler selon la procédure de l'article 9. **L'Éditeur retire promptement tout Contenu dont le caractère manifestement illicite lui a été notifié** dans les conditions prévues par la loi. Les Utilisateurs faisant l'objet de signalements fondés et répétés voient leur Compte suspendu ou résilié, conformément à l'article 23 du règlement (UE) 2022/2065.
 
-> **Portée exacte de cette clause.** Elle organise les responsabilités entre l'Éditeur et ses Utilisateurs. Elle **ne peut pas** être opposée à un titulaire de droits tiers, qui n'est pas partie aux présentes : la protection de l'Éditeur à son égard résulte de son **statut d'hébergeur** (article 6 de la LCEN, articles 6 et 8 du règlement (UE) 2022/2065 — absence d'obligation générale de surveillance), laquelle est **subordonnée au retrait prompt des contenus manifestement illicites dès leur connaissance effective**. Aucune stipulation contractuelle ne remplace cette diligence.
+> **Portée exacte de cette clause.** Elle organise les responsabilités entre l'Éditeur et ses Utilisateurs. Elle **ne peut pas** être opposée à un titulaire de droits tiers, qui n'est pas partie aux présentes : la protection de l'Éditeur à son égard résulte de son **statut d'hébergeur** (article 6 de la LCEN, articles 6 et 8 du règlement (UE) 2022/2065 : absence d'obligation générale de surveillance), laquelle est **subordonnée au retrait prompt des contenus manifestement illicites dès leur connaissance effective**. Aucune stipulation contractuelle ne remplace cette diligence.
 
-## Article 8 — Contenus des Utilisateurs et droits de propriété intellectuelle
+## Article 8 : Contenus des Utilisateurs et droits de propriété intellectuelle
 
 ### 8.1 L'Utilisateur reste titulaire de ses droits
 
@@ -134,7 +134,7 @@ L'Éditeur **réserve expressément**, au nom et pour le compte des Utilisateurs
 
 L'Éditeur n'utilise pas les Contenus des Utilisateurs pour entraîner, ajuster ou évaluer un système d'intelligence artificielle. Toute évolution sur ce point ferait l'objet d'une information préalable et d'un recueil de consentement distinct.
 
-## Article 9 — Modération, signalement, sanctions et recours
+## Article 9 : Modération, signalement, sanctions et recours
 
 Le Service permettant à des tiers de publier des contenus, l'Éditeur applique le règlement (UE) 2022/2065 (« DSA »).
 
@@ -160,28 +160,28 @@ L'Utilisateur dispose d'un **délai de six (6) mois** à compter de la notificat
 
 L'Utilisateur peut soumettre le litige à un organe de règlement extrajudiciaire certifié (article 21 du DSA) et, en toute hypothèse, saisir la juridiction compétente.
 
-## Article 10 — Projets collaboratifs, groupe et gouvernance
+## Article 10 : Projets collaboratifs, groupe et gouvernance
 
 ### 10.1 Rôles
 
-Un Projet réunit des membres pouvant exercer les rôles de chef·fe de groupe, co-chef·fe ou membre, assortis de permissions distinctes. Un Projet comporte à tout moment au moins un chef·fe de groupe.
+Un Projet réunit des membres pouvant exercer les rôles de responsable de groupe, co-responsable ou membre, assortis de permissions distinctes. Un Projet comporte à tout moment au moins une personne responsable de groupe.
 
 ### 10.2 Principe directeur
 
 **Une modification de la composition ou des droits d'un Groupe produit ses effets pour l'avenir ; elle ne réécrit pas le passé.** Ce principe se décline ainsi :
 
-- **Répartition des revenus** — lorsque des fonctionnalités payantes seront ouvertes, les sommes sont réparties selon la clé de répartition **en vigueur au moment où elles ont été perçues**. Une modification ultérieure de cette clé est sans effet sur les sommes déjà acquises.
-- **Modification de la clé de répartition** — toute modification qui **réduit** la part d'un membre requiert l'accord exprès de celui-ci. Une modification ne réduisant la part d'aucun membre prend effet immédiatement.
-- **Exclusion et départ** — l'exclusion d'un membre ou son départ volontaire n'emporte **ni renonciation aux sommes déjà acquises, ni suppression des crédits** mentionnés à l'article 8.3.
-- **Décisions entre pairs** — la rétrogradation ou l'exclusion d'un chef·fe ou co-chef·fe requiert son accord ou celui de l'ensemble des autres chef·fes.
-- **Non-auto-attribution** — un membre ne peut s'attribuer une permission ou un rôle qu'il ne détient pas.
-- **Traçabilité** — toute modification de rôle, de permission ou de clé de répartition est consignée dans un historique consultable par l'ensemble des membres du Groupe.
+- **Répartition des revenus** : lorsque des fonctionnalités payantes seront ouvertes, les sommes sont réparties selon la clé de répartition **en vigueur au moment où elles ont été perçues**. Une modification ultérieure de cette clé est sans effet sur les sommes déjà acquises.
+- **Modification de la clé de répartition** : toute modification qui **réduit** la part d'un membre requiert l'accord exprès de celui-ci. Une modification ne réduisant la part d'aucun membre prend effet immédiatement.
+- **Exclusion et départ** : l'exclusion d'un membre ou son départ volontaire n'emporte **ni renonciation aux sommes déjà acquises, ni suppression des crédits** mentionnés à l'article 8.3.
+- **Décisions entre pairs** : la rétrogradation ou l'exclusion d'une personne responsable ou co-responsable requiert son accord ou celui de l'ensemble des autres responsables.
+- **Non-auto-attribution** : un membre ne peut s'attribuer une permission ou un rôle qu'il ne détient pas.
+- **Traçabilité** : toute modification de rôle, de permission ou de clé de répartition est consignée dans un historique consultable par l'ensemble des membres du Groupe.
 
 ### 10.3 Droits sur l'Œuvre commune
 
 Les présentes ne règlent pas la titularité des droits entre coauteurs. Il appartient aux membres d'un Groupe de convenir entre eux du régime applicable à l'Œuvre (œuvre de collaboration, œuvre collective, ou autre) et des conditions d'exploitation. Le Service met à leur disposition un espace destiné à formaliser cet accord.
 
-## Article 11 — Responsabilité
+## Article 11 : Responsabilité
 
 L'Éditeur agit en qualité d'hébergeur des Contenus au sens de l'article 6 de la LCEN. Il n'exerce aucun contrôle a priori sur les Contenus et n'est responsable de ceux-ci que dans les conditions prévues par la loi, à compter de la connaissance effective de leur caractère manifestement illicite.
 
@@ -191,7 +191,7 @@ La responsabilité de l'Éditeur ne peut être engagée en cas d'indisponibilit�
 
 **Aucune stipulation des présentes n'a pour effet d'exclure ou de limiter la responsabilité de l'Éditeur en cas de dol, de faute lourde, de dommage corporel, ou dans les cas où la loi l'interdit.**
 
-## Article 12 — Durée, suspension, résiliation
+## Article 12 : Durée, suspension, résiliation
 
 Les CGU s'appliquent tant que l'Utilisateur dispose d'un Compte.
 
@@ -201,17 +201,17 @@ Les CGU s'appliquent tant que l'Utilisateur dispose d'un Compte.
 
 **Effets de la fin du Compte** : les données personnelles sont traitées selon la Politique de confidentialité ; les Contenus publiés sont retirés du Service, à l'exception (i) des crédits d'auteur maintenus au titre de l'article 8.3, (ii) des Contenus intégrés à une Œuvre collaborative, qui demeurent accessibles aux autres membres du Groupe dans les conditions dont ils ont convenu, et (iii) des éléments dont la conservation est imposée par la loi.
 
-## Article 13 — Modification des CGU
+## Article 13 : Modification des CGU
 
 L'Éditeur peut modifier les présentes. Toute modification est portée à la connaissance de l'Utilisateur **[DELAI_PREAVIS_MODIFICATION] avant son entrée en vigueur**, par [MOYEN_INFORMATION_MODIFICATION].
 
 L'Utilisateur qui refuse les nouvelles conditions peut **supprimer son Compte sans frais ni pénalité** avant leur entrée en vigueur. À défaut, la poursuite de l'utilisation du Service après cette date vaut acceptation.
 
-## Article 14 — Données personnelles
+## Article 14 : Données personnelles
 
 Les traitements mis en œuvre sont décrits dans la [Politique de confidentialité](./politique-de-confidentialite.md), qui fait partie intégrante des présentes.
 
-## Article 15 — Droit applicable et litiges
+## Article 15 : Droit applicable et litiges
 
 Les présentes sont régies par le **droit français**.
 
@@ -219,4 +219,4 @@ En cas de litige, l'Utilisateur adresse une réclamation préalable à [EMAIL_RE
 
 ---
 
-**Avertissement** — Ce document est un modèle rédigé à titre informatif, sur la base du droit français en vigueur au [DATE_MISE_A_JOUR]. Il ne constitue pas une consultation juridique et n'engage pas la responsabilité de son rédacteur. Avant toute mise en ligne, faites-le relire par un avocat ou une organisation professionnelle compétente.
+**Avertissement** : ce document est un modèle rédigé à titre informatif, sur la base du droit français en vigueur au [DATE_MISE_A_JOUR]. Il ne constitue pas une consultation juridique et n'engage pas la responsabilité de son rédacteur. Avant toute mise en ligne, faites-le relire par un avocat ou une organisation professionnelle compétente.

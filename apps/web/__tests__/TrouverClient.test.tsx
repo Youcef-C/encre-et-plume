@@ -88,15 +88,22 @@ beforeEach(() => {
 });
 
 describe('TrouverClient', () => {
-  it('renders the header title and subtitle verbatim', async () => {
+  it('renders the header title and the live profile count (redesign P4)', async () => {
+    (api.getPartners as ReturnType<typeof vi.fn>).mockResolvedValue(ok([partner()], 216));
+    renderClient();
+    expect(await screen.findByRole('heading', { name: 'Trouver des partenaires' })).toBeInTheDocument();
+    expect(await screen.findByText('216 profils ouverts à une collaboration')).toBeInTheDocument();
+  });
+
+  it('"Tout effacer" clears every filter and refetches unfiltered', async () => {
     (api.getPartners as ReturnType<typeof vi.fn>).mockResolvedValue(ok([partner()]));
     renderClient();
-    expect(await screen.findByRole('heading', { name: 'Trouver un·e partenaire' })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Scénaristes & dessinateur·rices — parcourez les portfolios ou laissez l'algorithme suggérer.",
-      ),
-    ).toBeInTheDocument();
+    await screen.findByText('Théo M.');
+    await userEvent.click(screen.getByRole('button', { name: 'Dessin' }));
+    await waitFor(() => expect(lastQuery().get('role')).toBe('dessinateur'));
+    await userEvent.click(screen.getByRole('button', { name: 'Tout effacer' }));
+    await waitFor(() => expect(lastQuery().toString()).toBe(''));
+    expect(screen.getByRole('button', { name: 'Dessin' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('sends no viewerRole and no region param (round-2 contract)', async () => {
@@ -128,7 +135,7 @@ describe('TrouverClient', () => {
     renderClient();
     await screen.findByText('Théo M.');
     const filters = screen.getByRole('group', { name: 'Je cherche :' });
-    await userEvent.click(within(filters).getByRole('button', { name: 'Dessinateur·rice' }));
+    await userEvent.click(within(filters).getByRole('button', { name: 'Dessin' }));
     await waitFor(() => expect(lastQuery().get('role')).toBe('dessinateur'));
   });
 
@@ -155,7 +162,7 @@ describe('TrouverClient', () => {
     renderClient();
     await screen.findByText('Théo M.');
     const filters = screen.getByRole('group', { name: 'Je cherche :' });
-    const chip = within(filters).getByRole('button', { name: 'Scénariste' });
+    const chip = within(filters).getByRole('button', { name: 'Scénario' });
     await userEvent.click(chip);
     await waitFor(() => expect(lastQuery().get('role')).toBe('scenariste'));
     await userEvent.click(chip);
@@ -166,7 +173,7 @@ describe('TrouverClient', () => {
     (api.getPartners as ReturnType<typeof vi.fn>).mockResolvedValue(ok([]));
     renderClient();
     expect(
-      await screen.findByText('Aucun·e partenaire ne correspond à ces filtres.'),
+      await screen.findByText('Personne ne correspond à ces filtres.'),
     ).toBeInTheDocument();
   });
 
@@ -208,7 +215,7 @@ describe('TrouverClient', () => {
     expect(screen.getByText('Théo M.')).toBeInTheDocument();
   });
 
-  it('renders the "Appels à projets" band above the partner grid (owner §7)', async () => {
+  it('renders the "Appels à projets" panel in the aside, after the partner grid (redesign P4)', async () => {
     (api.getPartners as ReturnType<typeof vi.fn>).mockResolvedValue(ok([partner()]));
     (api.getCalls as ReturnType<typeof vi.fn>).mockResolvedValue({
       items: [
@@ -226,11 +233,9 @@ describe('TrouverClient', () => {
     renderClient();
     const heading = await screen.findByRole('heading', { name: 'Appels à projets' });
     const card = await screen.findByText('Théo M.');
-    // heading precedes the partner card in document order → band is above the grid
-    expect(heading.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // §10: a distinct "Partenaires" section heading separates the two zones, above the grid
-    const partenaires = screen.getByRole('heading', { name: 'Partenaires' });
-    expect(partenaires.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The redesign moves the calls preview into the right column, under Suggestions → after the grid.
+    expect(heading.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(await screen.findByText('« Lames de Brume »')).toBeInTheDocument();
   });
 
   it('has no "Je suis :" self-role section (removed per owner request)', async () => {
@@ -268,7 +273,7 @@ describe('TrouverClient', () => {
     });
     renderClient();
     const aside = await screen.findByRole('complementary', {
-      name: 'Suggestions — par affinité de style & genre',
+      name: 'Suggestions par affinité de style & genre',
     });
     const card = await screen.findByText('Théo M.');
     // grid card precedes the aside in document order (grid first, aside second — prototype order)
@@ -282,7 +287,7 @@ describe('TrouverClient', () => {
     await screen.findByText('Théo M.');
     await waitFor(() => expect(api.getMatchSuggestions).toHaveBeenCalledTimes(1));
     const filters = screen.getByRole('group', { name: 'Je cherche :' });
-    await userEvent.click(within(filters).getByRole('button', { name: 'Dessinateur·rice' }));
+    await userEvent.click(within(filters).getByRole('button', { name: 'Dessin' }));
     await waitFor(() => expect(lastQuery().get('role')).toBe('dessinateur'));
     // partners refetched, suggestions did not
     expect(api.getMatchSuggestions).toHaveBeenCalledTimes(1);

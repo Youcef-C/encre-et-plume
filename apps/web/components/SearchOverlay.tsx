@@ -16,7 +16,7 @@ interface Props {
   placeholder?: string;
 }
 
-const PLACEHOLDER_DEFAULT = 'Recherchez une œuvre, un·e créateur·rice…';
+const PLACEHOLDER_DEFAULT = 'Recherchez des œuvres, des artistes…';
 
 export default function SearchOverlay({ open, onClose, scope, placeholder }: Props) {
   useScrollLock(open);
@@ -125,9 +125,9 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
           width: '100%',
           maxWidth: 580,
           background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 8,
-          boxShadow: '6px 6px 0 var(--shadow)',
+          border: '1px solid var(--line)',
+          borderRadius: 4,
+          boxShadow: 'none',
           overflow: 'hidden',
           margin: '0 16px',
         }}
@@ -139,7 +139,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
             alignItems: 'center',
             gap: 10,
             padding: '12px 14px',
-            borderBottom: '2px solid var(--border)',
+            borderBottom: '1px solid var(--line)',
           }}
         >
           {/* Search icon */}
@@ -185,7 +185,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
             aria-label="Fermer la recherche"
             style={{
               background: 'none',
-              border: '1.5px solid var(--border)',
+              border: '1px solid var(--line)',
               borderRadius: 4,
               cursor: 'pointer',
               color: 'var(--ink2)',
@@ -209,11 +209,11 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
               <Link
                 href="/connexion"
                 onClick={onClose}
-                style={{ color: 'var(--accent)', fontWeight: 700, textDecoration: 'none' }}
+                style={{ color: 'var(--red-text)', fontWeight: 700, textDecoration: 'none' }}
               >
                 Connectez-vous
               </Link>{' '}
-              pour rechercher des œuvres, créateur·rices et illustrations.
+              pour rechercher des œuvres, artistes et illustrations.
             </p>
           )}
 
@@ -222,7 +222,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
             <p
               style={{ padding: '22px 18px', color: 'var(--ink2)', fontSize: 14, textAlign: 'center', margin: 0 }}
             >
-              Recherchez une œuvre, un·e créateur·rice…
+              Recherchez des œuvres, des artistes…
             </p>
           )}
 
@@ -242,7 +242,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
           {!is401 && status === 'error' && (
             <p
               role="alert"
-              style={{ padding: '22px 18px', textAlign: 'center', color: 'var(--accent)', fontSize: 14, margin: 0 }}
+              style={{ padding: '22px 18px', textAlign: 'center', color: 'var(--red-text)', fontSize: 14, margin: 0 }}
             >
               Une erreur est survenue
             </p>
@@ -318,7 +318,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
                             borderRadius: '50%',
                             objectFit: 'cover',
                             flexShrink: 0,
-                            border: '2px solid var(--border)',
+                            border: '1px solid var(--line)',
                           }}
                         />
                       ) : (
@@ -329,7 +329,7 @@ export default function SearchOverlay({ open, onClose, scope, placeholder }: Pro
                             width: 30,
                             height: 30,
                             borderRadius: '50%',
-                            border: '2px solid var(--border)',
+                            border: '1px solid var(--line)',
                             background: 'var(--tone)',
                             backgroundImage: 'radial-gradient(var(--ink) 1.4px, transparent 1.5px)',
                             backgroundSize: '5px 5px',

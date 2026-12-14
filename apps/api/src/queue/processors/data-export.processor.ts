@@ -32,7 +32,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
     });
 
     if (!exportRow) {
-      this.logger.warn(`DataExport ${exportId} not found — skipping`);
+      this.logger.warn(`DataExport ${exportId} not found, skipping`);
       return;
     }
 
@@ -40,7 +40,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
 
     // Idempotent: already completed
     if (row['status'] === 'ready') {
-      this.logger.debug(`DataExport ${exportId} already ready — idempotent skip`);
+      this.logger.debug(`DataExport ${exportId} already ready, idempotent skip`);
       return;
     }
 
@@ -79,20 +79,20 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       };
 
       const README = [
-        'Encre & Plume — Export de données personnelles',
+        'Encre & Plume : export de données personnelles',
         'RGPD art. 20 (portabilité) & art. 17 (effacement)',
         '',
         'Ce fichier contient vos données personnelles au format JSON.',
         '',
         'Fichiers inclus :',
-        '  account.json      — Informations de compte',
-        '  profile.json      — Profil public',
-        '  portfolio.json    — Éléments de portfolio',
-        '  consents.json     — Historique des consentements',
-        '  notifications.json — Notifications reçues',
-        '  media-manifest.json — Métadonnées des médias (pas les fichiers bruts)',
-        '  support-tickets.json — Messages au support',
-        '  events.json       — Évènements de mesure d\'audience associés à votre compte',
+        '  account.json : informations de compte',
+        '  profile.json : profil public',
+        '  portfolio.json : éléments de portfolio',
+        '  consents.json : historique des consentements',
+        '  notifications.json : notifications reçues',
+        '  media-manifest.json : métadonnées des médias (pas les fichiers bruts)',
+        '  support-tickets.json : messages au support',
+        '  events.json : évènements de mesure d\'audience associés à votre compte',
         '',
         // seam: future files (works, chapters, comments, reviews, messages, subscriptions,
         // donations, action-log) added as their epics land — no placeholders emitted.

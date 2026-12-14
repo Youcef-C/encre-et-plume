@@ -1,8 +1,11 @@
-// Theme picker is disabled for now: light mode is forced everywhere.
-// The full F-6 picker test suite (light/dark/system, account sync) lives in git history.
+// The app follows the system light/dark setting (owner, 2026-12-13): no picker, data-theme="system",
+// and globals.css applies the redesign's dark tokens under `prefers-color-scheme: dark`.
+// The old F-6 picker suite (light/dark/system, account sync) lives in git history.
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { ThemeProvider, useTheme } from '../lib/theme';
 
 function ThemeConsumer() {
@@ -15,34 +18,40 @@ function ThemeConsumer() {
   );
 }
 
-describe('ThemeProvider — forced light mode', () => {
-  it('always exposes theme "light"', () => {
+describe('ThemeProvider — follows the system setting', () => {
+  it('always exposes theme "system"', () => {
     render(
       <ThemeProvider>
         <ThemeConsumer />
-      </ThemeProvider>
+      </ThemeProvider>,
     );
-    expect(screen.getByTestId('theme').textContent).toBe('light');
+    expect(screen.getByTestId('theme').textContent).toBe('system');
   });
 
-  it('pins data-theme="light" on the document element', () => {
-    document.documentElement.dataset.theme = 'dark'; // stale cookie / old preference
+  it('pins data-theme="system" on the document element, whatever a stale cookie said', () => {
+    document.documentElement.dataset.theme = 'dark';
     render(
       <ThemeProvider>
         <ThemeConsumer />
-      </ThemeProvider>
+      </ThemeProvider>,
     );
-    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(document.documentElement.dataset.theme).toBe('system');
   });
 
-  it('setTheme is a no-op', async () => {
+  it('setTheme is a no-op (there is no picker)', async () => {
     render(
       <ThemeProvider>
         <ThemeConsumer />
-      </ThemeProvider>
+      </ThemeProvider>,
     );
     await userEvent.click(screen.getByRole('button', { name: 'Sombre' }));
-    expect(screen.getByTestId('theme').textContent).toBe('light');
-    expect(document.documentElement.dataset.theme).toBe('light');
+    expect(screen.getByTestId('theme').textContent).toBe('system');
+  });
+
+  it('the stylesheet swaps in the dark palette only under prefers-color-scheme: dark', () => {
+    const css = readFileSync(join(__dirname, '../app/globals.css'), 'utf8');
+    const dark = css.slice(css.indexOf('@media (prefers-color-scheme: dark)'));
+    expect(dark).toMatch(/:root\[data-theme="system"\]\s*\{[^}]*--paper: #1b1b1d;/);
+    expect(css).not.toMatch(/:root\[data-theme="dark"\]/);
   });
 });

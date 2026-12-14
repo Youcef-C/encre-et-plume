@@ -1,11 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  ANNOUNCEMENT_LABEL,
-  formatLikeCount,
-  growthLabel,
-  countdownLabel,
-  releaseDateLabel,
-} from '../lib/home';
+import { formatLikeCount, countdownLabel, publishedLabel } from '../lib/home';
 
 describe('formatLikeCount', () => {
   it('formats 8100 as "8,1k"', () => {
@@ -22,15 +16,6 @@ describe('formatLikeCount', () => {
   });
 });
 
-describe('growthLabel', () => {
-  it('formats a positive growth as "↑ 24%"', () => {
-    expect(growthLabel(24)).toBe('↑ 24%');
-  });
-  it('formats a negative growth with a down arrow', () => {
-    expect(growthLabel(-5)).toBe('↓ 5%');
-  });
-});
-
 describe('countdownLabel', () => {
   it('formats "dans 1 j" for a release 20 hours away (ceil to 1 day)', () => {
     const now = new Date('2026-06-18T22:00:00.000Z');
@@ -42,16 +27,22 @@ describe('countdownLabel', () => {
   });
 });
 
-describe('releaseDateLabel', () => {
-  it('formats an ISO date as "VEN. 19 JUIN · 18:00" (UTC, uppercase, French)', () => {
-    expect(releaseDateLabel('2026-06-19T18:00:00.000Z')).toBe('VEN. 19 JUIN · 18:00');
+describe('publishedLabel', () => {
+  // Local-time dates (no Z): the label counts the viewer's calendar days.
+  const now = new Date(2026, 11, 13, 15, 0);
+  it('says « publié ce matin » for a morning release today', () => {
+    expect(publishedLabel(new Date(2026, 11, 13, 7, 30).toISOString(), now)).toBe('publié ce matin');
   });
-});
-
-describe('ANNOUNCEMENT_LABEL', () => {
-  it('maps each announcement type to its verbatim French tag', () => {
-    expect(ANNOUNCEMENT_LABEL.concours).toBe('Concours');
-    expect(ANNOUNCEMENT_LABEL.a_chaud).toBe('À chaud');
-    expect(ANNOUNCEMENT_LABEL.evenement).toBe('Événement');
+  it("says « publié aujourd'hui » for an afternoon release today", () => {
+    expect(publishedLabel(new Date(2026, 11, 13, 14, 0).toISOString(), now)).toBe("publié aujourd'hui");
+  });
+  it('says « publié hier » across midnight', () => {
+    expect(publishedLabel(new Date(2026, 11, 12, 23, 50).toISOString(), now)).toBe('publié hier');
+  });
+  it('counts days within the week', () => {
+    expect(publishedLabel(new Date(2026, 11, 9, 10, 0).toISOString(), now)).toBe('publié il y a 4 jours');
+  });
+  it('falls back to the date after a week', () => {
+    expect(publishedLabel(new Date(2026, 8, 9, 10, 0).toISOString(), now)).toBe('publié le 9 septembre');
   });
 });

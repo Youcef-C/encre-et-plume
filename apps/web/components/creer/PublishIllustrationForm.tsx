@@ -4,6 +4,9 @@
 // A single on-brand page: Titre (required), Illustration drop (F-10), Catégorie, Genres, Description,
 // and the "Ajouter à une collection" multiselect (own collections + inline "＋ Nouvelle collection").
 // CS-3 later replaces this with the full 4-step wizard (crop/planches/hashtags/outils/licence…).
+// Redesign P18 « Publier une illustration » (Détails step): drop zone first, Titre | Catégorie side by
+// side, Genres, Hashtags, Description, then Ajouter à une collection | Lier à un concours — 10px
+// tracked labels, --surface2 inputs, 16px rhythm. The two-up rows wrap to one column when narrow.
 import { forwardRef, useEffect, useImperativeHandle, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
@@ -28,26 +31,31 @@ import NewCollectionForm from '../collections/NewCollectionForm';
 import SoutienFields, { EMPTY_SOUTIEN, soutienToRequest, type SoutienValue } from './SoutienFields';
 
 const label: React.CSSProperties = {
-  fontSize: 12,
+  fontSize: 10,
   fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.02em',
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
   display: 'block',
   marginBottom: 6,
 };
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '10px 12px',
-  fontSize: 14,
+  fontSize: 13,
   fontFamily: 'inherit',
-  background: 'var(--card)',
+  background: 'var(--surface2)',
   color: 'var(--ink)',
   boxSizing: 'border-box',
 };
-const field = { marginBottom: 18 };
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '8px 0 0' };
+// OnBrandSelect triggers read as the same --surface2 field as the inputs (P18 « Catégorie »).
+const selectStyle: React.CSSProperties = { background: 'var(--surface2)', padding: '10px 12px', fontSize: 13, fontWeight: 400 };
+const field: React.CSSProperties = { minWidth: 0 };
+// Two-up row (Titre | Catégorie, Collection | Concours): 1fr 1fr as drawn, one column when narrow.
+const pair: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: '8px 0 0' };
 
 export type PublishIllustrationHandle = { submit: () => void };
 
@@ -63,7 +71,9 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
   section?: 'all' | 'details' | 'soutien';
   hideSubmit?: boolean;
   onStatusChange?: (s: { pending: boolean; uploadBusy: boolean }) => void;
-}>(function PublishIllustrationForm({ embedded = false, section = 'all', hideSubmit = false, onStatusChange }, ref) {
+  /** The wizard's « Aperçu galerie » mirrors the title as it is typed. */
+  onTitleChange?: (title: string) => void;
+}>(function PublishIllustrationForm({ embedded = false, section = 'all', hideSubmit = false, onStatusChange, onTitleChange }, ref) {
   const router = useRouter();
   const showDetails = section !== 'soutien';
   const showPublish = section !== 'details'; // Soutien fields live here (with the submit unless hidden)
@@ -156,12 +166,27 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
   }, [pending, uploadBusy, onStatusChange]);
 
   return (
-    <div style={embedded ? { padding: 0 } : { maxWidth: 640, margin: '0 auto', padding: '28px 28px 80px' }}>
-      {!embedded && <h1 style={{ fontSize: 40, textTransform: 'uppercase', margin: '0 0 22px' }}>Publier une illustration</h1>}
+    <div style={embedded ? { padding: 0 } : { maxWidth: 640, margin: '0 auto', padding: '26px 24px 48px' }}>
+      {!embedded && (
+        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 38, lineHeight: 0.94, textTransform: 'uppercase', margin: '0 0 20px' }}>
+          Publier une illustration
+        </h1>
+      )}
 
       {/* Kept MOUNTED across wizard steps (hidden, not unmounted) so an in-flight UploadControl upload
           and its mediaId survive the Détails → Soutien step switch. */}
-      <div style={{ display: showDetails ? undefined : 'none' }}>
+      <div style={{ display: showDetails ? 'flex' : 'none', flexDirection: 'column', gap: 16, marginBottom: showPublish ? 16 : 0 }}>
+      {/* Illustration (F-10) — the redesign opens the step on the drop zone. */}
+      <div style={field}>
+        <UploadControl
+          kind="illustration"
+          label="Déposez l’illustration"
+          onBusyChange={setUploadBusy}
+          onUploaded={(m: MediaResponse) => setMediaId(m.id)}
+        />
+      </div>
+
+      <div style={pair}>
       {/* Titre */}
       <div style={field}>
         <label htmlFor="pub-title" style={label}>
@@ -170,7 +195,10 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
         <input
           id="pub-title"
           value={title}
-          onChange={(e) => setTitle(e.target.value)}
+          onChange={(e) => {
+            setTitle(e.target.value);
+            onTitleChange?.(e.target.value);
+          }}
           maxLength={120}
           placeholder="Titre de l’illustration"
           style={inputStyle}
@@ -184,16 +212,6 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
         )}
       </div>
 
-      {/* Illustration (F-10) */}
-      <div style={field}>
-        <UploadControl
-          kind="illustration"
-          label="Déposez l’illustration"
-          onBusyChange={setUploadBusy}
-          onUploaded={(m: MediaResponse) => setMediaId(m.id)}
-        />
-      </div>
-
       {/* Catégorie */}
       <div style={field}>
         <label htmlFor="pub-category" style={label}>
@@ -201,6 +219,7 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
         </label>
         <OnBrandSelect
           id="pub-category"
+          style={selectStyle}
           value={category}
           onChange={(e) => setCategory(e.target.value as GalleryCategoryKey)}
           aria-label="Catégorie"
@@ -211,6 +230,7 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
             </option>
           ))}
         </OnBrandSelect>
+      </div>
       </div>
 
       {/* Genres */}
@@ -253,6 +273,7 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
         />
       </div>
 
+      <div style={pair}>
       {/* Ajouter à une collection */}
       <div style={field}>
         <span style={label}>Ajouter à une collection</span>
@@ -263,22 +284,7 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
             values={collectionIds}
             onChange={setCollectionIds}
           />
-          <button
-            type="button"
-            onClick={() => setNewOpen(true)}
-            className="ep-btn-primary"
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              border: '2px solid var(--ink)',
-              borderRadius: 5,
-              padding: '8px 13px',
-              minHeight: 44,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              boxShadow: '2px 2px 0 var(--shadow)',
-            }}
-          >
+          <button type="button" onClick={() => setNewOpen(true)} className="ep-btn-secondary" style={{ fontSize: 12, padding: '9px 13px', minHeight: 44 }}>
             ＋ Nouvelle collection
           </button>
         </div>
@@ -301,15 +307,16 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
         <label htmlFor="pub-contest" style={label}>
           Lier à un concours
         </label>
-        <OnBrandSelect id="pub-contest" value={contestId} onChange={(e) => setContestId(e.target.value)} aria-label="Lier à un concours">
+        <OnBrandSelect id="pub-contest" style={selectStyle} value={contestId} onChange={(e) => setContestId(e.target.value)} aria-label="Lier à un concours">
           <option value="">Aucun concours</option>
           {contest && (
             <option value={contest.id}>
-              {contest.category} · {contest.title}
+              {`${contest.category} : ${contest.title}`}
             </option>
           )}
         </OnBrandSelect>
-        {!contest && <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '6px 0 0' }}>Aucun concours ouvert</p>}
+        {!contest && <p style={{ fontSize: 11, color: 'var(--muted2)', margin: '6px 0 0' }}>Aucun concours ouvert</p>}
+      </div>
       </div>
 
       {newOpen && (
@@ -328,12 +335,14 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
       {/* Soutien · optionnel (CS-1 induced). Embedded, the wizard's step heading titles this section,
           so drop the fieldset chrome to avoid a duplicate "Soutien · optionnel" heading. */}
       {embedded ? (
-        <div style={{ marginBottom: 18 }}>
+        <div style={{ marginBottom: 16 }}>
           <SoutienFields value={soutien} onChange={setSoutien} />
         </div>
       ) : (
-        <fieldset style={{ border: '2px solid var(--ink)', borderRadius: 8, padding: '12px 14px', margin: '0 0 18px' }}>
-          <legend style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>Soutien · optionnel</legend>
+        <fieldset style={{ border: 'none', borderTop: '1px solid var(--line)', padding: '16px 0 0', margin: '0 0 16px' }}>
+          <legend style={{ fontSize: 13, fontWeight: 700, padding: '0 8px 0 0' }}>
+            Soutien <span style={{ color: 'var(--red-text)', fontWeight: 400, marginLeft: '0.3em' }}>optionnel</span>
+          </legend>
           <SoutienFields value={soutien} onChange={setSoutien} />
         </fieldset>
       )}
@@ -357,17 +366,7 @@ const PublishIllustrationForm = forwardRef<PublishIllustrationHandle, {
           onClick={() => void handleSubmit()}
           disabled={pending || uploadBusy}
           className="ep-btn-primary"
-          style={{
-            fontSize: 15,
-            fontWeight: 700,
-            borderRadius: 8,
-            padding: '12px 22px',
-            minHeight: 44,
-            cursor: 'pointer',
-            boxShadow: '4px 4px 0 var(--shadow)',
-            fontFamily: 'inherit',
-            opacity: pending || uploadBusy ? 0.6 : 1,
-          }}
+          style={{ fontSize: 12, padding: '11px 18px', minHeight: 44 }}
         >
           {pending ? 'Publication…' : 'Publier'}
         </button>

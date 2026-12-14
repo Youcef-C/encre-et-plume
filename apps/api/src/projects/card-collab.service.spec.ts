@@ -295,7 +295,7 @@ describe('CardCollabService', () => {
           type: 'mention',
           refId: 'proj-1',
           sourceUserId: 'acc-me',
-          message: 'Vous avez été mentionné·e sur « Page 1 »',
+          message: 'Nouvelle mention sur « Page 1 »',
         }),
       );
     });

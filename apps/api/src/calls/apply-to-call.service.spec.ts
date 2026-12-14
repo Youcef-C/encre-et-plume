@@ -326,7 +326,7 @@ describe('CallsService.apply — MC-4X role gate + derived appliedAs', () => {
   it('403s (exact FR message) when a single-role call seeks dessinateur and the applicant lacks it', async () => {
     setup(['scenariste'], ['dessinateur']);
     await expect(service.apply('acc-applicant', 'call-1', sample())).rejects.toThrow(
-      new ForbiddenException('Cet appel recherche un·e dessinateur·rice — ce rôle ne fait pas partie de vos rôles de création.'),
+      new ForbiddenException('Cet appel recherche une personne au dessin. Ce rôle ne fait pas partie de vos rôles de création.'),
     );
     expect(prisma.application.create).not.toHaveBeenCalled();
   });
@@ -334,7 +334,7 @@ describe('CallsService.apply — MC-4X role gate + derived appliedAs', () => {
   it('403s (exact FR message) when a single-role call seeks scénariste and the applicant lacks it', async () => {
     setup(['dessinateur'], ['scenariste']);
     await expect(service.apply('acc-applicant', 'call-1', sample())).rejects.toThrow(
-      new ForbiddenException('Cet appel recherche un·e scénariste — ce rôle ne fait pas partie de vos rôles de création.'),
+      new ForbiddenException('Cet appel recherche une personne au scénario. Ce rôle ne fait pas partie de vos rôles de création.'),
     );
   });
 
@@ -343,7 +343,7 @@ describe('CallsService.apply — MC-4X role gate + derived appliedAs', () => {
     setup([], ['dessinateur', 'scenariste']);
     await expect(service.apply('acc-applicant', 'call-1', sample())).rejects.toThrow(
       new ForbiddenException(
-        'Cet appel recherche un·e dessinateur·rice ou un·e scénariste — aucun de ces rôles ne fait partie de vos rôles de création.',
+        'Cet appel recherche une personne au dessin ou au scénario. Aucun de ces rôles ne fait partie de vos rôles de création.',
       ),
     );
   });

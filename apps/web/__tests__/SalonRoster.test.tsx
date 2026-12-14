@@ -74,8 +74,8 @@ beforeEach(() => {
   vi.mocked(api.createBlock).mockResolvedValue({} as never);
 });
 
-describe('SalonRoster — user-icon trigger + count badge', () => {
-  it('renders a collapsed user-icon button (aria-expanded=false, no "Le Comptoir" in the name) with the count badge', async () => {
+describe('SalonRoster — « Présents » trigger + anchored list (redesign P9)', () => {
+  it('renders the « Présents » button (aria-expanded=false, no "Le Comptoir" in the name) with the member count in its label', async () => {
     vi.mocked(api.getSalonPresence).mockResolvedValue({
       count: 3,
       items: [self(), other(), other({ id: 'u-x', name: 'X', slug: 'x' })],
@@ -83,26 +83,41 @@ describe('SalonRoster — user-icon trigger + count badge', () => {
     renderRoster();
     const trigger = await screen.findByRole('button', { name: triggerName });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(trigger).toHaveTextContent('Présents');
     // Must NOT collide with the dock header button (mc11 `getByRole('button', {name:/Le Comptoir/})`).
     expect(trigger).not.toHaveAccessibleName(/Le Comptoir/);
-    // Badge === presence.count (self included).
-    expect(await within(trigger).findByText('3')).toBeInTheDocument();
+    // The label carries presence.count (self included).
+    await waitFor(() => expect(trigger).toHaveAccessibleName(/3 en ligne/));
     expect(screen.queryByRole('link', { name: /Voir le profil/ })).not.toBeInTheDocument();
   });
 
-  it('transforms the button into the list on toggle and persists the open state', async () => {
+  it('the same button toggles the list and the open state persists', async () => {
     renderRoster();
     const trigger = await screen.findByRole('button', { name: triggerName });
     await userEvent.click(trigger);
-    expect(screen.queryByRole('button', { name: triggerName })).not.toBeInTheDocument();
-    const closeBtn = await screen.findByRole('button', { name: 'Fermer la liste des membres' });
-    expect(closeBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(await screen.findByRole('region', { name: /Membres présents dans Le Comptoir/ })).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'Voir le profil de Léa B.' })).toBeInTheDocument();
     expect(sessionStorage.getItem('ep-salon-roster-open')).toBe('1');
 
-    await userEvent.click(closeBtn);
-    expect(await screen.findByRole('button', { name: triggerName })).toBeInTheDocument();
+    await userEvent.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('region', { name: /Membres présents/ })).not.toBeInTheDocument();
     expect(sessionStorage.getItem('ep-salon-roster-open')).toBe('0');
+  });
+
+  it('stays open on an outside click (live list while you chat) and closes on Escape, focus back on the button', async () => {
+    renderRoster();
+    const trigger = await screen.findByRole('button', { name: triggerName });
+    await userEvent.click(trigger);
+    await screen.findByRole('link', { name: 'Voir le profil de Léa B.' });
+
+    await userEvent.click(document.body);
+    expect(screen.getByRole('region', { name: /Membres présents/ })).toBeInTheDocument();
+
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('region', { name: /Membres présents/ })).not.toBeInTheDocument());
+    expect(trigger).toHaveFocus();
   });
 
   it('starts open when sessionStorage remembers it', async () => {
@@ -125,7 +140,7 @@ describe('SalonRoster — list, self row, filtering & live updates', () => {
     renderRoster();
     await screen.findByText('Léa B.');
     // Own row is shown and flagged, but you can't DM/block yourself.
-    expect(screen.getByText('· vous')).toBeInTheDocument();
+    expect(screen.getByText('vous')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Actions sur Camille R.' })).not.toBeInTheDocument();
     // Other members keep their actions menu.
     expect(screen.getByRole('button', { name: 'Actions sur Léa B.' })).toBeInTheDocument();
@@ -144,13 +159,13 @@ describe('SalonRoster — list, self row, filtering & live updates', () => {
   it('adds/removes rows live from salon:member:joined / :left and keeps the header count in sync', async () => {
     renderRoster();
     await screen.findByText('Léa B.');
-    expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
     await fire(WS_EVENTS.salonMemberJoined, { user: { id: 'u-noe', name: 'Noé P.', avatarUrl: null, slug: 'noe-p' } });
     expect(await screen.findByText('Noé P.')).toBeInTheDocument();
-    expect(screen.getByText(/3 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(screen.getByText(/3 au comptoir/)).toBeInTheDocument();
     await fire(WS_EVENTS.salonMemberLeft, { userId: 'u-lea' });
     await waitFor(() => expect(screen.queryByText('Léa B.')).not.toBeInTheDocument());
-    expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
     expect(api.getSalonPresence).toHaveBeenCalledTimes(1);
   });
 
@@ -160,16 +175,16 @@ describe('SalonRoster — list, self row, filtering & live updates', () => {
     await fire(WS_EVENTS.salonMemberJoined, { user: { id: 'me-1', name: 'Camille R.', avatarUrl: null, slug: 'camille-r' } });
     await fire(WS_EVENTS.salonMemberJoined, { user: { id: 'u-bloc', name: 'Bloqué', avatarUrl: null, slug: 'bloc' } });
     expect(screen.queryByText('Bloqué')).not.toBeInTheDocument();
-    expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
   });
 
   it('ignores the echo of my OWN leave (own membership is refetch-driven, not the WS echo)', async () => {
     renderRoster(); // presence includes my self row + Léa
-    await screen.findByText('· vous');
+    await screen.findByText('vous');
     await fire(WS_EVENTS.salonMemberLeft, { userId: 'me-1' });
     // My own row is NOT dropped by the echo — treated identically to the self join echo.
-    expect(screen.getByText('· vous')).toBeInTheDocument();
-    expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(screen.getByText('vous')).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
   });
 
   it('refetches presence when the membershipVersion signal changes (own Rejoindre)', async () => {
@@ -183,8 +198,8 @@ describe('SalonRoster — list, self row, filtering & live updates', () => {
       </SessionContext.Provider>,
     );
     await screen.findByText('Léa B.');
-    expect(screen.getByText(/1 en ligne dans Le Comptoir/)).toBeInTheDocument();
-    expect(screen.queryByText('· vous')).not.toBeInTheDocument();
+    expect(screen.getByText(/1 au comptoir/)).toBeInTheDocument();
+    expect(screen.queryByText('vous')).not.toBeInTheDocument();
 
     // Rejoindre → the dock bumps membershipVersion → the roster refetches (self appears + count up).
     rerender(
@@ -193,8 +208,8 @@ describe('SalonRoster — list, self row, filtering & live updates', () => {
       </SessionContext.Provider>,
     );
     await waitFor(() => expect(api.getSalonPresence).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('· vous')).toBeInTheDocument();
-    expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument();
+    expect(await screen.findByText('vous')).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
   });
 });
 
@@ -236,7 +251,7 @@ describe('SalonRoster — states', () => {
   it('shows your own row plus the empty-of-others message when alone', async () => {
     vi.mocked(api.getSalonPresence).mockResolvedValue({ count: 1, items: [self()] });
     renderRoster();
-    expect(await screen.findByText('· vous')).toBeInTheDocument();
+    expect(await screen.findByText('vous')).toBeInTheDocument();
     expect(screen.getByText("Personne d'autre pour le moment")).toBeInTheDocument();
   });
 

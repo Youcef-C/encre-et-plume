@@ -9,14 +9,14 @@ import { getLegalDocument } from '../../lib/api';
 import LegalPage from '../../components/LegalPage';
 
 export const metadata: Metadata = {
-  title: 'Charte de la communauté — Encre & Plume',
+  title: 'Charte de la communauté',
 };
 
 export default async function ChartePage() {
   try {
     const doc = await getLegalDocument('charte');
-    return <LegalPage doc={doc} />;
+    return <LegalPage kind="charte" doc={doc} />;
   } catch {
-    return <LegalPage error="Contenu indisponible pour le moment." />;
+    return <LegalPage kind="charte" error="Contenu indisponible pour le moment." />;
   }
 }

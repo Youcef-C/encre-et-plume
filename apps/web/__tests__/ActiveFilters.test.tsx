@@ -47,14 +47,14 @@ describe('ActiveFilters (DR-2 FE-5)', () => {
     const filters: CatalogQuery = { ...EMPTY_FILTERS, public: ['mature'] };
     render(<ActiveFilters filters={filters} onChange={vi.fn()} />);
     expect(screen.getByText('Mature')).toBeInTheDocument();
-    expect(screen.queryByText('Tous public')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tout public')).not.toBeInTheDocument();
   });
 
   it('renders both PUBLIC chips when both are selected (round 2b)', () => {
     const filters: CatalogQuery = { ...EMPTY_FILTERS, public: ['mature', '18plus'] };
     render(<ActiveFilters filters={filters} onChange={vi.fn()} />);
     expect(screen.getByText('Mature')).toBeInTheDocument();
-    expect(screen.getByText('+18')).toBeInTheDocument();
+    expect(screen.getByText('18+')).toBeInTheDocument();
   });
 
   it('removing a PUBLIC chip clears just that value (round 2b)', async () => {
@@ -62,7 +62,7 @@ describe('ActiveFilters (DR-2 FE-5)', () => {
     const onChange = vi.fn();
     const filters: CatalogQuery = { ...EMPTY_FILTERS, public: ['mature', '18plus'] };
     render(<ActiveFilters filters={filters} onChange={onChange} />);
-    await user.click(screen.getByRole('button', { name: 'Retirer le filtre +18' }));
+    await user.click(screen.getByRole('button', { name: 'Retirer le filtre 18+' }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ public: ['mature'] }));
   });
 });

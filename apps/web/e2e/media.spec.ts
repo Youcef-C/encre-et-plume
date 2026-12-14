@@ -188,7 +188,7 @@ test.describe('F-10 API round-trip', () => {
 // ─── UI smoke — UploadControl on the profile edit screen ─────────────────────
 
 test.describe('F-10 UI — upload control on profile edit', () => {
-  test('shows Photo de profil upload control in edit mode', async ({ page }) => {
+  test('shows the « Avatar » upload control in edit mode', async ({ page }) => {
     // Login via the UI (pattern from profile.spec.ts)
     await page.goto('/connexion');
     await page.getByLabel(/e-mail/i).fill(ACCOUNTS.UTILISATEUR.email);
@@ -201,12 +201,12 @@ test.describe('F-10 UI — upload control on profile edit', () => {
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: /Modifier le profil/i }).click({ timeout: 8_000 });
 
-    // UploadControl should show in edit mode
-    await expect(page.getByText('Photo de profil')).toBeVisible({ timeout: 5_000 });
+    // UploadControl should show in edit mode (P10 redesign: labelled « Avatar » under « Images »)
+    await expect(page.getByText('Avatar', { exact: true })).toBeVisible({ timeout: 5_000 });
     await expect(page.getByText('Glissez une image ou cliquez pour choisir')).toBeVisible();
     // The upload button is keyboard-operable and labelled.
     // exact:true so it doesn't also match the avatar lightbox button ("Voir la photo de profil … en grand").
-    const uploadBtn = page.getByRole('button', { name: 'Photo de profil', exact: true });
+    const uploadBtn = page.getByRole('button', { name: 'Avatar', exact: true });
     await expect(uploadBtn).toBeVisible();
   });
 
@@ -257,7 +257,7 @@ test.describe('F-10 UI — upload control on profile edit', () => {
     });
 
     // Crop modal must appear (role=dialog)
-    await expect(page.getByRole('dialog', { name: /Recadrer la photo de profil/ })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole('dialog', { name: /Recadrer l'avatar/ })).toBeVisible({ timeout: 5_000 });
     // Zoom slider present
     await expect(page.getByRole('slider', { name: /Zoom/ })).toBeVisible();
     // Cancel crop → idle state restored (scope to dialog to avoid ambiguity with profile edit cancel)
@@ -267,7 +267,7 @@ test.describe('F-10 UI — upload control on profile edit', () => {
 
   test('upload fixture image shows Optimisation… state (crop → upload)', async ({ page }) => {
     // Previously: this test went file → Optimisation… directly.
-    // After the crop enhancement the flow is: file → crop modal → Rogner → upload → Optimisation…
+    // After the crop enhancement the flow is: file → crop modal → Recadrer → upload → Optimisation…
     await page.goto('/connexion');
     await page.getByLabel(/e-mail/i).fill(ACCOUNTS.UTILISATEUR.email);
     await page.getByLabel(/mot de passe/i).fill(PASSWORD);
@@ -286,9 +286,9 @@ test.describe('F-10 UI — upload control on profile edit', () => {
       buffer: FIXTURE_50,
     });
 
-    // Wait for crop modal and for Rogner to be enabled (react-easy-crop fires onCropComplete after image loads)
+    // Wait for crop modal and for Recadrer to be enabled (react-easy-crop fires onCropComplete after image loads)
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 5_000 });
-    const rognerBtn = page.getByRole('button', { name: 'Rogner' });
+    const rognerBtn = page.getByRole('dialog').getByRole('button', { name: 'Recadrer', exact: true });
     await expect(rognerBtn).toBeEnabled({ timeout: 8_000 });
     await rognerBtn.click();
 

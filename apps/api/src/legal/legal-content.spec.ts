@@ -79,7 +79,7 @@ describe('legal-content (seed source loader)', () => {
 
   it('flags the remaining [PLACEHOLDER] tokens so the draft status is visible', () => {
     expect(byKind['mentions']!.content).toContain(
-      '<mark class="ep-legal-todo">[NOM_DE_LA_SOCIETE]</mark>',
+      '<mark class="ep-legal-todo">[NOM_HEBERGEUR_WEB]</mark>',
     );
   });
 

@@ -1,0 +1,65 @@
+/* Redesign P24 « Onboarding » — four question cards (2 × 2 at desktop, one column on phones), the
+   current one outlined red; the « C'est prêt » band once done. Mobile-first. */
+
+.ob-page {
+  padding: 0 14px 26px;
+}
+@media (min-width: 768px) {
+  .ob-page {
+    padding: 0 24px 26px;
+  }
+}
+
+.ob-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  justify-content: center;
+  align-items: flex-start;
+  /* Two 376px cards + the 18px gap: the drawn 2 × 2 grid. */
+  max-width: 770px;
+  margin: 0 auto;
+}
+.ob-card {
+  width: 100%;
+  max-width: 376px;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: center;
+}
+.ob-card--active {
+  outline: 2px solid var(--red);
+}
+
+/* The progress in the bar: « Étape 2 sur 4 », a 180px track, « Passer ». */
+.ob-track {
+  width: 180px;
+  height: 4px;
+  background: var(--line);
+  border-radius: 4px;
+  flex: 0 1 auto;
+  min-width: 40px;
+}
+@media (max-width: 560px) {
+  .ob-track {
+    width: 64px;
+  }
+}
+
+/* The « C'est prêt » band wraps under 768px: text, then avatars + CTA. */
+.ob-done {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+}
+
+@media (max-width: 767px) {
+  .ob-tap {
+    min-height: 44px;
+  }
+}

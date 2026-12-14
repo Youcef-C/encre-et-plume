@@ -1,0 +1,51 @@
+/* P19 Illustration — responsive reflow of the redesign (desktop frame = 1280px: artwork column +
+   a 296px aside). Mobile-first: one column, the aside drops under the artwork; side by side ≥901px. */
+.ep-illus-cols {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.ep-illus-aside { width: 100%; }
+@media (min-width: 901px) {
+  .ep-illus-cols { flex-direction: row; align-items: flex-start; }
+  .ep-illus-aside { width: 296px; flex-shrink: 0; }
+}
+/* One column: the action card + artist come right after the title/meta, the comments last
+   (the main column dissolves into the flex flow so its children can be re-ordered). */
+@media (max-width: 900px) {
+  .ep-illus-cols:has(.ep-illus-main) { gap: 14px; }
+  .ep-illus-main { display: contents !important; }
+  .ep-illus-comments { order: 1; }
+}
+
+/* Artwork box: 560px tall in the frame, shorter on a phone. */
+.ep-illus-art { height: 340px; }
+@media (min-width: 769px) {
+  .ep-illus-art { height: 560px; }
+}
+
+/* Tap targets ≥44px on a phone. */
+@media (max-width: 560px) {
+  .ep-illus-aside button,
+  .ep-illus-aside a.ep-btn-primary,
+  .ep-illus-aside a.ep-btn-secondary,
+  .ep-illus-composer button,
+  .ep-illus-composer input { min-height: 44px; }
+}
+
+/* Genre / hashtag chips: the app's red tag-chip hover (!important beats the inline chip fill). */
+.ep-illus-chip:hover {
+  background: var(--red) !important;
+  border-color: var(--red) !important;
+  color: #fff !important;
+}
+
+/* Dense modal/form buttons keep the redesign's 12px size on desktop, ≥44px tap targets on a phone. */
+@media (max-width: 560px) {
+  .ep-tap44 { min-height: 44px; }
+}
+
+/* « Aperçu galerie » aside on the edit page: 266px as in P18. */
+@media (min-width: 901px) {
+  .ep-illus-aside--narrow { width: 266px; }
+}

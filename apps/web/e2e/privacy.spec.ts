@@ -163,7 +163,7 @@ test('F14-E2E-2: /parametres shows "Paramètres" heading and "Mes données" sect
   // Section heading — use level:2 + exact to avoid matching <h3>Exporter mes données</h3>
   await expect(page.getByRole('heading', { level: 2, name: 'Mes données', exact: true })).toBeVisible();
   // Export block trigger
-  await expect(page.getByRole('button', { name: /télécharger mes données/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /demander l'export de mes données/i })).toBeVisible();
   // Deletion block trigger
   await expect(page.getByRole('button', { name: /supprimer mon compte/i })).toBeVisible();
   // "Paramètres" nav item in the header dropdown (F-14 FE header addition)
@@ -179,10 +179,10 @@ test('F14-E2E-3: export flow — idle → pending → ready → ZIP download lin
 
   // Initial state: idle
   await page.goto('/parametres');
-  await expect(page.getByRole('button', { name: /télécharger mes données/i })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('button', { name: /demander l'export de mes données/i })).toBeVisible({ timeout: 10_000 });
 
   // Click the export button
-  await page.getByRole('button', { name: /télécharger mes données/i }).click();
+  await page.getByRole('button', { name: /demander l'export de mes données/i }).click();
 
   // With WORKER_INLINE=true the job may complete before the next React render cycle, so
   // check for EITHER the pending text OR the download link (whichever comes first).
@@ -425,10 +425,9 @@ test('F14-E2E-9: correct password → redirect /compte-supprime "Votre compte a 
 
   // Must redirect to /compte-supprime
   await expect(page).toHaveURL(/\/compte-supprime/, { timeout: 15_000 });
-  // Verbatim heading
-  await expect(
-    page.getByRole('heading', { name: /votre compte a été supprimé\./i }),
-  ).toBeVisible({ timeout: 6_000 });
+  // Redesign P23 « Compte supprimé » card; the verbatim F-14 sentence is its first line.
+  await expect(page.getByRole('heading', { name: /compte supprimé/i })).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByText(/votre compte a été supprimé\./i)).toBeVisible();
   // Link back to home
   await expect(page.getByRole('link', { name: /retour à l'accueil/i })).toBeVisible();
 });
@@ -578,7 +577,7 @@ for (const vp of VIEWPORTS) {
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2); // 2px tolerance
 
     // Both buttons visible (not cut off)
-    await expect(page.getByRole('button', { name: /télécharger mes données/i })).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByRole('button', { name: /demander l'export de mes données/i })).toBeVisible({ timeout: 8_000 });
     await expect(page.getByRole('button', { name: /supprimer mon compte/i })).toBeVisible();
 
     // Open modal and check usable

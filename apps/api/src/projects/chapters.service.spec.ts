@@ -86,7 +86,7 @@ describe('ChaptersService', () => {
       $queryRaw: jest.fn().mockResolvedValue([CHAPTER({ id: 'ch-new', number: 1, title: 'Chapitre 1' })]),
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
-    service = new ChaptersService(prisma as unknown as PrismaService, assets);
+    service = new ChaptersService(prisma as unknown as PrismaService, assets, {} as never, {} as never);
   });
 
   // ── R3-3 · the ONE progress formula, shared by the API and the kanban board ──
@@ -552,5 +552,269 @@ describe('ChaptersService', () => {
     function sortedPositions(store: StoreRow[]): number[] {
       return store.map((p) => p.position).sort((a, b) => a - b);
     }
+  });
+
+  // ── Studio 5E « La fiche du chapitre » ──────────────────────────────────────
+  describe('Studio 5E fiche du chapitre', () => {
+    let media: { getForOwner: jest.Mock };
+    beforeEach(() => {
+      media = { getForOwner: jest.fn() };
+      service = new ChaptersService(prisma as unknown as PrismaService, assets, media as never, {} as never);
+    });
+
+    it('validates a chapter cover media (kind/ready/owner) and stores its URL; null clears it', async () => {
+      media.getForOwner.mockResolvedValue({ kind: 'cover', status: 'ready', variants: { web: 'https://cdn/ch.webp' } });
+      const res = await service.update('acc-yuki', 'ch-1', { coverImage: { mediaId: 'm1' } });
+      expect(media.getForOwner).toHaveBeenCalledWith('acc-yuki', 'm1');
+      expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({ coverImage: 'https://cdn/ch.webp' });
+      expect(res.coverImage).toBe('https://cdn/ch.webp');
+
+      await service.update('acc-yuki', 'ch-1', { coverImage: null });
+      expect(prisma.chapter.update.mock.calls[1][0].data).toEqual({ coverImage: null });
+    });
+
+    it('rejects a cover media of the wrong kind or not ready (400)', async () => {
+      media.getForOwner.mockResolvedValue({ kind: 'avatar', status: 'ready', variants: { web: 'x' } });
+      await expect(service.update('acc-yuki', 'ch-1', { coverImage: { mediaId: 'm1' } })).rejects.toThrow(BadRequestException);
+      media.getForOwner.mockResolvedValue({ kind: 'cover', status: 'pending', variants: {} });
+      await expect(service.update('acc-yuki', 'ch-1', { coverImage: { mediaId: 'm1' } })).rejects.toThrow(BadRequestException);
+      expect(prisma.chapter.update).not.toHaveBeenCalled();
+    });
+
+    it('stores chapter-only warnings (deduped) and refuses one outside CONTENT_WARNINGS', async () => {
+      await service.update('acc-yuki', 'ch-1', { warnings: ['Noyade', 'Noyade', 'Sexualité'] });
+      expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({ warnings: ['Noyade', 'Sexualité'] });
+      await expect(service.update('acc-yuki', 'ch-1', { warnings: ['Gore'] })).rejects.toThrow(BadRequestException);
+    });
+
+    it('normalizes tags like the work hashtags and trims the end note (blank → null)', async () => {
+      await service.update('acc-yuki', 'ch-1', { tags: ['#Quai nord', 'quai nord', 'Marée'], endNote: '  ' });
+      expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({ tags: ['quai nord', 'marée'], endNote: null });
+    });
+
+    it('sets the announced release date of an unpublished chapter', async () => {
+      const res = await service.update('acc-yuki', 'ch-1', { publishAt: '2099-09-30' });
+      expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({ publishAt: new Date('2099-09-30T00:00:00.000Z') });
+      expect(res.publishAt).toBe('2099-09-30T00:00:00.000Z');
+    });
+
+    it('refuses a past date (400) and any date on a published chapter (409)', async () => {
+      await expect(service.update('acc-yuki', 'ch-1', { publishAt: '2001-01-01' })).rejects.toThrow(BadRequestException);
+      await expect(service.update('acc-yuki', 'ch-1', { publishAt: 'demain' })).rejects.toThrow(BadRequestException);
+      prisma.chapter.findUnique.mockResolvedValue(CHAPTER({ status: 'published' }));
+      await expect(service.update('acc-yuki', 'ch-1', { publishAt: '2099-09-30' })).rejects.toThrow(ConflictException);
+      expect(prisma.chapter.update).not.toHaveBeenCalled();
+    });
+
+    it('403s a member without « Écriture » (same gate as every chapter write)', async () => {
+      await expect(service.update('acc-noa', 'ch-1', { endNote: 'Merci.' })).rejects.toThrow(ForbiddenException);
+    });
+  });
+});
+
+// ── Studio 5F « Publier » ──────────────────────────────────────────────────────────────────────────
+describe('ChaptersService · Studio 5F publish', () => {
+  let service: ChaptersService;
+  let prisma: any;
+  let queue: { enqueue: jest.Mock };
+
+  const READY = (o: Record<string, unknown> = {}) =>
+    CHAPTER({ coverImage: 'https://cdn.test/cover.webp', resume: 'r'.repeat(120), status: 'draft', publishAt: new Date('2026-01-01'), ...o });
+  const PUB_PAGE = (o: Record<string, unknown> = {}) => ({
+    id: 'page-1',
+    title: 'Planche 1',
+    stage: 'valide',
+    position: 0,
+    assetLinks: [{ asset: { kind: 'encrage', type: 'dessin', filename: 'p1.png', mediaId: 'm-1' } }],
+    corrections: [],
+    ...o,
+  });
+  const BODY = (o: Record<string, unknown> = {}) => ({
+    premium: false,
+    allowComments: true,
+    allowOffline: false,
+    readingVersion: false,
+    notifyFollowers: false,
+    ...o,
+  });
+
+  beforeEach(() => {
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    prisma = {
+      project: { findFirst: jest.fn().mockResolvedValue(PROJECT({ archivedAt: null })) },
+      chapter: {
+        findUnique: jest.fn().mockResolvedValue(READY()),
+        update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ ...READY(), ...data })),
+        count: jest.fn().mockResolvedValue(3),
+      },
+      page: {
+        findMany: jest.fn().mockResolvedValue([
+          PUB_PAGE(),
+          PUB_PAGE({
+            id: 'page-2',
+            title: 'Planche 2',
+            position: 1,
+            assetLinks: [
+              { asset: { kind: 'nemu', type: 'dessin', filename: 'n2.png', mediaId: 'm-n' } },
+              { asset: { kind: 'lettrage', type: 'dessin', filename: 'l2.png', mediaId: 'm-2' } },
+            ],
+          }),
+        ]),
+      },
+      media: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'm-1', bucketKey: 'asset/a/m-1.png', variants: { orig: 'asset/a/m-1.png', web: 'asset/a/m-1-web.webp' } },
+          { id: 'm-2', bucketKey: 'asset/a/m-2.png', variants: { orig: 'asset/a/m-2.png' } },
+        ]),
+      },
+      planche: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), createMany: jest.fn().mockResolvedValue({ count: 2 }) },
+      work: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+    };
+    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, queue as never);
+  });
+
+  it('publishes now: reader planches from the board pages in order, status published, options, work online', async () => {
+    const before = Date.now();
+    const res = await service.publish('acc-me', 'ch-1', BODY({ allowOffline: true, premium: true }));
+
+    expect(prisma.planche.deleteMany).toHaveBeenCalledWith({ where: { chapterId: 'ch-1' } });
+    // The web variant when the pipeline made one, else the original; caption = the planche title.
+    expect(prisma.planche.createMany.mock.calls[0][0].data).toEqual([
+      { workId: 'work-1', chapterId: 'ch-1', image: 'asset/a/m-1-web.webp', caption: 'Planche 1', order: 0 },
+      { workId: 'work-1', chapterId: 'ch-1', image: 'asset/a/m-2.png', caption: 'Planche 2', order: 1 },
+    ]);
+    const data = prisma.chapter.update.mock.calls[0][0].data;
+    expect(data).toMatchObject({ status: 'published', premium: true, allowComments: true, allowOffline: true, readingVersion: false });
+    expect(data.publishAt.getTime()).toBeGreaterThanOrEqual(before);
+    // The œuvre enters the catalog with its first chapter — only when it is not already online.
+    expect(prisma.work.updateMany).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: null }, data: { publishedAt: expect.any(Date) } });
+    expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 3 } });
+    expect(res).toMatchObject({ status: 'published', planches: 2 });
+    // Nothing to release later and nobody to tell.
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a past or omitted date publishes now; a future one schedules and enqueues the release at that time', async () => {
+    const res = await service.publish('acc-me', 'ch-1', BODY({ publishAt: '2001-01-01T10:00:00.000Z' }));
+    expect(res.status).toBe('published');
+
+    prisma.chapter.update.mockClear();
+    const at = new Date(Date.now() + 3_600_000);
+    const res2 = await service.publish('acc-me', 'ch-1', BODY({ publishAt: at.toISOString(), notifyFollowers: true }));
+    expect(prisma.chapter.update.mock.calls[0][0].data).toMatchObject({ status: 'scheduled', publishAt: at });
+    expect(res2).toMatchObject({ status: 'scheduled', publishAt: at.toISOString() });
+    const [queueName, , payload, opts] = queue.enqueue.mock.calls[0];
+    expect(queueName).toBe('maintenance');
+    expect(payload).toEqual({ chapterId: 'ch-1', publishAt: at.toISOString(), notifyFollowers: true });
+    expect(opts.delayMs).toBeGreaterThan(3_500_000);
+    expect(opts.idempotencyKey).toBe(`chapter-release-ch-1-${at.getTime()}`);
+  });
+
+  it('publishing now with « Prévenir les abonnés » enqueues the follower fan-out off the request path', async () => {
+    await service.publish('acc-me', 'ch-1', BODY({ notifyFollowers: true }));
+    const [queueName, , payload, opts] = queue.enqueue.mock.calls[0];
+    expect(queueName).toBe('maintenance');
+    expect(payload).toMatchObject({ chapterId: 'ch-1', notifyFollowers: true });
+    expect(opts.delayMs).toBeUndefined();
+  });
+
+  it('a queue outage never fails a committed publish', async () => {
+    queue.enqueue.mockRejectedValue(new Error('redis down'));
+    await expect(service.publish('acc-me', 'ch-1', BODY({ notifyFollowers: true }))).resolves.toMatchObject({ status: 'published' });
+  });
+
+  it('re-runs the checklist on the database: 409 with the blockers, nothing written', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(READY({ coverImage: null, resume: 'court' }));
+    prisma.page.findMany.mockResolvedValue([PUB_PAGE({ stage: 'encrage' })]);
+    const err = await service.publish('acc-me', 'ch-1', BODY()).catch((e) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse().blockers).toEqual(['planches', 'couverture', 'resume']);
+    expect(prisma.planche.createMany).not.toHaveBeenCalled();
+    expect(prisma.chapter.update).not.toHaveBeenCalled();
+  });
+
+  it('an empty chapter cannot be published, even as a « version de lecture »', async () => {
+    prisma.page.findMany.mockResolvedValue([]);
+    await expect(service.publish('acc-me', 'ch-1', BODY({ readingVersion: true }))).rejects.toThrow(ConflictException);
+  });
+
+  it('« version de lecture » lifts ONLY the non-validated-planches blocker', async () => {
+    prisma.page.findMany.mockResolvedValue([PUB_PAGE({ stage: 'encrage' })]);
+    await expect(service.publish('acc-me', 'ch-1', BODY({ readingVersion: true }))).resolves.toMatchObject({ status: 'published' });
+    expect(prisma.chapter.update.mock.calls[0][0].data.readingVersion).toBe(true);
+
+    // An open correction on the CURRENT version still blocks; one on a superseded version does not.
+    prisma.page.findMany.mockResolvedValue([
+      PUB_PAGE({ stage: 'encrage', corrections: [{ filedAgainstVersion: 2, asset: { currentVersion: 2 } }] }),
+    ]);
+    const err = await service.publish('acc-me', 'ch-1', BODY({ readingVersion: true })).catch((e) => e);
+    expect(err.getResponse().blockers).toEqual(['planches', 'corrections']);
+    prisma.page.findMany.mockResolvedValue([PUB_PAGE({ corrections: [{ filedAgainstVersion: 1, asset: { currentVersion: 2 } }] })]);
+    await expect(service.publish('acc-me', 'ch-1', BODY())).resolves.toMatchObject({ status: 'published' });
+  });
+
+  it('« Fichiers au bon format »: a planche with only a nemu or a non-web file blocks', async () => {
+    prisma.page.findMany.mockResolvedValue([
+      PUB_PAGE({ assetLinks: [{ asset: { kind: 'nemu', type: 'dessin', filename: 'n.png', mediaId: 'm-n' } }] }),
+    ]);
+    let err = await service.publish('acc-me', 'ch-1', BODY()).catch((e) => e);
+    expect(err.getResponse().blockers).toEqual(['fichiers']);
+    prisma.page.findMany.mockResolvedValue([
+      PUB_PAGE({ assetLinks: [{ asset: { kind: 'encrage', type: 'dessin', filename: 'p1.psd', mediaId: 'm-p' } }] }),
+    ]);
+    err = await service.publish('acc-me', 'ch-1', BODY()).catch((e) => e);
+    expect(err.getResponse().blockers).toEqual(['fichiers']);
+  });
+
+  it('is a leadership decision (CS-10 « Publier un chapitre »): a writer gets 403, a stranger 404', async () => {
+    await expect(service.publish('acc-yuki', 'ch-1', BODY())).rejects.toThrow(ForbiddenException);
+    await expect(service.publish('acc-stranger', 'ch-1', BODY())).rejects.toThrow(NotFoundException);
+    prisma.chapter.findUnique.mockResolvedValue(null);
+    await expect(service.publish('acc-me', 'ch-x', BODY())).rejects.toThrow(NotFoundException);
+    expect(prisma.chapter.update).not.toHaveBeenCalled();
+  });
+
+  it('409s an online chapter and an archived project; a scheduled one can be re-published', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(READY({ status: 'published' }));
+    await expect(service.publish('acc-me', 'ch-1', BODY())).rejects.toThrow(ConflictException);
+    prisma.chapter.findUnique.mockResolvedValue(READY({ status: 'scheduled' }));
+    prisma.project.findFirst.mockResolvedValue(PROJECT({ archivedAt: new Date() }));
+    await expect(service.publish('acc-me', 'ch-1', BODY())).rejects.toThrow(ConflictException);
+    prisma.project.findFirst.mockResolvedValue(PROJECT({ archivedAt: null }));
+    await expect(service.publish('acc-me', 'ch-1', BODY())).resolves.toMatchObject({ status: 'published' });
+  });
+
+  it('400s a date that is not a date', async () => {
+    await expect(service.publish('acc-me', 'ch-1', BODY({ publishAt: 'demain' }))).rejects.toThrow(BadRequestException);
+  });
+
+  describe('« Enregistrer le brouillon » (PATCH options)', () => {
+    beforeEach(() => {
+      prisma.project.findFirst.mockResolvedValue(PROJECT());
+      prisma.page.findMany.mockResolvedValue([]);
+      service = new ChaptersService(prisma as unknown as PrismaService, { thumbnailUrlsByMediaId: jest.fn().mockResolvedValue(new Map()) } as never, {} as never, queue as never);
+    });
+
+    it('stores the release options and a future date + time', async () => {
+      const at = new Date(Date.now() + 86_400_000).toISOString();
+      await service.update('acc-me', 'ch-1', { premium: true, allowComments: false, allowOffline: true, readingVersion: true, publishAt: at });
+      expect(prisma.chapter.update.mock.calls[0][0].data).toEqual({
+        premium: true,
+        allowComments: false,
+        allowOffline: true,
+        readingVersion: true,
+        publishAt: new Date(at),
+      });
+    });
+
+    it('the release options are leadership-only, like publishing', async () => {
+      await expect(service.update('acc-yuki', 'ch-1', { allowComments: false })).rejects.toThrow(ForbiddenException);
+      expect(prisma.chapter.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a date + time already past', async () => {
+      await expect(service.update('acc-me', 'ch-1', { publishAt: '2001-01-01T10:00:00.000Z' })).rejects.toThrow(BadRequestException);
+    });
   });
 });

@@ -6,7 +6,7 @@
  *   FE-2: "Notifications" dropdown entry navigates to /notifications
  *   FE-3: Inbox lists notifications newest-first with type, source, timestamp, read/unread state
  *   FE-4: Per-item mark-read and "Tout marquer comme lu"; badges decrement accordingly
- *   FE-5: States — unread (bold + dot), read (no dot), empty ("Aucune notification")
+ *   FE-5: States — unread (red dot; redesign P9 dropped the bold row), read (no dot), empty ("Aucune notification")
  *   FE-6: Badge counts announced via aria-label; items keyboard-focusable (buttons)
  *   BE-1: GET /notifications returns own rows only
  *   BE-2: GET /notifications/unread-counts returns per-area counts

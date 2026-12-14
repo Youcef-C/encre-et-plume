@@ -41,13 +41,25 @@ describe('MaintenanceProcessor (F-25)', () => {
     prisma = makePrisma();
     privacy = { purgeExpiredExports: jest.fn().mockResolvedValue(0) };
     media = { cleanupOrphans: jest.fn().mockResolvedValue(0) };
-    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never);
+    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never);
     jest.spyOn(processor['logger'], 'log').mockImplementation(() => undefined);
     jest.spyOn(processor['logger'], 'error').mockImplementation(() => undefined);
   });
 
   it('targets the maintenance queue', () => {
     expect(processor.queue).toBe('maintenance');
+  });
+
+  it('Studio 5F · a `chapter-release` job releases the chapter instead of running the sweeps', async () => {
+    prisma.chapter = {
+      findUnique: jest.fn().mockResolvedValue({ id: 'ch-1', workId: 'w-1', status: 'scheduled', publishAt: new Date(Date.now() - 1000) }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      count: jest.fn().mockResolvedValue(1),
+    };
+    prisma.work = { update: jest.fn().mockResolvedValue({}) };
+    await processor.process({ chapterId: 'ch-1', publishAt: new Date().toISOString(), notifyFollowers: false }, { name: 'chapter-release' } as Job);
+    expect(prisma.chapter.updateMany).toHaveBeenCalled();
+    expect(prisma.emailVerificationToken.findMany).not.toHaveBeenCalled();
   });
 
   // ── B4 · auth-tokens ────────────────────────────────────────────────────────

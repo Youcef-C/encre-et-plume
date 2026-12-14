@@ -106,17 +106,17 @@ test.describe('Œuvre work page', () => {
 
     await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeVisible();
     await expect(page.getByText("L'histoire d'un duo de mangakas.")).toBeVisible();
-    await expect(page.getByText('Ch. 1 — Sous la pluie')).toBeVisible();
-    await expect(page.getByText('ÉQUIPE CRÉATIVE')).toBeVisible();
-    await expect(page.getByText('Camille Roux')).toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    // Redesign P2: the team is credited in the hero (profile links), no ÉQUIPE CRÉATIVE card.
+    await expect(page.getByRole('link', { name: /Camille Roux/ })).toHaveAttribute('href', '/dr1-camille-roux');
   });
 
   test('expanding "Voir les 12 chapitres" reveals more rows', async ({ page }) => {
     await page.goto('/oeuvre/lames-de-brume');
-    await expect(page.getByText('Ch. 1 — Sous la pluie')).toBeVisible();
-    await expect(page.getByText('Ch. 4')).not.toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 4', { exact: true })).not.toBeVisible();
 
-    await page.getByRole('button', { name: 'Voir les 12 chapitres ▾' }).click();
+    await page.getByRole('button', { name: 'Voir les 12 chapitres' }).click();
     await expect(page.getByText('Ch. 12')).toBeVisible();
   });
 
@@ -130,6 +130,23 @@ test.describe('Œuvre work page', () => {
     await page.goto('/oeuvre/lames-de-brume');
     await page.getByRole('button', { name: "J'aime" }).click();
     await expect(page).toHaveURL('/connexion');
+  });
+
+  test('the hero ⋯ menu lists the redesign commands, Proposer une collab included', async ({ page }) => {
+    await page.goto('/oeuvre/lames-de-brume');
+    await page.getByRole('button', { name: /plus d'actions/i }).click();
+    for (const name of ['Partager le lien', 'Copier vers Ma liste', 'Marquer comme lu', "Signaler l'œuvre", 'Masquer cette série', 'Proposer une collab']) {
+      await expect(page.getByRole('menuitem', { name })).toBeVisible();
+    }
+  });
+
+  test('« Laisser un avis » opens the « Votre avis » modal; Annuler closes it', async ({ page }) => {
+    await page.goto('/oeuvre/lames-de-brume');
+    await page.getByRole('button', { name: 'Laisser un avis' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Votre avis' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialog).not.toBeVisible();
   });
 
   // F-24: the server wrapper calls `notFound()` when the work's metadata fetch 404s, so an unknown
@@ -227,7 +244,7 @@ test.describe('Œuvre work page — 18+ age gate (DR-10)', () => {
 
     const backdrop = page.getByTestId('age-gate-backdrop');
     await expect(backdrop).toHaveCSS('position', 'fixed');
-    await expect(backdrop).toHaveCSS('top', '69px');
+    await expect(backdrop).toHaveCSS('top', '60px');
     await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
     // The sticky navbar stays above/unaffected — still visible and clickable.
     await expect(page.getByRole('link', { name: 'Accueil' })).toBeVisible();
@@ -301,11 +318,12 @@ test.describe('Œuvre work page — resume (DR-11)', () => {
 
     const cta = page.getByRole('main').getByRole('link', { name: 'Reprendre la lecture' });
     await expect(cta).toBeVisible();
+    await expect(cta).toHaveText('Reprendre au ch. 4');
     await expect(cta).toHaveAttribute('href', '/lecteur/lames-de-brume?chapitre=4&page=12');
     // Scoped by aria-label: the page also renders an unrelated "Impression papier" funding-goal
     // progressbar (Sidebar) — a bare getByRole('progressbar') is ambiguous (strict-mode violation).
     await expect(page.getByRole('progressbar', { name: /^Progression/ })).toBeVisible();
-    await expect(page.getByText('Ch. 4 · Lames de Brume — page 12/28')).toBeVisible();
+    await expect(page.getByText('Ch. 4 · planche 12 / 28')).toBeVisible();
   });
 
   test('signed-in reader with no history (404): unchanged "Lire" CTA, no progress bar', async ({ page }) => {

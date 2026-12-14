@@ -137,7 +137,7 @@ test('MC1-E2E-NAV: "Trouver" dropdown opens with 2 destinations; picking one nav
   await expect(trouverBtn).toHaveAttribute('aria-haspopup', 'menu');
   await trouverBtn.click();
   const menu = page.getByRole('menu', { name: 'Trouver' });
-  await expect(menu.getByRole('menuitem', { name: 'Trouver un·e partenaire' })).toHaveAttribute('href', '/trouver');
+  await expect(menu.getByRole('menuitem', { name: 'Trouver des partenaires' })).toHaveAttribute('href', '/trouver');
   await expect(menu.getByRole('menuitem', { name: 'Appels à projets' })).toHaveAttribute('href', '/appels');
   await menu.getByRole('menuitem', { name: 'Appels à projets' }).click();
   await expect(page).toHaveURL('/appels');

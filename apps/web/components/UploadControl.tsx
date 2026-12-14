@@ -352,14 +352,14 @@ export default function UploadControl({
           style={{
             flex: '1 1 200px',
             minWidth: 0,
-            border: `2px dashed ${dragOver ? 'var(--accent)' : 'var(--ink)'}`,
-            borderRadius: 8,
+            border: `1px dashed ${dragOver ? 'var(--ink)' : 'var(--line)'}`,
+            borderRadius: 4,
             padding: '20px 16px',
             textAlign: 'center',
             cursor: isWorking ? 'default' : 'pointer',
-            background: dragOver ? 'var(--accent-soft)' : 'var(--card)',
+            background: dragOver ? 'var(--surface2)' : 'var(--surface)',
             color: 'var(--ink)',
-            fontSize: 14,
+            fontSize: 12,
             fontFamily: 'inherit',
             transition: 'border-color 0.1s, background 0.1s',
             minHeight: frameHeight ?? 80,
@@ -414,7 +414,7 @@ export default function UploadControl({
           {phase.kind === 'processing' && <span>Optimisation…</span>}
 
           {phase.kind === 'error' && (
-            <span style={{ color: 'var(--accent)' }}>{phase.message}</span>
+            <span style={{ color: 'var(--red-text)' }}>{phase.message}</span>
           )}
         </button>
 
@@ -442,8 +442,8 @@ export default function UploadControl({
             height={frameHeight ?? 64}
             style={{
               // Circle is an avatar affordance; every other kind previews as a rounded rectangle.
-              borderRadius: kind === 'avatar' ? '50%' : 6,
-              border: '2px solid var(--ink)',
+              borderRadius: kind === 'avatar' ? '50%' : 4,
+              border: '1px solid var(--line)',
               objectFit: 'cover',
               flex: 'none',
             }}

@@ -3,6 +3,8 @@ import type {
   AssetItem,
   AutosaveDocumentResponse,
   CaseCommentDto,
+  ChapterScenarioResponse,
+  ScenarioVersionHtmlResponse,
   DeleteCaseCommentResponse,
   EditorDocumentResponse,
   SharePageResponse,
@@ -71,5 +73,49 @@ export class ScenarioDocumentsController {
   @Post(':id/share')
   share(@Req() req: AuthRequest, @Param('id') id: string): Promise<SharePageResponse> {
     return this.scenarios.share(req.accountId, id);
+  }
+}
+
+/** Studio 2B — the chapter's continuous scenario, rooted at /chapters (same document store, same gates:
+ *  member to read and comment, « Écriture » to save or version; non-member/unknown → 404). */
+@Controller('chapters')
+@UseGuards(SessionGuard)
+export class ChapterScenarioController {
+  constructor(private readonly scenarios: ScenarioDocumentsService) {}
+
+  /** The chapter scenario + its document; created on first open by a member holding « Écriture ». */
+  @Get(':id/scenario')
+  get(@Req() req: AuthRequest, @Param('id') id: string): Promise<ChapterScenarioResponse> {
+    return this.scenarios.getChapterScenario(req.accountId, id);
+  }
+
+  @Patch(':id/scenario')
+  autosave(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: AutosaveDocumentDto): Promise<AutosaveDocumentResponse> {
+    return this.scenarios.autosaveChapter(req.accountId, id, dto);
+  }
+
+  @Post(':id/scenario/versions')
+  snapshotVersion(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: SnapshotVersionDto): Promise<AssetItem> {
+    return this.scenarios.snapshotChapter(req.accountId, id, dto);
+  }
+
+  @Get(':id/scenario/versions/:version')
+  version(@Req() req: AuthRequest, @Param('id') id: string, @Param('version', ParseIntPipe) version: number): Promise<ScenarioVersionHtmlResponse> {
+    return this.scenarios.chapterVersionHtml(req.accountId, id, version);
+  }
+
+  @Post(':id/scenario/cases/:caseNo/comments')
+  addComment(
+    @Req() req: AuthRequest,
+    @Param('id') id: string,
+    @Param('caseNo', ParseIntPipe) caseNo: number,
+    @Body() dto: CreateCaseCommentDto,
+  ): Promise<CaseCommentDto> {
+    return this.scenarios.addChapterComment(req.accountId, id, caseNo, dto);
+  }
+
+  @Delete(':id/scenario/comments/:commentId')
+  deleteComment(@Req() req: AuthRequest, @Param('id') id: string, @Param('commentId') commentId: string): Promise<DeleteCaseCommentResponse> {
+    return this.scenarios.deleteChapterComment(req.accountId, id, commentId);
   }
 }

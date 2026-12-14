@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary } from '@encre-et-plume/shared';
+import { ONBOARDING_GENRE_TAGS, type AccountSummary, type PartnersResponse } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
 // Stable router reference
@@ -13,8 +13,12 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, completeOnboarding: vi.fn() };
+  return { ...actual, completeOnboarding: vi.fn(), getPartners: vi.fn(), updateMyProfile: vi.fn(), setAvatar: vi.fn() };
 });
+
+vi.mock('../components/UploadControl', () => ({
+  default: ({ label }: { label: string }) => <div>{label}</div>,
+}));
 
 import * as api from '../lib/api';
 import OnboardingClient from '../app/onboarding/OnboardingClient';
@@ -40,6 +44,18 @@ const onboardedAccount: AccountSummary = { ...baseAccount, onboarded: true };
 
 const mockRefresh = vi.fn();
 
+const partners: PartnersResponse = {
+  items: [
+    { userId: 'u2', slug: 'ines', name: 'Inès Khelifi', avatarUrl: null, role: 'scenariste', location: null, styleTags: [], genreTags: ['Seinen'], portfolioThumbs: [], availability: 'disponible' },
+    { userId: 'u3', slug: 'theo', name: 'Théo Lambert', avatarUrl: null, role: 'scenariste', location: null, styleTags: [], genreTags: [], portfolioThumbs: [], availability: 'ouvert' },
+  ],
+  page: 1,
+  pageSize: 4,
+  total: 2,
+};
+
+const cont = () => screen.getByRole('button', { name: /^continuer$/i });
+
 function renderWizard(account: AccountSummary | null = baseAccount, loading = false) {
   return render(
     <SessionContext.Provider
@@ -54,6 +70,8 @@ describe('OnboardingClient', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(api.completeOnboarding).mockResolvedValue(onboardedAccount);
+    vi.mocked(api.getPartners).mockResolvedValue(partners);
+    vi.mocked(api.updateMyProfile).mockResolvedValue({} as Awaited<ReturnType<typeof api.updateMyProfile>>);
     mockRefresh.mockResolvedValue(undefined);
   });
 
@@ -75,217 +93,150 @@ describe('OnboardingClient', () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  // ── Step 1 — "Qui êtes-vous ?" ───────────────────────────────────────────────
+  // ── Redesign P24: the four question cards ────────────────────────────────────
 
-  it('renders Step 1 heading "Qui êtes-vous ?"', () => {
+  it('greets the user and shows the question cards (three until a creator role is picked)', () => {
     renderWizard();
-    expect(screen.getByText('Qui êtes-vous ?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: /bienvenue, yuki/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Vous êtes' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Vos genres' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Votre profil' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Votre disponibilité' })).not.toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 1 sur 3');
   });
 
-  it('shows Étape 1 progress', () => {
+  it('renders "Lecture", "Dessin", "Scénario" chips', () => {
     renderWizard();
-    expect(screen.getByText(/Étape 1/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Lecture' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dessin' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Scénario' })).toBeInTheDocument();
   });
 
-  it('renders "Scénariste", "Dessinateur·rice", "Je suis là pour lire" chips', () => {
-    renderWizard();
-    expect(screen.getByRole('button', { name: /scénariste/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /dessinateur·rice/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /je suis là pour lire/i })).toBeInTheDocument();
-  });
-
-  it('toggles Scénariste chip: aria-pressed true when selected', async () => {
+  it('creator roles toggle independently; picking one adds « Votre disponibilité » (four questions)', async () => {
     const user = userEvent.setup();
     renderWizard();
-    const chip = screen.getByRole('button', { name: /scénariste/i });
-    expect(chip).toHaveAttribute('aria-pressed', 'false');
-    await user.click(chip);
-    expect(chip).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
+    await user.click(screen.getByRole('button', { name: 'Dessin' }));
+    expect(screen.getByRole('button', { name: 'Scénario' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Dessin' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('heading', { name: 'Votre disponibilité' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 1 sur 4');
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
+    expect(screen.getByRole('button', { name: 'Scénario' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('toggles Dessinateur·rice independently from Scénariste', async () => {
+  it('"Lecture" deselects creator roles, and a creator role deselects it', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /dessinateur·rice/i }));
-    expect(screen.getByRole('button', { name: /scénariste/i })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: /dessinateur·rice/i })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
+    await user.click(screen.getByRole('button', { name: 'Lecture' }));
+    expect(screen.getByRole('button', { name: 'Scénario' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Lecture' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Dessin' }));
+    expect(screen.getByRole('button', { name: 'Lecture' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('"Je suis là pour lire" deselects creator roles', async () => {
+  it('"Continuer" moves the current card forward and "‹ Retour" moves it back', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /dessinateur·rice/i }));
-    await user.click(screen.getByRole('button', { name: /je suis là pour lire/i }));
-    expect(screen.getByRole('button', { name: /scénariste/i })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: /dessinateur·rice/i })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: /retour/i })).not.toBeInTheDocument();
+    await user.click(cont());
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 2 sur 3');
+    const dialog = screen.getByRole('dialog');
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)!.textContent).toBe('Vos genres');
+    await user.click(screen.getByRole('button', { name: /retour/i }));
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 1 sur 3');
   });
 
-  it('selecting a creator role deselects "Je suis là pour lire"', async () => {
+  // ── Vos genres ──────────────────────────────────────────────────────────────────
+
+  it('shows every ONBOARDING_GENRE_TAGS chip as a multi-select toggle', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /je suis là pour lire/i }));
-    expect(screen.getByRole('button', { name: /je suis là pour lire/i })).toHaveAttribute('aria-pressed', 'true');
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    expect(screen.getByRole('button', { name: /je suis là pour lire/i })).toHaveAttribute('aria-pressed', 'false');
+    for (const tag of ONBOARDING_GENRE_TAGS) {
+      expect(screen.getByRole('button', { name: tag })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('button', { name: 'Seinen' }));
+    await user.click(screen.getByRole('button', { name: 'Thriller' }));
+    expect(screen.getByRole('button', { name: 'Seinen' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Thriller' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getByRole('button', { name: 'Seinen' }));
+    expect(screen.getByRole('button', { name: 'Seinen' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  // ── Step 1 → Step 2 navigation ───────────────────────────────────────────────
-
-  it('"Suivant" on step 1 advances to step 2 "Vos genres & affinités"', async () => {
+  it('caps the genres at five (« 5 / 5 »): the other chips are disabled', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
+    const five = ONBOARDING_GENRE_TAGS.slice(0, 5);
+    for (const tag of five) await user.click(screen.getByRole('button', { name: tag }));
+    expect(screen.getByText('5 / 5')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: ONBOARDING_GENRE_TAGS[5] })).toBeDisabled();
+    expect(screen.getByRole('button', { name: five[0] })).not.toBeDisabled();
   });
 
-  it('"Passer" on step 1 clears selection and advances to step 2', async () => {
+  // ── Votre disponibilité (creators) ──────────────────────────────────────────────
+
+  it('offers the 4 French looking-for statuses as single-select radios', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /passer/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
+    for (const label of ['Je cherche quelqu’un au dessin', 'Je cherche quelqu’un au scénario', "À l'écoute des propositions", 'Je regarde seulement']) {
+      expect(screen.getByRole('radio', { name: label })).toBeInTheDocument();
+    }
+    await user.click(screen.getByRole('radio', { name: /je cherche quelqu’un au dessin/i }));
+    await user.click(screen.getByRole('radio', { name: /à l'écoute des propositions/i }));
+    expect(screen.getByRole('radio', { name: /je cherche quelqu’un au dessin/i })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('radio', { name: /à l'écoute des propositions/i })).toHaveAttribute('aria-checked', 'true');
   });
 
-  // ── Step 2 — "Vos genres & affinités" ────────────────────────────────────────
+  // ── Submission ──────────────────────────────────────────────────────────────────
 
-  it('shows genre chips from ONBOARDING_GENRE_TAGS on step 2', async () => {
+  it('reader path: three questions, "C\'est parti !" submits the tags (no role, no looking-for) and goes home', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    // Check a subset of chips
-    expect(screen.getByRole('button', { name: /seinen/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /thriller/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /romance/i })).toBeInTheDocument();
-  });
-
-  it('genre chips are multi-select toggles', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    const chip = screen.getByRole('button', { name: /seinen/i });
-    expect(chip).toHaveAttribute('aria-pressed', 'false');
-    await user.click(chip);
-    expect(chip).toHaveAttribute('aria-pressed', 'true');
-    // Second chip can also be selected independently
-    const chip2 = screen.getByRole('button', { name: /thriller/i });
-    await user.click(chip2);
-    expect(chip2).toHaveAttribute('aria-pressed', 'true');
-    expect(chip).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  // ── Reader path (no step 3) ───────────────────────────────────────────────────
-
-  it('reader path: primary button on step 2 is "C\'est parti !" (no step 3)', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    // Skip step 1 (reader path: no creator role)
-    await user.click(screen.getByRole('button', { name: /passer/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /c'est parti/i })).toBeInTheDocument();
-    expect(screen.queryByText(/étape 3/i)).not.toBeInTheDocument();
-  });
-
-  it('reader path: "C\'est parti !" on step 2 submits and navigates to /', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /passer/i })); // skip step 1
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /seinen/i }));
+    await user.click(screen.getByRole('button', { name: 'Lecture' }));
+    await user.click(screen.getByRole('button', { name: 'Seinen' }));
+    await user.click(cont()); // → Vos genres
+    await user.click(cont()); // → Votre profil (last)
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 3 sur 3');
     await user.click(screen.getByRole('button', { name: /c'est parti/i }));
     await waitFor(() => expect(api.completeOnboarding).toHaveBeenCalledWith({ tags: ['Seinen'] }));
-    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
+    expect(api.getPartners).not.toHaveBeenCalled();
   });
 
-  it('reader path: full skip (Passer on both steps) submits empty body', async () => {
+  it('creator path: submits every answer, then shows « C\'est prêt » with the first matches', async () => {
     const user = userEvent.setup();
     renderWizard();
-    // Passer step 1
-    await user.click(screen.getByRole('button', { name: /passer/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    // Passer step 2 (last step for reader)
-    await user.click(screen.getByRole('button', { name: /passer/i }));
-    await waitFor(() => expect(api.completeOnboarding).toHaveBeenCalledWith({}));
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
-  });
-
-  // ── Creator path (includes step 3) ────────────────────────────────────────────
-
-  it('creator path: Suivant on step 2 shows step 3 "Que cherchez-vous ?"', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i })); // step 1 → step 2
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /suivant/i })); // step 2 → step 3
-    await waitFor(() => expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument());
-  });
-
-  it('step 3 shows 4 French looking-for options', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /je cherche un·e dessinateur·rice/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /je cherche un·e scénariste/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /ouvert·e aux propositions/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /je regarde seulement/i })).toBeInTheDocument();
-  });
-
-  it('step 3 options are single-select (radio semantics)', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /je cherche un·e dessinateur·rice/i }));
-    await user.click(screen.getByRole('button', { name: /ouvert·e aux propositions/i }));
-    expect(screen.getByRole('button', { name: /je cherche un·e dessinateur·rice/i })).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByRole('button', { name: /ouvert·e aux propositions/i })).toHaveAttribute('aria-pressed', 'true');
-  });
-
-  it('creator path: "C\'est parti !" on step 3 submits all accumulated data', async () => {
-    const user = userEvent.setup();
-    renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /thriller/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /je cherche un·e scénariste/i }));
+    await user.click(screen.getByRole('button', { name: 'Dessin' }));
+    await user.click(screen.getByRole('button', { name: 'Thriller' }));
+    await user.click(screen.getByRole('radio', { name: /je cherche quelqu’un au scénario/i }));
+    await user.type(screen.getByLabelText('Une phrase sur vous'), 'Encre et néons.');
+    for (let i = 0; i < 3; i++) await user.click(cont());
+    expect(screen.getByRole('status')).toHaveTextContent('Étape 4 sur 4');
     await user.click(screen.getByRole('button', { name: /c'est parti/i }));
     await waitFor(() =>
       expect(api.completeOnboarding).toHaveBeenCalledWith({
-        creatorRoles: ['scenariste'],
+        creatorRoles: ['dessinateur'],
         tags: ['Thriller'],
         lookingFor: 'cherche_scenariste',
       }),
     );
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
+    expect(api.updateMyProfile).toHaveBeenCalledWith({ bio: 'Encre et néons.' });
+    expect(await screen.findByText(/deux personnes vous correspondent/i)).toBeInTheDocument();
+    expect(screen.getByText('Inès Khelifi et Théo Lambert')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voir les profils' })).toHaveAttribute('href', '/trouver');
+    // The partners query asks for the looked-for role.
+    expect(vi.mocked(api.getPartners).mock.calls[0][0].get('role')).toBe('scenariste');
+    expect(mockReplace).not.toHaveBeenCalledWith('/');
   });
 
-  it('creator path: Passer on step 3 submits without lookingFor', async () => {
+  it('"Passer" skips the whole flow: empty body, then home', async () => {
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /scénariste/i }));
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /suivant/i }));
-    await waitFor(() => expect(screen.getByText('Que cherchez-vous ?')).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
     await user.click(screen.getByRole('button', { name: /passer/i }));
-    await waitFor(() =>
-      expect(api.completeOnboarding).toHaveBeenCalledWith({ creatorRoles: ['scenariste'] }),
-    );
+    await waitFor(() => expect(api.completeOnboarding).toHaveBeenCalledWith({}));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'));
   });
 
@@ -295,37 +246,30 @@ describe('OnboardingClient', () => {
     vi.mocked(api.completeOnboarding).mockRejectedValueOnce({ statusCode: 500, message: 'Erreur' });
     const user = userEvent.setup();
     renderWizard();
-    await user.click(screen.getByRole('button', { name: /passer/i })); // step 1 → step 2
-    await waitFor(() => expect(screen.getByText('Vos genres & affinités')).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: /seinen/i }));
+    await user.click(screen.getByRole('button', { name: 'Seinen' }));
+    await user.click(cont());
+    await user.click(cont());
     await user.click(screen.getByRole('button', { name: /c'est parti/i }));
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
-    // Still on step 2 (not redirected)
     expect(mockReplace).not.toHaveBeenCalledWith('/');
-    // Selection preserved
-    expect(screen.getByRole('button', { name: /seinen/i })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Seinen' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   // ── A11y ──────────────────────────────────────────────────────────────────────
 
   it('has a role="status" aria-live region announcing step progress', () => {
     renderWizard();
-    expect(screen.getByRole('status')).toBeInTheDocument();
-  });
-
-  it('progress region contains "Étape 1"', () => {
-    renderWizard();
+    expect(screen.getByRole('status')).toHaveAttribute('aria-live', 'polite');
     expect(screen.getByRole('status')).toHaveTextContent(/Étape 1/);
   });
 
-  it('wizard root has role="dialog" with aria-labelledby pointing to step heading', () => {
+  it('wizard root has role="dialog" with aria-labelledby pointing to the current card heading', () => {
     renderWizard();
     const dialog = screen.getByRole('dialog');
-    expect(dialog).toBeInTheDocument();
     const labelId = dialog.getAttribute('aria-labelledby');
     expect(labelId).toBeTruthy();
     const heading = document.getElementById(labelId!);
     expect(heading).toBeTruthy();
-    expect(heading!.textContent).toMatch(/Qui êtes-vous/);
+    expect(heading!.textContent).toBe('Vous êtes');
   });
 });

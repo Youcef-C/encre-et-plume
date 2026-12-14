@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import type { RankingRow } from '@encre-et-plume/shared';
+import type { TrendingWork } from '@encre-et-plume/shared';
 
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -10,52 +10,37 @@ vi.mock('next/link', () => ({
 
 import RankingSidebar from '../components/RankingSidebar';
 
-const items: RankingRow[] = [
-  { id: '1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Shōnen · 8,1k ♥', is18plus: false },
-  { id: '2', slug: 'le-dernier-ronin', rank: 2, title: 'Le Dernier Ronin', cover: null, meta: 'Seinen · 5,7k ♥', is18plus: false },
+const base = { cover: null, genre: 'Seinen', likeCount: 100, is18plus: false };
+const items: TrendingWork[] = [
+  { ...base, id: '1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', growthPct: 18 },
+  { ...base, id: '2', slug: 'onibi', rank: 2, title: 'Onibi', growthPct: 0 },
+  { ...base, id: '4', slug: 'vertige', rank: 4, title: 'Vertige', growthPct: -2 },
 ];
 
-describe('RankingSidebar', () => {
-  it('blurs the cover and shows an "18+" badge for an 18+ ranked work', () => {
-    render(<RankingSidebar items={[{ ...items[0]!, is18plus: true }]} />);
-    expect(screen.getByLabelText('Œuvre 18+')).toBeInTheDocument();
-  });
-
-  it('does not blur or badge a non-18+ ranked work', () => {
+describe('RankingSidebar — « Classement · cette semaine »', () => {
+  it('renders the head verbatim', () => {
     render(<RankingSidebar items={items} />);
-    expect(screen.queryByLabelText('Œuvre 18+')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Classement' })).toBeInTheDocument();
+    expect(screen.getByText('cette semaine')).toBeInTheDocument();
   });
 
-  it('QA round-1 regression: the cover box keeps its exact 48px height when is18plus (no stretch)', () => {
-    render(<RankingSidebar items={[{ ...items[0]!, is18plus: true }]} />);
-    expect(screen.getByTestId('ranking-sidebar-cover')).toHaveStyle({ height: '48px' });
-  });
-
-  it('renders the header verbatim', () => {
+  it('pads the rank and links each row to the work page', () => {
     render(<RankingSidebar items={items} />);
-    expect(screen.getByText('Populaire')).toBeInTheDocument();
-    expect(screen.getByText('Classement de tous les temps')).toBeInTheDocument();
-  });
-
-  it('renders a row per item with rank, title, and meta', () => {
-    render(<RankingSidebar items={items} />);
-    expect(screen.getByText('1')).toBeInTheDocument();
-    expect(screen.getByText('Néon Sutra')).toBeInTheDocument();
-    expect(screen.getByText('Shōnen · 8,1k ♥')).toBeInTheDocument();
-  });
-
-  it('each row links to the work page', () => {
-    render(<RankingSidebar items={items} />);
+    expect(screen.getByText('01')).toBeInTheDocument();
+    expect(screen.getByText('04')).toBeInTheDocument();
     expect(screen.getByText('Néon Sutra').closest('a')).toHaveAttribute('href', '/oeuvre/neon-sutra');
   });
 
-  it('renders the footer link to /classement', () => {
+  it('draws a rise in red, a flat week as « – » and a fall with a minus sign', () => {
     render(<RankingSidebar items={items} />);
-    expect(screen.getByRole('link', { name: /voir le classement complet/i })).toHaveAttribute('href', '/classement');
+    expect(screen.getByText('＋18 %').parentElement).toHaveStyle({ color: 'var(--red-text)' });
+    expect(screen.getByText('–').parentElement).toHaveStyle({ color: 'var(--muted2)' });
+    expect(screen.getByText('−2 %')).toBeInTheDocument();
   });
 
-  it('renders an empty-state message when there is nothing ranked', () => {
+  it('renders the footer link to /classement, even when empty', () => {
     render(<RankingSidebar items={[]} />);
     expect(screen.getByText(/aucun classement pour l.instant/i)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /voir le classement complet/i })).toHaveAttribute('href', '/classement');
   });
 });

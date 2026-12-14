@@ -1,7 +1,8 @@
 'use client';
 
 // DR-4 FE-4 — center stage: manga page panels (single/2-page spread) or paginated prose.
-// Replica of LECTEUR lines 780-816. F7 (loading placeholder) / F9 (error+retry) states live here.
+// Redesign P3: a flat page (1px rule, hatched placeholder, « N / M » counter in its corner).
+// F7 (loading placeholder) / F9 (error+retry) states live here.
 import { PROSE_PARAGRAPHS_PER_PAGE, readerPagesShown, type ChapterPagesResponse, type ReaderPageDto } from '@encre-et-plume/shared';
 import type { ReadingDirection } from './readingDirection';
 
@@ -82,19 +83,13 @@ export const ROMAN_PAGE_RATIO = '1 / 1.414';
 function pageCardStyle(double?: boolean, innerEdge?: 'left' | 'right'): React.CSSProperties {
   return double
     ? {
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        boxShadow: '8px 8px 0 rgba(0,0,0,.5)',
-        padding: 12,
+        background: 'var(--thumb)',
+        border: '1px solid var(--line)',
         // A 2-page spread is ONE image cut in half, so the halves must touch (user, 2026-08-01):
         // the facing border AND the facing padding go, and the row's gap with them. Which side
         // faces inward depends on the reading direction — RTL lays the row out reversed, so the
         // first card sits on the RIGHT and it is its left edge that is the seam.
-        ...(innerEdge === 'left'
-          ? { borderLeftWidth: 0, paddingLeft: 0 }
-          : innerEdge === 'right'
-            ? { borderRightWidth: 0, paddingRight: 0 }
-            : null),
+        ...(innerEdge === 'left' ? { borderLeftWidth: 0 } : innerEdge === 'right' ? { borderRightWidth: 0 } : null),
         aspectRatio: MANGA_PAGE_RATIO,
         flex: '1 1 0',
         width: 'auto',
@@ -104,10 +99,8 @@ function pageCardStyle(double?: boolean, innerEdge?: 'left' | 'right'): React.CS
         minHeight: 0,
       }
     : {
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        boxShadow: '8px 8px 0 rgba(0,0,0,.5)',
-        padding: 12,
+        background: 'var(--thumb)',
+        border: '1px solid var(--line)',
         aspectRatio: MANGA_PAGE_RATIO,
         height: '100%',
         width: 'auto',
@@ -115,25 +108,20 @@ function pageCardStyle(double?: boolean, innerEdge?: 'left' | 'right'): React.CS
       };
 }
 
-function halftoneStyle(seed: number): React.CSSProperties {
-  const dark = seed % 3 === 2;
-  return {
-    width: '100%',
-    // flex:1 (not height:100%) so this still shares the column with an optional caption sibling
-    // below it instead of claiming the card's full height and overflowing past the caption.
-    flex: '1 1 0',
-    minHeight: 0,
-    border: '2px solid var(--ink)',
-    backgroundColor: dark ? 'var(--ink)' : 'var(--card)',
-    backgroundImage: `radial-gradient(${dark ? 'rgba(255,255,255,.18)' : 'var(--ink)'} 1.5px,transparent 1.6px)`,
-    backgroundSize: 'var(--dot) var(--dot)',
-  };
-}
+// The redesign's hatched page placeholder (no image uploaded yet).
+const placeholderStyle: React.CSSProperties = {
+  width: '100%',
+  // flex:1 (not height:100%) so this still shares the column with an optional caption sibling
+  // below it instead of claiming the card's full height and overflowing past the caption.
+  flex: '1 1 0',
+  minHeight: 0,
+  backgroundImage: 'var(--hatch-fill)',
+};
 
-function PageCard({ workTitle, chapterNumber, page, double, innerEdge }: { workTitle: string; chapterNumber: number; page: ReaderPageDto; double?: boolean; innerEdge?: 'left' | 'right' }) {
-  const alt = `${workTitle} — chapitre ${chapterNumber}, page ${page.index}`;
+function PageCard({ workTitle, chapterNumber, page, total, double, innerEdge }: { workTitle: string; chapterNumber: number; page: ReaderPageDto; total: number; double?: boolean; innerEdge?: 'left' | 'right' }) {
+  const alt = `${workTitle}, chapitre ${chapterNumber}, page ${page.index}`;
   return (
-    <div className="ep-manga-page" style={{ ...pageCardStyle(double, innerEdge), display: 'flex', flexDirection: 'column', gap: 12, position: 'relative' }}>
+    <div className="ep-manga-page" style={{ ...pageCardStyle(double, innerEdge), display: 'flex', flexDirection: 'column', position: 'relative' }}>
       {page.image ? (
         // eslint-disable-next-line @next/next/no-img-element -- plain <img> + CDN semantics (no next/image), platform convention
         <img
@@ -146,15 +134,17 @@ function PageCard({ workTitle, chapterNumber, page, double, innerEdge }: { workT
           style={{ display: 'block', width: '100%', flex: '1 1 0', minHeight: 0, objectFit: 'contain' }}
         />
       ) : (
-        <div role="img" aria-label={alt} style={halftoneStyle(page.index)} />
+        <div role="img" aria-label={alt} style={placeholderStyle} />
       )}
       {page.caption && (
         <span
           style={{
             alignSelf: 'flex-start',
-            background: 'var(--card)',
-            border: '2px solid var(--ink)',
-            borderRadius: 16,
+            margin: '0 12px 12px',
+            background: 'var(--surface)',
+            color: 'var(--ink)',
+            border: '1px solid var(--line)',
+            borderRadius: 4,
             padding: '6px 14px',
             fontSize: 14,
             fontWeight: 700,
@@ -163,6 +153,9 @@ function PageCard({ workTitle, chapterNumber, page, double, innerEdge }: { workT
           {page.caption}
         </span>
       )}
+      <span aria-hidden="true" style={{ position: 'absolute', bottom: 12, right: 14, fontSize: 11, fontWeight: 700, color: 'var(--muted2)' }}>
+        {page.index} / {total}
+      </span>
     </div>
   );
 }
@@ -194,6 +187,7 @@ function MangaPages({ workTitle, chapterNumber, pages, page, spreadMode, directi
         workTitle={workTitle}
         chapterNumber={chapterNumber}
         page={current}
+        total={pages.length}
         double={!!second}
         innerEdge={second ? (direction === 'rtl' ? 'left' : 'right') : undefined}
       />
@@ -202,6 +196,7 @@ function MangaPages({ workTitle, chapterNumber, pages, page, spreadMode, directi
           workTitle={workTitle}
           chapterNumber={chapterNumber}
           page={second}
+          total={pages.length}
           double
           innerEdge={direction === 'rtl' ? 'right' : 'left'}
         />
@@ -214,11 +209,11 @@ function RomanPageSurface({ chapterNumber, chapterTitle, paragraphs, showKicker,
   return (
     <div
       style={{
-        background: '#fffefb',
-        border: '3px solid var(--ink)',
-        boxShadow: '8px 8px 0 rgba(0,0,0,.5)',
+        // A light page in both themes: --thumb / --on-thumb never invert.
+        background: 'var(--thumb)',
+        border: '1px solid var(--line)',
         padding: '24px 30px',
-        color: '#16130f',
+        color: 'var(--on-thumb)',
         aspectRatio: ROMAN_PAGE_RATIO,
         // A4 surface is WIDTH-driven so two fit side by side in double mode: flex-basis caps the
         // width (single: 560; double: ~half the row), height derives from aspect-ratio, and
@@ -235,7 +230,7 @@ function RomanPageSurface({ chapterNumber, chapterTitle, paragraphs, showKicker,
     >
       {showKicker && (
         <>
-          <div style={{ fontFamily: 'var(--font-display)', fontSize: 12, letterSpacing: '.14em', color: '#6f655a', textTransform: 'uppercase' }}>
+          <div style={{ fontFamily: 'var(--font-display)', fontSize: 12, letterSpacing: '.14em', color: 'color-mix(in srgb, var(--on-thumb) 60%, var(--thumb))', textTransform: 'uppercase' }}>
             Chapitre {chapterNumber}
           </div>
           {chapterTitle && (
@@ -296,9 +291,9 @@ export default function Stage({ workTitle, chapterNumber, chapterTitle, pagesSta
   // are for errors only).
   if (noChapters) {
     return (
-      <div role="status" style={{ textAlign: 'center', color: '#f1ece1', padding: 40 }}>
+      <div role="status" style={{ textAlign: 'center', color: 'var(--bar-text)', padding: 40 }}>
         <p style={{ marginBottom: 6, fontWeight: 700 }}>Aucun chapitre à lire pour le moment.</p>
-        <p style={{ fontSize: 13, color: '#b8ae9f', margin: 0 }}>
+        <p style={{ fontSize: 13, color: 'var(--bar-muted)', margin: 0 }}>
           Cette œuvre n&rsquo;a pas encore publié de chapitre.
         </p>
       </div>
@@ -311,21 +306,16 @@ export default function Stage({ workTitle, chapterNumber, chapterTitle, pagesSta
         role="status"
         aria-label="Chargement des pages…"
         className="ep-skeleton-delayed"
-        style={{ width: 260, height: 340, background: '#2c261f', border: '2px solid #4a4239' }}
+        style={{ width: 260, height: 340, background: 'var(--rd-card)', border: '1px solid var(--bar-line)' }}
       />
     );
   }
 
   if (pagesState === 'error') {
     return (
-      <div role="alert" style={{ textAlign: 'center', color: '#f1ece1', padding: 40 }}>
+      <div role="alert" style={{ textAlign: 'center', color: 'var(--bar-text)', padding: 40 }}>
         <p style={{ marginBottom: 12, fontWeight: 700 }}>Impossible de charger cette page.</p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="ep-btn-primary"
-          style={{ fontSize: 13, fontWeight: 700, border: '2px solid #fff', padding: '8px 16px', cursor: 'pointer' }}
-        >
+        <button type="button" onClick={onRetry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>

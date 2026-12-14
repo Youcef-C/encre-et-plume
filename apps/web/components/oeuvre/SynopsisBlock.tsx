@@ -1,15 +1,27 @@
-// DR-3 FE-3 — Synopsis + tag row + roman-only prose excerpt. Replica of ŒUVRE lines 886-891.
-// F-22: the tag row is now the work's genre + themes as clickable genre chips -> the Découvrir
-// genre facet (freetext work hashtags are no longer rendered — they still feed isMatureContent()).
+// DR-3 FE-3 — Synopsis + tag row + roman-only prose excerpt. Replica of the redesign P2 « Synopsis ».
+// F-22: the tag row is the work's genre + themes as clickable genre chips -> the Découvrir genre
+// facet (freetext work hashtags are not rendered — they still feed isMatureContent()).
+import Link from 'next/link';
 import { resolveGenreId, type WorkDetail } from '@encre-et-plume/shared';
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
-import TagChipLink from '../TagChipLink';
+import Parts from '../Parts';
 
 const chipStyle: React.CSSProperties = {
-  background: 'var(--paper)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '3px 10px',
+  fontSize: 12,
+  fontWeight: 700,
+  background: 'var(--chip)',
+  color: 'var(--ink)',
+  borderRadius: 4,
+  padding: '5px 10px',
+  textDecoration: 'none',
+};
+
+export const sectionTitle: React.CSSProperties = {
+  fontFamily: 'var(--font-display)',
+  fontSize: 22,
+  fontWeight: 400,
+  textTransform: 'uppercase',
+  margin: 0,
 };
 
 export default function SynopsisBlock({ work }: { work: WorkDetail }) {
@@ -18,19 +30,22 @@ export default function SynopsisBlock({ work }: { work: WorkDetail }) {
   const tags = [work.genre, ...(work.themes ?? []).filter((t) => t !== work.genre)];
 
   return (
-    <div>
-      <h2 style={{ fontSize: 24, textTransform: 'uppercase', margin: '0 0 10px' }}>Synopsis</h2>
-      <p style={{ fontSize: 15, lineHeight: 1.7, color: 'var(--ink)', margin: '0 0 14px' }}>{work.synopsis}</p>
-      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 26, fontSize: 12, fontWeight: 700 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+      <h2 style={sectionTitle}>Synopsis</h2>
+      <p style={{ fontSize: 14, lineHeight: 1.65, color: 'var(--muted)', maxWidth: 660, margin: 0 }}>{work.synopsis}</p>
+      <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginTop: 4 }}>
         {tags.map((tag) => {
           const id = resolveGenreId(tag);
           return id ? (
-            <TagChipLink
+            <Link
               key={tag}
               href={`/decouvrir?${filtersToQuery({ ...EMPTY_FILTERS, genre: [id] })}`}
-              label={tag}
-              ariaLabel={`Filtrer par ${tag}`}
-            />
+              aria-label={`Filtrer par ${tag}`}
+              className="ep-tag-chip"
+              style={chipStyle}
+            >
+              {tag}
+            </Link>
           ) : (
             <span key={tag} style={chipStyle}>
               {tag}
@@ -39,24 +54,19 @@ export default function SynopsisBlock({ work }: { work: WorkDetail }) {
         })}
       </div>
 
+      {/* Roman only — no drawn frame; a surface card in the redesign's idiom. */}
       {showExcerpt && (
-        <div
-          style={{
-            border: '2px solid var(--ink)',
-            borderRadius: 10,
-            background: 'var(--card)',
-            boxShadow: '3px 3px 0 var(--shadow)',
-            padding: '20px 22px',
-            marginBottom: 26,
-          }}
-        >
-          <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', marginBottom: 10 }}>
-            Extrait · Chapitre 1
+        <div style={{ background: 'var(--surface)', borderRadius: 4, padding: '17px 18px', marginTop: 10 }}>
+          <div style={{ fontSize: 10, letterSpacing: '.16em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700, marginBottom: 10 }}>
+            <Parts lead items={['Extrait', 'Chapitre 1']} />
           </div>
           <p style={{ fontSize: 13, lineHeight: 1.6, margin: 0, color: 'var(--ink)' }}>{work.proseExcerpt}</p>
-          <div style={{ marginTop: 14, fontSize: 13, fontWeight: 700, color: 'var(--accent)', cursor: 'pointer' }}>
+          <Link
+            href={`/lecteur/${work.slug}`}
+            style={{ display: 'inline-block', marginTop: 12, fontSize: 13, fontWeight: 700, color: 'var(--red-text)', textDecoration: 'none' }}
+          >
             Lire la suite →
-          </div>
+          </Link>
         </div>
       )}
     </div>

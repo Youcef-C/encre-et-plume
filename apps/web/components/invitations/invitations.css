@@ -1,0 +1,115 @@
+/* P17 Invitations — redesign (Plateforme - Ecrans #p17), mobile-first.
+   Desktop keeps the 1280 frame's 24px gutters with the actions on the card's right; at narrow widths the
+   actions drop to their own row under the text, and touch widths (<1024px) get 44px tap targets. */
+.ep-inv-head {
+  padding: 20px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ep-inv-filters {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ep-inv-chip {
+  font-family: var(--font-body);
+  font-weight: 700;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.ep-inv-body {
+  padding: 0 16px 24px;
+}
+.ep-inv-card {
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 16px;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+.ep-inv-message {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.55;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+/* Collapsed preview: the redesign shows one line; two on narrow screens. */
+.ep-inv-message--clamped {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.ep-inv-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+  cursor: pointer;
+}
+.ep-inv-link:hover {
+  filter: none;
+  text-decoration: underline;
+}
+.ep-inv-toggle {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--red-text);
+}
+.ep-inv-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  /* Narrow: a full row under the text, aligned with it (52px avatar + 14px gap). */
+  flex-basis: 100%;
+  padding-left: 66px;
+}
+
+@media (max-width: 1023px) {
+  .ep-inv-chip,
+  .ep-inv-actions .ep-btn-primary,
+  .ep-inv-actions .ep-btn-secondary,
+  .ep-inv-link {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 640px) {
+  .ep-inv-card {
+    flex-wrap: nowrap;
+  }
+  .ep-inv-actions {
+    flex: 0 0 auto;
+    flex-basis: auto;
+    padding-left: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .ep-inv-head {
+    padding: 26px 24px 14px;
+  }
+  .ep-inv-filters {
+    padding: 0 24px 14px;
+  }
+  .ep-inv-body {
+    padding: 0 24px 24px;
+  }
+  .ep-inv-message--clamped {
+    -webkit-line-clamp: 1;
+    line-clamp: 1;
+  }
+}

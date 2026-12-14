@@ -1,5 +1,5 @@
-// CS-3 — the F-10 presigned upload seam for project assets. One helper reused by FichiersPanel's
-// multi-file import and by AssetVersionsModal's "Nouvelle version" flow: client-side validation,
+// CS-3 — the F-10 presigned upload seam for project assets. One helper reused by the Studio Fichiers
+// import (FichiersImport) and by AssetVersionsModal's "Nouvelle version" flow: client-side validation,
 // then requestUpload → direct PUT to storage (progress) → finalize → poll until ready → mediaId.
 // The API never proxies upload bytes (CLAUDE.md F-10 rule).
 import {

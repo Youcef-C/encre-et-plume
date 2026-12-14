@@ -1,4 +1,4 @@
-// CS-1 — "Nouveau projet" wizard (manga/histoire). Type radiogroup (Manga pre-selected), the
+// CS-1 — "Créer un projet" wizard (manga/histoire), redesign P16. Type radiogroup (Manga pre-selected), the
 // Illustration card routes to /creer/illustration, step navigation, required-title validation, F-20
 // genre/theme pickers, invite search → member chip + split row, "Je recherche" counters, the step-3
 // Soutien fields + revenue split (must total 100 %), "Configurer plus tard", and the submit mapping.
@@ -176,6 +176,26 @@ describe('NewProjectWizard (CS-1)', () => {
     await user.click(dec);
     await user.click(dec); // floor at 0
     expect(value).toHaveTextContent('0');
+  });
+
+  // P16 « Histoire (illustrée) » variant: « Je recherche » only offers the drawing seat, and a
+  // scénariste count picked under Manga is not sent once the type is Histoire.
+  it('Histoire variant: « Je recherche » offers only the drawing seat and never sends scénaristes', async () => {
+    const user = userEvent.setup();
+    renderWizard();
+    await user.click(screen.getByRole('button', { name: /Continuer/ }));
+    await user.click(screen.getByRole('button', { name: /Plus de scénaristes/ })); // picked as Manga
+    await user.click(screen.getByRole('button', { name: /Étape 1 : Type/ }));
+    await user.click(screen.getByRole('radio', { name: /Histoire/ }));
+    await user.click(screen.getByRole('button', { name: /Continuer/ }));
+    expect(screen.queryByRole('button', { name: /Plus de scénaristes/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Plus de personnes au dessin/ }));
+    await user.type(screen.getByLabelText('Titre du projet'), 'Récit');
+    await user.click(screen.getByRole('button', { name: /Configurer plus tard/ }));
+    await waitFor(() => expect(createMock()).toHaveBeenCalled());
+    const body = createMock().mock.calls[0][0] as CreateProjectRequest;
+    expect(body.type).toBe('story');
+    expect(body.seeking).toEqual({ scenariste: 0, dessinateur: 1 });
   });
 
   it('adds an invited member from the search which appears as a removable chip and a split row', async () => {

@@ -20,6 +20,8 @@ function fire(event: string, payload?: unknown) {
   });
 }
 vi.mock('socket.io-client', () => ({ io: () => mockSocket }));
+// « Signaler ce message » uses the app-wide personal-action stub, which reads the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/' }));
 
 // The provider drives F-5 badge refresh through this hook — stub it.
 const refreshUnread = vi.fn();
@@ -183,15 +185,15 @@ describe('MessagingWidget — launcher', () => {
     expect(await screen.findByRole('button', { name: 'Messages, 1 non lus' })).toBeInTheDocument();
   });
 
-  it('opens the panel with header controls (one general accent-red conversation starter, no minimize, Fermer)', async () => {
+  it('opens the panel with header controls (one red « Nouveau » starter, no minimize, Fermer)', async () => {
     renderWidget();
     await userEvent.click(await screen.findByRole('button', { name: 'Messages, 1 non lus' }));
     const dialog = screen.getByRole('dialog', { name: 'Messages' });
-    // Follow-up 5b: the group-only "＋ Groupe" is replaced by ONE general start-a-conversation button
-    // (1 person → DM, 2+ → group), so the 320px header keeps a single affordance.
+    // Follow-up 5b: ONE general start-a-conversation button (1 person → DM, 2+ → group), labelled
+    // « Nouveau » and red (the primary intent class) as the redesign P7 draws it.
     expect(within(dialog).queryByRole('button', { name: '＋ Groupe' })).not.toBeInTheDocument();
-    const starter = within(dialog).getByRole('button', { name: '＋ Conversation' });
-    expect(starter).toHaveStyle({ background: 'var(--accent)', color: '#fff' });
+    const starter = within(dialog).getByRole('button', { name: 'Nouveau' });
+    expect(starter).toHaveClass('ep-btn-compact--primary');
     // MC-9 amendment: the minimize "Réduire" (▁) button is removed; only "Fermer" remains.
     expect(within(dialog).queryByRole('button', { name: 'Réduire' })).not.toBeInTheDocument();
     expect(within(dialog).getByRole('button', { name: 'Fermer' })).toBeInTheDocument();
@@ -545,7 +547,7 @@ describe('MessagingWidget — Demandes tab (MC-9 delta)', () => {
     expect(await screen.findByText('Aucune demande')).toBeInTheDocument();
   });
 
-  it('V2: recipient sees the "Demande de message" bar and Accepter swaps in the composer', async () => {
+  it('V2: recipient sees the « Accepter cette demande pour répondre. » bar and Accepter swaps in the composer', async () => {
     mockRequests([incomingRequest]);
     renderWidget();
     await userEvent.click(await screen.findByRole('button', { name: 'Messages, 1 non lus' }));
@@ -553,14 +555,14 @@ describe('MessagingWidget — Demandes tab (MC-9 delta)', () => {
     await userEvent.click(await screen.findByText('Noa T.'));
 
     // Action bar instead of the composer.
-    expect(await screen.findByText('Demande de message')).toBeInTheDocument();
+    expect(await screen.findByText('Accepter cette demande pour répondre.')).toBeInTheDocument();
     expect(screen.queryByLabelText('Écrire un message')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: 'Accepter' }));
     await waitFor(() => expect(api.respondConversationRequest).toHaveBeenCalledWith('req-1', 'accept'));
     // Composer replaces the bar.
     expect(await screen.findByLabelText('Écrire un message')).toBeInTheDocument();
-    expect(screen.queryByText('Demande de message')).not.toBeInTheDocument();
+    expect(screen.queryByText('Accepter cette demande pour répondre.')).not.toBeInTheDocument();
   });
 
   it('V2: Refuser fires decline and returns to the list', async () => {
@@ -730,25 +732,34 @@ describe('MessagingWidget — MC-15 actions', () => {
       requestsCount: 0,
     });
     vi.mocked(api.getMessages).mockResolvedValue({ items, nextCursor: null });
+    vi.mocked(api.getMyBlocks).mockResolvedValue({ items: [] }); // an earlier test leaves Léa blocked
     renderWidget();
     await userEvent.click(await screen.findByRole('button', { name: 'Messages' }));
     await userEvent.click(await screen.findByText('Léa B.'));
   }
 
-  it('my own bubble offers the three items; someone else’s offers Répondre only', async () => {
+  // Redesign P7 « Menu ⋯ d'un message »: edit/delete stay author-only; someone else's message in a
+  // DM adds the moderation pair (Signaler — the PUB-6 stub — and Bloquer, the MC-10 flow).
+  it('my own bubble offers edit + delete; someone else’s offers no edit/delete but Signaler + Bloquer', async () => {
     await openDm([theirMsg, mineMsg]);
     await screen.findByText('Bonjur');
 
     await userEvent.click(screen.getByRole('button', { name: 'Actions du message de moi' }));
     expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
-      'Répondre',
+      'Répondre en citant',
+      'Copier le texte',
       'Modifier',
-      'Supprimer',
+      'Supprimer pour tout le monde',
     ]);
     // NOT Escape: the widget panel is a dialog that closes on Escape, unmounting the thread. Clicking
     // the other trigger closes the first menu (outside click) and opens the second.
     await userEvent.click(screen.getByRole('button', { name: 'Actions du message de Léa B.' }));
-    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Répondre']);
+    expect(screen.getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Répondre en citant',
+      'Copier le texte',
+      'Signaler ce message',
+      'Bloquer Léa B.',
+    ]);
   });
 
   it('Répondre carries replyToId on the send', async () => {
@@ -757,7 +768,7 @@ describe('MessagingWidget — MC-15 actions', () => {
     await screen.findByText('Partante pour le Seinen ?');
 
     await userEvent.click(screen.getByRole('button', { name: 'Actions du message de Léa B.' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre en citant' }));
     expect(screen.getByText(/Réponse à/)).toBeInTheDocument();
 
     await userEvent.type(screen.getByLabelText('Écrire un message'), 'Oui !');
@@ -793,7 +804,7 @@ describe('MessagingWidget — MC-15 actions', () => {
     await screen.findByText('Bonjur');
 
     await userEvent.click(screen.getByRole('button', { name: 'Actions du message de moi' }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer pour tout le monde' }));
     expect(api.deleteMessage).not.toHaveBeenCalled();
 
     await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));

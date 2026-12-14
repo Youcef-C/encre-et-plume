@@ -32,13 +32,13 @@ export function MenuItem({
         display: 'block',
         width: '100%',
         textAlign: 'left',
-        padding: '10px 13px',
+        padding: '8px 13px',
         border: 'none',
         background: 'none',
         cursor: 'pointer',
-        fontSize: 14,
-        fontWeight: 500,
-        color: accent ? 'var(--accent)' : 'var(--ink)',
+        fontSize: 13,
+        fontWeight: 400,
+        color: accent ? 'var(--red-text)' : 'var(--ink)',
         fontFamily: 'inherit',
       }}
     >
@@ -89,13 +89,13 @@ export default function OverflowMenu({
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         style={{
-          fontSize: 16,
+          fontSize: 14,
           lineHeight: 1,
-          minWidth: 44,
-          minHeight: 44,
-          border: '2px solid var(--ink)',
-          borderRadius: 6,
-          background: 'var(--card)',
+          minWidth: 36,
+          minHeight: 36,
+          border: '1px solid var(--line)',
+          borderRadius: 4,
+          background: 'var(--surface)',
           color: 'var(--ink)',
           cursor: 'pointer',
           fontFamily: 'inherit',

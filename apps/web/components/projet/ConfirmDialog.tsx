@@ -102,9 +102,9 @@ export default function ConfirmDialog({
           width: secondaryLabel ? 440 : 360,
           maxWidth: '100%',
           background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
+          border: '1px solid var(--line)',
+          borderRadius: 4,
+          boxShadow: 'none',
           padding: 20,
           boxSizing: 'border-box',
         }}
@@ -122,8 +122,8 @@ export default function ConfirmDialog({
             style={{
               fontSize: 13,
               fontWeight: 700,
-              border: '2px solid var(--ink)',
-              borderRadius: 7,
+              border: '1px solid var(--line)',
+              borderRadius: 4,
               padding: '8px 16px',
               cursor: 'pointer',
               fontFamily: 'inherit',
@@ -161,11 +161,11 @@ export default function ConfirmDialog({
 const actionStyle: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 7,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '8px 16px',
   cursor: 'pointer',
   fontFamily: 'inherit',
   minHeight: 44,
-  boxShadow: '2px 2px 0 var(--shadow)',
+  boxShadow: 'none',
 };

@@ -24,10 +24,20 @@ describe('SecurityIdentifiants', () => {
     setup();
   });
 
-  it('renders both sub-form headings', async () => {
+  it('renders the two P14 rows; « Modifier » / « Changer » unfold their forms', async () => {
+    const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    expect(await screen.findByText(/modifier l'adresse e-mail/i)).toBeInTheDocument();
-    expect(screen.getByText(/modifier le mot de passe/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Adresse e-mail' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Mot de passe' })).toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /modifier l'adresse e-mail/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('form', { name: /modifier le mot de passe/i })).not.toBeInTheDocument();
+
+    const modifier = screen.getByRole('button', { name: 'Modifier' });
+    await user.click(modifier);
+    expect(modifier).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('form', { name: /modifier l'adresse e-mail/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Changer' }));
+    expect(screen.getByRole('form', { name: /modifier le mot de passe/i })).toBeInTheDocument();
   });
 
   it('shows pending email from overview on mount', async () => {
@@ -46,7 +56,7 @@ describe('SecurityIdentifiants', () => {
     vi.mocked(api.changeEmail).mockResolvedValue({ pendingEmail: 'next@example.com' });
     const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    await screen.findByText(/modifier l'adresse e-mail/i);
+    await user.click(screen.getByRole('button', { name: 'Modifier' }));
 
     // Scope to the email form to avoid label clashes with the password form
     const emailForm = screen.getByRole('form', { name: /modifier l'adresse e-mail/i });
@@ -65,7 +75,7 @@ describe('SecurityIdentifiants', () => {
     });
     const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    await screen.findByText(/modifier l'adresse e-mail/i);
+    await user.click(screen.getByRole('button', { name: 'Modifier' }));
 
     const emailForm = screen.getByRole('form', { name: /modifier l'adresse e-mail/i });
     await user.type(within(emailForm).getByLabelText(/nouvelle adresse e-mail/i), 'next@example.com');
@@ -78,7 +88,7 @@ describe('SecurityIdentifiants', () => {
   it('password form: client-side mismatch blocks submit', async () => {
     const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    await screen.findByText(/modifier le mot de passe/i);
+    await user.click(screen.getByRole('button', { name: 'Changer' }));
 
     const pwForm = screen.getByRole('form', { name: /modifier le mot de passe/i });
     await user.type(within(pwForm).getByLabelText(/mot de passe actuel/i), 'oldPass1');
@@ -94,7 +104,7 @@ describe('SecurityIdentifiants', () => {
     vi.mocked(api.changePassword).mockResolvedValue({ ok: true });
     const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    await screen.findByText(/modifier le mot de passe/i);
+    await user.click(screen.getByRole('button', { name: 'Changer' }));
 
     const pwForm = screen.getByRole('form', { name: /modifier le mot de passe/i });
     await user.type(within(pwForm).getByLabelText(/mot de passe actuel/i), 'oldPass1');
@@ -113,7 +123,7 @@ describe('SecurityIdentifiants', () => {
     });
     const user = userEvent.setup();
     render(<SecurityIdentifiants />);
-    await screen.findByText(/modifier le mot de passe/i);
+    await user.click(screen.getByRole('button', { name: 'Changer' }));
 
     const pwForm = screen.getByRole('form', { name: /modifier le mot de passe/i });
     await user.type(within(pwForm).getByLabelText(/mot de passe actuel/i), 'wrong');

@@ -1,9 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen, fireEvent } from '@testing-library/react';
 import type { CorrectionDto } from '@encre-et-plume/shared';
 import DessinSurface from '../components/revision/DessinSurface';
-import Composer from '../components/revision/Composer';
 
 const dessin = (over: Partial<CorrectionDto> = {}): CorrectionDto => ({
   id: 'c1',
@@ -47,10 +45,42 @@ describe('DessinSurface', () => {
         corrections={[dessin()]}
       />,
     );
-    const box = screen.getByRole('button', { name: /Correction 1 — À corriger/i });
+    const box = screen.getByRole('button', { name: /Correction 1, À corriger/i });
     expect(box.style.left).toBe('10%');
     expect(box.style.top).toBe('20%');
     expect(box.style.width).toBe('30%');
+  });
+
+  // Studio 1D — the pin carries the label the Atelier gives it (the case number) and selecting it
+  // reports the correction; the nemu superposition is a 40 % layer, decorative.
+  it('labels each pin and selects its correction on click', () => {
+    const onSelect = vi.fn();
+    render(
+      <DessinSurface
+        {...surfaceProps}
+        onSelect={onSelect}
+        numberOf={() => 3}
+        fromImageUrl="https://cdn/x.png"
+        toImageUrl={null}
+        fromVersion={2}
+        toVersion={2}
+        corrections={[dessin()]}
+      />,
+    );
+    const pin = screen.getByRole('button', { name: /Correction 3, À corriger/i });
+    expect(pin.textContent).toBe('3');
+    fireEvent.click(pin);
+    expect(onSelect).toHaveBeenCalledWith('c1');
+  });
+
+  it('lays the nemu over the displayed image at 40 % when asked', () => {
+    const { container } = render(
+      <DessinSurface {...surfaceProps} fromImageUrl="https://cdn/x.png" toImageUrl={null} fromVersion={2} toVersion={2} corrections={[]} overlayImageUrl="https://cdn/nemu.png" />,
+    );
+    const layer = container.querySelector('[data-nemu-overlay]') as HTMLImageElement;
+    expect(layer.getAttribute('src')).toBe('https://cdn/nemu.png');
+    expect(layer.style.opacity).toBe('0.4');
+    expect(layer.getAttribute('aria-hidden')).toBe('true');
   });
 
   it('shows the side-by-side compare when a newer version exists', () => {
@@ -99,7 +129,7 @@ describe('DessinSurface', () => {
         corrections={[]}
       />,
     );
-    const img = screen.getByRole('img', { name: /Planche révisée/i }) as HTMLImageElement;
+    const img = screen.getByRole('img', { name: /Planche \(v2\)/i }) as HTMLImageElement;
     expect(img.style.maxHeight).not.toBe('');
     expect(img.style.objectFit).toBe('contain');
     const surface = screen.getByRole('application', { name: /Tracer une zone/i });
@@ -143,7 +173,7 @@ describe('DessinSurface', () => {
     expect(frame).toBeTruthy();
     // Hugs the content — it does not stretch to fill the row.
     expect(frame.style.flex).not.toBe('1');
-    expect(frame.style.border).toContain('3px');
+    expect(frame.style.border).toContain('1px');
   });
 
   // Item 6 (iter 5) — a not-yet-submitted draft box is movable. Keyboard: arrow keys reposition it,
@@ -201,7 +231,7 @@ describe('DessinSurface', () => {
         corrections={[]}
       />,
     );
-    expect(screen.getByText(/Aucun fichier dessin/i)).toBeTruthy();
+    expect(screen.getByText(/Aucun fichier de dessin/i)).toBeTruthy();
   });
 
   // A1 (iter 6) — the composer is ALWAYS active: no "Nouvelle correction" toggle, and the draw surface
@@ -223,100 +253,10 @@ describe('DessinSurface', () => {
   });
 });
 
-describe('Composer (dessin)', () => {
-  const base = {
-    draftRegion: null,
-    onClearRegion: vi.fn(),
-    busy: false,
-    // Follow-up 6 — the project members from the review payload feed the assignee picker.
-    members: [
-      { accountId: 'acc-yuki', displayName: 'Yuki', avatar: null },
-      { accountId: 'acc-rin', displayName: 'Rin', avatar: null },
-    ],
-  };
-
-  // A2 (iter 6) — dessin is the only type here, so no "Type :" row / Scénario·Dessin chips.
-  it('shows no "type" row (dessin-only)', () => {
-    render(<Composer {...base} onSubmit={vi.fn()} />);
-    expect(screen.queryByText(/Type ?:/)).toBeNull();
-    expect(screen.queryByText('Scénario')).toBeNull();
-  });
-
-  // A3 (iter 6) — the description textarea is white (--card), not the paper tone.
-  it('renders a white (--card) textarea', () => {
-    render(<Composer {...base} onSubmit={vi.fn()} />);
-    const ta = screen.getByLabelText(/Décrire la correction/i) as HTMLTextAreaElement;
-    expect(ta.style.background).toBe('var(--card)');
-  });
-
-  it('requires a drawn region before submitting', async () => {
-    const onSubmit = vi.fn();
-    const user = userEvent.setup();
-    render(<Composer {...base} onSubmit={onSubmit} />);
-    await user.type(screen.getByLabelText(/Décrire la correction/i), 'Agrandir');
-    await user.click(screen.getByRole('button', { name: 'Demander' }));
-    expect(screen.getByText(/Tracez d’abord un cadre|Tracez d'abord un cadre/i)).toBeTruthy();
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it('requires a description before submitting', async () => {
-    const onSubmit = vi.fn();
-    const user = userEvent.setup();
-    render(<Composer {...base} draftRegion={{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }} onSubmit={onSubmit} />);
-    await user.click(screen.getByRole('button', { name: 'Demander' }));
-    expect(screen.getByText(/Description requise/i)).toBeTruthy();
-    expect(onSubmit).not.toHaveBeenCalled();
-  });
-
-  it('submits the description when both region and text are present', async () => {
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(<Composer {...base} draftRegion={{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }} onSubmit={onSubmit} />);
-    await user.type(screen.getByLabelText(/Décrire la correction/i), 'Agrandir le plan');
-    await user.click(screen.getByRole('button', { name: 'Demander' }));
-    // Follow-up 6 — the second argument is the assignee; « Non assignée » is null.
-    expect(onSubmit).toHaveBeenCalledWith('Agrandir le plan', null);
-  });
-
-  // Follow-up 6 (CS-24) — without a picker, only the filer can ever mark their own correction
-  // « Corrigé », so the CS-24 verification loop can never fire. This is that picker.
-  it('lists the payload members plus a « Non assignée » default (OnBrandSelect, no native select)', async () => {
-    const user = userEvent.setup();
-    render(<Composer {...base} onSubmit={vi.fn()} />);
-    expect(document.querySelector('select')).toBeNull();
-    const trigger = screen.getByRole('combobox', { name: 'Assignée à' });
-    expect(trigger).toHaveTextContent('Non assignée');
-    await user.click(trigger);
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Non assignée', 'Yuki', 'Rin']);
-  });
-
-  it('sends the chosen member as assigneeId', async () => {
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(<Composer {...base} draftRegion={{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }} onSubmit={onSubmit} />);
-    await user.click(screen.getByRole('combobox', { name: 'Assignée à' }));
-    await user.click(screen.getByRole('option', { name: 'Rin' }));
-    await user.type(screen.getByLabelText(/Décrire la correction/i), 'Retoucher la trame');
-    await user.click(screen.getByRole('button', { name: 'Demander' }));
-    expect(onSubmit).toHaveBeenCalledWith('Retoucher la trame', 'acc-rin');
-  });
-
-  it('resets the picker to « Non assignée » after a successful submit', async () => {
-    const onSubmit = vi.fn().mockResolvedValue(undefined);
-    const user = userEvent.setup();
-    render(<Composer {...base} draftRegion={{ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }} onSubmit={onSubmit} />);
-    await user.click(screen.getByRole('combobox', { name: 'Assignée à' }));
-    await user.click(screen.getByRole('option', { name: 'Yuki' }));
-    await user.type(screen.getByLabelText(/Décrire la correction/i), 'Retoucher');
-    await user.click(screen.getByRole('button', { name: 'Demander' }));
-    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Assignée à' })).toHaveTextContent('Non assignée'));
-  });
-});
-
-// ── CS-25 · New-version triage ────────────────────────────────────────────────
-// The walkthrough draws the current correction's region on BOTH panes from the same normalized
-// coordinates, dims the rest, suppresses drawing, and adds an opacity-only onion-skin. NO pixel diff.
-describe('DessinSurface — CS-25 triage', () => {
+// ── Compare (« Comparer deux versions ») + read-only ─────────────────────────────
+// Both panes draw the regions from the same normalized coordinates; read-only suppresses drawing;
+// the onion-skin is opacity only. NO pixel diff.
+describe('DessinSurface — compare & read-only', () => {
   const twoPanes = {
     ...surfaceProps,
     fromImageUrl: 'https://cdn/old.png',
@@ -325,8 +265,8 @@ describe('DessinSurface — CS-25 triage', () => {
     toVersion: 3,
   };
 
-  it('draws the active region on both panes at identical coordinates', () => {
-    const { container } = render(<DessinSurface {...twoPanes} corrections={[dessin()]} activeId="c1" />);
+  it('draws the region on both panes at identical coordinates', () => {
+    const { container } = render(<DessinSurface {...twoPanes} corrections={[dessin()]} />);
     const boxes = Array.from(container.querySelectorAll('[data-correction-id="c1"]')) as HTMLElement[];
     expect(boxes.length).toBe(2);
     const [a, b] = boxes;
@@ -337,20 +277,10 @@ describe('DessinSurface — CS-25 triage', () => {
     expect(a.style.left).toBe('10%');
   });
 
-  it('dims every box except the active one while walking', () => {
-    const { container } = render(
-      <DessinSurface {...twoPanes} corrections={[dessin(), dessin({ id: 'c2' })]} activeId="c1" numberOf={(id) => (id === 'c1' ? 1 : 2)} />,
-    );
-    const active = container.querySelector('[data-correction-id="c1"]') as HTMLElement;
-    const other = container.querySelector('[data-correction-id="c2"]') as HTMLElement;
-    expect(active.style.opacity).toBe('1');
-    expect(other.style.opacity).toBe('0.25');
-  });
-
-  it('suppresses drawing while the walkthrough owns the surface (no phantom region)', () => {
+  it('suppresses drawing when read-only (no phantom region)', () => {
     const onDrawRegion = vi.fn();
     const { container } = render(
-      <DessinSurface {...twoPanes} onDrawRegion={onDrawRegion} corrections={[dessin()]} activeId="c1" interactive={false} />,
+      <DessinSurface {...twoPanes} onDrawRegion={onDrawRegion} corrections={[dessin()]} interactive={false} />,
     );
     expect(screen.queryByRole('application', { name: /Tracer une zone/i })).toBeNull();
     const surface = container.querySelector('[data-dessin-surface]') as HTMLElement;

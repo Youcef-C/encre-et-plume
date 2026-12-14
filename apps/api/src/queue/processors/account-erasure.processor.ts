@@ -29,13 +29,13 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
     // Idempotent: account missing or already tombstoned
     if (!account) {
-      this.logger.debug(`AccountErasure: account ${accountId} not found — idempotent skip`);
+      this.logger.debug(`AccountErasure: account ${accountId} not found, idempotent skip`);
       return;
     }
 
     const row = account as unknown as Record<string, unknown>;
     if (row['displayName'] === ANONYMIZED_DISPLAY_NAME) {
-      this.logger.debug(`AccountErasure: account ${accountId} already tombstoned — idempotent skip`);
+      this.logger.debug(`AccountErasure: account ${accountId} already tombstoned, idempotent skip`);
       return;
     }
 

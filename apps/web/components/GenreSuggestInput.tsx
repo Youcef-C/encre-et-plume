@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { GENRES, resolveGenre } from '@encre-et-plume/shared';
 
 // F-20 — Vocabulary-restricted genre input, shared by the profile tag cloud
@@ -17,6 +17,9 @@ type Props = {
   placeholder?: string;
   /** Backspace on an empty input removes the previous chip (parity with the hashtag filter). */
   onRemoveLast?: () => void;
+  /** Focus on mount (default) — for the reveal-on-click pickers. An always-visible field (the
+   * catalogue's ÉTIQUETTES) passes false so the page does not jump to it on load. */
+  autoFocus?: boolean;
 };
 
 const MAX_SUGGESTIONS = 8;
@@ -27,7 +30,7 @@ function fold(s: string): string {
   return s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().trim();
 }
 
-export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placeholder, onRemoveLast }: Props) {
+export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placeholder, onRemoveLast, autoFocus = true }: Props) {
   const [value, setValue] = useState('');
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(0);
@@ -104,6 +107,24 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
 
   const showDropdown = open && filtered.length > 0;
 
+  // Floating-layer rule: the list is fixed at the input's rect (re-placed on scroll — capture — and
+  // resize), so no clipping ancestor can cut it off.
+  const [anchor, setAnchor] = useState<{ top: number; left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!showDropdown) return;
+    const place = () => {
+      const r = containerRef.current?.getBoundingClientRect();
+      if (r) setAnchor({ top: r.bottom + 4, left: r.left, width: r.width });
+    };
+    place();
+    window.addEventListener('scroll', place, true);
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('scroll', place, true);
+      window.removeEventListener('resize', place);
+    };
+  }, [showDropdown]);
+
   return (
     <div ref={containerRef} style={{ position: 'relative', display: 'inline-block' }}>
       <input
@@ -123,19 +144,10 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
         onBlur={handleBlur}
         placeholder={placeholder}
         // eslint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus
+        autoFocus={autoFocus}
         aria-label={ariaLabel}
-        style={{
-          border: '2px solid var(--accent)',
-          borderRadius: 5,
-          padding: '4px 10px',
-          fontSize: 13,
-          fontFamily: 'inherit',
-          background: 'var(--card)',
-          color: 'var(--ink)',
-          width: 120,
-          outline: 'none',
-        }}
+        className="ep-input"
+        style={{ width: 150, fontSize: 12 }}
       />
       {showDropdown && (
         <ul
@@ -143,20 +155,20 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
           id={listboxId}
           aria-label={`Suggestions pour ${ariaLabel}`}
           style={{
-            position: 'absolute',
-            top: 'calc(100% + 4px)',
-            left: 0,
+            position: 'fixed',
+            top: anchor?.top ?? 0,
+            left: anchor?.left ?? 0,
+            visibility: anchor ? 'visible' : 'hidden',
             zIndex: 60,
-            minWidth: 160,
+            minWidth: Math.max(160, anchor?.width ?? 0),
             maxHeight: 220,
             overflowY: 'auto',
             margin: 0,
-            padding: 4,
+            padding: '4px 0',
             listStyle: 'none',
-            background: 'var(--card)',
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            boxShadow: '3px 3px 0 var(--shadow)',
+            background: 'var(--surface)',
+            border: '1px solid var(--ink)',
+            borderRadius: 4,
           }}
         >
           {filtered.map((g, i) => (
@@ -173,13 +185,12 @@ export default function GenreSuggestInput({ onAdd, onCancel, ariaLabel, placehol
               }}
               onMouseEnter={() => setHighlight(i)}
               style={{
-                padding: '6px 10px',
-                borderRadius: 4,
+                padding: '8px 13px',
                 fontSize: 13,
-                fontWeight: 600,
                 cursor: 'pointer',
-                background: i === highlight ? 'var(--accent)' : 'transparent',
-                color: i === highlight ? '#fff' : 'var(--ink)',
+                background: i === highlight ? 'var(--paper)' : 'transparent',
+                fontWeight: i === highlight ? 700 : 400,
+                color: 'var(--ink)',
               }}
             >
               {g.fr}

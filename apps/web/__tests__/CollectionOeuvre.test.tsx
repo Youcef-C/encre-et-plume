@@ -58,7 +58,7 @@ function makeWork(overrides: Partial<WorkDetail> = {}): WorkDetail {
     format: 'Illustration(s)',
     complete: false,
     audienceRating: 'Tous publics',
-    meta: '2 illustrations · collection',
+    meta: 'Collection de 2 illustrations',
     publishedAt: '2026-01-01T00:00:00.000Z',
     synopsis: 'Recueil de planches.',
     hashtags: [],
@@ -92,7 +92,7 @@ describe('CollectionOeuvre (DR-12 V3)', () => {
     render(<CollectionOeuvre work={makeWork()} account={null} />);
     // "Collection" appears as the accent type badge and again as the DÉTAILS "Type" value.
     expect(screen.getAllByText('Collection').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('2 illustrations · collection')).toBeInTheDocument();
+    expect(screen.getByText('Collection de 2 illustrations')).toBeInTheDocument();
     const cta = screen.getByRole('link', { name: 'Voir la galerie' });
     expect(cta).toHaveAttribute('href', '/galerie?collection=w-carnet');
   });

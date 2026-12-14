@@ -54,12 +54,12 @@ describe('AgeGate (DR-10 FE-3)', () => {
 
   // User-specified 2026-07-05: the dark backdrop must take the full viewport (fixed, not confined
   // to the page's content wrapper) but stop below the sticky navbar (68px header — see
-  // globals.css .ep-header / the `calc(100vh - 69px)` reader convention), not overlay it.
-  it('the backdrop is a viewport-fixed overlay that starts below the 69px sticky navbar', () => {
+  // globals.css .ep-header, 60px with its border in the redesign), not overlay it.
+  it('the backdrop is a viewport-fixed overlay that starts below the 60px sticky navbar', () => {
     render(<AgeGate onBack={vi.fn()} />);
     const backdrop = screen.getByRole('dialog', { name: /contenu réservé aux adultes/i }).parentElement as HTMLElement;
     expect(backdrop.style.position).toBe('fixed');
-    expect(backdrop.style.top).toBe('69px');
+    expect(backdrop.style.top).toBe('60px');
     expect(backdrop.style.left).toBe('0px');
     expect(backdrop.style.right).toBe('0px');
     expect(backdrop.style.bottom).toBe('0px');

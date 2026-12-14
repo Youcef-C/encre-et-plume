@@ -942,3 +942,128 @@ describe('ScenarioDocumentsService.addComment — CS-22 relative anchors', () =>
     expect(res.anchorRelFrom).toBeNull();
   });
 });
+
+// Studio 2B — the chapter's CONTINUOUS scenario: a scenario Asset with `chapterId` + `kind: 'scenario'`,
+// created on first open by a member holding « Écriture », then edited through the same document store.
+describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
+  const CHAPTER = { id: 'chap-2', number: 2, title: 'La rencontre', workId: 'work-1' };
+  const READER_PROJECT = () =>
+    PROJECT({
+      work: {
+        creators: [
+          { accountId: 'acc-me', groupRole: 'leader', permissions: [] },
+          { accountId: 'acc-reader', groupRole: 'member', permissions: ['corrections'] }, // Écriture OFF
+        ],
+      },
+    });
+  const CH_ASSET = { id: 'asset-ch', filename: 'scenario-chapitre-2.html', currentVersion: 1 };
+
+  function buildChapterPrisma(asset: typeof CH_ASSET | null = CH_ASSET) {
+    const prisma = buildPrisma({
+      chapter: { findUnique: jest.fn().mockResolvedValue(CHAPTER) },
+      project: { findFirst: jest.fn().mockResolvedValue(READER_PROJECT()) },
+    });
+    prisma.asset.findFirst.mockResolvedValue(asset);
+    prisma.asset.findUnique.mockResolvedValue(null); // filename free
+    return prisma;
+  }
+
+  it('404s a non-member (no existence leak) and never creates anything', async () => {
+    const prisma = buildChapterPrisma(null);
+    const { service, assets } = makeService(prisma);
+    await expect(service.getChapterScenario('stranger', 'chap-2')).rejects.toBeInstanceOf(NotFoundException);
+    expect(assets.createAsset).not.toHaveBeenCalled();
+  });
+
+  it('404s an unknown chapter', async () => {
+    const prisma = buildChapterPrisma(null);
+    prisma.chapter.findUnique.mockResolvedValue(null);
+    const { service } = makeService(prisma);
+    await expect(service.getChapterScenario('acc-me', 'nope')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('first open by a writer creates the chapter-scoped scenario asset + its document', async () => {
+    const prisma = buildChapterPrisma(null);
+    const { service, assets, media } = makeService(prisma);
+    assets.createAsset.mockResolvedValue({ id: 'asset-ch', filename: 'scenario-chapitre-2.html', currentVersion: 1 });
+    const res = await service.getChapterScenario('acc-me', 'chap-2');
+    expect(media.ingestAsset).toHaveBeenCalledWith('acc-me', expect.any(Buffer), 'text/html');
+    expect(assets.createAsset).toHaveBeenCalledWith('acc-me', 'lames-de-brume', expect.objectContaining({
+      mediaId: 'media-html',
+      filename: 'scenario-chapitre-2.html',
+      kind: 'scenario',
+      chapterId: 'chap-2',
+    }));
+    expect(prisma.scenarioDocument.create).toHaveBeenCalledWith({ data: expect.objectContaining({ assetId: 'asset-ch', template: 'prose' }) });
+    expect(res.asset).toEqual({ id: 'asset-ch', filename: 'scenario-chapitre-2.html', currentVersion: 1 });
+    expect(res.chapter).toEqual({ id: 'chap-2', number: 2, title: 'La rencontre' });
+    expect(res.project).toEqual({ slug: 'lames-de-brume', title: 'Lames de brume' });
+  });
+
+  it('a member without « Écriture » opening a never-written chapter gets asset:null and nothing is created', async () => {
+    const prisma = buildChapterPrisma(null);
+    const { service, assets } = makeService(prisma);
+    const res = await service.getChapterScenario('acc-reader', 'chap-2');
+    expect(res.asset).toBeNull();
+    expect(assets.createAsset).not.toHaveBeenCalled();
+    expect(prisma.scenarioDocument.create).not.toHaveBeenCalled();
+  });
+
+  it('an existing chapter scenario is loaded, never re-created (looked up by chapterId + kind)', async () => {
+    const prisma = buildChapterPrisma();
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-ch', contentJson: CONTENT, ydocState: Buffer.alloc(0), template: 'prose', comments: [] });
+    const { service, assets } = makeService(prisma);
+    const res = await service.getChapterScenario('acc-reader', 'chap-2');
+    expect(prisma.asset.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { chapterId: 'chap-2', kind: 'scenario' } }));
+    expect(assets.createAsset).not.toHaveBeenCalled();
+    expect(res.documentId).toBe('doc-ch');
+    expect(res.ydocState).toBeNull(); // empty CRDT bytes → null (client seeds from contentJson)
+    expect(res.cases).toHaveLength(2);
+  });
+
+  it('autosave compacts into the chapter document; a reader is refused (403)', async () => {
+    const prisma = buildChapterPrisma();
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-ch', contentJson: {} });
+    const { service } = makeService(prisma);
+    const body = { ydocState: Buffer.from(yUpdate('ch')).toString('base64'), contentJson: CONTENT, html: '<p>x</p>' };
+    await expect(service.autosaveChapter('acc-reader', 'chap-2', body)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.scenarioDocument.update).not.toHaveBeenCalled();
+    const res = await service.autosaveChapter('acc-me', 'chap-2', body);
+    expect(prisma.scenarioDocument.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'doc-ch' } }));
+    expect(res.materialized).toBeNull();
+  });
+
+  it('snapshot cuts a version of the chapter asset through the CS-3 chain (Écriture-gated)', async () => {
+    const prisma = buildChapterPrisma();
+    const { service, assets } = makeService(prisma);
+    await expect(service.snapshotChapter('acc-reader', 'chap-2', { html: '<p>v</p>' })).rejects.toBeInstanceOf(ForbiddenException);
+    await service.snapshotChapter('acc-me', 'chap-2', { html: '<p>v</p>', note: 'avant découpage' });
+    expect(assets.addVersion).toHaveBeenCalledWith('acc-me', 'lames-de-brume', 'asset-ch', { mediaId: 'media-html', note: 'avant découpage' });
+  });
+
+  it('comments land on the chapter document and fan out to its room; delete stays author-only', async () => {
+    const prisma = buildChapterPrisma();
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-ch' });
+    const { service, gateway } = makeService(prisma);
+    const dto = await service.addChapterComment('acc-reader', 'chap-2', 1, { text: 'Trop long ?' });
+    expect(prisma.scenarioComment.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ documentId: 'doc-ch', caseNo: 1 }) }));
+    expect(gateway.emitComment).toHaveBeenCalledWith('asset-ch', dto);
+
+    prisma.scenarioComment.findFirst.mockResolvedValue({ id: 'cmt-1', authorId: 'acc-me' });
+    await expect(service.deleteChapterComment('acc-reader', 'chap-2', 'cmt-1')).rejects.toBeInstanceOf(ForbiddenException);
+    await service.deleteChapterComment('acc-me', 'chap-2', 'cmt-1');
+    expect(gateway.emitCommentDeleted).toHaveBeenCalledWith('asset-ch', 'cmt-1');
+  });
+
+  it('serves one version as sanitized HTML (the read-only view + compare of chapter mode)', async () => {
+    const prisma = buildChapterPrisma();
+    prisma.assetVersion.findUnique.mockResolvedValue({ mediaId: 'm-1' });
+    prisma.media.findUnique.mockResolvedValue({ bucketKey: 'k', contentType: 'text/html' });
+    const { service, s3 } = makeService(prisma);
+    s3.getObjectBuffer.mockResolvedValue(Buffer.from('<p>Quai</p><script>x()</script>'));
+    const res = await service.chapterVersionHtml('acc-reader', 'chap-2', 1);
+    expect(prisma.assetVersion.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { assetId_version: { assetId: 'asset-ch', version: 1 } } }));
+    expect(res.html).toContain('Quai');
+    expect(res.html).not.toContain('script');
+  });
+});

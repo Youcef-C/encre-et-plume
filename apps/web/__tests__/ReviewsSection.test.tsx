@@ -11,6 +11,10 @@ vi.mock('../lib/api', () => ({ createBlock: vi.fn() }));
 import * as api from '../lib/api';
 import ReviewsSection from '../components/oeuvre/ReviewsSection';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const reviews: WorkReviewDto[] = [
   { id: 'r1', authorId: null, authorName: 'Léa B.', storyRating: 5, artRating: 4, text: 'Superbe.', hidden: false },
   { id: 'r2', authorId: null, authorName: 'Hugo D.', storyRating: 4, artRating: 5, text: '', hidden: true },
@@ -64,12 +68,14 @@ const work: WorkDetail = {
 describe('ReviewsSection (DR-3 FE-6)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders the aggregate and Histoire/Dessin sub-scores', () => {
+  it('renders the count + average in the section head (redesign P2)', () => {
     render(<ReviewsSection work={work} account={null} />);
-    expect(screen.getByText('4,5')).toBeInTheDocument();
-    expect(screen.getByText((_, el) => el?.textContent === 'Histoire 4,5/5')).toBeInTheDocument();
-    expect(screen.getByText((_, el) => el?.textContent === 'Dessin 4,5/5')).toBeInTheDocument();
-    expect(screen.getByText('2 avis')).toBeInTheDocument();
+    expect(screen.getByText(partsText('2 avis 4,5 / 5'))).toBeInTheDocument();
+  });
+
+  it('scores each review card with the mean of its story and art ratings', () => {
+    render(<ReviewsSection work={work} account={null} />);
+    expect(screen.getByText('4,5 / 5')).toBeInTheDocument(); // Léa B.: 5 + 4
   });
 
   it('renders the review list, blanking hidden review text', () => {
@@ -81,16 +87,38 @@ describe('ReviewsSection (DR-3 FE-6)', () => {
     ).toBeInTheDocument();
   });
 
-  it('anonymous clicking "Publier mon avis" redirects to /connexion', async () => {
+  it('« Laisser un avis » opens the « Votre avis » modal; Escape closes it', async () => {
     const user = userEvent.setup();
     render(<ReviewsSection work={work} account={null} />);
-    await user.click(screen.getByRole('button', { name: 'Publier mon avis' }));
+    await user.click(screen.getByRole('button', { name: 'Laisser un avis' }));
+    const dialog = screen.getByRole('dialog', { name: 'Votre avis' });
+    expect(dialog).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Note' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Ce que vous en avez pensé…')).toBeInTheDocument();
+    expect(screen.getByLabelText('Contient des spoilers')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('picking a note checks that radio', async () => {
+    const user = userEvent.setup();
+    render(<ReviewsSection work={work} account={null} />);
+    await user.click(screen.getByRole('button', { name: 'Laisser un avis' }));
+    await user.click(screen.getByRole('radio', { name: '4 sur 5' }));
+    expect(screen.getByRole('radio', { name: '4 sur 5' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('anonymous clicking « Publier l\'avis » redirects to /connexion', async () => {
+    const user = userEvent.setup();
+    render(<ReviewsSection work={work} account={null} />);
+    await user.click(screen.getByRole('button', { name: 'Laisser un avis' }));
+    await user.click(screen.getByRole('button', { name: "Publier l'avis" }));
     expect(push).toHaveBeenCalledWith('/connexion');
   });
 
   it('hides the list when there are no reviews (aggregate still shows 0)', () => {
     render(<ReviewsSection work={{ ...work, reviews: [], ratingAvg: 0, ratingStoryAvg: 0, ratingArtAvg: 0, reviewCount: 0 }} account={null} />);
-    expect(screen.getByText('0 avis')).toBeInTheDocument();
+    expect(screen.getByText(partsText('0 avis 0 / 5'))).toBeInTheDocument();
     expect(screen.queryByText('Léa B.')).not.toBeInTheDocument();
   });
 

@@ -1,0 +1,190 @@
+/* Redesign P23 « Connexion et inscription » — the auth cards, the five short states and the minimal
+   bar (AuthBar). Mobile-first: the cards are fluid up to their drawn width, tap targets ≥ 44px. */
+
+.ep-auth-page {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 26px 14px 48px;
+}
+@media (min-width: 768px) {
+  .ep-auth-page {
+    padding: 26px 24px 64px;
+  }
+}
+
+/* Main card (Se connecter / Vérification en deux étapes / Créer un compte): white surface, no border,
+   the head carries a 2px ink rule. */
+.ep-auth-card {
+  width: 100%;
+  max-width: 330px;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ep-auth-card__head {
+  margin: 0;
+  padding: 16px 20px;
+  border-bottom: 2px solid var(--ink);
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 400;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+.ep-auth-card__body {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+/* Short state card (Mot de passe oublié, Réinitialiser, Vérifier son e-mail, Compte supprimé,
+   Désabonnement): 1px ink outline, smaller Anton head over a 1px line. */
+.ep-auth-card--state {
+  border: 1px solid var(--ink);
+}
+.ep-auth-card--state .ep-auth-card__head {
+  padding: 12px 15px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  letter-spacing: 0.06em;
+}
+.ep-auth-card--state .ep-auth-card__body {
+  padding: 14px 15px;
+  gap: 11px;
+}
+
+.ep-auth-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.ep-auth-card--state .ep-auth-text {
+  font-size: 12px;
+}
+
+/* A label + its input (+ error): the redesign spaces label → input with the card's 13px rhythm. */
+.ep-auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+.ep-auth-card--state .ep-auth-field {
+  gap: 11px;
+}
+.ep-auth-field .ep-label {
+  margin: 0;
+}
+.ep-auth-field .ep-error {
+  margin-top: -7px;
+}
+.ep-auth-card .ep-input {
+  padding: 11px 13px;
+}
+.ep-auth-card--state .ep-input {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+/* Full-width submit (« Se connecter », « Vérifier », « Créer mon compte », « Envoyer le lien »…). */
+.ep-auth-submit {
+  width: 100%;
+  padding: 12px;
+  min-height: 44px;
+  text-align: center;
+  text-decoration: none;
+  display: block;
+}
+.ep-auth-card--state .ep-auth-submit {
+  padding: 10px;
+  font-size: 12px;
+}
+
+/* Text links inside the cards: red 12px bold (« Mot de passe oublié ? », « Utiliser un code de secours »). */
+.ep-auth-link {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red-text);
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+}
+.ep-auth-link:hover {
+  text-decoration: underline;
+}
+.ep-auth-quiet {
+  font-size: 12px;
+  color: var(--muted2);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-decoration: none;
+}
+.ep-auth-quiet:hover {
+  color: var(--ink);
+}
+
+/* Error / alert box: red-soft fill, red 12px bold (« Code invalide. »). */
+.ep-auth-alert {
+  background: var(--red-soft);
+  border-radius: 4px;
+  padding: 11px 13px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red-text);
+}
+
+/* Minimal bar (AuthBar). */
+.ep-auth-bar__hint {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.ep-auth-bar__cta {
+  font-size: 12px;
+  padding: 8px 14px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+/* Mobile: links/quiet buttons and the bar CTA grow to a 44px tap target; the bar hint drops first. */
+@media (max-width: 767px) {
+  .ep-auth-link,
+  .ep-auth-quiet,
+  .ep-auth-bar__cta {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+}
+@media (max-width: 420px) {
+  .ep-auth-bar__hint {
+    display: none;
+  }
+}
+
+/* A form / live region inside a card body keeps the body's rhythm (a block, never display:contents,
+   so its role stays in the accessibility tree). */
+.ep-auth-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  margin: 0;
+}
+.ep-auth-card--state .ep-auth-stack {
+  gap: 11px;
+}

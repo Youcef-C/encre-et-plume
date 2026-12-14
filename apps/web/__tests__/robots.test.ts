@@ -24,6 +24,7 @@ const PRIVATE = [
   '/mes-candidatures',
   '/candidatures-recues',
   '/ma-liste',
+  '/reprendre',
   '/creer',
   '/collection/',
   '/illustration/*/modifier',

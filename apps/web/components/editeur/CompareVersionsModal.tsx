@@ -4,7 +4,8 @@
 // versions rendered on the A4 sheet (VersionSheet) at A4 ratio, sourced from the review endpoint.
 //
 // SECURITY INVARIANT (see VersionSheet): both HTMLs come from api.getReview → selected.fromHtml /
-// toHtml, which the server passes through sanitizeScenarioHtml. NEVER pass raw editor.getHTML() here.
+// toHtml (or the chapter-scenario version route), which the server passes through sanitizeScenarioHtml.
+// NEVER pass raw editor.getHTML() here.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { AssetVersionItem } from '@encre-et-plume/shared';
@@ -16,7 +17,10 @@ import { annotateCompare } from './version-compare';
 import { XIcon } from '../icons';
 
 export interface CompareVersionsModalProps {
-  pageId: string;
+  /** The planche whose review payload serves both HTMLs. Omit when `loadVersion` is given. */
+  pageId?: string;
+  /** Studio 2B — the chapter scenario has no planche: load each version's sanitized HTML directly. */
+  loadVersion?: (version: number) => Promise<string | null>;
   assetId: string;
   /** Available versions (head-first not required — we sort). Only `version`/`note` are read. */
   versions: Pick<AssetVersionItem, 'version' | 'note'>[];
@@ -33,6 +37,7 @@ type Pane = { html: string | null };
 
 export default function CompareVersionsModal({
   pageId,
+  loadVersion,
   assetId,
   versions,
   headVersion,
@@ -78,17 +83,20 @@ export default function CompareVersionsModal({
   useEffect(() => {
     let alive = true;
     setState('loading');
-    api
-      .getReview(pageId, { file: assetId, from, to })
-      .then((p) => {
+    const pair: Promise<[string | null, string | null]> = loadVersion
+      ? Promise.all([loadVersion(from), loadVersion(to)])
+      : api.getReview(pageId!, { file: assetId, from, to }).then((p) => [p.selected?.fromHtml ?? null, p.selected?.toHtml ?? null]);
+    pair
+      .then(([f, t]) => {
         if (!alive) return;
-        setPanes({ from: { html: p.selected?.fromHtml ?? null }, to: { html: p.selected?.toHtml ?? null } });
+        setPanes({ from: { html: f }, to: { html: t } });
         setState('ready');
       })
       .catch(() => alive && setState('error'));
     return () => {
       alive = false;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- loadVersion is re-created per render; the pair is keyed by these
   }, [pageId, assetId, from, to]);
 
   // C8 — annotate both sanitized HTMLs with the diff (added/removed blocks + word-level runs). Only
@@ -170,7 +178,7 @@ export default function CompareVersionsModal({
         {onAcknowledge && (
           <div style={footer}>
             {ackError && (
-              <span role="alert" style={{ marginRight: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>
+              <span role="alert" style={{ marginRight: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--red-text)' }}>
                 L&apos;enregistrement a échoué. Réessayez.
               </span>
             )}
@@ -247,9 +255,8 @@ const panel: React.CSSProperties = {
   maxWidth: '100%',
   maxHeight: '92vh',
   background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 12,
-  boxShadow: '7px 7px 0 var(--shadow)',
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   overflow: 'hidden',
   boxSizing: 'border-box',
   display: 'flex',
@@ -262,7 +269,7 @@ const header: React.CSSProperties = {
   alignItems: 'center',
   gap: 6,
   padding: '15px 18px',
-  borderBottom: '3px solid var(--ink)',
+  borderBottom: '1px solid var(--line)',
 };
 
 const pickers: React.CSSProperties = {
@@ -271,7 +278,7 @@ const pickers: React.CSSProperties = {
   alignItems: 'center',
   gap: 12,
   padding: '12px 18px',
-  borderBottom: '3px solid var(--ink)',
+  borderBottom: '1px solid var(--line)',
   background: 'var(--paper)',
 };
 
@@ -307,7 +314,7 @@ const footer: React.CSSProperties = {
   justifyContent: 'flex-end',
   gap: 8,
   padding: '12px 18px',
-  borderTop: '3px solid var(--ink)',
+  borderTop: '1px solid var(--line)',
   background: 'var(--paper)',
 };
 
@@ -315,13 +322,12 @@ const footer: React.CSSProperties = {
 const acknowledgeBtn: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 7,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '8px 16px',
   cursor: 'pointer',
   fontFamily: 'inherit',
   minHeight: 44,
-  boxShadow: '2px 2px 0 var(--shadow)',
 };
 
 const closeBtn: React.CSSProperties = {

@@ -1,54 +1,75 @@
 'use client';
 
+import BackButton from './BackButton';
 import { useState, useEffect, useRef } from 'react';
+import Link from 'next/link';
 import { useScrollLock } from '../lib/useScrollLock';
-import type { ProfileResponse, ApiError, SeekingTargetRole, MediaResponse, MediaVariants, PartnerRegion, CreatorRole } from '@encre-et-plume/shared';
-import { SEEKING_TARGET_ROLES, PARTNER_REGIONS, COUNTRY_CODES, CREATOR_ROLES, countryLabelFr, formatLocationFr } from '@encre-et-plume/shared';
-import { BrushIcon, PenNibIcon } from './icons';
-
-// MC-1 §9 — creator-type labels (verbatim F-2/F-17 copy) + the matching partner-card icon.
-const CREATOR_ROLE_LABELS: Record<CreatorRole, string> = {
-  scenariste: 'Scénariste',
-  dessinateur: 'Dessinateur·rice',
-};
-const CreatorRoleIcon = { scenariste: PenNibIcon, dessinateur: BrushIcon };
-
-// MC-1 (round 2) — country picker options, sorted by French name (same order as /trouver).
-const COUNTRY_OPTIONS = [...COUNTRY_CODES]
-  .map((code) => ({ code, label: countryLabelFr(code) }))
-  .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
-import { getProfile, updateMyProfile, setAvatar, buildSrcSet, deleteAvatar } from '../lib/api';
+import type {
+  ProfileResponse,
+  ApiError,
+  SeekingTargetRole,
+  MediaResponse,
+  MediaVariants,
+  PartnerRegion,
+  PartnerAvailability,
+  CreatorRole,
+} from '@encre-et-plume/shared';
+import {
+  SEEKING_TARGET_ROLES,
+  SEEKING_TARGET_ROLE_LABELS,
+  PARTNER_REGIONS,
+  PARTNER_AVAILABILITIES,
+  COUNTRY_CODES,
+  CREATOR_ROLES,
+  countryLabelFr,
+  formatLocationFr,
+} from '@encre-et-plume/shared';
+import { getProfile, getProfileCollections, updateMyProfile, setAvatar, buildSrcSet, deleteAvatar } from '../lib/api';
 import { apiErrorMessage } from '../lib/apiError';
 import { useFetchState, useOverride } from '../lib/useFetchState';
 import { useSession } from '../lib/session';
+import { coverStyle } from '../lib/cover';
 import ProfileTags from './ProfileTags';
-import ProfileTabs from './ProfileTabs';
-import ProfileActions from './ProfileActions';
+import ProfileTabs, { type ProfileTab } from './ProfileTabs';
+import ProfileActions, { ProposeCollabButton } from './ProfileActions';
+import SupprimerCompteModal from './SupprimerCompteModal';
 import { XIcon } from './icons';
 import UploadControl from './UploadControl';
 import GenreSuggestInput from './GenreSuggestInput';
 import GenreChip from './GenreChip';
 import OnBrandCheckbox from './form/OnBrandCheckbox';
 import OnBrandSelect from './form/OnBrandSelect';
+import './profile/profile.css';
+import Parts from './Parts';
 
-// Profile edit form ergonomics pass — shared style tokens for the three
-// grouped sections (fieldset reset + display-font legend, matching the
-// section-heading language used elsewhere, e.g. FilterSidebar's "Filtrer").
-const editFieldsetStyle: React.CSSProperties = { border: 'none', padding: 0, margin: '0 0 20px 0' };
-const editLegendStyle: React.CSSProperties = {
-  display: 'block',
-  width: '100%',
-  fontFamily: 'var(--font-display)',
-  fontSize: 16,
-  textTransform: 'uppercase',
-  letterSpacing: '0.02em',
-  padding: 0,
-  margin: '0 0 12px 0',
-  borderBottom: '2px solid var(--border)',
-  paddingBottom: 8,
+// MC-1 §9 — creator-type labels: the craft, not a gendered job title (owner 2026-12-14).
+const CREATOR_ROLE_LABELS: Record<CreatorRole, string> = {
+  scenariste: 'Scénario',
+  dessinateur: 'Dessin',
 };
 
-// F-2 — Public profile page client component.
+// The craft a stored seeking key names (the keys are data and never change; a legacy value shows raw).
+const seekingLabel = (r: string) => SEEKING_TARGET_ROLE_LABELS[r as SeekingTargetRole] ?? r;
+
+// MC-1 (round 2) — country picker options, sorted by French name (same order as /trouver).
+const COUNTRY_OPTIONS = [...COUNTRY_CODES]
+  .map((code) => ({ code, label: countryLabelFr(code) }))
+  .sort((a, b) => a.label.localeCompare(b.label, 'fr'));
+
+// The API's bio cap (UpdateProfileDto @MaxLength). The redesign's counter reads « / 600 »; the
+// real limit is shown instead so the counter never contradicts the server.
+const BIO_MAX = 2000;
+
+const srOnly: React.CSSProperties = { position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' };
+/** « a, b et c » */
+const joinFr = (items: string[]) =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} et ${items[items.length - 1]}`;
+const pill = (on: boolean) => `ep-btn-compact ep-btn-compact--${on ? 'primary' : 'secondary'}`;
+const field: React.CSSProperties = { padding: '10px 12px' };
+// OnBrandSelect trigger drawn like the form's inputs (P10 « Dessinatrice ▾ » field).
+const selectField: React.CSSProperties = { ...field, fontSize: 13, fontWeight: 400, background: 'var(--surface2)' };
+
+// F-2 / P8 — Public profile page client component.
 // Props receive the resolved slug from the server-component wrapper.
 // F-24 FE-6: `initialProfile` is the anonymous payload the server wrapper already fetched for the
 // page's metadata; it seeds the first render and the client refetch below replaces it with the
@@ -61,6 +82,7 @@ type EditData = {
   region: PartnerRegion | null;
   creatorRoles: CreatorRole[];
   specialty: string | null;
+  availability: PartnerAvailability;
   seeking: {
     active: boolean;
     targetRole: SeekingTargetRole | null;
@@ -68,40 +90,6 @@ type EditData = {
     projectLength: string | null;
   };
 };
-
-function HalftoneAvatar({ displayName }: { displayName: string }) {
-  const initials = displayName
-    .split(' ')
-    .map((w) => w[0] ?? '')
-    .slice(0, 2)
-    .join('')
-    .toUpperCase();
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        width: 96,
-        height: 96,
-        borderRadius: '50%',
-        border: '3px solid var(--ink)',
-        backgroundImage: 'radial-gradient(var(--ink) 1.6px, transparent 1.7px)',
-        backgroundSize: '6px 6px',
-        backgroundColor: 'var(--tone)',
-        boxShadow: '4px 4px 0 var(--shadow)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontFamily: 'var(--font-display)',
-        fontSize: 28,
-        color: 'var(--ink)',
-        flexShrink: 0,
-        marginTop: -46,
-      }}
-    >
-      {initials || '?'}
-    </span>
-  );
-}
 
 /**
  * Fullscreen lightbox for viewing a profile avatar at full size.
@@ -152,31 +140,25 @@ function AvatarLightbox({
         cursor: 'zoom-out',
       }}
     >
-      {/* ✕ close button — top-right corner */}
       <button
         ref={closeRef}
         type="button"
         aria-label="Fermer"
-        onClick={(e) => { e.stopPropagation(); onClose(); }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        className="ep-btn-secondary"
         style={{
           position: 'absolute',
           top: 16,
           right: 16,
-          background: 'var(--paper)',
-          border: '2px solid var(--ink)',
-          borderRadius: 6,
-          width: 40,
-          height: 40,
-          fontSize: 18,
-          fontWeight: 700,
-          cursor: 'pointer',
+          width: 44,
+          height: 44,
+          padding: 0,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          color: 'var(--ink)',
-          boxShadow: '2px 2px 0 var(--shadow)',
-          fontFamily: 'inherit',
-          flexShrink: 0,
         }}
       >
         <XIcon size={18} />
@@ -191,9 +173,7 @@ function AvatarLightbox({
           maxWidth: '100%',
           maxHeight: '90dvh',
           objectFit: 'contain',
-          border: '3px solid var(--ink)',
-          borderRadius: 8,
-          boxShadow: '5px 5px 0 var(--shadow)',
+          borderRadius: 4,
           cursor: 'default',
         }}
       />
@@ -207,13 +187,17 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   // DR-14: the shared hook owns the load; a transient failure keeps the skeleton and retries, so
   // only a terminal 4xx reaches the "Profil introuvable" / "Erreur" view below.
   const feed = useFetchState(() => getProfile(slug), [slug], initialProfile);
+  // DR-12 collections + standalone illustrations: one fetch feeds the tabs (counts, panels) and the
+  // aside « Œuvres » card.
+  const works = useFetchState(() => getProfileCollections(slug), [slug]);
   const fetchError = feed.error as ApiError | null;
   const loading = feed.state === 'loading';
-  // Local edits (avatar upload/delete, profile save) layered over the fetched profile; a refetch or
-  // a slug change drops them.
+  // Local edits (avatar upload/delete, profile save, tags) layered over the fetched profile; a
+  // refetch or a slug change drops them.
   const [profile, setProfile] = useOverride<ProfileResponse | null>(feed.data);
+  const [tab, setTab] = useState<ProfileTab>('Œuvres publiées');
 
-  // Edit-mode state (F-6)
+  // Edit-mode state (F-6) — P10: editing REPLACES the profile with a full-width form (not a modal).
   const [isEditing, setIsEditing] = useState(false);
   const [editData, setEditData] = useState<EditData | null>(null);
   const [saving, setSaving] = useState(false);
@@ -238,35 +222,13 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
 
   if (loading) {
     return (
-      <div
-        role="status"
-        aria-label="Chargement du profil…"
-        className="ep-skeleton-delayed"
-        style={{ maxWidth: 1000, margin: '0 auto', padding: '24px 28px' }}
-      >
-        {/* Skeleton */}
-        <div
-          style={{
-            background: 'var(--card)',
-            border: '3px solid var(--ink)',
-            borderRadius: 12,
-            overflow: 'hidden',
-            boxShadow: '7px 7px 0 var(--shadow)',
-          }}
-        >
-          <div
-            aria-hidden="true"
-            style={{ height: 150, background: 'var(--tone)', opacity: 0.5 }}
-          />
-          <div style={{ padding: '60px 22px 22px' }}>
-            <div
-              aria-hidden="true"
-              style={{ height: 32, width: '40%', background: 'var(--tone)', borderRadius: 4, opacity: 0.5, marginBottom: 12 }}
-            />
-            <div
-              aria-hidden="true"
-              style={{ height: 16, width: '60%', background: 'var(--tone)', borderRadius: 4, opacity: 0.4 }}
-            />
+      <div role="status" aria-label="Chargement du profil…" className="ep-skeleton-delayed pp-page">
+        <div aria-hidden="true" className="pp-banner" style={{ opacity: 0.35 }} />
+        <div className="pp-head">
+          <span aria-hidden="true" className="pp-avatar" style={{ background: 'var(--chip)' }} />
+          <div className="pp-id">
+            <div aria-hidden="true" style={{ height: 34, width: '40%', background: 'var(--chip)', borderRadius: 4 }} />
+            <div aria-hidden="true" style={{ height: 14, width: '25%', background: 'var(--chip)', borderRadius: 4 }} />
           </div>
         </div>
       </div>
@@ -277,29 +239,17 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
     const is404 = fetchError.statusCode === 404;
     return (
       <div style={{ maxWidth: 1000, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
-        <h1
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 'clamp(32px, 6vw, 56px)',
-            textTransform: 'uppercase',
-            marginBottom: 12,
-          }}
-        >
+        <h1 className="ep-page-title" style={{ fontSize: 'clamp(32px, 6vw, 56px)', marginBottom: 12 }}>
           {is404 ? 'Profil introuvable' : 'Erreur'}
         </h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15 }}>
+        <p style={{ color: 'var(--muted)', fontSize: 15 }}>
           {is404
             ? "Ce profil n'existe pas ou a été supprimé."
             : apiErrorMessage(fetchError, 'Impossible de charger ce profil.')}
         </p>
         {/* F16: this block used to offer no way to retry, unlike every sibling error block. */}
         {!is404 && (
-          <button
-            type="button"
-            onClick={feed.retry}
-            className="ep-btn-primary"
-            style={{ marginTop: 16, fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 6, padding: '8px 16px', cursor: 'pointer' }}
-          >
+          <button type="button" onClick={feed.retry} className="ep-btn-primary" style={{ marginTop: 16 }}>
             Réessayer
           </button>
         )}
@@ -314,17 +264,10 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   if (profile.blockedByTarget) {
     return (
       <div style={{ maxWidth: 1000, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
-        <h1
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 'clamp(32px, 6vw, 56px)',
-            textTransform: 'uppercase',
-            marginBottom: 12,
-          }}
-        >
+        <h1 className="ep-page-title" style={{ fontSize: 'clamp(32px, 6vw, 56px)', marginBottom: 12 }}>
           Profil indisponible
         </h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Cet utilisateur vous a bloqué·e.</p>
+        <p style={{ color: 'var(--muted)', fontSize: 15 }}>Cette personne vous bloque.</p>
       </div>
     );
   }
@@ -337,6 +280,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
       region: profile.region,
       creatorRoles: profile.creatorRoles,
       specialty: profile.specialty,
+      availability: profile.availability,
       seeking: {
         active: profile.seeking.active,
         targetRole: profile.seeking.targetRole,
@@ -351,6 +295,13 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
     setIsEditing(false);
     setEditData(null);
   }
+
+  function showTab(t: ProfileTab) {
+    setTab(t);
+    document.querySelector('[role="tablist"]')?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }
+
+  const setTags = (tags: string[]) => setProfile((p) => (p ? { ...p, tags } : p));
 
   // F-20 — seeking "Genres" chip picker: case-insensitive dedup add / remove,
   // no join/split round-trip (structural fix for the comma-separated bug).
@@ -420,303 +371,93 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
     }
   }
 
-  return (
-    <section style={{ maxWidth: 1000, margin: '0 auto', padding: '24px 28px 80px' }}>
-      <div
-        style={{
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          overflow: 'hidden',
-          boxShadow: '7px 7px 0 var(--shadow)',
-        }}
-      >
-        {/* Cover banner */}
-        <div
-          aria-hidden="true"
-          style={{
-            height: 150,
-            borderBottom: '3px solid var(--ink)',
-            backgroundImage:
-              profile.coverImage
-                ? `url(${profile.coverImage})`
-                : 'radial-gradient(rgba(22,19,15,.35) 1.6px, transparent 1.7px), linear-gradient(110deg, var(--ink) 30%, var(--accent) 30%)',
-            backgroundSize: profile.coverImage ? 'cover' : 'var(--dot) var(--dot), cover',
-            backgroundPosition: 'center',
-            backgroundColor: 'var(--accent)',
-          }}
-        />
+  // ── P10 « Modifier mon profil » — replaces the profile, full width ────────────────────
+  if (isOwner && isEditing && editData) {
+    const roleLabels = editData.creatorRoles.map((r) => CREATOR_ROLE_LABELS[r]);
+    const previewChip =
+      editData.seeking.active && editData.seeking.targetRole
+        ? `Cherche une personne au ${seekingLabel(editData.seeking.targetRole).toLowerCase()}`
+        : null;
+    // Completeness over the fields the owner can actually fill (the banner has no upload yet).
+    const checks: [boolean, string][] = [
+      [!!profile.avatar, 'une photo de profil'],
+      [!!editData.bio, 'une bio'],
+      [!!editData.country, 'une localisation'],
+      [editData.creatorRoles.length > 0, 'un rôle'],
+      [!!editData.specialty, 'une spécialité'],
+      [profile.tags.length > 0, 'des genres'],
+    ];
+    const missing = checks.filter(([ok]) => !ok).map(([, label]) => label);
+    const pct = Math.round(((checks.length - missing.length) / checks.length) * 100);
+    const setSeeking = (patch: Partial<EditData['seeking']>) =>
+      setEditData((d) => d && { ...d, seeking: { ...d.seeking, ...patch } });
 
-        {/* Profile body */}
-        <div style={{ padding: '0 22px 22px' }}>
-          {/* Avatar — click to view fullscreen (only when a real image exists) */}
-          {profile.avatar ? (
-            <>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={profile.avatar}
-                srcSet={avatarVariants ? buildSrcSet(avatarVariants) : undefined}
-                sizes="96px"
-                alt={profile.displayName}
-                width={96}
-                height={96}
-                role="button"
-                tabIndex={0}
-                aria-label={`Voir la photo de profil de ${profile.displayName} en grand`}
-                onClick={() => setLightboxOpen(true)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') setLightboxOpen(true);
-                }}
-                style={{
-                  borderRadius: '50%',
-                  border: '3px solid var(--ink)',
-                  boxShadow: '4px 4px 0 var(--shadow)',
-                  objectFit: 'cover',
-                  display: 'block',
-                  marginTop: -46,
-                  cursor: 'zoom-in',
-                }}
-              />
-              {lightboxOpen && (
-                <AvatarLightbox
-                  src={profile.avatar}
-                  alt={profile.displayName}
-                  onClose={() => setLightboxOpen(false)}
-                />
-              )}
-            </>
-          ) : (
-            <HalftoneAvatar displayName={profile.displayName} />
-          )}
-
-          {/* Name row */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'flex-end',
-              gap: 16,
-              marginTop: 13,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ flexShrink: 0 }}>
-              <h1
-                style={{
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 34,
-                  textTransform: 'uppercase',
-                  lineHeight: 1,
-                  margin: 0,
-                }}
-              >
-                {profile.displayName}
-              </h1>
-              {/* F-1 : le « @ » choisi à l'inscription EST le slug de profil (@yuki-moreau →
-                  /yuki-moreau). Il était utilisé comme URL mais jamais affiché, si bien qu'on le
-                  choisissait sans jamais le revoir. Il est désormais montré ici — c'est ce qui
-                  permet de l'apprendre, donc de s'en servir pour retrouver quelqu'un (la recherche
-                  l'interroge depuis le 2026-08-02), et de distinguer deux personnes qui portent le
-                  même nom d'affichage. Non modifiable : c'est une URL publique. */}
-              <p
-                style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 700, marginTop: 2 }}
-                data-profile-handle
-              >
-                <span aria-hidden="true">@</span>
-                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)' }}>
-                  Nom d’utilisateur :{' '}
-                </span>
-                {profile.slug}
+    return (
+      <div className="pp-edit">
+        <div className="pp-form">
+          <div className="pp-form-head">
+            <div>
+              <p className="ep-eyebrow" style={{ margin: 0 }}>
+                <Parts items={['Profil', `@${profile.slug}`]} />
               </p>
-              {profile.roleLine && (
-                <p style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, marginTop: 3 }}>
-                  {profile.roleLine}
-                </p>
-              )}
-              {/* MC-10 (F9): "Bloqué" pill next to the name (only for a signed-in visitor who
-                  has blocked this profile) — kept out of the action row so it doesn't crowd it. */}
-              {!!account && account.id !== profile.userId && hasBlocked && (
-                <span
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    marginTop: 6,
-                    fontSize: 11,
-                    fontWeight: 700,
-                    border: '2px solid var(--accent)',
-                    color: 'var(--accent)',
-                    borderRadius: 5,
-                    padding: '3px 9px',
-                  }}
-                >
-                  Bloqué
-                </span>
-              )}
-              {formatLocationFr(profile.country, profile.region) && (
-                <p style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, marginTop: 3 }}>
-                  {formatLocationFr(profile.country, profile.region)}
-                </p>
-              )}
-              {profile.creatorRoles.length > 0 && (
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
-                  {profile.creatorRoles.map((r) => {
-                    const Icon = CreatorRoleIcon[r];
-                    return (
-                      <span
-                        key={r}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          background: 'var(--paper)',
-                          border: '2px solid var(--ink)',
-                          borderRadius: 5,
-                          padding: '3px 9px',
-                          fontSize: 12,
-                          fontWeight: 700,
-                        }}
-                      >
-                        <Icon size={13} />
-                        {CREATOR_ROLE_LABELS[r]}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
+              <h1 className="pp-form-title">Modifier mon profil</h1>
             </div>
-
-            <div style={{ flex: 1 }} />
-
-            {/* Owner: edit toggle (while editing, Enregistrer/Annuler are anchored at the end
-                of the form below instead) / Visitor: action buttons */}
-            {isOwner ? (
-              !isEditing && (
-                <button
-                  type="button"
-                  onClick={handleStartEdit}
-                  className="ep-btn-dark"
-                  style={{
-                    fontSize: 13,
-                    fontWeight: 700,
-                    border: '2px solid var(--ink)',
-                    borderRadius: 6,
-                    padding: '7px 14px',
-                    cursor: 'pointer',
-                    boxShadow: '2px 2px 0 var(--accent)',
-                    fontFamily: 'inherit',
-                  }}
-                >
-                  &#9998; Modifier le profil
-                </button>
-              )
-            ) : (
-              <ProfileActions
-                profile={profile}
-                account={account}
-                hasBlocked={hasBlocked}
-                onBlockedChange={setBlockedOverride}
-              />
-            )}
+            <Link
+              href={`/${profile.slug}`}
+              target="_blank"
+              rel="noopener"
+              className="ep-btn-secondary"
+              style={{ marginLeft: 'auto', fontSize: 12, padding: '9px 14px', textDecoration: 'none', whiteSpace: 'nowrap' }}
+            >
+              Aperçu public
+            </Link>
           </div>
 
-          {/* Seeking banner */}
-          {profile.seeking.active && profile.seeking.text && (
-            <div
-              style={{
-                marginTop: 14,
-                border: '2px solid var(--accent)',
-                borderRadius: 8,
-                padding: '10px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 9,
-                background: 'var(--card)',
-              }}
-            >
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 9,
-                  height: 9,
-                  borderRadius: '50%',
-                  background: 'var(--accent)',
-                  display: 'block',
-                  flexShrink: 0,
-                }}
-              />
-              <span style={{ fontSize: 14, fontWeight: 500 }}>{profile.seeking.text}</span>
-            </div>
-          )}
-
-          {/* Edit form (F-6 + F-10) — owner only, when isEditing.
-              Grouped into three titled sections (fieldset + display-font legend) for
-              ergonomics; Enregistrer/Annuler are anchored at the end, after the last
-              section, instead of floating next to the name row. */}
-          {isOwner && isEditing && editData && (
-            <div
-              style={{
-                marginTop: 14,
-                border: '2px solid var(--ink)',
-                borderRadius: 8,
-                padding: '18px 18px 4px',
-                background: 'var(--paper)',
-              }}
-            >
-              {/* Photo de profil — titled via UploadControl's own bold label (no
-                  duplicate visible heading); aria-label keeps the fieldset grouping
-                  named for assistive tech. */}
-              <fieldset aria-label="Photo de profil" style={editFieldsetStyle}>
+          <fieldset className="pp-fs">
+            <legend className="pp-legend">Images</legend>
+            <div className="pp-images">
+              {/* Avatar — UploadControl is the « Changer » control (drop box + round preview + crop). */}
+              <fieldset aria-label="Photo de profil" className="pp-fs pp-images-avatar">
                 <UploadControl
                   key={uploadKey}
                   kind="avatar"
-                  label="Photo de profil"
+                  label="Avatar"
                   currentUrl={profile.avatar}
                   onUploaded={(media) => void handleAvatarUploaded(media)}
                   onBusyChange={setAvatarBusy}
                 />
-
-                {/* Delete avatar — only when currently has one */}
                 {profile.avatar && !deleteConfirm && (
                   <button
                     type="button"
                     onClick={() => setDeleteConfirm(true)}
-                    className="ep-btn-secondary"
-                    style={{
-                      fontSize: 13,
-                      padding: '6px 14px',
-                      marginTop: 10,
-                      color: 'var(--accent)',
-                      borderColor: 'var(--accent)',
-                    }}
+                    aria-label="Retirer l'avatar"
+                    className="ep-btn-danger-outline"
+                    style={{ fontSize: 11, padding: '7px 11px' }}
                   >
-                    Supprimer la photo
+                    Retirer
                   </button>
                 )}
-
-                {/* Inline confirm step for delete */}
+                {/* Inline confirm step for the removal */}
                 {deleteConfirm && (
                   <div
                     style={{
-                      marginTop: 10,
                       padding: '10px 12px',
-                      border: '2px solid var(--accent)',
-                      borderRadius: 6,
+                      border: '1px solid var(--red)',
+                      borderRadius: 4,
                       display: 'flex',
                       alignItems: 'center',
                       gap: 10,
                       flexWrap: 'wrap',
-                      background: 'var(--card)',
                     }}
                   >
-                    <span style={{ fontSize: 13, flex: 1 }}>
-                      Supprimer la photo de profil ?
-                    </span>
-                    <div style={{ display: 'flex', gap: 8 }}>
+                    <span style={{ fontSize: 12, flex: 1 }}>Retirer l&apos;avatar ?</span>
+                    <div style={{ display: 'flex', gap: 7 }}>
                       <button
                         type="button"
                         onClick={() => setDeleteConfirm(false)}
                         disabled={deleting}
                         className="ep-btn-secondary"
-                        style={{ fontSize: 13, padding: '5px 12px' }}
+                        style={{ fontSize: 12, padding: '6px 12px' }}
                       >
                         Non
                       </button>
@@ -724,331 +465,544 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
                         type="button"
                         onClick={() => void handleDeleteAvatar()}
                         disabled={deleting}
-                        className="ep-btn-primary"
-                        style={{
-                          fontSize: 13,
-                          padding: '5px 14px',
-                          background: 'var(--accent)',
-                          borderColor: 'var(--accent)',
-                        }}
+                        className="ep-btn-danger"
+                        style={{ fontSize: 12, padding: '6px 12px' }}
                       >
-                        {deleting ? 'Suppression…' : 'Oui, supprimer'}
+                        {deleting ? 'Retrait…' : 'Oui, retirer'}
                       </button>
                     </div>
                   </div>
                 )}
               </fieldset>
+              {/* Bannière — preview only: the API has no banner upload yet (no « Changer la bannière »). */}
+              <div className="pp-images-banner">
+                <span className="ep-label">Bannière</span>
+                <div
+                  aria-hidden="true"
+                  className="pp-banner pp-banner--preview"
+                  style={profile.coverImage ? coverStyle(profile.userId, profile.coverImage) : undefined}
+                />
+              </div>
+            </div>
+          </fieldset>
 
-              {/* Informations — spécialité + ville share a row on wider screens
-                  (.ep-form-row-2 collapses to one column below 640px). */}
-              <fieldset style={editFieldsetStyle}>
-                <legend style={editLegendStyle}>Informations</legend>
-
-                {/* MC-1 §9 — self-declared creator type(s); prominent toggle buttons, above the rest.
-                    Both selectable, empty allowed. */}
-                <fieldset style={{ border: 'none', padding: 0, margin: '0 0 14px' }}>
-                  <legend className="ep-label" style={{ padding: 0, marginBottom: 8 }}>
-                    Type de création
+          <fieldset className="pp-fs">
+            <legend className="pp-legend">Informations</legend>
+            <div className="pp-fs-body">
+              <div className="pp-grid2">
+                {/* Nom affiché / identifiant come from the account — not editable from the profile API. */}
+                <div>
+                  <label className="ep-label" htmlFor="edit-display-name">
+                    Nom affiché
+                  </label>
+                  <input id="edit-display-name" className="ep-input" value={profile.displayName} readOnly style={field} />
+                </div>
+                <div>
+                  <label className="ep-label" htmlFor="edit-handle">
+                    Identifiant
+                  </label>
+                  <input
+                    id="edit-handle"
+                    className="ep-input"
+                    value={`@${profile.slug}`}
+                    readOnly
+                    style={{ ...field, color: 'var(--muted2)' }}
+                  />
+                  <p className="pp-hint">Non modifiable : c&apos;est l&apos;adresse publique du profil.</p>
+                </div>
+                {/* MC-1 §9 — self-declared creator type(s): both selectable, empty allowed, so the
+                    redesign's single « Rôle ▾ » select is two toggle pills. */}
+                <fieldset className="pp-fs">
+                  <legend className="ep-label" style={{ padding: 0 }}>
+                    Rôle
                   </legend>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 9 }}>
+                  <div className="pp-pills">
                     {CREATOR_ROLES.map((r) => {
                       const on = editData.creatorRoles.includes(r);
-                      const Icon = CreatorRoleIcon[r];
                       return (
                         <button
                           key={r}
                           type="button"
                           aria-pressed={on}
                           onClick={() =>
-                            setEditData((d) =>
-                              d && {
-                                ...d,
-                                creatorRoles: d.creatorRoles.includes(r)
-                                  ? d.creatorRoles.filter((x) => x !== r)
-                                  : [...d.creatorRoles, r],
-                              },
+                            setEditData(
+                              (d) =>
+                                d && {
+                                  ...d,
+                                  creatorRoles: d.creatorRoles.includes(r)
+                                    ? d.creatorRoles.filter((x) => x !== r)
+                                    : [...d.creatorRoles, r],
+                                },
                             )
                           }
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 7,
-                            minHeight: 44,
-                            padding: '8px 16px',
-                            fontSize: 14,
-                            fontWeight: 700,
-                            fontFamily: 'inherit',
-                            border: '2px solid var(--ink)',
-                            borderRadius: 6,
-                            cursor: 'pointer',
-                            boxShadow: on ? '3px 3px 0 var(--shadow)' : 'none',
-                            background: on ? 'var(--accent)' : 'var(--card)',
-                            color: on ? '#fff' : 'var(--ink)',
-                          }}
+                          className={pill(on)}
                         >
-                          <Icon size={15} />
                           {CREATOR_ROLE_LABELS[r]}
                         </button>
                       );
                     })}
                   </div>
                 </fieldset>
-
-                <div className="ep-form-row-2" style={{ marginBottom: 12 }}>
-                  <div>
-                    <label className="ep-label" htmlFor="edit-specialty">
-                      Spécialité
-                    </label>
-                    <input
-                      id="edit-specialty"
-                      className="ep-input"
-                      value={editData.specialty ?? ''}
-                      onChange={(e) =>
-                        setEditData((d) => d && { ...d, specialty: e.target.value || null })
-                      }
-                      placeholder="Ex. encre & screentone"
-                    />
-                  </div>
-                  <div>
-                    <label className="ep-label" htmlFor="edit-country">
-                      Pays
-                    </label>
-                    {/* Switching away from France nulls the FR-only région (server enforces too, B9). */}
-                    <OnBrandSelect
-                      id="edit-country"
-                      searchable
-                      searchPlaceholder="Rechercher un pays"
-                      // Match the ep-input height (Spécialité) so the row lines up.
-                      style={{ padding: '10px 14px', fontSize: 15 }}
-                      value={editData.country ?? ''}
-                      onChange={(e) => {
-                        const country = e.target.value || null;
-                        setEditData((d) =>
-                          d && { ...d, country, region: country === 'FR' ? d.region : null },
-                        );
-                      }}
-                    >
-                      <option value="">—</option>
-                      {COUNTRY_OPTIONS.map((c) => (
-                        <option key={c.code} value={c.code}>
-                          {c.label}
-                        </option>
-                      ))}
-                    </OnBrandSelect>
-                  </div>
-                </div>
-
-                {editData.country === 'FR' && (
-                  <div style={{ marginBottom: 12 }}>
-                    <label className="ep-label" htmlFor="edit-region">
-                      Région
-                    </label>
-                    <OnBrandSelect
-                      id="edit-region"
-                      searchable
-                      searchPlaceholder="Rechercher une région"
-                      style={{ padding: '10px 14px', fontSize: 15 }}
-                      value={editData.region ?? ''}
-                      onChange={(e) =>
-                        setEditData((d) => d && { ...d, region: (e.target.value as PartnerRegion) || null })
-                      }
-                    >
-                      <option value="">—</option>
-                      {PARTNER_REGIONS.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </OnBrandSelect>
-                  </div>
-                )}
-
                 <div>
-                  <label className="ep-label" htmlFor="edit-bio">
-                    Biographie
-                  </label>
-                  <textarea
-                    id="edit-bio"
-                    className="ep-input"
-                    rows={3}
-                    value={editData.bio ?? ''}
-                    onChange={(e) =>
-                      setEditData((d) => d && { ...d, bio: e.target.value || null })
-                    }
-                    placeholder="Présentez-vous en quelques mots…"
-                  />
-                </div>
-              </fieldset>
-
-              {/* Recherche de partenaire — on-brand checkbox toggle (real input
-                  visually hidden for a11y, custom box + CheckIcon show state), then
-                  (if active) role select, genres picker, longueur — in that order. */}
-              <fieldset style={editFieldsetStyle}>
-                <legend style={editLegendStyle}>Recherche de partenaire</legend>
-
-                <div style={{ marginBottom: editData.seeking.active ? 14 : 0 }}>
-                  <OnBrandCheckbox
-                    label="Recherche active"
-                    checked={editData.seeking.active}
-                    onChange={(e) =>
-                      setEditData((d) =>
-                        d && { ...d, seeking: { ...d.seeking, active: e.target.checked } }
-                      )
-                    }
-                    style={{ fontWeight: 700 }}
-                  />
-                </div>
-
-                {editData.seeking.active && (
-                  <div style={{ paddingLeft: 8, borderLeft: '2px solid var(--tone)' }}>
-                    <div style={{ marginBottom: 12 }}>
-                      <label className="ep-label" htmlFor="edit-target-role">
-                        Recherche un·e
-                      </label>
+                  {/* MC-1 location model: a country, plus a région in France (server enforces too, B9). */}
+                  <span className="ep-label">Localisation</span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ flex: '1 1 160px', minWidth: 0 }}>
                       <OnBrandSelect
-                        id="edit-target-role"
-                        value={editData.seeking.targetRole ?? ''}
-                        onChange={(e) =>
-                          setEditData((d) =>
-                            d && {
-                              ...d,
-                              seeking: {
-                                ...d.seeking,
-                                targetRole: (e.target.value as SeekingTargetRole) || null,
-                              },
-                            }
-                          )
-                        }
+                        id="edit-country"
+                        aria-label="Pays"
+                        searchable
+                        searchPlaceholder="Rechercher un pays"
+                        style={selectField}
+                        value={editData.country ?? ''}
+                        onChange={(e) => {
+                          const country = e.target.value || null;
+                          setEditData((d) => d && { ...d, country, region: country === 'FR' ? d.region : null });
+                        }}
                       >
-                        <option value="">-- Choisir --</option>
-                        {SEEKING_TARGET_ROLES.map((r) => (
-                          <option key={r} value={r}>
-                            {r}
+                        <option value="">Aucun</option>
+                        {COUNTRY_OPTIONS.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
                           </option>
                         ))}
                       </OnBrandSelect>
                     </div>
-                    <div style={{ marginBottom: 12 }}>
-                      <label className="ep-label">Genres</label>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-                        {editData.seeking.genres.map((g) => (
-                          <GenreChip key={g} label={g} onRemove={() => removeSeekingGenre(g)} />
-                        ))}
-                        <GenreSuggestInput
-                          ariaLabel="Ajouter un genre"
-                          placeholder="Genre…"
-                          onCancel={() => {}}
-                          onAdd={(fr) => addSeekingGenre(fr)}
-                          onRemoveLast={() => {
-                            const gs = editData.seeking.genres;
-                            if (gs.length > 0) removeSeekingGenre(gs[gs.length - 1]);
-                          }}
-                        />
+                    {editData.country === 'FR' && (
+                      <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                        <OnBrandSelect
+                          id="edit-region"
+                          aria-label="Région"
+                          searchable
+                          searchPlaceholder="Rechercher une région"
+                          style={selectField}
+                          value={editData.region ?? ''}
+                          onChange={(e) =>
+                            setEditData((d) => d && { ...d, region: (e.target.value as PartnerRegion) || null })
+                          }
+                        >
+                          <option value="">Aucune</option>
+                          {PARTNER_REGIONS.map((r) => (
+                            <option key={r} value={r}>
+                              {r}
+                            </option>
+                          ))}
+                        </OnBrandSelect>
                       </div>
+                    )}
+                  </div>
+                </div>
+                {/* Spécialité feeds the profile's craft chip (roleLine) — not drawn, kept. */}
+                <div>
+                  <label className="ep-label" htmlFor="edit-specialty">
+                    Spécialité
+                  </label>
+                  <input
+                    id="edit-specialty"
+                    className="ep-input"
+                    style={field}
+                    value={editData.specialty ?? ''}
+                    onChange={(e) => setEditData((d) => d && { ...d, specialty: e.target.value || null })}
+                    placeholder="Ex. encre & screentone"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="ep-label" htmlFor="edit-bio">
+                  Bio
+                </label>
+                <textarea
+                  id="edit-bio"
+                  className="ep-input"
+                  rows={4}
+                  maxLength={BIO_MAX}
+                  style={{ padding: 12, lineHeight: 1.6, minHeight: 86, resize: 'vertical' }}
+                  value={editData.bio ?? ''}
+                  onChange={(e) => setEditData((d) => d && { ...d, bio: e.target.value || null })}
+                  placeholder="Présentez-vous en quelques mots…"
+                />
+                <div className="pp-hints">
+                  <span>
+                    {(editData.bio ?? '').length} / {BIO_MAX} caractères
+                  </span>
+                  <span>Affichée dans l&apos;onglet À propos.</span>
+                </div>
+              </div>
+            </div>
+          </fieldset>
+
+          <fieldset className="pp-fs">
+            <legend className="pp-legend">Recherche de partenaire</legend>
+            <div className="pp-fs-body">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px 10px', flexWrap: 'wrap' }}>
+                <OnBrandCheckbox
+                  size={16}
+                  label="Je cherche des partenaires"
+                  checked={editData.seeking.active}
+                  onChange={(e) => setSeeking({ active: e.target.checked })}
+                  style={{ fontSize: 13 }}
+                />
+                <span style={{ color: 'var(--muted2)', fontSize: 12 }}>
+                  Affiche le bandeau rouge sur votre fiche et vous fait apparaître dans Trouver.
+                </span>
+              </div>
+
+              <div className="pp-grid2">
+                {editData.seeking.active && (
+                  <fieldset className="pp-fs">
+                    <legend className="ep-label" style={{ padding: 0 }}>
+                      Je cherche
+                    </legend>
+                    <div className="pp-pills">
+                      {SEEKING_TARGET_ROLES.map((r) => (
+                        <label key={r} className="pp-pill">
+                          <input
+                            type="radio"
+                            name="edit-target-role"
+                            value={r}
+                            checked={editData.seeking.targetRole === r}
+                            onChange={() => setSeeking({ targetRole: r })}
+                          />
+                          <span className={pill(editData.seeking.targetRole === r)}>{seekingLabel(r)}</span>
+                        </label>
+                      ))}
                     </div>
-                    <div>
-                      <label className="ep-label" htmlFor="edit-project-length">
-                        Longueur de projet
+                  </fieldset>
+                )}
+                {/* MC-1 directory availability — the API's three states, not the drawn delays. */}
+                <fieldset className="pp-fs">
+                  <legend className="ep-label" style={{ padding: 0 }}>
+                    Disponibilité
+                  </legend>
+                  <div className="pp-pills">
+                    {PARTNER_AVAILABILITIES.map((a) => (
+                      <label key={a.key} className="pp-pill">
+                        <input
+                          type="radio"
+                          name="edit-availability"
+                          value={a.key}
+                          checked={editData.availability === a.key}
+                          onChange={() => setEditData((d) => d && { ...d, availability: a.key })}
+                        />
+                        <span className={pill(editData.availability === a.key)}>{a.fr}</span>
                       </label>
-                      <input
-                        id="edit-project-length"
-                        className="ep-input"
-                        value={editData.seeking.projectLength ?? ''}
-                        onChange={(e) =>
-                          setEditData((d) =>
-                            d && {
-                              ...d,
-                              seeking: {
-                                ...d.seeking,
-                                projectLength: e.target.value || null,
-                              },
-                            }
-                          )
-                        }
-                        placeholder="Ex. projet long"
+                    ))}
+                  </div>
+                </fieldset>
+              </div>
+
+              {editData.seeking.active && (
+                <>
+                  {/* F-20 — the genres of the project sought (they compose the red banner text). */}
+                  <div>
+                    <span className="ep-label">Genres</span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
+                      {editData.seeking.genres.map((g) => (
+                        <GenreChip key={g} label={g} onRemove={() => removeSeekingGenre(g)} />
+                      ))}
+                      <GenreSuggestInput
+                        ariaLabel="Ajouter un genre"
+                        placeholder="Genre…"
+                        onCancel={() => {}}
+                        onAdd={(fr) => addSeekingGenre(fr)}
+                        onRemoveLast={() => {
+                          const gs = editData.seeking.genres;
+                          if (gs.length > 0) removeSeekingGenre(gs[gs.length - 1]);
+                        }}
                       />
                     </div>
                   </div>
-                )}
-              </fieldset>
+                  <div>
+                    <label className="ep-label" htmlFor="edit-project-length">
+                      Longueur de projet
+                    </label>
+                    <input
+                      id="edit-project-length"
+                      className="ep-input"
+                      style={field}
+                      value={editData.seeking.projectLength ?? ''}
+                      onChange={(e) => setSeeking({ projectLength: e.target.value || null })}
+                      placeholder="Ex. projet long"
+                    />
+                  </div>
+                </>
+              )}
 
-              {/* Actions — anchored at the end of the form, not next to the name row */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'flex-end',
-                  gap: 8,
-                  borderTop: '2px solid var(--border)',
-                  padding: '16px 0',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  className="ep-btn-secondary"
-                  style={{ fontSize: 13, padding: '7px 16px' }}
-                >
-                  Annuler
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSave()}
-                  disabled={saving || avatarBusy}
-                  aria-busy={avatarBusy}
-                  className="ep-btn-primary"
-                  style={{ fontSize: 13, padding: '7px 18px' }}
-                >
-                  {saving
-                    ? 'Enregistrement…'
-                    : avatarBusy
-                      ? 'Optimisation en cours…'
-                      : 'Enregistrer'}
-                </button>
+              {/* The profile tags (F-3) — Trouver's genre facet matches on them. Saved on each change. */}
+              <div>
+                <span className="ep-label">Genres &amp; affinités</span>
+                <ProfileTags tags={profile.tags} isOwner onChange={setTags} />
+                <p className="pp-hint">Les genres servent au calcul d&apos;affinité affiché dans Trouver.</p>
               </div>
             </div>
-          )}
+          </fieldset>
 
-          {/* Stats row */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 28,
-              marginTop: 16,
-              fontSize: 15,
-              flexWrap: 'wrap',
-            }}
-          >
-            {[
-              { count: profile.counters.followers, label: 'abonnés' },
-              { count: profile.counters.likes, label: "J'aime" },
-              { count: profile.counters.works, label: 'œuvres' },
-              { count: profile.counters.supporters, label: 'soutiens' },
-            ].map(({ count, label }) => (
-              <span key={label}>
-                <b>{count.toLocaleString('fr-FR')}</b>{' '}
-                <span style={{ color: 'var(--ink2)', fontSize: 13 }}>{label}</span>
-              </span>
-            ))}
-          </div>
-
-          {/* Tags section (Genres & affinités) */}
-          <div style={{ marginTop: 16 }}>
-            <div
-              style={{
-                fontWeight: 700,
-                fontSize: 13,
-                marginBottom: 8,
-              }}
-            >
-              {'Genres & affinités'}
+          {/* Actions — anchored at the end of the form */}
+          <div className="pp-form-foot">
+            <SupprimerCompteModal />
+            <div className="pp-foot-actions">
+              <button type="button" onClick={handleCancel} className="ep-btn-secondary" style={{ fontSize: 12, padding: '10px 15px' }}>
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSave()}
+                disabled={saving || avatarBusy}
+                aria-busy={avatarBusy}
+                className="ep-btn-primary"
+                style={{ fontSize: 12, padding: '11px 18px' }}
+              >
+                {saving ? 'Enregistrement…' : avatarBusy ? 'Optimisation en cours…' : 'Enregistrer'}
+              </button>
             </div>
-            <ProfileTags tags={profile.tags} isOwner={isOwner} />
           </div>
+        </div>
 
-          {/* Profile tabs */}
-          <ProfileTabs slug={slug} bio={profile.bio} />
+        <aside className="pp-edit-aside">
+          <div className="pp-card pp-card--dark">
+            <h2 className="pp-card-title">Ce que voient les autres</h2>
+            <div className="pp-preview-id">
+              {profile.avatar ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img src={profile.avatar} alt="" width={44} height={44} style={{ borderRadius: '50%', objectFit: 'cover', flex: '0 0 auto' }} />
+              ) : (
+                <span aria-hidden="true" className="pp-halftone" style={{ width: 44, height: 44, borderRadius: '50%', flex: '0 0 auto' }} />
+              )}
+              <span style={{ minWidth: 0 }}>
+                <b>{profile.displayName}</b>
+                <small>
+                  <Parts items={[`@${profile.slug}`, ...roleLabels]} />
+                </small>
+              </span>
+            </div>
+            {previewChip && (
+              <span className="pp-chip pp-chip--red" style={{ alignSelf: 'flex-start', padding: '4px 9px' }}>
+                {previewChip}
+              </span>
+            )}
+          </div>
+          <div className="pp-card">
+            <h2 className="pp-card-title">Complétude</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12, color: 'var(--muted)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span>Profil</span>
+                <b style={{ color: 'var(--ink)' }}>{pct} %</b>
+              </div>
+              <div
+                className="pp-progress"
+                role="progressbar"
+                aria-label="Complétude du profil"
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <div style={{ width: `${pct}%` }} />
+              </div>
+              <span>{missing.length > 0 ? `Il manque : ${joinFr(missing)}.` : 'Profil complet.'}</span>
+            </div>
+          </div>
+          <div className="pp-card">
+            <h2 className="pp-card-title">Ailleurs</h2>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12, color: 'var(--muted)' }}>
+              <span>
+                Le mot de passe, l&apos;e-mail et la double authentification sont dans{' '}
+                <b style={{ color: 'var(--ink)' }}>Paramètres</b>.
+              </span>
+              <Link
+                href="/parametres"
+                className="ep-btn-compact ep-btn-compact--secondary"
+                style={{ fontSize: 11, padding: '8px 11px', textAlign: 'center', textDecoration: 'none' }}
+              >
+                Ouvrir les paramètres
+              </Link>
+            </div>
+          </div>
+        </aside>
+      </div>
+    );
+  }
+
+  // ── P8 « Profil » ──────────────────────────────────────────────────────────────────────
+  const location = formatLocationFr(profile.country, profile.region);
+  const seekingChip =
+    profile.seeking.active && profile.seeking.targetRole
+      ? `Cherche une personne au ${seekingLabel(profile.seeking.targetRole).toLowerCase()}`
+      : null;
+  // MC-10 (F9): "Bloqué" pill by the name (only for a signed-in visitor who has blocked this profile).
+  const showBlocked = !!account && account.id !== profile.userId && hasBlocked;
+  const collections = works.data?.collections ?? [];
+
+  return (
+    <section className="pp-page">
+      <div className="pp-back">
+        <BackButton fallbackHref="/" fallbackLabel="Retour à l’accueil" />
+      </div>
+      <div
+        aria-hidden="true"
+        className="pp-banner"
+        style={profile.coverImage ? coverStyle(profile.userId, profile.coverImage) : undefined}
+      />
+
+      <div className="pp-head">
+        {/* Avatar — click to view fullscreen (only when a real image exists) */}
+        {profile.avatar ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={profile.avatar}
+              srcSet={avatarVariants ? buildSrcSet(avatarVariants) : undefined}
+              sizes="104px"
+              alt={profile.displayName}
+              width={104}
+              height={104}
+              role="button"
+              tabIndex={0}
+              aria-label={`Voir la photo de profil de ${profile.displayName} en grand`}
+              onClick={() => setLightboxOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') setLightboxOpen(true);
+              }}
+              className="pp-avatar"
+              style={{ objectFit: 'cover', cursor: 'zoom-in' }}
+            />
+            {lightboxOpen && (
+              <AvatarLightbox src={profile.avatar} alt={profile.displayName} onClose={() => setLightboxOpen(false)} />
+            )}
+          </>
+        ) : (
+          <span aria-hidden="true" className="pp-avatar pp-halftone" />
+        )}
+
+        <div className="pp-id">
+          <h1 className="pp-name">{profile.displayName}</h1>
+          {/* F-1 : le « @ » choisi à l'inscription EST le slug de profil (@yuki-moreau →
+              /yuki-moreau). Il est montré ici — c'est ce qui permet de l'apprendre, donc de s'en
+              servir pour retrouver quelqu'un (la recherche l'interroge depuis le 2026-08-02), et de
+              distinguer deux personnes qui portent le même nom d'affichage. Non modifiable : c'est
+              une URL publique. Suivi des types de création (MC-1 §9). */}
+          <p className="pp-handle">
+            <Parts
+              lead
+              items={[
+                <span data-profile-handle>
+                  <span aria-hidden="true">@</span>
+                  <span style={srOnly}>Nom d’utilisateur : </span>
+                  {profile.slug}
+                </span>,
+                ...profile.creatorRoles.map((r) => CREATOR_ROLE_LABELS[r]),
+              ]}
+            />
+          </p>
+          {location && (
+            <p className="pp-meta">
+              <span>{location}</span>
+            </p>
+          )}
+          {(showBlocked || seekingChip || profile.tags.length > 0 || profile.specialty) && (
+            <div className="pp-chips">
+              {showBlocked && <span className="pp-chip pp-chip--blocked">Bloqué</span>}
+              {seekingChip && <span className="pp-chip pp-chip--red">{seekingChip}</span>}
+              {profile.tags.map((t) => (
+                <span key={t} className="pp-chip">
+                  {t}
+                </span>
+              ))}
+              {profile.specialty && <span className="pp-chip">{profile.specialty}</span>}
+            </div>
+          )}
+        </div>
+
+        {/* Owner: « Modifier » (P10 replaces the page with the form) / Visitor: action row + ⋯ */}
+        <div className="pp-actions">
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={handleStartEdit}
+              aria-label="Modifier le profil"
+              className="ep-btn-secondary"
+              style={{ fontSize: 12, padding: '10px 14px' }}
+            >
+              Modifier
+            </button>
+          ) : (
+            <ProfileActions
+              profile={profile}
+              account={account}
+              hasBlocked={hasBlocked}
+              onBlockedChange={setBlockedOverride}
+              onShowTab={showTab}
+            />
+          )}
         </div>
       </div>
+
+      {/* Stats row — the API counts likes, not « abonnements », so the second slot is « J'aime ». */}
+      <div className="pp-stats">
+        {[
+          { count: profile.counters.followers, label: 'abonnés' },
+          { count: profile.counters.likes, label: "J'aime" },
+          { count: profile.counters.works, label: 'œuvres' },
+          { count: profile.counters.supporters, label: 'soutiens' },
+        ].map(({ count, label }) => (
+          <span key={label}>
+            <b>{count.toLocaleString('fr-FR')}</b> <span className="pp-stat-label">{label}</span>
+          </span>
+        ))}
+      </div>
+
+      <ProfileTabs
+        slug={slug}
+        bio={profile.bio}
+        works={works}
+        ownerName={profile.displayName}
+        tab={tab}
+        onTabChange={setTab}
+        aside={
+          <aside className="pp-aside">
+            {(isOwner || profile.tags.length > 0) && (
+              <div className="pp-card">
+                <h2 className="pp-card-title">Genres &amp; affinités</h2>
+                <ProfileTags tags={profile.tags} isOwner={isOwner} onChange={setTags} />
+              </div>
+            )}
+            {profile.seeking.active && profile.seeking.text && (
+              <div className="pp-card pp-card--dark">
+                <h2 className="pp-card-title">Recherche de partenaire</h2>
+                <p className="pp-card-text">{profile.seeking.text}</p>
+                {!isOwner && (
+                  <ProposeCollabButton
+                    profile={profile}
+                    account={account}
+                    className="ep-btn-primary"
+                    style={{ fontSize: 12, padding: 9, width: '100%' }}
+                  />
+                )}
+              </div>
+            )}
+            {collections.length > 0 && (
+              <div className="pp-card">
+                <h2 className="pp-card-title">Œuvres</h2>
+                <ul className="pp-mini-works">
+                  {collections.slice(0, 5).map((c) => (
+                    <li key={c.id}>
+                      <Link href={`/oeuvre/${c.slug}`} className="pp-mini-work">
+                        <span aria-hidden="true" className="pp-mini-thumb" style={coverStyle(c.id, c.cover)} />
+                        <span style={{ minWidth: 0 }}>
+                          <b>{c.title}</b>
+                          <small>
+                            <Parts lead items={['Collection', `${c.count} ill.`]} />
+                          </small>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </aside>
+        }
+      />
     </section>
   );
 }

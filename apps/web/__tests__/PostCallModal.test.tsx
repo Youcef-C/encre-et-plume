@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { CallCard, CallDetail, MediaResponse } from '@encre-et-plume/shared';
 
@@ -48,7 +48,7 @@ import PostCallModal from '../components/appels/PostCallModal';
 
 const created: CallCard = {
   id: 'call-new',
-  heading: 'DESSINATEUR CHERCHE SCÉNARISTE',
+  heading: 'CHERCHE SCÉNARIO',
   title: 'Mon appel',
   tags: ['Seinen'],
   authorName: 'Moi',
@@ -81,7 +81,7 @@ function futureDate(days: number): string {
 const editDeadlineISO = new Date(`${futureDate(20)}T00:00:00`).toISOString();
 const detail: CallDetail = {
   id: 'call-edit',
-  heading: 'DESSINATEUR CHERCHE SCÉNARISTE',
+  heading: 'CHERCHE SCÉNARIO',
   title: 'Titre initial',
   tags: ['Seinen', 'One-shot'],
   authorName: 'Moi',
@@ -104,6 +104,7 @@ const detail: CallDetail = {
   remainingSeats: 1,
   createdAt: '2026-07-01T00:00:00.000Z',
   samples: [],
+  sampleMediaIds: [],
   documents: [],
   team: [],
   genres: ['seinen'],
@@ -136,12 +137,12 @@ describe('PostCallModal', () => {
   it('rejects a past deadline', async () => {
     const user = userEvent.setup();
     render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} />);
-    await seekOne(user, 'Scénariste');
+    await seekOne(user, 'Scénario');
     await user.type(screen.getByLabelText('Titre'), 'Mon appel');
     await user.type(screen.getByLabelText('Description'), 'Une histoire.');
     const genre = screen.getByRole('combobox', { name: 'Ajouter un genre' });
     await user.type(genre, 'Seinen{Enter}');
-    const date = screen.getByLabelText('Date de clôture');
+    const date = screen.getByLabelText('Clôture');
     await user.type(date, futureDate(-2));
     await user.click(screen.getByRole('button', { name: "Publier l'appel" }));
     expect(await screen.findByText(/doit être dans le futur/)).toBeInTheDocument();
@@ -155,12 +156,12 @@ describe('PostCallModal', () => {
     const onClose = vi.fn();
     render(<PostCallModal onClose={onClose} onCreated={onCreated} />);
 
-    await seekOne(user, 'Scénariste');
+    await seekOne(user, 'Scénario');
     await user.type(screen.getByLabelText('Titre'), 'Mon appel');
     await user.type(screen.getByLabelText('Description'), 'Une histoire.');
     const genre = screen.getByRole('combobox', { name: 'Ajouter un genre' });
     await user.type(genre, 'Seinen{Enter}');
-    await user.type(screen.getByLabelText('Date de clôture'), futureDate(10));
+    await user.type(screen.getByLabelText('Clôture'), futureDate(10));
     await user.click(screen.getByRole('button', { name: "Publier l'appel" }));
 
     await waitFor(() => expect(api.createCall).toHaveBeenCalledTimes(1));
@@ -182,16 +183,16 @@ describe('PostCallModal', () => {
     const user = userEvent.setup();
     render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Dessinateur·rice' }));
-    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Scénariste' }));
-    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Scénariste' }));
+    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Dessin' }));
+    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Scénario' }));
+    await user.click(screen.getByRole('button', { name: 'Ajouter un poste Scénario' }));
     // Overshoot then step back down to prove the − control + 0-floor.
-    await user.click(screen.getByRole('button', { name: 'Retirer un poste Scénariste' }));
+    await user.click(screen.getByRole('button', { name: 'Retirer un poste Scénario' }));
 
     await user.type(screen.getByLabelText('Titre'), 'Mon appel');
     await user.type(screen.getByLabelText('Description'), 'Une histoire.');
     await user.type(screen.getByRole('combobox', { name: 'Ajouter un genre' }), 'Seinen{Enter}');
-    await user.type(screen.getByLabelText('Date de clôture'), futureDate(10));
+    await user.type(screen.getByLabelText('Clôture'), futureDate(10));
     await user.click(screen.getByRole('button', { name: "Publier l'appel" }));
 
     await waitFor(() => expect(api.createCall).toHaveBeenCalledTimes(1));
@@ -212,6 +213,32 @@ describe('PostCallModal', () => {
     expect(screen.getAllByAltText(/Visuel d'exemple/)).toHaveLength(1);
   });
 
+  // Owner 2026-12-14 — with 2+ visuals the author picks the card cover; the pick moves it first.
+  it('picks the cover among the visuals and sends it first', async () => {
+    (api.createCall as ReturnType<typeof vi.fn>).mockResolvedValue(created);
+    const user = userEvent.setup();
+    render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'upload image' }));
+    expect(screen.queryByRole('group', { name: 'Couverture de la carte' })).toBeNull(); // one visual: it is the cover
+    await user.click(screen.getByRole('button', { name: 'upload image' }));
+    const picker = screen.getByRole('group', { name: 'Couverture de la carte' });
+    expect(within(picker).getByRole('button', { name: 'Visuel 1, couverture actuelle' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(within(picker).getByRole('button', { name: 'Utiliser le visuel 2 en couverture' }));
+
+    await seekOne(user, 'Scénario');
+    await user.type(screen.getByLabelText('Titre'), 'Mon appel');
+    await user.type(screen.getByLabelText('Description'), 'Une histoire.');
+    await user.type(screen.getByRole('combobox', { name: 'Ajouter un genre' }), 'Seinen{Enter}');
+    await user.type(screen.getByLabelText('Clôture'), futureDate(10));
+    const ids = screen.getAllByAltText(/Visuel d'exemple/).map((img) => img.getAttribute('src'));
+    await user.click(screen.getByRole('button', { name: "Publier l'appel" }));
+    await waitFor(() => expect(api.createCall).toHaveBeenCalledTimes(1));
+    const payload = (api.createCall as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload.sampleMediaIds).toHaveLength(2);
+    expect(ids).toHaveLength(2); // the upload list now shows the chosen cover first
+    expect(payload.sampleMediaIds[0]).not.toBe(payload.sampleMediaIds[1]);
+  });
+
   it('lists uploaded PDF documents with a remove control', async () => {
     const user = userEvent.setup();
     render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} />);
@@ -226,11 +253,11 @@ describe('PostCallModal', () => {
     const user = userEvent.setup();
     render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    await seekOne(user, 'Scénariste');
+    await seekOne(user, 'Scénario');
     await user.type(screen.getByLabelText('Titre'), 'Mon appel');
     await user.type(screen.getByLabelText('Description'), 'Une histoire.');
     await user.type(screen.getByRole('combobox', { name: 'Ajouter un genre' }), 'Seinen{Enter}');
-    await user.type(screen.getByLabelText('Date de clôture'), futureDate(10));
+    await user.type(screen.getByLabelText('Clôture'), futureDate(10));
     await user.click(screen.getByRole('button', { name: 'upload image' }));
     await user.click(screen.getByRole('button', { name: 'upload doc' }));
     await user.click(screen.getByRole('button', { name: "Publier l'appel" }));
@@ -256,7 +283,7 @@ describe('PostCallModal', () => {
       expect(screen.getByLabelText('Titre')).toHaveValue('Titre initial');
       expect(screen.getByLabelText('Description')).toHaveValue('Description initiale.');
       expect(screen.getByLabelText('Ampleur')).toHaveValue('~120 planches');
-      expect(screen.getByLabelText('Date de clôture')).toHaveValue(futureDate(20));
+      expect(screen.getByLabelText('Clôture')).toHaveValue(futureDate(20));
       // Pre-filled genre chip + selected format.
       expect(screen.getByText('Seinen')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'One-shot' })).toHaveAttribute('aria-pressed', 'true');
@@ -270,16 +297,29 @@ describe('PostCallModal', () => {
     it('disables the seat "−" at the accepted-applicants floor', () => {
       render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} {...editProps()} />);
       // 1 scénariste accepted → seats at 2, "−" allowed down to 1 then disabled. Verify it is enabled at 2…
-      const minus = screen.getByRole('button', { name: 'Retirer un poste Scénariste' });
+      const minus = screen.getByRole('button', { name: 'Retirer un poste Scénario' });
       expect(minus).toBeEnabled();
     });
 
     it('cannot reduce a seat below its accepted floor', async () => {
       const user = userEvent.setup();
       render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} {...editProps()} />);
-      const minus = screen.getByRole('button', { name: 'Retirer un poste Scénariste' });
+      const minus = screen.getByRole('button', { name: 'Retirer un poste Scénario' });
       await user.click(minus); // 2 → 1 (floor = accepted 1)
       expect(minus).toBeDisabled();
+    });
+
+    it('changes the cover of an existing appel without touching its visuals', async () => {
+      (api.updateCall as ReturnType<typeof vi.fn>).mockResolvedValue({ ...created, id: 'call-edit' });
+      const user = userEvent.setup();
+      const withVisuals = { ...detail, samples: ['https://cdn/a.webp', 'https://cdn/b.webp'], sampleMediaIds: ['m-a', 'm-b'] };
+      render(<PostCallModal onClose={vi.fn()} onCreated={vi.fn()} edit={{ callId: 'call-edit', initial: withVisuals }} onUpdated={vi.fn()} />);
+      await user.click(screen.getByRole('button', { name: 'Utiliser le visuel 2 en couverture' }));
+      await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+      await waitFor(() => expect(api.updateCall).toHaveBeenCalledTimes(1));
+      const body = (api.updateCall as ReturnType<typeof vi.fn>).mock.calls[0][1];
+      expect(body.coverMediaId).toBe('m-b');
+      expect(body).not.toHaveProperty('sampleMediaIds');
     });
 
     it('submits only the form fields via updateCall and calls onUpdated', async () => {

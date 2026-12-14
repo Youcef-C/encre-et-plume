@@ -189,7 +189,7 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
   const section = page.locator('details#notifications');
   await expect(section).toBeVisible({ timeout: 8_000 });
 
-  // 5 fieldsets = 5 NOTIFICATION_TYPES
+  // 5 rows (role="group", named by the category) = 5 NOTIFICATION_TYPES
   const groups = section.getByRole('group');
   await expect(groups).toHaveCount(5, { timeout: 8_000 });
 
@@ -212,7 +212,7 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
     await expect(fieldset.getByRole('switch')).toHaveCount(0);
   }
 
-  // Non-mandatory rows: 2 switches each (Dans l'app + E-mail)
+  // Non-mandatory rows: 2 switches each (Site = « Dans l'app » + E-mail)
   for (const nonMandatory of ['Messages', 'Demandes & candidatures', 'Soutiens & réactions']) {
     const fieldset = section.getByRole('group', { name: nonMandatory });
     await expect(fieldset.getByRole('switch')).toHaveCount(2);
@@ -317,7 +317,7 @@ test('F15-E2E-4: unsubscribe valid token → "Vous ne recevrez plus ces e-mails.
   await expect(page.getByText(/vous ne recevrez plus ces e-mails/i)).toBeVisible({ timeout: 10_000 });
 
   // Link to /parametres present
-  await expect(page.getByRole('link', { name: /gérer mes préférences/i })).toBeVisible();
+  await expect(page.getByRole('link', { name: /régler mes notifications/i })).toBeVisible();
 
   // Verify the email pref for 'messages' is now false (account still has session cookie)
   const prefRes = await page.request.get(`${API}/me/notification-preferences`);

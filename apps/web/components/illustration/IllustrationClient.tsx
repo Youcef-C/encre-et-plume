@@ -3,8 +3,11 @@
 // DR-6 FE-T1 — illustration detail "/illustration/{id}" orchestrator. Mirrors OeuvreClient's
 // state machine (loading/notfound/error/ready); getIllustrationMore fetches independently so a
 // failure there never blanks the rest of the page (DR-1 pattern).
+// Redesign P19: "‹ Retour à la galerie", then the artwork column (framed viewer, meta, comments)
+// beside a 296px aside (actions, artist, Détails, Collections, owner card); one column ≤900px with
+// the aside before the comments (illustration.css).
+import BackButton from '../BackButton';
 import { useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { ApiError, IllustrationDetail, GalleryIllustrationCard } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
@@ -18,7 +21,10 @@ import IllustrationMeta from './IllustrationMeta';
 import IllustrationCollections from './IllustrationCollections';
 import IllustrationComments from './IllustrationComments';
 import ArtistSidebar from './ArtistSidebar';
+import IllustrationActions from './IllustrationActions';
 import EditIllustrationForm from './EditIllustrationForm';
+import ManageCollectionsModal from './ManageCollectionsModal';
+import './illustration.css';
 
 type State = 'loading' | 'ready' | 'notfound' | 'error' | 'age-refused';
 
@@ -50,6 +56,9 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
   // FE-13: owner-only edit of the illustration itself (distinct from the FE-5 collection-membership
   // "Modifier"). Saving commits the returned detail so title/byline/description/hashtags/Détails re-render.
   const [editOpen, setEditOpen] = useState(false);
+  const [manageOpen, setManageOpen] = useState(false);
+  // Live like count from the action card (after a J'aime toggle), shown in the byline.
+  const [likeCount, setLikeCount] = useState<number | undefined>(undefined);
 
   if (state === 'loading') {
     return (
@@ -57,45 +66,32 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
         role="status"
         aria-label="Chargement de l'illustration…"
         className="ep-skeleton-delayed"
-        style={{ maxWidth: 1200, margin: '0 auto', padding: '22px 28px 80px' }}
+        style={{ maxWidth: 1280, margin: '0 auto', padding: '22px 24px 48px' }}
       >
-        <div aria-hidden="true" style={{ height: 600, background: 'var(--tone)', opacity: 0.5, borderRadius: 12 }} />
+        <div aria-hidden="true" style={{ height: 600, background: 'var(--chip)', opacity: 0.5, borderRadius: 4 }} />
       </div>
     );
   }
 
   if (state === 'notfound') {
     return (
-      <div style={{ maxWidth: 1200, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
-        <Link href="/galerie" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-          ‹ Galerie
-        </Link>
+      <div style={{ maxWidth: 1280, margin: '0 auto', padding: '60px 24px', textAlign: 'center' }}>
+        <BackButton fallbackHref="/galerie" fallbackLabel="Retour à la galerie" />
         <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(32px, 6vw, 56px)', textTransform: 'uppercase', margin: '20px 0 12px' }}>
           Illustration introuvable
         </h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Cette illustration n&apos;existe pas ou a été dépubliée.</p>
+        <p style={{ color: 'var(--muted)', fontSize: 15 }}>Cette illustration n&apos;existe pas ou a été dépubliée.</p>
       </div>
     );
   }
 
   if (state === 'error') {
     return (
-      <div role="alert" style={{ maxWidth: 1200, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
+      <div role="alert" style={{ maxWidth: 1280, margin: '0 auto', padding: '60px 24px', textAlign: 'center' }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, marginBottom: 12 }}>
           {apiErrorMessage(error, 'Impossible de charger cette illustration.')}
         </p>
-        <button
-          type="button"
-          onClick={feed.retry}
-          className="ep-btn-primary"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '8px 16px',
-            cursor: 'pointer',
-          }}
-        >
+        <button type="button" onClick={feed.retry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>
@@ -105,13 +101,11 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
   // DR-10: logged-in minor — server-side hard gate, no retry/bypass.
   if (state === 'age-refused') {
     return (
-      <div role="alert" style={{ maxWidth: 1200, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
+      <div role="alert" style={{ maxWidth: 1280, margin: '0 auto', padding: '60px 24px', textAlign: 'center' }}>
         <p style={{ fontWeight: 700, marginBottom: 12 }}>
           {apiErrorMessage(error, 'Ce contenu est réservé aux adultes.')}
         </p>
-        <Link href="/galerie" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-          ‹ Galerie
-        </Link>
+        <BackButton fallbackHref="/galerie" fallbackLabel="Retour à la galerie" />
       </div>
     );
   }
@@ -126,14 +120,12 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
 
   const content = (
     <>
-      <Link href="/galerie" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-        ‹ Galerie
-      </Link>
+      <BackButton fallbackHref="/galerie" fallbackLabel="Retour à la galerie" />
 
-      <div className="ep-illustration-columns" style={{ display: 'grid', gridTemplateColumns: '1.7fr 1fr', gap: 24, marginTop: 14, alignItems: 'start' }}>
-        <div>
+      <div className="ep-illustration-columns ep-illus-cols" style={{ marginTop: 14 }}>
+        <div className="ep-illus-main" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
           <IllustrationViewer detail={detail} account={account} />
-          <IllustrationMeta detail={detail} />
+          <IllustrationMeta detail={detail} likeCount={likeCount} />
           {isOwner && editOpen && (
             <EditIllustrationForm
               detail={detail}
@@ -156,35 +148,39 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
           license={detail.license ?? '© Tous droits réservés'}
           more={more}
           account={account}
+          actions={
+            <IllustrationActions
+              detail={detail}
+              account={account}
+              onLikeCount={setLikeCount}
+              onEdit={isOwner ? () => setEditOpen(true) : undefined}
+              onManageCollections={isOwner ? () => setManageOpen(true) : undefined}
+            />
+          }
           editAction={
             isOwner ? (
-              <button
-                type="button"
-                onClick={() => setEditOpen(true)}
-                aria-label="Modifier l'illustration"
-                className="ep-btn-primary"
-                style={{ display: 'block', width: '100%', fontSize: 14, fontWeight: 700, padding: '10px 14px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit', boxShadow: '4px 4px 0 var(--shadow)' }}
-              >
-                Modifier
+              <button type="button" onClick={() => setEditOpen(true)} className="ep-btn-dark" style={{ width: '100%', padding: '11px 14px' }}>
+                Modifier l&apos;illustration
               </button>
             ) : undefined
           }
-          belowDetails={
-            <IllustrationCollections
-              detail={detail}
-              account={account}
-              onCollectionsChanged={(collections) =>
-                setDetail((d) => (d ? { ...d, collections } : d))
-              }
-            />
-          }
+          belowDetails={<IllustrationCollections detail={detail} account={account} onManage={() => setManageOpen(true)} />}
         />
       </div>
+
+      {isOwner && manageOpen && (
+        <ManageCollectionsModal
+          illustrationId={detail.id}
+          currentCollections={detail.collections ?? []}
+          onClose={() => setManageOpen(false)}
+          onSaved={(collections) => setDetail((d) => (d ? { ...d, collections } : d))}
+        />
+      )}
     </>
   );
 
   return (
-    <div style={{ maxWidth: 1200, margin: '0 auto', padding: '22px 28px 80px' }}>
+    <div style={{ maxWidth: 1280, margin: '0 auto', padding: '22px 24px 48px' }}>
       {/* AgeGate is a viewport-fixed overlay (no positioned ancestor needed), first in DOM order —
           see OeuvreClient for why this keeps the blurred content unreachable via the keyboard trap
           without extra `inert` plumbing. */}

@@ -2,24 +2,25 @@ import type { CSSProperties, ReactNode } from 'react';
 import type { ApplicationStatus } from '@encre-et-plume/shared';
 import { CheckIcon, XIcon } from '../icons';
 
-// Shared status badge for MC-6 "Mes candidatures" and MC-7 "Mes appels à projets".
-// Mark + text, never color-only (prototype 2162/2168/2174). U-4 rule: the check/cross
-// marks are pictograms (icons.tsx), never the "✓"/"✕" characters; the dot stays typography.
+// Shared status badge — redesign P11/P12: « ● En attente » red outline, « Acceptée » white on green,
+// « Refusée » muted outline. Also used by the /appels board card + call detail. U-4 rule: the
+// check/cross marks are pictograms (icons.tsx), never the "✓"/"✕" characters; the dot stays
+// typography. Refusée text is --muted (the drawn --muted2 is ~3.9:1 at 11px, under AA).
 const MAP: Record<ApplicationStatus, { mark: ReactNode; label: string; style: CSSProperties }> = {
   pending: {
     mark: null,
     label: '● En attente',
-    style: { background: 'var(--card)', color: 'var(--accent)', border: '2px solid var(--accent)' },
+    style: { color: 'var(--red-text)', border: '1px solid var(--red)' },
   },
   accepted: {
-    mark: <CheckIcon size={12} />,
+    mark: <CheckIcon size={10} />,
     label: 'Acceptée',
-    style: { background: '#1f8a5b', color: '#fff', border: '2px solid var(--ink)' },
+    style: { color: '#fff', background: 'var(--green)', border: '1px solid var(--green)' },
   },
   rejected: {
-    mark: <XIcon size={12} />,
+    mark: <XIcon size={10} />,
     label: 'Refusée',
-    style: { background: 'var(--card)', color: 'var(--ink2)', border: '2px solid var(--ink2)' },
+    style: { color: 'var(--muted)', border: '1px solid var(--muted2)' },
   },
 };
 
@@ -33,9 +34,10 @@ export default function StatusBadge({ status }: { status: ApplicationStatus }) {
         gap: 4,
         fontSize: 11,
         fontWeight: 700,
-        borderRadius: 5,
-        padding: '3px 10px',
+        borderRadius: 4,
+        padding: '4px 9px',
         whiteSpace: 'nowrap',
+        flex: 'none',
         ...style,
       }}
     >

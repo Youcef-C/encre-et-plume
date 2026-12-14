@@ -524,7 +524,7 @@ describe('CorrectionsService', () => {
     it('403s anyone but the filer — including the assignee who resolved it', async () => {
       prisma.correction.findUnique.mockResolvedValue(resolved());
       await expect(service.verify('acc-yuki', 'corr-1')).rejects.toThrow(
-        new ForbiddenException("Seul·e l'auteur·rice de la demande peut vérifier"),
+        new ForbiddenException("Seule la personne qui a fait la demande peut vérifier"),
       );
     });
 
@@ -610,6 +610,23 @@ describe('CorrectionsService', () => {
       ]);
       const res = await service.getReview('acc-me', 'page-1', {});
       expect(res.selected).toMatchObject({ fromVersion: 1, toVersion: 1 });
+    });
+
+    // Studio 1D Atelier — the « Fichier affiché » menu groups the planche's files by kind (encrage,
+    // nemu…); older files have no kind (null → the FE falls back to the type).
+    it('carries each file kind (null when unset) for the Atelier file menu', async () => {
+      prisma.assetPageLink.findMany.mockResolvedValue([
+        { asset: { id: 'asset-enc', filename: 'enc.png', type: 'dessin', currentVersion: 1, kind: 'encrage' } },
+        { asset: { id: 'asset-old', filename: 'old.png', type: 'page', currentVersion: 1, kind: null } },
+      ]);
+      prisma.assetVersion.findMany.mockResolvedValue([
+        { version: 1, mediaId: 'media-1', note: null, createdAt: new Date('2026-07-14T09:00:00Z'), author: { displayName: 'Moi' } },
+      ]);
+      const res = await service.getReview('acc-me', 'page-1', {});
+      expect(res.files.map((f) => [f.assetId, f.kind])).toEqual([
+        ['asset-enc', 'encrage'],
+        ['asset-old', null],
+      ]);
     });
 
     it('overrides from/to from the query', async () => {

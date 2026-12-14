@@ -5,7 +5,7 @@ import { PartnersService, parsePartnersPagination } from './partners.service';
 import { PartnersQueryDto } from './dto/partners-query.dto';
 
 /**
- * MC-1 "Trouver un·e partenaire". Authenticated read-only directory: any signed-in account may
+ * MC-1 "Trouver des partenaires". Authenticated read-only directory: any signed-in account may
  * browse (F-2 roles don't gate reads here). The viewer's own card is excluded server-side via
  * req.accountId — never a client-supplied field.
  */

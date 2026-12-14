@@ -239,7 +239,7 @@ test('F7-UI-2: single-char query → stays idle, no results rendered', async ({ 
 // UI: logged-in search → grouped results → click navigates
 // ---------------------------------------------------------------------------
 
-test('F7-UI-3: logged-in, type "E2E TARGET" → Créateur·rices group appears', async ({ page }) => {
+test('F7-UI-3: logged-in, type "E2E TARGET" → Artistes group appears', async ({ page }) => {
   await page.goto('/connexion');
   await page.getByLabel(/e-mail/i).fill(ACCOUNTS.UTILISATEUR.email);
   await page.getByLabel(/mot de passe/i).fill(PASSWORD);
@@ -252,7 +252,7 @@ test('F7-UI-3: logged-in, type "E2E TARGET" → Créateur·rices group appears',
   const input = page.getByRole('combobox', { name: /rechercher/i });
   await input.fill('E2E TARGET');
 
-  await expect(page.getByText('Créateur·rices')).toBeVisible({ timeout: 8_000 });
+  await expect(page.getByText('Artistes', { exact: true })).toBeVisible({ timeout: 8_000 });
   await expect(page.getByRole('option', { name: /E2E TARGET/i })).toBeVisible({ timeout: 5_000 });
 });
 
@@ -345,7 +345,7 @@ test('F7-UI-8: ArrowDown from input moves focus to first result option', async (
   await input.fill('E2E TARGET');
 
   // Wait for results
-  await expect(page.getByText('Créateur·rices')).toBeVisible({ timeout: 8_000 });
+  await expect(page.getByText('Artistes', { exact: true })).toBeVisible({ timeout: 8_000 });
 
   await page.keyboard.press('ArrowDown');
 

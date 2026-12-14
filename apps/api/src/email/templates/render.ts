@@ -8,11 +8,11 @@ import { wrapHtml, wrapText } from './layout';
 
 export function renderVerificationEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Confirmez votre adresse e-mail — Encre & Plume`,
+    subject: `Confirmez votre adresse e-mail | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
-      `Merci de vous être inscrit·e sur Encre & Plume.`,
+      `Merci pour votre inscription sur Encre & Plume.`,
       `Cliquez sur le lien ci-dessous pour confirmer votre adresse e-mail :`,
       ``,
       params['verifyUrl'] ?? '',
@@ -27,7 +27,7 @@ export function renderVerificationEmail(params: Record<string, string>): { subje
 
 export function renderPasswordResetEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Réinitialisation de votre mot de passe — Encre & Plume`,
+    subject: `Réinitialisation de votre mot de passe | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
@@ -38,7 +38,7 @@ export function renderPasswordResetEmail(params: Record<string, string>): { subj
       ``,
       `Ce lien expire dans 1 heure.`,
       ``,
-      `Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail — votre mot de passe reste inchangé.`,
+      `Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre mot de passe reste inchangé.`,
       ``,
       `À bientôt,`,
       `L'équipe Encre & Plume`,
@@ -48,7 +48,7 @@ export function renderPasswordResetEmail(params: Record<string, string>): { subj
 
 export function renderPasswordChangedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Votre mot de passe a été modifié — Encre & Plume`,
+    subject: `Votre mot de passe a été modifié | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
@@ -68,7 +68,7 @@ export function renderWelcomeEmail(params: Record<string, string>): { subject: s
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
-      `Bienvenue sur Encre & Plume — la plateforme de création manga en France.`,
+      `Bienvenue sur Encre & Plume, la plateforme de création manga en France.`,
       `Vous pouvez dès maintenant compléter votre profil et trouver votre prochain partenaire de création.`,
       ``,
       `À bientôt,`,
@@ -79,7 +79,7 @@ export function renderWelcomeEmail(params: Record<string, string>): { subject: s
 
 export function renderDataExportReadyEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Vos données sont prêtes à télécharger — Encre & Plume`,
+    subject: `Vos données sont prêtes à télécharger | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
@@ -96,7 +96,7 @@ export function renderDataExportReadyEmail(params: Record<string, string>): { su
 
 export function renderEmailChangeVerificationEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Confirmez votre nouvelle adresse e-mail — Encre & Plume`,
+    subject: `Confirmez votre nouvelle adresse e-mail | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
@@ -107,7 +107,7 @@ export function renderEmailChangeVerificationEmail(params: Record<string, string
       ``,
       `Ce lien expire dans 24 heures.`,
       ``,
-      `Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail — votre adresse actuelle reste inchangée.`,
+      `Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail : votre adresse actuelle reste inchangée.`,
       ``,
       `À bientôt,`,
       `L'équipe Encre & Plume`,
@@ -117,7 +117,7 @@ export function renderEmailChangeVerificationEmail(params: Record<string, string
 
 export function renderEmailChangeNoticeEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Votre adresse e-mail a été modifiée — Encre & Plume`,
+    subject: `Votre adresse e-mail a été modifiée | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
@@ -134,7 +134,7 @@ export function renderEmailChangeNoticeEmail(params: Record<string, string>): { 
 export function renderSupportTicketReceivedEmail(params: Record<string, string>): { subject: string; text: string } {
   const contextSummary = params['contextSummary'] ?? '';
   return {
-    subject: `[Support] ${params['category'] ?? ''} — ticket ${params['ticketId'] ?? ''}`,
+    subject: `[Support] ${params['category'] ?? ''}, ticket ${params['ticketId'] ?? ''}`,
     text: [
       `Nouveau message reçu via le formulaire d'aide & contact.`,
       ``,

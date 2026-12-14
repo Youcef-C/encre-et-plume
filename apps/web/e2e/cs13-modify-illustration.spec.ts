@@ -4,7 +4,7 @@
  * Real backend + seeded e2e DB (apps/api/prisma/e2e-seed.js). Signed-in owner:
  * qa_e2e_cs13_owner@test.com / password123 (e2e-cs13-owner, dessinateur), who owns 7 published,
  * standalone illustrations: "e2e-cs13-illu-main" (the edit target) + 6 more ("e2e-cs13-illu-2"
- * .. "e2e-cs13-illu-7") — enough to prove the "Plus de cet·te artiste" cap actually caps at 4
+ * .. "e2e-cs13-illu-7") — enough to prove the "Ses autres illustrations" cap actually caps at 4
  * (illu-2..5 shown, illu-6/7 not, per getMoreByArtist's `likeCount desc, id asc` order — all
  * likeCount=0 so ties break on id). A stranger account (qa_e2e_cs13_stranger@test.com) proves the
  * non-owner 404 gate.
@@ -42,7 +42,7 @@ test.describe('CS-13 — owner-only full page /illustration/:id/modifier', () =>
     await login(page, OWNER_EMAIL);
     await page.goto(`/illustration/${MAIN_ID}/modifier`);
     await expect(page.getByRole('heading', { level: 1, name: 'Modifier l’illustration' })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Illustration/ })).toHaveAttribute('href', `/illustration/${MAIN_ID}`);
+    await expect(page.getByRole('link', { name: /Retour à l’illustration/ })).toHaveAttribute('href', `/illustration/${MAIN_ID}`);
     await expect((page.getByLabel('Titre') as ReturnType<Page['getByLabel']>)).toHaveValue('E2E CS13 Principale');
     await expect(page.getByText('Déposez l’illustration')).toBeVisible();
     await expect(page.getByLabel('Licence')).toBeVisible();
@@ -119,7 +119,7 @@ test.describe('CS-13 — owner-only full page /illustration/:id/modifier', () =>
   });
 });
 
-test.describe('CS-13 — modal parity + "Plus de cet·te artiste" / "Voir tout"', () => {
+test.describe('CS-13 — modal parity + "Ses autres illustrations" / "Tout voir"', () => {
   test('CS13-E7: the detail-page "Modifier" modal now shows the same fields WITH the image-slot; Licence has exactly 3 options; Visibilité has exactly 2 (no "Abonnés")', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/illustration/${MAIN_ID}`);
@@ -174,11 +174,11 @@ test.describe('CS-13 — modal parity + "Plus de cet·te artiste" / "Voir tout"'
     await expect(dialog).toBeVisible();
   });
 
-  test('CS13-E8 (DR-6 bundled): "Plus de cet·te artiste" shows at most 4 (of 6 available) + "Voir tout" → /galerie?artist=<slug>', async ({ page }) => {
+  test('CS13-E8 (DR-6 bundled): "Ses autres illustrations" shows at most 4 (of 6 available) + "Tout voir" → /galerie?artist=<slug>', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/illustration/${MAIN_ID}`);
-    const box = page.locator('div', { hasText: 'Plus de cet·te artiste' }).last();
-    await expect(page.getByText('Plus de cet·te artiste')).toBeVisible();
+    const box = page.locator('div', { hasText: 'Ses autres illustrations' }).last();
+    await expect(page.getByText('Ses autres illustrations')).toBeVisible();
 
     // The cap is 4 out of 6 candidates — the first 4 by id (likeCount ties on id asc) appear,
     // the last 2 do not: proves an actual cap, not "there just happened to be ≤4".
@@ -189,10 +189,11 @@ test.describe('CS-13 — modal parity + "Plus de cet·te artiste" / "Voir tout"'
       await expect(page.getByRole('link', { name: new RegExp(label) })).toHaveCount(0);
     }
 
-    await page.getByText('Plus de cet·te artiste').scrollIntoViewIfNeeded();
+    await page.getByText('Ses autres illustrations').scrollIntoViewIfNeeded();
     await page.screenshot({ path: 'test-results/cs13-artist-sidebar-plus-de-cet-artiste.png' });
 
-    const voirTout = page.getByRole('link', { name: /Voir tout/ });
+    // Redesign P19 copy "Tout voir"; scoped by href (the Collections box has its own "Tout voir").
+    const voirTout = page.locator(`a[href="/galerie?artist=${ARTIST_SLUG}"]`, { hasText: 'Tout voir' });
     await expect(voirTout).toHaveAttribute('href', `/galerie?artist=${ARTIST_SLUG}`);
     await voirTout.click();
     await expect(page).toHaveURL(`/galerie?artist=${ARTIST_SLUG}`);

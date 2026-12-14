@@ -1,0 +1,63 @@
+/* DR-7 Classement — redesign (Plateforme - Ecrans, p21) layout, mobile-first.
+   Desktop (>1000px): list card + 256px rail side by side, the 1280 frame's 24px gutters.
+   <=1000px: the rail drops under the list. <=560px: rows tighten, tap targets reach 44px. */
+.ep-classement {
+  /* Rank tiles 2–4: the redesign draws the same greys in light and dark — not palette tokens. */
+  --rank-2: #4a4a4c;
+  --rank-2-ink: #ececec;
+  --rank-3: #77777a;
+  --rank-3-ink: #fff;
+  --rank-4: #a4a4a6;
+  --rank-4-ink: #16130f;
+}
+.ep-classement-head {
+  padding: 20px 16px 14px;
+}
+.ep-classement-tabs {
+  padding: 0 16px 20px;
+}
+.ep-classement-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0 16px 24px;
+}
+.ep-classement-rail {
+  width: 100%;
+}
+
+@media (min-width: 1001px) {
+  .ep-classement-head {
+    padding: 24px 24px 14px;
+  }
+  .ep-classement-tabs {
+    padding: 0 24px 20px;
+  }
+  .ep-classement-body {
+    flex-direction: row;
+    align-items: flex-start;
+    padding: 0 24px 24px;
+  }
+  .ep-classement-rail {
+    width: 256px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .ep-classement-row {
+    gap: 10px !important;
+    padding-left: 12px !important;
+    padding-right: 12px !important;
+  }
+  /* The row title link is a duplicate of the row action (same href), which carries the 44px target. */
+  .ep-classement button,
+  .ep-classement-tap {
+    min-height: 44px;
+  }
+  .ep-classement-row a.ep-btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

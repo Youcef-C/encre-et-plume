@@ -30,6 +30,7 @@
 - [[PUB-1]] — actual chapter publish.
 - [[CS-6]] — scheduling lives in the arrangement bar.
 - [[CS-10]] — publish permission.
+- [[DR-15]] — the public release calendar reads the scheduled chapters (and fires follow notifications on release).
 
 ## Notes
 

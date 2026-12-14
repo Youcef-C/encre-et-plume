@@ -17,7 +17,7 @@ const linkedArtist: IllustrationArtist = {
   id: 'a1',
   name: 'Yuki Moreau',
   slug: 'dr1-yuki-moreau',
-  role: 'Dessinateur·rice',
+  role: 'Dessin',
   city: 'Lyon',
   avatar: null,
 };
@@ -26,7 +26,7 @@ const unlinkedArtist: IllustrationArtist = {
   id: null,
   name: 'Sasha N.',
   slug: null,
-  role: 'Dessinateur·rice',
+  role: 'Dessin',
   city: null,
   avatar: null,
 };
@@ -95,7 +95,9 @@ describe('ArtistSidebar (DR-6)', () => {
       />,
     );
     expect(screen.getByText('Fan-art')).toBeInTheDocument();
-    expect(screen.getAllByText('—').length).toBeGreaterThanOrEqual(2); // Publié + Dimensions + Outils
+    expect(screen.getByText('Pas encore')).toBeInTheDocument();
+    expect(screen.getByText('Non renseignées')).toBeInTheDocument();
+    expect(screen.getByText('Non renseignés')).toBeInTheDocument();
   });
 
   it('renders focusable more-by-artist cards, hidden when empty (FE-8, FE-11)', () => {
@@ -114,8 +116,8 @@ describe('ArtistSidebar (DR-6)', () => {
     expect(screen.getByRole('link', { name: /Étude d.encre #7/ })).toHaveAttribute('href', '/illustration/dr5-illus-3');
   });
 
-  // CS-13 / DR-6 — "Voir tout" links to the catalogue filtered to that artist's illustrations.
-  it('renders a "Voir tout" link to /galerie?artist=<slug> when the artist is linked', () => {
+  // CS-13 / DR-6 — "Tout voir" (redesign copy) links to the catalogue filtered to that artist's illustrations.
+  it('renders a "Tout voir" link to /galerie?artist=<slug> when the artist is linked', () => {
     render(
       <ArtistSidebar
         artist={linkedArtist}
@@ -128,13 +130,13 @@ describe('ArtistSidebar (DR-6)', () => {
         account={null}
       />,
     );
-    expect(screen.getByRole('link', { name: /Voir tout/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Tout voir/ })).toHaveAttribute(
       'href',
       '/galerie?artist=dr1-yuki-moreau',
     );
   });
 
-  it('omits "Voir tout" when the artist has no slug', () => {
+  it('omits "Tout voir" when the artist has no slug', () => {
     render(
       <ArtistSidebar
         artist={{ ...unlinkedArtist }}
@@ -147,7 +149,7 @@ describe('ArtistSidebar (DR-6)', () => {
         account={null}
       />,
     );
-    expect(screen.queryByRole('link', { name: /Voir tout/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Tout voir/ })).not.toBeInTheDocument();
   });
 
   it('hides the more-by-artist section entirely when empty', () => {
@@ -163,11 +165,11 @@ describe('ArtistSidebar (DR-6)', () => {
         account={null}
       />,
     );
-    expect(screen.queryByText('Plus de cet·te artiste')).not.toBeInTheDocument();
+    expect(screen.queryByText('Ses autres illustrations')).not.toBeInTheDocument();
   });
 
   // ── DR-12 (2026-07-09): sidebar refinement slots ──────────────────────────────
-  it('renders editAction inside the Détails card, and belowDetails between Détails and more-by-artist', () => {
+  it('renders actions first, belowDetails right after Détails, editAction in its own « Si c\'est la vôtre » card', () => {
     render(
       <ArtistSidebar
         artist={linkedArtist}
@@ -178,20 +180,44 @@ describe('ArtistSidebar (DR-6)', () => {
         license="© Tous droits réservés"
         more={more}
         account={null}
+        actions={<div>ACTIONS</div>}
         editAction={<button type="button">EDIT_ACTION</button>}
         belowDetails={<div>BELOW_CONTENT</div>}
       />,
     );
+    const actions = screen.getByText('ACTIONS');
     const details = screen.getByText('Détails');
     const editBtn = screen.getByText('EDIT_ACTION');
     const below = screen.getByText('BELOW_CONTENT');
-    const moreHeading = screen.getByText('Plus de cet·te artiste');
+    const ownerHeading = screen.getByText("Si c'est la vôtre");
+    const moreHeading = screen.getByText('Ses autres illustrations');
 
-    // editAction lives inside the Détails card (the "Détails" heading's parent card).
-    expect(details.parentElement).toContainElement(editBtn);
-    // belowDetails renders after the Détails card and before more-by-artist.
-    expect(details.compareDocumentPosition(below) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(below.compareDocumentPosition(moreHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const follows = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(actions, details)).toBe(true);
+    // editAction lives inside the « Si c'est la vôtre » card, not the Détails card.
+    expect(ownerHeading.parentElement).toContainElement(editBtn);
+    expect(details.parentElement).not.toContainElement(editBtn);
+    // Order: Détails → belowDetails → owner card → more-by-artist.
+    expect(follows(details, below)).toBe(true);
+    expect(follows(below, ownerHeading)).toBe(true);
+    expect(follows(ownerHeading, moreHeading)).toBe(true);
+  });
+
+  it('hides Suivre / Message on the artist\'s own illustration', () => {
+    render(
+      <ArtistSidebar
+        artist={linkedArtist}
+        categoryLabel="Process"
+        publishedAt={null}
+        dimensionsLabel={null}
+        tools={null}
+        license="© Tous droits réservés"
+        more={[]}
+        account={{ id: linkedArtist.id } as never}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Suivre' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Message' })).not.toBeInTheDocument();
   });
 
   it('anonymous Suivre routes to sign-in (F-1)', async () => {

@@ -8,6 +8,6 @@ describe('formatPublishedDate (DR-6)', () => {
   });
 
   it('falls back to an em dash placeholder when null', () => {
-    expect(formatPublishedDate(null)).toBe('—');
+    expect(formatPublishedDate(null)).toBe('Pas encore');
   });
 });

@@ -1,0 +1,687 @@
+/* 4A Accueil — redesign (Studio - Directions, #4a), mobile-first.
+   One centred column (.acc-page) holds hero, body and band. <900px: the hero stacks (cover on top);
+   <760px: every grid drops to 1–2 columns, call rows wrap. >=900px: hero split 50 / 50.
+   >=1000px: main column + 318px rail.
+   The hero and the « Côté création » band are near-black in BOTH frames → --bar tokens, never --ink.
+   Their greys (#c9c9c7 / #a8a8a5 in both frames) are derived from the bar tokens. */
+
+.acc-hero,
+.acc-band,
+.acc-resume {
+  --bar-soft: color-mix(in srgb, var(--bar-text) 80%, var(--bar));
+  --bar-dim: color-mix(in srgb, var(--bar-text) 68%, var(--bar));
+}
+
+/* ── Page: ONE centred column for everything (owner, 2026-12-13) ─────────────
+   Hero, body (main + rail) and band share the same box, so their edges line up at every width —
+   the previous home's 1320px box with 28px side padding. */
+.acc-page {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 16px 16px 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+@media (min-width: 760px) {
+  .acc-page {
+    padding: 26px 28px 80px;
+    gap: 24px;
+  }
+}
+
+/* ── Hero « À la une » ─────────────────────────────────────────────────────────
+   One block, one rounded card (owner): >=900px split 50 / 50 — dark text panel | cover filling its
+   half edge to edge, credits bar laid over the image's bottom. <900px: cover stacked above the text.
+   FIXED heights at every width, so switching slides never resizes it: title clamped to 2 lines,
+   synopsis to 3, the panel clips anything beyond. */
+.acc-hero {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bar);
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.acc-hero-text {
+  height: 424px; /* fits 2-line title + 3-line synopsis + two rows of actions at 375px */
+  min-width: 0;
+  overflow: hidden;
+  background: var(--bar);
+  color: var(--bar-text);
+  padding: 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.acc-hero-text > * {
+  flex-shrink: 0;
+}
+.acc-hero-eyebrow {
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: var(--red-text);
+}
+.acc-hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(40px, 5.2vw, 70px);
+  line-height: 0.9;
+  text-transform: uppercase;
+  /* Room for capital accents (É) inside the clamped (overflow-hidden) box, without moving the text. */
+  margin: -0.14em 0 0;
+  padding-top: 0.22em;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.acc-hero-synopsis {
+  font-size: 15px;
+  line-height: 1.6;
+  max-width: 430px;
+  color: var(--bar-soft);
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.acc-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--bar-dim);
+}
+.acc-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+.acc-hero-cover {
+  position: relative;
+  order: -1;
+  height: 220px;
+  overflow: hidden;
+  background-color: var(--thumb);
+  background-image: repeating-linear-gradient(45deg, var(--hatch) 0 3px, transparent 3px 10px);
+}
+.acc-hero-cover > img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* The owner's credits bar: laid over the image's bottom edge, full width, translucent bar. */
+.acc-hero-credits {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  padding: 14px 20px;
+  background: color-mix(in srgb, var(--bar) 82%, transparent);
+  color: var(--bar-text);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+.acc-hero-credits a {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+.acc-hero-credits a + a {
+  margin-left: 8px;
+}
+.acc-hero-credits a:hover b {
+  text-decoration: underline;
+}
+/* Slide dots — the only carousel control (owner: no arrows). Over the image on mobile, top-right of
+   the dark half on desktop; the translucent pill keeps them readable on a light cover. */
+.acc-hero-nav {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bar) 70%, transparent);
+}
+.acc-hero-dot {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.acc-hero-dot span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--bar-line);
+}
+.acc-hero-dot:hover span {
+  background: var(--bar-muted);
+}
+.acc-hero-dot[aria-current='true'] span {
+  background: var(--red);
+}
+@media (min-width: 900px) {
+  .acc-hero {
+    flex-direction: row;
+    height: 450px;
+  }
+  .acc-hero-text,
+  .acc-hero-cover {
+    flex: 0 0 50%;
+    height: auto;
+  }
+  .acc-hero-text {
+    padding: 44px 40px 38px;
+    gap: 20px;
+  }
+  .acc-hero-eyebrow {
+    padding-right: 90px; /* clear of the dots */
+  }
+  .acc-hero-cover {
+    order: 0;
+  }
+  .acc-hero-nav {
+    top: 18px;
+    right: calc(50% + 18px);
+    background: none;
+  }
+  .acc-hero-dot {
+    width: 24px;
+    height: 32px;
+  }
+}
+
+/* On-bar ghost button (« Reprendre au ch. N », « ＋ Ma liste », « Publier une annonce », « Répondre »):
+   transparent on the dark band, 1px bar-line outline. Colors live here, never inline. */
+.acc-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--bar-text);
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  padding: 13px 22px;
+  font: 700 14px var(--font-body);
+  line-height: 1.25;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.acc-ghost:hover {
+  border-color: var(--bar-text);
+  filter: none;
+}
+
+/* ── Body: main column + rail ─────────────────────────────────────────────── */
+.acc-body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.acc-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.acc-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+@media (min-width: 760px) {
+  .acc-rail {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .acc-rail > * {
+    flex: 1;
+    min-width: 0;
+  }
+}
+@media (min-width: 1000px) {
+  .acc-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .acc-rail {
+    width: 318px;
+    flex-shrink: 0;
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.acc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* Every section after the first carries a 1px rule above its head (redesign). */
+.acc-main > .acc-section ~ .acc-section > .acc-head {
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.acc-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.acc-head h2 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.2;
+  text-transform: uppercase;
+  margin: 0;
+}
+.acc-head-sub {
+  font-size: 12px;
+  color: var(--muted2);
+}
+.acc-head-link {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: none;
+}
+.acc-head-link:hover {
+  color: var(--ink);
+}
+
+/* Shared card text bits */
+.acc-thumb {
+  flex: 0 0 auto;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.acc-ellipsis {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.acc-progress {
+  display: block;
+  height: 3px;
+  background: var(--line);
+}
+.acc-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--red);
+}
+
+/* « Reprendre la lecture » strip */
+.acc-continue {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+.acc-card {
+  background: var(--surface);
+  border-radius: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+a.acc-card:hover {
+  background: var(--surface2);
+}
+@media (min-width: 760px) {
+  .acc-continue {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* « Sorties de la semaine » */
+.acc-releases {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (min-width: 560px) {
+  .acc-releases {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .acc-releases {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* « Œuvres populaires » */
+.acc-popular {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+@media (min-width: 560px) {
+  .acc-popular {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .acc-popular {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* « Artistes populaires » */
+.acc-artists {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (min-width: 560px) {
+  .acc-artists {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1000px) {
+  .acc-artists {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Rail: « Classement · cette semaine » rows */
+.acc-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 15px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--line);
+  color: inherit;
+  text-decoration: none;
+}
+.acc-rank-row:hover {
+  background: var(--surface2);
+}
+.acc-rank-more {
+  display: block;
+  padding: 12px 15px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: none;
+}
+.acc-rank-more:hover {
+  color: var(--ink);
+}
+
+/* ── « Côté création » band (full width, like the hero) ───────────────────── */
+.acc-band {
+  background: var(--bar);
+  color: var(--bar-text);
+  border-radius: 4px;
+  padding: 26px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  /* Row tones: near-black in both frames (#1b1b1d rows on a #2a2a2c divider). */
+  --band-row: color-mix(in srgb, var(--bar-text) 4%, var(--bar));
+  --band-divider: color-mix(in srgb, var(--bar-text) 9%, var(--bar));
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.acc-band-title {
+  font-family: var(--font-display);
+  font-size: clamp(28px, 6vw, 38px);
+  line-height: 0.95;
+  text-transform: uppercase;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.acc-band-calls {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  background: var(--band-divider);
+  min-width: 0;
+}
+.acc-call {
+  background: var(--band-row);
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+.acc-call-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.acc-call-when {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--bar-muted);
+  flex: 0 0 auto;
+}
+.acc-call-when[data-urgent='true'] {
+  color: var(--red-text);
+}
+.acc-call .acc-ghost,
+.acc-call .ep-btn-primary {
+  font-size: 12px;
+  padding: 8px 14px;
+  min-height: 44px;
+}
+@media (min-width: 760px) {
+  .acc-band {
+    padding: 30px;
+  }
+  .acc-call .acc-ghost,
+  .acc-call .ep-btn-primary {
+    min-height: 0;
+  }
+}
+@media (min-width: 1000px) {
+  .acc-band {
+    flex-direction: row;
+    align-items: stretch;
+    gap: 30px;
+  }
+  .acc-band-intro {
+    flex: 1 1 300px;
+    min-width: 0;
+  }
+  .acc-band-calls {
+    flex: 0 1 640px;
+    align-self: flex-start; /* fewer than four calls: no empty divider block under them */
+  }
+  .acc-call {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Mobile: the small text links still reach a 44px tap target. */
+@media (max-width: 759px) {
+  .acc-head-link,
+  .acc-rank-more {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+}
+
+/* ── P26 « Reprendre la lecture » (/reprendre) — Plateforme - Ecrans, #p26 ──
+   Desktop (>=1000px): 4-column table + 262px rail. <1000px: the « Reprendre tout de suite » card
+   moves above the table. <760px: each row becomes a stacked card (header row hidden). */
+.rp-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 16px 26px;
+}
+.rp-head {
+  padding: 0 0 14px;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+.rp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.rp-rail {
+  order: -1;
+}
+.rp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'work work'
+    'where where'
+    'when action';
+  gap: 10px 18px;
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.rp-row > :first-child {
+  grid-area: work;
+}
+.rp-where {
+  grid-area: where;
+}
+.rp-when {
+  grid-area: when;
+}
+.rp-action {
+  grid-area: action;
+}
+.rp-row-head {
+  display: none;
+  padding: 11px 18px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+.rp-action .ep-btn-primary,
+.rp-action button {
+  min-height: 44px !important; /* beats OverflowMenu's inline 36px trigger on touch widths */
+  min-width: 44px;
+}
+.rp-tap {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.rp-more {
+  padding: 13px 18px;
+  min-height: 44px;
+  font: 700 13px var(--font-body);
+  color: var(--muted2);
+  text-align: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+.rp-more:hover {
+  color: var(--ink);
+  filter: none;
+}
+@media (min-width: 760px) {
+  .rp-page {
+    padding: 24px 24px 26px;
+  }
+  .rp-row {
+    grid-template-columns: minmax(0, 1fr) 210px 128px 176px;
+    grid-template-areas: none;
+    padding: 14px 18px;
+  }
+  .rp-row > *,
+  .rp-row > :first-child {
+    grid-area: auto;
+  }
+  .rp-row-head {
+    display: grid;
+  }
+  .rp-action .ep-btn-primary,
+  .rp-action button {
+    min-height: 36px !important;
+    min-width: 36px;
+  }
+  .rp-tap {
+    min-height: 0;
+  }
+}
+@media (min-width: 760px) and (max-width: 999px) {
+  .rp-row {
+    grid-template-columns: minmax(0, 1fr) 170px 96px 150px;
+  }
+}
+@media (min-width: 1000px) {
+  .rp-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .rp-rail {
+    order: 0;
+    width: 262px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 759px) {
+  .acc-artists .ep-btn-compact,
+  .acc-band-intro a {
+    min-height: 44px;
+  }
+  .acc-hero-credits {
+    padding: 3px 16px;
+  }
+  .acc-hero-credits a {
+    min-height: 44px;
+  }
+}
+
+/* Anton ships one weight: the eyebrow's <Parts> lead keeps it (no faux bold), colour alone separates. */
+.acc-hero-eyebrow .ep-parts > :first-child { font-weight: inherit; }

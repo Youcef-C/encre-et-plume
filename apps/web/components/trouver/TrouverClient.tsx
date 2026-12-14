@@ -1,11 +1,11 @@
 'use client';
 
-// MC-1 — "Trouver un·e partenaire" (route /trouver). Replica of prototype TROUVER (lines 974-1022):
-// header, filter bar ("Je cherche" role toggles + Genres/Localisation multi-selects + Dispo select),
-// a 3-col partner grid fed by GET /partners, and the "Appels à projets" preview (GET /calls).
-// Filters auto-apply (no "Appliquer" button — project rule). "Charger plus" appends the next page.
-// The results row is a flex container so MC-2's Suggestions aside can slot in without relayout.
-import { useEffect, useState } from 'react';
+// MC-1 — "Trouver un·e partenaire" (route /trouver). Replica of the redesign P4 frame: title + live
+// profile count, the filter row ("Je cherche :" role chips, Genres / Localisation multi-selects,
+// Dispo select, "Tout effacer"), a 3-col partner grid fed by GET /partners, and a 256px aside with
+// the MC-2 Suggestions ink card above the "Appels à projets" panel (GET /calls). Filters auto-apply
+// (no "Appliquer" button — project rule). Infinite scroll appends the next page.
+import { useState } from 'react';
 import Link from 'next/link';
 import {
   GENRES,
@@ -23,6 +23,7 @@ import {
 import { useSession } from '../../lib/session';
 import * as api from '../../lib/api';
 import { useInfiniteScroll } from '../../lib/useInfiniteScroll';
+import { ROLE_LABEL } from '../../lib/calls';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import OnBrandSelect from '../form/OnBrandSelect';
 import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
@@ -30,11 +31,8 @@ import PartnerCard from './PartnerCard';
 import CallsPreview from './CallsPreview';
 import SuggestionsAside from './SuggestionsAside';
 import InviteModal, { type InviteRecipient } from '../collab/InviteModal';
-
-const ROLE_LABEL_FR: Record<CreatorRole, string> = {
-  dessinateur: 'Dessinateur·rice',
-  scenariste: 'Scénariste',
-};
+import { toggleChip } from '../appels/modalShell';
+import './trouver.css';
 
 // Genres = F-20 vocabulary (value = id). Localisation = the round-2 hierarchical facet: continents
 // (French name token), countries (ISO alpha-2 value, French label), and the 18 French régions.
@@ -53,49 +51,16 @@ const LOCATION_OPTIONS = [
 type Status = 'loading' | 'ready' | 'empty' | 'error';
 
 const ROLE_OPTIONS: { role: CreatorRole; label: string }[] = [
-  { role: 'dessinateur', label: 'Dessinateur·rice' },
-  { role: 'scenariste', label: 'Scénariste' },
+  { role: 'dessinateur', label: ROLE_LABEL.dessinateur },
+  { role: 'scenariste', label: ROLE_LABEL.scenariste },
 ];
-
-const chipBase: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '8px 13px',
-  minHeight: 44,
-  display: 'inline-flex',
-  alignItems: 'center',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const selectChip: React.CSSProperties = {
-  width: 'auto',
-  minHeight: 44,
-  borderRadius: 5,
-  padding: '8px 12px',
-};
-
-function chipStyle(active: boolean): React.CSSProperties {
-  return active
-    ? { ...chipBase, background: 'var(--accent)', color: '#fff' }
-    : { ...chipBase, background: 'var(--card)', color: 'var(--ink)' };
-}
 
 function SkeletonCard() {
   return (
     <li
       aria-hidden="true"
       className="ep-skeleton-delayed"
-      style={{
-        listStyle: 'none',
-        height: 210,
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
-        background: 'var(--tone)',
-        opacity: 0.5,
-      }}
+      style={{ listStyle: 'none', height: 330, borderRadius: 4, background: 'var(--surface)', opacity: 0.6 }}
     />
   );
 }
@@ -155,6 +120,13 @@ export default function TrouverClient() {
     setRole((cur) => (cur === next ? null : next));
   }
 
+  function clearAll() {
+    setRole(null);
+    setGenres([]);
+    setLocations([]);
+    setAvailability('');
+  }
+
   if (sessionLoading) {
     return <div aria-busy="true" style={{ minHeight: 300 }} />;
   }
@@ -162,22 +134,13 @@ export default function TrouverClient() {
   if (!account) {
     return (
       <div style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 style={{ fontSize: 32, textTransform: 'uppercase', margin: '0 0 10px' }}>Trouver un·e partenaire</h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 20 }}>
-          Connectez-vous pour parcourir les portfolios des scénaristes et dessinateur·rices.
+        <h1 className="trv-title" style={{ marginBottom: 10 }}>
+          Trouver des partenaires
+        </h1>
+        <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 20 }}>
+          Connectez-vous pour parcourir les portfolios des artistes, au scénario comme au dessin.
         </p>
-        <Link
-          href="/connexion?redirect=/trouver"
-          className="ep-btn-primary"
-          style={{
-            display: 'inline-block',
-            fontSize: 14,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '10px 20px',
-            textDecoration: 'none',
-          }}
-        >
+        <Link href="/connexion?redirect=/trouver" className="ep-btn-primary" style={{ display: 'inline-block', textDecoration: 'none' }}>
           Se connecter
         </Link>
       </div>
@@ -185,45 +148,47 @@ export default function TrouverClient() {
   }
 
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '28px 28px 80px' }}>
-      <h1 style={{ fontSize: 40, textTransform: 'uppercase', margin: '0 0 6px' }}>Trouver un·e partenaire</h1>
-      <div style={{ fontSize: 15, color: 'var(--ink2)', fontWeight: 500, marginBottom: 22 }}>
-        Scénaristes &amp; dessinateur·rices — parcourez les portfolios ou laissez l&apos;algorithme suggérer.
+    <div className="trv-page">
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <h1 className="trv-title">Trouver des partenaires</h1>
+        {directory && (
+          <div style={{ fontSize: 14, color: 'var(--muted)' }}>
+            {total} {total > 1 ? 'profils ouverts' : 'profil ouvert'} à une collaboration
+          </div>
+        )}
       </div>
 
-      {/* Filter bar (replica chip row + approved multi-select deviation) — auto-applies on change. */}
-      <div
-        role="group"
-        aria-label="Je cherche :"
-        style={{ display: 'flex', gap: 9, marginBottom: 22, flexWrap: 'wrap', alignItems: 'center' }}
-      >
+      {/* Filter row — auto-applies on change. Genres/Localisation are the approved multi-select
+          deviation (the redesign draws single "▾" triggers). */}
+      <div role="group" aria-label="Je cherche :" style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, fontWeight: 700 }}>Je cherche :</span>
-        {ROLE_OPTIONS.map(({ role: r, label }) => (
-          <button
-            key={r}
-            type="button"
-            aria-pressed={role === r}
-            onClick={() => toggleRole(r)}
-            style={chipStyle(role === r)}
-          >
-            {label}
-          </button>
-        ))}
-
+        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+          {ROLE_OPTIONS.map(({ role: r, label }) => (
+            <button
+              key={r}
+              type="button"
+              aria-pressed={role === r}
+              onClick={() => toggleRole(r)}
+              className="trv-tap"
+              style={toggleChip(role === r)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span aria-hidden="true" className="trv-divider" />
         <OnBrandMultiSelect label="Genres" options={GENRE_OPTIONS} values={genres} onChange={setGenres} />
-        <OnBrandMultiSelect
-          label="Localisation"
-          options={LOCATION_OPTIONS}
-          values={locations}
-          onChange={setLocations}
-          searchable
-        />
-
+        <OnBrandMultiSelect label="Localisation" options={LOCATION_OPTIONS} values={locations} onChange={setLocations} searchable />
         <OnBrandSelect
           aria-label="Disponibilité"
           value={availability}
           onChange={(e) => setAvailability(e.target.value as PartnerAvailability | '')}
-          style={{ ...selectChip, ...(availability ? { background: 'var(--accent)', color: '#fff' } : null) }}
+          className="trv-tap"
+          style={{
+            width: 'auto',
+            padding: '8px 12px',
+            ...(availability ? { background: 'var(--red)', borderColor: 'var(--red)', color: '#fff' } : null),
+          }}
         >
           <option value="">Dispo : toutes</option>
           {PARTNER_AVAILABILITIES.map((a) => (
@@ -232,38 +197,21 @@ export default function TrouverClient() {
             </option>
           ))}
         </OnBrandSelect>
+        <div style={{ flex: 1 }} />
+        <button
+          type="button"
+          onClick={clearAll}
+          className="trv-tap"
+          style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', background: 'none', border: 'none', cursor: 'pointer', padding: '6px 0', fontFamily: 'inherit' }}
+        >
+          Tout effacer
+        </button>
       </div>
 
-      {/* Owner §7: the "Appels à projets" band sits ABOVE the grid (visible without scroll);
-          partners stay the primary content below. */}
-      <CallsPreview calls={calls} />
-
-      {/* Owner §10: strong on-brand divider + display-font heading so the two zones read as
-          distinct sections at every breakpoint. */}
-      <h2
-        style={{
-          fontSize: 30,
-          textTransform: 'uppercase',
-          margin: '0 0 16px',
-          borderTop: '3px solid var(--ink)',
-          paddingTop: 18,
-        }}
-      >
-        Partenaires
-      </h2>
-
-      <div
-        className="ep-trouver-results"
-        style={{ display: 'flex', gap: 28, alignItems: 'flex-start', flexWrap: 'wrap' }}
-      >
+      <div className="ep-trouver-results trv-results">
         <div style={{ flex: 1, minWidth: 0 }}>
           {status === 'loading' && (
-            <ul
-              className="ep-partners-grid"
-              role="status"
-              aria-label="Chargement des partenaires…"
-              style={{ margin: 0, padding: 0 }}
-            >
+            <ul className="ep-partners-grid" role="status" aria-label="Chargement des partenaires…" style={{ margin: 0, padding: 0, gap: 16 }}>
               {Array.from({ length: 6 }).map((_, i) => (
                 <SkeletonCard key={i} />
               ))}
@@ -272,35 +220,24 @@ export default function TrouverClient() {
 
           {status === 'error' && (
             <div role="alert" style={{ padding: '30px 0', textAlign: 'center' }}>
-              <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
                 Impossible de charger les partenaires.
               </p>
-              <button
-                type="button"
-                onClick={feed.retry}
-                className="ep-btn-primary"
-                style={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  border: '2px solid var(--ink)',
-                  padding: '8px 16px',
-                  cursor: 'pointer',
-                }}
-              >
+              <button type="button" onClick={feed.retry} className="ep-btn-primary">
                 Réessayer
               </button>
             </div>
           )}
 
           {status === 'empty' && (
-            <p style={{ color: 'var(--ink2)', fontSize: 15, padding: '30px 0' }}>
-              Aucun·e partenaire ne correspond à ces filtres.
+            <p style={{ color: 'var(--muted)', fontSize: 14, padding: '30px 0', margin: 0 }}>
+              Personne ne correspond à ces filtres.
             </p>
           )}
 
           {status === 'ready' && (
             <>
-              <ul className="ep-partners-grid" style={{ margin: 0, padding: 0 }}>
+              <ul className="ep-partners-grid" style={{ margin: 0, padding: 0, gap: 16 }}>
                 {items.map((partner) => (
                   <PartnerCard
                     key={partner.userId}
@@ -310,7 +247,7 @@ export default function TrouverClient() {
                         userId: p.userId,
                         name: p.name,
                         avatarUrl: p.avatarUrl,
-                        subtitle: [ROLE_LABEL_FR[p.role], p.location].filter(Boolean).join(' · '),
+                        subtitle: [ROLE_LABEL[p.role], p.location].filter(Boolean).join(', '),
                       })
                     }
                   />
@@ -320,19 +257,7 @@ export default function TrouverClient() {
                 <div style={{ textAlign: 'center', marginTop: 24 }}>
                   {/* Auto-load sentinel — fires loadMore on scroll; the button stays as a fallback. */}
                   <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
-                  <button
-                    type="button"
-                    onClick={loadMore}
-                    className="ep-btn-secondary"
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 700,
-                      border: '2px solid var(--ink)',
-                      padding: '10px 20px',
-                      cursor: 'pointer',
-                      boxShadow: '2px 2px 0 var(--shadow)',
-                    }}
-                  >
+                  <button type="button" onClick={loadMore} className="ep-btn-secondary">
                     Charger plus
                   </button>
                 </div>
@@ -341,23 +266,24 @@ export default function TrouverClient() {
           )}
         </div>
 
-        {/* MC-2 aside — second child, matching the prototype DOM order. Self-fetching independent
-            feed (fetch once on mount). MC-3 wires "Proposer" to the shared invite modal. */}
-        <SuggestionsAside
-          onProposer={(s) =>
-            setInviteTarget({
-              userId: s.userId,
-              name: s.name,
-              avatarUrl: s.avatarUrl,
-              subtitle: s.genre ? `${ROLE_LABEL_FR[s.role]} · ${s.genre}` : ROLE_LABEL_FR[s.role],
-            })
-          }
-        />
+        {/* Aside (redesign DOM order: after the grid) — ≤1024px the shared .ep-suggestions-aside rule
+            stacks it full width under the grid. Both panels are independent feeds. */}
+        <div className="ep-suggestions-aside trv-aside">
+          <SuggestionsAside
+            onProposer={(s) =>
+              setInviteTarget({
+                userId: s.userId,
+                name: s.name,
+                avatarUrl: s.avatarUrl,
+                subtitle: s.genre ? `${ROLE_LABEL[s.role]}, ${s.genre}` : ROLE_LABEL[s.role],
+              })
+            }
+          />
+          <CallsPreview calls={calls} />
+        </div>
       </div>
 
-      {inviteTarget && (
-        <InviteModal recipient={inviteTarget} onClose={() => setInviteTarget(null)} />
-      )}
+      {inviteTarget && <InviteModal recipient={inviteTarget} onClose={() => setInviteTarget(null)} />}
     </div>
   );
 }

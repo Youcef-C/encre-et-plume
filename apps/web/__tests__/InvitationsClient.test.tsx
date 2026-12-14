@@ -21,6 +21,10 @@ vi.mock('next/link', () => ({
 import * as api from '../lib/api';
 import InvitationsClient from '../components/invitations/InvitationsClient';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const now = new Date().toISOString();
 
 function inv(over: Partial<InvitationDto>): InvitationDto {
@@ -55,7 +59,7 @@ describe('InvitationsClient', () => {
     render(<InvitationsClient />);
 
     expect(await screen.findByRole('heading', { name: 'Invitations' })).toBeInTheDocument();
-    expect(screen.getByText('Toutes les propositions de collaboration reçues.')).toBeInTheDocument();
+    expect(screen.getByText('On vous propose de rejoindre un projet.')).toBeInTheDocument();
     // scenariste inviter -> invited to "dessiner"
     expect(screen.getByText('Camille Roux')).toBeInTheDocument();
     expect(screen.getAllByText(/vous invite à dessiner/).length).toBeGreaterThan(0);
@@ -136,11 +140,11 @@ describe('InvitationsClient', () => {
     // sender can't respond to their own sent invite
     expect(screen.queryByRole('button', { name: 'Accepter' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Refuser' })).not.toBeInTheDocument();
-    // status still surfaced
-    expect(screen.getByText('● En attente')).toBeInTheDocument();
+    // status still surfaced (scoped to the list — the « En attente » filter chip carries the same words)
+    expect(within(screen.getByRole('list')).getByText('En attente')).toBeInTheDocument();
   });
 
-  it('accepted project invite: "Ouvrir" links to the project kanban /projet/{slug}', async () => {
+  it('accepted project invite: "Ouvrir le projet" links to the project /projet/{slug}', async () => {
     const acceptedWithProject = inv({
       id: 'accp',
       status: 'accepted',
@@ -149,8 +153,21 @@ describe('InvitationsClient', () => {
     });
     vi.mocked(api.listInvitations).mockResolvedValue(resp([acceptedWithProject]));
     render(<InvitationsClient />);
-    const open = await screen.findByRole('link', { name: 'Ouvrir' });
+    const open = await screen.findByRole('link', { name: 'Ouvrir le projet' });
     expect(open).toHaveAttribute('href', '/projet/lames-de-brume');
+  });
+
+  // Redesign P17: role · project · « reçue … » meta line; the message unfolds in place with two actions.
+  it('shows the sender role in the meta line and unfolds the message with its actions', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([pending]));
+    render(<InvitationsClient />);
+    expect(await screen.findByText(partsText(/^Scénario Lames de Brume reçue /))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Répondre par message' })).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Voir le message complet' }));
+    expect(screen.getByRole('button', { name: 'Réduire' })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Répondre par message' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voir le profil de Camille' })).toHaveAttribute('href', '/camille');
   });
 
   it('shows the empty state', async () => {

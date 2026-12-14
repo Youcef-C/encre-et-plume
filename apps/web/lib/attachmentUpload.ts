@@ -11,6 +11,7 @@ import {
   DOCUMENT_ALLOWED_CONTENT_TYPES,
   MAX_UPLOAD_BYTES,
 } from '@encre-et-plume/shared';
+import type { RequestUploadRequest } from '@encre-et-plume/shared';
 import { requestUpload, finalizeMedia, getMedia } from './api';
 
 /** Attachments accept the F-10 `attachment` allowlist: raster images ∪ PDF/TXT. */
@@ -36,16 +37,17 @@ export function validateAttachmentFile(file: File): string | null {
  * Uploads one already-validated attachment and resolves its ready mediaId.
  * `onProgress` receives 0–100 during the PUT (XHR, the only browser API that reports upload bytes).
  */
-export async function uploadAttachmentFile(
+export function uploadAttachmentFile(file: File, onProgress?: (pct: number) => void): Promise<string> {
+  return uploadMediaFile(file, { kind: 'attachment', visibility: 'private' }, onProgress);
+}
+
+/** The same F-10 sequence for any media kind (Studio 5C/5E covers upload as `kind: 'cover'`). */
+export async function uploadMediaFile(
   file: File,
+  req: Pick<RequestUploadRequest, 'kind' | 'visibility'>,
   onProgress?: (pct: number) => void,
 ): Promise<string> {
-  const { mediaId, uploadUrl } = await requestUpload({
-    kind: 'attachment',
-    visibility: 'private',
-    contentType: file.type,
-    size: file.size,
-  });
+  const { mediaId, uploadUrl } = await requestUpload({ ...req, contentType: file.type, size: file.size });
 
   await new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();

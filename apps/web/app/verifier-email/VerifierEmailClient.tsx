@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useSession } from '../../lib/session';
 import { confirmEmail, resendVerificationEmail } from '../../lib/api';
+import AuthCard from '../../components/auth/AuthCard';
 import { POST_VERIFICATION_REDIRECT } from '@encre-et-plume/shared';
 import type { ApiError } from '@encre-et-plume/shared';
 
@@ -58,85 +59,43 @@ export default function VerifierEmailClient() {
     }
   }
 
+  // Redesign P23, short state « Vérifier son e-mail » — the token landing (checking / verified /
+  // expired link + resend) reuses that card.
   return (
-    <div
-      style={{
-        minHeight: 'calc(100dvh - 69px)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: '40px 16px',
-      }}
-    >
-      <div
-        className="ep-card"
-        style={{
-          width: '100%',
-          maxWidth: 440,
-          padding: '40px 36px',
-          textAlign: 'center',
-        }}
-      >
-        {state === 'loading' && (
-          <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Vérification en cours…</p>
-        )}
+    <AuthCard state title="Vérifier son e-mail">
+      {state === 'loading' && <p className="ep-auth-text">Vérification en cours…</p>}
 
-        {state === 'success' && (
-          <div role="status" aria-live="polite">
-            <h1
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 36,
-                textTransform: 'uppercase',
-                lineHeight: 0.95,
-                marginBottom: 16,
-                color: 'var(--ink)',
-              }}
-            >
-              Adresse e-mail vérifiée !
-            </h1>
-            <p style={{ color: 'var(--ink2)', fontSize: 14 }}>
-              Vous allez être redirigé(e)…
+      {state === 'success' && (
+        <div role="status" aria-live="polite" className="ep-auth-stack">
+          <p className="ep-auth-text" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+            Adresse e-mail vérifiée !
+          </p>
+          <p className="ep-auth-text">Vous allez être redirigé(e)…</p>
+        </div>
+      )}
+
+      {state === 'error' && (
+        <div role="status" aria-live="polite" className="ep-auth-stack">
+          <p className="ep-auth-text" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+            Lien invalide ou expiré.
+          </p>
+          <p className="ep-auth-text">Ce lien de vérification n&apos;est plus valide ou a déjà été utilisé.</p>
+
+          {resend === 'sent' && (
+            <p className="ep-auth-text" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+              E-mail envoyé.
             </p>
-          </div>
-        )}
-
-        {state === 'error' && (
-          <div role="status" aria-live="polite">
-            <h1
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 36,
-                textTransform: 'uppercase',
-                lineHeight: 0.95,
-                marginBottom: 16,
-                color: 'var(--accent)',
-              }}
-            >
-              Lien invalide ou expiré.
-            </h1>
-            <p style={{ color: 'var(--ink2)', fontSize: 14, marginBottom: 24 }}>
-              Ce lien de vérification n&apos;est plus valide ou a déjà été utilisé.
+          )}
+          {resend === 'rate-limited' && (
+            <p className="ep-auth-text" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+              Veuillez patienter avant de renvoyer l&apos;e-mail.
             </p>
+          )}
 
-            {resend === 'sent' && (
-              <p style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 16 }}>
-                E-mail envoyé.
-              </p>
-            )}
-            {resend === 'rate-limited' && (
-              <p style={{ fontWeight: 700, color: 'var(--ink)', marginBottom: 16 }}>
-                Veuillez patienter avant de renvoyer l&apos;e-mail.
-              </p>
-            )}
-
-            {resend !== 'sent' && resend !== 'rate-limited' && (
-              <div style={{ textAlign: 'left' }}>
-                <label
-                  htmlFor="resend-email"
-                  className="ep-label"
-                  style={{ display: 'block', marginBottom: 8 }}
-                >
+          {resend !== 'sent' && resend !== 'rate-limited' && (
+            <>
+              <div className="ep-auth-field">
+                <label htmlFor="resend-email" className="ep-label">
                   E-mail
                 </label>
                 <input
@@ -146,21 +105,19 @@ export default function VerifierEmailClient() {
                   value={resendEmail}
                   onChange={(e) => setResendEmail(e.target.value)}
                   className="ep-input"
-                  style={{ marginBottom: 12 }}
                 />
-                <button
-                  onClick={handleResend}
-                  disabled={resend === 'pending' || !resendEmail.trim()}
-                  className="ep-btn-primary"
-                  style={{ minHeight: 44, width: '100%' }}
-                >
-                  Renvoyer l&apos;e-mail
-                </button>
               </div>
-            )}
-          </div>
-        )}
-      </div>
-    </div>
+              <button
+                onClick={handleResend}
+                disabled={resend === 'pending' || !resendEmail.trim()}
+                className="ep-btn-primary ep-auth-submit"
+              >
+                Renvoyer le lien
+              </button>
+            </>
+          )}
+        </div>
+      )}
+    </AuthCard>
   );
 }

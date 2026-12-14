@@ -154,7 +154,7 @@ describe('ConnectionsService.createRequest', () => {
       const { service } = build(prisma);
       await service.createRequest('acc-from', { toUser: 'acc-to' });
       expect(prisma.connection.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ context: '2 projets en commun · souhaite se connecter' }) }),
+        expect.objectContaining({ data: expect.objectContaining({ context: '2 projets en commun, souhaite se connecter' }) }),
       );
     });
 
@@ -165,7 +165,7 @@ describe('ConnectionsService.createRequest', () => {
       const { service } = build(prisma);
       await service.createRequest('acc-from', { toUser: 'acc-to' });
       expect(prisma.connection.create).toHaveBeenCalledWith(
-        expect.objectContaining({ data: expect.objectContaining({ context: '1 projet en commun · souhaite se connecter' }) }),
+        expect.objectContaining({ data: expect.objectContaining({ context: '1 projet en commun, souhaite se connecter' }) }),
       );
     });
 
@@ -456,7 +456,7 @@ describe('ConnectionsService.listRequests', () => {
   it('returns incoming pending requests newest-first with the frozen context line', async () => {
     const prisma = makePrisma();
     prisma.connection.findMany.mockResolvedValue([
-      { id: 'req-1', context: '2 projets en commun · souhaite se connecter', createdAt: new Date('2026-07-07T10:00:00.000Z'), requester: accountRef('acc-from', ['scenariste']) },
+      { id: 'req-1', context: '2 projets en commun, souhaite se connecter', createdAt: new Date('2026-07-07T10:00:00.000Z'), requester: accountRef('acc-from', ['scenariste']) },
     ]);
     const { service } = build(prisma);
     const res = await service.listRequests('viewer');
@@ -465,7 +465,7 @@ describe('ConnectionsService.listRequests', () => {
     expect(res.items[0]).toEqual({
       id: 'req-1',
       from: { userId: 'acc-from', slug: 'slug-acc-from', name: 'Name acc-from', avatarUrl: null, role: 'scenariste' },
-      context: '2 projets en commun · souhaite se connecter',
+      context: '2 projets en commun, souhaite se connecter',
       createdAt: '2026-07-07T10:00:00.000Z',
     });
   });

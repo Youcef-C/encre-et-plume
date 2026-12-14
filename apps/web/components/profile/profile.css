@@ -1,0 +1,712 @@
+/* P8 « PROFIL » + P10 « MODIFIER MON PROFIL » — redesign replica (desktop frame = 1280px) plus the
+   mobile/tablet reflow the frame does not draw. Values are the redesign section's inline styles. */
+
+/* ── P8 — public profile ─────────────────────────────────────────────────────────────── */
+.pp-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  min-width: 0;
+}
+/* Red halftone banner (no cover image yet). The dot overlay is the redesign's literal, same in both themes. */
+.pp-back { padding: 10px 24px 8px; }
+.pp-banner {
+  height: 132px;
+  background-color: var(--red);
+  background-image: radial-gradient(rgba(20, 20, 20, 0.22) 1.6px, transparent 1.7px);
+  background-size: 7px 7px;
+}
+.pp-head {
+  padding: 0 24px;
+  margin-top: -42px;
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.pp-avatar {
+  width: 104px;
+  height: 104px;
+  border-radius: 50%;
+  border: 3px solid var(--paper);
+  flex: 0 0 auto;
+  object-fit: cover;
+  display: block;
+}
+/* Halftone disc for a missing avatar — the redesign draws the same literal grey + ink in both themes. */
+.pp-halftone {
+  background-color: #cfcfce;
+  background-image: radial-gradient(#16130f 1.4px, transparent 1.5px);
+  background-size: 5px 5px;
+}
+.pp-id {
+  flex: 1;
+  min-width: 0;
+  padding-top: 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.pp-name {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 38px;
+  line-height: 0.96;
+  text-transform: uppercase;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.pp-handle {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted2);
+  margin: 0;
+}
+.pp-meta {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0;
+}
+.pp-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+.pp-chip {
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--chip);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: 5px 10px;
+}
+.pp-chip--red {
+  background: var(--red);
+  color: #fff;
+}
+.pp-chip--blocked {
+  background: none;
+  border: 1px solid var(--red);
+  color: var(--red-text);
+  padding: 4px 9px;
+}
+.pp-actions {
+  display: flex;
+  gap: 8px;
+  padding-top: 48px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+}
+.pp-notice {
+  width: 100%;
+  text-align: right;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.pp-stats {
+  padding: 20px 24px 0;
+  display: flex;
+  gap: 8px 26px;
+  flex-wrap: wrap;
+  align-items: center;
+  font-size: 14px;
+}
+.pp-stats b {
+  font-size: 17px;
+}
+.pp-stat-label {
+  color: var(--muted2);
+  font-size: 13px;
+}
+
+/* Tabs: 2px ink rule under the strip, 3px red under the active tab. */
+.pp-tabs {
+  margin: 18px 24px 0;
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  align-items: stretch;
+  font-size: 14px;
+  font-weight: 700;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pp-tab {
+  padding: 11px 15px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: none;
+  font: inherit;
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pp-tab[aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--red);
+}
+.pp-tab:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.pp-tab-count {
+  font-size: 11px;
+  color: var(--muted2);
+}
+
+.pp-body {
+  display: flex;
+  gap: 20px;
+  padding: 18px 24px 24px;
+  align-items: flex-start;
+}
+.pp-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.pp-aside {
+  width: 262px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pp-card {
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 17px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pp-card-title {
+  font-family: var(--font-body);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  font-weight: 700;
+  margin: 0;
+}
+/* « Recherche de partenaire » — the inverted bar-coloured card (ink on light, near-black on dark). */
+.pp-card--dark {
+  background: var(--bar);
+  color: var(--bar-text);
+  gap: 11px;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.pp-card--dark .pp-card-title {
+  color: var(--red-text);
+}
+.pp-card-text {
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--bar-text) 72%, var(--bar));
+  margin: 0;
+}
+.pp-aside-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.pp-aside-chip {
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--chip);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: 4px 9px;
+}
+.pp-mini-works {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pp-mini-work {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+}
+.pp-mini-thumb {
+  width: 32px;
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.pp-mini-work b {
+  display: block;
+  font-size: 12px;
+}
+.pp-mini-work small {
+  color: var(--muted2);
+  font-size: 11px;
+}
+.pp-empty {
+  color: var(--muted);
+  font-size: 14px;
+  margin: 0;
+}
+
+/* Œuvres publiées list card: 2px ink rule under the head, zebra rows. */
+.pp-list {
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.pp-list-head {
+  padding: 11px 16px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  margin: 0;
+}
+.pp-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pp-list-row {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.pp-list-row:nth-child(even) {
+  background: var(--surface2);
+}
+.pp-list-thumb {
+  width: 44px;
+  height: 58px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+.pp-list-text {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.pp-list-text b {
+  font-size: 14px;
+}
+.pp-list-text span {
+  font-size: 12px;
+  color: var(--muted2);
+}
+
+.pp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+.pp-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.pp-sec-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 19px;
+  text-transform: uppercase;
+  margin: 0;
+}
+.pp-sec-count {
+  font-size: 12px;
+  color: var(--muted2);
+}
+/* « Tout voir » — a red text link that switches tab (not a CTA button). */
+.pp-more {
+  margin-left: auto;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red-text);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.pp-more:hover {
+  text-decoration: underline;
+}
+
+.pp-ill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pp-ill {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+.pp-ill-thumb {
+  aspect-ratio: 1;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+.pp-ill b {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.pp-ill span {
+  font-size: 10px;
+  color: var(--muted2);
+}
+.pp-col-row {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.pp-col-row > li {
+  width: 200px;
+  display: flex;
+}
+.pp-col {
+  width: 100%;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+}
+.pp-col-cover {
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--line);
+  border-bottom: 2px solid var(--ink);
+}
+.pp-col-body {
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pp-col-body b {
+  font-size: 15px;
+  line-height: 1.2;
+}
+.pp-col-body span {
+  font-size: 13px;
+  color: var(--muted2);
+  font-weight: 500;
+}
+/* Flat hover: a cover's 1px line darkens to ink. */
+.pp-ill:hover .pp-ill-thumb,
+.pp-col:hover .pp-col-cover,
+.pp-mini-work:hover .pp-mini-thumb {
+  border-color: var(--ink);
+}
+
+/* « ⋯ » menu extras (separator + footnote) around the shared OverflowMenu items. */
+.pp-menu-sep {
+  height: 1px;
+  background: var(--line);
+  margin: 5px 0;
+}
+.pp-menu-note {
+  padding: 10px 13px;
+  background: var(--surface2);
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* ── P10 — Modifier mon profil (replaces the profile, full width) ─────────────────────── */
+.pp-edit {
+  max-width: 1280px;
+  margin: 0 auto;
+  display: flex;
+  gap: 20px;
+  padding: 26px 24px 24px;
+  align-items: flex-start;
+}
+.pp-form {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.pp-form-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.pp-form-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 32px;
+  line-height: 0.96;
+  text-transform: uppercase;
+  margin: 4px 0 0;
+}
+.pp-fs {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.pp-legend {
+  display: block;
+  width: 100%;
+  font-family: var(--font-display);
+  font-size: 17px;
+  text-transform: uppercase;
+  border-bottom: 1px solid var(--line);
+  padding: 0 0 9px;
+  margin: 0 0 14px;
+}
+.pp-fs-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pp-grid2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.pp-hint {
+  font-size: 11px;
+  color: var(--muted2);
+  line-height: 1.45;
+  margin: 6px 0 0;
+}
+.pp-hints {
+  display: flex;
+  gap: 4px 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--muted2);
+  margin-top: 6px;
+}
+.pp-pills {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+/* Single-choice pill = a visually hidden native radio + its styled face (keyboard arrows for free). */
+.pp-pill {
+  position: relative;
+  display: inline-flex;
+}
+.pp-pill input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.pp-pill > span {
+  display: inline-flex;
+  align-items: center;
+}
+.pp-pill input:focus-visible + span {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.pp-images {
+  display: flex;
+  gap: 18px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.pp-images-avatar {
+  flex: 0 1 340px;
+  min-width: 0;
+}
+.pp-images-banner {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.pp-banner--preview {
+  height: 72px;
+  border-radius: 4px;
+}
+.pp-form-foot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+  flex-wrap: wrap;
+}
+.pp-foot-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 12px;
+}
+.pp-edit-aside {
+  width: 268px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.pp-preview-id {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+}
+.pp-preview-id b {
+  display: block;
+  font-size: 13px;
+}
+.pp-preview-id small {
+  font-size: 11px;
+  color: color-mix(in srgb, var(--bar-text) 72%, var(--bar));
+}
+.pp-progress {
+  height: 3px;
+  background: var(--line);
+  border-radius: 4px;
+}
+.pp-progress > div {
+  height: 100%;
+  background: var(--red);
+  border-radius: 4px;
+}
+
+/* ── Responsive ─────────────────────────────────────────────────────────────────────── */
+@media (min-width: 560px) {
+  .pp-ill-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 640px) {
+  .pp-grid2 {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
+@media (min-width: 900px) {
+  .pp-ill-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1200px) {
+  .pp-ill-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+/* Tablet: the aside drops under the main column, full width. */
+@media (max-width: 1023px) {
+  .pp-body,
+  .pp-edit {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pp-aside,
+  .pp-edit-aside {
+    width: 100%;
+  }
+}
+/* Mobile: avatar over the banner, name + actions stacked under it; 44px tap targets. */
+@media (max-width: 767px) {
+  .pp-banner {
+    height: 96px;
+  }
+  .pp-head {
+    flex-wrap: wrap;
+    padding: 0 16px;
+    margin-top: -36px;
+    gap: 12px;
+  }
+  .pp-avatar {
+    width: 80px;
+    height: 80px;
+  }
+  .pp-id {
+    flex-basis: 100%;
+    padding-top: 0;
+  }
+  .pp-name {
+    font-size: 30px;
+  }
+  .pp-actions {
+    padding-top: 0;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .pp-notice {
+    text-align: left;
+  }
+  .pp-actions button,
+  .pp-actions a,
+  .pp-form-foot button,
+  .pp-form-foot a,
+  .pp-pill > span,
+  .pp-tab {
+    min-height: 44px;
+  }
+  .pp-stats,
+  .pp-body {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .pp-tabs {
+    margin-left: 16px;
+    margin-right: 16px;
+  }
+  .pp-list-row {
+    flex-wrap: wrap;
+  }
+  .pp-col-row > li {
+    width: calc(50% - 6px);
+  }
+  .pp-edit {
+    padding: 16px;
+  }
+  .pp-form {
+    padding: 16px;
+  }
+  .pp-form-title {
+    font-size: 26px;
+  }
+  .pp-foot-actions {
+    width: 100%;
+  }
+  .pp-foot-actions > * {
+    flex: 1 1 0;
+  }
+}

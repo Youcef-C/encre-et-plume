@@ -8,6 +8,7 @@ import type { ApiError } from '@encre-et-plume/shared';
 import { login, twoFactorVerify } from '../lib/api';
 import { useSession } from '../lib/session';
 import OnBrandCheckbox from './form/OnBrandCheckbox';
+import AuthCard from './auth/AuthCard';
 
 interface FieldErrors {
   email?: string;
@@ -114,206 +115,154 @@ export default function LoginForm() {
     }
   };
 
-  // ── Step 2: 2FA code form ──────────────────────────────────────────────────
+  // ── Step 2: 2FA code form (redesign P23 « Vérification en deux étapes ») ───
+  // It REPLACES the credentials card when the account has two-factor authentication.
   if (challengeToken) {
     return (
-      <form onSubmit={(e) => void handle2FASubmit(e)} noValidate aria-label="Vérification 2FA">
-        <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 20px' }}>
-          Saisissez le code généré par votre application d&apos;authentification.
-        </p>
+      <AuthCard title="Vérification en deux étapes">
+        <form onSubmit={(e) => void handle2FASubmit(e)} noValidate aria-label="Vérification 2FA" className="ep-auth-stack">
+          <p className="ep-auth-text">
+            {useBackupCode
+              ? 'Entrez un de vos codes de secours.'
+              : 'Entrez le code à six chiffres de votre application d’authentification.'}
+          </p>
 
-        <div style={{ marginBottom: 18 }}>
-          <label htmlFor="tfa-code" className="ep-label">
-            {useBackupCode ? 'Code de secours' : 'Code de vérification'}
-          </label>
-          <input
-            id="tfa-code"
-            type="text"
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            value={tfaCode}
-            onChange={(e) => setTfaCode(e.target.value)}
-            className="ep-input"
-            style={{ fontFamily: 'var(--font-mono)', letterSpacing: '0.15em' }}
-            required
-          />
-        </div>
-
-        {tfaError && (
-          <div
-            role="alert"
-            aria-live="assertive"
-            style={{
-              background: 'var(--accent-soft)',
-              border: '2px solid var(--accent)',
-              borderRadius: 6,
-              padding: '10px 14px',
-              marginBottom: 20,
-              color: 'var(--accent)',
-              fontWeight: 700,
-              fontSize: 14,
-            }}
-          >
-            {tfaError}
+          <div className="ep-auth-field">
+            <label htmlFor="tfa-code" className="ep-label">
+              {useBackupCode ? 'Code de secours' : 'Code de vérification'}
+            </label>
+            <input
+              id="tfa-code"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              value={tfaCode}
+              onChange={(e) => setTfaCode(e.target.value)}
+              className="ep-input"
+              style={{ padding: 13, fontSize: 20, letterSpacing: '0.15em', fontFamily: 'var(--font-mono)' }}
+              required
+            />
           </div>
-        )}
 
-        <button
-          type="submit"
-          disabled={tfaLoading || !tfaCode}
-          className="ep-btn-primary"
-          style={{ width: '100%', fontSize: 16, marginBottom: 14 }}
-        >
-          {tfaLoading ? 'Vérification…' : 'Vérifier'}
-        </button>
+          {tfaError && (
+            <div role="alert" aria-live="assertive" className="ep-auth-alert">
+              {tfaError}
+            </div>
+          )}
 
-        <button
-          type="button"
-          onClick={() => {
-            setUseBackupCode((prev) => !prev);
-            setTfaCode('');
-            setTfaError(null);
-          }}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: 'var(--accent)',
-            fontSize: 13,
-            fontWeight: 600,
-            cursor: 'pointer',
-            padding: 0,
-            textDecoration: 'underline',
-          }}
-        >
-          {useBackupCode
-            ? 'Utiliser un code de vérification'
-            : 'Utiliser un code de secours'}
-        </button>
-
-        <div style={{ marginTop: 16 }}>
-          <button
-            type="button"
-            onClick={() => {
-              setChallengeToken(null);
-              setTfaCode('');
-              setTfaError(null);
-            }}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--ink2)',
-              fontSize: 13,
-              cursor: 'pointer',
-              padding: 0,
-            }}
-          >
-            Retour à la connexion
+          <button type="submit" disabled={tfaLoading || !tfaCode} className="ep-btn-primary ep-auth-submit">
+            {tfaLoading ? 'Vérification…' : 'Vérifier'}
           </button>
-        </div>
-      </form>
+
+          <div style={{ textAlign: 'center' }}>
+            <button
+              type="button"
+              className="ep-auth-link"
+              style={{ textDecoration: 'underline' }}
+              onClick={() => {
+                setUseBackupCode((prev) => !prev);
+                setTfaCode('');
+                setTfaError(null);
+              }}
+            >
+              {useBackupCode ? 'Utiliser un code de vérification' : 'Utiliser un code de secours'}
+            </button>
+          </div>
+
+          <div style={{ textAlign: 'center' }}>
+            <button
+              type="button"
+              className="ep-auth-quiet"
+              onClick={() => {
+                setChallengeToken(null);
+                setTfaCode('');
+                setTfaError(null);
+              }}
+            >
+              Annuler
+            </button>
+          </div>
+        </form>
+      </AuthCard>
     );
   }
 
-  // ── Step 1: credentials form ───────────────────────────────────────────────
+  // ── Step 1: credentials form (redesign P23 « Se connecter ») ───────────────
   return (
-    <form onSubmit={(e) => void handleSubmit(e)} noValidate aria-label="Formulaire de connexion">
-      {/* Server-level error */}
-      {serverError && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          style={{
-            background: 'var(--accent-soft)',
-            border: '2px solid var(--accent)',
-            borderRadius: 6,
-            padding: '10px 14px',
-            marginBottom: 20,
-            color: 'var(--accent)',
-            fontWeight: 700,
-            fontSize: 14,
-          }}
-        >
-          {serverError}
+    <AuthCard title="Se connecter">
+      <form onSubmit={(e) => void handleSubmit(e)} noValidate aria-label="Formulaire de connexion" className="ep-auth-stack">
+        {serverError && (
+          <div role="alert" aria-live="assertive" className="ep-auth-alert">
+            {serverError}
+          </div>
+        )}
+
+        <div className="ep-auth-field">
+          <label htmlFor="email" className="ep-label">
+            E-mail
+          </label>
+          <input
+            ref={emailRef}
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            aria-invalid={!!fieldErrors.email}
+            aria-describedby={fieldErrors.email ? 'email-error' : undefined}
+            className="ep-input"
+          />
+          {fieldErrors.email && (
+            <span id="email-error" className="ep-error" role="alert">
+              {fieldErrors.email}
+            </span>
+          )}
         </div>
-      )}
 
-      {/* Email */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="email" className="ep-label">
-          E-mail
-        </label>
-        <input
-          ref={emailRef}
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          aria-invalid={!!fieldErrors.email}
-          aria-describedby={fieldErrors.email ? 'email-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.email && (
-          <span id="email-error" className="ep-error" role="alert">
-            {fieldErrors.email}
-          </span>
-        )}
-      </div>
+        <div className="ep-auth-field">
+          <label htmlFor="password" className="ep-label">
+            Mot de passe
+          </label>
+          <input
+            ref={passwordRef}
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            aria-invalid={!!fieldErrors.password}
+            aria-describedby={fieldErrors.password ? 'password-error' : undefined}
+            className="ep-input"
+          />
+          {fieldErrors.password && (
+            <span id="password-error" className="ep-error" role="alert">
+              {fieldErrors.password}
+            </span>
+          )}
+        </div>
 
-      {/* Password */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="password" className="ep-label">
-          Mot de passe
-        </label>
-        <input
-          ref={passwordRef}
-          id="password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          aria-invalid={!!fieldErrors.password}
-          aria-describedby={fieldErrors.password ? 'password-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.password && (
-          <span id="password-error" className="ep-error" role="alert">
-            {fieldErrors.password}
-          </span>
-        )}
-      </div>
+        <div style={{ textAlign: 'right' }}>
+          <Link href="/mot-de-passe-oublie" className="ep-auth-link">
+            Mot de passe oublié ?
+          </Link>
+        </div>
 
-      {/* Forgot password */}
-      <div style={{ textAlign: 'right', marginTop: -10, marginBottom: 18 }}>
-        <Link
-          href="/mot-de-passe-oublie"
-          style={{ color: 'var(--accent)', fontSize: 13, fontWeight: 600, textDecoration: 'none' }}
-        >
-          Mot de passe oublié ?
-        </Link>
-      </div>
-
-      {/* Remember me */}
-      <div style={{ marginBottom: 28 }}>
         <OnBrandCheckbox
           id="rememberMe"
           name="rememberMe"
           checked={rememberMe}
           onChange={(e) => setRememberMe(e.target.checked)}
           label="Se souvenir de moi"
+          size={15}
+          style={{ fontSize: 13 }}
         />
-      </div>
 
-      <button
-        type="submit"
-        disabled={loading}
-        className="ep-btn-primary"
-        style={{ width: '100%', fontSize: 16 }}
-      >
-        {loading ? 'Connexion…' : 'Se connecter'}
-      </button>
-    </form>
+        <button type="submit" disabled={loading} className="ep-btn-primary ep-auth-submit">
+          {loading ? 'Connexion…' : 'Se connecter'}
+        </button>
+      </form>
+    </AuthCard>
   );
 }

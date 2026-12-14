@@ -75,6 +75,7 @@ Reader-facing: home, catalog, work page, reader, gallery, ranking, library.
 - [DR-13](01-discovery-reading/DR-13-defiger-compteurs-tendance.md) — Défiger les compteurs de tendance *(defect)*
 - [DR-12](01-discovery-reading/DR-12-illustration-collections.md) — Illustration collections "Collection" *(mixed)*
 - [DR-14](01-discovery-reading/DR-14-chargement-resilient-squelette-retry.md) — Chargement résilient : squelette + nouvelle tentative automatique *(defect)*
+- [DR-15](01-discovery-reading/DR-15-release-calendar-calendrier.md) — Release calendar "Calendrier" *(inferred)*
 
 ### [02 · Matching & Collaboration](02-matching-collaboration/_epic.md) — `MC`
 Find a partner, calls, applications, contacts, messaging.

@@ -78,7 +78,7 @@ test.describe('MC-5 "Candidater" — signed in (dr1-camille-roux)', () => {
     const dialog = page.getByRole('dialog', { name: 'Candidater' });
 
     // MC-4X: up to 3 mixed samples (portfolio picks + uploaded images/PDFs), ONE combined adder —
-    // the prototype's "JOINDRE UN ÉCHANTILLON" row shows both sources at once, no mode switch.
+    // the "Joindre un échantillon" row shows both sources at once, no mode switch.
     await expect(dialog.getByAltText('Échantillon 1')).toBeVisible();
     await expect(dialog.getByLabel('Ajouter un échantillon')).toBeVisible();
     await expect(dialog.getByText('0/3')).toBeVisible();
@@ -96,7 +96,7 @@ test.describe('MC-5 "Candidater" — signed in (dr1-camille-roux)', () => {
 
     const dialog = page.getByRole('dialog', { name: 'Candidater' });
     await dialog.getByAltText('Échantillon 1').click();
-    await dialog.getByLabel('VOTRE MESSAGE').fill("J'adore l'univers, je serais ravie de collaborer !");
+    await dialog.getByLabel('Message').fill("J'adore l'univers, je serais ravie de collaborer !");
     await dialog.getByRole('button', { name: 'Envoyer ma candidature' }).click();
 
     await expect(dialog.getByRole('status').filter({ hasText: 'Candidature envoyée !' })).toBeVisible({ timeout: 10_000 });

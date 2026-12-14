@@ -8,7 +8,7 @@ describe('lib/search — labels and helpers', () => {
   });
 
   it('has French label for creators', () => {
-    expect(SEARCH_GROUP_LABEL.creators).toBe('Créateur·rices');
+    expect(SEARCH_GROUP_LABEL.creators).toBe('Artistes');
   });
 
   it('has French label for illustrations', () => {

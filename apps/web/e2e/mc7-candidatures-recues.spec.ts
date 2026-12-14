@@ -2,12 +2,11 @@
  * MC-7 — "Mes appels à projets" (route /candidatures-recues, renamed from "Candidatures reçues")
  * e2e acceptance suite.
  *
- * Round 2 (design-fidelity re-shape): the page is now a replica of prototype
- * `data-page="candidatsrecus"` (Encre et Plume - Prototype.dc.html:2181-2201) — a single-call
- * OnBrandSelect selector + accent "N candidatures" count badge (not a stacked grouped list),
- * circular avatar + accent role chip + separate "Voir le profil" button, green Accepter (#1f8a5b) /
- * red Refuser (var(--accent)), and "Voir l'appel" opens the shared CallDetailModal IN-PAGE (no
- * navigation to /appels).
+ * Redesign P12 (Plateforme - Ecrans.dc.html, MES APPELS À PROJETS): a single-call OnBrandSelect
+ * selector + red « N à traiter » badge (pending count), cards with a dot avatar, the name as the
+ * profile link, red role chip, status badge, « Voir la candidature » (ApplicationDetailModal) / red
+ * Accepter / outline Refuser on pending cards, « Voir le profil » (+ « Message » when accepted) on
+ * decided ones, and "Voir l'appel" opens the shared CallDetailModal IN-PAGE (no navigation).
  *
  * Round 3 (call edit/delete + modal contrast, MC7-E10/E11/E12 below, kept LAST in this file):
  * owner Éditer/Supprimer live in the shared CallDetailModal footer (D12), reusing PostCallModal in
@@ -100,29 +99,32 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
     await expect(page.getByRole('heading', { name: 'Mes appels à projets', level: 1 })).toBeVisible({
       timeout: 10_000,
     });
-    await expect(page.getByRole('link', { name: '‹ Appels' })).toBeVisible();
+    // Redesign P12 header: eyebrow, no back link, « Modifier l'appel » + « ＋ Poster un appel ».
+    await expect(page.getByText('Appels à projets › Mes appels')).toBeVisible();
+    await expect(page.getByRole('button', { name: "Modifier l'appel « Polar nocturne »" })).toBeVisible();
+    await expect(page.getByRole('button', { name: '＋ Poster un appel' })).toBeVisible();
 
-    // Selector row (proto line 2185) — single-call OnBrandSelect combobox + accent count badge,
-    // NOT a stacked grouped-heading list.
+    // Selector row — single-call OnBrandSelect combobox + red « à traiter » badge (pending only).
     await expect(page.getByText('Pour votre appel :')).toBeVisible();
     const combobox = page.getByRole('combobox', { name: "Choisir l'appel" });
     // OnBrandSelect's trigger appends a decorative "▾" affordance glyph in its own aria-hidden span
     // (component-wide behaviour, not MC-7-specific) — match the label as a substring, not full text.
     await expect(combobox).toHaveText(/« Polar nocturne »/);
-    await expect(page.getByText('3 candidatures')).toBeVisible();
+    await expect(page.getByText('2 à traiter')).toBeVisible(); // Léa + Noé pending, Diego refused
     await expect(page.getByRole('button', { name: 'Voir l\'appel « Polar nocturne »' })).toBeVisible();
     await expect(rows(page)).toHaveCount(3);
 
-    // Léa B. — pending, has a message, image sample, circular avatar row, accent role chip,
-    // separate "Voir le profil" button (name itself is plain, not a link), named actions.
+    // Léa B. — pending, has a message, image sample, dot avatar, red role chip, « ● En attente »
+    // badge, the name as the profile link (pending cards draw no « Voir le profil »), named actions.
     const lea = rowByApplicant(page, 'Léa B.');
     await expect(lea.getByText(/Scénariste/)).toBeVisible();
+    await expect(lea.getByText('● En attente')).toBeVisible();
     await expect(lea.getByText(/Vos ambiances nocturnes/)).toBeVisible();
     // exact:true — Playwright's default name match is substring, and the sample link's own
     // accessible name ("Voir l'échantillon de Léa B.") contains "Léa B." too.
-    await expect(lea.getByRole('link', { name: 'Léa B.', exact: true })).toHaveCount(0); // name is plain bold, not a link
-    const profileLink = lea.getByRole('link', { name: 'Voir le profil' });
-    await expect(profileLink).toHaveAttribute('href', '/mc1-lea-b');
+    await expect(lea.getByRole('link', { name: 'Léa B.', exact: true })).toHaveAttribute('href', '/mc1-lea-b');
+    await expect(lea.getByRole('link', { name: 'Voir le profil' })).toHaveCount(0);
+    await expect(lea.getByRole('button', { name: 'Voir la candidature de Léa B.' })).toBeVisible();
     const leaSample = lea.getByRole('link', { name: "Voir l'échantillon de Léa B." });
     await expect(leaSample).toBeVisible();
     await expect(leaSample).toHaveAttribute('target', '_blank');
@@ -130,29 +132,47 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
     const rejectBtn = lea.getByRole('button', { name: 'Refuser la candidature de Léa B.' });
     await expect(acceptBtn).toBeVisible();
     await expect(rejectBtn).toBeVisible();
-    // Colour semantic (round-2 fix #1): Accepter is GREEN #1f8a5b, Refuser is accent RED.
-    await expect(acceptBtn).toHaveCSS('background-color', 'rgb(31, 138, 91)');
-    const refuserBg = await rejectBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
-    const accentBg = await page.evaluate(() => getComputedStyle(document.body).getPropertyValue('--accent').trim());
-    // var(--accent) resolves; compare against the CSS custom property's own computed colour.
-    const probe = await page.evaluate((v) => {
-      const d = document.createElement('div');
-      d.style.backgroundColor = v;
-      document.body.appendChild(d);
-      const c = getComputedStyle(d).backgroundColor;
-      d.remove();
-      return c;
-    }, accentBg);
-    expect(refuserBg).toBe(probe);
+    // Redesign P12 colours: Accepter is the red main CTA (var(--red)), Refuser the surface outline.
+    const accepterBg = await acceptBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const probe = (v: string) =>
+      page.evaluate((value) => {
+        const d = document.createElement('div');
+        d.style.backgroundColor = value;
+        document.body.appendChild(d);
+        const c = getComputedStyle(d).backgroundColor;
+        d.remove();
+        return c;
+      }, v);
+    expect(accepterBg).toBe(await probe('var(--red)'));
+    expect(await rejectBtn.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await probe('var(--surface)'));
 
     // Noé P. — pending, empty message (no quoted block rendered).
     const noe = rowByApplicant(page, 'Noé P.');
     await expect(noe.locator('p')).toHaveCount(0); // the message block only renders when non-empty
 
-    // Diego S. — already resolved on load: badge only, no actions.
+    // Diego S. — already resolved on load: badge + « Voir le profil », no decisions.
     const diego = rowByApplicant(page, 'Diego S.');
     await expect(diego.getByText('Refusée', { exact: true })).toBeVisible();
+    await expect(diego.getByRole('link', { name: 'Voir le profil' })).toHaveAttribute('href', '/mc1-diego-s');
     await expect(diego.getByRole('button', { name: /Accepter|Refuser/ })).toHaveCount(0);
+  });
+
+  test('MC7-E1b: « Voir la candidature » opens the application modal (title, call, message, samples, decisions); Escape closes it', async ({
+    page,
+  }) => {
+    await gotoReceived(page);
+    await rowByApplicant(page, 'Léa B.').getByRole('button', { name: 'Voir la candidature de Léa B.' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Candidature de Léa B.' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('« Polar nocturne »')).toBeVisible();
+    await expect(dialog.getByText('Son message')).toBeVisible();
+    await expect(dialog.getByText(/Vos ambiances nocturnes/)).toBeVisible();
+    await expect(dialog.getByRole('link', { name: "Voir l'échantillon 1" })).toHaveAttribute('target', '_blank');
+    await expect(dialog.getByRole('button', { name: 'Accepter', exact: true })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Refuser', exact: true })).toBeVisible();
+    // No decision here — MC7-E5 below owns Léa's accept.
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
   });
 
   test('MC7-E2: "Voir l\'appel" opens the CallDetailModal IN-PAGE (no navigation), closes via Escape/backdrop/Fermer', async ({
@@ -405,7 +425,7 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
   }) => {
     await gotoReceived(page);
     await selectCall(page, `« ${BROUILLON_TITLE} »`);
-    await expect(page.getByText('1 candidature', { exact: true })).toBeVisible();
+    await expect(page.getByText('1 à traiter', { exact: true })).toBeVisible();
 
     await page.getByRole('button', { name: `Voir l'appel « ${BROUILLON_TITLE} »` }).click();
     const detail = page.getByRole('dialog').first();
@@ -510,15 +530,17 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
     await expect(page.getByRole('option')).toHaveCount(1);
   });
 
-  test('MC7-E12: CallDetailModal contrast fix — section headings + header eyebrow render ink, not washed ink2', async ({
+  test('MC7-E12: CallDetailModal contrast fix — the title is ink and labels use --muted (AA), not --muted2', async ({
     page,
   }) => {
     await gotoReceived(page);
     await page.getByRole('button', { name: 'Voir l\'appel « Polar nocturne »' }).click();
     const detail = page.getByRole('dialog').first();
     await expect(detail).toBeVisible();
-    await expect(detail.getByText("Détail de l'appel")).toHaveCSS('color', 'rgb(22, 19, 15)');
-    await expect(detail.getByText('Postes', { exact: true })).toHaveCSS('color', 'rgb(22, 19, 15)');
+    // Redesign P5: the header row carries the call title (ink); labels are 10px tracked --muted.
+    await expect(detail.getByRole('heading', { name: 'Polar nocturne', level: 2 })).toHaveCSS('color', 'rgb(22, 19, 15)');
+    await expect(detail.getByText('Le projet', { exact: true })).toHaveCSS('color', 'rgb(95, 95, 91)');
+    await expect(detail.getByText('Postes', { exact: true })).toHaveCSS('color', 'rgb(95, 95, 91)');
   });
 });
 

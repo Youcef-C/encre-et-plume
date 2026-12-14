@@ -91,8 +91,46 @@ describe('DecouvrirClient (DR-2 FE-8)', () => {
     const query = vi.mocked(api.getCatalog).mock.calls[0]![0];
     expect(query.getAll('genre')).toEqual(['seinen']);
 
-    await waitFor(() => expect(screen.getByText('47 résultats')).toBeInTheDocument());
-    expect(screen.getByText('47 résultats').closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+    await waitFor(() => expect(screen.getByText('47 œuvres')).toBeInTheDocument());
+    expect(screen.getByText('47 œuvres').closest('[aria-live]')).toHaveAttribute('aria-live', 'polite');
+  });
+
+  it('the « Trier » menu lists the three sorts and navigates with the picked one', async () => {
+    const push = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<typeof useRouter>);
+    const user = userEvent.setup();
+    render(<DecouvrirClient />);
+    const trigger = screen.getByRole('button', { name: /trier : populaires/i });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await user.click(trigger);
+    const items = screen.getAllByRole('menuitemradio');
+    expect(items.map((i) => i.textContent)).toEqual(['Populaires', 'Nouveautés', 'Mieux notées']);
+    expect(screen.getByRole('menuitemradio', { name: 'Populaires' })).toHaveAttribute('aria-checked', 'true');
+    await user.click(screen.getByRole('menuitemradio', { name: 'Nouveautés' }));
+    expect(push).toHaveBeenCalledWith(expect.stringContaining('tri=nouveautes'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('the trigger names the current sort from the URL', () => {
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('tri=mieux-notees') as unknown as ReturnType<typeof useSearchParams>);
+    render(<DecouvrirClient />);
+    expect(screen.getByRole('button', { name: /trier : mieux notées/i })).toBeInTheDocument();
+  });
+
+  it('the Grille / Liste toggle switches the results layout (presentation only, no navigation)', async () => {
+    const push = vi.fn();
+    vi.mocked(useRouter).mockReturnValue({ push } as unknown as ReturnType<typeof useRouter>);
+    const user = userEvent.setup();
+    const { container } = render(<DecouvrirClient />);
+    await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Grille' })).toHaveAttribute('aria-pressed', 'true');
+    expect(container.querySelector('.ep-decouvrir-grid')).not.toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Liste' }));
+    expect(screen.getByRole('button', { name: 'Liste' })).toHaveAttribute('aria-pressed', 'true');
+    expect(container.querySelector('.ep-decouvrir-grid')).toBeNull();
+    expect(screen.getByText('Lames de Brume')).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('changing a filter from the sidebar auto-applies and navigates with the new query (F17, round 2)', async () => {
@@ -102,7 +140,7 @@ describe('DecouvrirClient (DR-2 FE-8)', () => {
     render(<DecouvrirClient />);
     await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
 
-    await user.click(screen.getByRole('button', { name: 'Manga' }));
+    await user.click(screen.getByRole('checkbox', { name: 'Manga' }));
 
     expect(push).toHaveBeenCalledWith(expect.stringContaining('/decouvrir?'));
     expect(push).toHaveBeenCalledWith(expect.stringContaining('format=Manga'));
@@ -124,7 +162,7 @@ describe('DecouvrirClient (DR-2 FE-8)', () => {
     render(<DecouvrirClient />);
     await waitFor(() => expect(screen.getByText('Actualités')).toBeInTheDocument());
     expect(screen.getByText('Prix du jeune mangaka 2026')).toBeInTheDocument();
-    expect(screen.getByText('En vogue cette semaine')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /néon sutra en vogue cette semaine/i })).toBeInTheDocument();
     expect(screen.getByText('SÉLECTION ÉDITEUR')).toBeInTheDocument();
   });
 
@@ -231,14 +269,14 @@ describe('DecouvrirClient — "＋ Poster une œuvre" (DR-12 FE-12)', () => {
 
   it('does NOT render the button for an anonymous visitor', async () => {
     renderWithSession(null);
-    await waitFor(() => expect(screen.getByText('47 résultats')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('47 œuvres')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: '＋ Poster une œuvre' })).not.toBeInTheDocument();
   });
 
   it('does NOT render the button for a non-creator account', async () => {
     vi.mocked(api.getProfile).mockResolvedValue(readerProfile);
     renderWithSession(creatorAccount);
-    await waitFor(() => expect(screen.getByText('47 résultats')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('47 œuvres')).toBeInTheDocument());
     await waitFor(() => expect(api.getProfile).toHaveBeenCalledWith('yuki-moreau'));
     expect(screen.queryByRole('button', { name: '＋ Poster une œuvre' })).not.toBeInTheDocument();
   });

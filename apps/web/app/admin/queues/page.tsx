@@ -4,6 +4,7 @@ import { useEffect, useState, type CSSProperties } from 'react';
 import type { QueueHealthResponse } from '@encre-et-plume/shared';
 import { useSession } from '../../../lib/session';
 import { getQueueHealth } from '../../../lib/api';
+import Parts from '../../../components/Parts';
 
 type State =
   | { status: 'loading' }
@@ -38,7 +39,7 @@ export default function QueuesPage() {
   if (sessionLoading || state.status === 'loading') {
     return (
       <section style={sectionStyle}>
-        <p style={{ color: 'var(--ink2)', fontWeight: 500 }}>Chargement…</p>
+        <p style={{ color: 'var(--muted)', fontWeight: 500 }}>Chargement…</p>
       </section>
     );
   }
@@ -46,7 +47,7 @@ export default function QueuesPage() {
   if (state.status === 'unauthorized') {
     return (
       <section style={sectionStyle}>
-        <p style={{ color: 'var(--accent)', fontWeight: 700 }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700 }}>
           Accès réservé à l&apos;administration.
         </p>
       </section>
@@ -56,7 +57,7 @@ export default function QueuesPage() {
   if (state.status === 'error') {
     return (
       <section style={sectionStyle}>
-        <p style={{ color: 'var(--accent)', fontWeight: 700 }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700 }}>
           Impossible de charger les files d&apos;attente.
         </p>
       </section>
@@ -67,33 +68,15 @@ export default function QueuesPage() {
 
   return (
     <section style={sectionStyle}>
-      {/* eyebrow */}
-      <div
-        style={{
-          fontSize: 12,
-          fontWeight: 700,
-          color: 'var(--accent)',
-          letterSpacing: '0.09em',
-          textTransform: 'uppercase',
-          marginBottom: 6,
-        }}
-      >
+      <div className="ep-eyebrow" style={{ marginBottom: 6 }}>
         Administration
       </div>
 
-      <h1
-        style={{
-          fontFamily: 'var(--font-display)',
-          fontSize: 'clamp(28px, 5vw, 48px)',
-          textTransform: 'uppercase',
-          lineHeight: 1,
-          margin: '0 0 8px',
-        }}
-      >
-        Files d&apos;attente · santé
+      <h1 className="ep-page-title" style={{ marginBottom: 8 }}>
+        <Parts items={["Files d'attente", 'santé']} />
       </h1>
 
-      <p style={{ fontSize: 13, color: 'var(--ink2)', marginBottom: 32 }}>
+      <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 32 }}>
         Généré le{' '}
         {new Date(data.generatedAt).toLocaleString('fr-FR', {
           dateStyle: 'medium',
@@ -102,25 +85,17 @@ export default function QueuesPage() {
       </p>
 
       {/* Table — horizontal scroll on narrow viewports, no page overflow */}
-      <div
-        style={{
-          overflowX: 'auto',
-          border: '3px solid var(--ink)',
-          boxShadow: '5px 5px 0 var(--shadow)',
-          background: 'var(--card)',
-        }}
-      >
+      <div className="ep-card" style={{ overflowX: 'auto' }}>
         <table
           aria-label="Files d'attente"
           style={{
             width: '100%',
             borderCollapse: 'collapse',
-            fontFamily: 'var(--font-mono, monospace)',
             fontSize: 13,
           }}
         >
           <thead>
-            <tr style={{ borderBottom: '2px solid var(--ink)', background: 'var(--tone)' }}>
+            <tr style={{ borderBottom: '2px solid var(--ink)' }}>
               <th scope="col" style={thStyle}>
                 File
               </th>
@@ -147,7 +122,7 @@ export default function QueuesPage() {
                 key={q.name}
                 style={{
                   borderBottom:
-                    i < data.queues.length - 1 ? '1px solid var(--tone)' : 'none',
+                    i < data.queues.length - 1 ? '1px solid var(--line)' : 'none',
                 }}
               >
                 <td style={tdStyle}>{q.name}</td>
@@ -157,7 +132,7 @@ export default function QueuesPage() {
                 <td
                   style={{
                     ...numTdStyle,
-                    color: q.failed > 0 ? 'var(--accent)' : undefined,
+                    color: q.failed > 0 ? 'var(--red-text)' : undefined,
                     fontWeight: q.failed > 0 ? 700 : undefined,
                   }}
                 >
@@ -174,11 +149,10 @@ export default function QueuesPage() {
       <div
         role="status"
         aria-label={`Lettres mortes (dead-letter) : ${data.deadLetter}`}
+        className="ep-card"
         style={{
           marginTop: 24,
-          border: '3px solid var(--ink)',
-          boxShadow: '5px 5px 0 var(--shadow)',
-          background: data.deadLetter > 0 ? 'var(--accent-soft)' : 'var(--card)',
+          background: data.deadLetter > 0 ? 'var(--red-soft)' : 'var(--surface)',
           padding: '16px 20px',
           display: 'flex',
           alignItems: 'center',
@@ -206,10 +180,10 @@ export default function QueuesPage() {
           >
             Lettres mortes (dead-letter)
           </div>
-          <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 2 }}>
+          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
             {data.deadLetter === 0
-              ? 'Aucune — toutes les files sont saines.'
-              : 'Echecs permanents — intervention requise.'}
+              ? 'Aucune. Toutes les files sont saines.'
+              : 'Echecs permanents : intervention requise.'}
           </div>
         </div>
       </div>
@@ -227,15 +201,18 @@ const thStyle: CSSProperties = {
   padding: '10px 14px',
   textAlign: 'left',
   fontWeight: 700,
-  fontSize: 11,
+  fontSize: 10,
   textTransform: 'uppercase',
-  letterSpacing: '0.08em',
+  letterSpacing: '0.14em',
+  color: 'var(--muted2)',
   whiteSpace: 'nowrap',
 };
 
+// Queue names are identifiers: mono, the counts stay in the body face (tabular figures).
 const tdStyle: CSSProperties = {
   padding: '10px 14px',
   whiteSpace: 'nowrap',
+  fontFamily: 'var(--font-mono, monospace)',
 };
 
 const numTdStyle: CSSProperties = {

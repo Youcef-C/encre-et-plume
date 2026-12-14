@@ -13,7 +13,7 @@
  *   - `apps/api/prisma/e2e-seed.js` seeds 4 DEDICATED accounts for this suite: MC12_A (creator),
  *     MC12_B (earliest-joined — the ownership-transfer target), MC12_C (kicked), MC12_D (added
  *     later). Any prior conversation for these 4 accounts is wiped every run, and accepted
- *     connections A⇄B / A⇄C / A⇄D are re-established so the "＋ Conversation" / "Ajouter" contact
+ *     connections A⇄B / A⇄C / A⇄D are re-established so the « Nouveau » / "Ajouter" contact
  *     pickers list them. No other spec file references these accounts (grep-confirmed).
  *   - the seed also creates ONE PROJECT-LINKED group conversation (accounts.MC12_PROJECT_GROUP.id,
  *     `projectId != null`) directly via Prisma — CS-8 (the real project-chat creation flow) isn't
@@ -82,11 +82,11 @@ test.describe('MC-12 — standalone group lifecycle (MC12_A creator ⇄ B/C/D)',
 
       const groupName = `Groupe MC12 ${Date.now()}`;
 
-      // ── Create the standalone group: A + B + C via "＋ Conversation" ──
+      // ── Create the standalone group: A + B + C via « Nouveau » ──
       // Follow-up 5b: one general starter — 2+ people picked ⇒ a group, and the (optional) name
       // field only appears once it IS a group.
       await fab(pageA).click();
-      await panel(pageA).getByRole('button', { name: '＋ Conversation' }).click();
+      await panel(pageA).getByRole('button', { name: 'Nouveau', exact: true }).click();
       const modal = pageA.getByRole('dialog').filter({ hasText: 'Nouvelle conversation' });
       await expect(modal).toBeVisible({ timeout: 10_000 });
       // MC-13: the contacts-only OnBrandMultiSelect was replaced by the shared reachable-user search.
@@ -173,7 +173,7 @@ test.describe('MC-12 — standalone group lifecycle (MC12_A creator ⇄ B/C/D)',
       await pageC.goto('/notifications');
       // .first(): the shared CI DB can carry group_removed notifications from a retried run — assert
       // at least one is shown (strict-mode would otherwise fail on 2+ accumulated matches).
-      await expect(pageC.getByText(/vous a retiré·e d'un groupe/).first()).toBeVisible({ timeout: 10_000 });
+      await expect(pageC.getByText(/Vous ne faites plus partie d'un groupe/).first()).toBeVisible({ timeout: 10_000 });
 
       // ── MC12-E4a: creator (A) leaves → the group drops from A's own list ──
       await panel(pageA).getByRole('button', { name: 'Quitter le groupe' }).click();
@@ -328,7 +328,7 @@ test.describe('MC-12 — responsive', () => {
     const groupName = `Groupe MC12 responsive ${Date.now()}`;
 
     await fab(page).click();
-    await panel(page).getByRole('button', { name: '＋ Conversation' }).click();
+    await panel(page).getByRole('button', { name: 'Nouveau', exact: true }).click();
     const modal = page.getByRole('dialog').filter({ hasText: 'Nouvelle conversation' });
     // MC-13: the contacts-only OnBrandMultiSelect was replaced by the shared reachable-user search.
     // Two people picked ⇒ a group (one alone would now start a DM, follow-up 5b).

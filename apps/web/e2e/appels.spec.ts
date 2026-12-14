@@ -49,6 +49,11 @@ async function loginAsCamille(page: Page) {
 const board = (page: Page) => page.locator('.ep-call-board-card');
 const cardByTitle = (page: Page, title: string) => board(page).filter({ hasText: title });
 
+// Redesign P5: the card shows the deadline as a short date ("Clôture le 30 sept."). Seed deadlines are
+// `now + N days` (seed.js inDays) and a posted call's is local midnight of today + N → same calendar day.
+const closeLabel = (days: number) =>
+  `Clôture le ${new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' }).format(new Date(Date.now() + days * 86_400_000))}`;
+
 async function openMultiSelect(page: Page, label: string) {
   await page.getByRole('button', { name: new RegExp(`^${label}( \\(\\d+\\))? ▾$`) }).click();
 }
@@ -60,22 +65,22 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
   });
 
-  test('MC4-E1: header, tagline, filter row, and the 5 named MC-4 rows render (10 total with MC-6+MC-7 fixtures)', async ({ page }) => {
-    // MC-6: "Mes candidatures" is now a live link (was a no-op stub button pre-MC-6).
+  test('MC4-E1: header, open-call count, filter row, and the 5 named MC-4 rows render (10 total with MC-6+MC-7 fixtures)', async ({ page }) => {
+    // MC-6: "Mes candidatures" is a live link. Redesign P5: the header carries only it + "＋ Poster un
+    // appel" — "Mes appels à projets" (MC-7) lives in the account menu, no longer on this page.
     await expect(page.getByRole('link', { name: 'Mes candidatures' })).toBeVisible();
-    // MC-7: "Candidatures reçues" was renamed "Mes appels à projets" and is now a live link
-    // (was a no-op stub button pre-MC-7).
-    await expect(page.getByRole('link', { name: 'Mes appels à projets' })).toBeVisible();
+    await expect(page.getByRole('main').getByRole('link', { name: 'Mes appels à projets' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Candidatures reçues' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: '＋ Poster un appel' })).toBeVisible();
-    await expect(
-      page.getByText("Postez un scénario en quête d'un trait, ou un univers en quête d'une histoire."),
-    ).toBeVisible();
+    // Subtitle = the live open-call count (status 'open' total), plus "· N clôturent cette semaine".
+    await expect(page.getByText(/^\d+ appels? ouverts?( \d+ (clôture|clôturent) cette semaine)?$/)).toBeVisible();
 
-    const filterGroup = page.getByRole('group', { name: 'Je cherche :' });
-    await expect(filterGroup.getByRole('button', { name: 'Dessinateur·rice' })).toBeVisible();
-    await expect(filterGroup.getByRole('button', { name: 'Scénariste' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Genre.*▾$/ })).toBeVisible();
+    // Redesign P5 "Poste :" chips (Dessin / Scénario) filter by the sought role.
+    const filterGroup = page.getByRole('group', { name: 'Poste :' });
+    await expect(filterGroup.getByRole('button', { name: 'Dessin', exact: true })).toBeVisible();
+    await expect(filterGroup.getByRole('button', { name: 'Scénario', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Genres.*▾$/ })).toBeVisible();
+    await expect(filterGroup.getByRole('button', { name: 'Tout effacer' })).toBeVisible();
 
     // §8 — no native <select> anywhere on this page (OnBrandMultiSelect is custom).
     expect(await page.locator('select').count()).toBe(0);
@@ -88,18 +93,18 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     await expect(cardByTitle(page, 'Seinen urbain')).toBeVisible();
 
     // Directional eyebrows are visible text, not color-only.
-    await expect(cardByTitle(page, '« Lames de Brume »').getByText('SCÉNARISTE CHERCHE DESSINATEUR·RICE')).toBeVisible();
-    await expect(cardByTitle(page, 'One-shot fantastique').getByText('DESSINATEUR CHERCHE SCÉNARISTE')).toBeVisible();
+    await expect(cardByTitle(page, '« Lames de Brume »').getByText('CHERCHE DESSIN')).toBeVisible();
+    await expect(cardByTitle(page, 'One-shot fantastique').getByText('CHERCHE SCÉNARIO')).toBeVisible();
 
-    // MC-4X: every card carries a "Voir le détail" button, regardless of state.
-    await expect(cardByTitle(page, '« Lames de Brume »').getByRole('button', { name: /Voir le détail/ })).toBeVisible();
-    await expect(cardByTitle(page, 'Recueil horrifique').getByRole('button', { name: /Voir le détail/ })).toBeVisible();
-    await expect(cardByTitle(page, 'Seinen urbain').getByRole('button', { name: /Voir le détail/ })).toBeVisible();
+    // MC-4X: every card carries a "Voir l'appel" button (was "Voir le détail"), regardless of state.
+    await expect(cardByTitle(page, '« Lames de Brume »').getByRole('button', { name: /Voir l'appel/ })).toBeVisible();
+    await expect(cardByTitle(page, 'Recueil horrifique').getByRole('button', { name: /Voir l'appel/ })).toBeVisible();
+    await expect(cardByTitle(page, 'Seinen urbain').getByRole('button', { name: /Voir l'appel/ })).toBeVisible();
   });
 
-  test('MC4-E2: countdown vs applicant-count status lines render per fixture', async ({ page }) => {
-    await expect(cardByTitle(page, '« Lames de Brume »').getByText('Clôture dans 12 j')).toBeVisible();
-    await expect(cardByTitle(page, 'Comédie romantique').getByText('Clôture dans 20 j')).toBeVisible();
+  test('MC4-E2: deadline date vs applicant-count status lines render per fixture', async ({ page }) => {
+    await expect(cardByTitle(page, '« Lames de Brume »').getByText(closeLabel(12))).toBeVisible();
+    await expect(cardByTitle(page, 'Comédie romantique').getByText(closeLabel(20))).toBeVisible();
     // "One-shot fantastique" has no deadline (the only such seed call) so it renders the
     // applicant-count line instead of a countdown — the exact count is intentionally NOT hardcoded
     // here: mc5-apply-call.spec.ts's own E4 happy-path applies to this same call and bumps it
@@ -130,30 +135,30 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
   test('MC4-E4b (MC-4X role gate): camille sees a DISABLED Candidater + French hint on a call seeking a role she lacks', async ({
     page,
   }) => {
-    // « Lames de Brume » seeks dessinateur·rice only — camille is scénariste-only.
+    // « Lames de Brume » seeks dessin only — camille is scénariste-only.
     const card = cardByTitle(page, '« Lames de Brume »');
     const btn = card.getByRole('button', { name: 'Candidater' });
     await expect(btn).toBeVisible();
     await expect(btn).toBeDisabled();
-    await expect(card.getByText('Cet appel recherche un·e dessinateur·rice.')).toBeVisible();
+    await expect(card.getByText('Cet appel recherche une personne au dessin.')).toBeVisible();
     const hintId = await btn.getAttribute('aria-describedby');
     expect(hintId).toBeTruthy();
-    await expect(page.locator(`#${hintId}`)).toHaveText('Cet appel recherche un·e dessinateur·rice.');
+    await expect(page.locator(`#${hintId}`)).toHaveText('Cet appel recherche une personne au dessin.');
 
     // Clicking a disabled button does nothing — no apply modal opens.
     await btn.click({ force: true }).catch(() => {});
     await expect(page.getByRole('dialog', { name: 'Candidater' })).toHaveCount(0);
   });
 
-  test('MC4-E5: role filter "Dessinateur·rice" narrows to calls seeking a dessinateur·rice', async ({ page }) => {
-    const filterGroup = page.getByRole('group', { name: 'Je cherche :' });
-    const dessinateur = filterGroup.getByRole('button', { name: 'Dessinateur·rice' });
+  test('MC4-E5: "Poste : Dessin" narrows to calls seeking the dessin craft', async ({ page }) => {
+    const filterGroup = page.getByRole('group', { name: 'Poste :' });
+    const dessinateur = filterGroup.getByRole('button', { name: 'Dessin', exact: true });
     await expect(dessinateur).toHaveAttribute('aria-pressed', 'false');
 
     await dessinateur.click();
     await expect(dessinateur).toHaveAttribute('aria-pressed', 'true');
 
-    // Seeking a dessinateur·rice: « Lames de Brume », Comédie romantique, Seinen urbain (3).
+    // Seeking dessin: « Lames de Brume », Comédie romantique, Seinen urbain (3).
     await expect(board(page)).toHaveCount(3);
     await expect(cardByTitle(page, '« Lames de Brume »')).toBeVisible();
     await expect(cardByTitle(page, 'Comédie romantique')).toBeVisible();
@@ -169,15 +174,15 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
   test('MC4-E6: genre filter {Seinen} narrows the board, with a removable chip inside the popover, trigger shows (N)', async ({
     page,
   }) => {
-    await openMultiSelect(page, 'Genre');
+    await openMultiSelect(page, 'Genres');
     await page.getByRole('checkbox', { name: 'Seinen' }).check();
 
     // Trigger shows the (N) count once closed/reopened, and the chip renders inside the popover
     // (owner's chip-layout fix) — never in the shared filter row, so the row never distorts.
     await expect(page.getByRole('button', { name: 'Retirer Seinen' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Genre \(1\) ▾$/ })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Genres \(1\) ▾$/ })).toBeVisible();
     // The filter row itself never grows past its normal layout — the chip is inside the popover.
-    const filterRow = page.getByRole('group', { name: 'Je cherche :' });
+    const filterRow = page.getByRole('group', { name: 'Poste :' });
     const rowBox = await filterRow.boundingBox();
     expect(rowBox && rowBox.height).toBeLessThan(60);
 
@@ -190,10 +195,15 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     await expect(board(page)).toHaveCount(10);
   });
 
-  test('MC4-E7: dashed sample-slot placeholder has an accessible label on seed cards without a sample', async ({
+  test('MC4-E7: the card carries the seat chip, tag chips and the author post (redesign P5 — no sample thumb)', async ({
     page,
   }) => {
-    await expect(cardByTitle(page, '« Lames de Brume »').getByRole('img', { name: "Aucun visuel d'exemple" })).toBeVisible();
+    const card = cardByTitle(page, '« Lames de Brume »');
+    await expect(card.getByText('1 dessin', { exact: true })).toBeVisible();
+    await expect(card.getByText('~120 planches', { exact: true })).toBeVisible();
+    await expect(card.getByText('Camille R. scénario')).toBeVisible();
+    // The sample visuals moved to the detail modal's "Pièces jointes"; the card has no thumbnail.
+    await expect(card.getByRole('img', { name: "Aucun visuel d'exemple" })).toHaveCount(0);
   });
 
   test('MC4-E7b (MC-4X §8 seats): "1 place restante" renders on an open call with an unfilled seat', async ({ page }) => {
@@ -218,8 +228,8 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     await expect(dialog.getByText('Ajoutez au moins un genre.')).toBeVisible();
     await expect(dialog.getByText('La date de clôture est requise.')).toBeVisible();
 
-    // Fill the form: add 1 seat "Dessinateur·rice" via the stepper (no sample image — optional).
-    await dialog.getByRole('button', { name: 'Ajouter un poste Dessinateur·rice' }).click();
+    // Fill the form: add 1 seat "Dessin" via the stepper (no sample image — optional).
+    await dialog.getByRole('button', { name: 'Ajouter un poste Dessin' }).click();
     await dialog.getByLabel('Titre').fill('« Brume Écarlate » — one-shot QA');
     await dialog.getByLabel('Description').fill("Un one-shot d'ambiance pour un test e2e MC-4.");
     await dialog.getByRole('combobox', { name: 'Ajouter un genre' }).fill('Seinen');
@@ -237,13 +247,10 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     // title rather than board(page).first() — independent of seed ordering/timing.
     const newCard = cardByTitle(page, '« Brume Écarlate » — one-shot QA');
     await expect(newCard).toBeVisible();
-    // The deadline is "today +5" at local midnight, converted to UTC server-side; `closesInDays`
-    // (Math.ceil((deadline-now)/day)) can read 4 or 5 depending on the exact wall-clock offset
-    // between local midnight and UTC at test-run time (timezone fencepost) — assert the range, not
-    // an exact count, to avoid a flake unrelated to the feature under test.
-    await expect(newCard.getByText(/Clôture dans [45] j/)).toBeVisible();
+    // Local midnight of today + 5 renders as that same calendar day.
+    await expect(newCard.getByText(closeLabel(5))).toBeVisible();
     // Camille (scénariste) posting with 1 seat "dessinateur" → author=SCÉNARISTE, seeks DESSINATEUR·RICE.
-    await expect(newCard.getByText('SCÉNARISTE CHERCHE DESSINATEUR·RICE')).toBeVisible();
+    await expect(newCard.getByText('CHERCHE DESSIN')).toBeVisible();
     // The poster is the viewer's own new call — no Candidater.
     await expect(newCard.getByRole('button', { name: 'Candidater' })).toHaveCount(0);
     await expect(board(page)).toHaveCount(11);
@@ -254,7 +261,7 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
   test('MC4-E9: "Poster un appel" rejects a past/today deadline client-side', async ({ page }) => {
     await page.getByRole('button', { name: '＋ Poster un appel' }).click();
     const dialog = page.getByRole('dialog', { name: 'Poster un appel' });
-    await dialog.getByRole('button', { name: 'Ajouter un poste Scénariste' }).click();
+    await dialog.getByRole('button', { name: 'Ajouter un poste Scénario' }).click();
     await dialog.getByLabel('Titre').fill('Titre test');
     await dialog.getByLabel('Description').fill('Description test.');
     await dialog.getByRole('combobox', { name: 'Ajouter un genre' }).fill('Seinen');
@@ -273,16 +280,16 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
   test('MC4-E9b (MC-4X §8): the seat stepper is bounded 0..5 and both roles can be selected together', async ({ page }) => {
     await page.getByRole('button', { name: '＋ Poster un appel' }).click();
     const dialog = page.getByRole('dialog', { name: 'Poster un appel' });
-    const addDessinateur = dialog.getByRole('button', { name: 'Ajouter un poste Dessinateur·rice' });
-    const removeDessinateur = dialog.getByRole('button', { name: 'Retirer un poste Dessinateur·rice' });
+    const addDessinateur = dialog.getByRole('button', { name: 'Ajouter un poste Dessin' });
+    const removeDessinateur = dialog.getByRole('button', { name: 'Retirer un poste Dessin' });
     await expect(removeDessinateur).toBeDisabled(); // starts at 0
 
     for (let i = 0; i < 5; i++) await addDessinateur.click();
     await expect(addDessinateur).toBeDisabled(); // capped at CALL_MAX_SEATS_PER_ROLE = 5
 
-    await dialog.getByRole('button', { name: 'Ajouter un poste Scénariste' }).click();
+    await dialog.getByRole('button', { name: 'Ajouter un poste Scénario' }).click();
     // Both roles can carry a seat count at once (a call can seek both).
-    await expect(dialog.getByRole('button', { name: 'Retirer un poste Scénariste' })).toBeEnabled();
+    await expect(dialog.getByRole('button', { name: 'Retirer un poste Scénario' })).toBeEnabled();
     await expect(removeDessinateur).toBeEnabled();
     await page.keyboard.press('Escape');
   });
@@ -324,7 +331,7 @@ test('MC4-E13: logged-out visit shows the connect prompt, not the calls', async 
   await expect(page.getByText('« Lames de Brume »')).not.toBeVisible();
 });
 
-// ─── MC-4X — "Voir le détail" modal ────────────────────────────────────────────────────────────
+// ─── MC-4X — "Voir l'appel" detail modal ────────────────────────────────────────────────────────────
 test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsCamille(page);
@@ -332,11 +339,11 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
   });
 
-  test('MC4X-D1: "Voir le détail" on « Lames de Brume » opens the modal — description, author, count, role-gated hint; Esc closes', async ({
+  test('MC4X-D1: "Voir l\'appel" on « Lames de Brume » opens the modal — description, author, count, role-gated hint; Esc closes', async ({
     page,
   }) => {
     const card = cardByTitle(page, '« Lames de Brume »');
-    await card.getByRole('button', { name: /Voir le détail/ }).click();
+    await card.getByRole('button', { name: /Voir l'appel/ }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Détail de l’appel' }).or(page.getByRole('dialog'));
     await expect(dialog).toBeVisible();
@@ -346,7 +353,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     // Role-gated: the footer Candidater is disabled with the French hint.
     const footerBtn = dialog.getByRole('button', { name: 'Candidater' });
     await expect(footerBtn).toBeDisabled();
-    await expect(dialog.getByText('Cet appel recherche un·e dessinateur·rice.')).toBeVisible();
+    await expect(dialog.getByText('Cet appel recherche une personne au dessin.')).toBeVisible();
 
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
@@ -365,7 +372,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     // e2e proves the LIVE rendering pipeline (real seat numbers reaching the DOM) + that ÉQUIPE
     // lists the accepted applicant regardless of appliedAs (team dedup is by userId/status only).
     const card = cardByTitle(page, 'Comédie douce-amère');
-    await card.getByRole('button', { name: /Voir le détail/ }).click();
+    await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Comédie douce-amère', level: 2 })).toBeVisible({ timeout: 10_000 });
     await expect(dialog.getByText('Scénariste : 0/1')).toBeVisible();
@@ -383,7 +390,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
   test('MC4X-D3: ÉQUIPE shows the author on the viewer\'s own call', async ({ page }) => {
     // Seinen urbain: owned by camille, no applications — team = [camille] only.
     const card = cardByTitle(page, 'Seinen urbain');
-    await card.getByRole('button', { name: /Voir le détail/ }).click();
+    await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Seinen urbain', level: 2 })).toBeVisible({ timeout: 10_000 });
     await expect(dialog.getByText('ÉQUIPE')).toBeVisible();
@@ -404,7 +411,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     // dedicated apply happy-path target; applying to it here too would race that file's mutation
     // of the same call under parallel workers).
     const card = cardByTitle(page, 'Comédie douce-amère');
-    await card.getByRole('button', { name: /Voir le détail/ }).click();
+    await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Comédie douce-amère', level: 2 })).toBeVisible({ timeout: 10_000 });
 
@@ -448,7 +455,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     ]) {
       await page.setViewportSize(size);
       const card = cardByTitle(page, 'One-shot fantastique');
-      await card.getByRole('button', { name: /Voir le détail/ }).click();
+      await card.getByRole('button', { name: /Voir l'appel/ }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
@@ -472,7 +479,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
       await expect(dialog).toBeVisible();
       const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
       expect(overflow).toBe(true);
-      await expect(dialog.getByRole('button', { name: 'Ajouter un poste Scénariste' })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Ajouter un poste Scénario' })).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
     }

@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary, CollectionDetail, MyProjectItem, MyProjectsResponse } from '@encre-et-plume/shared';
+import type { AccountSummary, MyProjectItem, MyProjectsQuery, MyProjectsResponse } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
 vi.mock('../lib/api', async (importOriginal) => {
@@ -9,16 +9,18 @@ vi.mock('../lib/api', async (importOriginal) => {
   return {
     ...actual,
     getMyProjects: vi.fn(),
-    getCollection: vi.fn(),
+    archiveProject: vi.fn(),
+    restoreProject: vi.fn(),
+    updateProjectInfo: vi.fn(),
+    updateCollection: vi.fn(),
+    deleteCollection: vi.fn(),
   };
 });
 
-const replace = vi.fn();
 const push = vi.fn();
-let searchParams = new URLSearchParams();
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => searchParams,
-  useRouter: () => ({ replace, push, prefetch: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn(), push, prefetch: vi.fn() }),
   usePathname: () => '/projets',
 }));
 
@@ -49,55 +51,49 @@ const account: AccountSummary = {
   isAdult: true,
 };
 
+// « Lame de fond » from the redesign: 30 / 62, 3 chez toi, Ch. 1 en ligne, working on Ch. 2.
 const project = (over: Partial<MyProjectItem> = {}): MyProjectItem => ({
   id: 'p1',
-  title: 'Lames de Brume',
+  title: 'Lame de fond',
   meta: 'Manga · Seinen · en cours',
   cover: null,
-  slug: 'lames-de-brume',
+  slug: 'lame-de-fond',
   type: 'Manga',
   status: 'en cours',
-  members: [
-    { id: 'u1', name: 'Camille R.', role: 'scenariste', self: true },
-    { id: 'u2', name: 'Yuki', role: 'dessinateur', self: false },
-  ],
-  step: 'encrage Ch.1',
-  nextReleaseAt: '2026-06-21T00:00:00.000Z',
   kind: 'project',
   illustrationCount: null,
+  pageCount: 62,
+  validatedCount: 30,
+  heldByMe: 3,
+  memberCount: 4,
+  currentChapter: { number: 2, title: 'La rencontre' },
+  publishedChapter: 1,
+  readyToPublish: false,
+  online: true,
+  archivedAt: null,
+  canManage: true,
+  canWrite: true,
   ...over,
 });
 
 const collection = (over: Partial<MyProjectItem> = {}): MyProjectItem =>
   project({
     id: 'c1',
-    title: "Carnet d'encre",
-    meta: '12 illustrations',
-    slug: 'carnet-encre',
+    title: 'Carnet du port',
+    slug: 'carnet-du-port',
     type: 'Illustration(s)',
-    status: null, // collections have no lifecycle → no status badge
-    members: [{ id: 'u1', name: 'Camille R.', role: 'dessinateur', self: true }],
-    step: null,
-    nextReleaseAt: null,
-    kind: 'collection',
-    illustrationCount: 12,
-    ...over,
-  });
-
-const illustration = (over: Partial<MyProjectItem> = {}): MyProjectItem =>
-  project({
-    id: 'i1',
-    title: 'Étude de pluie',
-    meta: 'Illustration',
-    cover: 'https://cdn.test/i1.jpg',
-    slug: null, // standalone illustrations have no slug
-    type: 'illustration',
     status: null,
-    members: [{ id: 'u1', name: 'Camille R.', role: 'dessinateur', self: true }],
-    step: null,
-    nextReleaseAt: null,
-    kind: 'illustration',
-    illustrationCount: null,
+    kind: 'collection',
+    illustrationCount: 24,
+    pageCount: 24,
+    validatedCount: 24,
+    heldByMe: 0,
+    memberCount: 1,
+    currentChapter: null,
+    publishedChapter: null,
+    online: true,
+    canManage: false,
+    canWrite: true,
     ...over,
   });
 
@@ -106,9 +102,15 @@ const response = (items: MyProjectItem[], over: Partial<MyProjectsResponse> = {}
   total: items.length,
   page: 1,
   pageSize: 20,
-  summary: { active: items.length, enRevision: 0, nextReleaseAt: '2026-06-21T00:00:00.000Z' },
   ...over,
 });
+
+const getMine = () => api.getMyProjects as ReturnType<typeof vi.fn>;
+
+/** Active list + « Archivés » list — the component asks for each separately. */
+function serve(active: MyProjectsResponse, archived: MyProjectsResponse = response([])) {
+  getMine().mockImplementation((p: MyProjectsQuery) => Promise.resolve(p.archived ? archived : active));
+}
 
 function renderClient(acc: AccountSummary | null = account) {
   return render(
@@ -118,421 +120,298 @@ function renderClient(acc: AccountSummary | null = account) {
   );
 }
 
-const collectionDetail = (over: Partial<CollectionDetail> = {}): CollectionDetail =>
-  ({
-    id: 'c1',
-    slug: 'carnet-encre',
-    title: "Carnet d'encre",
-    cover: null,
-    count: 2,
-    description: null,
-    genres: [],
-    hashtags: [],
-    items: [
-      { id: 'ill-1', title: 'Pluie', thumbnail: 'https://cdn.test/1.jpg', likeCount: 3, category: 'illustration', categoryLabel: 'Illustration', order: 0, is18plus: false },
-      { id: 'ill-2', title: 'Brume', thumbnail: null, likeCount: 1, category: 'illustration', categoryLabel: 'Illustration', order: 1, is18plus: false },
-    ],
-    owner: { id: 'u1', name: 'Camille R.', slug: 'camille-roux' },
-    ...over,
-  }) as CollectionDetail;
+const rowOf = (title: string) => screen.getByText(title).closest('li')!;
 
-const getMine = () => api.getMyProjects as ReturnType<typeof vi.fn>;
-const getColl = () => api.getCollection as ReturnType<typeof vi.fn>;
+async function openMenu(title: string) {
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: `Actions pour ${title}` }));
+  return { user, menu: screen.getByRole('menu', { name: `Actions pour ${title}` }) };
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
-  searchParams = new URLSearchParams();
 });
 
-describe('ProjetsClient (CS-12)', () => {
-  it('renders header, derived summary line, and one card per item with full content', async () => {
-    getMine().mockResolvedValue(response([project(), collection()]));
+describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
+  it('renders the eyebrow, the title, Importer, the sort control and the five column heads', async () => {
+    serve(response([project()]));
     renderClient();
-
-    expect(screen.getByRole('heading', { level: 1, name: 'Mes projets' })).toBeInTheDocument();
-
-    await screen.findByText('Lames de Brume');
-    // Summary derived from response.summary
-    expect(screen.getByText(/2 actifs · prochaine sortie/)).toBeInTheDocument();
-
-    // Type + status badges (also appear as filter chips → assert ≥1 occurrence).
-    expect(screen.getAllByText('Manga').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('Illustration(s)').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText('En cours').length).toBeGreaterThanOrEqual(2);
-
-    // Meta line for the collection
-    expect(screen.getByText(/12 illustrations/)).toBeInTheDocument();
-
-    // Modifier is labelled with the project title
-    expect(screen.getByRole('link', { name: 'Modifier Lames de Brume' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: "Modifier Carnet d'encre" })).toBeInTheDocument();
+    expect(screen.getByText('mes projets').closest('.ep-eyebrow')).toHaveTextContent('Studio mes projets');
+    expect(screen.getByRole('heading', { level: 1, name: 'Ce que tu produis' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Trier les projets' })).toHaveTextContent('Trier : activité');
+    await screen.findByText('Lame de fond');
+    for (const head of ['Projet', 'À faire', 'Avancement', 'Publication', 'Action']) {
+      expect(screen.getAllByText(head).length).toBeGreaterThanOrEqual(1);
+    }
+    // Studio list = projects + collections (no standalone illustrations).
+    expect(getMine()).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all', type: 'studio', sort: 'activite' }));
+    expect(getMine()).toHaveBeenCalledWith(expect.objectContaining({ scope: 'all', archived: true }));
   });
 
-  it('renders NO status badge on a collection card (series-only badge)', async () => {
-    getMine().mockResolvedValue(response([collection()]));
+  it('a project row: meta, « N chez toi », validées / total with a bar, publication, dark Ouvrir', async () => {
+    serve(response([project()]));
     renderClient();
-
-    await screen.findByText("Carnet d'encre");
-    const card = screen.getByText("Carnet d'encre").closest('li')!;
-    // Type badge stays…
-    expect(within(card).getByText('Illustration(s)')).toBeInTheDocument();
-    // …but no status badge (no "en cours"/"publié"/etc. text inside the card).
-    expect(within(card).queryByText(/en cours|en révision|en pause|publié/i)).not.toBeInTheDocument();
+    await screen.findByText('Lame de fond');
+    const row = rowOf('Lame de fond');
+    expect(within(row).getByText('La rencontre').parentElement).toHaveTextContent('Ch. 2 La rencontre 4 membres');
+    expect(within(row).getByText('3 chez toi')).toBeInTheDocument();
+    expect(within(row).getByText('30 / 62')).toBeInTheDocument();
+    expect(within(row).getByTestId('progress-fill')).toHaveStyle({ width: `${(30 / 62) * 100}%` });
+    expect(within(row).getByText('Ch. 1 en ligne')).toBeInTheDocument();
+    const open = within(row).getByRole('link', { name: 'Ouvrir Lame de fond' });
+    expect(open).toHaveAttribute('href', '/projet/lame-de-fond');
+    expect(open).toHaveClass('ep-btn-compact--dark');
   });
 
-  it('renders Modifier (edit) + Voir (public) actions with correct hrefs and aria-labels for a project and a collection', async () => {
-    getMine().mockResolvedValue(response([project(), collection()]));
-    renderClient();
-
-    await screen.findByText('Lames de Brume');
-    // Project: Modifier → workspace by slug; Voir → public œuvre by slug.
-    expect(screen.getByRole('link', { name: 'Modifier Lames de Brume' })).toHaveAttribute('href', '/projet/lames-de-brume');
-    expect(screen.getByRole('link', { name: 'Voir Lames de Brume' })).toHaveAttribute('href', '/oeuvre/lames-de-brume');
-    // Collection: Modifier → manage view by id; Voir → public œuvre by slug.
-    expect(screen.getByRole('link', { name: "Modifier Carnet d'encre" })).toHaveAttribute('href', '/collection/c1/gerer');
-    expect(screen.getByRole('link', { name: "Voir Carnet d'encre" })).toHaveAttribute('href', '/oeuvre/carnet-encre');
-  });
-
-  it('shows a "Collaboration" cue and Modifier + Voir (no owner-only actions) on a member project; owned projects show no cue', async () => {
-    getMine().mockResolvedValue(
+  it('nothing held → «–»; every card validated → « Prêt à publier » with a dark Ouvrir', async () => {
+    serve(
       response([
-        project({ id: 'p-own', title: 'Mon projet', isOwner: true }),
-        project({ id: 'p-mem', title: 'Projet partagé', slug: 'projet-partage', isOwner: false }),
+        project({
+          id: 'p2',
+          title: 'Les Jours blancs',
+          slug: 'les-jours-blancs',
+          heldByMe: 0,
+          pageCount: 88,
+          validatedCount: 88,
+          memberCount: 2,
+          currentChapter: { number: 5, title: 'Fin' },
+          readyToPublish: true,
+        }),
       ]),
     );
     renderClient();
-
-    await screen.findByText('Projet partagé');
-    const memberCard = screen.getByText('Projet partagé').closest('li')!;
-    const ownedCard = screen.getByText('Mon projet').closest('li')!;
-
-    // Member card carries the collaboration cue; the owned card does not.
-    expect(within(memberCard).getByText('Collaboration')).toBeInTheDocument();
-    expect(within(ownedCard).queryByText('Collaboration')).not.toBeInTheDocument();
-
-    // Member still gets the editable/viewable actions (members can edit the workspace).
-    expect(within(memberCard).getByRole('link', { name: 'Modifier Projet partagé' })).toHaveAttribute('href', '/projet/projet-partage');
-    expect(within(memberCard).getByRole('link', { name: 'Voir Projet partagé' })).toBeInTheDocument();
+    await screen.findByText('Les Jours blancs');
+    const row = rowOf('Les Jours blancs');
+    expect(within(row).getByText('Fin').parentElement).toHaveTextContent('Ch. 5 Fin 2 membres');
+    expect(within(row).getByText('–')).toBeInTheDocument();
+    expect(within(row).getByText('Prêt à publier')).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'Ouvrir Les Jours blancs' })).toHaveClass('ep-btn-compact--dark');
   });
 
-  it('renders a standalone illustration card: "Illustration" badge, no status badge, Voir/Modifier to /illustration/{id}', async () => {
-    getMine().mockResolvedValue(response([illustration(), collection()]));
+  it('a collection row: « Collection » + « N illustrations », En ligne, outline Ouvrir to its manage view', async () => {
+    serve(response([collection()]));
     renderClient();
-
-    await screen.findByText('Étude de pluie');
-    const card = screen.getByText('Étude de pluie').closest('li')!;
-    // Singular "Illustration" badge (collections keep the plural "Illustration(s)").
-    expect(within(card).getByText('Illustration')).toBeInTheDocument();
-    expect(within(card).queryByText('Illustration(s)')).not.toBeInTheDocument();
-    // No status badge.
-    expect(within(card).queryByText(/en cours|en révision|en pause|publié/i)).not.toBeInTheDocument();
-    // Actions target the illustration routes by id, despite slug being null.
-    expect(screen.getByRole('link', { name: 'Voir Étude de pluie' })).toHaveAttribute('href', '/illustration/i1');
-    expect(screen.getByRole('link', { name: 'Modifier Étude de pluie' })).toHaveAttribute('href', '/illustration/i1/modifier');
-    // Collection still shows the plural badge + its own hrefs.
-    const collCard = screen.getByText("Carnet d'encre").closest('li')!;
-    expect(within(collCard).getByText('Illustration(s)')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: "Modifier Carnet d'encre" })).toHaveAttribute('href', '/collection/c1/gerer');
+    await screen.findByText('Carnet du port');
+    const row = rowOf('Carnet du port');
+    expect(within(row).getByText('24 illustrations').parentElement).toHaveTextContent('Collection 24 illustrations');
+    expect(within(row).getByText('24 / 24')).toBeInTheDocument();
+    expect(within(row).getByText('En ligne')).toBeInTheDocument();
+    const open = within(row).getByRole('link', { name: 'Ouvrir Carnet du port' });
+    expect(open).toHaveAttribute('href', '/collection/c1/gerer');
+    expect(open).toHaveClass('ep-btn-compact--secondary');
   });
 
-  it('differentiates collection (layers glyph + count) from standalone illustration (image glyph, no count)', async () => {
-    getMine().mockResolvedValue(response([collection({ illustrationCount: 12 }), illustration()]));
+  it('a project that never went online reads « Jamais publié »', async () => {
+    serve(response([project({ publishedChapter: null, online: false })]));
     renderClient();
-
-    await screen.findByText("Carnet d'encre");
-    const collCard = screen.getByText("Carnet d'encre").closest('li')!;
-    expect(within(collCard).getByTestId('kind-glyph-collection')).toBeInTheDocument();
-    expect(within(collCard).getByText(/12 illustrations/)).toBeInTheDocument();
-
-    const illCard = screen.getByText('Étude de pluie').closest('li')!;
-    expect(within(illCard).getByTestId('kind-glyph-illustration')).toBeInTheDocument();
-    expect(within(illCard).queryByText(/illustrations/)).not.toBeInTheDocument();
+    await screen.findByText('Lame de fond');
+    expect(within(rowOf('Lame de fond')).getByText('Jamais publié')).toBeInTheDocument();
   });
 
-  it('expands a collection card to lazy-fetch and list its members (links to /illustration/{id}); toggles aria-expanded; caches', async () => {
-    getMine().mockResolvedValue(response([collection()]));
-    getColl().mockResolvedValue(collectionDetail());
-    const user = userEvent.setup();
+  it('the ⋯ menu lists the drawn actions, wired to the project routes', async () => {
+    serve(response([project()]));
     renderClient();
-
-    const collectionCard = (await screen.findByText("Carnet d'encre")).closest('li')!;
-    const toggle = screen.getByRole('button', { name: /voir les illustrations/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(getColl()).not.toHaveBeenCalled();
-
-    // The toggle is a pill with a VISIBLE text label (a real word makes it inherently wider than tall,
-    // never an icon-only square) + no fixed square width. The live bounding-box ratio is asserted in the
-    // Playwright spec (CS12-E12: width > height × 1.5).
-    expect(toggle).toHaveTextContent(/illustrations/i);
-    const tStyle = toggle.getAttribute('style') ?? '';
-    expect(tStyle).not.toMatch(/width:\s*44px/);
-
-    // Collapsed collection carries no darker-expanded marker yet.
-    expect(collectionCard).not.toHaveAttribute('data-expanded', 'true');
-
-    await user.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'true'));
-    expect(getColl()).toHaveBeenCalledWith('c1');
-
-    // Polish: the expanded collection card is marked as the darker/active one.
-    expect(collectionCard).toHaveAttribute('data-expanded', 'true');
-
-    // Members render as FULL illustration cards inside a nested (hierarchy) container, each with the
-    // same Voir + Modifier actions as an uncollected illustration.
-    const nested = await screen.findByTestId('collection-nested');
-    expect(within(nested).getByRole('link', { name: 'Voir Pluie' })).toHaveAttribute('href', '/illustration/ill-1');
-    expect(within(nested).getByRole('link', { name: 'Modifier Pluie' })).toHaveAttribute('href', '/illustration/ill-1/modifier');
-    // Each member is an illustration card (singular badge + image glyph), not a bare thumbnail.
-    const memberCard = within(nested).getByText('Pluie').closest('li')!;
-    expect(within(memberCard).getByTestId('kind-glyph-illustration')).toBeInTheDocument();
-    expect(within(memberCard).getByText('Illustration')).toBeInTheDocument();
-
-    // Polish: the toggle is a right-aligned ACTION next to Voir/Modifier, not a separate boxed control.
-    const collActions = screen.getByRole('link', { name: "Modifier Carnet d'encre" }).parentElement!;
-    expect(within(collActions).getByRole('button', { name: /illustrations de Carnet/i })).toBeInTheDocument();
-
-    // Polish: SUBTLE containment — the nested region has NO ink contour, NO beige/paper fill, and NO
-    // vertical connector bar (border-left).
-    const nestStyle = nested.getAttribute('style') ?? '';
-    expect(nestStyle).not.toMatch(/solid var\(--ink\)/);
-    expect(nestStyle).not.toMatch(/background[^;]*var\(--paper\)/);
-    expect(nestStyle).not.toMatch(/border-left/);
-    // Nested member cards use a lighter treatment, not the top-level 3px ink border.
-    expect(memberCard.getAttribute('style') ?? '').not.toMatch(/3px solid var\(--ink\)/);
-
-    // Collapse then re-expand — no refetch (cached).
-    await user.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
-    await user.click(toggle);
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'true'));
-    expect(getColl()).toHaveBeenCalledTimes(1);
-  });
-
-  it('expands when clicking the collection card body (outside the caret and links)', async () => {
-    getMine().mockResolvedValue(response([collection()]));
-    getColl().mockResolvedValue(collectionDetail());
-    const user = userEvent.setup();
-    renderClient();
-
-    const title = await screen.findByText("Carnet d'encre");
-    const toggle = screen.getByRole('button', { name: /voir les illustrations/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-
-    await user.click(title);
-    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'true'));
-    expect(getColl()).toHaveBeenCalledWith('c1');
-  });
-
-  it('does not toggle when clicking a link inside the collection card', async () => {
-    getMine().mockResolvedValue(response([collection()]));
-    const user = userEvent.setup();
-    renderClient();
-
-    await screen.findByText("Carnet d'encre");
-    const toggle = screen.getByRole('button', { name: /voir les illustrations/i });
-    await user.click(screen.getByRole('link', { name: "Modifier Carnet d'encre" }));
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(getColl()).not.toHaveBeenCalled();
-  });
-
-  it('does not render an expand control on project or standalone illustration cards', async () => {
-    getMine().mockResolvedValue(response([project(), illustration()]));
-    renderClient();
-
-    await screen.findByText('Lames de Brume');
-    expect(screen.queryByRole('button', { name: /voir les illustrations/i })).not.toBeInTheDocument();
-  });
-
-  it('omits the Voir button when the row has no slug (no valid public URL)', async () => {
-    getMine().mockResolvedValue(response([project({ slug: null })]));
-    renderClient();
-
-    await screen.findByText('Lames de Brume');
-    // Modifier still renders (falls back to id); Voir is gone.
-    expect(screen.getByRole('link', { name: 'Modifier Lames de Brume' })).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Voir Lames de Brume' })).not.toBeInTheDocument();
-  });
-
-  it('renders status filter chips as a single-active aria-pressed group; clicking "En pause" refetches and syncs the URL', async () => {
-    getMine().mockResolvedValue(response([project()]));
-    const user = userEvent.setup();
-    renderClient();
-    await screen.findByText('Lames de Brume');
-
-    const statusGroup = screen.getByRole('group', { name: 'Filtrer par statut' });
-    const tous = within(statusGroup).getByRole('button', { name: 'Tous' });
-    const enPause = within(statusGroup).getByRole('button', { name: 'En pause' });
-    expect(tous).toHaveAttribute('aria-pressed', 'true');
-    expect(enPause).toHaveAttribute('aria-pressed', 'false');
-
-    await user.click(enPause);
-
-    await waitFor(() => expect(enPause).toHaveAttribute('aria-pressed', 'true'));
-    expect(tous).toHaveAttribute('aria-pressed', 'false');
-    expect(getMine()).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all', status: 'en-pause' }));
-    expect(replace).toHaveBeenCalledWith(expect.stringContaining('statut=en-pause'));
-  });
-
-  it('renders the FIVE type filter chips (single-active, aria-pressed)', async () => {
-    getMine().mockResolvedValue(response([project(), collection()]));
-    renderClient();
-    await screen.findByText('Lames de Brume');
-
-    const typeGroup = screen.getByRole('group', { name: 'Filtrer par type' });
-    for (const label of ['Tous', 'Manga', 'Histoire', 'Illustrations', 'Collections']) {
-      expect(within(typeGroup).getByRole('button', { name: label })).toBeInTheDocument();
+    await screen.findByText('Lame de fond');
+    const { menu } = await openMenu('Lame de fond');
+    expect(within(menu).getByText('Lame de fond').parentElement).toHaveTextContent('⋯ Lame de fond');
+    expect(within(menu).getByRole('menuitem', { name: 'Ouvrir le projet' })).toHaveAttribute('href', '/projet/lame-de-fond');
+    expect(within(menu).getByRole('menuitem', { name: /Tout le tome/ })).toHaveAttribute('href', '/projet/lame-de-fond/arrangement');
+    expect(within(menu).getByText('62 planches')).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: /Membres & rôles/ })).toHaveAttribute('href', '/projet/lame-de-fond?tab=groupe');
+    expect(within(menu).getByRole('menuitem', { name: 'Publier un chapitre' })).toHaveAttribute('href', '/projet/lame-de-fond/publier');
+    expect(within(menu).getByRole('menuitem', { name: 'Renommer' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Archiver' })).toBeInTheDocument();
+    // No backend yet → not offered (reported as gaps), and a project cannot be deleted (CS-16 not built).
+    for (const absent of ['Dupliquer', 'Exporter le projet', 'Retirer de la vitrine', 'Supprimer']) {
+      expect(within(menu).queryByRole('menuitem', { name: absent })).not.toBeInTheDocument();
     }
-    // Only "Tous" is active by default; "Illustration(s)" (the old single label) is gone.
-    expect(within(typeGroup).getByRole('button', { name: 'Tous' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(typeGroup).queryByRole('button', { name: 'Illustration(s)' })).not.toBeInTheDocument();
   });
 
-  it('selecting "Collections" syncs ?type=collections and shows only collection cards', async () => {
-    getMine().mockResolvedValue(response([project(), collection()]));
-    const user = userEvent.setup();
+  it('hides Renommer without « Écriture » and Archiver without leadership', async () => {
+    serve(response([project({ canWrite: false, canManage: false })]));
     renderClient();
-    await screen.findByText('Lames de Brume');
-
-    // Backend returns only collections under this filter.
-    getMine().mockResolvedValue(response([collection()]));
-    const typeGroup = screen.getByRole('group', { name: 'Filtrer par type' });
-    const collections = within(typeGroup).getByRole('button', { name: 'Collections' });
-    await user.click(collections);
-
-    await waitFor(() => expect(collections).toHaveAttribute('aria-pressed', 'true'));
-    expect(getMine()).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all', type: 'collections' }));
-    expect(replace).toHaveBeenCalledWith(expect.stringContaining('type=collections'));
-    // Only the collection card (with its expand control), no project card.
-    await screen.findByText("Carnet d'encre");
-    expect(screen.queryByText('Lames de Brume')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /illustrations de Carnet/i })).toBeInTheDocument();
+    await screen.findByText('Lame de fond');
+    const { menu } = await openMenu('Lame de fond');
+    expect(within(menu).queryByRole('menuitem', { name: 'Renommer' })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole('menuitem', { name: 'Archiver' })).not.toBeInTheDocument();
   });
 
-  it('selecting "Illustrations" syncs ?type=illustrations and shows flat illustration cards (incl. a collected one)', async () => {
-    getMine().mockResolvedValue(response([project(), collection()]));
-    const user = userEvent.setup();
+  it('Archiver moves the row into « Archivés » + N (hors ligne, modifiables); Restaurer brings it back', async () => {
+    serve(response([project(), collection()]));
+    (api.archiveProject as ReturnType<typeof vi.fn>).mockResolvedValue({ archivedAt: '2026-12-13T10:00:00.000Z' });
+    (api.restoreProject as ReturnType<typeof vi.fn>).mockResolvedValue({ archivedAt: null });
     renderClient();
-    await screen.findByText('Lames de Brume');
+    await screen.findByText('Lame de fond');
+    expect(screen.queryByText('Archivés')).not.toBeInTheDocument();
 
-    // Backend returns illustrations flat — including one that lives inside a collection.
-    getMine().mockResolvedValue(response([illustration(), illustration({ id: 'i2', title: 'Pluie battante' })]));
-    const typeGroup = screen.getByRole('group', { name: 'Filtrer par type' });
-    const illustrations = within(typeGroup).getByRole('button', { name: 'Illustrations' });
-    await user.click(illustrations);
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Archiver' }));
+    expect(api.archiveProject).toHaveBeenCalledWith('lame-de-fond');
 
-    await waitFor(() => expect(illustrations).toHaveAttribute('aria-pressed', 'true'));
-    expect(getMine()).toHaveBeenLastCalledWith(expect.objectContaining({ scope: 'all', type: 'illustrations' }));
-    expect(replace).toHaveBeenCalledWith(expect.stringContaining('type=illustrations'));
-    // Flat illustration cards, no expand control anywhere.
-    const collected = await screen.findByText('Pluie battante');
-    const card = collected.closest('li')!;
-    expect(within(card).getByRole('link', { name: 'Voir Pluie battante' })).toHaveAttribute('href', '/illustration/i2');
-    expect(screen.queryByRole('button', { name: /illustrations de/i })).not.toBeInTheDocument();
+    expect((await screen.findByText('Archivés')).parentElement).toHaveTextContent('Archivés 1');
+    expect(screen.getByText('Hors ligne, modifiables')).toBeInTheDocument();
+    const archived = screen.getByRole('list', { name: 'Projets archivés' });
+    expect(within(archived).getByText('Lame de fond')).toBeInTheDocument();
+    expect(within(archived).getByText('Abandonné en Ch. 2')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Projets actifs' })).queryByText('Lame de fond')).not.toBeInTheDocument();
+
+    await user.click(within(archived).getByRole('button', { name: 'Restaurer Lame de fond' }));
+    expect(api.restoreProject).toHaveBeenCalledWith('lame-de-fond');
+    await waitFor(() => expect(screen.queryByText('Archivés')).not.toBeInTheDocument());
+    expect(within(screen.getByRole('list', { name: 'Projets actifs' })).getByText('Lame de fond')).toBeInTheDocument();
   });
 
-  it('composes the type chip with the status chip (both apply together)', async () => {
-    getMine().mockResolvedValue(response([project()]));
+  it('renders the archived list the API returns, with Restaurer for leadership only', async () => {
+    serve(
+      response([project()]),
+      response([
+        project({ id: 'p9', title: 'Onze heures du soir', slug: 'onze-heures', archivedAt: '2026-04-01T00:00:00.000Z', currentChapter: { number: 1, title: null } }),
+        project({ id: 'p8', title: 'Prêté', slug: 'prete', archivedAt: '2026-04-01T00:00:00.000Z', canManage: false }),
+      ]),
+    );
+    renderClient();
+    expect((await screen.findByText('Archivés')).parentElement).toHaveTextContent('Archivés 2');
+    const archived = screen.getByRole('list', { name: 'Projets archivés' });
+    expect(within(archived).getByText('Abandonné en Ch. 1')).toBeInTheDocument();
+    expect(within(archived).getByRole('button', { name: 'Restaurer Onze heures du soir' })).toBeInTheDocument();
+    expect(within(archived).queryByRole('button', { name: 'Restaurer Prêté' })).not.toBeInTheDocument();
+    expect(within(archived).getByRole('link', { name: 'Ouvrir Prêté' })).toHaveAttribute('href', '/projet/prete');
+  });
+
+  it('Renommer edits the title inline and saves it through PATCH /projects/:slug', async () => {
+    serve(response([project()]));
+    (api.updateProjectInfo as ReturnType<typeof vi.fn>).mockResolvedValue({ title: 'Lame de fond II' });
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Renommer' }));
+    const input = screen.getByRole('textbox', { name: 'Nouveau titre' });
+    await user.clear(input);
+    await user.type(input, 'Lame de fond II{Enter}');
+    expect(api.updateProjectInfo).toHaveBeenCalledWith('lame-de-fond', { title: 'Lame de fond II' });
+    expect(await screen.findByText('Lame de fond II')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Nouveau titre' })).not.toBeInTheDocument();
+  });
+
+  it('Escape cancels a rename without saving', async () => {
+    serve(response([project()]));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Renommer' }));
+    await user.type(screen.getByRole('textbox', { name: 'Nouveau titre' }), 'zzz{Escape}');
+    expect(api.updateProjectInfo).not.toHaveBeenCalled();
+    expect(screen.getByText('Lame de fond')).toBeInTheDocument();
+  });
+
+  it('a collection is renamed through its own PATCH and deleted in two steps', async () => {
+    serve(response([collection()]));
+    (api.updateCollection as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    (api.deleteCollection as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    renderClient();
+    await screen.findByText('Carnet du port');
+
+    let { user, menu } = await openMenu('Carnet du port');
+    expect(within(menu).getByRole('menuitem', { name: 'Ouvrir la collection' })).toHaveAttribute('href', '/collection/c1/gerer');
+    expect(within(menu).queryByRole('menuitem', { name: 'Archiver' })).not.toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Renommer' }));
+    const input = screen.getByRole('textbox', { name: 'Nouveau titre' });
+    await user.clear(input);
+    await user.type(input, 'Carnet du large');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(api.updateCollection).toHaveBeenCalledWith('c1', { title: 'Carnet du large' });
+    await screen.findByText('Carnet du large');
+
+    ({ user, menu } = await openMenu('Carnet du large'));
+    await user.click(within(menu).getByRole('menuitem', { name: 'Supprimer' }));
+    expect(api.deleteCollection).not.toHaveBeenCalled(); // first click only arms it
+    await user.click(screen.getByRole('menuitem', { name: 'Confirmer la suppression' }));
+    expect(api.deleteCollection).toHaveBeenCalledWith('c1');
+    await waitFor(() => expect(screen.queryByText('Carnet du large')).not.toBeInTheDocument());
+  });
+
+  it('changing the sort refetches both lists with it', async () => {
+    serve(response([project()]));
     const user = userEvent.setup();
     renderClient();
-    await screen.findByText('Lames de Brume');
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('combobox', { name: 'Trier les projets' }));
+    await user.click(screen.getByRole('option', { name: 'Trier : titre' }));
+    const calls = () => getMine().mock.calls.map(([p]) => p as MyProjectsQuery);
+    await waitFor(() => expect(calls().some((p) => p.sort === 'titre' && !p.archived)).toBe(true));
+    expect(calls().some((p) => p.sort === 'titre' && p.archived)).toBe(true);
+  });
 
-    const statusGroup = screen.getByRole('group', { name: 'Filtrer par statut' });
-    const typeGroup = screen.getByRole('group', { name: 'Filtrer par type' });
-    await user.click(within(statusGroup).getByRole('button', { name: 'En pause' }));
-    await user.click(within(typeGroup).getByRole('button', { name: 'Manga' }));
+  it('« ＋ Nouveau projet » row links to the /creer wizard (CS-1)', async () => {
+    serve(response([project()]));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    expect(screen.getByRole('link', { name: '＋ Nouveau projet' })).toHaveAttribute('href', '/creer');
+  });
 
-    await waitFor(() =>
-      expect(getMine()).toHaveBeenLastCalledWith(
-        expect.objectContaining({ scope: 'all', status: 'en-pause', type: 'manga' }),
+  it('loads the next page of active rows with « Charger plus »', async () => {
+    getMine().mockImplementation((p: MyProjectsQuery) =>
+      Promise.resolve(
+        p.archived
+          ? response([])
+          : p.page === 2
+            ? response([project({ id: 'p21', title: 'Vingt-et-un', slug: 'p21' })], { total: 2, page: 2 })
+            : response([project()], { total: 2 }),
       ),
     );
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('type=manga'));
-    expect(replace).toHaveBeenLastCalledWith(expect.stringContaining('statut=en-pause'));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Charger plus' }));
+    expect(await screen.findByText('Vingt-et-un')).toBeInTheDocument();
+    expect(screen.getByText('Lame de fond')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Charger plus' })).not.toBeInTheDocument();
   });
 
-  it('debounces the search input then refetches with q, and shows "Aucun résultat" when filtered empty', async () => {
-    getMine().mockResolvedValue(response([project()]));
-    vi.useFakeTimers();
-    try {
-      renderClient();
-      await act(async () => {
-        await Promise.resolve();
-      });
-
-      const search = screen.getByLabelText('Rechercher un projet…');
-      getMine().mockResolvedValue(response([], { summary: { active: 1, enRevision: 0, nextReleaseAt: null } }));
-      fireEvent.change(search, { target: { value: 'zzz' } });
-      await act(async () => {
-        vi.advanceTimersByTime(400);
-        await Promise.resolve();
-      });
-
-      expect(getMine()).toHaveBeenLastCalledWith(expect.objectContaining({ q: 'zzz' }));
-      expect(replace).toHaveBeenCalledWith(expect.stringContaining('q=zzz'));
-      expect(screen.getByText('Aucun résultat')).toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('shows a loading skeleton, an empty state with a CTA, and an error state with Réessayer', async () => {
-    // Loading
+  it('shows a loading skeleton, then an empty state with the ＋ Nouveau projet row', async () => {
     let resolve!: (r: MyProjectsResponse) => void;
-    getMine().mockReturnValue(new Promise<MyProjectsResponse>((r) => (resolve = r)));
-    const { rerender } = renderClient();
+    getMine().mockImplementation((p: MyProjectsQuery) =>
+      p.archived ? Promise.resolve(response([])) : new Promise<MyProjectsResponse>((r) => (resolve = r)),
+    );
+    renderClient();
     expect(screen.getByRole('status', { name: /chargement/i })).toBeInTheDocument();
     await act(async () => {
-      resolve(response([], { summary: { active: 0, enRevision: 0, nextReleaseAt: null } }));
+      resolve(response([]));
       await Promise.resolve();
     });
-    expect(await screen.findByText('Aucun projet — créez-en un')).toBeInTheDocument();
+    expect(await screen.findByText('Aucun projet, créez-en un')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '＋ Nouveau projet' })).toBeInTheDocument();
+  });
 
-    // Error + retry — DR-14: only a TERMINAL failure reaches the red block (a 500 is retried).
-    getMine().mockRejectedValueOnce({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' });
-    rerender(
-      <SessionContext.Provider value={{ account, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
-        <ProjetsClient key="retry" />
-      </SessionContext.Provider>,
+  it('a terminal failure shows the error with Réessayer, which reloads', async () => {
+    getMine().mockImplementation((p: MyProjectsQuery) =>
+      p.archived ? Promise.resolve(response([])) : Promise.reject({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' }),
     );
+    renderClient();
     const retry = await screen.findByRole('button', { name: 'Réessayer' });
-    getMine().mockResolvedValue(response([project()]));
+    serve(response([project()]));
     fireEvent.click(retry);
-    await screen.findByText('Lames de Brume');
+    await screen.findByText('Lame de fond');
   });
 
   // DR-14 F1 — a 5xx keeps the skeleton and retries; no red block.
   it('keeps the skeleton and retries on a transient failure', async () => {
-    getMine()
-      .mockRejectedValueOnce({ statusCode: 500, message: 'boom', error: 'X' })
-      .mockResolvedValue(response([project()]));
+    let calls = 0;
+    getMine().mockImplementation((p: MyProjectsQuery) => {
+      if (p.archived) return Promise.resolve(response([]));
+      calls += 1;
+      return calls === 1 ? Promise.reject({ statusCode: 500, message: 'boom', error: 'X' }) : Promise.resolve(response([project()]));
+    });
     renderClient();
-    await waitFor(() => expect(getMine()).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(calls).toBe(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(await screen.findByText('Lames de Brume')).toBeInTheDocument();
-  });
-
-  it('navigates to the /creer wizard from "＋ Nouveau projet" (CS-1)', async () => {
-    getMine().mockResolvedValue(response([project()]));
-    const user = userEvent.setup();
-    renderClient();
-    await screen.findByText('Lames de Brume');
-
-    await user.click(screen.getByRole('button', { name: /Nouveau projet/ }));
-    expect(push).toHaveBeenCalledWith('/creer');
-  });
-
-  it('renders a "Terminé" badge for a published one-shot project (CS-1 §11)', async () => {
-    getMine().mockResolvedValue(response([project({ status: 'terminé' })]));
-    renderClient();
-    await screen.findByText('Lames de Brume');
-    expect(screen.getAllByText('Terminé').length).toBeGreaterThanOrEqual(1);
+    expect(await screen.findByText('Lame de fond')).toBeInTheDocument();
   });
 
   it('prompts to sign in when logged out', () => {
     renderClient(null);
-    expect(screen.getByRole('link', { name: /se connecter/i })).toHaveAttribute(
-      'href',
-      '/connexion?redirect=/projets',
-    );
+    expect(screen.getByRole('heading', { name: 'Mes projets' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /se connecter/i })).toHaveAttribute('href', '/connexion?redirect=/projets');
   });
 });

@@ -5,6 +5,9 @@
 // role=dialog, Esc/overlay close, focus return to the trigger). Lets the artist add this illustration
 // to their own collections, create a new collection to add it to, or remove it from a member
 // collection. Changes are batched and only committed on "Sauvegarder"; "Annuler" discards them.
+// Redesign (drawn in P6's frame, « Fiche illustration › Gérer les collections »): 340px panel, ink
+// border, Anton 15 header and footer closed by 2px ink rules, red-outlined "Membre de" rows on
+// --red-soft, struck-through title once removed.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { createPortal } from 'react-dom';
@@ -37,51 +40,32 @@ function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivEle
   }
 }
 
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-// Layout-only base for the compact row buttons; color comes from .ep-btn-secondary.
-const rowBtn: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '6px 12px',
-  minHeight: 36,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+// Layout-only bases; color comes from the shared .ep-btn-* intent classes.
+const footerBtn: React.CSSProperties = { fontSize: 12, padding: '9px 14px', minHeight: 40 };
+const rowBtn: React.CSSProperties = { fontSize: 12, padding: '7px 12px', flex: '0 0 auto' };
 const sectionLabel: React.CSSProperties = {
   display: 'block',
-  fontSize: 11,
+  fontSize: 10,
   fontWeight: 700,
-  letterSpacing: '.06em',
+  letterSpacing: '.14em',
   textTransform: 'uppercase',
-  color: 'var(--ink2)',
-  margin: '0 0 8px',
+  color: 'var(--muted2)',
+  margin: 0,
 };
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '8px 0 0' };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: 0 };
 
-// Selectable collection row: gallery-style cover thumbnail + title + count, on-brand bordered card
-// with a clear accent selected state (replaces the plain checkbox list).
-function pickRowStyle(selected: boolean): React.CSSProperties {
+// Collection row: cover thumbnail + title + count, 1px bordered; a selected/kept row is outlined red
+// (the "Membre de" rows also get the --red-soft fill, as drawn).
+function pickRowStyle(selected: boolean, fill = false): React.CSSProperties {
   return {
     display: 'flex',
     alignItems: 'center',
     gap: 12,
     width: '100%',
-    padding: 8,
-    border: `2px solid ${selected ? 'var(--accent)' : 'var(--ink)'}`,
-    borderRadius: 8,
-    background: selected ? 'var(--accent-tint, rgba(232,38,28,.08))' : 'var(--card)',
-    cursor: 'pointer',
+    padding: '8px 10px',
+    border: `1px solid ${selected ? 'var(--red)' : 'var(--line)'}`,
+    borderRadius: 4,
+    background: selected && fill ? 'var(--red-soft)' : 'transparent',
     boxSizing: 'border-box',
   };
 }
@@ -99,13 +83,13 @@ function CollectionLink({ id, slug, cover, title, count, struck }: { id: string;
       <span
         aria-hidden="true"
         className="ep-pick-cover"
-        style={{ display: 'block', flexShrink: 0, width: 40, height: 53, border: '2px solid var(--ink)', borderRadius: 5, ...coverStyle(id, cover) }}
+        style={{ display: 'block', flexShrink: 0, width: 40, height: 53, border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(id, cover) }}
       />
       <span style={{ flex: 1, minWidth: 0 }}>
-        <b style={{ display: 'block', fontSize: 14, lineHeight: 1.2, textDecoration: struck ? 'line-through' : 'none', color: struck ? 'var(--ink2)' : 'var(--ink)' }}>
+        <b style={{ display: 'block', fontSize: 14, lineHeight: 1.2, textDecoration: struck ? 'line-through' : 'none', color: struck ? 'var(--muted2)' : 'var(--ink)' }}>
           {title}
         </b>
-        <span style={{ display: 'block', fontSize: 12, color: 'var(--ink2)', fontWeight: 700, marginTop: 2 }}>
+        <span style={{ display: 'block', fontSize: 12, color: 'var(--muted2)', fontWeight: 700, marginTop: 2 }}>
           {count} illustration{count === 1 ? '' : 's'}
         </span>
       </span>
@@ -244,42 +228,41 @@ export default function ManageCollectionsModal({
             focusTrap(e, dialogRef);
           }}
           style={{
-            width: 480,
+            width: 340,
             maxWidth: '100%',
             maxHeight: 'calc(100dvh - 48px)',
             display: 'flex',
             flexDirection: 'column',
             overflow: 'hidden',
-            background: 'var(--card)',
-            border: '3px solid var(--ink)',
-            borderRadius: 12,
-            boxShadow: '7px 7px 0 var(--shadow)',
+            background: 'var(--surface)',
+            border: '1px solid var(--ink)',
+            borderRadius: 4,
           }}
         >
-          <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 11, padding: '15px 18px', borderBottom: '3px solid var(--ink)' }}>
-            <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
+          <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 11, padding: '12px 15px', borderBottom: '2px solid var(--ink)' }}>
+            <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
               Gérer les collections
             </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Fermer"
-              style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
+              style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
             >
-              <XIcon size={18} />
+              <XIcon size={14} />
             </button>
           </div>
 
-          <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '16px 18px' }}>
+          <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 15, display: 'flex', flexDirection: 'column', gap: 14 }}>
             {loadState === 'loading' && (
-              <p role="status" style={{ fontSize: 14, color: 'var(--ink2)', margin: 0 }}>
+              <p role="status" style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>
                 Chargement de vos collections…
               </p>
             )}
 
             {loadState === 'error' && (
               <div role="alert">
-                <p style={{ ...errText, marginTop: 0 }}>Impossible de charger vos collections.</p>
+                <p style={errText}>Impossible de charger vos collections.</p>
                 <button type="button" onClick={() => setRetryKey((k) => k + 1)} className="ep-btn-secondary" style={{ ...rowBtn, marginTop: 10 }}>
                   Réessayer
                 </button>
@@ -290,23 +273,23 @@ export default function ManageCollectionsModal({
               <>
                 {/* Current-member collections — each removable via "Retirer" (undo with "Ajouter"). */}
                 {members.length > 0 && (
-                  <div style={{ marginBottom: 18 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
                     <span style={sectionLabel}>Membre de</span>
-                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
                       {members.map((c) => {
                         const kept = selected.has(c.id);
                         return (
                           <li key={c.id}>
                             {/* Same cover-card display as "Ajouter à une collection", with a Retirer action.
                                 Cover + title navigate to the collection page; "Retirer"/"Ajouter" only toggles. */}
-                            <div className="ep-pick-row" style={pickRowStyle(kept)}>
+                            <div className="ep-pick-row" style={pickRowStyle(kept, true)}>
                               <CollectionLink id={c.id} slug={c.slug} cover={c.cover} title={c.title} count={c.count} struck={!kept} />
                               <button
                                 type="button"
                                 onClick={() => toggle(c.id, !kept)}
                                 aria-label={`${kept ? 'Retirer de' : 'Ajouter à'} « ${c.title} »`}
-                                className="ep-btn-secondary"
-                                style={{ ...rowBtn, color: kept ? 'var(--accent)' : 'var(--ink)', borderColor: kept ? 'var(--accent)' : 'var(--ink)' }}
+                                className={kept ? 'ep-btn-danger-outline' : 'ep-btn-secondary'}
+                                style={rowBtn}
                               >
                                 {kept ? 'Retirer' : 'Ajouter'}
                               </button>
@@ -319,10 +302,10 @@ export default function ManageCollectionsModal({
                 )}
 
                 {/* Add to an existing collection — the artist's own collections not already members. */}
-                <div style={{ marginBottom: 16 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 14, ...(members.length > 0 ? { borderTop: '1px solid var(--line)', paddingTop: 14 } : {}) }}>
                   <span style={sectionLabel}>Ajouter à une collection</span>
                   {addable.length > 0 ? (
-                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
                       {addable.map((c) => {
                         const on = selected.has(c.id);
                         return (
@@ -347,11 +330,11 @@ export default function ManageCollectionsModal({
                       })}
                     </ul>
                   ) : (
-                    <p style={{ fontSize: 13, color: 'var(--ink2)', margin: 0 }}>Aucune autre collection</p>
+                    <p style={{ fontSize: 12, color: 'var(--muted2)', margin: 0 }}>Aucune autre collection</p>
                   )}
                 </div>
 
-                <button type="button" onClick={() => setShowCreate(true)} className="ep-btn-secondary" style={rowBtn}>
+                <button type="button" onClick={() => setShowCreate(true)} className="ep-btn-secondary" style={{ ...rowBtn, alignSelf: 'flex-start' }}>
                   ＋ Nouvelle collection
                 </button>
 
@@ -364,7 +347,7 @@ export default function ManageCollectionsModal({
             )}
           </div>
 
-          <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 18px', borderTop: '3px solid var(--ink)', background: 'var(--paper)' }}>
+          <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', gap: 9, padding: '12px 15px', borderTop: '2px solid var(--ink)', background: 'var(--surface2)' }}>
             <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
               Annuler
             </button>
@@ -373,7 +356,7 @@ export default function ManageCollectionsModal({
               onClick={() => void handleSave()}
               disabled={saving || loadState !== 'ready'}
               className="ep-btn-primary"
-              style={{ ...footerBtn, opacity: saving || loadState !== 'ready' ? 0.6 : 1 }}
+              style={footerBtn}
             >
               {saving ? 'Enregistrement…' : 'Sauvegarder'}
             </button>

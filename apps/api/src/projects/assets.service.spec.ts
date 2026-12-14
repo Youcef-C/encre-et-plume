@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ConflictException, BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { AssetsService } from './assets.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
@@ -86,6 +86,7 @@ describe('AssetsService', () => {
         findUnique: jest.fn().mockResolvedValue({ id: 'page-1', projectId: 'proj-1', linkedFileIds: [], fileTags: [] }),
         update: jest.fn().mockResolvedValue({}),
       },
+      planche: { count: jest.fn().mockResolvedValue(0) },
       $transaction: jest.fn((fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn))),
     };
     media = {
@@ -644,6 +645,22 @@ describe('AssetsService', () => {
       prisma.assetVersion.findMany.mockResolvedValue([{ mediaId: 'media-1' }, { mediaId: 'media-2' }, { mediaId: 'media-1' }]);
     });
 
+    // 5F — a published planche keeps the file's storage key; deleting the file would blank the page
+    // for readers, so the delete is refused while any reader page shows one of its versions.
+    it('refuses (409) to delete a file a published planche shows, and deletes nothing', async () => {
+      prisma.media.findMany.mockResolvedValue([
+        { id: 'media-1', bucketKey: 'assets/a.png', variants: { web: 'assets/a.web.webp' } },
+        { id: 'media-2', bucketKey: 'assets/b.png', variants: null },
+      ]);
+      prisma.planche.count.mockResolvedValue(1);
+      await expect(service.deleteAsset('acc-me', 'asset-1')).rejects.toThrow(ConflictException);
+      expect(prisma.planche.count).toHaveBeenCalledWith({
+        where: { image: { in: expect.arrayContaining(['assets/a.png', 'assets/a.web.webp', 'assets/b.png']) } },
+      });
+      expect(prisma.asset.delete).not.toHaveBeenCalled();
+      expect(media.deleteMediaById).not.toHaveBeenCalled();
+    });
+
     it('deletes the asset (version + link chain cascades)', async () => {
       await service.deleteAsset('acc-me', 'asset-1');
       expect(prisma.asset.delete).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'asset-1' } }));
@@ -945,6 +962,218 @@ describe('AssetsService', () => {
       prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ pageLinks: [LINK('page-1')] }), project: PROJECT({ work: { id: 'work-1', creators: ROSTER } }) });
       await expect(service.unlinkFromPage('acc-writer', 'asset-1', 'page-1')).resolves.toBeDefined();
       expect(prisma.assetPageLink.delete).toHaveBeenCalled();
+    });
+  });
+
+  // ── Studio 5A « Fichiers » — kind / scope / history / usage ───────────────
+  describe('Studio 5A — kind + destination', () => {
+    const CH = '0190a000-0000-7000-8000-000000000001';
+    const PG = '0190a000-0000-7000-8000-000000000002';
+    beforeEach(() => {
+      prisma.chapter = { findFirst: jest.fn().mockResolvedValue({ id: CH }) };
+      prisma.page.findFirst = jest.fn().mockResolvedValue({ id: PG });
+      prisma.page.findUnique.mockResolvedValue({ id: PG, projectId: 'proj-1', linkedFileIds: [], fileTags: [] });
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ width: 1400, height: 1900 }));
+    });
+
+    it('a planche kind stores kind + its type and links the file to the named planche', async () => {
+      await service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'P07_encrage.png', kind: 'encrage', pageId: PG });
+      expect(prisma.page.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: PG, projectId: 'proj-1' } }));
+      const data = prisma.asset.create.mock.calls[0][0].data;
+      expect(data).toMatchObject({ kind: 'encrage', type: 'dessin', chapterId: null });
+      expect(prisma.assetPageLink.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [{ assetId: expect.any(String), pageId: PG }] }));
+    });
+
+    it('a planche kind without a planche → 400, nothing created', async () => {
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.png', kind: 'nemu' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.asset.create).not.toHaveBeenCalled();
+    });
+
+    it('a planche from another project → 400', async () => {
+      prisma.page.findFirst.mockResolvedValue(null);
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.png', kind: 'encrage', pageId: PG })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.asset.create).not.toHaveBeenCalled();
+    });
+
+    it('a chapter kind stores chapterId after checking the chapter belongs to the project', async () => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ contentType: DOCX }));
+      await service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'CH2.docx', kind: 'scenario', chapterId: CH });
+      expect(prisma.chapter.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: CH, workId: 'work-1' } }));
+      expect(prisma.asset.create.mock.calls[0][0].data).toMatchObject({ kind: 'scenario', type: 'scenario', chapterId: CH });
+      expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+    });
+
+    it('a chapter kind without a chapter, or with a foreign / malformed one → 400', async () => {
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.pdf', kind: 'references' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.pdf', kind: 'references', chapterId: 'nope' })).rejects.toBeInstanceOf(BadRequestException);
+      prisma.chapter.findFirst.mockResolvedValue(null);
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.pdf', kind: 'references', chapterId: CH })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.asset.create).not.toHaveBeenCalled();
+    });
+
+    it('a project kind attaches to nothing', async () => {
+      await service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'trames.png', kind: 'ressource' });
+      expect(prisma.asset.create.mock.calls[0][0].data).toMatchObject({ kind: 'ressource', type: 'ref', chapterId: null });
+      expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+    });
+
+    it('rejects a kind outside the closed list', async () => {
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'a.png', kind: 'bogus' as never })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it.each([
+      [1400, 1900],
+      [2800, 1900],
+      [1500, 2000], // the « 3:4 » the copy names
+    ])('accepts a planche image of %i × %i', async (width, height) => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ width, height }));
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'p.png', kind: 'encrage', pageId: PG })).resolves.toBeDefined();
+    });
+
+    it('refuses a planche image at the wrong ratio (50 × 50) — but not a PSD, whose size the pipeline cannot read', async () => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ width: 50, height: 50 }));
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'p.png', kind: 'encrage', pageId: PG })).rejects.toThrow(/1400 × 1900/);
+      expect(prisma.asset.create).not.toHaveBeenCalled();
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ contentType: PSD, width: null, height: null }));
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'p.psd', kind: 'encrage', pageId: PG })).resolves.toBeDefined();
+    });
+
+    it('the ratio rule does not apply to chapter / project kinds', async () => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ width: 50, height: 50 }));
+      await expect(service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'r.png', kind: 'ressource' })).resolves.toBeDefined();
+    });
+
+    it('a new version of a planche-kind file obeys the ratio rule too', async () => {
+      prisma.asset.findFirst.mockResolvedValue(ASSET({ kind: 'encrage' }));
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ width: 50, height: 50 }));
+      await expect(service.addVersion('acc-me', 'x', 'asset-1', { mediaId: 'media-1' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.assetVersion.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Studio 5A — « Prévenir le groupe »', () => {
+    let notifications: { create: jest.Mock };
+    beforeEach(() => {
+      notifications = { create: jest.fn().mockResolvedValue(null) };
+      service = new AssetsService(prisma, media as never, s3 as never, undefined, notifications as never);
+    });
+
+    it('notifies every other member on import when asked', async () => {
+      await service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'planche.png', notifyGroup: true });
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'acc-yuki', type: 'project_activity', refId: 'proj-1', sourceUserId: 'acc-me' }),
+      );
+    });
+
+    it('notifies on a new version when asked, and stays silent otherwise', async () => {
+      prisma.asset.findFirst.mockResolvedValue(ASSET());
+      await service.addVersion('acc-me', 'x', 'asset-1', { mediaId: 'media-1', notifyGroup: true });
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-yuki', message: expect.stringContaining('planche.png') }));
+      notifications.create.mockClear();
+      await service.createAsset('acc-me', 'x', { mediaId: 'media-1', filename: 'b.png' });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Studio 5A — list scope + row data', () => {
+    const CH = '0190a000-0000-7000-8000-000000000001';
+
+    it('chapterId scopes to the chapter’s files, its planches’ files and the project-wide ones; kind filters', async () => {
+      await service.list('acc-me', 'x', { chapterId: CH, kind: 'encrage' });
+      const where = prisma.asset.findMany.mock.calls[0][0].where;
+      expect(where).toMatchObject({ projectId: 'proj-1', kind: 'encrage' });
+      expect(where.OR).toEqual([
+        { chapterId: CH },
+        { pageLinks: { some: { page: { chapterId: CH } } } },
+        { chapterId: null, pageLinks: { none: {} } },
+      ]);
+    });
+
+    it('rejects a malformed chapterId and an unknown kind (400)', async () => {
+      await expect(service.list('acc-me', 'x', { chapterId: 'nope' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.list('acc-me', 'x', { kind: 'bogus' as never })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('rows carry kind, chapterId, open notes on the CURRENT version, the FIGÉ pin and the uploader', async () => {
+      prisma.asset.count.mockResolvedValue(1);
+      prisma.asset.findMany.mockResolvedValue([
+        ASSET({
+          kind: 'annotations',
+          chapterId: null,
+          currentVersion: 3,
+          corrections: [{ filedAgainstVersion: 3 }, { filedAgainstVersion: 3 }, { filedAgainstVersion: 2 }],
+          handoffPinnedPages: [{ drawnAgainstVersion: 3 }],
+        }),
+      ]);
+      prisma.assetVersion.findMany.mockResolvedValue([{ assetId: 'asset-1', author: { displayName: 'Théo' } }]);
+      const res = await service.list('acc-me', 'x', {});
+      expect(res.items[0]).toMatchObject({ kind: 'annotations', chapterId: null, openNoteCount: 2, frozen: true, uploadedBy: 'Théo' });
+      // One batched read of the heads' authors — never one per row.
+      expect(prisma.assetVersion.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.assetVersion.findMany.mock.calls[0][0].where).toEqual({ OR: [{ assetId: 'asset-1', version: 3 }] });
+    });
+
+    it('FIGÉ only when the pin is on the current version', async () => {
+      prisma.asset.findMany.mockResolvedValue([ASSET({ currentVersion: 4, handoffPinnedPages: [{ drawnAgainstVersion: 3 }] })]);
+      const res = await service.list('acc-me', 'x', {});
+      expect(res.items[0].frozen).toBe(false);
+    });
+  });
+
+  describe('Studio 5A — history (« Versions précédentes »)', () => {
+    const CH = '0190a000-0000-7000-8000-000000000001';
+
+    it('pages through the NON-current versions of the scoped files, newest first', async () => {
+      prisma.asset.findMany.mockResolvedValue([{ id: 'asset-1', currentVersion: 3 }, { id: 'asset-2', currentVersion: 1 }]);
+      prisma.assetVersion.count = jest.fn().mockResolvedValue(2);
+      prisma.assetVersion.findMany.mockResolvedValue([
+        {
+          assetId: 'asset-1', version: 2, mediaId: 'media-1', size: 99, createdAt: new Date('2026-12-01T00:00:00Z'),
+          author: { displayName: 'Maya' },
+          asset: { filename: 'P07.psd', type: 'dessin', kind: 'encrage', pageLinks: [LINK('page-7', 'Page 7')] },
+        },
+      ]);
+      const res = await service.history('acc-me', 'x', { chapterId: CH });
+      expect(prisma.asset.findMany.mock.calls[0][0].where.OR).toHaveLength(3); // same scope as the list
+      const where = prisma.assetVersion.findMany.mock.calls[0][0].where;
+      expect(where).toEqual({
+        assetId: { in: ['asset-1', 'asset-2'] },
+        NOT: [{ assetId: 'asset-1', version: 3 }, { assetId: 'asset-2', version: 1 }],
+      });
+      expect(prisma.assetVersion.findMany.mock.calls[0][0].orderBy).toEqual({ createdAt: 'desc' });
+      expect(res.total).toBe(2);
+      expect(res.items[0]).toMatchObject({
+        assetId: 'asset-1', filename: 'P07.psd', kind: 'encrage', version: 2, size: 99, authorName: 'Maya',
+        linkedPages: [{ id: 'page-7', title: 'Page 7' }],
+      });
+    });
+
+    it('no scoped files → an empty page without querying versions', async () => {
+      prisma.asset.findMany.mockResolvedValue([]);
+      const res = await service.history('acc-me', 'x', {});
+      expect(res).toMatchObject({ items: [], total: 0, totalPages: 1 });
+      expect(prisma.assetVersion.findMany).not.toHaveBeenCalled();
+    });
+
+    it('is member-gated (non-member of a private project → 404)', async () => {
+      prisma.project.findUnique.mockResolvedValue(PROJECT({ ownerId: 'acc-x', work: { creators: [] } }));
+      await expect(service.history('acc-me', 'x', {})).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  describe('Studio 5A — usage (« Espace du projet »)', () => {
+    it('sums bytes per kind in ONE aggregate, older files keyed by their type', async () => {
+      prisma.asset.groupBy = jest.fn().mockResolvedValue([
+        { kind: 'encrage', type: 'dessin', _sum: { size: 1000 } },
+        { kind: null, type: 'scenario', _sum: { size: 20 } },
+        { kind: 'scenario', type: 'scenario', _sum: { size: 5 } },
+        { kind: null, type: 'dessin', _sum: { size: null } },
+      ]);
+      const res = await service.usage('acc-me', 'x');
+      expect(prisma.asset.groupBy).toHaveBeenCalledTimes(1);
+      expect(prisma.asset.groupBy.mock.calls[0][0]).toMatchObject({ by: ['kind', 'type'], where: { projectId: 'proj-1' }, _sum: { size: true } });
+      expect(res).toEqual({ usedBytes: 1025, quotaBytes: 5 * 1024 ** 3, byKind: { encrage: 1000, scenario: 25, dessin: 0 } });
     });
   });
 });

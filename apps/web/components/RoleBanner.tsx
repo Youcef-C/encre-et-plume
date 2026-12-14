@@ -3,6 +3,7 @@
 import { useSession } from '../lib/session';
 import { useEffectiveRole } from '../lib/role';
 import { CheckIcon } from './icons';
+import Parts from './Parts';
 
 export default function RoleBanner() {
   const { account } = useSession();
@@ -13,21 +14,23 @@ export default function RoleBanner() {
   return (
     <div
       role="status"
-      aria-label="Connecté en tant qu'éditeur"
+      aria-label="Session éditeur"
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 10,
         padding: '9px 28px',
-        background: 'var(--ink)',
-        color: '#f1ece1',
+        // The always-dark bar colour (--ink turned light in dark mode: light text on light). Painting
+        // var(--bar) also puts the banner in the dark-card contrast scope (globals.css).
+        background: 'var(--bar)',
+        color: 'var(--bar-text)',
         fontSize: 13,
         fontWeight: 700,
         borderBottom: '2px solid var(--accent)',
       }}
     >
       <span>◆</span>
-      <span>Connecté·e en tant qu&apos;Éditeur · Maison partenaire</span>
+      <Parts items={['Session éditeur', 'Maison partenaire']} />
       {account?.verified === true && (
         <span
           aria-label="Compte vérifié"
@@ -36,12 +39,12 @@ export default function RoleBanner() {
             alignItems: 'center',
             gap: 4,
             marginLeft: 8,
-            background: '#1f8a5b',
+            background: 'var(--green)',
             color: '#fff',
             fontSize: 11,
             fontWeight: 700,
-            border: '2px solid #f1ece1',
-            borderRadius: 5,
+            border: '2px solid var(--bar-text)',
+            borderRadius: 4,
             padding: '2px 8px',
           }}
         >

@@ -3,9 +3,9 @@ import type { MessageDto, ProjectChatPage, SendProjectMessageRequest } from '@en
 import { PrismaService } from '../prisma/prisma.service';
 import { MessagesService } from '../messaging/messages.service';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_SELECT } from './members.service';
+import { GROUP_GATE_CREATORS } from './members.service';
 
-const PROJECT_GATE_INCLUDE = { work: { include: { creators: { select: GROUP_GATE_SELECT } } } } as const;
+const PROJECT_GATE_INCLUDE = { work: { include: { creators: GROUP_GATE_CREATORS } } } as const;
 
 type ProjectRow = {
   id: string;

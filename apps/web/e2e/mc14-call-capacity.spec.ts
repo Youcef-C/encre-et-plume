@@ -90,7 +90,7 @@ const board = (page: Page) => page.locator('.ep-call-board-card');
 const cardByTitle = (page: Page, title: string) => board(page).filter({ hasText: title });
 
 async function filterSeekingDessinateur(page: Page): Promise<void> {
-  await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Dessinateur·rice' }).click();
+  await page.getByRole('group', { name: 'Poste :' }).getByRole('button', { name: 'Dessin', exact: true }).click();
 }
 
 /** Apply to `title` as the currently-logged-in `page`, via the full UI flow (matches calls-batch-fixes). */
@@ -240,7 +240,8 @@ test.describe('MC-14 — non-final accept stays open; MC-6 withdraw of the accep
     const row = page.locator('.ep-candidature-row').filter({ hasText: title });
     await expect(row.getByText('Acceptée', { exact: true })).toBeVisible();
     await row.getByRole('button', { name: 'Retirer' }).click();
-    await row.getByRole('group', { name: 'Confirmer le retrait de la candidature' }).getByRole('button', { name: 'Confirmer le retrait' }).click();
+    // Redesign P11: « Retirer » opens the « Retirer ma candidature » dialog (portalled, page-scoped).
+    await page.getByRole('dialog', { name: 'Retirer ma candidature' }).getByRole('button', { name: 'Retirer' }).click();
     await expect(row).toHaveCount(0, { timeout: 10_000 });
 
     // The call was already open (never auto-closed at 1/2) — remains open, seat count back to 2.
@@ -301,7 +302,8 @@ test.describe('MC-14 — manual close stays closed even when a seat later frees'
     const row = page.locator('.ep-candidature-row').filter({ hasText: title });
     await expect(row.getByText('Acceptée', { exact: true })).toBeVisible();
     await row.getByRole('button', { name: 'Retirer' }).click();
-    await row.getByRole('group', { name: 'Confirmer le retrait de la candidature' }).getByRole('button', { name: 'Confirmer le retrait' }).click();
+    // Redesign P11: « Retirer » opens the « Retirer ma candidature » dialog (portalled, page-scoped).
+    await page.getByRole('dialog', { name: 'Retirer ma candidature' }).getByRole('button', { name: 'Retirer' }).click();
     await expect(row).toHaveCount(0, { timeout: 10_000 });
 
     // Criterion 3 — a MANUAL close is never auto-reopened by a freed seat.

@@ -6,6 +6,7 @@ import type { ApiError } from '@encre-et-plume/shared';
 import { isOldEnoughToSignUp, isPlausibleBirthdate } from '@encre-et-plume/shared';
 import { signup } from '../lib/api';
 import OnBrandCheckbox from './form/OnBrandCheckbox';
+import AuthCard from './auth/AuthCard';
 
 interface FieldErrors {
   displayName?: string;
@@ -157,255 +158,199 @@ export default function SignupForm() {
     }
   };
 
-  return (
-    <form onSubmit={handleSubmit} noValidate aria-label="Formulaire d'inscription">
-      {/* Server-level error banner */}
-      {serverError && (
-        <div
-          role="alert"
-          aria-live="assertive"
-          style={{
-            background: 'var(--accent-soft)',
-            border: '2px solid var(--accent)',
-            borderRadius: 6,
-            padding: '10px 14px',
-            marginBottom: 20,
-            color: 'var(--accent)',
-            fontWeight: 700,
-            fontSize: 14,
-          }}
-        >
-          {serverError}
-        </div>
+  // Redesign P23 « Créer un compte »: Nom affiché · Identifiant · E-mail · Mot de passe · Confirmer ·
+  // Date de naissance · consent · « Créer mon compte ». Induced deviation: the redesign draws the
+  // identifiant as « attribué · non modifiable »; F-1 requires it EDITABLE (pre-suggested from the
+  // name), so it stays an input with the « @ » prefix and the « Formé depuis votre nom affiché. » hint.
+  const field = (
+    id: keyof FieldErrors,
+    labelText: React.ReactNode,
+    input: React.ReactNode,
+    hint?: React.ReactNode,
+  ) => (
+    <div className="ep-auth-field">
+      <label htmlFor={id} className="ep-label">
+        {labelText}
+      </label>
+      {input}
+      {hint}
+      {fieldErrors[id] && (
+        <span id={`${id}-error`} className="ep-error" role="alert">
+          {fieldErrors[id]}
+        </span>
       )}
+    </div>
+  );
+  const a11y = (id: keyof FieldErrors) => ({
+    'aria-invalid': !!fieldErrors[id],
+    'aria-describedby': fieldErrors[id] ? `${id}-error` : undefined,
+  });
 
-      {/* Display name */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="displayName" className="ep-label">
-          Nom d&apos;affichage
-        </label>
-        <input
-          ref={displayNameRef}
-          id="displayName"
-          name="displayName"
-          type="text"
-          autoComplete="name"
-          value={displayName}
-          onChange={(e) => handleDisplayNameChange(e.target.value)}
-          aria-invalid={!!fieldErrors.displayName}
-          aria-describedby={fieldErrors.displayName ? 'displayName-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.displayName && (
-          <span id="displayName-error" className="ep-error" role="alert">
-            {fieldErrors.displayName}
-          </span>
+  return (
+    <AuthCard title="Créer un compte">
+      <form onSubmit={handleSubmit} noValidate aria-label="Formulaire d'inscription" className="ep-auth-stack">
+        {serverError && (
+          <div role="alert" aria-live="assertive" className="ep-auth-alert">
+            {serverError}
+          </div>
         )}
-      </div>
 
-      {/* Email */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="email" className="ep-label">
-          E-mail
-        </label>
-        <input
-          ref={emailRef}
-          id="email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          aria-invalid={!!fieldErrors.email}
-          aria-describedby={fieldErrors.email ? 'email-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.email && (
-          <span id="email-error" className="ep-error" role="alert">
-            {fieldErrors.email}
-          </span>
-        )}
-      </div>
-
-      {/* Username (@handle) — suggested from the display name until manually edited */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="username" className="ep-label">
-          Nom d&apos;utilisateur (@)
-        </label>
-        <div style={{ position: 'relative' }}>
-          <span
-            aria-hidden="true"
-            style={{
-              position: 'absolute',
-              left: 14,
-              top: '50%',
-              transform: 'translateY(-50%)',
-              fontWeight: 700,
-              color: 'var(--ink)',
-              pointerEvents: 'none',
-            }}
-          >
-            @
-          </span>
+        {field(
+          'displayName',
+          'Nom affiché',
           <input
-            ref={usernameRef}
-            id="username"
-            name="username"
+            ref={displayNameRef}
+            id="displayName"
+            name="displayName"
             type="text"
-            autoComplete="username"
-            spellCheck={false}
-            value={username}
-            onChange={(e) => {
-              setUsernameTouched(true);
-              setUsername(e.target.value);
-            }}
-            aria-invalid={!!fieldErrors.username}
-            aria-describedby={fieldErrors.username ? 'username-error' : undefined}
+            autoComplete="name"
+            value={displayName}
+            onChange={(e) => handleDisplayNameChange(e.target.value)}
+            {...a11y('displayName')}
             className="ep-input"
-            style={{ paddingLeft: 32 }}
-          />
-        </div>
-        {fieldErrors.username && (
-          <span id="username-error" className="ep-error" role="alert">
-            {fieldErrors.username}
-          </span>
+          />,
         )}
-      </div>
 
-      {/* Password */}
-      <div style={{ marginBottom: 18 }}>
-        <label htmlFor="password" className="ep-label">
-          Mot de passe
-        </label>
-        <input
-          ref={passwordRef}
-          id="password"
-          name="password"
-          type="password"
-          autoComplete="new-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          aria-invalid={!!fieldErrors.password}
-          aria-describedby={fieldErrors.password ? 'password-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.password && (
-          <span id="password-error" className="ep-error" role="alert">
-            {fieldErrors.password}
-          </span>
-        )}
-      </div>
-
-      {/* Confirm password — client-side check only, never sent */}
-      <div style={{ marginBottom: 28 }}>
-        <label htmlFor="confirmPassword" className="ep-label">
-          Confirmer le mot de passe
-        </label>
-        <input
-          ref={confirmPasswordRef}
-          id="confirmPassword"
-          name="confirmPassword"
-          type="password"
-          autoComplete="new-password"
-          value={confirmPassword}
-          onChange={(e) => setConfirmPassword(e.target.value)}
-          aria-invalid={!!fieldErrors.confirmPassword}
-          aria-describedby={fieldErrors.confirmPassword ? 'confirmPassword-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.confirmPassword && (
-          <span id="confirmPassword-error" className="ep-error" role="alert">
-            {fieldErrors.confirmPassword}
-          </span>
-        )}
-      </div>
-
-      {/* DR-10: required "Date de naissance" field — native date input covers accessible
-          French date entry (ponytail: platform-first, no picker library). */}
-      <div style={{ marginBottom: 24 }}>
-        <label htmlFor="birthdate" className="ep-label">
-          Date de naissance
-        </label>
-        <input
-          ref={birthdateRef}
-          id="birthdate"
-          name="birthdate"
-          type="date"
-          autoComplete="bday"
-          value={birthdate}
-          onChange={(e) => setBirthdate(e.target.value)}
-          aria-invalid={!!fieldErrors.birthdate}
-          aria-describedby={fieldErrors.birthdate ? 'birthdate-error' : undefined}
-          className="ep-input"
-        />
-        {fieldErrors.birthdate && (
-          <span id="birthdate-error" className="ep-error" role="alert">
-            {fieldErrors.birthdate}
-          </span>
-        )}
-      </div>
-
-      {/* F-13: CGU consent checkbox */}
-      <div style={{ marginBottom: 24 }}>
-        <OnBrandCheckbox
-          id="acceptCgu"
-          name="acceptCgu"
-          checked={acceptedCgu}
-          onChange={(e) => {
-            setAcceptedCgu(e.target.checked);
-            if (e.target.checked) setCguError(null);
-          }}
-          aria-describedby={cguError ? 'acceptCgu-error' : undefined}
-          style={{ alignItems: 'flex-start', fontSize: 14, lineHeight: 1.5 }}
-          label={
-            <span>
-              J&apos;accepte les{' '}
-              <a
-                href="/cgu"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: 'var(--accent)', fontWeight: 700 }}
-              >
-                Conditions générales d&apos;utilisation
-              </a>{' '}
-              (dont la{' '}
-              {/* One consent covers both: the CGU declare the Charte an integral part of them. */}
-              <a
-                href="/charte"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: 'var(--accent)', fontWeight: 700 }}
-              >
-                Charte de la communauté
-              </a>
-              ) et la{' '}
-              <a
-                href="/confidentialite"
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ color: 'var(--accent)', fontWeight: 700 }}
-              >
-                Politique de confidentialité
-              </a>
-              .
+        {field(
+          'username',
+          'Identifiant',
+          <div style={{ position: 'relative' }}>
+            <span
+              aria-hidden="true"
+              style={{ position: 'absolute', left: 13, top: '50%', transform: 'translateY(-50%)', fontSize: 13, color: 'var(--muted2)', pointerEvents: 'none' }}
+            >
+              @
             </span>
-          }
-        />
-        {cguError && (
-          <span id="acceptCgu-error" className="ep-error" role="alert">
-            {cguError}
-          </span>
+            <input
+              ref={usernameRef}
+              id="username"
+              name="username"
+              type="text"
+              autoComplete="username"
+              spellCheck={false}
+              value={username}
+              onChange={(e) => {
+                setUsernameTouched(true);
+                setUsername(e.target.value);
+              }}
+              {...a11y('username')}
+              className="ep-input"
+              style={{ paddingLeft: 27 }}
+            />
+          </div>,
+          <span style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45, marginTop: -5 }}>Formé depuis votre nom affiché.</span>,
         )}
-      </div>
 
-      <button
-        type="submit"
-        disabled={loading || !acceptedCgu}
-        className="ep-btn-primary"
-        style={{ width: '100%', fontSize: 16 }}
-      >
-        {loading ? 'Création…' : 'Créer mon compte'}
-      </button>
-    </form>
+        {field(
+          'email',
+          'E-mail',
+          <input
+            ref={emailRef}
+            id="email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            {...a11y('email')}
+            className="ep-input"
+          />,
+        )}
+
+        {field(
+          'password',
+          'Mot de passe',
+          <input
+            ref={passwordRef}
+            id="password"
+            name="password"
+            type="password"
+            autoComplete="new-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            {...a11y('password')}
+            className="ep-input"
+          />,
+        )}
+
+        {/* Client-side check only, never sent. */}
+        {field(
+          'confirmPassword',
+          'Confirmer le mot de passe',
+          <input
+            ref={confirmPasswordRef}
+            id="confirmPassword"
+            name="confirmPassword"
+            type="password"
+            autoComplete="new-password"
+            value={confirmPassword}
+            onChange={(e) => setConfirmPassword(e.target.value)}
+            {...a11y('confirmPassword')}
+            className="ep-input"
+          />,
+        )}
+
+        {/* DR-10: required — the native date input covers accessible French date entry
+            (ponytail: platform-first, no picker library). */}
+        {field(
+          'birthdate',
+          'Date de naissance',
+          <input
+            ref={birthdateRef}
+            id="birthdate"
+            name="birthdate"
+            type="date"
+            autoComplete="bday"
+            value={birthdate}
+            onChange={(e) => setBirthdate(e.target.value)}
+            {...a11y('birthdate')}
+            className="ep-input"
+          />,
+        )}
+
+        {/* F-13: CGU consent — one consent covers both: the CGU declare the charte an integral part. */}
+        <div>
+          <OnBrandCheckbox
+            id="acceptCgu"
+            name="acceptCgu"
+            checked={acceptedCgu}
+            onChange={(e) => {
+              setAcceptedCgu(e.target.checked);
+              if (e.target.checked) setCguError(null);
+            }}
+            aria-describedby={cguError ? 'acceptCgu-error' : undefined}
+            size={15}
+            style={{ alignItems: 'flex-start', fontSize: 12, lineHeight: 1.5 }}
+            label={
+              <span>
+                J&apos;accepte les{' '}
+                <a href="/cgu" target="_blank" rel="noopener noreferrer" style={consentLink}>
+                  CGU
+                </a>
+                , la{' '}
+                <a href="/charte" target="_blank" rel="noopener noreferrer" style={consentLink}>
+                  charte
+                </a>{' '}
+                et la{' '}
+                <a href="/confidentialite" target="_blank" rel="noopener noreferrer" style={consentLink}>
+                  politique de confidentialité
+                </a>
+              </span>
+            }
+          />
+          {cguError && (
+            <span id="acceptCgu-error" className="ep-error" role="alert" style={{ display: 'block' }}>
+              {cguError}
+            </span>
+          )}
+        </div>
+
+        <button type="submit" disabled={loading || !acceptedCgu} className="ep-btn-primary ep-auth-submit">
+          {loading ? 'Création…' : 'Créer mon compte'}
+        </button>
+      </form>
+    </AuthCard>
   );
 }
+
+const consentLink: React.CSSProperties = { color: 'var(--red-text)', fontWeight: 700, textDecoration: 'none' };

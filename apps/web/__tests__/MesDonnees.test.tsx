@@ -59,11 +59,11 @@ const failed: DataExportDto = {
 describe('MesDonnees — export block', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('idle: shows "Télécharger mes données" button', async () => {
+  it('idle: shows the « Demander » export button', async () => {
     vi.mocked(api.getDataExport).mockResolvedValue(idle);
     render(<MesDonnees />);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /télécharger mes données/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /demander l'export de mes données/i })).toBeInTheDocument();
     });
   });
 
@@ -74,8 +74,8 @@ describe('MesDonnees — export block', () => {
     const user = userEvent.setup();
     render(<MesDonnees />);
 
-    await waitFor(() => screen.getByRole('button', { name: /télécharger mes données/i }));
-    await user.click(screen.getByRole('button', { name: /télécharger mes données/i }));
+    await waitFor(() => screen.getByRole('button', { name: /demander l'export de mes données/i }));
+    await user.click(screen.getByRole('button', { name: /demander l'export de mes données/i }));
 
     await waitFor(() => {
       expect(api.requestDataExport).toHaveBeenCalledOnce();
@@ -88,7 +88,7 @@ describe('MesDonnees — export block', () => {
     render(<MesDonnees />);
     await waitFor(() => {
       expect(screen.getByText(/export en cours de préparation/i)).toBeInTheDocument();
-      expect(screen.getByText(/vous serez notifié/i)).toBeInTheDocument();
+      expect(screen.getByText(/vous recevrez une notification/i)).toBeInTheDocument();
     });
   });
 
@@ -119,7 +119,7 @@ describe('MesDonnees — export block', () => {
     render(<MesDonnees />);
     await waitFor(() => {
       expect(screen.getByText(/le lien a expiré/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /télécharger mes données/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /demander l'export de mes données/i })).toBeInTheDocument();
     });
   });
 
@@ -128,7 +128,7 @@ describe('MesDonnees — export block', () => {
     render(<MesDonnees />);
     await waitFor(() => {
       expect(screen.getByText(/une erreur est survenue/i)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /télécharger mes données/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /demander l'export de mes données/i })).toBeInTheDocument();
     });
   });
 });

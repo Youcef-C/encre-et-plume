@@ -1,10 +1,10 @@
 'use client';
 
-// DR-4 — "Plein écran" immersive mode's minimal bottom control bar (story update, 2026-07-04).
-// Overlaid on the stage while the topbar + both asides are unmounted: page counter + prev/next
-// + slider (reuses ReaderNav as-is), a compact "★ MES FAVORIS" quick-switch (reuses the same
-// FavoritesMenu as the topbar dropdown), a compact chapter switch (reuses ChapterAside's
-// ChapterRows — same lock/paywall semantics), and the control to exit the mode.
+// DR-4 — "Plein écran" immersive mode's bottom control bar (redesign P3 « barre flottante pleine
+// largeur »): « Favoris ▾ » (the same FavoritesMenu as the top bar), « Ch. N ▾ » (ChapterAside's
+// ChapterRows — same lock/paywall semantics), ‹ track N / M › (ReaderNav), « Sens ⇄ » and
+// « Quitter ». Overlaid on the stage while the top bar + both asides are unmounted. Both menus are
+// anchored out of the bar (useAnchoredPopover), never position:absolute inside it.
 //
 // Auto-hide (story update, 2026-07-04): after ~2.8s with no pointer move / key press / touch,
 // the bar fades out (instantly under prefers-reduced-motion — see .ep-immersive-bar in
@@ -14,7 +14,8 @@
 // mid-Tab — `shown` is true whenever either is true.
 import { useEffect, useRef, useState } from 'react';
 import type { FavoriteWorkDto, WorkChapterDto } from '@encre-et-plume/shared';
-import { StarIcon, CaretDownIcon, XIcon } from '../icons';
+import { CaretDownIcon } from '../icons';
+import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import FavoritesMenu from './FavoritesMenu';
 import { ChapterRows } from './ChapterAside';
 import ReaderNav from './ReaderNav';
@@ -30,32 +31,42 @@ type Props = {
   onPrev: () => void;
   onNext: () => void;
   onSetPage: (page: number) => void;
+  workSlug: string;
   favorites: FavoriteWorkDto[];
   signedIn: boolean;
   chapters: WorkChapterDto[];
   currentChapterNumber: number;
   onLoadChapter: (chapter: WorkChapterDto) => void;
   onOpenPaywall: (chapter: WorkChapterDto) => void;
-  /** Flip the reading direction (RTL⇄LTR) — same handler the Topbar's ⇄ switch uses. */
+  /** Flip the reading direction (RTL⇄LTR) — same handler the Topbar's « Sens » switch uses. */
   onToggleDirection: () => void;
   onExitFullscreen: () => void;
 };
 
-const switchBtn: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  fontSize: 12,
-  fontWeight: 700,
-  color: '#fff',
-  background: '#2c261f',
-  border: '2px solid #4a4239',
-  borderRadius: 6,
-  padding: '10px 12px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+/** A bar switch (« Favoris ▾ », « Ch. N ▾ ») whose panel is anchored out of the bar (top layer). */
+function BarMenu({ label, width, panelStyle, children }: { label: React.ReactNode; width: number; panelStyle?: React.CSSProperties; children: (close: () => void) => React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
+    open,
+    (restoreFocus) => {
+      setOpen(false);
+      if (restoreFocus) triggerRef.current?.focus();
+    },
+    { width },
+  );
+  return (
+    <div ref={rootRef} style={{ position: 'relative' }}>
+      <button ref={triggerRef} type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="ep-rd-tool ep-rd-tool--plain ep-rd-tap">
+        {label} <CaretDownIcon size={11} />
+      </button>
+      {open && (
+        <div ref={panelRef} style={{ ...anchoredPanelStyle(pos, width), ...panelStyle }}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export default function ImmersiveBar({
   page,
@@ -65,6 +76,7 @@ export default function ImmersiveBar({
   onPrev,
   onNext,
   onSetPage,
+  workSlug,
   favorites,
   signedIn,
   chapters,
@@ -74,8 +86,6 @@ export default function ImmersiveBar({
   onToggleDirection,
   onExitFullscreen,
 }: Props) {
-  const [favOpen, setFavOpen] = useState(false);
-  const [chapOpen, setChapOpen] = useState(false);
   const [visible, setVisible] = useState(true);
   const [focusWithin, setFocusWithin] = useState(false);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -124,92 +134,66 @@ export default function ImmersiveBar({
         zIndex: 12,
         display: 'flex',
         alignItems: 'center',
-        gap: 10,
-        padding: '10px 16px',
-        background: 'rgba(34,29,24,.94)',
-        borderTop: '2px solid #4a4239',
-        // Soft scrim blending the opaque bar into the manga art above it (the "bottom gradient
-        // scrim" manga readers commonly use for legibility), cheaper than a second gradient layer.
-        boxShadow: '0 -28px 36px -20px rgba(0,0,0,.55)',
-        color: '#f1ece1',
+        gap: 9,
+        padding: '11px 16px',
+        background: 'color-mix(in srgb, var(--bar) 94%, transparent)',
+        borderTop: '1px solid var(--bar-line)',
+        color: 'var(--bar-text)',
         flexWrap: 'wrap',
       }}
     >
-      <span style={{ position: 'relative' }}>
-        <button type="button" onClick={() => setFavOpen((v) => !v)} aria-expanded={favOpen} style={switchBtn}>
-          <StarIcon size={13} /> Favoris <CaretDownIcon size={11} />
-        </button>
-        {favOpen && (
-          <div style={{ position: 'absolute', bottom: 48, left: 0, zIndex: 60 }}>
-            <FavoritesMenu favorites={favorites} signedIn={signedIn} />
-          </div>
-        )}
-      </span>
+      {/* « Le même menu apparaît dans la barre du mode plein écran » — the top bar's favorites menu. */}
+      <BarMenu label="Favoris" width={258}>
+        {() => <FavoritesMenu favorites={favorites} signedIn={signedIn} workSlug={workSlug} />}
+      </BarMenu>
 
-      <span style={{ position: 'relative' }}>
-        <button type="button" onClick={() => setChapOpen((v) => !v)} aria-expanded={chapOpen} style={switchBtn}>
-          Ch. {currentChapterNumber} <CaretDownIcon size={11} />
-        </button>
-        {chapOpen && (
-          <div
-            style={{
-              position: 'absolute',
-              bottom: 48,
-              left: 0,
-              zIndex: 60,
-              width: 184,
-              maxHeight: 240,
-              overflowY: 'auto',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 5,
-              background: '#221d18',
-              border: '3px solid #4a4239',
-              borderRadius: 8,
-              boxShadow: '5px 5px 0 rgba(0,0,0,.5)',
-              padding: 8,
+      <BarMenu
+        label={`Ch. ${currentChapterNumber}`}
+        width={216}
+        panelStyle={{ background: 'var(--bar)', border: '1px solid var(--bar-line)', maxHeight: 280, overflowY: 'auto', padding: 8, display: 'flex', flexDirection: 'column', gap: 5 }}
+      >
+        {(close) => (
+          <ChapterRows
+            chapters={chapters}
+            currentChapterNumber={currentChapterNumber}
+            onLoadChapter={(chapter) => {
+              close();
+              onLoadChapter(chapter);
             }}
-          >
-            <ChapterRows
-              chapters={chapters}
-              currentChapterNumber={currentChapterNumber}
-              onLoadChapter={(chapter) => {
-                setChapOpen(false);
-                onLoadChapter(chapter);
-              }}
-              onOpenPaywall={(chapter) => {
-                setChapOpen(false);
-                onOpenPaywall(chapter);
-              }}
-            />
-          </div>
+            onOpenPaywall={(chapter) => {
+              close();
+              onOpenPaywall(chapter);
+            }}
+          />
         )}
-      </span>
+      </BarMenu>
 
       <div style={{ flex: '1 1 200px', minWidth: 160 }}>
         <ReaderNav direction={direction} page={page} totalPages={totalPages} step={step} onPrev={onPrev} onNext={onNext} onSetPage={onSetPage} />
       </div>
 
-      {/* Reading-direction ⇄ switch — the Topbar's switch is unmounted in fullscreen, so it lives
-          here too. Pressed = RTL (Droite→Gauche); the accessible name announces the current sense. */}
+      {/* Reading-direction switch — the Topbar's is unmounted in fullscreen, so it lives here too.
+          Pressed = RTL; the accessible name announces the current sense. */}
       <button
         type="button"
         onClick={onToggleDirection}
         aria-pressed={direction === 'rtl'}
         aria-label={`Sens de lecture : ${direction === 'rtl' ? 'droite à gauche' : 'gauche à droite'}`}
         title={`Sens de lecture : ${direction === 'rtl' ? 'droite à gauche' : 'gauche à droite'}`}
-        style={{ ...switchBtn, background: direction === 'rtl' ? 'var(--accent)' : switchBtn.background, fontSize: 16 }}
+        className="ep-btn-primary ep-rd-tap"
+        style={{ fontSize: 12, padding: '7px 10px', whiteSpace: 'nowrap' }}
       >
-        ⇄
+        Sens ⇄
       </button>
 
       <button
         type="button"
         onClick={onExitFullscreen}
         aria-label="Quitter le plein écran"
-        style={{ ...switchBtn, background: 'var(--accent)', border: '2px solid #fff' }}
+        className="ep-btn-primary ep-rd-ring ep-rd-tap"
+        style={{ fontSize: 12, padding: '7px 10px' }}
       >
-        <XIcon size={13} /> Quitter le plein écran
+        Quitter
       </button>
     </div>
   );

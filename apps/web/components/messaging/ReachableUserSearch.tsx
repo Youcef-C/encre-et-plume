@@ -10,24 +10,14 @@
 // Contacts-DM follow-up (2026-07-26): an EMPTY query is the idle state — it lists the caller's
 // contacts under a "Vos contacts" caption, and contacts found by a real query rank first and carry a
 // "Contact" tag. That is what keeps contacts one click away now the Contacts dropdown is gone.
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+// Redesign P7 « Nouvelle conversation »: a surface2 field, then unboxed candidate rows (24px halftone
+// disc, bold name, an « Ajouter » pill on the right).
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { ReachableUser } from '@encre-et-plume/shared';
 import { searchAccounts } from '../../lib/api';
+import { dotAvatar } from '../oeuvre/Sidebar';
 
-function avatarDisc(url: string | null): React.CSSProperties {
-  return {
-    width: 28,
-    height: 28,
-    flex: 'none',
-    borderRadius: '50%',
-    border: '2px solid var(--ink)',
-    display: 'block',
-    // Halftone-dot fallback when there is no avatar (matches the roster / brand texture).
-    background: url
-      ? `center/cover url(${url})`
-      : 'radial-gradient(var(--ink) 1.4px, transparent 1.5px) 0 0/7px 7px, var(--tone)',
-  };
-}
+const note: React.CSSProperties = { margin: 0, padding: '4px 0', fontSize: 12, color: 'var(--muted2)', lineHeight: 1.45 };
 
 export default function ReachableUserSearch({
   excludeIds,
@@ -116,7 +106,7 @@ export default function ReachableUserSearch({
   }
 
   return (
-    <div style={{ border: '2px solid var(--ink)', borderRadius: 8, overflow: 'hidden' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
       <input
         value={query}
         onChange={(e) => setQuery(e.target.value)}
@@ -128,39 +118,24 @@ export default function ReachableUserSearch({
         aria-expanded={open && suggestions.length > 0}
         aria-activedescendant={open && active ? `${listId}-${active.id}` : undefined}
         placeholder={placeholder}
-        style={{
-          width: '100%',
-          border: 'none',
-          borderRadius: 0,
-          borderBottom: open ? '2px solid var(--border)' : 'none',
-          padding: '9px 12px',
-          fontSize: 13,
-          fontFamily: 'inherit',
-          background: 'var(--paper)',
-          color: 'var(--ink)',
-          boxSizing: 'border-box',
-          outline: 'none',
-        }}
+        className="ep-input"
+        style={{ fontSize: 12 }}
       />
-      {idleEmpty && (
-        <p style={{ margin: 0, padding: '9px 12px', fontSize: 12, color: 'var(--ink2)', lineHeight: 1.45, background: 'var(--paper)' }}>
-          Aucun contact pour l’instant — cherchez un nom ci-dessus.
-        </p>
-      )}
+      {idleEmpty && <p style={note}>Aucun contact pour l’instant. Cherchez un nom ci-dessus.</p>}
       {open && q.length === 0 && suggestions.length > 0 && (
-        <p aria-hidden="true" style={{ margin: 0, padding: '7px 12px 5px', fontSize: 11, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.04em', textTransform: 'uppercase', background: 'var(--paper)' }}>
+        <p aria-hidden="true" style={{ margin: '2px 0 0', fontSize: 10, fontWeight: 700, color: 'var(--muted2)', letterSpacing: '.14em', textTransform: 'uppercase' }}>
           Vos contacts
         </p>
       )}
       {open && (
         <ul id={listId} role="listbox" aria-label={label} style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 200, overflow: 'auto' }}>
           {loading && q.length > 0 && (
-            <li aria-hidden="true" style={{ padding: '9px 12px', fontSize: 13, color: 'var(--ink2)' }}>
+            <li aria-hidden="true" style={note}>
               Recherche…
             </li>
           )}
           {!loading && q.length > 0 && suggestions.length === 0 && (
-            <li aria-hidden="true" style={{ padding: '9px 12px', fontSize: 13, color: 'var(--ink2)' }}>
+            <li aria-hidden="true" style={note}>
               Aucun résultat
             </li>
           )}
@@ -178,37 +153,38 @@ export default function ReachableUserSearch({
                 display: 'flex',
                 alignItems: 'center',
                 gap: 9,
-                padding: '9px 12px',
+                padding: '3px 4px',
                 cursor: 'pointer',
-                minHeight: 44,
-                background: i === activeIdx ? 'var(--accent)' : 'transparent',
-                color: i === activeIdx ? '#fff' : 'var(--ink)',
-                borderBottom: '1.5px solid var(--border)',
+                minHeight: 36,
+                borderRadius: 4,
+                // The keyboard-active row reads as hovered (the pill darkens too), never as a red fill.
+                background: i === activeIdx ? 'var(--surface2)' : 'transparent',
+                color: 'var(--ink)',
               }}
             >
-              <span aria-hidden="true" style={avatarDisc(u.avatarUrl)} />
-              <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <span aria-hidden="true" style={dotAvatar(24, u.avatarUrl)} />
+              <span style={{ minWidth: 0, fontSize: 12, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                 {u.name}
               </span>
               {u.isContact && q.length > 0 && (
                 // Ranking made visible: contacts come first in the results, and say so.
-                <span
-                  style={{
-                    flex: 'none',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    letterSpacing: '.04em',
-                    textTransform: 'uppercase',
-                    border: `1.5px solid ${i === activeIdx ? '#fff' : 'var(--ink)'}`,
-                    borderRadius: 999,
-                    padding: '1px 7px',
-                  }}
-                >
+                <span style={{ flex: 'none', fontSize: 9, fontWeight: 700, background: 'var(--chip)', borderRadius: 4, padding: '1px 5px' }}>
                   Contact
                 </span>
               )}
-              <span aria-hidden="true" style={{ fontSize: 13, fontWeight: 700, opacity: 0.8 }}>
-                ＋
+              <span
+                aria-hidden="true"
+                style={{
+                  marginLeft: 'auto',
+                  flex: 'none',
+                  fontSize: 11,
+                  fontWeight: 700,
+                  border: `1px solid ${i === activeIdx ? 'var(--ink)' : 'var(--line)'}`,
+                  borderRadius: 4,
+                  padding: '5px 9px',
+                }}
+              >
+                Ajouter
               </span>
             </li>
           ))}

@@ -15,7 +15,7 @@ import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { verifySessionToken } from '../auth/session-token';
 import { isMemberOf } from './projects.service';
-import { hasGroupPermission } from './members.service';
+import { GROUP_GATE_CREATORS, hasGroupPermission } from './members.service';
 
 /** Parse a single cookie value from a raw Cookie header (mirrors MessagingGateway — no dep). */
 function readCookie(header: string | undefined, name: string): string | undefined {
@@ -87,25 +87,14 @@ export class EditorGateway implements OnGatewayInit {
   @SubscribeMessage(EDITOR_WS_EVENTS.join)
   async handleJoin(@ConnectedSocket() socket: Socket, @MessageBody() body: WsEditorJoin): Promise<void> {
     const accountId = socket.data['accountId'] as string | undefined;
-    if (!accountId || !body?.pageId) return;
+    if (!accountId || (!body?.pageId && !body?.chapterId)) return;
 
-    const page = await this.prisma.page.findUnique({
-      where: { id: body.pageId },
-      select: {
-        id: true,
-        projectId: true,
-        project: {
-          select: {
-            ownerId: true,
-            work: { select: { creators: { select: { accountId: true, groupRole: true, permissions: true } } } },
-          },
-        },
-      },
-    });
+    // The project gates come from the planche — or, Studio 2B, from the chapter (via its work).
+    const scope = body.pageId ? await this.pageScope(body.pageId) : await this.chapterScope(body.chapterId!);
     // Membership gate — a non-member never joins the room (silent, no existence probe).
-    if (!page || !isMemberOf(page.project as never, accountId)) return;
+    if (!scope || !isMemberOf(scope.project as never, accountId)) return;
     // CS-10 write gate — a member without « Écriture » joins read-only (presence still works).
-    const canWrite = hasGroupPermission(page.project as never, accountId, 'ecriture');
+    const canWrite = hasGroupPermission(scope.project as never, accountId, 'ecriture');
     socket.data['canWrite'] = canWrite;
 
     // D9 — explicit assetId opens a CHOSEN scenario/texte asset room. Invalid (foreign project / wrong
@@ -113,14 +102,18 @@ export class EditorGateway implements OnGatewayInit {
     let asset: { id: string } | null;
     if (body.assetId) {
       asset = await this.prisma.asset.findFirst({
-        where: { id: body.assetId, projectId: page.projectId, type: { in: ['scenario', 'texte'] } },
+        where: { id: body.assetId, projectId: scope.projectId, type: { in: ['scenario', 'texte'] } },
         select: { id: true },
       });
       if (!asset) return;
-    } else {
+    } else if (body.pageId) {
       asset = await this.findLinkedScenarioAsset(body.pageId);
+    } else {
+      // The chapter scenario is created by its first GET; until then there is nothing to join.
+      asset = await this.prisma.asset.findFirst({ where: { chapterId: body.chapterId!, kind: 'scenario' }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+      if (!asset) return;
     }
-    const room = asset ? assetRoom(asset.id) : pageRoom(body.pageId);
+    const room = asset ? assetRoom(asset.id) : pageRoom(body.pageId!);
     socket.data['editorRoom'] = room;
     await socket.join(room);
 
@@ -194,6 +187,22 @@ export class EditorGateway implements OnGatewayInit {
     const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId }, select: { id: true } });
     if (!doc) return;
     await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
+  }
+
+  private static readonly GATE = {
+    ownerId: true,
+    work: { select: { creators: GROUP_GATE_CREATORS } },
+  } as const;
+
+  private async pageScope(pageId: string) {
+    const page = await this.prisma.page.findUnique({ where: { id: pageId }, select: { projectId: true, project: { select: EditorGateway.GATE } } });
+    return page ? { projectId: page.projectId, project: page.project } : null;
+  }
+
+  private async chapterScope(chapterId: string) {
+    const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { workId: true } });
+    const project = chapter ? await this.prisma.project.findFirst({ where: { workId: chapter.workId }, select: { id: true, ...EditorGateway.GATE } }) : null;
+    return project ? { projectId: project.id, project } : null;
   }
 
   /** First scenario link (createdAt asc); falls back to a texte link — mirrors the modal's Scénario section. */

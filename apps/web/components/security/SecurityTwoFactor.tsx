@@ -1,7 +1,9 @@
 'use client';
 
-// F-18: Security block — 2FA enable/disable flow (TOTP, strictly opt-in).
-// Self-contained so F-19 can re-home it without edits.
+// F-18: Security row — 2FA enable/disable flow (TOTP, strictly opt-in).
+// P14 redesign: one zebra row (« Double authentification » → Activer); the setup / backup-code steps
+// unfold under it, and the disable confirmation is the P14 modal frame. Rendered as a fragment so
+// the row stays a sibling of the other Sécurité rows.
 
 import { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
@@ -13,6 +15,7 @@ import {
 } from '../../lib/api';
 import type { ApiError, TwoFactorSetupResponse } from '@encre-et-plume/shared';
 import { TWO_FACTOR_INVALID_CODE } from '@encre-et-plume/shared';
+import { XIcon } from '../icons';
 
 type TfaState = 'loading' | 'disabled' | 'setup' | 'codes' | 'enabled';
 
@@ -136,122 +139,106 @@ export default function SecurityTwoFactor() {
   };
 
   if (tfaState === 'loading') {
-    return (
-      <div
-        className="ep-skeleton-delayed"
-        aria-hidden="true"
-        style={{ height: 40, background: 'var(--tone)', borderRadius: 6 }}
-      />
-    );
+    return <div className="ep-set-skel ep-skeleton-delayed" aria-hidden="true" />;
   }
 
+  const on = tfaState === 'enabled' || tfaState === 'codes';
+
   return (
-    <div>
-      {/* Status badge */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          flexWrap: 'wrap',
-          gap: 12,
-          marginBottom: 16,
-        }}
-      >
-        <p style={{ margin: 0, fontSize: 14, color: 'var(--ink2)' }}>
-          Statut :{' '}
-          <strong style={{ color: tfaState === 'enabled' ? 'var(--ink)' : 'var(--ink2)' }}>
-            {tfaState === 'enabled' || tfaState === 'codes' ? 'Activée' : 'Désactivée'}
-          </strong>
-        </p>
-
-        {tfaState === 'disabled' && (
-          <button
-            type="button"
-            className="ep-btn-primary"
-            onClick={() => void handleSetup()}
-            disabled={setupLoading}
-            style={{ fontSize: 14, padding: '10px 18px', minHeight: 44 }}
-          >
-            {setupLoading ? 'Chargement…' : 'Activer'}
-          </button>
-        )}
-
-        {tfaState === 'enabled' && (
-          <button
-            ref={disableTriggerRef}
-            type="button"
-            className="ep-btn-secondary"
-            onClick={() => setDisableOpen(true)}
-            style={{ fontSize: 14, padding: '10px 18px', minHeight: 44 }}
-          >
-            Désactiver
-          </button>
-        )}
+    <>
+      {/* P14 row: « Double authentification » → Activer (red) / Désactiver */}
+      <div className="ep-set-row">
+        <span className="ep-set-text">
+          <h3 className="ep-set-title">Double authentification</h3>
+          <span className="ep-set-desc">
+            Application d’authentification : <b style={{ color: on ? 'var(--ink)' : 'var(--muted2)' }}>{on ? 'Activée' : 'Désactivée'}</b>
+          </span>
+        </span>
+        <span className="ep-set-ctl">
+          {tfaState === 'disabled' && (
+            <button
+              type="button"
+              className="ep-btn-compact ep-btn-compact--primary"
+              onClick={() => void handleSetup()}
+              disabled={setupLoading}
+            >
+              {setupLoading ? 'Chargement…' : 'Activer'}
+            </button>
+          )}
+          {tfaState === 'enabled' && (
+            <button
+              ref={disableTriggerRef}
+              type="button"
+              className="ep-btn-compact ep-btn-compact--secondary"
+              onClick={() => setDisableOpen(true)}
+            >
+              Désactiver
+            </button>
+          )}
+        </span>
       </div>
 
       {/* ── Setup step: QR + manual secret + confirm code ── */}
       {tfaState === 'setup' && setupData && (
-        <div>
-          <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 16px' }}>
+        <div className="ep-set-panel">
+          <p style={{ margin: 0 }}>
             Scannez ce QR code avec votre application TOTP (Authy, Google Authenticator, etc.)
             ou saisissez le secret manuellement.
           </p>
 
-          {/* QR code */}
           {qrUrl && (
-            <div style={{ marginBottom: 16 }}>
-              {/* eslint-disable-next-line @next/next/no-img-element -- CLAUDE.md: no next/image; plain <img> required */}
-              <img
-                src={qrUrl}
-                alt="QR code d'activation 2FA"
-                aria-label="QR code"
-                width={200}
-                height={200}
-                style={{ border: '2px solid var(--border)', borderRadius: 4, display: 'block' }}
-              />
-            </div>
+            // eslint-disable-next-line @next/next/no-img-element -- CLAUDE.md: no next/image; plain <img> required
+            <img
+              src={qrUrl}
+              alt="QR code d'activation 2FA"
+              aria-label="QR code"
+              width={200}
+              height={200}
+              style={{ border: '1px solid var(--line)', borderRadius: 4, display: 'block', background: '#fff' }}
+            />
           )}
 
           {/* Copyable secret — a11y text alternative */}
           <div
             style={{
-              marginBottom: 20,
-              background: 'var(--tone)',
-              borderRadius: 6,
-              padding: '12px 16px',
+              background: 'var(--surface2)',
+              border: '1px solid var(--line)',
+              borderRadius: 4,
+              padding: '9px 11px',
               display: 'flex',
               alignItems: 'center',
-              gap: 12,
+              gap: 10,
               flexWrap: 'wrap',
+              maxWidth: 420,
             }}
           >
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--ink2)' }}>Secret :</p>
+            <span style={{ color: 'var(--muted2)' }}>Secret :</span>
             <code
               style={{
                 fontFamily: 'var(--font-mono)',
-                fontSize: 14,
+                fontSize: 13,
                 letterSpacing: '0.1em',
+                color: 'var(--ink)',
                 userSelect: 'all',
                 flex: 1,
+                minWidth: 0,
+                overflowWrap: 'anywhere',
               }}
             >
               {setupData.secret}
             </code>
             <button
               type="button"
-              className="ep-btn-secondary"
+              className="ep-btn-compact ep-btn-compact--secondary"
               onClick={() => void navigator.clipboard.writeText(setupData.secret)}
-              style={{ fontSize: 12, padding: '6px 12px' }}
               aria-label="Copier le secret"
             >
               Copier
             </button>
           </div>
 
-          {/* Confirm code form */}
           <form onSubmit={(e) => void handleConfirm(e)} noValidate>
-            <div style={{ marginBottom: 14 }}>
+            <div>
               <label htmlFor="totp-confirm-code" className="ep-label">
                 Code de vérification
               </label>
@@ -269,53 +256,42 @@ export default function SecurityTwoFactor() {
               />
             </div>
             {confirmError && (
-              <p role="alert" className="ep-error" style={{ marginBottom: 10 }}>
+              <p role="alert" className="ep-error" style={{ margin: 0 }}>
                 {confirmError}
               </p>
             )}
-            <button
-              type="submit"
-              className="ep-btn-primary"
-              disabled={confirmCode.length < 6}
-              style={{ fontSize: 14, padding: '10px 18px', minHeight: 44 }}
-            >
-              Confirmer
-            </button>
+            <div>
+              <button type="submit" className="ep-btn-primary" disabled={confirmCode.length < 6}>
+                Confirmer
+              </button>
+            </div>
           </form>
         </div>
       )}
 
       {/* ── Backup codes (shown once) ── */}
       {tfaState === 'codes' && (
-        <div>
-          <div
+        <div className="ep-set-panel">
+          <p
             style={{
-              background: 'var(--accent-soft)',
-              border: '2px solid var(--accent)',
-              borderRadius: 6,
-              padding: '14px 18px',
-              marginBottom: 16,
+              margin: 0,
+              padding: '9px 11px',
+              borderRadius: 4,
+              background: 'var(--red-soft)',
+              color: 'var(--red-text)',
+              fontWeight: 700,
             }}
           >
-            <p
-              style={{
-                margin: 0,
-                fontWeight: 700,
-                fontSize: 14,
-                color: 'var(--accent)',
-              }}
-            >
-              Conservez-les précieusement — ils ne seront plus affichés.
-            </p>
-          </div>
+            Conservez-les précieusement : ils ne seront plus affichés.
+          </p>
           <ul
             style={{
               listStyle: 'none',
               padding: 0,
-              margin: '0 0 20px',
+              margin: 0,
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))',
-              gap: 8,
+              gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))',
+              gap: 7,
             }}
           >
             {backupCodes.map((code) => (
@@ -323,11 +299,13 @@ export default function SecurityTwoFactor() {
                 key={code}
                 style={{
                   fontFamily: 'var(--font-mono)',
-                  fontSize: 14,
+                  fontSize: 13,
                   letterSpacing: '0.08em',
-                  background: 'var(--tone)',
+                  color: 'var(--ink)',
+                  background: 'var(--surface2)',
+                  border: '1px solid var(--line)',
                   borderRadius: 4,
-                  padding: '8px 12px',
+                  padding: '7px 10px',
                   userSelect: 'all',
                   textAlign: 'center',
                 }}
@@ -336,125 +314,106 @@ export default function SecurityTwoFactor() {
               </li>
             ))}
           </ul>
-          <button
-            type="button"
-            className="ep-btn-primary"
-            onClick={handleAckCodes}
-            style={{ fontSize: 14, padding: '10px 18px', minHeight: 44 }}
-          >
-            J&apos;ai enregistré mes codes
-          </button>
+          <div>
+            <button type="button" className="ep-btn-primary" onClick={handleAckCodes}>
+              J&apos;ai enregistré mes codes
+            </button>
+          </div>
         </div>
       )}
 
-      {/* ── Disable modal ── */}
+      {/* ── Disable modal (the P14 modal frame: 1px ink, small Anton title + close, grey footer) ── */}
       {disableOpen && (
         <>
           <div
             aria-hidden="true"
+            className="ep-set-scrim"
             onClick={() => { if (!disableLoading) setDisableOpen(false); }}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(22,19,15,0.65)',
-              zIndex: 60,
-            }}
           />
           <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="disable-2fa-title"
+            className="ep-set-modal"
             onKeyDown={(e) => {
               if (e.key === 'Escape' && !disableLoading) setDisableOpen(false);
               trapFocus(e, dialogRef);
             }}
-            style={{
-              position: 'fixed',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%,-50%)',
-              zIndex: 61,
-              width: 'min(440px, calc(100vw - 32px))',
-              background: 'var(--card)',
-              border: '3px solid var(--ink)',
-              borderRadius: 8,
-              boxShadow: '6px 6px 0 var(--shadow)',
-              padding: '28px 32px',
-            }}
           >
-            <h2
-              id="disable-2fa-title"
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 18,
-                margin: '0 0 14px',
-                color: 'var(--ink)',
-              }}
-            >
-              Désactiver la double authentification
-            </h2>
-            <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 20px' }}>
-              Saisissez votre mot de passe et un code TOTP ou de secours pour confirmer.
-            </p>
-            <form onSubmit={(e) => void handleDisable(e)} noValidate>
-              <div style={{ marginBottom: 14 }}>
-                <label htmlFor="disable-2fa-password" className="ep-label">
-                  Mot de passe
-                </label>
-                <input
-                  id="disable-2fa-password"
-                  type="password"
-                  autoComplete="current-password"
-                  value={disablePassword}
-                  onChange={(e) => setDisablePassword(e.target.value)}
-                  className="ep-input"
-                  required
-                />
-              </div>
-              <div style={{ marginBottom: 14 }}>
-                <label htmlFor="disable-2fa-code" className="ep-label">
-                  Code de vérification
-                </label>
-                <input
-                  id="disable-2fa-code"
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  value={disableCode}
-                  onChange={(e) => setDisableCode(e.target.value)}
-                  className="ep-input"
-                  required
-                />
-              </div>
-              {disableError && (
-                <p role="alert" className="ep-error" style={{ marginBottom: 10 }}>
-                  {disableError}
+            <div className="ep-set-modal-head">
+              <h2 id="disable-2fa-title">Désactiver la double authentification</h2>
+              <button
+                type="button"
+                className="ep-set-modal-x"
+                aria-label="Fermer"
+                onClick={() => setDisableOpen(false)}
+                disabled={disableLoading}
+              >
+                <XIcon size={14} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleDisable(e)} noValidate style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+              <div className="ep-set-modal-body">
+                <p style={{ margin: 0 }}>
+                  Saisissez votre mot de passe et un code TOTP ou de secours pour confirmer.
                 </p>
-              )}
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button
-                  type="submit"
-                  className="ep-btn-primary"
-                  disabled={disableLoading || !disablePassword || !disableCode}
-                  style={{ flex: 1, fontSize: 14 }}
-                >
-                  {disableLoading ? 'Désactivation…' : 'Confirmer la désactivation'}
-                </button>
+                <div>
+                  <label htmlFor="disable-2fa-password" className="ep-label">
+                    Mot de passe
+                  </label>
+                  <input
+                    id="disable-2fa-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={disablePassword}
+                    onChange={(e) => setDisablePassword(e.target.value)}
+                    className="ep-input"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="disable-2fa-code" className="ep-label">
+                    Code de vérification
+                  </label>
+                  <input
+                    id="disable-2fa-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    value={disableCode}
+                    onChange={(e) => setDisableCode(e.target.value)}
+                    className="ep-input"
+                    required
+                  />
+                </div>
+                {disableError && (
+                  <p role="alert" className="ep-error" style={{ margin: 0 }}>
+                    {disableError}
+                  </p>
+                )}
+              </div>
+              <div className="ep-set-modal-foot">
                 <button
                   type="button"
                   className="ep-btn-secondary"
                   onClick={() => setDisableOpen(false)}
                   disabled={disableLoading}
-                  style={{ flex: 1, fontSize: 14 }}
                 >
                   Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="ep-btn-primary"
+                  disabled={disableLoading || !disablePassword || !disableCode}
+                >
+                  {disableLoading ? 'Désactivation…' : 'Confirmer la désactivation'}
                 </button>
               </div>
             </form>
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }

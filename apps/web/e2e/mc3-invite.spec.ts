@@ -60,10 +60,12 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
   test('MC3-E1: partner card → modal → project picker → message → send → success', async ({ page }) => {
     await loginAsCamille(page);
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
 
     const theoCard = trouverGrid(page).locator('li').filter({ hasText: 'Théo M.' });
-    await theoCard.getByRole('button', { name: 'Proposer une collaboration à Théo M.' }).click();
+    // Redesign P4: "Proposer" lives in the card's "⋯" menu.
+    await theoCard.getByRole('button', { name: 'Actions pour Théo M.' }).click();
+    await theoCard.getByRole('menuitem', { name: 'Proposer une collaboration à Théo M.' }).click();
 
     const dialog = page.getByRole('dialog', { name: /Inviter Théo M\./ });
     await expect(dialog).toBeVisible();
@@ -108,10 +110,12 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
   test('MC3-E2: duplicate pending invite disables send with the French error', async ({ page }) => {
     await loginAsCamille(page);
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
 
     const theoCard = trouverGrid(page).locator('li').filter({ hasText: 'Théo M.' });
-    await theoCard.getByRole('button', { name: 'Proposer une collaboration à Théo M.' }).click();
+    // Redesign P4: "Proposer" lives in the card's "⋯" menu.
+    await theoCard.getByRole('button', { name: 'Actions pour Théo M.' }).click();
+    await theoCard.getByRole('menuitem', { name: 'Proposer une collaboration à Théo M.' }).click();
 
     const dialog = page.getByRole('dialog', { name: /Inviter Théo M\./ });
     const sendButton = dialog.getByRole('button', { name: "Envoyer l'invitation" });
@@ -185,10 +189,12 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/trouver');
-      await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
 
       const theoCard = trouverGrid(page).locator('li').filter({ hasText: 'Théo M.' });
-      await theoCard.getByRole('button', { name: 'Proposer une collaboration à Théo M.' }).click();
+      // Redesign P4: "Proposer" lives in the card's "⋯" menu.
+    await theoCard.getByRole('button', { name: 'Actions pour Théo M.' }).click();
+    await theoCard.getByRole('menuitem', { name: 'Proposer une collaboration à Théo M.' }).click();
       const dialog = page.getByRole('dialog', { name: /Inviter Théo M\./ });
       await expect(dialog).toBeVisible();
 
@@ -258,7 +264,7 @@ test.describe('MC-3 delta — Mode A multi-recipient picker (mc8-contacts-fixtur
     await expect(dialog.getByRole('button', { name: /^Contacts$/ })).toHaveCount(0);
     await dialog.getByRole('option', { name: /Léa B\./ }).click();
     await dialog.getByRole('option', { name: /Hugo D\./ }).click();
-    const chips = dialog.getByRole('list', { name: 'Destinataires sélectionnés' });
+    const chips = dialog.getByRole('list', { name: 'Personnes sélectionnées' });
     await expect(chips.getByText('Léa B.')).toBeVisible();
     await expect(chips.getByText('Hugo D.')).toBeVisible();
 
@@ -327,7 +333,7 @@ test.describe('MC-3 delta — Mode A multi-recipient picker (mc8-contacts-fixtur
     const dialog = page.getByRole('dialog', { name: 'Proposer une collab' });
     await dialog.getByRole('button', { name: "Envoyer l'invitation" }).click();
 
-    await expect(dialog.getByRole('alert')).toHaveText('Sélectionnez au moins un·e destinataire.');
+    await expect(dialog.getByRole('alert')).toHaveText('Sélectionnez au moins une personne.');
     expect(invitationsPosted).toBe(false);
   });
 

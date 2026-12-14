@@ -1,0 +1,61 @@
+/* P4 Trouver un·e partenaire — responsive reflow of the redesign (desktop frame = 1280px).
+   The grid columns (3 → 2 ≤1024 → 1 ≤640) and the aside drop (full width under the grid ≤1024) come
+   from the shared .ep-partners-grid / .ep-suggestions-aside rules in globals.css. */
+.trv-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 26px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.trv-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(30px, 8vw, 40px);
+  line-height: 0.94;
+  text-transform: uppercase;
+  margin: 0;
+}
+.trv-results {
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.trv-aside {
+  width: 256px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.trv-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--line);
+}
+
+/* Hover on a card's cover: the 1px line darkens to ink (flat, no lift). */
+.trv-card:hover .trv-cover,
+.trv-card:focus-within .trv-cover {
+  border-color: var(--ink);
+}
+
+@media (max-width: 767px) {
+  .trv-page {
+    padding: 20px 16px 24px;
+  }
+  .trv-divider {
+    display: none;
+  }
+}
+
+@media (max-width: 1024px) {
+  /* Tap targets ≥ 44px on touch widths; the desktop replica keeps the drawn, denser sizes. */
+  .trv-tap,
+  .trv-card-actions button {
+    min-height: 44px !important;
+  }
+}

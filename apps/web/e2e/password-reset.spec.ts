@@ -76,10 +76,10 @@ async function signUpViaApi(
  */
 async function signUpViaUI(page: Page, email: string, password: string): Promise<void> {
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Reset User');
+  await page.getByLabel(/nom affiché/i).fill('Reset User');
   await page.getByLabel(/e-mail/i).fill(email);
   // Unique handle: UI-signup accounts persist across runs, a fixed suggestion would 409.
-  await page.getByLabel(/nom d'utilisateur/i).fill(email.split('@')[0].replace(/[^a-z0-9-]/g, '-'));
+  await page.getByLabel(/identifiant/i).fill(email.split('@')[0].replace(/[^a-z0-9-]/g, '-'));
   await page.getByLabel(/^mot de passe$/i).fill(password);
   await page.getByLabel(/confirmer le mot de passe/i).fill(password);
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -199,7 +199,7 @@ test('F-12 AC-F5: reset form with bad token → API 400 → "Lien invalide ou ex
   // Form is shown (token present in URL)
   await page.getByLabel(/nouveau mot de passe/i).fill('newpassword123');
   await page.getByLabel(/confirmer/i).fill('newpassword123');
-  await page.getByRole('button', { name: /réinitialiser le mot de passe/i }).click();
+  await page.getByRole('button', { name: /^enregistrer$/i }).click();
 
   await expect(page.getByText(/Lien invalide ou expiré/)).toBeVisible({ timeout: 8_000 });
   await expect(
@@ -211,7 +211,7 @@ test('F-12 AC-F5: weak password (< 8 chars) shows inline French error', async ({
   await page.goto('/reinitialiser-mot-de-passe?token=any-token');
   await page.getByLabel(/nouveau mot de passe/i).fill('short');
   await page.getByLabel(/confirmer/i).fill('short');
-  await page.getByRole('button', { name: /réinitialiser le mot de passe/i }).click();
+  await page.getByRole('button', { name: /^enregistrer$/i }).click();
 
   await expect(page.getByText(/au moins 8 caractères/)).toBeVisible({ timeout: 4_000 });
 });
@@ -220,7 +220,7 @@ test('F-12 AC-F5: password mismatch shows inline French error', async ({ page })
   await page.goto('/reinitialiser-mot-de-passe?token=any-token');
   await page.getByLabel(/nouveau mot de passe/i).fill('strongpassword1');
   await page.getByLabel(/confirmer/i).fill('differentpassword2');
-  await page.getByRole('button', { name: /réinitialiser le mot de passe/i }).click();
+  await page.getByRole('button', { name: /^enregistrer$/i }).click();
 
   await expect(page.getByText(/ne correspondent pas/)).toBeVisible({ timeout: 4_000 });
 });
@@ -246,11 +246,11 @@ test('F-12 AC-F3: success → "Mot de passe mis à jour — reconnectez-vous." +
   await page.goto(`/reinitialiser-mot-de-passe?token=${encodeURIComponent(token)}`);
   await page.getByLabel(/nouveau mot de passe/i).fill('newpassword456');
   await page.getByLabel(/confirmer/i).fill('newpassword456');
-  await page.getByRole('button', { name: /réinitialiser le mot de passe/i }).click();
+  await page.getByRole('button', { name: /^enregistrer$/i }).click();
 
   // Success copy
   await expect(
-    page.getByText(/Mot de passe mis à jour — reconnectez-vous/),
+    page.getByText(/Mot de passe mis à jour\. Reconnectez-vous/),
   ).toBeVisible({ timeout: 8_000 });
 
   // Redirect to /connexion after ~2s
@@ -406,7 +406,7 @@ test('F-12 AC-F6: success outcome announced via role="status"', async ({ page, r
   await page.goto(`/reinitialiser-mot-de-passe?token=${encodeURIComponent(token)}`);
   await page.getByLabel(/nouveau mot de passe/i).fill('newpassword456');
   await page.getByLabel(/confirmer/i).fill('newpassword456');
-  await page.getByRole('button', { name: /réinitialiser le mot de passe/i }).click();
+  await page.getByRole('button', { name: /^enregistrer$/i }).click();
 
   await expect(page.getByRole('status')).toBeVisible({ timeout: 8_000 });
 });
@@ -434,7 +434,7 @@ for (const [label, width, height] of [
     await page.setViewportSize({ width, height });
     await page.goto('/reinitialiser-mot-de-passe?token=any-token');
     await expect(
-      page.getByRole('button', { name: /réinitialiser le mot de passe/i }),
+      page.getByRole('button', { name: /^enregistrer$/i }),
     ).toBeVisible({ timeout: 6_000 });
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth,

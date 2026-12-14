@@ -53,9 +53,9 @@ function renderForm() {
 }
 
 // Field locators — password label anchored so it doesn't match "Confirmer le mot de passe"
-const nameField = () => screen.getByLabelText(/nom d'affichage/i);
+const nameField = () => screen.getByLabelText(/nom affiché/i);
 const emailField = () => screen.getByLabelText(/e-mail/i);
-const usernameField = () => screen.getByLabelText(/nom d'utilisateur/i);
+const usernameField = () => screen.getByLabelText(/identifiant/i);
 const passwordField = () => screen.getByLabelText(/^mot de passe$/i);
 const confirmField = () => screen.getByLabelText(/confirmer le mot de passe/i);
 // DR-10: required "Date de naissance" field
@@ -69,7 +69,7 @@ describe('SignupForm', () => {
     vi.clearAllMocks();
   });
 
-  it('renders six labelled fields: Nom d\'affichage, E-mail, Nom d\'utilisateur (@), Mot de passe, Confirmer, Date de naissance', () => {
+  it('renders six labelled fields: Nom affiché, Identifiant (@), E-mail, Mot de passe, Confirmer, Date de naissance', () => {
     renderForm();
     expect(nameField()).toBeInTheDocument();
     expect(emailField()).toBeInTheDocument();
@@ -318,7 +318,7 @@ describe('SignupForm', () => {
 
   it('F-13: CGU label contains links to /cgu and /confidentialite (new tab)', () => {
     renderForm();
-    const cguLink = screen.getByRole('link', { name: /conditions générales d'utilisation/i });
+    const cguLink = screen.getByRole('link', { name: /^cgu$/i });
     const privacyLink = screen.getByRole('link', { name: /politique de confidentialité/i });
     expect(cguLink).toHaveAttribute('href', '/cgu');
     expect(cguLink).toHaveAttribute('target', '_blank');
@@ -328,9 +328,9 @@ describe('SignupForm', () => {
 
   // One checkbox covers both: the CGU declare the Charte an integral part of them (art. 2 & 3),
   // so the label names it rather than adding a second consent control.
-  it('CGU label links the Charte de la communauté as part of the CGU (new tab)', () => {
+  it('CGU label links the charte as part of the CGU (new tab)', () => {
     renderForm();
-    const charteLink = screen.getByRole('link', { name: /charte de la communauté/i });
+    const charteLink = screen.getByRole('link', { name: /^charte$/i });
     expect(charteLink).toHaveAttribute('href', '/charte');
     expect(charteLink).toHaveAttribute('target', '_blank');
     expect(cguCheckbox()).toBeInTheDocument();

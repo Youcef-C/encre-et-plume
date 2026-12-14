@@ -11,6 +11,10 @@
  * blocking finding).
  * Round 2b: PUBLIC reverted to multi-select ("Mature"/"+18" toggle independently, "Tous public"
  * clears both) — supersedes round 2's single-select PUBLIC test.
+ * Redesign (2026-12-13, Plateforme - Ecrans p1): every facet is a checklist of on-brand checkboxes
+ * (PUBLIC reads « Tout public / Mature / 18+ »), the sidebar's reset reads « Tout effacer », the
+ * count reads « N œuvres », the sort is the header « Trier » menu, results/rail hooks are
+ * `.ep-decouvrir-results` / `.ep-decouvrir-rail`.
  */
 import { test, expect, type Page } from '@playwright/test';
 
@@ -68,9 +72,9 @@ test.describe('Découvrir catalog', () => {
     await page.goto('/decouvrir');
     await expect(page.getByText('Filtrer')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Catalogue' })).toBeVisible();
-    await expect(page.locator('.ep-catalog-grid').getByText('Lames de Brume')).toBeVisible();
+    await expect(page.locator('.ep-decouvrir-results').getByText('Lames de Brume')).toBeVisible();
     // "Actualités" also appears as a top-nav link — scope to the rail heading.
-    await expect(page.locator('.ep-catalog-rail').getByText('Actualités')).toBeVisible();
+    await expect(page.locator('.ep-decouvrir-rail').getByText('Actualités')).toBeVisible();
     await expect(page.getByText('Prix du jeune mangaka 2026')).toBeVisible();
   });
 
@@ -82,7 +86,7 @@ test.describe('Découvrir catalog', () => {
   test('adding a genre via the picker narrows the grid and updates the URL immediately (F17)', async ({ page }) => {
     await page.goto('/decouvrir');
     // "Néon Sutra" also appears in the "En vogue" rail — scope assertions to the results grid.
-    const grid = page.locator('.ep-catalog-grid');
+    const grid = page.locator('.ep-decouvrir-results');
     await expect(grid.getByText('Néon Sutra')).toBeVisible();
 
     await page.getByRole('combobox', { name: 'Ajouter un genre' }).fill('Seinen');
@@ -93,30 +97,50 @@ test.describe('Découvrir catalog', () => {
     await expect(grid.getByText('Néon Sutra')).not.toBeVisible();
   });
 
-  test('PUBLIC is multi-select — "Mature" and "+18" toggle independently, "Tous public" clears both (round 2b)', async ({ page }) => {
+  test('PUBLIC is multi-select — "Mature" and "18+" toggle independently, "Tout public" clears both (round 2b)', async ({ page }) => {
     await page.goto('/decouvrir');
-    // Once active, "Mature"/"+18" also appear in the active-filter chips' aria-labels
-    // ("Retirer le filtre Mature") — use exact match on the sidebar chip itself.
-    const matureChip = page.getByRole('button', { name: 'Mature', exact: true });
-    const eighteenChip = page.getByRole('button', { name: '+18', exact: true });
+    // Once active, "Mature"/"18+" also appear in the active-filter chips' aria-labels
+    // ("Retirer le filtre Mature") — those are buttons, these are the sidebar checkboxes.
+    // .click(), not .check(): the boxes are URL-controlled, so they tick only once the route updates —
+    // .check() asserts the new state synchronously and would race the navigation.
+    const mature = page.getByRole('checkbox', { name: 'Mature', exact: true });
+    const eighteen = page.getByRole('checkbox', { name: '18+', exact: true });
 
-    await matureChip.click();
+    await mature.click();
     await expect(page).toHaveURL(/public=mature/);
-    await expect(matureChip).toHaveAttribute('aria-pressed', 'true');
+    await expect(mature).toBeChecked();
 
-    await eighteenChip.click();
+    await eighteen.click();
     await expect(page).toHaveURL(/public=mature/);
     await expect(page).toHaveURL(/public=18plus/);
-    await expect(matureChip).toHaveAttribute('aria-pressed', 'true');
-    await expect(eighteenChip).toHaveAttribute('aria-pressed', 'true');
+    await expect(mature).toBeChecked();
+    await expect(eighteen).toBeChecked();
 
-    await page.getByRole('button', { name: 'Tous public', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Tout public', exact: true }).click();
     await expect(page).not.toHaveURL(/public=/);
+  });
+
+  test('the « Trier » menu re-sorts through the URL', async ({ page }) => {
+    await page.goto('/decouvrir');
+    await page.getByRole('button', { name: /trier : populaires/i }).click();
+    await page.getByRole('menuitemradio', { name: 'Nouveautés' }).click();
+    await expect(page).toHaveURL(/tri=nouveautes/);
+    await expect(page.getByRole('button', { name: /trier : nouveautés/i })).toBeVisible();
+  });
+
+  test('the Grille / Liste toggle keeps the same results', async ({ page }) => {
+    await page.goto('/decouvrir');
+    const results = page.locator('.ep-decouvrir-results');
+    await expect(results.getByText('Lames de Brume')).toBeVisible();
+    await page.getByRole('button', { name: 'Liste', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Liste', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(results.getByText('Lames de Brume')).toBeVisible();
+    await expect(page.locator('.ep-decouvrir-grid')).toHaveCount(0);
   });
 
   test('typing in the search box auto-applies after a debounce (no submit)', async ({ page }) => {
     await page.goto('/decouvrir');
-    const grid = page.locator('.ep-catalog-grid');
+    const grid = page.locator('.ep-decouvrir-results');
     await expect(grid.getByText('Néon Sutra')).toBeVisible();
 
     await page.getByLabel('Titre, auteur…').fill('Néon');
@@ -128,15 +152,15 @@ test.describe('Découvrir catalog', () => {
 
   test('result count is announced in an aria-live region', async ({ page }) => {
     await page.goto('/decouvrir');
-    const region = page.locator('[aria-live="polite"]', { hasText: 'résultats' });
+    const region = page.locator('[aria-live="polite"]', { hasText: 'œuvres' });
     await expect(region).toBeVisible();
-    await expect(region).toHaveText(`${allWorks.length} résultats`);
+    await expect(region).toHaveText(`${allWorks.length} œuvres`);
   });
 
   test('removing an active-filter chip updates the URL and grid (F13)', async ({ page }) => {
     await page.goto('/decouvrir?genre=seinen');
     // "Néon Sutra" also appears in the "En vogue" rail — scope assertions to the results grid.
-    const grid = page.locator('.ep-catalog-grid');
+    const grid = page.locator('.ep-decouvrir-results');
     await expect(grid.getByText('Lames de Brume')).toBeVisible();
     await expect(grid.getByText('Néon Sutra')).not.toBeVisible();
     await page.getByRole('button', { name: 'Retirer le filtre Seinen' }).click();
@@ -144,9 +168,14 @@ test.describe('Découvrir catalog', () => {
     await expect(grid.getByText('Néon Sutra')).toBeVisible();
   });
 
-  test('"Tout effacer" clears every active filter', async ({ page }) => {
+  test('"Tout effacer" clears every active filter (active-filter row and sidebar)', async ({ page }) => {
+    // Two « Tout effacer » exist: the sidebar's (first in DOM) and the FILTRES ACTIFS row's (last).
     await page.goto('/decouvrir?genre=seinen');
-    await page.getByRole('button', { name: 'Tout effacer' }).click();
+    await page.getByRole('button', { name: 'Tout effacer' }).last().click();
+    await expect(page).not.toHaveURL(/genre=seinen/);
+
+    await page.goto('/decouvrir?genre=seinen');
+    await page.getByRole('button', { name: 'Tout effacer' }).first().click();
     await expect(page).not.toHaveURL(/genre=seinen/);
   });
 
@@ -156,9 +185,8 @@ test.describe('Découvrir catalog', () => {
     );
     await page.goto('/decouvrir?genre=seinen');
     await expect(page.getByText(/aucun résultat/i)).toBeVisible();
-    // The sidebar also has its own "Réinitialiser" affordance (F1) — the empty-state one is the
-    // second in DOM order (grid column renders after the sidebar).
-    await expect(page.getByRole('button', { name: 'Réinitialiser' }).last()).toBeVisible();
+    // The sidebar's own reset reads « Tout effacer » now, so the empty state's is the only one.
+    await expect(page.getByRole('button', { name: 'Réinitialiser' })).toBeVisible();
   });
 
   test('a card links to /oeuvre/[slug]', async ({ page }) => {
@@ -175,13 +203,15 @@ test.describe('Découvrir catalog', () => {
     expect(overflow).toBe(true);
   });
 
-  test('375px viewport — FORMAT/PUBLIC/LANGUE/genre chip tap targets are >=44px tall (QA blocker re-check)', async ({ page }) => {
+  test('375px viewport — GENRE/STATUT/PUBLIC/FORMAT/LANGUE checklist rows are >=44px tall (tap targets)', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
     await page.goto('/decouvrir?genre=seinen');
-    for (const name of ['Manga', 'One-shot', 'Roman', 'Tous public', 'Mature', '+18', 'Français', 'English', '日本語']) {
-      const box = await page.getByRole('button', { name, exact: true }).boundingBox();
-      expect(box, `chip "${name}" should have a bounding box`).not.toBeNull();
-      expect(box!.height, `chip "${name}" tap target`).toBeGreaterThanOrEqual(44);
+    for (const name of ['Seinen', 'En cours', 'Manga', 'One-shot', 'Roman', 'Tout public', 'Mature', '18+', 'Français', 'English', '日本語']) {
+      // The native checkbox is visually hidden; the tap target is its wrapping <label> row.
+      const row = page.getByRole('checkbox', { name, exact: true }).locator('xpath=ancestor::label[1]');
+      const box = await row.boundingBox();
+      expect(box, `row "${name}" should have a bounding box`).not.toBeNull();
+      expect(box!.height, `row "${name}" tap target`).toBeGreaterThanOrEqual(44);
     }
   });
 
@@ -230,8 +260,8 @@ test.describe('Découvrir catalog — 18+ listing treatment (DR-10)', () => {
 
   // QA round-1 regression: Cover18Overlay's old height:'100%' wrapper stretched to the full
   // CSS-grid row-track height (align-items:stretch), pushing every card's title ~53px into the
-  // next row. This grid is 3 columns, so 6 items force 2 rows — the minimal fixture that can
-  // reproduce the overlap (the earlier 2-item fixture above never had a "next row" to spill into).
+  // next row. The redesign grid is 5 columns at 1280, so 6 items force 2 rows — the minimal fixture
+  // that can reproduce the overlap (the earlier 2-item fixture above never had a "next row").
   test('QA round-1 regression: an 18+ card does not stretch its row, pushing row-1 titles into row-2 (>=2 rows)', async ({ page }) => {
     const gridWorks = Array.from({ length: 6 }, (_, i) => ({
       id: String(i + 1),
@@ -263,7 +293,7 @@ test.describe('Découvrir catalog — 18+ listing treatment (DR-10)', () => {
     await expect(page.getByRole('img', { name: 'Œuvre 18+' })).toBeVisible();
 
     const row1Title = page.getByText('Work 1', { exact: true });
-    const row2FirstCard = page.getByRole('link', { name: /^Work 4/ });
+    const row2FirstCard = page.getByRole('link', { name: /^Work 6/ });
     await expect(row1Title).toBeVisible();
     await expect(row2FirstCard).toBeVisible();
 
@@ -309,6 +339,6 @@ test.describe('DR-2 API · q matches the author, not a denormalized string', () 
     expect(card.chapterCount).toBe(work.chapterCount);
     expect(work.chapterCount).toBe(chapters.total);
     // …and the hero line is derived from the same two facts, never from a stored string.
-    expect(work.meta).toBe(`${work.team.map((c: { name: string }) => c.name).join(' × ')} · ${work.chapterCount} ch.`);
+    expect(work.meta).toBe(`${work.team.map((c: { name: string }) => c.name).join(' × ')}, ${work.chapterCount} ch.`);
   });
 });

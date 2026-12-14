@@ -6,6 +6,8 @@ import type { ConnectionState } from './connections.js'; // MC-8 viewer↔owner 
 /** Creator crafts a profile may seek to pair with (seeking.targetRole). MC-2 matching input. */
 export const SEEKING_TARGET_ROLES = ['scénariste', 'dessinateur·rice'] as const;
 export type SeekingTargetRole = (typeof SEEKING_TARGET_ROLES)[number];
+/** Display label per seeking value — the values above are stored keys (DB rows hold them), never shown raw. */
+export const SEEKING_TARGET_ROLE_LABELS: Record<SeekingTargetRole, string> = { scénariste: 'Scénario', 'dessinateur·rice': 'Dessin' };
 
 /** "Looking for / recherche" status. active=false → no banner shown. */
 export interface ProfileSeeking {
@@ -13,7 +15,7 @@ export interface ProfileSeeking {
   targetRole: SeekingTargetRole | null;
   genres: string[];
   projectLength: string | null;
-  /** Server-composed French banner, e.g. "Cherche actuellement un·e scénariste — Seinen / Thriller, projet long". Null when inactive. */
+  /** Server-composed French banner, e.g. "Cherche actuellement une personne au scénario : Seinen / Thriller, projet long". Null when inactive. */
   text: string | null;
 }
 

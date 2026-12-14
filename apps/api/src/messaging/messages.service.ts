@@ -729,7 +729,7 @@ export class MessagesService {
   ): Promise<ConversationItem> {
     const conv = await this.loadGroupForMember(conversationId, accountId);
     if (conv.createdBy !== accountId) {
-      throw new ForbiddenException('Seul·e le·la créateur·rice du groupe peut ajouter des membres.');
+      throw new ForbiddenException('Seule la personne qui a créé le groupe peut ajouter des membres.');
     }
     const target = await this.prisma.account.findFirst({
       where: { id: dto.accountId, deletedAt: null },
@@ -783,11 +783,11 @@ export class MessagesService {
   ): Promise<ConversationItem> {
     const conv = await this.loadGroupForMember(conversationId, accountId);
     if (conv.createdBy !== accountId) {
-      throw new ForbiddenException('Seul·e le·la créateur·rice du groupe peut retirer des membres.');
+      throw new ForbiddenException('Seule la personne qui a créé le groupe peut retirer des membres.');
     }
     // Covers the creator self-targeting too (createdBy === accountId).
     if (targetId === conv.createdBy) {
-      throw new BadRequestException('Le·la créateur·rice utilise « Quitter le groupe ».');
+      throw new BadRequestException('La personne qui a créé le groupe utilise « Quitter le groupe ».');
     }
     if (!conv.participants.some((p) => p.accountId === targetId)) {
       throw new NotFoundException('Ce membre ne fait pas partie du groupe.');
@@ -890,7 +890,7 @@ export class MessagesService {
     const validOthers = existing.map((a) => a.id);
     if (validOthers.length < 1) {
       // creator + ≥1 other = the ≥2-participant minimum (a 2-member group is drawn in the prototype).
-      throw new BadRequestException('Ajoutez au moins un·e participant·e.');
+      throw new BadRequestException('Ajoutez au moins une autre personne.');
     }
 
     const created = (await this.prisma.conversation.create({
@@ -915,7 +915,7 @@ export class MessagesService {
   async renameConversation(accountId: string, conversationId: string, name: string): Promise<ConversationItem> {
     const conv = await this.loadGroupForMember(conversationId, accountId); // 404 / 400 dm / 409 project
     if (conv.createdBy !== accountId) {
-      throw new ForbiddenException('Seul·e le·la créateur·rice du groupe peut renommer le groupe.');
+      throw new ForbiddenException('Seule la personne qui a créé le groupe peut le renommer.');
     }
     const trimmed = normalizeGroupName(name);
 

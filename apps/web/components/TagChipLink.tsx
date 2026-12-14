@@ -3,13 +3,13 @@
 // GenreChip, which is remove-only (an onRemove button, never a link).
 import Link from 'next/link';
 
+// Redesign (P2/P19 tag rows): flat grey chip, 12px/700, 4px radius, no border.
 const chipStyle: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
-  background: 'var(--paper)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '3px 10px',
+  background: 'var(--chip)',
+  borderRadius: 4,
+  padding: '5px 10px',
   fontSize: 12,
   fontWeight: 700,
   color: 'var(--ink)',

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { RankingEntry } from '@encre-et-plume/shared';
 
 vi.mock('next/link', () => ({
@@ -8,7 +9,7 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-import RankingList from '../components/classement/RankingList';
+import RankingList, { rankTileColors } from '../components/classement/RankingList';
 
 const items: RankingEntry[] = [
   { id: '1', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Shōnen · 8,1k ♥', href: '/oeuvre/neon-sutra', is18plus: false },
@@ -53,12 +54,46 @@ describe('RankingList (DR-7 category tabs)', () => {
     expect(screen.getByText('4')).toBeInTheDocument();
   });
 
-  it('gives top-3 rank badges the accent style and rank 4+ the paper style', () => {
+  it('rank tiles follow the redesign ramp: ink for Nº1, greys for 2–4, chip for 5, paper after', () => {
     render(<RankingList items={items} />);
-    const rowsByRank = items.map((i) => screen.getByText(String(i.rank)));
-    expect(rowsByRank[0]).toHaveStyle({ background: 'var(--accent)' });
-    expect(rowsByRank[2]).toHaveStyle({ background: 'var(--accent)' });
-    expect(rowsByRank[3]).toHaveStyle({ background: 'var(--paper)' });
+    const tiles = items.map((i) => screen.getByText(String(i.rank)));
+    expect(tiles[0]!.style.background).toBe('var(--ink)');
+    expect(tiles[1]!.style.background).toBe('var(--rank-2)');
+    expect(tiles[2]!.style.background).toBe('var(--rank-3)');
+    expect(tiles[3]!.style.background).toBe('var(--rank-4)');
+    expect(rankTileColors(5).background).toBe('var(--chip)');
+    expect(rankTileColors(6)).toEqual({ background: 'var(--paper)', color: 'var(--muted)' });
+    expect(rankTileColors(9)).toEqual({ background: 'var(--paper)', color: 'var(--muted2)' });
+  });
+
+  it('crowns Nº1 only (an SVG pictogram, never text)', () => {
+    const { container } = render(<RankingList items={items} />);
+    const rows = screen.getAllByRole('listitem');
+    expect(rows[0]!.querySelector('svg')).not.toBeNull();
+    expect(rows[1]!.querySelector('svg')).toBeNull();
+    expect(container.textContent).not.toMatch(/♛|👑/u);
+  });
+
+  it('shows the first 10 rows, then « Voir les N premiers » reveals the rest', async () => {
+    const many: RankingEntry[] = Array.from({ length: 12 }, (_, i) => ({
+      id: String(i + 1), rank: i + 1, title: `Work ${i + 1}`, cover: null, meta: 'm', href: `/oeuvre/w${i + 1}`, is18plus: false,
+    }));
+    render(<RankingList items={many} />);
+    expect(screen.getAllByRole('listitem')).toHaveLength(10);
+    await userEvent.click(screen.getByRole('button', { name: 'Voir les 12 premiers' }));
+    expect(screen.getAllByRole('listitem')).toHaveLength(12);
+    expect(screen.queryByRole('button', { name: /voir les/i })).not.toBeInTheDocument();
+  });
+
+  it('no « Voir les N premiers » when everything already fits', () => {
+    render(<RankingList items={items} />);
+    expect(screen.queryByRole('button', { name: /voir les/i })).not.toBeInTheDocument();
+  });
+
+  it('créateurs: a round avatar in place of the cover', () => {
+    render(<RankingList items={items} creators actionLabel="Voir le profil" />);
+    const avatar = screen.getAllByTestId('ranking-cover')[0]!.firstElementChild as HTMLElement;
+    expect(avatar.style.borderRadius).toBe('50%');
   });
 
   it('renders a halftone placeholder (no <img>) when cover is null, and a background image when set', () => {
@@ -83,18 +118,18 @@ describe('RankingList (DR-7 category tabs)', () => {
 
   it('"Lire" links to the row href with an accessible label containing the title (default actionLabel)', () => {
     render(<RankingList items={items} />);
-    const lireLink = screen.getByRole('link', { name: 'Lire — Néon Sutra' });
+    const lireLink = screen.getByRole('link', { name: 'Lire, Néon Sutra' });
     expect(lireLink).toHaveAttribute('href', '/oeuvre/neon-sutra');
   });
 
   it('renders the given actionLabel as the row action text and accessible name', () => {
     render(<RankingList items={items} actionLabel="Voir" />);
-    expect(screen.getByRole('link', { name: 'Voir — Néon Sutra' })).toHaveAttribute('href', '/oeuvre/neon-sutra');
+    expect(screen.getByRole('link', { name: 'Voir, Néon Sutra' })).toHaveAttribute('href', '/oeuvre/neon-sutra');
   });
 
   it('renders a multi-word actionLabel ("Voir le profil") verbatim', () => {
     render(<RankingList items={[items[0]!]} actionLabel="Voir le profil" />);
-    expect(screen.getByRole('link', { name: 'Voir le profil — Néon Sutra' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voir le profil, Néon Sutra' })).toBeInTheDocument();
     expect(screen.getByText('Voir le profil')).toBeInTheDocument();
   });
 

@@ -6,8 +6,8 @@
 export const GROUP_ROLES = ['leader', 'coleader', 'member'] as const;
 export type GroupRole = (typeof GROUP_ROLES)[number];
 export const GROUP_ROLE_LABELS: Record<GroupRole, string> = {
-  leader: 'Chef·fe de groupe',
-  coleader: 'Co-chef·fe',
+  leader: 'Responsable de groupe',
+  coleader: 'Co-responsable',
   member: 'Membre',
 };
 
@@ -19,6 +19,11 @@ export const GROUP_PERMISSION_LABELS: Record<GroupPermission, string> = {
   fusion: 'Fusion',
 };
 export const DEFAULT_MEMBER_PERMISSIONS: readonly GroupPermission[] = ['ecriture', 'corrections'];
+
+/** Studio 5B « Rôle » menu — the craft a member is credited with on THIS work (`WorkCreator.role`).
+ *  Wider than the profile vocabulary (CREATOR_ROLES): lettering exists as a project credit only. */
+export const PROJECT_CREATOR_ROLES = ['scenariste', 'dessinateur', 'lettreur'] as const;
+export type ProjectCreatorRole = (typeof PROJECT_CREATOR_ROLES)[number];
 
 export interface GroupMemberDto {
   id: string; // WorkCreator id — the {id} of PATCH/DELETE /members/{id}
@@ -38,6 +43,29 @@ export interface GroupPendingInviteDto {
   invitationId: string;
   name: string;
   avatar: string | null;
+  slug: string | null; // profileSlug (profile link)
+  /** The credit they would join with — the accept path's rule (first profile craft, else scénariste). */
+  creatorRole: string;
+  invitedAt: string; // ISO
+}
+
+/** The append-only group history (`GroupEvent.kind`): every consequential membership change.
+ *  `role_changed` = craft or permission toggles (the « Rôle » menu); `leader_changed` = groupRole. */
+export type GroupEventKind = 'removed' | 'left' | 'role_changed' | 'leader_changed' | 'share_changed';
+
+/** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
+ *  group history (removals, departures, role / leadership / share changes). */
+export type GroupActivityKind = 'invited' | 'joined' | 'declined' | GroupEventKind;
+export const GROUP_ACTIVITY_LIMIT = 20;
+export interface GroupActivityItem {
+  kind: GroupActivityKind;
+  at: string; // ISO
+  actorName: string; // who invited · who joined / declined · who made the change
+  targetName: string | null; // the invitee (`invited`) · whose membership changed — null when it is the actor's own
+  creatorRole: string | null; // invited / joined: the craft · role_changed: the new craft, when it changed
+  groupRole?: GroupRole; // leader_changed: the status reached
+  permissions?: GroupPermission[]; // role_changed: the toggles held after, when they changed
+  share?: { from: number; to: number }; // share_changed, in %
 }
 
 export interface GroupMembersResponse {
@@ -47,6 +75,7 @@ export interface GroupMembersResponse {
   projectTitle: string;
   members: GroupMemberDto[]; // owner first, then WorkCreator.order asc
   pending: GroupPendingInviteDto[]; // pending project invitations — display only
+  activity: GroupActivityItem[]; // newest first, at most GROUP_ACTIVITY_LIMIT
   viewer: { memberId: string | null; groupRole: GroupRole | null; canManage: boolean; isLeader: boolean };
   splitTotal: number; // invariant: 100
 }
@@ -54,6 +83,7 @@ export interface GroupMembersResponse {
 export interface UpdateGroupMemberRequest {
   groupRole?: GroupRole;
   permissions?: GroupPermission[];
+  creatorRole?: ProjectCreatorRole;
 }
 
 export interface UpdateRevenueSplitRequest {

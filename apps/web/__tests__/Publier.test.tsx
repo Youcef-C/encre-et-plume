@@ -1,0 +1,189 @@
+// Studio 5F « Publier » — the « Avant de publier » checklist derived from the workspace, the publish
+// gate (blocking points; « version de lecture » lifts only the non-validated-planches one; leadership
+// only), « Enregistrer le brouillon », and the « Exporter » menu (every entry disabled, « bientôt »).
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn() }));
+
+const encrage = (n: number) =>
+  ({ assetId: `a${n}`, type: 'dessin', kind: 'encrage', filename: `p${n}.png`, version: 1 }) as WorkspacePage['linkedFiles'][number];
+const page = (o: Partial<WorkspacePage>): WorkspacePage => ({
+  id: 'p', chapterId: 'c2', title: 'Planche', stage: 'valide', kind: 'simple', position: 0, fileTags: [],
+  linkedFileIds: [], linkedFiles: [encrage(1)], dueDate: null, labels: [], assignees: [], checklistDone: 0,
+  checklistTotal: 0, commentCount: 0, openCorrectionCount: 0, openCorrectionTypes: [], createdById: 'me',
+  handoff: null, scenarioUnsaved: false, ...o,
+});
+
+let workspace: ProjectWorkspaceResponse;
+let chapterPages: WorkspacePage[];
+const reload = vi.fn();
+vi.mock('../components/studio/StudioProject', () => ({
+  useStudioProject: () => ({ slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[1], chapterPages }),
+}));
+
+import * as api from '../lib/api';
+import Publier from '../components/studio/Publier';
+
+const mocked = api as unknown as Record<string, ReturnType<typeof vi.fn>>;
+const READY: Partial<WorkspaceChapter> = { coverImage: 'https://cdn.test/c.webp', resume: 'r'.repeat(130) };
+
+function makeWorkspace(ch2: Partial<WorkspaceChapter> = {}, canManage = true): ProjectWorkspaceResponse {
+  return {
+    title: 'Lame de fond',
+    workSlug: 'lame-de-fond',
+    chapters: [
+      { id: 'c1', number: 1, title: 'Le port', status: 'published', publishAt: '2026-03-14T10:00:00.000Z', plancheCount: 0, readerPageCount: 24, targetPages: 24, progressPct: 100 },
+      { id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 2, targetPages: 18, progressPct: 0, warnings: ['Noyade'], allowComments: true, ...ch2 },
+    ],
+    pages: [],
+    members: [],
+    credits: [
+      { accountId: 'me', displayName: 'Maya', avatar: null, roles: [], role: 'scenariste' },
+      { accountId: 'theo', displayName: 'Théo', avatar: null, roles: [], role: 'dessinateur' },
+    ],
+    warnings: ['Violence'],
+    audienceRating: '16+',
+    favoriteCount: 1240,
+    viewer: { isMember: true, isOwner: canManage, canWrite: true, canManage },
+  } as unknown as ProjectWorkspaceResponse;
+}
+
+const check = (key: string) => document.querySelector(`[data-check="${key}"]`) as HTMLElement;
+const publishBtn = () => screen.getByRole('button', { name: 'Publier le chapitre' });
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  workspace = makeWorkspace(READY);
+  chapterPages = [page({ id: 'b1', position: 0 }), page({ id: 'b2', position: 1, linkedFiles: [encrage(2)] })];
+});
+
+describe('Publier — checklist', () => {
+  it('draws the head, every row, and an enabled « Publier le chapitre » when nothing blocks', () => {
+    render(<Publier />);
+    expect(screen.getByText('Publier').closest('.ep-eyebrow')).toHaveTextContent('Publier Chapitre 2');
+    expect(screen.getByRole('heading', { name: 'Mettre en ligne' })).toBeInTheDocument();
+    expect(screen.getByText('Aucun point bloquant')).toBeInTheDocument();
+    expect(check('planches')).toHaveTextContent('2 planches validées');
+    expect(check('planches')).toHaveTextContent('2 sur 2');
+    expect(check('avertissements')).toHaveTextContent('2 avertissements âge 16+');
+    expect(check('credits')).toHaveTextContent('2 crédités scénario, dessin');
+    expect(check('fichiers')).toHaveTextContent('2 planches en B5');
+    expect(publishBtn()).toBeEnabled();
+  });
+
+  it('names what blocks: planches not validated, corrections, cover, résumé, files', () => {
+    workspace = makeWorkspace({ coverImage: null, resume: 'Court.' });
+    chapterPages = [
+      page({ id: 'b1', position: 0 }),
+      page({ id: 'b2', position: 1, stage: 'encrage', openCorrectionCount: 3, linkedFiles: [] }),
+    ];
+    render(<Publier />);
+    expect(screen.getByText('5 points bloquants')).toBeInTheDocument();
+    expect(check('planches')).toHaveTextContent('1 sur 2 P.02');
+    expect(check('corrections')).toHaveTextContent('3 sur la planche 02');
+    expect(within(check('corrections')).getByRole('link', { name: 'Ouvrir' })).toHaveAttribute('href', '/projet/lame-de-fond/revision/b2');
+    expect(check('couverture')).toHaveTextContent('Manquante');
+    expect(within(check('couverture')).getByRole('link', { name: 'Importer' })).toHaveAttribute('href', '/projet/lame-de-fond?tab=infos&view=chapitre&ch=2');
+    expect(check('resume')).toHaveTextContent('6 caractères sur 120 minimum');
+    expect(check('fichiers')).toHaveTextContent('1 sans image publiable P.02');
+    for (const k of ['planches', 'corrections', 'couverture', 'resume', 'fichiers']) expect(check(k)).toHaveAttribute('data-blocking', 'true');
+    expect(publishBtn()).toBeDisabled();
+  });
+
+  it('« Marquer comme version de lecture » lifts ONLY the non-validated-planches blocker', async () => {
+    chapterPages = [page({ id: 'b1', stage: 'encrage' })];
+    render(<Publier />);
+    expect(publishBtn()).toBeDisabled();
+    await userEvent.click(screen.getByText('Marquer comme version de lecture'));
+    expect(publishBtn()).toBeEnabled();
+  });
+
+  it('an open correction is never lifted by « version de lecture »', async () => {
+    chapterPages = [page({ id: 'b1', stage: 'encrage', openCorrectionCount: 1 })];
+    render(<Publier />);
+    await userEvent.click(screen.getByText('Marquer comme version de lecture'));
+    expect(publishBtn()).toBeDisabled();
+  });
+});
+
+describe('Publier — mise en ligne', () => {
+  it('publishes now with the options and the follower notice, then reloads the workspace', async () => {
+    mocked.publishChapter.mockResolvedValue({ status: 'published', publishAt: new Date().toISOString(), planches: 2 });
+    render(<Publier />);
+    expect(screen.getByText('Les 1 240 abonnés de l’œuvre')).toBeInTheDocument();
+    await userEvent.click(screen.getByText('Autoriser le téléchargement hors-ligne'));
+    await userEvent.click(publishBtn());
+    expect(mocked.publishChapter).toHaveBeenCalledWith('c2', {
+      premium: false,
+      allowComments: true,
+      allowOffline: true,
+      readingVersion: false,
+      notifyFollowers: true,
+    });
+    expect(await screen.findByText('Le chapitre est en ligne.')).toBeInTheDocument();
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('shows the server’s refusal (the checklist is re-run there)', async () => {
+    mocked.publishChapter.mockRejectedValue({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.' });
+    render(<Publier />);
+    await userEvent.click(publishBtn());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ce chapitre ne peut pas encore être publié.');
+  });
+
+  it('« Enregistrer le brouillon » saves the options without publishing', async () => {
+    mocked.updateChapter.mockResolvedValue({});
+    render(<Publier />);
+    await userEvent.click(screen.getByText('Autoriser les commentaires'));
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer le brouillon' }));
+    await waitFor(() =>
+      expect(mocked.updateChapter).toHaveBeenCalledWith('c2', { premium: false, allowComments: false, allowOffline: false, readingVersion: false }),
+    );
+    expect(mocked.publishChapter).not.toHaveBeenCalled();
+    expect(await screen.findByText('Brouillon enregistré.')).toBeInTheDocument();
+  });
+
+  it('is read-only for a member outside the leadership', () => {
+    workspace = makeWorkspace(READY, false);
+    render(<Publier />);
+    expect(publishBtn()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Enregistrer le brouillon' })).toBeDisabled();
+    expect(screen.getByText('Seule la direction du groupe peut publier un chapitre.')).toBeInTheDocument();
+  });
+
+  it('an online chapter shows its date and cannot be published again; the reader preview opens', () => {
+    workspace = makeWorkspace({ ...READY, status: 'published', publishAt: '2026-03-14T10:00:00.000Z' });
+    render(<Publier />);
+    expect(screen.getByText(/En ligne depuis le 14 mars/)).toBeInTheDocument();
+    expect(publishBtn()).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'Aperçu lecteur' })).toHaveAttribute('href', '/lecteur/lame-de-fond?chapitre=2');
+  });
+});
+
+describe('Publier — aside', () => {
+  it('« Ce que verra le lecteur » and « Dernière publication » come from the workspace', () => {
+    render(<Publier />);
+    const aside = screen.getByRole('complementary', { name: 'Aperçu de la publication' });
+    const line = (text: string) => within(aside).getByText(text).closest('.ep-parts');
+    expect(line('La rencontre')).toHaveTextContent(/^Ch\. 2 La rencontre$/);
+    expect(line('Lame de fond')).toHaveTextContent(/^Lame de fond 2 planches$/);
+    expect(line('16+')).toHaveTextContent(/^16\+ violence, noyade$/);
+    expect(line('Le port')).toHaveTextContent(/^Ch\. 1 Le port$/);
+    expect(line('14 mars')).toHaveTextContent(/^14 mars 24 planches$/);
+    expect(within(screen.getByRole('complementary', { name: 'Aperçu de la publication' })).getByRole('separator', { name: 'Redimensionner la colonne de droite' })).toHaveAttribute('aria-valuenow', '290');
+  });
+
+  it('« Exporter ▾ » lists every export, disabled, « bientôt »', async () => {
+    render(<Publier />);
+    await userEvent.click(screen.getByRole('button', { name: /Exporter/ }));
+    const menu = screen.getByRole('menu', { name: 'Exporter' });
+    const items = within(menu).getAllByRole('menuitem');
+    expect(items).toHaveLength(7);
+    for (const it of items) expect(it).toHaveAttribute('aria-disabled', 'true');
+    expect(within(menu).getByText('2 p.').closest('.ep-parts')).toHaveTextContent(/^2 p\. B5 bientôt$/);
+  });
+});

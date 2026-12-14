@@ -42,18 +42,26 @@ describe('CatalogRail (DR-2 FE-7)', () => {
     expect(screen.queryByText('Prix du jeune mangaka 2026')).not.toBeInTheDocument();
   });
 
-  it('renders the "En vogue cette semaine" top-3 with rank, genre and growth', () => {
+  it('lists the "en vogue cette semaine" top-3 as Actualités lines with genre and growth', () => {
     render(<CatalogRail contest={contest} trending={trending} editorPicks={editorPicks} />);
-    expect(screen.getByText('En vogue cette semaine')).toBeInTheDocument();
-    const link = screen.getByRole('link', { name: /néon sutra/i });
+    const link = screen.getByRole('link', { name: /néon sutra en vogue cette semaine/i });
     expect(link).toHaveAttribute('href', '/oeuvre/neon-sutra');
     expect(link).toHaveTextContent(/Shōnen.*24%/);
+    expect(screen.getAllByRole('link', { name: /en vogue cette semaine/i })).toHaveLength(3);
   });
 
-  it('renders the "SÉLECTION ÉDITEUR" blurb', () => {
+  it('renders the "SÉLECTION ÉDITEUR" blurb, linked to the picked work', () => {
     render(<CatalogRail contest={contest} trending={trending} editorPicks={editorPicks} />);
     expect(screen.getByText('SÉLECTION ÉDITEUR')).toBeInTheDocument();
-    expect(screen.getByText('« Encre Blanche » repéré par une maison partenaire')).toBeInTheDocument();
+    expect(screen.getByText('« Encre Blanche » repéré par une maison partenaire').closest('a')).toHaveAttribute(
+      'href',
+      '/oeuvre/encre-blanche',
+    );
+  });
+
+  it('renders nothing when every feed is empty', () => {
+    const { container } = render(<CatalogRail contest={null} trending={[]} editorPicks={[]} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
   it('hides the editor-pick block when there are no picks', () => {

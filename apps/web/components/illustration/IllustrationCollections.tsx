@@ -1,16 +1,16 @@
 'use client';
 
-// DR-12 (2026-07-09) — illustration-detail Collections box. A sidebar card (matches ArtistSidebar)
-// listing the collections this illustration belongs to as gallery-style cover cards (same look as the
-// Galerie CollectionCardsGrid), each a focusable <Link> to the collection Œuvre. The owner also gets a
-// "Gérer les collections" button opening ManageCollectionsModal to add/create/remove membership; the
-// display cards stay display-only. The illustration's own hashtags remain owned by EditIllustrationForm.
+// DR-12 (2026-07-09) — illustration-detail Collections box. Redesign P19: a surface card with the
+// "COLLECTIONS" label + red "Tout voir", then 104px collection covers (3:4, closed by a 2px ink
+// rule) with the title under each, in a horizontally scrollable strip. Each card is a focusable
+// <Link> to the collection Œuvre. The owner also gets "Gérer les collections" (`onManage` — the
+// modal lives in IllustrationClient so the ⋯ menu opens the same one). The illustration's own
+// hashtags remain owned by EditIllustrationForm.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { AccountSummary, CollectionChip, IllustrationDetail } from '@encre-et-plume/shared';
+import type { AccountSummary, IllustrationDetail } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
 import { ChevronLeftIcon, ChevronRightIcon } from '../icons';
-import ManageCollectionsModal from './ManageCollectionsModal';
 
 // Overlay arrow — absolute, vertically centred on the carousel edge (like HeroCarousel), not beside the card.
 function overlayArrow(side: 'left' | 'right'): React.CSSProperties {
@@ -23,13 +23,12 @@ function overlayArrow(side: 'left' | 'right'): React.CSSProperties {
     display: 'inline-flex',
     alignItems: 'center',
     justifyContent: 'center',
-    width: 34,
-    height: 34,
-    background: 'var(--card)',
+    width: 30,
+    height: 30,
+    background: 'var(--surface)',
     color: 'var(--ink)',
-    border: '2px solid var(--ink)',
-    borderRadius: '50%',
-    boxShadow: '2px 2px 0 var(--shadow)',
+    border: '1px solid var(--line)',
+    borderRadius: 4,
     cursor: 'pointer',
     fontFamily: 'inherit',
     padding: 0,
@@ -39,16 +38,15 @@ function overlayArrow(side: 'left' | 'right'): React.CSSProperties {
 export default function IllustrationCollections({
   detail,
   account,
-  onCollectionsChanged,
+  onManage,
 }: {
   detail: IllustrationDetail;
   account: AccountSummary | null;
-  /** Owner-only: called with the new membership after a save so the parent refreshes detail.collections. */
-  onCollectionsChanged?: (collections: CollectionChip[]) => void;
+  /** Owner-only: opens the « Gérer les collections » modal. */
+  onManage?: () => void;
 }) {
   const isOwner = !!account && account.id === detail.artist.id;
   const collections = detail.collections ?? [];
-  const [manageOpen, setManageOpen] = useState(false);
 
   // Horizontally scrollable strip: all cards render; ~2 are visible; the user swipes (touch/
   // trackpad) or drags (mouse) through them, and the overlay arrows page by ~2. Arrow visibility
@@ -107,26 +105,24 @@ export default function IllustrationCollections({
   if (!isOwner && collections.length === 0) return null;
 
   return (
-    <div style={{ background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 10, boxShadow: '5px 5px 0 var(--shadow)', padding: 16 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10 }}>
-        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', color: 'var(--ink2)' }}>COLLECTIONS</span>
+    <div style={{ background: 'var(--surface)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 11 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+        <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.06em', color: 'var(--muted2)' }}>COLLECTIONS</span>
         {collections.length > 0 && (
           <Link
             // All of this user's collections, browsed in the Galerie via the exact creator-slug
             // filter (artist=Account.profileSlug) — not the profile, not the global collections view.
             href={`/galerie?category=collections&artist=${encodeURIComponent(detail.artist.slug ?? '')}`}
-            className="ep-voir-tout"
-            style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700 }}
+            style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: 'var(--red-text)', textDecoration: 'none' }}
           >
-            Voir tout <span aria-hidden="true">→</span>
+            Tout voir
           </Link>
         )}
       </div>
 
       {collections.length > 0 ? (
-        // Gallery-style cover cards (mirrors CollectionCardsGrid) in a horizontally scrollable strip:
-        // ~2 visible, all reachable by swipe/drag; arrows OVERLAY the edges (HeroCarousel style) and
-        // page by ~2, hiding at the true start/end.
+        // ~2 cards visible, all reachable by swipe/drag; arrows OVERLAY the edges and page by ~2,
+        // hiding at the true start/end.
         <div style={{ position: 'relative' }}>
           <div
             ref={stripRef}
@@ -143,12 +139,8 @@ export default function IllustrationCollections({
             onClickCapture={onClickCapture}
             style={{
               display: 'flex',
-              gap: 12,
+              gap: 10,
               overflowX: 'auto',
-              // overflow-x:auto also clips the Y axis — pad so the cards' 5px offset shadow isn't cut
-              // (which made them look shadowless above the "Gérer les collections" button).
-              paddingBottom: 8,
-              paddingRight: 6,
               scrollSnapType: 'x mandatory',
               cursor: 'grab',
               touchAction: 'pan-x',
@@ -158,26 +150,13 @@ export default function IllustrationCollections({
               <Link
                 key={c.id}
                 href={`/oeuvre/${c.slug}`}
-                className="ep-gallery-card"
-                style={{
-                  // ~2 cards visible at once (half the strip minus half the gap); the rest scroll in.
-                  flex: '0 0 calc(50% - 6px)',
-                  scrollSnapAlign: 'start',
-                  display: 'block',
-                  border: '3px solid var(--ink)',
-                  borderRadius: 8,
-                  boxShadow: '5px 5px 0 var(--shadow)',
-                  background: 'var(--card)',
-                  color: 'var(--ink)',
-                  textDecoration: 'none',
-                  overflow: 'hidden',
-                }}
+                style={{ flex: '0 0 104px', width: 104, scrollSnapAlign: 'start', display: 'block', color: 'var(--ink)', textDecoration: 'none' }}
               >
                 <span
                   aria-hidden="true"
-                  style={{ display: 'block', width: '100%', aspectRatio: '3 / 4', borderBottom: '3px solid var(--ink)', ...coverStyle(c.id, c.cover) }}
+                  style={{ display: 'block', aspectRatio: '3 / 4', border: '1px solid var(--line)', borderBottom: '2px solid var(--ink)', ...coverStyle(c.id, c.cover) }}
                 />
-                <b style={{ display: 'block', padding: '8px 10px', fontSize: 13, lineHeight: 1.2 }}>{c.title}</b>
+                <b style={{ display: 'block', padding: '8px 2px 0', fontSize: 13, lineHeight: 1.2, overflowWrap: 'anywhere' }}>{c.title}</b>
               </Link>
             ))}
           </div>
@@ -190,7 +169,7 @@ export default function IllustrationCollections({
               className="ep-carousel-arrow"
               style={overlayArrow('left')}
             >
-              <ChevronLeftIcon size={16} />
+              <ChevronLeftIcon size={14} />
             </button>
           )}
           {arrows.next && (
@@ -201,43 +180,18 @@ export default function IllustrationCollections({
               className="ep-carousel-arrow"
               style={overlayArrow('right')}
             >
-              <ChevronRightIcon size={16} />
+              <ChevronRightIcon size={14} />
             </button>
           )}
         </div>
       ) : (
-        <p style={{ fontSize: 13, color: 'var(--ink2)', margin: 0 }}>Aucune collection</p>
+        <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0 }}>Aucune collection</p>
       )}
 
       {isOwner && (
-        <button
-          type="button"
-          onClick={() => setManageOpen(true)}
-          className="ep-btn-primary"
-          style={{
-            display: 'block',
-            width: '100%',
-            marginTop: 12,
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '9px 14px',
-            minHeight: 44,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
+        <button type="button" onClick={onManage} className="ep-btn-secondary" style={{ width: '100%' }}>
           Gérer les collections
         </button>
-      )}
-
-      {manageOpen && (
-        <ManageCollectionsModal
-          illustrationId={detail.id}
-          currentCollections={collections}
-          onClose={() => setManageOpen(false)}
-          onSaved={(next) => onCollectionsChanged?.(next)}
-        />
       )}
     </div>
   );

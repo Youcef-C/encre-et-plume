@@ -1,7 +1,7 @@
 'use client';
 
-// DR-5 FE-6 — category chip row. Replica of prototype GALERIE lines 599-605: single-select
-// toggle buttons, active = accent bg/white, inactive = card bg with accent-soft on hover.
+// DR-5 FE-6 — category chip row. Redesign P6: single-select toggles, 12px/700, 4px radius;
+// active = red primary, inactive = surface + 1px line (the shared button intent classes).
 // DR-12 iter2 (FE-8): the trailing "Collections" chip toggles the FE view mode (collectionsMode)
 // rather than a GalleryCategoryKey — selecting any other chip clears it (single-active preserved).
 import { CATEGORY_CHIPS, COLLECTIONS_CHIP_KEY, type GalerieFilters } from '../../lib/gallery';
@@ -14,7 +14,7 @@ export default function CategoryChips({
   onChange: (next: GalerieFilters) => void;
 }) {
   return (
-    <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', fontSize: 13, fontWeight: 700 }}>
+    <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
       {CATEGORY_CHIPS.map((chip) => {
         const isCollections = chip.key === COLLECTIONS_CHIP_KEY;
         const active = isCollections
@@ -29,18 +29,8 @@ export default function CategoryChips({
             type="button"
             aria-pressed={active}
             onClick={() => onChange(next)}
-            className="ep-chip-toggle ep-gallery-chip"
-            style={{
-              background: active ? 'var(--accent)' : 'var(--card)',
-              color: active ? '#fff' : 'inherit',
-              border: '2px solid var(--ink)',
-              borderRadius: 6,
-              padding: '6px 14px',
-              cursor: 'pointer',
-              fontWeight: 700,
-              fontSize: 13,
-              fontFamily: 'inherit',
-            }}
+            className={`ep-chip-toggle ${active ? 'ep-btn-primary' : 'ep-btn-secondary'}`}
+            style={{ fontSize: 12, padding: '6px 11px' }}
           >
             {chip.label}
           </button>

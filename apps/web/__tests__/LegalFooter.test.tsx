@@ -51,9 +51,10 @@ describe('LegalFooter', () => {
     expect(link).toHaveAttribute('href', '/contact');
   });
 
-  it('renders © Encre & Plume', () => {
+  it('renders the redesign brand + tagline', () => {
     renderFooter();
-    expect(screen.getByText(/© encre & plume/i)).toBeInTheDocument();
+    expect(screen.getByText(/^encre & plume$/i)).toBeInTheDocument();
+    expect(screen.getByText(/plateforme française de collaboration manga/i)).toBeInTheDocument();
   });
 
   it('"Gérer les cookies" reopens the banner after it was dismissed', async () => {

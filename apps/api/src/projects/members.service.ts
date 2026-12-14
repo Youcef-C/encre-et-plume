@@ -7,7 +7,15 @@ import type {
   UpdateGroupMemberRequest,
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
-import { GROUP_PERMISSIONS, GROUP_ROLES, effectiveGroupPermissions } from '@encre-et-plume/shared';
+import type { GroupActivityItem, GroupEventKind } from '@encre-et-plume/shared';
+import {
+  GROUP_ACTIVITY_LIMIT,
+  GROUP_PERMISSIONS,
+  GROUP_ROLES,
+  PROJECT_CREATOR_ROLES,
+  effectiveGroupPermissions,
+} from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
@@ -15,15 +23,32 @@ import { setProjectConversationMember } from './project-conversation';
 
 const ROLES = new Set<string>(GROUP_ROLES);
 const PERMS = new Set<string>(GROUP_PERMISSIONS);
+const CRAFTS = new Set<string>(PROJECT_CREATOR_ROLES);
+const LEAD = new Set(['leader', 'coleader']);
+/** leader > coleader > member — a move down this ladder is a demotion. */
+const RANK: Record<string, number> = { leader: 2, coleader: 1, member: 0 };
+
+/** The craft an invitee joins with — the accept path's rule (invitations.service addProjectMembership). */
+const joiningCraft = (roles: string[] | null | undefined): string =>
+  roles?.find((r) => r === 'scenariste' || r === 'dessinateur') ?? 'scenariste';
 
 /**
  * The creator columns EVERY project/page/asset resolver must select.
  *
- * One definition on purpose: B-4 was a `creators: { select: { accountId: true } }` — the permission
+ * One definition on purpose: B-4 was a creators select of `accountId` alone — the permission
  * columns never loaded, so no gate was possible downstream no matter what the route did. Selecting
  * this constant makes that failure mode unrepresentable.
  */
 export const GROUP_GATE_SELECT = { accountId: true, groupRole: true, permissions: true } as const;
+
+/**
+ * The `creators` relation arguments EVERY membership gate must load: CURRENT members only.
+ *
+ * Removing or leaving RETIRES a WorkCreator (CLAUDE.md « a membership change affects the FUTURE »): the
+ * row stays so the credit stays, but a gate that loaded it would hand the retired account its access
+ * back. Use this, never a bare `{ select: GROUP_GATE_SELECT }` — `retired-gate.spec.ts` sweeps for that.
+ */
+export const GROUP_GATE_CREATORS = { where: { retiredAt: null }, select: GROUP_GATE_SELECT } as const;
 
 /** The minimal project shape the exported permission seam needs (a superset of `isMemberOf`'s). */
 export type ProjectWithCreators = {
@@ -100,14 +125,19 @@ type GroupProject = {
   visibility: string;
   workId: string;
   work: { creators: CreatorRow[] } | null;
-  invitations: { id: string; toUser: { displayName: string; avatar: string | null } }[];
+  invitations: {
+    id: string;
+    createdAt: Date;
+    toUser: { displayName: string; avatar: string | null; profileSlug: string | null; profile: { creatorRoles: string[] } | null };
+  }[];
 };
 
-/** Everything the group page reads in one query: creators (+ their account), pending invitations. */
+/** Everything the group page reads in one query: CURRENT creators (+ their account), pending invitations. */
 const GROUP_INCLUDE = {
   work: {
     include: {
       creators: {
+        where: { retiredAt: null },
         orderBy: { order: 'asc' as const },
         include: { account: { select: { id: true, displayName: true, avatar: true, profileSlug: true } } },
       },
@@ -116,7 +146,9 @@ const GROUP_INCLUDE = {
   invitations: {
     where: { status: 'pending' as never },
     orderBy: { createdAt: 'asc' as const },
-    include: { toUser: { select: { displayName: true, avatar: true } } },
+    include: {
+      toUser: { select: { displayName: true, avatar: true, profileSlug: true, profile: { select: { creatorRoles: true } } } },
+    },
   },
 } as const;
 
@@ -139,7 +171,66 @@ export class MembersService {
   // ── GET /projects/:slug/members ───────────────────────────────────────────
   async getMembers(accountId: string, slug: string): Promise<GroupMembersResponse> {
     const project = await this.ensureOwnerMembership(await this.loadBySlug(accountId, slug), accountId, slug);
-    return toResponse(project, accountId);
+    return toResponse(project, accountId, await this.loadActivity(project.id));
+  }
+
+  /**
+   * Studio 5B « Activité du groupe » — invitations sent / accepted / declined, merged with the
+   * append-only group history (`GroupEvent`: removals, departures, role / leadership / share changes).
+   * Capped, newest first.
+   */
+  private async loadActivity(projectId: string): Promise<GroupActivityItem[]> {
+    const [rows, events] = await Promise.all([this.loadInvitationRows(projectId), this.loadGroupEvents(projectId)]);
+    const items: GroupActivityItem[] = [];
+    for (const r of rows) {
+      const creatorRole = joiningCraft(r.toUser.profile?.creatorRoles);
+      items.push({ kind: 'invited', at: r.createdAt.toISOString(), actorName: r.fromUser.displayName, targetName: r.toUser.displayName, creatorRole });
+      if (r.respondedAt && (r.status === 'accepted' || r.status === 'declined')) {
+        const kind = r.status === 'accepted' ? 'joined' : 'declined';
+        items.push({ kind, at: r.respondedAt.toISOString(), actorName: r.toUser.displayName, targetName: null, creatorRole });
+      }
+    }
+    for (const e of events) items.push(toActivityItem(e));
+    return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, GROUP_ACTIVITY_LIMIT);
+  }
+
+  private loadGroupEvents(projectId: string): Promise<GroupEventRow[]> {
+    return this.prisma.groupEvent.findMany({
+      where: { projectId },
+      orderBy: { createdAt: 'desc' },
+      take: GROUP_ACTIVITY_LIMIT,
+      select: {
+        kind: true,
+        createdAt: true,
+        actorId: true,
+        subjectId: true,
+        before: true,
+        after: true,
+        actor: { select: { displayName: true } },
+        subject: { select: { displayName: true } },
+      },
+    }) as Promise<GroupEventRow[]>;
+  }
+
+  private async loadInvitationRows(projectId: string) {
+    return (await this.prisma.invitation.findMany({
+      where: { projectId },
+      orderBy: { createdAt: 'desc' },
+      take: GROUP_ACTIVITY_LIMIT,
+      select: {
+        status: true,
+        createdAt: true,
+        respondedAt: true,
+        fromUser: { select: { displayName: true } },
+        toUser: { select: { displayName: true, profile: { select: { creatorRoles: true } } } },
+      },
+    })) as {
+      status: string;
+      createdAt: Date;
+      respondedAt: Date | null;
+      fromUser: { displayName: string };
+      toUser: { displayName: string; profile: { creatorRoles: string[] } | null };
+    }[];
   }
 
   /**
@@ -180,7 +271,12 @@ export class MembersService {
     const { project, row } = await this.loadMemberRow(memberId);
     this.assertCanManage(project, accountId);
 
-    const data: { groupRole?: string; permissions?: string[] } = {};
+    const data: { groupRole?: string; permissions?: string[]; role?: string } = {};
+
+    if (dto.creatorRole !== undefined) {
+      if (!CRAFTS.has(dto.creatorRole)) throw new BadRequestException('Rôle invalide.');
+      data.role = dto.creatorRole;
+    }
 
     if (dto.permissions !== undefined) {
       if (!Array.isArray(dto.permissions) || dto.permissions.some((p) => !PERMS.has(p))) {
@@ -193,16 +289,43 @@ export class MembersService {
       if (!ROLES.has(dto.groupRole)) throw new BadRequestException('Statut de groupe invalide.');
       // Granting OR removing the `leader` status is a leader-only (or owner) decision.
       if ((dto.groupRole === 'leader' || row.groupRole === 'leader') && !isGroupLeader(project, accountId)) {
-        throw new ForbiddenException('Seul·e un·e chef·fe de groupe peut modifier le statut de chef·fe.');
+        throw new ForbiddenException('Seule une personne responsable de groupe peut modifier le statut de responsable.');
+      }
+      // CLAUDE.md « nothing consequential is unilateral »: a leader / co-leader is demoted only with
+      // their consent. The one consent the server can verify is the caller's own — stepping down.
+      // ponytail: « or all other leaders' consent » needs a proposal model; add it with one.
+      if ((RANK[dto.groupRole] ?? 0) < (RANK[row.groupRole] ?? 0) && row.accountId !== accountId) {
+        throw new ForbiddenException('Rétrograder une personne responsable exige son accord.');
       }
       if (row.groupRole === 'leader' && dto.groupRole !== 'leader' && this.leaderCountWithout(project, row.id) === 0) {
-        throw new BadRequestException('Le groupe doit garder au moins un·e chef·fe de groupe.');
+        throw new BadRequestException('Le groupe doit garder au moins une personne responsable.');
       }
       data.groupRole = dto.groupRole;
     }
 
+    // The group history records what actually moved: the « Rôle » (craft / toggles) and the status.
+    const subject = { projectId: project.id, actorId: accountId, subjectId: row.accountId };
+    const events: GroupEventData[] = [];
+    const roleBefore: Record<string, string | string[]> = {};
+    const roleAfter: Record<string, string | string[]> = {};
+    if (data.role !== undefined && data.role !== row.role) {
+      roleBefore.role = row.role;
+      roleAfter.role = data.role;
+    }
+    if (data.permissions !== undefined && !sameSet(data.permissions, row.permissions ?? [])) {
+      roleBefore.permissions = row.permissions;
+      roleAfter.permissions = data.permissions;
+    }
+    if (Object.keys(roleAfter).length > 0) events.push({ ...subject, kind: 'role_changed', before: roleBefore, after: roleAfter });
+    if (data.groupRole !== undefined && data.groupRole !== row.groupRole) {
+      events.push({ ...subject, kind: 'leader_changed', before: { groupRole: row.groupRole }, after: { groupRole: data.groupRole } });
+    }
+
     if (Object.keys(data).length > 0) {
-      await this.prisma.workCreator.update({ where: { id: memberId }, data });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.workCreator.update({ where: { id: memberId }, data });
+        if (events.length > 0) await tx.groupEvent.createMany({ data: events });
+      });
     }
     return this.refresh(project, accountId);
   }
@@ -210,23 +333,37 @@ export class MembersService {
   // ── DELETE /members/:id — revoke ──────────────────────────────────────────
   async revokeMember(accountId: string, memberId: string): Promise<GroupMembersResponse> {
     const { project, row } = await this.loadMemberRow(memberId);
-    this.assertCanManage(project, accountId);
+    const leaving = row.accountId === accountId;
+    // Leaving is everyone's own call (no « gérer le groupe » right needed); removing someone else is not.
+    if (!leaving) this.assertCanManage(project, accountId);
 
     if (row.accountId === project.ownerId) {
-      throw new BadRequestException('Le·la propriétaire du projet ne peut pas être révoqué·e.');
+      throw new BadRequestException('Impossible de révoquer la personne propriétaire du projet.');
     }
     if (row.groupRole === 'leader' && !isGroupLeader(project, accountId)) {
-      throw new ForbiddenException('Seul·e un·e chef·fe de groupe peut modifier le statut de chef·fe.');
+      throw new ForbiddenException('Seule une personne responsable de groupe peut modifier le statut de responsable.');
+    }
+    // Same consent rule as a demotion: removing a leader / co-leader is their call (leaving).
+    if (LEAD.has(row.groupRole) && row.accountId !== accountId) {
+      throw new ForbiddenException('Retirer une personne responsable du projet exige son accord.');
     }
     if (row.groupRole === 'leader' && this.leaderCountWithout(project, row.id) === 0) {
-      throw new BadRequestException('Le groupe doit garder au moins un·e chef·fe de groupe.');
+      throw new BadRequestException('Le groupe doit garder au moins une personne responsable.');
     }
 
     // The "sum = 100" invariant must survive every membership change: the revoked share goes back to
     // the owner's row (new members always join at 0 %).
     const ownerRow = project.work?.creators.find((c) => c.accountId === project.ownerId);
     await this.prisma.$transaction(async (tx) => {
-      await tx.workCreator.delete({ where: { id: memberId } });
+      // RETIRE, never delete (CLAUDE.md): the credit (role, order) stays on the work; access, toggles and
+      // the share of FUTURE revenue go — zeroed on the row too, so even a reader that forgot the
+      // `retiredAt: null` filter grants nothing. Guarded on `retiredAt: null`: a concurrent second revoke
+      // matches no row and rolls back here instead of transferring the share twice.
+      const retired = await tx.workCreator.updateMany({
+        where: { id: memberId, retiredAt: null },
+        data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 },
+      });
+      if (retired.count !== 1) throw new NotFoundException('Membre introuvable');
       // CS-8 R2-1c: evict them from the project's Discussion thread HERE, in the same transaction.
       // MC-9's /conversations/:id/messages authorizes on the participant row alone, so a row left
       // behind is read+write access to the team thread for an account that is no longer a member.
@@ -236,19 +373,30 @@ export class MembersService {
         // pre-transaction snapshot loses one transfer when two revokes race (sum ≠ 100).
         await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
       }
+      await tx.groupEvent.create({
+        data: {
+          projectId: project.id,
+          actorId: accountId,
+          subjectId: row.accountId,
+          kind: leaving ? 'left' : 'removed',
+          before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct },
+        },
+      });
     });
 
-    // F-5 side effect — best-effort, never fails the revoke.
-    try {
-      await this.notifications.create({
-        recipientId: row.accountId,
-        type: 'project_activity',
-        refId: project.id,
-        sourceUserId: accountId,
-        message: `Vous avez été retiré·e du groupe « ${project.title} »`,
-      });
-    } catch (e) {
-      this.logger.error(`CS-10 revoke notification failed for ${row.accountId}: ${(e as Error).message}`);
+    // F-5 side effect — best-effort, never fails the revoke. Leaving is their own move: no notice.
+    if (!leaving) {
+      try {
+        await this.notifications.create({
+          recipientId: row.accountId,
+          type: 'project_activity',
+          refId: project.id,
+          sourceUserId: accountId,
+          message: `Vous ne faites plus partie du groupe « ${project.title} »`,
+        });
+      } catch (e) {
+        this.logger.error(`CS-10 revoke notification failed for ${row.accountId}: ${(e as Error).message}`);
+      }
     }
 
     return this.refresh(project, accountId);
@@ -272,14 +420,39 @@ export class MembersService {
     // and turned a `workCreator.update` into a raw Prisma P2025 → 500 instead of the French 400.
     try {
       await this.prisma.$transaction(async (tx) => {
-        const rows = await tx.workCreator.findMany({ where: { workId: project.workId }, select: { id: true } });
+        // CURRENT members only: a retired row keeps its credit, not a share of future revenue.
+        const rows = await tx.workCreator.findMany({
+          where: { workId: project.workId, retiredAt: null },
+          select: { id: true, accountId: true, sharePct: true },
+        });
         const memberIds = new Set(rows.map((r) => r.id));
         const sent = new Set(shares.map((s) => s.memberId));
         if (shares.length !== memberIds.size || [...memberIds].some((id) => !sent.has(id))) {
           throw new BadRequestException('Chaque membre du groupe doit avoir une part.');
         }
+        // CLAUDE.md « a change that reduces someone's share needs their consent ». Without a
+        // proposal model the only verifiable consent is the caller's: give from your own share,
+        // never take from another's. Checked on the in-transaction snapshot (N3).
+        // ponytail: proposals + approvals (« Modification en attente ») need a model.
+        const before = new Map(rows.map((r) => [r.id, r]));
+        if (shares.some((s) => before.get(s.memberId)!.accountId !== accountId && s.pct < before.get(s.memberId)!.sharePct)) {
+          throw new ForbiddenException('Seule la personne concernée peut réduire sa part.');
+        }
         for (const s of shares) {
           await tx.workCreator.update({ where: { id: s.memberId }, data: { sharePct: s.pct } });
+        }
+        const moved = shares.filter((s) => before.get(s.memberId)!.sharePct !== s.pct);
+        if (moved.length > 0) {
+          await tx.groupEvent.createMany({
+            data: moved.map((s) => ({
+              projectId: project.id,
+              actorId: accountId,
+              subjectId: before.get(s.memberId)!.accountId,
+              kind: 'share_changed' as const,
+              before: { sharePct: before.get(s.memberId)!.sharePct },
+              after: { sharePct: s.pct },
+            })),
+          });
         }
       });
     } catch (e) {
@@ -338,7 +511,7 @@ export class MembersService {
   }
 
   private assertCanManage(project: GroupProject, accountId: string): void {
-    if (!canManageProject(project as never, accountId)) throw new ForbiddenException('Réservé aux chef·fes de groupe.');
+    if (!canManageProject(project as never, accountId)) throw new ForbiddenException('Réservé aux responsables de groupe.');
   }
 
   private leaderCountWithout(project: GroupProject, memberId: string): number {
@@ -351,8 +524,40 @@ export class MembersService {
       where: { id: project.id },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
-    return toResponse(fresh ?? project, accountId);
+    return toResponse(fresh ?? project, accountId, await this.loadActivity(project.id));
   }
+}
+
+type GroupEventData = Prisma.GroupEventCreateManyInput & { kind: GroupEventKind };
+
+type GroupEventRow = {
+  kind: string;
+  createdAt: Date;
+  actorId: string | null;
+  subjectId: string | null;
+  before: unknown;
+  after: unknown;
+  actor: { displayName: string } | null;
+  subject: { displayName: string } | null;
+};
+
+const sameSet = (a: string[], b: string[]) => [...a].sort().join() === [...b].sort().join();
+
+/** A GroupEvent row → its « Activité du groupe » line data. A deleted account (SetNull) reads as someone. */
+function toActivityItem(e: GroupEventRow): GroupActivityItem {
+  const before = (e.before ?? {}) as { sharePct?: number };
+  const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number };
+  const own = e.subjectId === e.actorId;
+  return {
+    kind: e.kind as GroupEventKind,
+    at: e.createdAt.toISOString(),
+    actorName: e.actor?.displayName ?? 'Quelqu’un',
+    targetName: own ? null : (e.subject?.displayName ?? 'Quelqu’un'),
+    creatorRole: after.role ?? null,
+    ...(after.permissions !== undefined && { permissions: after.permissions }),
+    ...(after.groupRole !== undefined && { groupRole: after.groupRole }),
+    ...(e.kind === 'share_changed' && { share: { from: before.sharePct ?? 0, to: after.sharePct ?? 0 } }),
+  };
 }
 
 /** Owner row first, then WorkCreator.order asc (the prototype's member ordering). */
@@ -382,7 +587,7 @@ function toMemberDto(row: CreatorRow, ownerId: string): GroupMemberDto {
   };
 }
 
-function toResponse(project: GroupProject, accountId: string): GroupMembersResponse {
+function toResponse(project: GroupProject, accountId: string, activity: GroupActivityItem[]): GroupMembersResponse {
   const rows = orderedCreators(project);
   const members = rows.map((r) => toMemberDto(r, project.ownerId));
   const self = rows.find((r) => r.accountId === accountId);
@@ -395,7 +600,11 @@ function toResponse(project: GroupProject, accountId: string): GroupMembersRespo
       invitationId: i.id,
       name: i.toUser.displayName,
       avatar: i.toUser.avatar,
+      slug: i.toUser.profileSlug ?? null,
+      creatorRole: joiningCraft(i.toUser.profile?.creatorRoles),
+      invitedAt: i.createdAt.toISOString(),
     })),
+    activity,
     viewer: {
       memberId: self?.id ?? null,
       groupRole: (self?.groupRole as GroupRole | undefined) ?? null,

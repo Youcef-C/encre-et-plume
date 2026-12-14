@@ -17,10 +17,17 @@ const items: CatalogWorkCard[] = [
 ];
 
 describe('CatalogGrid (DR-2 FE-6)', () => {
-  it('renders a card per item in a 3-col grid', () => {
-    render(<CatalogGrid state="ready" items={items} onReset={vi.fn()} onRetry={vi.fn()} />);
+  it('renders a card per item in the cover grid', () => {
+    const { container } = render(<CatalogGrid state="ready" items={items} onReset={vi.fn()} onRetry={vi.fn()} />);
     expect(screen.getByText('Lames de Brume')).toBeInTheDocument();
     expect(screen.getByText('Néon Sutra')).toBeInTheDocument();
+    expect(container.querySelector('.ep-decouvrir-grid')).not.toBeNull();
+  });
+
+  it('renders the same items as rows in the « Liste » view', () => {
+    const { container } = render(<CatalogGrid state="ready" items={items} view="list" onReset={vi.fn()} onRetry={vi.fn()} />);
+    expect(screen.getAllByRole('link')).toHaveLength(2);
+    expect(container.querySelector('.ep-decouvrir-grid')).toBeNull();
   });
 
   it('renders a loading skeleton grid (F16)', () => {

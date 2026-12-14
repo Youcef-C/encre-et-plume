@@ -50,7 +50,7 @@ describe('ConfidentialiteSettings (F-19)', () => {
 
   it('renders the labelled control with the three exact option labels (no native select)', async () => {
     render(<ConfidentialiteSettings />);
-    const combobox = screen.getByRole('combobox', { name: "Qui peut m'envoyer des messages" });
+    const combobox = screen.getByRole('combobox', { name: 'Qui peut m’écrire' });
     expect(combobox).toBeInTheDocument();
     // Custom popover listbox, not a native <select>.
     expect(document.querySelector('select')).toBeNull();
@@ -76,7 +76,7 @@ describe('ConfidentialiteSettings (F-19)', () => {
     // No "Appliquer"/submit button.
     expect(screen.queryByRole('button', { name: /appliquer|enregistrer/i })).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('combobox', { name: "Qui peut m'envoyer des messages" }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Qui peut m’écrire' }));
     await userEvent.click(screen.getByRole('option', { name: 'Contacts uniquement' }));
 
     await waitFor(() => {
@@ -88,12 +88,12 @@ describe('ConfidentialiteSettings (F-19)', () => {
   it('reverts and shows an error when the save fails', async () => {
     vi.mocked(api.updateMyPreferences).mockRejectedValue(new Error('boom'));
     render(<ConfidentialiteSettings />);
-    await userEvent.click(screen.getByRole('combobox', { name: "Qui peut m'envoyer des messages" }));
+    await userEvent.click(screen.getByRole('combobox', { name: 'Qui peut m’écrire' }));
     await userEvent.click(screen.getByRole('option', { name: 'Tout le monde' }));
 
     expect(await screen.findByText('Enregistrement impossible. Réessayez.')).toBeInTheDocument();
     // Reverted to the previous value.
-    expect(screen.getByRole('combobox', { name: "Qui peut m'envoyer des messages" })).toHaveTextContent(
+    expect(screen.getByRole('combobox', { name: 'Qui peut m’écrire' })).toHaveTextContent(
       'Demandes de message',
     );
   });

@@ -1,6 +1,6 @@
 ---
 name: fullstack-developer
-description: Implements BOTH the backend (NestJS + Prisma + WS + Stripe) and the frontend (Next.js/React/TS + Tailwind) slice of ONE Encre & Plume user story, backend-first so the UI binds to real contracts. Writes TWO separate notes — backend-notes.md then frontend-notes.md. Strictly test-first; honors the French UI labels, the manga-zine design system, and the prototype replica. Reads the Manager's plan.md. Use as the DEVELOPMENT stage of the /build-story pipeline, after the Manager and before QA.
+description: Implements BOTH the backend (NestJS + Prisma + WS + Stripe) and the frontend (Next.js/React/TS + Tailwind) slice of ONE Encre & Plume user story, backend-first so the UI binds to real contracts. Writes TWO separate notes — backend-notes.md then frontend-notes.md. Strictly test-first; honors the French UI labels, the redesign design system, and the redesign replica. Reads the Manager's plan.md. Use as the DEVELOPMENT stage of the /build-story pipeline, after the Manager and before QA.
 tools: Read, Write, Edit, Bash, Glob, Grep, Skill
 model: opus
 skills:
@@ -74,7 +74,7 @@ Consume your own `backend-notes.md` (real endpoints/shapes — do not invent con
 
 ### Prototype REPLICA — read the prototype FIRST, before writing any UI
 The screen must be a faithful **replica** of the prototype, NOT an approximation and NOT your own design.
-Source of truth: `Manga creator collaboration platform/Encre et Plume - Prototype.dc.html`.
+Source of truth: `Manga creator collaboration platform/Redesign/Plateforme - Ecrans.dc.html` (platform) and `Manga creator collaboration platform/Redesign/Studio - Directions.dc.html` (Studio rework) — the redesign replaced the old prototype on 2026-12-13 (see CLAUDE.md "Redesign REPLICA"; screens are delimited by `<!-- ══════════ NAME ══════════ -->` banners and drawn light + dark, with their menus/modals under them). The old `Encre et Plume - Prototype.dc.html` is a fallback only for screens the redesign does not draw.
 
 1. Find your screen's section: `grep -n '<!-- =\{4,\}'` the file to list every banner comment
    `<!-- ============ NAME ============ -->` with its line number (e.g. `PROFIL`, `GALERIE`, `ŒUVRE`,

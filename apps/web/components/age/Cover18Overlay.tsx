@@ -42,10 +42,12 @@ export default function Cover18Overlay({
           zIndex: 2,
           fontSize: 11,
           fontWeight: 700,
-          background: 'var(--ink)',
+          // Owner, 2026-12-13: red in both themes. The ink fill turned light grey in dark mode and the
+          // white label disappeared; red is the redesign's colour for states.
+          background: 'var(--red)',
           color: '#fff',
-          border: '3px solid var(--ink)',
-          borderRadius: 5,
+          border: 'none',
+          borderRadius: 4,
           padding: '2px 9px',
         }}
       >

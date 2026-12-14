@@ -134,11 +134,11 @@ const board = (page: Page) => page.locator('.ep-call-board-card');
 const cardByTitle = (page: Page, title: string) => board(page).filter({ hasText: title });
 
 // The board paginates and defaults to newest-first — a seeded call can get pushed past page 1 once
-// enough scratch calls accumulate across QA runs. Narrowing via the "Je cherche :" role filter (which
+// enough scratch calls accumulate across QA runs. Narrowing via the "Poste :" role filter (which
 // this batch's scratch calls, all seeking dessinateur, don't match) keeps the seeded scénariste-seeking
 // fixtures reliably on page 1 regardless of how many scratch calls exist.
 async function filterSeekingScenariste(page: Page): Promise<void> {
-  await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Scénariste' }).click();
+  await page.getByRole('group', { name: 'Poste :' }).getByRole('button', { name: 'Scénario', exact: true }).click();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -195,7 +195,7 @@ test.describe('Item 1 — MC-5 apply at MAX samples', () => {
     // defect #1: handleSubmit()'s OWN internal guard (`if (pending || uploadBusy) return;`) was not
     // updated alongside the button's `disabled` prop, so uploadBusy stuck true at MAX (the
     // UploadControl unmounts before it can report onBusyChange(false)) still wedges the click.
-    await dialog.getByLabel('VOTRE MESSAGE').fill(MESSAGE);
+    await dialog.getByLabel('Message').fill(MESSAGE);
     await submitBtn.click();
     await expect(dialog.getByRole('status').filter({ hasText: 'Candidature envoyée !' })).toBeVisible({ timeout: 10_000 });
     await dialog.getByText('Fermer', { exact: true }).click();
@@ -242,7 +242,7 @@ test.describe('Item 3 + 6 — MC-6 view + edit a pending application (pre-filled
       timeout: 30_000,
     });
     await expect(dialog.getByText('2/3')).toBeVisible();
-    await dialog.getByLabel('VOTRE MESSAGE').fill(MESSAGE);
+    await dialog.getByLabel('Message').fill(MESSAGE);
     await dialog.getByRole('button', { name: 'Envoyer ma candidature' }).click();
     await expect(dialog.getByRole('status').filter({ hasText: 'Candidature envoyée !' })).toBeVisible({ timeout: 10_000 });
     await dialog.getByText('Fermer', { exact: true }).click();
@@ -271,7 +271,7 @@ test.describe('Item 3 + 6 — MC-6 view + edit a pending application (pre-filled
     // not "Candidater").
     const editDialog = page.getByRole('dialog', { name: 'Modifier ma candidature' });
     await expect(editDialog).toBeVisible({ timeout: 10_000 });
-    await expect(editDialog.getByLabel('VOTRE MESSAGE')).toHaveValue(MESSAGE);
+    await expect(editDialog.getByLabel('Message')).toHaveValue(MESSAGE);
     await expect(editDialog.getByText('2/3')).toBeVisible();
     // The portfolio thumbnail comes back pre-selected (aria-pressed on the wrapping button, not the img)
     // — no re-upload needed for it.
@@ -358,8 +358,7 @@ test.describe('Item 2 — MC-7 remove an applicant (owner-only, any status, free
     await page.goto('/candidatures-recues');
     await expect(page.getByRole('heading', { name: 'Mes appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
     const row = page.locator('.ep-candidature-row').filter({ hasText: 'QA Batch Applicant' });
-    // Pending rows on THIS page show Accepter/Refuser (no separate status text) — StatusBadge only
-    // renders once a decision is made.
+    // Pending cards on THIS page show Voir la candidature / Accepter / Refuser (redesign P12).
     await expect(row.getByRole('button', { name: 'Accepter la candidature de QA Batch Applicant' })).toBeVisible();
     await row.getByRole('button', { name: 'Retirer la candidature de QA Batch Applicant' }).click();
     const [deleteResponse] = await Promise.all([
@@ -479,7 +478,8 @@ test.describe('Item 6 (functional) — MC-6 withdraw an ACCEPTED application fre
     await expect(row.getByText('Acceptée', { exact: true })).toBeVisible();
     await expect(row.getByRole('button', { name: 'Retirer' })).toBeVisible();
     await row.getByRole('button', { name: 'Retirer' }).click();
-    await row.getByRole('group', { name: 'Confirmer le retrait de la candidature' }).getByRole('button', { name: 'Confirmer le retrait' }).click();
+    // Redesign P11: « Retirer » opens the « Retirer ma candidature » dialog (portalled, page-scoped).
+    await page.getByRole('dialog', { name: 'Retirer ma candidature' }).getByRole('button', { name: 'Retirer' }).click();
     await expect(row).toHaveCount(0, { timeout: 10_000 });
 
     // Seat freed + board reflects it.
@@ -611,8 +611,8 @@ test.describe('Item 7 — F-3 profile creatorRoles save survives a stale invalid
     await expect(page.getByRole('button', { name: /Modifier le profil/i })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: /Modifier le profil/i }).click();
 
-    // Toggle "Dessinateur·rice" on (this fixture starts with only Scénariste, per e2e-seed.js).
-    const dessinateurToggle = page.getByRole('button', { name: 'Dessinateur·rice', exact: true });
+    // Toggle "Dessin" on (this fixture starts with only Scénario, per e2e-seed.js).
+    const dessinateurToggle = page.getByRole('button', { name: 'Dessin', exact: true });
     await expect(dessinateurToggle).toHaveAttribute('aria-pressed', 'false');
     await dessinateurToggle.click();
     await expect(dessinateurToggle).toHaveAttribute('aria-pressed', 'true');

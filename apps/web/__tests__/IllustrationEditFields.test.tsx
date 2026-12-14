@@ -38,7 +38,7 @@ function makeDetail(overrides: Partial<IllustrationDetail> = {}): IllustrationDe
     id: 'ill-1', title: 'Aube', description: 'Une aube.', category: 'personnages', categoryLabel: 'Personnages',
     genres: [], hashtags: ['encre'], image: 'https://cdn/current.jpg', dimensionsLabel: '100 × 100',
     tools: 'Encre · CSP', license: null, likeCount: 0, publishedAt: '2026-01-01T00:00:00.000Z',
-    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessinateur·rice', city: null, avatar: null },
+    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessin', city: null, avatar: null },
     is18plus: false, collections: [],
     ...overrides,
   };

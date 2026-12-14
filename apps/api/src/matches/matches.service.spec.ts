@@ -101,7 +101,7 @@ describe('MatchesService', () => {
         role: 'dessinateur',
         genre: 'Seinen',
         affinityScore: 75, // 40 genre + 15 rhythm + 20 role
-        reason: 'même genre · rythme compatible',
+        reason: 'même genre, rythme compatible',
       });
     });
 
@@ -139,7 +139,7 @@ describe('MatchesService', () => {
       ]);
       const res = await service.getSuggestions('viewer-1', 4);
       expect(res.items[0].affinityScore).toBe(60); // 40 genre + 20 role (complement)
-      expect(res.items[0].reason).toBe('même genre · rôle complémentaire');
+      expect(res.items[0].reason).toBe('même genre, rôle complémentaire');
     });
 
     it('excludes candidates whose only overlap is a rhythm/role bonus (no shared genre/style)', async () => {

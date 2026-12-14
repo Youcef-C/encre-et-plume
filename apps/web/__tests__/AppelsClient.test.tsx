@@ -36,6 +36,10 @@ vi.mock('next/link', () => ({
 import * as api from '../lib/api';
 import AppelsClient from '../components/appels/AppelsClient';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const account: AccountSummary = {
   id: 'u1',
   displayName: 'Camille R.',
@@ -54,7 +58,7 @@ const account: AccountSummary = {
 
 const call = (over: Partial<CallCard> = {}): CallCard => ({
   id: 'call-1',
-  heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+  heading: 'CHERCHE DESSIN',
   title: '« Lames de Brume »',
   tags: ['Seinen'],
   authorName: 'Camille R.',
@@ -82,6 +86,7 @@ const detail = (over: Partial<CallDetail> = {}): CallDetail => ({
   ...call(),
   createdAt: '2026-07-01T00:00:00.000Z',
   samples: [],
+  sampleMediaIds: [],
   documents: [],
   team: [],
   genres: ['seinen'],
@@ -106,6 +111,9 @@ function renderClient(acc: AccountSummary | null = account) {
 }
 
 const getBoard = () => api.getCallsBoard as ReturnType<typeof vi.fn>;
+// The board feed (status 'all') runs first; the subtitle's open-call count is a second, unfiltered
+// status 'open' query. Scope call assertions to the board feed.
+const boardCalls = () => getBoard().mock.calls.filter(([q]) => q?.status === 'all');
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -132,8 +140,8 @@ describe('AppelsClient (MC-4 board)', () => {
   // DR-14: the red block is the TERMINAL path only; a transient failure keeps the skeleton.
   it('renders an error state and retries on a terminal failure', async () => {
     getBoard()
-      .mockRejectedValueOnce({ statusCode: 403, message: 'Interdit', error: 'FORBIDDEN' })
-      .mockResolvedValueOnce(board([call()]));
+      .mockResolvedValue(board([call()]))
+      .mockRejectedValueOnce({ statusCode: 403, message: 'Interdit', error: 'FORBIDDEN' });
     const user = userEvent.setup();
     renderClient();
     await user.click(await screen.findByRole('button', { name: 'Réessayer' }));
@@ -146,7 +154,7 @@ describe('AppelsClient (MC-4 board)', () => {
       .mockRejectedValueOnce({ statusCode: 500, message: 'Erreur', error: 'INTERNAL' })
       .mockResolvedValue(board([call()]));
     renderClient();
-    await waitFor(() => expect(api.getCallsBoard).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(boardCalls()).toHaveLength(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(await screen.findByText('« Lames de Brume »')).toBeInTheDocument();
   });
@@ -156,9 +164,9 @@ describe('AppelsClient (MC-4 board)', () => {
     const user = userEvent.setup();
     renderClient();
     await screen.findByText('« Lames de Brume »');
-    await user.click(screen.getByRole('button', { name: 'Dessinateur·rice' }));
+    await user.click(screen.getByRole('button', { name: 'Dessin' }));
     await waitFor(() => {
-      const last = getBoard().mock.calls.at(-1)![0];
+      const last = boardCalls().at(-1)![0];
       expect(last).toMatchObject({ role: 'dessinateur', status: 'all', page: 1 });
     });
   });
@@ -174,13 +182,13 @@ describe('AppelsClient (MC-4 board)', () => {
 
     await user.click(screen.getByRole('button', { name: '＋ Poster un appel' }));
     const dialog = screen.getByRole('dialog', { name: 'Poster un appel' });
-    await user.click(within(dialog).getByRole('button', { name: 'Ajouter un poste Dessinateur·rice' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Ajouter un poste Dessin' }));
     await user.type(within(dialog).getByLabelText('Titre'), 'Tout neuf');
     await user.type(within(dialog).getByLabelText('Description'), 'Une histoire.');
     await user.type(within(dialog).getByRole('combobox', { name: 'Ajouter un genre' }), 'Seinen{Enter}');
     const d = new Date();
     d.setDate(d.getDate() + 10);
-    await user.type(within(dialog).getByLabelText('Date de clôture'), d.toISOString().slice(0, 10));
+    await user.type(within(dialog).getByLabelText('Clôture'), d.toISOString().slice(0, 10));
     await user.click(within(dialog).getByRole('button', { name: "Publier l'appel" }));
 
     await waitFor(() => expect(api.createCall).toHaveBeenCalled());
@@ -215,6 +223,18 @@ describe('AppelsClient (MC-4 board)', () => {
     expect(screen.getByText('6 candidatures')).toBeInTheDocument();
   });
 
+  it('shows the open-call count and how many close this week (redesign P5 subtitle)', async () => {
+    getBoard().mockImplementation((q: { status?: string }) =>
+      Promise.resolve(
+        q.status === 'open'
+          ? board([call({ closesInDays: 3 }), call({ id: 'c2', closesInDays: 20 })])
+          : board([call()]),
+      ),
+    );
+    renderClient();
+    expect(await screen.findByText(partsText('2 appels ouverts 1 clôture cette semaine'))).toBeInTheDocument();
+  });
+
   it('renders "Mes candidatures" as a link to /mes-candidatures', async () => {
     getBoard().mockResolvedValue(board([call()]));
     renderClient();
@@ -230,11 +250,11 @@ describe('AppelsClient (MC-4 board)', () => {
     await screen.findByText('« Cible »');
     await waitFor(() => {
       const el = document.getElementById('call-deep-1');
-      expect(el?.style.outline).toContain('var(--accent)');
+      expect(el?.style.outline).toContain('var(--red)');
     });
   });
 
-  it('opens the detail modal from "Voir le détail" and shows the fetched detail', async () => {
+  it('opens the detail modal from "Voir l\'appel" and shows the fetched detail', async () => {
     getBoard().mockResolvedValue(board([call({ id: 'c9', title: '« Cible »' })]));
     (api.getCallDetail as ReturnType<typeof vi.fn>).mockResolvedValue(
       detail({ id: 'c9', title: '« Cible »', description: 'Description complète du projet.' }),
@@ -243,7 +263,7 @@ describe('AppelsClient (MC-4 board)', () => {
     renderClient();
     await screen.findByText('« Cible »');
 
-    await user.click(screen.getByRole('button', { name: /Voir le détail/ }));
+    await user.click(screen.getByRole('button', { name: /Voir l'appel/ }));
     await waitFor(() => expect(api.getCallDetail).toHaveBeenCalledWith('c9'));
     expect(await screen.findByText('Description complète du projet.')).toBeInTheDocument();
   });

@@ -1,62 +1,48 @@
 'use client';
 
-// MC-1 — partner card, replica of prototype TROUVER cards (lines 988-999). Thumb strip + avatar,
-// name, role·location line (brush/pen icon, NO emoji — project rule), genre+style chips, and the
-// "Profil" (F-3 link) / "Proposer" (MC-3 stub) buttons.
+// MC-1 — partner card, replica of the redesign P4 card: a 4/3 cover (the first portfolio piece, else
+// the hatch), avatar + name (→ profile, F-3) + role, location / availability / tag chips, then
+// "Contacter" (opens the Contacter dialog) and a "⋯" menu (Voir le profil, Proposer une
+// collaboration → MC-3 invite, Partager le profil).
+import { useState } from 'react';
 import Link from 'next/link';
-import type { PartnerCard as PartnerCardData } from '@encre-et-plume/shared';
-import { BrushIcon, PenNibIcon } from '../icons';
+import { PARTNER_AVAILABILITIES, type PartnerCard as PartnerCardData } from '@encre-et-plume/shared';
+import { coverStyle } from '../../lib/cover';
+import { ROLE_LABEL } from '../../lib/calls';
+import { AvatarFallback } from '../AccountMenu';
+import OverflowMenu, { MenuItem } from '../OverflowMenu';
+import ContactModal from './ContactModal';
 
-const ROLE_LABEL: Record<PartnerCardData['role'], string> = {
-  dessinateur: 'Dessinateur·rice',
-  scenariste: 'Scénariste',
-};
-
-// Halftone fallbacks drawn exactly as the prototype when a portfolio thumb is missing.
-const THUMB_FALLBACKS = [
-  {
-    backgroundColor: 'var(--accent)',
-    backgroundImage:
-      'radial-gradient(rgba(22,19,15,.5) 1.4px,transparent 1.5px),linear-gradient(140deg,var(--ink) 40%,var(--accent) 40%)',
-    backgroundSize: 'var(--dot) var(--dot),cover',
-  },
-  {
-    backgroundColor: 'var(--ink)',
-    backgroundImage: 'radial-gradient(rgba(255,255,255,.16) 1.4px,transparent 1.5px)',
-    backgroundSize: 'var(--dot) var(--dot)',
-  },
-] as const;
-
-const thumbBox: React.CSSProperties = {
-  flex: 1,
-  height: 74,
-  border: '2px solid var(--ink)',
-  borderRadius: 4,
-  overflow: 'hidden',
-};
+const AVAILABILITY_LABEL = Object.fromEntries(PARTNER_AVAILABILITIES.map((a) => [a.key, a.fr])) as Record<
+  PartnerCardData['availability'],
+  string
+>;
 
 const chip: React.CSSProperties = {
   fontSize: 11,
-  background: 'var(--paper)',
-  border: '1.5px solid var(--ink)',
-  borderRadius: 5,
-  padding: '1px 7px',
+  fontWeight: 700,
+  background: 'var(--chip)',
+  borderRadius: 4,
+  padding: '4px 8px',
 };
 
-const button: React.CSSProperties = {
-  flex: 1,
-  textAlign: 'center',
-  fontSize: 12,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '7px 5px',
-  minHeight: 44,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
-};
+const separator = <div role="separator" style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />;
+
+/** Avatar disc — the photo when set, else the redesign's halftone dot disc. */
+export function PersonAvatar({ url, name, size }: { url: string | null; name: string; size: number }) {
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt=""
+      width={size}
+      height={size}
+      style={{ width: size, height: size, borderRadius: '50%', objectFit: 'cover', flex: 'none' }}
+    />
+  ) : (
+    <AvatarFallback name={name} size={size} />
+  );
+}
 
 export default function PartnerCard({
   partner,
@@ -65,99 +51,144 @@ export default function PartnerCard({
   partner: PartnerCardData;
   onProposer: (partner: PartnerCardData) => void;
 }) {
-  const { name, slug, role, location, avatarUrl, portfolioThumbs, genreTags, styleTags } = partner;
-  const RoleIcon = role === 'scenariste' ? PenNibIcon : BrushIcon;
-  const roleLine = [ROLE_LABEL[role], location].filter(Boolean).join(' · ');
+  const [contacting, setContacting] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const { userId, name, slug, role, location, avatarUrl, portfolioThumbs, genreTags, styleTags, availability } = partner;
+  const thumb = portfolioThumbs[0];
+  const chips = [location, AVAILABILITY_LABEL[availability], ...genreTags, ...styleTags].filter(
+    (c): c is string => !!c,
+  );
+
+  async function share() {
+    const url = `${window.location.origin}/${slug}`;
+    if (navigator.share) {
+      await navigator.share({ title: name, url }).catch(() => {});
+      return;
+    }
+    await navigator.clipboard?.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
 
   return (
     <li
+      className="trv-card"
       style={{
         listStyle: 'none',
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
+        background: 'var(--surface)',
+        borderRadius: 4,
         overflow: 'hidden',
-        boxShadow: '5px 5px 0 var(--shadow)',
         display: 'flex',
         flexDirection: 'column',
+        minWidth: 0,
       }}
     >
-      <div style={{ display: 'flex', gap: 5, padding: 6 }}>
-        {[0, 1].map((i) => {
-          const src = portfolioThumbs[i];
-          return src ? (
-            <img
-              key={i}
-              src={src}
-              alt={`Extrait du portfolio de ${name} (${i + 1})`}
-              style={{ ...thumbBox, objectFit: 'cover' }}
-            />
-          ) : (
-            <span key={i} aria-hidden="true" style={{ ...thumbBox, ...THUMB_FALLBACKS[i] }} />
-          );
-        })}
-      </div>
+      {thumb ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={thumb}
+          alt={`Extrait du portfolio de ${name}`}
+          className="trv-cover"
+          style={{ display: 'block', width: '100%', aspectRatio: '4 / 3', objectFit: 'cover', border: '1px solid var(--line)' }}
+        />
+      ) : (
+        <div
+          aria-hidden="true"
+          className="trv-cover"
+          style={{ aspectRatio: '4 / 3', border: '1px solid var(--line)', ...coverStyle(slug, null) }}
+        />
+      )}
 
-      <div style={{ padding: '6px 13px 14px', flex: 1, display: 'flex', flexDirection: 'column' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-          <span
-            aria-hidden="true"
-            style={{
-              width: 30,
-              height: 30,
-              borderRadius: '50%',
-              border: '2px solid var(--ink)',
-              flex: 'none',
-              background: avatarUrl ? `center/cover url(${avatarUrl})` : 'var(--tone)',
-            }}
-          />
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 15 }}>{name}</div>
-            <div
+      <div style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <PersonAvatar url={avatarUrl} name={name} size={26} />
+          <span style={{ minWidth: 0 }}>
+            <Link
+              href={`/${slug}`}
+              aria-label={`Profil de ${name}`}
               style={{
-                fontSize: 11,
-                color: 'var(--ink2)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 4,
+                display: 'block',
+                fontSize: 13,
+                fontWeight: 700,
+                color: 'var(--ink)',
+                textDecoration: 'none',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
               }}
             >
-              <RoleIcon size={12} />
-              {roleLine}
-            </div>
-          </div>
+              {name}
+            </Link>
+            <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{ROLE_LABEL[role]}</span>
+          </span>
         </div>
 
-        {(genreTags.length > 0 || styleTags.length > 0) && (
-          <div style={{ display: 'flex', gap: 5, margin: '9px 0', flexWrap: 'wrap' }}>
-            {[...genreTags, ...styleTags].map((tag) => (
-              <span key={tag} style={chip}>
-                {tag}
+        {chips.length > 0 && (
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {chips.map((c) => (
+              <span key={c} style={chip}>
+                {c}
               </span>
             ))}
           </div>
         )}
 
-        <div style={{ display: 'flex', gap: 7, marginTop: 'auto', paddingTop: 9 }}>
-          <Link
-            href={`/${slug}`}
-            aria-label={`Profil de ${name}`}
-            className="ep-btn-secondary"
-            style={{ ...button, textDecoration: 'none' }}
-          >
-            Profil
-          </Link>
+        <div className="trv-card-actions" style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
           <button
             type="button"
-            onClick={() => onProposer(partner)}
-            aria-label={`Proposer une collaboration à ${name}`}
-            className="ep-btn-primary"
-            style={button}
+            onClick={() => setContacting(true)}
+            aria-label={`Contacter ${name}`}
+            className="ep-btn-dark"
+            style={{ flex: 1, fontSize: 11, padding: 7 }}
           >
-            Proposer
+            Contacter
           </button>
+          <OverflowMenu
+            label={`Actions pour ${name}`}
+            width={250}
+            triggerStyle={{ minWidth: 32, minHeight: 30, fontSize: 11, fontWeight: 700, padding: '0 9px' }}
+          >
+            {(close) => (
+              <>
+                <Link
+                  href={`/${slug}`}
+                  role="menuitem"
+                  onClick={close}
+                  className="ep-menu-item"
+                  style={{ display: 'block', padding: '8px 13px', fontSize: 13, textDecoration: 'none' }}
+                >
+                  Voir le profil
+                </Link>
+                <MenuItem
+                  ariaLabel={`Proposer une collaboration à ${name}`}
+                  onClick={() => {
+                    close();
+                    onProposer(partner);
+                  }}
+                >
+                  Proposer une collaboration
+                </MenuItem>
+                {separator}
+                <MenuItem
+                  onClick={() => {
+                    close();
+                    void share();
+                  }}
+                >
+                  Partager le profil
+                </MenuItem>
+              </>
+            )}
+          </OverflowMenu>
         </div>
+        {copied && (
+          <span role="status" style={{ fontSize: 11, color: 'var(--muted)' }}>
+            Lien du profil copié.
+          </span>
+        )}
       </div>
+
+      {contacting && <ContactModal userId={userId} name={name} onClose={() => setContacting(false)} />}
     </li>
   );
 }

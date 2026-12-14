@@ -1,10 +1,8 @@
 /**
- * Theme — forced light mode (picker disabled for now).
- *
- * The full F-6 light/dark suite lives in git history; restore it when the
- * picker is re-enabled. For now the invariants are:
- *   - HTML always arrives with data-theme="light" (even with a stale dark cookie)
- *   - The avatar dropdown no longer offers a theme toggle
+ * Theme — follows the system light/dark setting (owner, 2026-12-13). No picker.
+ *   - HTML always arrives with data-theme="system" (even with a stale dark cookie / preference)
+ *   - The page paints the redesign's dark paper when the system is dark, the light paper otherwise
+ *   - The avatar dropdown offers no theme toggle
  */
 import { test, expect, type Page } from '@playwright/test';
 
@@ -37,7 +35,7 @@ async function mockLogin(page: Page, displayName: string) {
   ).toBeVisible({ timeout: 10_000 });
 }
 
-test('THEME-1: SSR always renders html[data-theme="light"], even with a stale dark cookie', async ({
+test('THEME-1: SSR always renders html[data-theme="system"], even with a stale dark cookie', async ({
   page,
   baseURL,
 }) => {
@@ -45,15 +43,23 @@ test('THEME-1: SSR always renders html[data-theme="light"], even with a stale da
     { name: 'ep_theme', value: 'dark', url: baseURL ?? 'http://localhost:3000' },
   ]);
   await page.goto('/');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'system');
 });
 
-test('THEME-2: forced light sticks even when the account preference says dark', async ({
+test('THEME-1b: the body paper follows the system colour scheme', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('/decouvrir');
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(27, 27, 29)');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).backgroundColor)).toBe('rgb(236, 236, 236)');
+});
+
+test('THEME-2: "system" sticks even when the account preference says dark', async ({
   page,
 }) => {
   await mockLogin(page, 'Theme User');
   const dataTheme = await page.evaluate(() => document.documentElement.dataset.theme);
-  expect(dataTheme).toBe('light');
+  expect(dataTheme).toBe('system');
 });
 
 test('THEME-3: avatar dropdown no longer offers the theme toggle', async ({ page }) => {

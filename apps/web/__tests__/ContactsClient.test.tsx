@@ -31,6 +31,9 @@ vi.mock('../lib/messaging', () => ({
   useMessaging: () => ({ openDm }),
 }));
 
+// « Signaler » uses the app-wide personal-action stub, which reads the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>
@@ -139,7 +142,7 @@ describe('ContactsClient — tabs & counts (FE-1)', () => {
     expect(screen.getByRole('heading', { name: /contacts & connexions/i })).toBeInTheDocument();
 
     const tabs = await screen.findByRole('tablist');
-    expect(within(tabs).getByRole('tab', { name: /contacts · 2/i })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: /contacts, 2/i })).toBeInTheDocument();
     // Demandes tab announces its pending count in the accessible name
     expect(within(tabs).getByRole('tab', { name: /demandes.*2/i })).toBeInTheDocument();
     expect(within(tabs).getByRole('tab', { name: /envoyées/i })).toBeInTheDocument();
@@ -227,18 +230,17 @@ describe('ContactsClient — block a contact (MC-10)', () => {
   });
 });
 
-describe('ContactsClient — Ajouter un contact focuses search (FE-2)', () => {
-  it('the "Ajouter un contact" button focuses the labelled search field with the exact placeholder', async () => {
+describe('ContactsClient — header search (FE-2, redesign P13)', () => {
+  // The redesign draws the field itself (« ⌕ Chercher quelqu’un ») in the header, so the old
+  // « ＋ Ajouter un contact » focus shortcut is gone: the labelled field is always one click away.
+  it('shows the labelled search field with the redesign placeholder', async () => {
     mockAll();
-    const user = userEvent.setup();
     renderClient();
     await screen.findByRole('tablist');
 
     const searchInput = screen.getByRole('searchbox', { name: /rechercher des personnes/i });
-    expect(searchInput).toHaveAttribute('placeholder', 'nom, rôle, genre, région…');
-
-    await user.click(screen.getByRole('button', { name: /ajouter un contact/i }));
-    expect(searchInput).toHaveFocus();
+    expect(searchInput).toHaveAttribute('placeholder', 'Chercher quelqu’un');
+    expect(screen.queryByRole('button', { name: /ajouter un contact/i })).not.toBeInTheDocument();
   });
 });
 
@@ -251,7 +253,7 @@ describe('ContactsClient — Demandes tab (FE-3, FE-6)', () => {
     await screen.findByText(/souhaite se connecter/i);
 
     expect(screen.getByText('Noé P.')).toBeInTheDocument();
-    expect(screen.getByText('Scénariste')).toBeInTheDocument();
+    expect(screen.getByText('Scénario')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /accepter la demande de noé p\./i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /refuser la demande de noé p\./i })).toBeInTheDocument();
   });
@@ -263,7 +265,7 @@ describe('ContactsClient — Demandes tab (FE-3, FE-6)', () => {
     renderClient();
 
     const tabs = await screen.findByRole('tablist');
-    expect(within(tabs).getByRole('tab', { name: /contacts · 1/i })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: /contacts, 1/i })).toBeInTheDocument();
 
     await user.click(within(tabs).getByRole('tab', { name: /demandes/i }));
     await user.click(await screen.findByRole('button', { name: /accepter la demande de noé p\./i }));
@@ -273,7 +275,7 @@ describe('ContactsClient — Demandes tab (FE-3, FE-6)', () => {
     );
     expect(api.decideConnectionRequest).toHaveBeenCalledWith('req-1', 'accepted');
     // Contacts count bumped 1 → 2, Demandes badge gone (0 pending)
-    expect(within(tabs).getByRole('tab', { name: /contacts · 2/i })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: /contacts, 2/i })).toBeInTheDocument();
     expect(within(tabs).getByRole('tab', { name: /aucune demande|demandes(?!.*\d)/i })).toBeInTheDocument();
   });
 
@@ -313,7 +315,7 @@ describe('ContactsClient — Contacts tab (FE-4, FE-7, D5, D7)', () => {
 
     await user.click(screen.getByRole('button', { name: /actions pour léa b\./i }));
     expect(await screen.findByRole('menuitem', { name: /voir le profil/i })).toHaveAttribute('href', '/lea-b');
-    expect(screen.getByRole('menuitem', { name: /retirer le contact/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /retirer de mes contacts/i })).toBeInTheDocument();
   });
 
   it('shows "hors ligne" when offline with no last-seen and "vu" when offline with a timestamp', async () => {
@@ -330,7 +332,8 @@ describe('ContactsClient — Contacts tab (FE-4, FE-7, D5, D7)', () => {
     });
     renderClient();
 
-    expect(await screen.findByText(/hors ligne/i)).toBeInTheDocument();
+    // Both rows say « hors ligne »; the one with a timestamp adds « Vu il y a 2 h » under it.
+    expect(await screen.findAllByText(/hors ligne/i)).toHaveLength(2);
     expect(screen.getByText(/vu il y a 2 h/i)).toBeInTheDocument();
   });
 
@@ -342,13 +345,13 @@ describe('ContactsClient — Contacts tab (FE-4, FE-7, D5, D7)', () => {
 
     const tabs = await screen.findByRole('tablist');
     await user.click(await screen.findByRole('button', { name: /actions pour léa b\./i }));
-    await user.click(await screen.findByRole('menuitem', { name: /retirer le contact/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /retirer de mes contacts/i }));
     // Inline on-brand confirm (never window.confirm)
     await user.click(await screen.findByRole('button', { name: /confirmer/i }));
 
     await waitFor(() => expect(api.removeContact).toHaveBeenCalledWith('u-lea'));
     await waitFor(() => expect(screen.queryByText('Léa B.')).not.toBeInTheDocument());
-    expect(within(tabs).getByRole('tab', { name: /contacts · 0/i })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: /contacts, 0/i })).toBeInTheDocument();
   });
 });
 

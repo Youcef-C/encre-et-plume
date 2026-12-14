@@ -91,6 +91,7 @@ export interface CallDocument {
 export interface CallDetail extends CallCard {
   createdAt: string; // ISO — "Publié le …"
   samples: string[]; // web-variant URLs of ALL ready call_sample assets, position order
+  sampleMediaIds: string[]; // the same visuals' Media ids, aligned with `samples` — the edit form picks the cover by id
   documents: CallDocument[]; // ready call_document assets, position order
   team: InvitationUserRef[]; // MC-4X req6: author + linked-project accepted collaborators + accepted applicants of this call
   // MC-7 F5: raw values for the owner edit-form pre-fill (CallCard only carries display `tags`).
@@ -117,6 +118,7 @@ export interface UpdateCallRequest {
   scope?: string;
   seats?: SeatCounts; // re-derives seekingRoles; may not drop a role below its accepted count
   deadline?: string; // ISO date, must be future; re-arms the auto-close job with a versioned key
+  coverMediaId?: string; // a call_sample already on this call → moved first, so it is the card's cover (owner 2026-12-14)
 }
 
 /** Payload for the `calls` queue `close-call` delayed job (auto-close at deadline). */

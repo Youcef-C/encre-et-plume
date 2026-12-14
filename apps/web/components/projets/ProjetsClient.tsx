@@ -1,748 +1,582 @@
 'use client';
 
-// CS-12 — "Mes projets" dashboard (route /projets). Replica of prototype data-page="dashboard"
-// (.dc.html 1266–1289): h1 "Mes projets", derived summary line, "＋ Nouveau projet", status filter
-// chips (Tous/En cours/En pause/Publiés), and one full-width card per project AND per illustration
-// collection. Induced additions (D1, user-specified 2026-07-09): a debounced URL-synced title search
-// (Galerie pattern) and collection rows that deep-link to DR-12's /collection/:id/gerer manage view.
-// No-emoji rule (D2): role glyphs use BrushIcon/PenNibIcon, not the prototype's 🖌/✒. No progress bar
-// (D3): no data source until CS-2/CS-7.
-import { useCallback, useEffect, useRef, useState } from 'react';
+// Studio 3A « Étape 0 · Projets » (route /projets) — replica of `Studio - Directions.dc.html` #3a:
+// eyebrow « Studio · mes projets », title « Ce que tu produis », Importer + « Trier : activité ▾ », then
+// one table (Projet · À faire · Avancement · Publication · Action) of the active projects and collections,
+// the « ＋ Nouveau projet » row, and the « Archivés · N » list. Every row keeps ONE visible action
+// (Ouvrir / Restaurer); everything else goes through the row's « ⋯ » menu.
+// Deviations (recorded in the redesign report): Importer is drawn but disabled (no import backend);
+// Dupliquer / Exporter le projet / Retirer de la vitrine are left out of the menu (no endpoint) and a
+// project has no Supprimer (CS-16 not built) — a collection's Supprimer uses its existing DELETE.
+// Standalone illustrations are not listed (`type: 'studio'`): the redesign's table holds projects and
+// collections only; an illustration stays reachable from the profile portfolio / gallery.
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  PROJECT_STATUS_FILTERS,
-  PROJECT_TYPE_FILTERS,
-  type CollectionItemDto,
-  type CreatorRole,
-  type MyProjectItem,
-  type MyProjectsResponse,
-  type MyProjectsSummary,
-  type ProjectStatusFilter,
-  type ProjectTypeFilter,
-} from '@encre-et-plume/shared';
+import type { MyProjectItem, MyProjectsResponse, ProjectSort } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { getMyProjects, getCollection } from '../../lib/api';
+import {
+  archiveProject,
+  deleteCollection,
+  getMyProjects,
+  restoreProject,
+  updateCollection,
+  updateProjectInfo,
+} from '../../lib/api';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
-import { BrushIcon, CaretDownIcon, ImageIcon, LayersIcon, PenNibIcon, SearchIcon } from '../icons';
+import { coverStyle } from '../../lib/cover';
+import OverflowMenu from '../OverflowMenu';
+import Parts from '../Parts';
+import OnBrandSelect from '../form/OnBrandSelect';
+import './projets.css';
 
-type Screen = 'loading' | 'ready' | 'error';
-
-const RoleIcon = { scenariste: PenNibIcon, dessinateur: BrushIcon };
-
-const STATUS_CHIPS: { key: ProjectStatusFilter; label: string }[] = [
-  { key: 'tous', label: 'Tous' },
-  { key: 'en-cours', label: 'En cours' },
-  { key: 'en-pause', label: 'En pause' },
-  { key: 'publies', label: 'Publiés' },
+const SORTS: { value: ProjectSort; label: string }[] = [
+  { value: 'activite', label: 'Trier : activité' },
+  { value: 'titre', label: 'Trier : titre' },
+  { value: 'creation', label: 'Trier : création' },
 ];
 
-// Induced (D6): the type filter isn't drawn in the prototype — same chip look/tokens as the status row.
-// Five chips matching the backend enum: Illustrations (all illustrations flat, incl. collected ones) is
-// distinct from Collections (only collections, expandable).
-const TYPE_CHIPS: { key: ProjectTypeFilter; label: string }[] = [
-  { key: 'tous', label: 'Tous' },
-  { key: 'manga', label: 'Manga' },
-  { key: 'histoire', label: 'Histoire' },
-  { key: 'illustrations', label: 'Illustrations' },
-  { key: 'collections', label: 'Collections' },
-  { key: 'collaborations', label: 'Collaborations' },
-];
+const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
-const dateFmt = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'long' });
-const frDate = (iso: string) => dateFmt.format(new Date(iso));
-
-const SEARCH_DEBOUNCE_MS = 350;
-
-function parseStatut(v: string | null): ProjectStatusFilter {
-  return (PROJECT_STATUS_FILTERS as readonly string[]).includes(v ?? '')
-    ? (v as ProjectStatusFilter)
-    : 'tous';
+function openHref(item: MyProjectItem): string {
+  if (item.kind === 'collection') return `/collection/${item.id}/gerer`;
+  return `/projet/${item.slug ?? item.id}`;
 }
 
-function parseType(v: string | null): ProjectTypeFilter {
-  return (PROJECT_TYPE_FILTERS as readonly string[]).includes(v ?? '')
-    ? (v as ProjectTypeFilter)
-    : 'tous';
+function metaLine(item: MyProjectItem, archived: boolean): ReactNode {
+  if (item.kind === 'collection') return <Parts lead items={['Collection', plural(item.illustrationCount ?? 0, 'illustration')]} />;
+  const ch = item.currentChapter;
+  if (archived) return ch ? `Abandonné en Ch. ${ch.number}` : 'Abandonné';
+  const members = plural(item.memberCount ?? 1, 'membre');
+  return ch ? <Parts lead items={[`Ch. ${ch.number}`, ch.title, members]} /> : members;
 }
 
-// Shared chip-row renderer — the status and type rows are identical controls (same tokens, aria).
-function ChipRow<T extends string>({
-  label,
-  chips,
-  active,
-  onChoose,
-}: {
-  label: string;
-  chips: { key: T; label: string }[];
-  active: T;
-  onChoose: (key: T) => void;
-}) {
+function publication(item: MyProjectItem): { label: string; strong: boolean } {
+  if (item.readyToPublish) return { label: 'Prêt à publier', strong: true };
+  if (item.publishedChapter != null) return { label: `Ch. ${item.publishedChapter} en ligne`, strong: false };
+  return { label: item.online ? 'En ligne' : 'Jamais publié', strong: false };
+}
+
+/** « Ouvrir » is dark while the row still asks for something (cards in flight, a chapter to publish). */
+function hasWork(item: MyProjectItem): boolean {
+  if (item.kind !== 'project') return false;
+  const total = item.pageCount ?? 0;
+  return total === 0 || (item.validatedCount ?? 0) < total || !!item.readyToPublish || (item.heldByMe ?? 0) > 0;
+}
+
+/** A menu row — same idiom as OverflowMenu's MenuItem, at the redesign's 7px/14px rhythm. */
+function MenuLink({ href, children, label }: { href: string; children: React.ReactNode; label?: string }) {
   return (
-    <div role="group" aria-label={label} style={{ display: 'flex', gap: 8, flexWrap: 'wrap', fontSize: 13, fontWeight: 700 }}>
-      {chips.map(({ key, label: chipLabel }) => {
-        const on = active === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            aria-pressed={on}
-            onClick={() => onChoose(key)}
-            style={{
-              background: on ? 'var(--accent)' : 'var(--card)',
-              color: on ? '#fff' : 'var(--ink)',
-              border: '2px solid var(--ink)',
-              borderRadius: 5,
-              padding: '5px 12px',
-              minHeight: 44,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              fontWeight: 700,
-              fontSize: 13,
+    <Link href={href} role="menuitem" aria-label={label} className="ep-menu-item ep-projets-menu-item">
+      {children}
+    </Link>
+  );
+}
+function MenuButton({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button type="button" role="menuitem" className="ep-menu-item ep-projets-menu-item" onClick={onClick}>
+      {children}
+    </button>
+  );
+}
+
+/** Two-step delete inside the menu: the first click arms it, the second deletes. Unmounts with the menu,
+ *  so closing the menu disarms it. */
+function DeleteItem({ onConfirm }: { onConfirm: () => void }) {
+  const [armed, setArmed] = useState(false);
+  if (!armed) {
+    return (
+      <button
+        type="button"
+        role="menuitem"
+        className="ep-menu-item ep-menu-item--danger ep-projets-menu-item"
+        style={{ fontWeight: 700 }}
+        onClick={() => setArmed(true)}
+      >
+        Supprimer
+      </button>
+    );
+  }
+  return (
+    <div style={{ padding: '4px 10px 6px' }}>
+      <button type="button" role="menuitem" className="ep-btn-danger" style={{ width: '100%', fontSize: 12 }} onClick={onConfirm} autoFocus>
+        Confirmer la suppression
+      </button>
+    </div>
+  );
+}
+
+interface RowActions {
+  onArchive: (item: MyProjectItem) => void;
+  onRestore: (item: MyProjectItem) => void;
+  onRenamed: (id: string, title: string) => void;
+  onDeleteCollection: (item: MyProjectItem) => void;
+}
+
+function RowMenu({
+  item,
+  archived,
+  onRename,
+  actions,
+}: {
+  item: MyProjectItem;
+  archived: boolean;
+  onRename: () => void;
+  actions: RowActions;
+}) {
+  const slug = item.slug ?? item.id;
+  return (
+    <OverflowMenu
+      label={`Actions pour ${item.title}`}
+      width={270}
+      triggerStyle={{ fontSize: 12, fontWeight: 700, padding: '8px 11px', minWidth: 'var(--ep-tap, 34px)', minHeight: 'var(--ep-tap, 32px)' }}
+    >
+      {(close) => {
+        const groups: React.ReactNode[][] = [];
+        const renameItem = (
+          <MenuButton
+            key="rename"
+            onClick={() => {
+              close();
+              onRename();
             }}
           >
-            {chipLabel}
-          </button>
+            Renommer
+          </MenuButton>
         );
-      })}
-    </div>
-  );
-}
-
-// --- badges & slabs ------------------------------------------------------------------------------
-
-const halftoneCover: React.CSSProperties = {
-  width: 56,
-  height: 74,
-  flex: 'none',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  backgroundColor: 'var(--accent)',
-  backgroundImage:
-    'radial-gradient(rgba(22,19,15,.5) 1.4px,transparent 1.5px),linear-gradient(150deg,var(--ink) 42%,var(--accent) 42%)',
-  backgroundSize: 'var(--dot) var(--dot),cover',
-};
-
-const badgeBase: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '1px 8px',
-  whiteSpace: 'nowrap',
-};
-
-function StatusBadge({ status }: { status: string }) {
-  const label = status.charAt(0).toUpperCase() + status.slice(1);
-  // "En révision" reads as an accent outline; everything else fills accent (prototype).
-  if (status === 'en révision') {
-    return (
-      <span style={{ ...badgeBase, background: 'var(--card)', color: 'var(--accent)', border: '2px solid var(--accent)' }}>
-        {label}
-      </span>
-    );
-  }
-  if (status === 'en pause') {
-    return <span style={{ ...badgeBase, background: 'var(--card)', color: 'var(--ink2)' }}>{label}</span>;
-  }
-  return <span style={{ ...badgeBase, background: 'var(--accent)', color: '#fff' }}>{label}</span>;
-}
-
-function RoleGlyph({ role }: { role: CreatorRole | null }) {
-  if (!role) return null;
-  const Icon = RoleIcon[role];
-  return (
-    <span aria-hidden="true" style={{ display: 'inline-flex', verticalAlign: 'middle', margin: '0 1px', color: 'var(--ink2)' }}>
-      <Icon size={12} />
-    </span>
-  );
-}
-
-// Meta line: projects → "Avec {name}{icon} · vous {icon} · étape : {step}"; collections →
-// "Solo · vous {icon} · N illustrations". "Solo" when no collaborators; "étape :" omitted when null.
-function MetaLine({ item, count }: { item: MyProjectItem; count: number | null }) {
-  // Dashboard fields are optional in the shared type (legacy picker returns bare rows) but always
-  // populated for scope='all' — default defensively so TS is happy and empty rows never crash.
-  const members = item.members ?? [];
-  const self = members.find((m) => m.self);
-  const others = members.filter((m) => !m.self);
-
-  const segments: React.ReactNode[] = [];
-  if (others.length > 0) {
-    segments.push(
-      <span key="with">
-        Avec{' '}
-        {others.map((o, i) => (
-          <span key={o.id}>
-            {i > 0 ? ', ' : ''}
-            {o.name}
-            <RoleGlyph role={o.role} />
-          </span>
-        ))}
-      </span>,
-    );
-  } else {
-    segments.push(<span key="solo">Solo</span>);
-  }
-  segments.push(
-    <span key="you">
-      vous
-      <RoleGlyph role={self?.role ?? null} />
-    </span>,
-  );
-  if (item.kind === 'collection' && count != null) {
-    segments.push(<span key="count">{count} illustrations</span>);
-  } else if (item.step) {
-    segments.push(<span key="step">étape : {item.step}</span>);
-  }
-
-  return (
-    <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 4 }}>
-      {segments.map((s, i) => (
-        <span key={i}>
-          {i > 0 ? ' · ' : ''}
-          {s}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-const actionBase: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '10px 16px',
-  minHeight: 44,
-  display: 'inline-flex',
-  alignItems: 'center',
-  textDecoration: 'none',
-  fontFamily: 'inherit',
-};
-const primaryActionStyle: React.CSSProperties = {
-  ...actionBase,
-  background: 'var(--ink)',
-  color: 'var(--paper)',
-  boxShadow: '2px 2px 0 var(--accent)',
-};
-const secondaryActionStyle: React.CSSProperties = {
-  ...actionBase,
-  background: 'var(--card)',
-  color: 'var(--ink)',
-};
-
-type MembersState = 'loading' | 'ready' | 'error';
-
-// A collection member (DR-12 detail) → the same MyProjectItem shape as an uncollected illustration, so
-// it renders through ProjectCard identically ("Illustration" badge, ImageIcon, Voir/Modifier actions).
-function memberToItem(m: CollectionItemDto): MyProjectItem {
-  return {
-    id: m.id,
-    title: m.title,
-    meta: '',
-    cover: m.thumbnail,
-    slug: null,
-    type: 'illustration',
-    status: null,
-    members: [],
-    step: null,
-    nextReleaseAt: null,
-    kind: 'illustration',
-    illustrationCount: null,
-  };
-}
-
-// The expanded members region: a nested, contained block of FULL illustration cards (not thumbnails),
-// clearly children of the parent collection card. Fetch/cache live in ProjectCard.
-function CollectionMembers({
-  regionId,
-  state,
-  members,
-  onRetry,
-}: {
-  regionId: string;
-  state: MembersState;
-  members: CollectionItemDto[];
-  onRetry: () => void;
-}) {
-  // Subtle containment (design polish): no fill, no ink contour, no inset shadow, no vertical connector
-  // bar. Containment reads from the indent + the parent card's darker expanded background + its elevation.
-  const nest: React.CSSProperties = {
-    marginTop: 14,
-    marginLeft: 20,
-    paddingLeft: 4,
-  };
-
-  let body: React.ReactNode;
-  if (state === 'loading') {
-    body = (
-      <div role="status" style={{ fontSize: 13, color: 'var(--ink2)', fontWeight: 500 }}>
-        Chargement des illustrations…
-      </div>
-    );
-  } else if (state === 'error') {
-    body = (
-      <div role="alert" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 600 }}>
-        Impossible de charger les illustrations.{' '}
-        <button type="button" onClick={onRetry} style={{ ...secondaryActionStyle, minHeight: 36, padding: '6px 12px', marginLeft: 6, fontSize: 12 }}>
-          Réessayer
-        </button>
-      </div>
-    );
-  } else if (members.length === 0) {
-    body = <div style={{ fontSize: 13, color: 'var(--ink2)' }}>Aucune illustration dans cette collection</div>;
-  } else {
-    body = (
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {members.map((m) => (
-          <ProjectCard key={m.id} item={memberToItem(m)} variant="nested" />
-        ))}
-      </ul>
-    );
-  }
-
-  return (
-    <div id={regionId} data-testid="collection-nested" style={nest}>
-      {body}
-    </div>
-  );
-}
-
-function ProjectCard({ item, variant = 'default' }: { item: MyProjectItem; variant?: 'default' | 'nested' }) {
-  const nested = variant === 'nested';
-  // "Modifier" opens the editor surface; "Voir" opens the public page. Routes differ per kind:
-  // illustration → /illustration/{id}(/modifier) even though slug is null; collection → manage view +
-  // /oeuvre/{slug}; project → workspace + /oeuvre/{slug}. Voir is omitted only when there's no URL.
-  let editHref: string;
-  let publicHref: string | null;
-  if (item.kind === 'illustration') {
-    editHref = `/illustration/${item.id}/modifier`;
-    publicHref = `/illustration/${item.id}`;
-  } else if (item.kind === 'collection') {
-    editHref = `/collection/${item.id}/gerer`;
-    publicHref = item.slug ? `/oeuvre/${item.slug}` : null;
-  } else {
-    editHref = `/projet/${item.slug ?? item.id}`;
-    publicHref = item.slug ? `/oeuvre/${item.slug}` : null;
-  }
-  // Type badge label: collection → "Illustration(s)", standalone illustration → "Illustration", else the
-  // project's own type ("Manga" / "Histoire").
-  const typeBadge =
-    item.kind === 'collection' ? 'Illustration(s)' : item.kind === 'illustration' ? 'Illustration' : item.type;
-  const release = item.nextReleaseAt ? `sortie ${frDate(item.nextReleaseAt)}` : 'pas de sortie programmée';
-
-  const isCollection = item.kind === 'collection';
-  const [expanded, setExpanded] = useState(false);
-  const regionId = `coll-${item.id}-members`;
-
-  // Lazy-fetched member cache. `null` = never fetched; once loaded it survives collapse/expand (no refetch).
-  const [members, setMembers] = useState<CollectionItemDto[] | null>(null);
-  const [membersState, setMembersState] = useState<MembersState>('loading');
-
-  const loadMembers = useCallback(() => {
-    setMembersState('loading');
-    getCollection(item.id)
-      .then((d) => {
-        setMembers(d.items);
-        setMembersState('ready');
-      })
-      .catch(() => setMembersState('error'));
-  }, [item.id]);
-
-  function toggleExpand() {
-    const next = !expanded;
-    setExpanded(next);
-    // Lazy fetch on first open (or after an error). Cached once loaded → re-expand never refetches.
-    if (next && members === null) loadMembers();
-  }
-
-  // Clicking anywhere on a collection card body toggles it too — but not when the click lands on an
-  // interactive child (the caret button, Modifier/Voir links). Keyboard users still use the caret button.
-  function onCardBodyClick(e: React.MouseEvent) {
-    if ((e.target as HTMLElement).closest('a, button')) return;
-    toggleExpand();
-  }
-
-  // Count = server count, falling back to the fetched member count if the row somehow lacked it.
-  const count = item.illustrationCount ?? members?.length ?? null;
-
-  // Kind glyph next to the badge: a stack for a collection ("a set"), a single frame for one piece.
-  const KindGlyph = isCollection ? LayersIcon : item.kind === 'illustration' ? ImageIcon : null;
-  const kindGlyphTestId = isCollection ? 'kind-glyph-collection' : 'kind-glyph-illustration';
-
-  return (
-    <li
-      className="ep-projet-card"
-      data-expanded={expanded ? 'true' : undefined}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        // Expanded collection = the active/selected card → a subtle step darker than the card surface
-        // (small ink mix, NOT heavy beige). Collapsed collections and everything else stay normal.
-        background: expanded ? 'color-mix(in srgb, var(--card) 94%, var(--ink))' : 'var(--card)',
-        // Nested member cards read calmer: a hairline light border and no hard offset shadow. Top-level
-        // cards keep the bold 3px ink border + hard shadow.
-        border: nested ? '1.5px solid var(--border)' : '3px solid var(--ink)',
-        borderRadius: 10,
-        padding: nested ? 12 : 14,
-        // When expanded the collection is the visual parent of its member cards: it sits above them
-        // (relative + z-index) with a stronger hard offset shadow. The default (collapsed, non-nested)
-        // shadow + hover lift live in the `.ep-projet-card` CSS class so `:hover` can grow the shadow
-        // (an inline box-shadow can't be overridden by a stylesheet `:hover`).
-        position: expanded ? 'relative' : undefined,
-        zIndex: expanded ? 1 : undefined,
-        boxShadow: nested ? 'none' : expanded ? '6px 6px 0 var(--shadow)' : undefined,
-      }}
-    >
-      <div
-        className="ep-projet-card-row"
-        onClick={isCollection ? onCardBodyClick : undefined}
-        style={{ display: 'flex', alignItems: 'center', gap: 16, cursor: isCollection ? 'pointer' : undefined }}
-      >
-        {item.cover ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={item.cover}
-            alt=""
-            width={56}
-            height={74}
-            style={{ width: 56, height: 74, flex: 'none', objectFit: 'cover', border: '2px solid var(--ink)', borderRadius: 5 }}
-          />
-        ) : (
-          <div aria-hidden="true" style={halftoneCover} />
-        )}
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <b style={{ fontSize: 16 }}>{item.title}</b>
-            {KindGlyph && (
-              <span data-testid={kindGlyphTestId} aria-hidden="true" style={{ display: 'inline-flex', color: 'var(--ink2)' }}>
-                <KindGlyph size={15} />
-              </span>
-            )}
-            <span style={badgeBase}>{typeBadge}</span>
-            {/* Status badge is series-only: illustration/collection rows report status:null → no badge. */}
-            {item.status && <StatusBadge status={item.status} />}
-            {/* Member (non-owner) project → subtle "Collaboration" cue. Owned rows carry isOwner:true. */}
-            {item.kind === 'project' && item.isOwner === false && (
-              <span style={{ ...badgeBase, border: '2px solid var(--ink2)', color: 'var(--ink2)', background: 'var(--card)' }}>
-                Collaboration
-              </span>
-            )}
-          </div>
-          <MetaLine item={item} count={count} />
-          <div style={{ fontSize: 11, color: 'var(--ink2)', marginTop: 6 }}>{release}</div>
-        </div>
-
-        <div
-          className="ep-projet-card-actions"
-          style={{ display: 'flex', gap: 8, flex: 'none', flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}
-        >
-          {isCollection && (
-            // Expand pill: a VISIBLE text label + a rotating caret so it's inherently wider than tall
-            // (never an icon-only square). Same tokens/height as Voir/Modifier; accent fill on hover.
-            <button
-              type="button"
-              className="ep-projet-expand"
-              aria-expanded={expanded}
-              aria-controls={expanded ? regionId : undefined}
-              onClick={toggleExpand}
-              aria-label={expanded ? `Masquer les illustrations de ${item.title}` : `Voir les illustrations de ${item.title}`}
-              style={{ ...secondaryActionStyle, gap: 6, padding: '10px 14px', cursor: 'pointer' }}
+        if (item.kind === 'collection') {
+          groups.push([
+            <MenuLink key="open" href={openHref(item)}>
+              <b>Ouvrir la collection</b>
+            </MenuLink>,
+          ]);
+          groups.push([renameItem]);
+          groups.push([
+            <DeleteItem
+              key="delete"
+              onConfirm={() => {
+                close();
+                actions.onDeleteCollection(item);
+              }}
+            />,
+          ]);
+        } else {
+          groups.push([
+            <MenuLink key="open" href={openHref(item)}>
+              <b>Ouvrir le projet</b>
+            </MenuLink>,
+            <MenuLink key="tome" href={`/projet/${slug}/arrangement`} label={`Tout le tome, ${plural(item.pageCount ?? 0, 'planche')}`}>
+              Tout le tome<span className="ep-projets-menu-count">{plural(item.pageCount ?? 0, 'planche')}</span>
+            </MenuLink>,
+            <MenuLink key="members" href={`/projet/${slug}?tab=groupe`} label={`Membres & rôles, ${plural(item.memberCount ?? 1, 'membre')}`}>
+              Membres &amp; rôles<span className="ep-projets-menu-count">{item.memberCount ?? 1}</span>
+            </MenuLink>,
+          ]);
+          if (item.canWrite) groups.push([renameItem]);
+          // 5F « Mettre en ligne » for the project's current chapter (the Studio picks it).
+          groups.push([
+            <MenuLink key="publish" href={`/projet/${slug}/publier`}>
+              Publier un chapitre
+            </MenuLink>,
+          ]);
+          if (item.canManage) {
+            groups.push([
+              archived ? (
+                <MenuButton
+                  key="restore"
+                  onClick={() => {
+                    close();
+                    actions.onRestore(item);
+                  }}
+                >
+                  Restaurer
+                </MenuButton>
+              ) : (
+                <MenuButton
+                  key="archive"
+                  onClick={() => {
+                    close();
+                    actions.onArchive(item);
+                  }}
+                >
+                  Archiver
+                </MenuButton>
+              ),
+            ]);
+          }
+        }
+        return (
+          <>
+            <div
+              aria-hidden="true"
+              style={{
+                padding: '11px 14px',
+                borderBottom: '1px solid var(--line)',
+                fontFamily: 'var(--font-display)',
+                fontSize: 11,
+                letterSpacing: '.14em',
+                textTransform: 'uppercase',
+              }}
             >
-              Illustrations
-              <span
-                aria-hidden="true"
-                style={{ display: 'inline-flex', transition: 'transform .15s ease', transform: expanded ? 'rotate(180deg)' : 'none' }}
-              >
-                <CaretDownIcon size={16} />
-              </span>
-            </button>
+              <Parts peers items={['⋯', item.title]} />
+            </div>
+            <div style={{ padding: '6px 0', fontSize: 13 }}>
+              {groups.map((g, i) => (
+                <div key={i} role="group" style={i > 0 ? { borderTop: '1px solid var(--line)', marginTop: 5 } : undefined}>
+                  {g}
+                </div>
+              ))}
+            </div>
+          </>
+        );
+      }}
+    </OverflowMenu>
+  );
+}
+
+function ProjectRow({ item, archived, actions }: { item: MyProjectItem; archived: boolean; actions: RowActions }) {
+  const [renaming, setRenaming] = useState(false);
+  const [draft, setDraft] = useState(item.title);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+
+  const total = item.pageCount ?? 0;
+  const done = item.validatedCount ?? 0;
+  const held = item.heldByMe ?? 0;
+  const pub = publication(item);
+  const complete = total > 0 && done === total;
+  const thumb = archived ? { width: 34, height: 46 } : { width: 40, height: 54 };
+
+  async function save() {
+    const title = draft.trim();
+    if (!title || saving) return;
+    if (title === item.title) return setRenaming(false);
+    setSaving(true);
+    setError(false);
+    try {
+      if (item.kind === 'collection') await updateCollection(item.id, { title });
+      else await updateProjectInfo(item.slug ?? item.id, { title });
+      actions.onRenamed(item.id, title);
+      setRenaming(false);
+    } catch {
+      setError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function startRename() {
+    setDraft(item.title);
+    setError(false);
+    setRenaming(true);
+  }
+
+  return (
+    <li className={`ep-projets-row${archived ? ' ep-projets-row--archived' : ''}`}>
+      <div className="ep-projets-proj">
+        <span aria-hidden="true" style={{ ...thumb, flex: '0 0 auto', border: '1px solid var(--line)', ...coverStyle(item.id, item.cover) }} />
+        <span style={{ minWidth: 0, flex: 1 }}>
+          {renaming ? (
+            <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input
+                className="ep-input"
+                aria-label="Nouveau titre"
+                value={draft}
+                autoFocus
+                maxLength={200}
+                onChange={(e) => setDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void save();
+                  if (e.key === 'Escape') setRenaming(false);
+                }}
+                style={{ flex: '1 1 160px', minWidth: 0, fontSize: 14, padding: '6px 9px' }}
+              />
+              <button type="button" className="ep-btn-compact ep-btn-compact--success" disabled={saving || !draft.trim()} onClick={() => void save()}>
+                Enregistrer
+              </button>
+              <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => setRenaming(false)}>
+                Annuler
+              </button>
+              {error && (
+                <span role="alert" style={{ fontSize: 12, color: 'var(--red-text)', flexBasis: '100%' }}>
+                  Le titre n&apos;a pas pu être enregistré.
+                </span>
+              )}
+            </span>
+          ) : (
+            <b style={{ fontSize: archived ? 14 : 15, display: 'block', overflowWrap: 'anywhere' }}>{item.title}</b>
           )}
-          <Link href={editHref} aria-label={`Modifier ${item.title}`} className="ep-projet-open" style={primaryActionStyle}>
-            Modifier
-          </Link>
-          {publicHref && (
-            <Link href={publicHref} aria-label={`Voir ${item.title}`} style={secondaryActionStyle}>
-              Voir
-            </Link>
-          )}
-        </div>
+          <span style={{ fontSize: 12, color: 'var(--muted2)' }}>{metaLine(item, archived)}</span>
+        </span>
       </div>
 
-      {/* Lazy members strip — mounted once opened, hidden (not unmounted) when collapsed → stays cached. */}
-      {isCollection && expanded && (
-        <CollectionMembers regionId={regionId} state={membersState} members={members ?? []} onRetry={loadMembers} />
-      )}
+      <div className="ep-projets-todo">
+        <span className="ep-projets-cell-label">À faire</span>
+        {held > 0 ? (
+          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>{held} chez toi</span>
+        ) : (
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>–</span>
+        )}
+      </div>
+
+      <div className="ep-projets-prog">
+        <span className="ep-projets-cell-label">Avancement</span>
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1 }}>
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+            {done} / {total}
+          </span>
+          <span aria-hidden="true" style={{ height: 3, background: 'var(--line)', display: 'block' }}>
+            <span
+              data-testid="progress-fill"
+              style={{
+                display: 'block',
+                height: '100%',
+                width: `${total ? (done / total) * 100 : 0}%`,
+                background: archived ? 'var(--muted2)' : complete ? 'var(--ink)' : 'var(--red)',
+              }}
+            />
+          </span>
+        </span>
+      </div>
+
+      <div className="ep-projets-pub">
+        <span className="ep-projets-cell-label">Publication</span>
+        <span style={{ fontSize: 12, fontWeight: pub.strong ? 700 : 400, color: pub.strong ? 'var(--ink)' : 'var(--muted)' }}>{pub.label}</span>
+      </div>
+
+      <div className="ep-projets-act">
+        {archived && item.canManage ? (
+          <button
+            type="button"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            aria-label={`Restaurer ${item.title}`}
+            onClick={() => actions.onRestore(item)}
+            style={{ padding: '8px 14px' }}
+          >
+            Restaurer
+          </button>
+        ) : (
+          <Link
+            href={openHref(item)}
+            aria-label={`Ouvrir ${item.title}`}
+            className={`ep-btn-compact ${hasWork(item) && !archived ? 'ep-btn-compact--dark' : 'ep-btn-compact--secondary'}`}
+            style={{ padding: '8px 14px', textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}
+          >
+            Ouvrir
+          </Link>
+        )}
+        <RowMenu item={item} archived={archived} onRename={startRename} actions={actions} />
+      </div>
     </li>
   );
 }
 
-function SkeletonCard() {
+function SkeletonRows() {
   return (
-    <li
-      aria-hidden="true"
-      className="ep-skeleton-delayed"
-      style={{ listStyle: 'none', height: 104, border: '3px solid var(--ink)', borderRadius: 10, background: 'var(--tone)', opacity: 0.5 }}
-    />
+    <ul role="status" aria-label="Chargement de vos projets…" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+      {Array.from({ length: 3 }).map((_, i) => (
+        <li key={i} aria-hidden="true" className="ep-projets-row ep-skeleton-delayed" style={{ minHeight: 83 }}>
+          <div className="ep-projets-proj">
+            <span style={{ width: 40, height: 54, background: 'var(--chip)', opacity: 0.5 }} />
+            <span style={{ width: '40%', height: 14, background: 'var(--chip)', opacity: 0.5 }} />
+          </div>
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function summaryLine(summary: MyProjectsSummary | undefined): string {
-  if (!summary) return '';
-  const segs: string[] = [];
-  if (summary.active > 0) segs.push(`${summary.active} actif${summary.active > 1 ? 's' : ''}`);
-  if (summary.enRevision > 0) segs.push(`${summary.enRevision} en révision`);
-  if (summary.nextReleaseAt) segs.push(`prochaine sortie ${frDate(summary.nextReleaseAt)}`);
-  return segs.join(' · ');
-}
-
-const newProjectBtn: React.CSSProperties = {
-  marginLeft: 'auto',
-  padding: '11px 20px',
-  fontSize: 15,
-  fontWeight: 700,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  minHeight: 44,
-};
+/** Drops `item` from a list response (archive / restore / delete moves it). */
+const without = (b: MyProjectsResponse | null, id: string): MyProjectsResponse | null =>
+  b && { ...b, items: b.items.filter((i) => i.id !== id), total: Math.max(0, (b.total ?? b.items.length) - 1) };
+const withFirst = (b: MyProjectsResponse | null, item: MyProjectItem): MyProjectsResponse | null =>
+  b && { ...b, items: [item, ...b.items], total: (b.total ?? b.items.length) + 1 };
+const renamed = (b: MyProjectsResponse | null, id: string, title: string): MyProjectsResponse | null =>
+  b && { ...b, items: b.items.map((i) => (i.id === id ? { ...i, title } : i)) };
 
 export default function ProjetsClient() {
   const { account, loading: sessionLoading } = useSession();
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const [sort, setSort] = useState<ProjectSort>('activite');
+  const [actionError, setActionError] = useState(false);
 
-  const [filter, setFilter] = useState<ProjectStatusFilter>(() => parseStatut(searchParams.get('statut')));
-  const [typeFilter, setTypeFilter] = useState<ProjectTypeFilter>(() => parseType(searchParams.get('type')));
-  const [q, setQ] = useState(() => searchParams.get('q') ?? '');
-  const [searchText, setSearchText] = useState(q);
-
-
-  // Reflect the active filters/search into the URL (deep-link + back/forward) without a fetch.
-  const syncUrl = useCallback(
-    (nextQ: string, nextStatut: ProjectStatusFilter, nextType: ProjectTypeFilter) => {
-      const p = new URLSearchParams();
-      if (nextQ) p.set('q', nextQ);
-      if (nextStatut !== 'tous') p.set('statut', nextStatut);
-      if (nextType !== 'tous') p.set('type', nextType);
-      const qs = p.toString();
-      router.replace(`/projets${qs ? `?${qs}` : ''}`);
-    },
-    [router],
+  // DR-14: the shared hook owns each load; local moves (archive / restore / rename) layer on top.
+  const activeFeed = useFetchState(
+    () => (account ? getMyProjects({ scope: 'all', type: 'studio', sort, page: 1 }) : Promise.resolve(null)),
+    [account, sort],
   );
-
-  // Debounced search — auto-applies ~350ms after the last keystroke (Galerie/DR-5 pattern), no submit.
-  useEffect(() => {
-    const id = setTimeout(() => {
-      const next = searchText.trim();
-      if (next !== q) {
-        setQ(next);
-        syncUrl(next, filter, typeFilter);
-      }
-    }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchText]);
-
-  const chooseStatus = useCallback(
-    (next: ProjectStatusFilter) => {
-      setFilter(next);
-      syncUrl(q, next, typeFilter);
-    },
-    [q, typeFilter, syncUrl],
+  const archivedFeed = useFetchState(
+    () => (account ? getMyProjects({ scope: 'all', type: 'studio', archived: true, sort, page: 1 }) : Promise.resolve(null)),
+    [account, sort],
   );
+  const [active, setActive] = useOverride<MyProjectsResponse | null>(activeFeed.data);
+  const [archivedList, setArchived] = useOverride<MyProjectsResponse | null>(archivedFeed.data);
 
-  const chooseType = useCallback(
-    (next: ProjectTypeFilter) => {
-      setTypeFilter(next);
-      syncUrl(q, filter, next);
-    },
-    [q, filter, syncUrl],
-  );
-
-  // DR-14: the shared hook owns the load; appended pages layer on top and are dropped by a refetch.
-  const feed = useFetchState(
-    () =>
-      account
-        ? getMyProjects({ scope: 'all', q: q || undefined, status: filter, type: typeFilter, page: 1 })
-        : Promise.resolve(null),
-    [account, q, filter, typeFilter],
-  );
-  const [board, setBoard] = useOverride<MyProjectsResponse | null>(feed.data);
-  const items: MyProjectItem[] = board?.items ?? [];
-  const total = board?.total ?? items.length;
-  const page = board?.page ?? 1;
-  const summary: MyProjectsSummary | undefined = board?.summary;
-  const screen: Screen = feed.state === 'loading' ? 'loading' : feed.state === 'error' ? 'error' : 'ready';
-
-  async function loadMore() {
-    const res = await getMyProjects({ scope: 'all', q: q || undefined, status: filter, type: typeFilter, page: page + 1 });
-    setBoard((prev) => (prev ? { ...res, items: [...prev.items, ...res.items] } : res));
+  async function loadMore(archived: boolean) {
+    const cur = archived ? archivedList : active;
+    const res = await getMyProjects({ scope: 'all', type: 'studio', sort, archived: archived || undefined, page: (cur?.page ?? 1) + 1 });
+    (archived ? setArchived : setActive)((prev) => (prev ? { ...res, items: [...prev.items, ...res.items] } : res));
   }
 
-  if (sessionLoading) {
-    return <div aria-busy="true" style={{ minHeight: 300 }} />;
-  }
+  const actions: RowActions = {
+    onArchive: (item) => {
+      setActionError(false);
+      archiveProject(item.slug ?? item.id).then(
+        (r) => {
+          setActive((b) => without(b, item.id));
+          setArchived((b) => withFirst(b, { ...item, archivedAt: r.archivedAt }));
+        },
+        () => setActionError(true),
+      );
+    },
+    onRestore: (item) => {
+      setActionError(false);
+      restoreProject(item.slug ?? item.id).then(
+        () => {
+          setArchived((b) => without(b, item.id));
+          setActive((b) => withFirst(b, { ...item, archivedAt: null }));
+        },
+        () => setActionError(true),
+      );
+    },
+    onRenamed: (id, title) => {
+      setActive((b) => renamed(b, id, title));
+      setArchived((b) => renamed(b, id, title));
+    },
+    onDeleteCollection: (item) => {
+      setActionError(false);
+      deleteCollection(item.id).then(
+        () => setActive((b) => without(b, item.id)),
+        () => setActionError(true),
+      );
+    },
+  };
+
+  if (sessionLoading) return <div aria-busy="true" style={{ minHeight: 300 }} />;
 
   if (!account) {
     return (
       <div style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 32, textTransform: 'uppercase', margin: '0 0 10px' }}>
+        <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>
           Mes projets
         </h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 20 }}>
-          Connectez-vous pour retrouver vos projets et vos collections.
-        </p>
-        <Link
-          href="/connexion?redirect=/projets"
-          className="ep-btn-primary"
-          style={{
-            display: 'inline-block',
-            fontSize: 14,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            padding: '10px 20px',
-            textDecoration: 'none',
-          }}
-        >
+        <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>Connectez-vous pour retrouver vos projets et vos collections.</p>
+        <Link href="/connexion?redirect=/projets" className="ep-btn-primary" style={{ display: 'inline-block', textDecoration: 'none' }}>
           Se connecter
         </Link>
       </div>
     );
   }
 
-  const isFiltered = !!q || filter !== 'tous' || typeFilter !== 'tous';
-  const line = summaryLine(summary);
+  const items = active?.items ?? [];
+  const archivedItems = archivedList?.items ?? [];
+  const archivedTotal = archivedList?.total ?? archivedItems.length;
 
   return (
-    <div style={{ maxWidth: 1180, margin: '0 auto', padding: '28px 28px 80px' }}>
-      {/* Header row (prototype 1268) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 6, flexWrap: 'wrap' }}>
-        <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 40, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
-          Mes projets
-        </h1>
-        <button type="button" onClick={() => router.push('/creer')} className="ep-btn-primary" style={newProjectBtn}>
-          ＋ Nouveau projet
-        </button>
-      </div>
-      <div style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, marginBottom: 20, minHeight: 18 }}>{line}</div>
-
-      {/* Filters (search + status + type; all flex-wrap). Search + type are induced — D1/D6. */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 20 }}>
-        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 7,
-              fontSize: 13,
-              color: 'var(--ink2)',
-              background: 'var(--card)',
-              border: '2px solid var(--ink)',
-              borderRadius: 6,
-              padding: '7px 11px',
-              fontWeight: 500,
-              minWidth: 200,
-              flex: '1 1 240px',
-              maxWidth: 340,
-              minHeight: 44,
-            }}
-          >
-            <SearchIcon size={14} />
-            <input
-              aria-label="Rechercher un projet…"
-              placeholder="Rechercher un projet…"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              style={{ border: 'none', background: 'none', outline: 'none', width: '100%', fontSize: 13, color: 'inherit', font: 'inherit' }}
-            />
+    <div className="ep-projets">
+      <div className="ep-projets-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div className="ep-eyebrow">
+            <Parts lead items={['Studio', 'mes projets']} />
           </div>
-          <ChipRow label="Filtrer par statut" chips={STATUS_CHIPS} active={filter} onChoose={chooseStatus} />
+          <h1 id="ep-projets-title" className="ep-page-title">
+            Ce que tu produis
+          </h1>
         </div>
-        <ChipRow label="Filtrer par type" chips={TYPE_CHIPS} active={typeFilter} onChoose={chooseType} />
+        <div style={{ flex: 1 }} />
+        <div className="ep-projets-tools">
+          <button type="button" className="ep-btn-secondary ep-projets-tool" disabled title="L'import de projet arrive bientôt">
+            Importer
+          </button>
+          <OnBrandSelect
+            aria-label="Trier les projets"
+            value={sort}
+            onChange={(e) => setSort(e.target.value as ProjectSort)}
+            className="ep-projets-tool"
+            style={{ width: 'auto', padding: '9px 14px' }}
+          >
+            {SORTS.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </OnBrandSelect>
+        </div>
       </div>
 
-      {screen === 'loading' && (
-        <ul
-          role="status"
-          aria-label="Chargement de vos projets…"
-          style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 20 }}
-        >
-          {Array.from({ length: 3 }).map((_, i) => (
-            <SkeletonCard key={i} />
-          ))}
-        </ul>
-      )}
+      <div className="ep-projets-body">
+        {actionError && (
+          <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13, fontWeight: 700, margin: '0 0 10px' }}>
+            L&apos;action n&apos;a pas pu aboutir. Réessaie dans un instant.
+          </p>
+        )}
+        <section aria-labelledby="ep-projets-title" className="ep-projets-table">
+          <div className="ep-projets-row ep-projets-colhead" aria-hidden="true">
+            <span>Projet</span>
+            <span>À faire</span>
+            <span>Avancement</span>
+            <span>Publication</span>
+            <span style={{ textAlign: 'right' }}>Action</span>
+          </div>
 
-      {screen === 'error' && (
-        <div role="alert" style={{ padding: '20px 0' }}>
-          <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>Impossible de charger vos projets.</p>
-          <button
-            type="button"
-            onClick={feed.retry}
-            className="ep-btn-primary"
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              border: '2px solid var(--ink)',
-              borderRadius: 6,
-              padding: '8px 16px',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
-            Réessayer
-          </button>
-        </div>
-      )}
+          {activeFeed.state === 'loading' && <SkeletonRows />}
 
-      {screen === 'ready' && items.length === 0 && (
-        <div style={{ textAlign: 'center', padding: '48px 20px', color: 'var(--ink2)' }}>
-          {isFiltered ? (
-            <div style={{ fontSize: 15, fontWeight: 700 }}>Aucun résultat</div>
-          ) : (
-            <>
-              <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 14 }}>Aucun projet — créez-en un</div>
-              <button type="button" onClick={() => router.push('/creer')} className="ep-btn-primary" style={{ ...newProjectBtn, marginLeft: 0 }}>
-                ＋ Nouveau projet
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {screen === 'ready' && items.length > 0 && (
-        <>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
-            {items.map((item) => (
-              <ProjectCard key={`${item.kind}-${item.id}`} item={item} />
-            ))}
-          </ul>
-          {items.length < total && (
-            <div style={{ textAlign: 'center', marginTop: 24 }}>
-              <button
-                type="button"
-                onClick={loadMore}
-                className="ep-btn-secondary"
-                style={{
-                  fontSize: 13,
-                  fontWeight: 700,
-                  border: '2px solid var(--ink)',
-                  borderRadius: 6,
-                  padding: '10px 20px',
-                  cursor: 'pointer',
-                  boxShadow: '2px 2px 0 var(--shadow)',
-                  fontFamily: 'inherit',
-                }}
-              >
-                Charger plus
+          {activeFeed.state === 'error' && (
+            <div role="alert" style={{ padding: '18px 20px', borderBottom: '1px solid var(--line)' }}>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 10px' }}>Impossible de charger vos projets.</p>
+              <button type="button" className="ep-btn-primary" onClick={activeFeed.retry}>
+                Réessayer
               </button>
             </div>
           )}
-        </>
-      )}
+
+          {activeFeed.state === 'ready' && (
+            <>
+              {items.length === 0 && (
+                <p style={{ margin: 0, padding: '18px 20px', fontSize: 13, fontWeight: 700, color: 'var(--muted)', borderBottom: '1px solid var(--line)' }}>
+                  Aucun projet, créez-en un
+                </p>
+              )}
+              <ul aria-label="Projets actifs" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {items.map((item) => (
+                  <ProjectRow key={`${item.kind}-${item.id}`} item={item} archived={false} actions={actions} />
+                ))}
+              </ul>
+              {items.length < (active?.total ?? 0) && (
+                <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', textAlign: 'center' }}>
+                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore(false)}>
+                    Charger plus
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          <Link href="/creer" className="ep-projets-new">
+            ＋ Nouveau projet
+          </Link>
+
+          {archivedTotal > 0 && (
+            <>
+              <div className="ep-projets-band">
+                <Parts items={['Archivés', archivedTotal]} />
+                <div style={{ flex: 1 }} />
+                <span className="ep-projets-band-note">Hors ligne, modifiables</span>
+              </div>
+              <ul aria-label="Projets archivés" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {archivedItems.map((item) => (
+                  <ProjectRow key={`archived-${item.id}`} item={item} archived actions={actions} />
+                ))}
+              </ul>
+              {archivedItems.length < archivedTotal && (
+                <div style={{ padding: '10px 20px', textAlign: 'center' }}>
+                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore(true)}>
+                    Charger plus
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </section>
+      </div>
     </div>
   );
 }

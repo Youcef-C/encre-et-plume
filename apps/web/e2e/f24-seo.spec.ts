@@ -20,7 +20,7 @@ test.describe('F-24 · indexabilité', () => {
     expect(res.status()).toBe(200);
     const html = await res.text();
 
-    expect(html).toContain(`<title>${WORK_TITLE} — Encre &amp; Plume</title>`);
+    expect(html).toContain(`<title>${WORK_TITLE} | Encre &amp; Plume</title>`);
     expect(html).toContain(WORK_SYNOPSIS_FRAGMENT);
     expect(html).toContain('rel="canonical"');
     expect(html).toContain('property="og:title"');

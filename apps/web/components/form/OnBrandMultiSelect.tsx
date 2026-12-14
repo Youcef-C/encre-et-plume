@@ -105,8 +105,8 @@ export default function OnBrandMultiSelect({
           fontSize: 13,
           fontWeight: 700,
           fontFamily: 'inherit',
-          border: '2px solid var(--ink)',
-          borderRadius: 5,
+          border: '1px solid var(--line)',
+          borderRadius: 4,
           padding: '8px 13px',
           minHeight: 44,
           display: 'inline-flex',
@@ -134,9 +134,9 @@ export default function OnBrandMultiSelect({
             maxHeight: 320,
             overflow: 'auto',
             background: 'var(--card)',
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            boxShadow: '3px 3px 0 var(--shadow)',
+            border: '1px solid var(--line)',
+            borderRadius: 4,
+            boxShadow: 'none',
             padding: '6px 0',
           }}
         >
@@ -150,7 +150,7 @@ export default function OnBrandMultiSelect({
                 flexWrap: 'wrap',
                 gap: 6,
                 padding: '2px 11px 8px',
-                borderBottom: '2px solid var(--ink)',
+                borderBottom: '1px solid var(--line)',
                 marginBottom: 6,
               }}
             >
@@ -170,8 +170,8 @@ export default function OnBrandMultiSelect({
                 placeholder="Rechercher…"
                 style={{
                   width: '100%',
-                  border: '2px solid var(--ink)',
-                  borderRadius: 6,
+                  border: '1px solid var(--line)',
+                  borderRadius: 4,
                   padding: '6px 9px',
                   fontSize: 13,
                   fontFamily: 'inherit',

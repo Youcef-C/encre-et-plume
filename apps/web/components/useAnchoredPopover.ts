@@ -96,7 +96,7 @@ export function useAnchoredPopover(
   return { rootRef, triggerRef, panelRef, pos };
 }
 
-/** The shared panel skin: card fill, ink border, hard offset shadow, above every ancestor. */
+/** The shared panel skin (redesign): surface fill, 1px ink border, 4px radius, flat, above every ancestor. */
 export function anchoredPanelStyle(
   pos: { top: number; left: number },
   width: number,
@@ -111,10 +111,9 @@ export function anchoredPanelStyle(
     padding: 0,
     zIndex: 30,
     width,
-    background: 'var(--card)',
-    border: '3px solid var(--ink)',
-    borderRadius: 8,
-    boxShadow: '5px 5px 0 var(--shadow)',
+    background: 'var(--surface)',
+    border: '1px solid var(--ink)',
+    borderRadius: 4,
     overflow: 'hidden',
   };
 }

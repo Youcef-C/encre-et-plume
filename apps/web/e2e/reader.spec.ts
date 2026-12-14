@@ -109,15 +109,15 @@ test.describe('Lecteur — manga reader', () => {
     await mockMangaFeeds(page);
   });
 
-  test('dark stage renders with Quitter / Plein écran, chapters aside, and reactions aside', async ({ page }) => {
+  test('dark stage renders with Quitter la lecture / Plein écran, chapters aside, and reactions aside', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await expect(page.getByRole('link', { name: 'Quitter', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Quitter la lecture', exact: true })).toBeVisible();
     // Accessible name comes from aria-label ("Passer en plein écran"), which takes precedence
     // over the visible "⛶ Plein écran" text per ARIA name computation — match case-insensitively.
     await expect(page.getByRole('button', { name: /plein écran/i })).toBeVisible();
     await expect(page.getByText('Chapitres')).toBeVisible();
     await expect(page.getByText('Réactions')).toBeVisible();
-    await expect(page.getByText('1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
   });
 
   test('DR-9: signed-in ♥ (chapter like) and ★ (work save) toggle aria-pressed and counts in Réactions', async ({ page }) => {
@@ -169,10 +169,10 @@ test.describe('Lecteur — manga reader', () => {
     await expect(slider).toHaveAttribute('aria-valuetext', 'page 3 sur 6');
   });
 
-  test('toggling "2 pages" enables the spread mode', async ({ page }) => {
+  test('toggling « Double » enables the spread mode', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
-    await expect(page.getByRole('button', { name: '2 pages' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Double' }).click();
+    await expect(page.getByRole('button', { name: 'Double' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   test('opening a locked chapter shows the paywall prompt and no page content loads', async ({ page }) => {
@@ -182,7 +182,7 @@ test.describe('Lecteur — manga reader', () => {
       return route.fulfill({ status: 403, json: { statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' } });
     });
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByText('4 · — verrouillé ★').click();
+    await page.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' }).click();
     await expect(page.getByRole('dialog', { name: /Chapitre verrouillé/ })).toBeVisible();
     // Clicking a locked aside entry must not attempt to fetch its pages (F8: paywall instead of
     // loading pages) — the reader stays on chapter 1's already-loaded content underneath the modal.
@@ -202,7 +202,7 @@ test.describe('Lecteur — manga reader', () => {
   // destination as a distinct "quit reading" action, verified by the AABB tests below).
   test('the back link returns to the current work\'s page, not the catalogue', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByRole('link', { name: "‹ Retour à l'œuvre" }).click();
+    await page.getByRole('link', { name: 'Quitter la lecture', exact: true }).click();
     await expect(page).toHaveURL('/oeuvre/lames-de-brume');
   });
 
@@ -210,7 +210,7 @@ test.describe('Lecteur — manga reader', () => {
   // manga page ratio (~2:3 portrait) so they never stretch to fill the stage.
   test('manga pages are constrained to the manga page ratio (~2:3)', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    const pageCard = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' }).locator('xpath=..');
+    const pageCard = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' }).locator('xpath=..');
     const ratio = await pageCard.evaluate((el) => getComputedStyle(el).aspectRatio);
     expect(ratio).toBe('2 / 3');
   });
@@ -225,7 +225,7 @@ test.describe('Lecteur — manga reader', () => {
   test('BLOCKER: the manga page renders large, not collapsed to min-content', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    const pageCard = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' }).locator('xpath=..');
+    const pageCard = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' }).locator('xpath=..');
     const box = await pageCard.boundingBox();
     expect(box).not.toBeNull();
     expect(box!.height).toBeGreaterThan(300);
@@ -240,11 +240,11 @@ test.describe('Lecteur — manga reader', () => {
   test('with a 2-page manga spread open, "Chapitres" and "Réactions" stay docked left/right of the stage (not wrapped below it)', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
+    await page.getByRole('button', { name: 'Double' }).click();
 
     const chapitres = page.getByText('Chapitres', { exact: true });
     const reactions = page.getByText('Réactions', { exact: true });
-    const stage = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' }).locator('xpath=..');
+    const stage = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' }).locator('xpath=..');
     const [chapitresBox, reactionsBox, stageBox] = await Promise.all([
       chapitres.boundingBox(),
       reactions.boundingBox(),
@@ -257,17 +257,17 @@ test.describe('Lecteur — manga reader', () => {
     expect(Math.abs(reactionsBox!.y - chapitresBox!.y)).toBeLessThan(40);
   });
 
-  // Same acceptance criterion, but with the Studio "Vue dégagée" clear-view ALSO active (both
+  // Same acceptance criterion, but with the « Vue épurée » clear-view ALSO active (both
   // asides collapsed to mini-rails) - the collapsed rails must still dock left/right, not wrap.
-  test('with a 2-page manga spread AND "Vue dégagée" both active, the collapsed asides stay docked left/right', async ({ page }) => {
+  test('with a 2-page manga spread AND « Vue épurée » both active, the collapsed asides stay docked left/right', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
-    await page.getByRole('button', { name: 'Vue dégagée' }).click();
+    await page.getByRole('button', { name: 'Double' }).click();
+    await page.getByRole('button', { name: 'Vue épurée' }).click();
 
     const chapitres = page.getByText('Chapitres', { exact: true });
     const reactions = page.getByText('Réactions', { exact: true });
-    const stage = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' }).locator('xpath=..');
+    const stage = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' }).locator('xpath=..');
     const [chapitresBox, reactionsBox, stageBox] = await Promise.all([
       chapitres.boundingBox(),
       reactions.boundingBox(),
@@ -290,34 +290,34 @@ test.describe('Lecteur — manga reader', () => {
     return a.x < b.x + b.width && a.x + a.width > b.x && a.y < b.y + b.height && a.y + a.height > b.y;
   }
 
-  // Story update: "◳ Studio" is repurposed into a "Vue dégagée" clear-view toggle - collapses
+  // Story update: "◳ Studio" is repurposed into the « Vue épurée » clear-view toggle - collapses
   // both side asides for a bigger reading panel, distinct from full immersive fullscreen (the
   // topbar itself, including the back link and "Plein écran" button, stays visible).
-  test('"Vue dégagée" collapses both asides for a bigger panel, and restores them on a second click', async ({ page }) => {
+  test('« Vue épurée » collapses both asides for a bigger panel, and restores them on a second click', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await expect(page.getByText('1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
 
-    const studioBtn = page.getByRole('button', { name: 'Vue dégagée' });
+    const studioBtn = page.getByRole('button', { name: 'Vue épurée' });
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
 
     await studioBtn.click();
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('1 · Sous la pluie')).not.toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).not.toBeVisible();
     // Distinct from immersive fullscreen: the topbar chrome stays visible.
-    await expect(page.getByRole('link', { name: "‹ Retour à l'œuvre" })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Quitter la lecture', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /plein écran/i })).toBeVisible();
 
     await studioBtn.click();
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByText('1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
   });
 
   for (const width of [375, 1280]) {
-    test(`"Quitter", "Plein écran", and the chapter dropdown never overlap at ${width}px`, async ({ page }) => {
+    test(`« Quitter la lecture », « Plein écran », and the chapter dropdown never overlap at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/lecteur/lames-de-brume?chapitre=1');
 
-      const quitter = page.getByRole('link', { name: 'Quitter', exact: true });
+      const quitter = page.getByRole('link', { name: 'Quitter la lecture', exact: true });
       const fullscreenBtn = page.getByRole('button', { name: /plein écran/i });
       const chapterDropdown = page.getByRole('button', { name: 'Lames de Brume · Ch. 1' });
       await expect(quitter).toBeVisible();
@@ -373,7 +373,7 @@ test.describe('Lecteur — Plein écran (immersive) mode', () => {
 
     await expect(page.getByText('Chapitres')).not.toBeVisible();
     await expect(page.getByText('Réactions')).not.toBeVisible();
-    await expect(page.getByRole('link', { name: 'Quitter', exact: true })).not.toBeVisible();
+    await expect(page.getByRole('link', { name: 'Quitter la lecture', exact: true })).not.toBeVisible();
 
     const bar = page.getByRole('toolbar', { name: /plein écran/i });
     await expect(bar).toBeVisible();
@@ -392,14 +392,14 @@ test.describe('Lecteur — Plein écran (immersive) mode', () => {
     // Chapter switch, from the bar's own compact popover (selecting the locked chapter proves
     // the switch reaches real chapters, not just a static label).
     await bar.getByRole('button', { name: /Ch\. 1/ }).click();
-    await page.getByText('4 · — verrouillé ★').click();
+    await page.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' }).click();
     await expect(page.getByRole('dialog', { name: /Chapitre verrouillé/ })).toBeVisible();
     await page.getByRole('button', { name: 'Fermer' }).click();
 
     await bar.getByRole('button', { name: 'Quitter le plein écran' }).click();
     await expect(page.getByText('Chapitres')).toBeVisible();
     await expect(page.getByText('Réactions')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Quitter', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Quitter la lecture', exact: true })).toBeVisible();
   });
 
   test('the bottom bar auto-hides after ~2.8s idle and re-reveals on pointer move', async ({ page }) => {
@@ -457,7 +457,7 @@ test.describe('Lecteur — roman (prose) reader', () => {
   test('with a 2-page roman spread open, "Chapitres" and "Réactions" stay docked left/right of the stage', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/lecteur/dr2-le-murmure-des-cendres?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
+    await page.getByRole('button', { name: 'Double' }).click();
 
     const chapitres = page.getByText('Chapitres', { exact: true });
     const reactions = page.getByText('Réactions', { exact: true });
@@ -477,17 +477,17 @@ test.describe('Lecteur — roman (prose) reader', () => {
   test('renders paginated prose with the spread toggle enabled', async ({ page }) => {
     await page.goto('/lecteur/dr2-le-murmure-des-cendres?chapitre=1');
     await expect(page.getByText('Paragraphe 1.')).toBeVisible();
-    await expect(page.getByRole('button', { name: '1 page' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: '2 pages' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Simple' })).toBeEnabled();
+    await expect(page.getByRole('button', { name: 'Double' })).toBeEnabled();
     await expect(page.getByRole('slider')).toHaveAttribute('aria-valuetext', 'page 1 sur 2');
   });
 
   // NEW (story States update): the "2 pages" spread is now enabled for roman too - two A4 page
   // surfaces side by side, same toggle/behavior as the manga spread.
-  test('toggling "2 pages" renders a 2-page roman spread', async ({ page }) => {
+  test('toggling « Double » renders a 2-page roman spread', async ({ page }) => {
     await page.goto('/lecteur/dr2-le-murmure-des-cendres?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
-    await expect(page.getByRole('button', { name: '2 pages' })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Double' }).click();
+    await expect(page.getByRole('button', { name: 'Double' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Paragraphe 1.')).toBeVisible();
     await expect(page.getByText('Paragraphe 6.')).toBeVisible();
   });
@@ -535,7 +535,7 @@ test.describe('Lecteur — 18+ age gate (DR-10)', () => {
     // asides) is present in the DOM, blurred behind the interstitial, not absent.
     const chrome = page.getByText('Chapitres');
     await expect(chrome).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Vue dégagée' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Vue épurée' })).toHaveCount(0);
     const wrapper = page.locator('[aria-hidden="true"]').filter({ has: chrome });
     await expect(wrapper).toHaveCSS('filter', /blur/);
     await expect(wrapper).toHaveCSS('pointer-events', 'none');
@@ -544,7 +544,7 @@ test.describe('Lecteur — 18+ age gate (DR-10)', () => {
     const dialog = page.getByRole('dialog', { name: /contenu réservé aux adultes/i });
     const backdrop = page.getByTestId('age-gate-backdrop');
     await expect(backdrop).toHaveCSS('position', 'fixed');
-    await expect(backdrop).toHaveCSS('top', '69px');
+    await expect(backdrop).toHaveCSS('top', '60px');
     await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
   });
 
@@ -605,19 +605,19 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
     await page.keyboard.press('ArrowRight');
     await expect(slider).toHaveAttribute('aria-valuetext', 'page 1 sur 6');
 
-    // Button/label swap: the LEFT circle is "Page suivante" (accent), the RIGHT is "Page
-    // précédente" and disabled at page 1.
-    const navBar = page.locator('.ep-reader-navbtn');
-    const buttons = navBar.getByRole('button');
+    // Button/label swap: the LEFT chevron is "Page suivante", the RIGHT is "Page précédente" and
+    // disabled at page 1 (the page bar's « Chapitre suivant » is not a page-turn button).
+    const navBar = page.locator('.ep-rd-navbar');
+    const buttons = navBar.getByRole('button', { name: /^Page / });
     await expect(buttons.first()).toHaveAccessibleName('Page suivante');
     await expect(buttons.last()).toHaveAccessibleName('Page précédente');
     await expect(buttons.last()).toBeDisabled();
   });
 
-  test('the "Sens de lecture" switch is labelled and announces the active direction (AC9)', async ({ page }) => {
+  test('the « Sens : … » switch is labelled and announces the active direction (AC9)', async ({ page }) => {
     await mockMangaFeeds(page);
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    const dirSwitch = page.getByRole('button', { name: /Sens de lecture/ });
+    const dirSwitch = page.getByRole('button', { name: /^Sens :/ });
     await expect(dirSwitch).toBeVisible();
     await expect(dirSwitch).toHaveAttribute('aria-pressed', 'true');
     await expect(dirSwitch).toHaveAccessibleName(/droite à gauche/);
@@ -627,10 +627,10 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
     await mockMangaFeeds(page);
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await page.getByRole('button', { name: '2 pages' }).click();
+    await page.getByRole('button', { name: 'Double' }).click();
 
-    const pageCard1 = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' }).locator('xpath=..');
-    const pageCard2 = page.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 2' }).locator('xpath=..');
+    const pageCard1 = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' }).locator('xpath=..');
+    const pageCard2 = page.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 2' }).locator('xpath=..');
     const [box1, box2] = await Promise.all([pageCard1.boundingBox(), pageCard2.boundingBox()]);
     expect(box1).not.toBeNull();
     expect(box2).not.toBeNull();
@@ -641,7 +641,7 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
   test('the ⇄ switch flips to LTR and the choice persists on reload (AC7/AC8)', async ({ page }) => {
     await mockMangaFeeds(page);
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    const dirSwitch = page.getByRole('button', { name: /Sens de lecture/ });
+    const dirSwitch = page.getByRole('button', { name: /^Sens :/ });
 
     await dirSwitch.click();
     await expect(dirSwitch).toHaveAttribute('aria-pressed', 'false');
@@ -654,7 +654,7 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
     await expect(slider).toHaveAttribute('aria-valuetext', 'page 2 sur 6');
 
     await page.reload();
-    await expect(page.getByRole('button', { name: /Sens de lecture/ })).toHaveAttribute('aria-pressed', 'false');
+    await expect(page.getByRole('button', { name: /^Sens :/ })).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByRole('slider')).toHaveAttribute('dir', 'ltr');
     // QA finding (flaky, ~1/5 runs): a key press sent immediately after page.reload() can race the
     // document keydown listener's post-reload (re-)attachment and get dropped — retry the press
@@ -668,7 +668,7 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
   test('Roman stays LTR by default (per-work default, no cross-work leak) (AC5)', async ({ page }) => {
     await mockRomanFeeds(page);
     await page.goto('/lecteur/dr2-le-murmure-des-cendres?chapitre=1');
-    const dirSwitch = page.getByRole('button', { name: /Sens de lecture/ });
+    const dirSwitch = page.getByRole('button', { name: /^Sens :/ });
     await expect(dirSwitch).toHaveAttribute('aria-pressed', 'false');
     await expect(dirSwitch).toHaveAccessibleName(/gauche à droite/);
     const slider = page.getByRole('slider');
@@ -677,12 +677,12 @@ test.describe('DR-4 sens de lecture (reading direction)', () => {
     await expect(slider).toHaveAttribute('aria-valuetext', 'page 2 sur 2');
   });
 
-  test('responsive: the "Sens de lecture" switch wraps without overflow at 375/768/1280 (regression: reader flex-wrap)', async ({ page }) => {
+  test('responsive: the « Sens : … » switch wraps without overflow at 375/768/1280 (regression: reader flex-wrap)', async ({ page }) => {
     await mockMangaFeeds(page);
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto('/lecteur/lames-de-brume?chapitre=1');
-      await expect(page.getByRole('button', { name: /Sens de lecture/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: /^Sens :/ })).toBeVisible();
       const hasOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
       expect(hasOverflow).toBe(false);
     }

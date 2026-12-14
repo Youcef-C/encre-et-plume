@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import { useSession } from '../lib/session';
 import { deleteAccount } from '../lib/api';
 import type { ApiError } from '@encre-et-plume/shared';
+import { XIcon } from './icons';
 
 const CONFIRM_WORD = 'SUPPRIMER';
 
@@ -99,16 +100,13 @@ export default function SupprimerCompteModal() {
 
   return (
     <>
-      {/* Trigger button — destructive accent styling */}
+      {/* Trigger button — destructive: the danger outline (fills solid on hover). */}
       <button
         ref={triggerRef}
         type="button"
         onClick={() => setOpen(true)}
-        className="ep-btn-primary"
-        style={{
-          fontSize: 14,
-          padding: '10px 18px',
-        }}
+        className="ep-btn-danger-outline"
+        style={{ fontSize: 12, padding: '10px 15px' }}
       >
         Supprimer mon compte
       </button>
@@ -140,45 +138,54 @@ export default function SupprimerCompteModal() {
               left: '50%',
               transform: 'translate(-50%, -50%)',
               zIndex: 61,
-              width: 'min(520px, calc(100vw - 32px))',
+              width: 'min(420px, calc(100vw - 32px))',
               maxHeight: 'calc(100dvh - 48px)',
               display: 'flex',
               flexDirection: 'column',
               overflow: 'hidden',
-              background: 'var(--card)',
-              border: '3px solid var(--ink)',
-              borderRadius: 8,
-              boxShadow: '6px 6px 0 var(--shadow)',
+              background: 'var(--surface)',
+              border: '1px solid var(--red)',
+              borderRadius: 4,
             }}
           >
-            <div style={{ flex: 'none', padding: '24px 32px 16px', borderBottom: '2px solid var(--border)' }}>
+            {/* P10 redesign: red 1px frame, small Anton title + ✕, pinned grey footer. */}
+            <div style={{ flex: 'none', padding: '11px 14px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center' }}>
               <h2
                 id="delete-account-title"
                 style={{
                   fontFamily: 'var(--font-display)',
-                  fontSize: 20,
+                  fontWeight: 400,
+                  fontSize: 11,
+                  letterSpacing: '.14em',
+                  textTransform: 'uppercase',
                   margin: 0,
-                  color: 'var(--accent)',
+                  color: 'var(--red-text)',
                 }}
               >
                 Supprimer mon compte
               </h2>
+              <button
+                type="button"
+                aria-label="Fermer"
+                onClick={handleClose}
+                disabled={submitting}
+                style={{ marginLeft: 'auto', display: 'flex', padding: 4, border: 0, background: 'none', color: 'var(--muted2)', cursor: 'pointer' }}
+              >
+                <XIcon size={14} />
+              </button>
             </div>
 
             {/* Flex form: consequences + fields scroll, the action buttons stay pinned. */}
             <form onSubmit={(e) => void handleSubmit(e)} noValidate style={{ display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 }}>
-              <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '18px 32px' }}>
+              <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '13px 14px', fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' }}>
               {/* Consequences — screen-reader readable list */}
-              <p style={{ fontSize: 14, color: 'var(--ink)', margin: '0 0 8px', fontWeight: 700 }}>
+              <p style={{ color: 'var(--ink)', margin: '0 0 6px', fontWeight: 700 }}>
                 Conséquences irrévocables :
               </p>
               <ul
                 style={{
-                  margin: '0 0 20px 18px',
+                  margin: '0 0 14px 18px',
                   padding: 0,
-                  fontSize: 14,
-                  color: 'var(--ink)',
-                  lineHeight: 1.65,
                 }}
               >
                 <li>Profil supprimé</li>
@@ -188,7 +195,7 @@ export default function SupprimerCompteModal() {
               </ul>
 
               {/* Confirmation word */}
-              <div style={{ marginBottom: 16 }}>
+              <div style={{ marginBottom: 12 }}>
                 <label
                   htmlFor="delete-confirm-word"
                   className="ep-label"
@@ -210,7 +217,7 @@ export default function SupprimerCompteModal() {
               </div>
 
               {/* Password */}
-              <div style={{ marginBottom: 20 }}>
+              <div style={{ marginBottom: 4 }}>
                 <label htmlFor="delete-password" className="ep-label">
                   Mot de passe
                 </label>
@@ -239,23 +246,23 @@ export default function SupprimerCompteModal() {
               </div>
 
               {/* Actions */}
-              <div style={{ flex: 'none', display: 'flex', gap: 10, flexWrap: 'wrap', padding: '14px 32px', borderTop: '2px solid var(--border)', background: 'var(--paper)' }}>
-                <button
-                  type="submit"
-                  className="ep-btn-primary"
-                  disabled={!canSubmit || submitting}
-                  style={{ flex: 1, fontSize: 14 }}
-                >
-                  {submitting ? 'Suppression en cours…' : 'Confirmer la suppression'}
-                </button>
+              <div style={{ flex: 'none', display: 'flex', gap: 7, flexWrap: 'wrap', padding: '11px 14px', borderTop: '1px solid var(--line)', background: 'var(--surface2)' }}>
                 <button
                   type="button"
                   className="ep-btn-secondary"
                   onClick={handleClose}
                   disabled={submitting}
-                  style={{ flex: 1, fontSize: 14 }}
+                  style={{ flex: 1, fontSize: 12, padding: 9, minHeight: 40 }}
                 >
                   Annuler
+                </button>
+                <button
+                  type="submit"
+                  className="ep-btn-danger"
+                  disabled={!canSubmit || submitting}
+                  style={{ flex: 1, fontSize: 12, padding: 9, minHeight: 40 }}
+                >
+                  {submitting ? 'Suppression en cours…' : 'Confirmer la suppression'}
                 </button>
               </div>
             </form>

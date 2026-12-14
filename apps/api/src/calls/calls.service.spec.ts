@@ -60,7 +60,7 @@ describe('CallsService.findOpenCalls', () => {
   it('composes the heading server-side from author/seeking roles', async () => {
     prisma.projectCall.findMany.mockResolvedValue([CALL_ROW()]);
     const res = await service.findOpenCalls(2);
-    expect(res.items[0].heading).toBe('SCÉNARISTE CHERCHE DESSINATEUR·RICE');
+    expect(res.items[0].heading).toBe('CHERCHE DESSIN');
   });
 
   it('maps the full CallPreview contract', async () => {
@@ -68,7 +68,7 @@ describe('CallsService.findOpenCalls', () => {
     const res = await service.findOpenCalls(2);
     expect(res.items[0]).toEqual({
       id: 'call-1',
-      heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+      heading: 'CHERCHE DESSIN',
       title: '« Lames de Brume »',
       tags: ['Seinen', 'Thriller'],
       authorName: 'Camille R.',
@@ -139,7 +139,7 @@ describe('CallsService.findBoard', () => {
       id: 'call-1',
       direction: 'writerSeeksIllustrator',
       description: 'Un thriller urbain.',
-      heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+      heading: 'CHERCHE DESSIN',
       status: 'open',
       isOwner: true,
       sampleUrl: null,
@@ -277,7 +277,7 @@ describe('CallsService.createCall', () => {
   it('composes the multi-author heading when the author has both creator roles', async () => {
     prisma.profile.findUnique.mockResolvedValue({ creatorRoles: ['scenariste', 'dessinateur'] });
     const card = await service.createCall('acc-1', DTO({ seats: { scenariste: 1 } }) as never);
-    expect(card.heading).toBe('SCÉNARISTE & DESSINATEUR CHERCHE SCÉNARISTE');
+    expect(card.heading).toBe('CHERCHE SCÉNARIO');
   });
 
   it('422s when the author profile has no creator role', async () => {
@@ -790,6 +790,49 @@ describe('CallsService.updateCall', () => {
     expect(data.scope).toBe('~80 planches');
     expect(data.tags).toEqual(['Shōnen', '~80 planches']); // genre FR label + scope
     expect(card.title).toBe('« Nouveau »');
+  });
+
+  // Owner 2026-12-14 — the card shows the first visual; the owner picks which one.
+  describe('coverMediaId', () => {
+    const withAssets = () => {
+      prisma.projectCallAsset.findMany.mockResolvedValue([
+        { mediaId: 'm-1', position: 0 },
+        { mediaId: 'm-2', position: 1 },
+        { mediaId: 'doc-1', position: 2 },
+      ]);
+      (prisma.projectCallAsset as unknown as { update: jest.Mock }).update = jest.fn().mockResolvedValue({});
+      (prisma.media as unknown as { findUnique: jest.Mock }).findUnique = jest.fn().mockImplementation(({ where }) =>
+        where.id === 'doc-1' ? { kind: 'call_document', status: 'ready' } : { kind: 'call_sample', status: 'ready' },
+      );
+    };
+    const assetUpdate = () => (prisma.projectCallAsset as unknown as { update: jest.Mock }).update;
+
+    it('moves the chosen visual ahead of every asset', async () => {
+      withAssets();
+      await service.updateCall('acc-owner', 'call-1', { coverMediaId: 'm-2' });
+      expect(assetUpdate()).toHaveBeenCalledWith({
+        where: { callId_mediaId: { callId: 'call-1', mediaId: 'm-2' } },
+        data: { position: -1 },
+      });
+    });
+
+    it('leaves the order alone when the chosen visual already leads', async () => {
+      withAssets();
+      await service.updateCall('acc-owner', 'call-1', { coverMediaId: 'm-1' });
+      expect(assetUpdate()).not.toHaveBeenCalled();
+    });
+
+    it('400s a media that is not one of this call\'s visuals (a document, or foreign)', async () => {
+      withAssets();
+      await expect(service.updateCall('acc-owner', 'call-1', { coverMediaId: 'doc-1' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.updateCall('acc-owner', 'call-1', { coverMediaId: 'other' })).rejects.toBeInstanceOf(BadRequestException);
+      expect(assetUpdate()).not.toHaveBeenCalled();
+    });
+
+    it('is owner-only like every edit', async () => {
+      withAssets();
+      await expect(service.updateCall('someone-else', 'call-1', { coverMediaId: 'm-2' })).rejects.toBeInstanceOf(ForbiddenException);
+    });
   });
 
   it('re-derives seekingRoles from edited seats', async () => {

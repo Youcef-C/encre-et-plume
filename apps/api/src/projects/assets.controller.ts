@@ -1,10 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
+  AssetHistoryResponse,
   AssetItem,
+  AssetKind,
   AssetListResponse,
   AssetPreviewResponse,
   AssetSort,
   AssetType,
+  AssetUsageResponse,
   AssetVersionItem,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
@@ -25,7 +28,8 @@ export class AssetsController {
   list(
     @Req() req: AuthRequest,
     @Param('slug') slug: string,
-    @Query() query: { type?: AssetType; pageId?: string; q?: string; sort?: AssetSort; page?: string },
+    @Query()
+    query: { type?: AssetType; pageId?: string; q?: string; sort?: AssetSort; page?: string; chapterId?: string; kind?: AssetKind },
   ): Promise<AssetListResponse> {
     return this.assets.list(req.accountId, slug, {
       type: query.type,
@@ -33,7 +37,29 @@ export class AssetsController {
       q: query.q,
       sort: query.sort,
       page: query.page ? Number(query.page) : undefined,
+      chapterId: query.chapterId,
+      kind: query.kind,
     });
+  }
+
+  /** Studio 5A « Versions précédentes » — the non-current versions of the scoped files. */
+  @Get(':slug/assets/history')
+  history(
+    @Req() req: AuthRequest,
+    @Param('slug') slug: string,
+    @Query() query: { chapterId?: string; kind?: AssetKind; page?: string },
+  ): Promise<AssetHistoryResponse> {
+    return this.assets.history(req.accountId, slug, {
+      chapterId: query.chapterId,
+      kind: query.kind,
+      page: query.page ? Number(query.page) : undefined,
+    });
+  }
+
+  /** Studio 5A « Espace du projet » — bytes per kind against the quota. */
+  @Get(':slug/assets/usage')
+  usage(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<AssetUsageResponse> {
+    return this.assets.usage(req.accountId, slug);
   }
 
   @Post(':slug/assets/from-url')

@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
+  ArchiveProjectResponse,
   CreateProjectResponse,
   MessageDto,
   MyProjectsResponse,
   ProjectChatPage,
   ProjectWorkspaceResponse,
+  RelayJournalResponse,
   UpdateProjectInfoResponse,
   WorkspacePage,
 } from '@encre-et-plume/shared';
@@ -59,6 +61,17 @@ export class ProjectsController {
     return this.service.updateInfo(req.accountId, slug, dto);
   }
 
+  // Studio 3A « Archiver » / « Restaurer » — leadership only (gate in the service).
+  @Post(':slug/archive')
+  archive(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<ArchiveProjectResponse> {
+    return this.service.setArchived(req.accountId, slug, true);
+  }
+
+  @Delete(':slug/archive')
+  restore(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<ArchiveProjectResponse> {
+    return this.service.setArchived(req.accountId, slug, false);
+  }
+
   @Post(':slug/pages')
   createPage(
     @Req() req: AuthRequest,
@@ -66,6 +79,17 @@ export class ProjectsController {
     @Body() dto: CreatePageDto,
   ): Promise<WorkspacePage> {
     return this.pages.createPage(req.accountId, slug, dto);
+  }
+
+  // Studio 2C « Journal du relais » — members only, newest first, cursor-paginated (gate in the service).
+  @Get(':slug/relay')
+  relay(
+    @Req() req: AuthRequest,
+    @Param('slug') slug: string,
+    @Query('chapterId') chapterId?: string,
+    @Query('cursor') cursor?: string,
+  ): Promise<RelayJournalResponse> {
+    return this.pages.listRelay(req.accountId, slug, { chapterId, cursor });
   }
 
   // CS-8 « Discussion » — the project's team thread. Member-only (the gate lives in the service);

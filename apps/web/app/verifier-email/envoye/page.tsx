@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import EnvoyeClient from './EnvoyeClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Vérifiez votre e-mail — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Vérifiez votre e-mail', robots: { index: false, follow: false } };
 
 export default function VerifierEmailEnvoyePage() {
   return (
@@ -14,7 +14,7 @@ export default function VerifierEmailEnvoyePage() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'var(--ink2)',
+            color: 'var(--muted)',
           }}
         >
           Chargement…

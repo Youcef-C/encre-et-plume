@@ -1,0 +1,95 @@
+/* F-13 cookie banner — P14 redesign « bannière de consentement en bas de page », mobile-first.
+   Near-black in BOTH themes, so it paints --bar / --bar-text (never --ink, which turns light). */
+.ep-cookiebar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 50;
+  max-height: 50vh;
+  overflow-y: auto;
+  background: var(--bar);
+  color: var(--bar-text);
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  padding: 14px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.ep-cookiebar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ep-cookiebar-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: color-mix(in srgb, var(--bar-text) 80%, transparent);
+}
+.ep-cookiebar-text b {
+  color: var(--bar-text);
+}
+.ep-cookiebar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ep-cookiebar-actions > button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+/* The drawn outlined « Personnaliser » on the dark bar. ponytail: bar-scoped — promote to a shared
+   on-bar intent in globals.css if another dark bar needs it. */
+.ep-cookiebar-ghost {
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  padding: 9px 13px;
+  background: transparent;
+  color: var(--bar-text);
+  font-family: var(--font-body);
+  font-weight: 700;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.ep-cookiebar-ghost:hover {
+  border-color: var(--bar-text);
+}
+.ep-cookiebar-panel {
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 4px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (min-width: 900px) {
+  .ep-cookiebar {
+    left: 24px;
+    right: 24px;
+    bottom: 16px;
+  }
+  .ep-cookiebar-row {
+    flex-direction: row;
+    align-items: center;
+    gap: 16px;
+  }
+  .ep-cookiebar-actions {
+    flex-wrap: nowrap;
+    flex: 0 0 auto;
+  }
+  .ep-cookiebar-actions > button {
+    flex: 0 0 auto;
+    min-height: 0;
+  }
+}

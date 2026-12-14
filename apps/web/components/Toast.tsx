@@ -35,14 +35,14 @@ export default function Toast({ message, action }: ToastProps) {
         zIndex: 60,
         background: 'var(--ink)',
         color: 'var(--paper)',
-        border: '2px solid var(--ink)',
-        borderRadius: 8,
+        border: '1px solid var(--line)',
+        borderRadius: 4,
         padding: '10px 18px',
         fontSize: 13,
         fontWeight: 700,
         textAlign: 'center',
         maxWidth: 'calc(100vw - 32px)',
-        boxShadow: '4px 4px 0 var(--shadow)',
+        boxShadow: 'none',
         // Only when there IS an action — a message-only toast renders exactly as before.
         ...(action
           ? { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, flexWrap: 'wrap' as const }

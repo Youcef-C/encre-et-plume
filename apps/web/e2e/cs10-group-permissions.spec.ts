@@ -5,8 +5,11 @@
  * block): CS10_A owns `e2e-cs10-groupe` alone (leader/100 %); CS10_B is an already-accepted
  * Connection of A (so the InviteModal's picker — D5, no `recipient`/`fromWork` prop — finds B in
  * the contacts pool) but starts with NO membership row — this spec drives the real
- * invite → accept → promote → toggle → split → revoke flow itself, plus the last-leader and
- * sum-100 invariants and a direct-API authz probe (a forged request cannot bypass server checks).
+ * invite → accept → rôle → promote → step down → split → remove flow itself, plus the last-leader,
+ * sum-100 and consent invariants (CLAUDE.md « a membership change affects the FUTURE ») and a
+ * direct-API authz probe (a forged request cannot bypass server checks).
+ * Studio redesign: the flow runs on 5B « Qui fait quoi » (?tab=groupe) and 5D « Ce que chacun
+ * peut » (/groupe); the per-member permission switches became the « Rôle ▾ » menu.
  *
  * Split-test convention (CLAUDE.md): this spec + the auth/nav smoke only, not the full e2e suite.
  * Hermeticity traps: a stale API on :3001 429s everything (kill it + flush `rl:*`); Postgres on :5433.
@@ -32,63 +35,87 @@ function noHorizontalOverflow(page: Page) {
   return page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
 }
 
-function roleSelect(page: Page, name: string) {
-  return page.getByRole('combobox', { name: `Statut de ${name}` });
+// Studio redesign: 5B « Qui fait quoi » is the Groupe tab, 5D « Ce que chacun peut » is /groupe.
+const TAB = `/projet/${SLUG}?tab=groupe`;
+const RIGHTS = `/projet/${SLUG}/groupe`;
+
+/** A member row of the 5B table (the name is the row's <b>). */
+function memberRow(page: Page, name: string) {
+  return page.locator('.ep-groupe-row').filter({ has: page.locator('b', { hasText: name }) });
 }
 
-/**
- * R2-1: a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES the board
- * (no chip row at all), so the only affordance is its « Créer un chapitre » CTA. Wait for whichever
- * of the two renders before deciding — the board is fetched client-side, and checking too early used
- * to fall through to a chip that does not exist.
- */
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
+/** Open « Rôle ▾ » on a member row and pick an entry of the menu. */
+async function pickRole(page: Page, name: string, entry: RegExp | string) {
+  await page.getByRole('button', { name: `Rôle de ${name}` }).click();
+  await page.getByRole('menu', { name: `Rôle de ${name}` }).getByRole('menuitem', { name: entry }).click();
+}
+
+/** Open « ⋯ » on a member row and pick an entry. */
+async function pickMore(page: Page, name: string, entry: string) {
+  await page.getByRole('button', { name: `Plus d’actions pour ${name}` }).click();
+  await page.getByRole('menuitem', { name: entry }).click();
+}
+
+/** A chapter + a planche, created through the API as A (the board UI is not this spec's subject). */
+async function createScenarioPage(page: Page): Promise<string> {
+  const req = page.context().request;
+  const chapter = await req.post(`${API}/projects/${SLUG}/chapters`, { data: { title: 'CS10' } });
+  expect(chapter.ok()).toBeTruthy();
+  const created = await req.post(`${API}/projects/${SLUG}/pages`, { data: { chapterId: (await chapter.json()).id } });
+  expect(created.ok()).toBeTruthy();
+  return (await created.json()).id as string;
 }
 
 test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B invitee)', () => {
   test.describe.configure({ mode: 'serial' });
 
-  /** The Scénario card CS10-E6 creates — CS10-E17 replays the direct-API write bypass against it. */
+  /** The planche CS10-E6 creates — CS10-E17 replays the direct-API write bypass against it. */
   let scenarioPageId = '';
 
-  test('CS10-E0: logged out /projet/{slug}/groupe redirects to sign-in', async ({ browser }) => {
+  test('CS10-E0: logged out, the Groupe pages redirect to sign-in', async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: undefined });
     const page = await ctx.newPage();
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await expect(page).toHaveURL(new RegExp(`/connexion\\?next=%2Fprojet%2F${SLUG}%2Fgroupe|/connexion\\?next=/projet/${SLUG}/groupe`), {
-      timeout: 10_000,
-    });
+    await page.goto(RIGHTS);
+    // The Studio layout owns the redirect (next = the project).
+    await expect(page).toHaveURL(new RegExp(`/connexion\\?next=(%2F|/)projet(%2F|/)${SLUG}`), { timeout: 10_000 });
     await ctx.close();
   });
 
-  test('CS10-E1: A alone — replica header, empty-state hint, only own row, no revoke button', async ({ page }) => {
+  test('CS10-E1: A alone — 5B replica header, empty-state hint, own row tagged, nothing to remove', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await expect(page.getByRole('heading', { name: 'Groupe & permissions' })).toBeVisible();
-    await expect(
-      page.getByText('Gérez les membres du projet, leur statut, la fusion (merge) des versions et le partage des revenus.'),
-    ).toBeVisible();
-    await expect(page.getByText("Vous êtes seul·e dans le groupe pour l'instant.")).toBeVisible();
-    await expect(page.getByText('Vous', { exact: true }).first()).toBeVisible();
-    await expect(page.getByRole('button', { name: /^Révoquer/ })).toHaveCount(0);
-    // Prototype replica: exact column header labels, in order.
-    for (const label of ['Membre', 'Lecture', 'Écriture', 'Corrections', 'Fusion', 'Admin']) {
-      await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+    await page.goto(TAB);
+    await expect(page.getByRole('heading', { name: 'Qui fait quoi' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Groupe · E2E CS10 · Groupe')).toBeVisible();
+    await expect(page.getByText("Personne d'autre dans le groupe pour l'instant.", { exact: false })).toBeVisible();
+    const me = memberRow(page, 'E2E CS10_A');
+    await expect(me.getByText('TOI', { exact: true })).toBeVisible();
+    await expect(me.getByText('FONDATION', { exact: true })).toBeVisible();
+    for (const label of ['Membre', 'Rôle', 'Peut', 'Planches', 'Vu', 'Action']) {
+      await expect(page.locator('.ep-groupe-thead').getByText(label, { exact: true })).toBeVisible();
     }
-    await expect(page.getByText('Autorisation de fusion (merge)', { exact: false }).first()).toBeVisible();
     await expect(page.getByText('Partage des revenus', { exact: true })).toBeVisible();
+    await expect(page.getByText('Activité du groupe', { exact: true })).toBeVisible();
+    // The owner is never removable; « Lecture seule » is locked on a leader.
+    await page.getByRole('button', { name: 'Rôle de E2E CS10_A' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Retirer du projet' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: /Lecture seule/ })).toHaveAttribute('aria-disabled', 'true');
+    await page.keyboard.press('Escape');
+
+    // 5D — the rights matrix, columns in the redesign's order.
+    await page.getByRole('link', { name: 'Rôles & droits ›' }).click();
+    await expect(page).toHaveURL(new RegExp(`${RIGHTS}$`));
+    await expect(page.getByRole('heading', { name: 'Ce que chacun peut' })).toBeVisible();
+    const matrix = page.getByRole('table', { name: 'Droits par rôle' });
+    for (const label of ['Droit', 'Fondation', 'Scénario', 'Dessin', 'Lettrage', 'Lecture seule']) {
+      await expect(matrix.getByRole('columnheader', { name: label, exact: true })).toBeVisible();
+    }
+    await expect(page.getByRole('region', { name: 'Partage des revenus' }).getByText('Réparti')).toBeVisible();
   });
 
-  test('CS10-E2: A invites B via the "＋ Inviter un membre" picker modal (D5) → sent, pending row shows', async ({ page }) => {
+  test('CS10-E2: A invites B via « ＋ Inviter » (MC-3 picker modal, D5) → sent, B listed under Invitées', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await page.getByRole('button', { name: '＋ Inviter un membre' }).click();
+    await page.goto(TAB);
+    await page.getByRole('button', { name: '＋ Inviter' }).click();
     await expect(page.getByRole('dialog', { name: 'Proposer une collab' })).toBeVisible();
 
     // 2026-07-26: the Contacts dropdown was retired — the reachable-user search IS the recipient
@@ -96,15 +123,18 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     const dialog = page.getByRole('dialog', { name: 'Proposer une collab' });
     await dialog.getByRole('option', { name: /E2E CS10_B/ }).click();
     await expect(
-      dialog.getByRole('list', { name: 'Destinataires sélectionnés' }).getByText('E2E CS10_B'),
+      dialog.getByRole('list', { name: 'Personnes sélectionnées' }).getByText('E2E CS10_B'),
     ).toBeVisible();
     await page.getByRole('button', { name: "Envoyer l'invitation" }).click();
     await expect(page.getByText('Envoyée')).toBeVisible({ timeout: 8_000 });
     await page.getByRole('button', { name: 'Fermer', exact: true }).and(page.locator('.ep-btn-primary')).click();
 
-    // The modal close refetches — B shows as a display-only "· En attente" row (D3/D7).
-    await expect(page.getByText('E2E CS10_B').first()).toBeVisible({ timeout: 8_000 });
-    await expect(page.getByText('· En attente')).toBeVisible();
+    // The modal close refetches — B shows as a display-only invitee row with the craft they join with.
+    await expect(page.getByText('Invitées · 1')).toBeVisible({ timeout: 8_000 });
+    const b = memberRow(page, 'E2E CS10_B');
+    await expect(b.getByText('Dessin', { exact: true })).toBeVisible();
+    await expect(b.getByText(/^invitation /)).toBeVisible();
+    await expect(page.getByText('a invité', { exact: false }).first()).toBeVisible(); // « Activité du groupe »
   });
 
   test('CS10-E3: B accepts the invite from /invitations (MC-3, real membership grant)', async ({ page }) => {
@@ -114,74 +144,53 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await expect(page.getByText('Acceptée', { exact: true })).toBeVisible({ timeout: 8_000 });
   });
 
-  test('CS10-E4: A sees B as Membre (real membership row, defaults: member/0 %/écriture+corrections)', async ({ page }) => {
+  test('CS10-E4: A sees B as an active member (defaults: Dessin, 0 %, écriture + corrections)', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await expect(page.getByText('E2E CS10_B').first()).toBeVisible({ timeout: 8_000 });
-    // AcceptedChip renders "·" + a CheckIcon (no text) + "Accepté" with no space between
-    // text nodes (U-4 icon sweep) — the chip's own text content is "·Accepté", never the
-    // standalone string "Accepté", so this must NOT use { exact: true }.
-    await expect(page.getByText('Accepté').last()).toBeVisible();
-    await expect(roleSelect(page, 'E2E CS10_B')).toHaveText(/Membre/);
-    // Member row: real interactive switches (not the leader's implied static check icon).
-    await expect(page.getByRole('switch', { name: 'Écriture — E2E CS10_B' })).toHaveAttribute('aria-checked', 'true');
-    await expect(page.getByRole('switch', { name: 'Fusion — E2E CS10_B' })).toHaveAttribute('aria-checked', 'false');
+    await page.goto(TAB);
+    await expect(page.getByText('Actifs · 2 membres')).toBeVisible({ timeout: 8_000 });
+    const b = memberRow(page, 'E2E CS10_B');
+    await expect(b.getByText('Dessin', { exact: true })).toBeVisible();
+    await expect(b.getByText('Écrire, déposer, corriger, valider', { exact: false })).toBeVisible();
+    await page.getByRole('button', { name: 'Rôle de E2E CS10_B' }).click();
+    await expect(page.getByRole('menuitem', { name: /Dessin/ })).toContainText('actuel');
+    await expect(page.getByRole('menuitem', { name: /Part des revenus/ })).toContainText('0 %');
+    await page.keyboard.press('Escape');
   });
 
-  test('CS10-E5: A toggles B\'s Fusion on then Écriture off (PATCH /members/:id, response swap)', async ({ page }) => {
+  test('CS10-E5: A switches B to « Lecture seule » (PATCH /members/:id) — persisted', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    const fusion = page.getByRole('switch', { name: 'Fusion — E2E CS10_B' });
-    await fusion.click();
-    await expect(fusion).toHaveAttribute('aria-checked', 'true', { timeout: 8_000 });
+    await page.goto(TAB);
+    await pickRole(page, 'E2E CS10_B', /Lecture seule/);
+    await expect(memberRow(page, 'E2E CS10_B').getByText('Lecture seule', { exact: true })).toBeVisible({ timeout: 8_000 });
     await page.reload();
-    await expect(page.getByRole('switch', { name: 'Fusion — E2E CS10_B' })).toHaveAttribute('aria-checked', 'true');
-
-    const ecriture = page.getByRole('switch', { name: 'Écriture — E2E CS10_B' });
-    await ecriture.click();
-    await expect(ecriture).toHaveAttribute('aria-checked', 'false', { timeout: 8_000 });
+    await expect(memberRow(page, 'E2E CS10_B').getByText('Lecture seule', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(memberRow(page, 'E2E CS10_B').getByText('Lire, relancer')).toBeVisible();
   });
 
-  test("CS10-E6: without Écriture, B's editor is read-only (Lecture seule banner, CS-4 seam wired)", async ({ page, browser }) => {
-    // A creates a Scénario card so there is something to open.
+  test("CS10-E6: in « Lecture seule », B's editor is read-only (Lecture seule banner, CS-4 seam wired)", async ({ page, browser }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}`);
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await ensureChapter(page);
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
-    const cardLink = page.locator('div[draggable="true"]').filter({ hasText: 'Page 1' }).getByRole('link', { name: 'Éditer le scénario' });
-    await cardLink.click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${SLUG}/editeur/`), { timeout: 10_000 });
-    const pageId = page.url().split('/editeur/')[1];
-    scenarioPageId = pageId!;
+    const pageId = await createScenarioPage(page);
+    scenarioPageId = pageId;
 
     const bCtx = await browser.newContext();
     const bPage = await bCtx.newPage();
     await login(bPage, B_EMAIL);
     await bPage.goto(`/projet/${SLUG}/editeur/${pageId}`);
     await expect(bPage.getByText('Lecture seule')).toBeVisible({ timeout: 10_000 });
-    // CS-21 — the « Enregistrer » button is gone for everyone; the client-side write affordance that
-    // remains is « Enregistrer une nouvelle version » (only rendered once an asset exists — its
-    // disabled state is asserted in CS10-E17). What must hold here is that nothing invites a write:
-    // no save button, and the compaction tick never fires (the direct-API probe in CS10-E17 proves
-    // the server side).
+    // CS-21 — the « Enregistrer » button is gone for everyone; what must hold is that nothing invites
+    // a write (the direct-API probe in CS10-E17 proves the server side).
     await expect(bPage.getByRole('button', { name: 'Enregistrer', exact: true })).toHaveCount(0);
     await bCtx.close();
   });
 
   // ── Round 3 · B-2 (reviewer, blocking, HIGH) ──────────────────────────────────────────────────
-  // CS10-E6 asserted only the client-side banner — a UI observation — which is exactly why the
-  // « Écriture » bypass survived. The permission was enforced on the WS relay only; the editor's
-  // REST persistence routes were member-gated but not permission-gated, so B (Écriture OFF) got
-  // `PATCH /pages/:id/document → 200` (materializing the project's scenario asset) and
-  // `POST …/versions → 201`. This replays that exact reproduction, inverted, plus a positive control.
-  test('CS10-E17: direct-API write probe — without Écriture both editor write routes 403; with it they succeed', async ({ page, browser }) => {
+  // The permission was once enforced on the WS relay only; the editor's REST persistence routes were
+  // member-gated but not permission-gated. This replays that reproduction, inverted, plus a positive
+  // control — now driven by the 5B « Rôle » menu (Lecture seule ⇄ Dessin) instead of the old switches.
+  test('CS10-E17: direct-API write probe — read-only B gets 403 on both editor write routes; as Dessin they succeed', async ({ page, browser }) => {
     expect(scenarioPageId).not.toBe('');
     const draft = {
       // A VALID (empty) Yjs update — `Y.encodeStateAsUpdate(new Y.Doc())` is the two bytes [0,0].
-      // Arbitrary bytes would persist an undecodable CRDT state that makes the client's `sync`
-      // handler throw in `Y.applyUpdate` before it ever reads the payload (see frontend-notes O1).
       ydocState: Buffer.from([0, 0]).toString('base64'),
       contentJson: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'forgé' }] }] },
       html: '<p>écriture forcée par appel direct</p>',
@@ -189,63 +198,59 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
 
     const bCtx = await browser.newContext();
     const bPage = await bCtx.newPage();
-    await login(bPage, B_EMAIL); // B's real session cookies ride on bCtx.request
+    await login(bPage, B_EMAIL);
     const b = bCtx.request;
 
-    // Écriture is OFF (set through the real UI in CS10-E5) → both write routes must refuse.
+    // « Lecture seule » (set in CS10-E5) → both write routes must refuse.
     const blockedSave = await b.patch(`${API}/pages/${scenarioPageId}/document`, { data: draft });
     expect(blockedSave.status()).toBe(403);
     expect((await blockedSave.json()).message).toContain('Écriture');
     const blockedSnapshot = await b.post(`${API}/pages/${scenarioPageId}/document/versions`, { data: { html: draft.html } });
     expect(blockedSnapshot.status()).toBe(403);
 
-    // Reading stays open to any member — the toggle governs writing, not seeing.
+    // Reading stays open to any member — the role governs writing, not seeing.
     expect((await b.get(`${API}/pages/${scenarioPageId}/document`)).status()).toBe(200);
 
-    // Positive control: A flips Écriture back ON, the SAME two calls now go through — proving the
-    // routes read the permission, not just membership (which never changed).
+    // Positive control: A gives B « Dessin » back — the craft pick restores écriture + corrections.
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    const ecriture = page.getByRole('switch', { name: 'Écriture — E2E CS10_B' });
-    await ecriture.click();
-    await expect(ecriture).toHaveAttribute('aria-checked', 'true', { timeout: 8_000 });
+    await page.goto(TAB);
+    await pickRole(page, 'E2E CS10_B', /Dessin/);
+    await expect(memberRow(page, 'E2E CS10_B').getByText('Dessin', { exact: true })).toBeVisible({ timeout: 8_000 });
 
     expect((await b.patch(`${API}/pages/${scenarioPageId}/document`, { data: draft })).status()).toBe(200);
     expect((await b.post(`${API}/pages/${scenarioPageId}/document/versions`, { data: { html: draft.html } })).status()).toBe(201);
 
-    // Restore the suite's state (CS10-E8 asserts the stored Écriture toggle is still off after a demote).
-    await ecriture.click();
-    await expect(ecriture).toHaveAttribute('aria-checked', 'false', { timeout: 8_000 });
+    // Back to « Lecture seule » (CS10-E8 asserts it survives B stepping down from co-leadership).
+    await pickRole(page, 'E2E CS10_B', /Lecture seule/);
+    await expect(memberRow(page, 'E2E CS10_B').getByText('Lecture seule', { exact: true })).toBeVisible({ timeout: 8_000 });
 
-    // The server gate follows the toggle back down (not just the UI).
+    // The server gate follows the role back down (not just the UI).
     expect((await b.patch(`${API}/pages/${scenarioPageId}/document`, { data: draft })).status()).toBe(403);
 
-    // F16-R3, second half: now that the asset exists the "nouvelle version" split button renders —
-    // with Écriture off again it must be disabled too, matching the server gate.
+    // F16-R3: now that the asset exists the "nouvelle version" split button renders — disabled too.
     await bPage.goto(`/projet/${SLUG}/editeur/${scenarioPageId}`);
     await expect(bPage.getByText('Lecture seule')).toBeVisible({ timeout: 10_000 });
     await expect(bPage.getByRole('button', { name: 'Enregistrer une nouvelle version' })).toBeDisabled();
     await bCtx.close();
   });
 
-  test('CS10-E7: A promotes B to Co-chef·fe → permission cells become the implied static check icon', async ({ page }) => {
+  test('CS10-E7: A names B co-responsable (⋯ menu) → B holds every right', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await roleSelect(page, 'E2E CS10_B').click();
-    await page.getByRole('option', { name: 'Co-chef·fe' }).click();
-    await expect(roleSelect(page, 'E2E CS10_B')).toHaveText(/Co-chef·fe/, { timeout: 8_000 });
-    // Leadership implies every permission — no interactive switch left on that row.
-    await expect(page.getByRole('switch', { name: /E2E CS10_B/ })).toHaveCount(0);
+    await page.goto(TAB);
+    await pickMore(page, 'E2E CS10_B', 'Nommer co-responsable');
+    const b = memberRow(page, 'E2E CS10_B');
+    await expect(b.getByText('＋ co-responsable')).toBeVisible({ timeout: 8_000 });
+    await expect(b.getByText('Tout, y compris gérer le groupe')).toBeVisible();
   });
 
   // ── Round 2 · B-1 (reviewer, blocking) ────────────────────────────────────────────────────────
   // `POST /invitations` used to gate on `ownerId === sender`, so the CO-LEADER role CS-10 itself
   // introduces was 403'd on the one action the Groupe page offers them. Runs here, between E7
-  // (B promoted) and E8 (B demoted), because it needs B to actually hold co-leadership.
-  test('CS10-E15: a CO-LEADER can invite from the Groupe page — project preselected, invite sent', async ({ page }) => {
+  // (B promoted) and E8 (B steps down), because it needs B to actually hold co-leadership.
+  test('CS10-E15: a CO-LEADER can invite from the Groupe tab — project preselected, invite sent', async ({ page }) => {
     await login(page, B_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await page.getByRole('button', { name: '＋ Inviter un membre' }).click();
+    await page.goto(TAB);
+    await page.getByRole('button', { name: '＋ Inviter' }).click();
     await expect(page.getByRole('dialog', { name: 'Proposer une collab' })).toBeVisible();
 
     // F15-R2: `/projects/mine` is owner-scoped, so without the fix the picker was blank for B.
@@ -253,12 +258,11 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await expect(projectRow).toBeVisible({ timeout: 8_000 });
     await expect(projectRow).toHaveAttribute('aria-checked', 'true');
 
-    // 2026-07-26: Contacts dropdown retired — the reachable-user search is the recipient field.
     await page.getByRole('dialog', { name: 'Proposer une collab' }).getByRole('option', { name: /E2E CS10_C/ }).click();
     await page.getByRole('button', { name: "Envoyer l'invitation" }).click();
     await expect(page.getByText('Envoyée')).toBeVisible({ timeout: 8_000 });
     await page.getByRole('button', { name: 'Fermer', exact: true }).and(page.locator('.ep-btn-primary')).click();
-    await expect(page.getByText('E2E CS10_C').first()).toBeVisible({ timeout: 8_000 });
+    await expect(memberRow(page, 'E2E CS10_C')).toBeVisible({ timeout: 8_000 });
 
     // Direct-API probe: the co-leader gate is server-side, not just an unblocked button.
     const projectId = await getProjectId(page.context().request, SLUG);
@@ -271,123 +275,153 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     expect((await asColeader.json()).results[0].status).not.toBe(undefined);
   });
 
-  test('CS10-E8: A demotes B back to Membre — stored toggles restored (Écriture still off)', async ({ page }) => {
+  // CLAUDE.md « nothing consequential is unilateral »: a co-leader is demoted only with their consent.
+  test('CS10-E8: A cannot demote B (consent, 403); B steps down — « Lecture seule » survives', async ({ page, browser }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await roleSelect(page, 'E2E CS10_B').click();
-    await page.getByRole('option', { name: 'Membre', exact: true }).click();
-    await expect(roleSelect(page, 'E2E CS10_B')).toHaveText(/Membre/, { timeout: 8_000 });
-    await expect(page.getByRole('switch', { name: 'Écriture — E2E CS10_B' })).toHaveAttribute('aria-checked', 'false');
-    await expect(page.getByRole('switch', { name: 'Fusion — E2E CS10_B' })).toHaveAttribute('aria-checked', 'true');
+    const bMemberId = await getMemberId(page.context().request, SLUG, 'E2E CS10_B');
+    const forced = await page.context().request.patch(`${API}/members/${bMemberId}`, { data: { groupRole: 'member' } });
+    expect(forced.status()).toBe(403);
+    expect((await forced.json()).message).toBe('Rétrograder une personne responsable exige son accord.');
+    // …and the UI offers no way to remove a co-leader either.
+    await page.goto(TAB);
+    await page.getByRole('button', { name: 'Rôle de E2E CS10_B' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Retirer du projet' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
 
-    // B-1's other half: a PLAIN member is still refused the project invite, server-side.
+    const bCtx = await browser.newContext();
+    const bPage = await bCtx.newPage();
+    await login(bPage, B_EMAIL);
+    await bPage.goto(TAB);
+    await pickMore(bPage, 'E2E CS10_B', 'Quitter la direction du groupe');
+    await expect(memberRow(bPage, 'E2E CS10_B').getByText('Lecture seule', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await bCtx.close();
+
+    // B-1's other half: a PLAIN member is refused the project invite, server-side.
     const projectId = await getProjectId(page.context().request, SLUG);
-    const bCtx = await page.context().browser()!.newContext();
-    const bLogin = await bCtx.request.post(`${API}/auth/login`, { data: { email: B_EMAIL, password: PASSWORD } });
+    const mCtx = await browser.newContext();
+    const bLogin = await mCtx.request.post(`${API}/auth/login`, { data: { email: B_EMAIL, password: PASSWORD } });
     expect(bLogin.ok()).toBeTruthy();
-    const asMember = await bCtx.request.post(`${API}/invitations`, {
+    const asMember = await mCtx.request.post(`${API}/invitations`, {
       data: { kind: 'direct', toUsers: ['whoever'], projectId },
     });
     expect(asMember.status()).toBe(403);
     expect((await asMember.json()).message).toBe('Ce projet ne vous appartient pas.');
-    await bCtx.close();
+    await mCtx.close();
   });
 
-  // ── Round 2 · U-3 (user, blocking) ────────────────────────────────────────────────────────────
-  // The switches used to be laid out per-row and drifted out of their column. Asserted, not eyeballed.
-  // Placed here because it needs B to still be a plain member (a leader row has no switch).
-  test('CS10-E16: permission switches line up with their column header (1280) and are ≥44px (375)', async ({ page }) => {
+  test('CS10-E16: the « Rôle ▾ » control sits in the Action column (1280) and is ≥44px (375)', async ({ page }) => {
     await login(page, A_EMAIL);
 
     await page.setViewportSize({ width: 1280, height: 900 });
-    await page.goto(`/projet/${SLUG}/groupe`);
-    const header = page.locator('.ep-group-head .ep-group-cell').filter({ hasText: 'Fusion' });
-    const sw = page.getByRole('switch', { name: 'Fusion — E2E CS10_B' });
-    await expect(sw).toBeVisible({ timeout: 8_000 });
+    await page.goto(TAB);
+    const header = page.locator('.ep-groupe-thead > span').last();
+    const btn = page.getByRole('button', { name: 'Rôle de E2E CS10_B' });
+    await expect(btn).toBeVisible({ timeout: 8_000 });
     const hBox = (await header.boundingBox())!;
-    const sBox = (await sw.boundingBox())!;
-    const center = sBox.x + sBox.width / 2;
+    const bBox = (await btn.boundingBox())!;
+    const center = bBox.x + bBox.width / 2;
     expect(center).toBeGreaterThanOrEqual(hBox.x);
     expect(center).toBeLessThanOrEqual(hBox.x + hBox.width);
 
     await page.setViewportSize({ width: 375, height: 900 });
-    await page.goto(`/projet/${SLUG}/groupe`);
-    const mobileSw = page.getByRole('switch', { name: 'Fusion — E2E CS10_B' });
-    await expect(mobileSw).toBeVisible({ timeout: 8_000 });
-    const mBox = (await mobileSw.boundingBox())!;
+    await page.goto(TAB);
+    const mobileBtn = page.getByRole('button', { name: 'Rôle de E2E CS10_B' });
+    await expect(mobileBtn).toBeVisible({ timeout: 8_000 });
+    const mBox = (await mobileBtn.boundingBox())!;
     expect(mBox.width).toBeGreaterThanOrEqual(44);
     expect(mBox.height).toBeGreaterThanOrEqual(44);
     expect(await noHorizontalOverflow(page)).toBe(true);
   });
 
-  test('CS10-E9: last-leader protection — A (sole leader) cannot demote self to Membre', async ({ page }) => {
+  test('CS10-E9: last-leader protection — A (sole leader) cannot step down', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await roleSelect(page, 'E2E CS10_A').click();
-    await page.getByRole('option', { name: 'Membre', exact: true }).click();
-    await expect(page.getByText('Le groupe doit garder au moins un·e chef·fe de groupe.')).toBeVisible({ timeout: 8_000 });
-    await expect(roleSelect(page, 'E2E CS10_A')).toHaveText(/Chef·fe de groupe/);
+    // The owner's row offers no « Quitter la direction du groupe »; the server refuses it anyway.
+    await page.goto(TAB);
+    await page.getByRole('button', { name: 'Plus d’actions pour E2E CS10_A' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Quitter la direction du groupe' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    const aMemberId = await getSelfMemberId(page.context().request, SLUG);
+    const res = await page.context().request.patch(`${API}/members/${aMemberId}`, { data: { groupRole: 'member' } });
+    expect(res.status()).toBe(400);
+    expect((await res.json()).message).toBe('Le groupe doit garder au moins une personne responsable.');
   });
 
-  test('CS10-E10: B (plain member) sees the group read-only — no controls, but "Votre part"', async ({ page }) => {
+  test('CS10-E10: B (plain member) sees the group read-only — no controls, own row tagged TOI', async ({ page }) => {
     await login(page, B_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await expect(page.getByText('Votre part')).toBeVisible({ timeout: 8_000 });
-    await expect(page.getByRole('combobox')).toHaveCount(0);
-    await expect(page.getByRole('switch')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /^Révoquer/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '＋ Inviter un membre' })).toHaveCount(0);
-    await expect(page.locator('input[type="number"]')).toHaveCount(0);
-    await expect(page.getByRole('slider')).toHaveCount(0);
+    await page.goto(TAB);
+    await expect(memberRow(page, 'E2E CS10_B').getByText('TOI', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByRole('button', { name: /^Rôle de/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '＋ Inviter' })).toHaveCount(0);
+    await page.goto(RIGHTS);
+    await expect(page.getByRole('heading', { name: 'Ce que chacun peut' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Modifier/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+    await expect(page.getByRole('spinbutton')).toHaveCount(0);
   });
 
-  test('CS10-E11: revenue split — sum ≠ 100 disables save + shows the error; sum = 100 saves and persists', async ({ page }) => {
+  test('CS10-E11: revenue split — sum ≠ 100 blocks Enregistrer; sum = 100 saves and persists; no taking from another', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
+    await page.goto(RIGHTS);
+    await page.getByRole('button', { name: 'Modifier votre part' }).click();
 
     const aInput = page.getByLabel('Votre part exacte');
     const bInput = page.getByLabel('Part exacte de E2E CS10_B');
     await aInput.fill('60');
     await bInput.fill('20');
     await expect(page.getByText('Le total des parts doit faire 100 %.')).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByRole('button', { name: 'Enregistrer la répartition' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
 
     await bInput.fill('40');
-    await expect(page.getByText('Total : 100 %')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Enregistrer la répartition' })).toBeEnabled();
-    await page.getByRole('button', { name: 'Enregistrer la répartition' }).click();
-    await expect(page.getByText('Le total des parts doit faire 100 %.')).toHaveCount(0, { timeout: 8_000 });
+    await expect(page.getByText('Le total des parts doit faire 100 %.')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeEnabled();
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Réparti')).toBeVisible({ timeout: 8_000 });
 
     await page.reload();
-    await expect(page.getByLabel('Votre part exacte')).toHaveValue('60');
-    await expect(page.getByLabel('Part exacte de E2E CS10_B')).toHaveValue('40');
-    // U-2: the slider mirrors the same draft.
-    await expect(page.getByRole('slider', { name: 'Votre part' })).toHaveValue('60');
+    const parts = page.getByRole('region', { name: 'Partage des revenus' });
+    await expect(parts.locator('.ep-parts-row').filter({ hasText: 'E2E CS10_A' }).getByText('60 %')).toBeVisible({ timeout: 8_000 });
+    await expect(parts.locator('.ep-parts-row').filter({ hasText: 'E2E CS10_B' }).getByText('40 %')).toBeVisible();
+
+    // Consent: A may give from their own share, never take from B's — refused client- AND server-side.
+    await page.getByRole('button', { name: 'Modifier votre part' }).click();
+    await page.getByLabel('Votre part exacte').fill('70');
+    await page.getByLabel('Part exacte de E2E CS10_B').fill('30');
+    await expect(page.getByText('Seule la personne concernée peut réduire sa part.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    const aId = await getSelfMemberId(page.context().request, SLUG);
+    const bId = await getMemberId(page.context().request, SLUG, 'E2E CS10_B');
+    const taking = await page.context().request.patch(`${API}/projects/${SLUG}/revenue-split`, {
+      data: { shares: [{ memberId: aId, pct: 70 }, { memberId: bId, pct: 30 }] },
+    });
+    expect(taking.status()).toBe(403);
+    expect((await taking.json()).message).toBe('Seule la personne concernée peut réduire sa part.');
   });
 
-  test('CS10-E12: revoke B (confirm modal, .ep-btn-danger) → B disappears, share (40 %) returns to A', async ({ page }) => {
+  test('CS10-E12: remove B (danger confirm) → B disappears, their 40 % returns to A', async ({ page }) => {
     await login(page, A_EMAIL);
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await page.getByRole('button', { name: 'Révoquer E2E CS10_B' }).click();
+    await page.goto(TAB);
+    await pickRole(page, 'E2E CS10_B', 'Retirer du projet');
 
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog.getByText('Révoquer E2E CS10_B ?')).toBeVisible();
-    await expect(dialog.getByText(/Sa part de 40 % sera transférée/)).toBeVisible();
-    const confirmBtn = dialog.getByRole('button', { name: 'Révoquer' });
+    await expect(dialog.getByText('Retirer E2E CS10_B du projet ?')).toBeVisible();
+    await expect(dialog.getByText(/Sa part de 40 % revient à la fondation/)).toBeVisible();
+    const confirmBtn = dialog.getByRole('button', { name: 'Retirer' });
     await expect(confirmBtn).toHaveClass(/ep-btn-danger/);
     await confirmBtn.click();
 
-    await expect(page.getByText('E2E CS10_B')).toHaveCount(0, { timeout: 8_000 });
-    await expect(page.getByLabel('Votre part exacte')).toHaveValue('100');
-    await expect(page.getByText('Total : 100 %')).toBeVisible();
+    await expect(memberRow(page, 'E2E CS10_B')).toHaveCount(0, { timeout: 8_000 });
+    await expect(page.getByText('Actifs · 1 membre', { exact: true })).toBeVisible();
+    await page.goto(RIGHTS);
+    await expect(
+      page.getByRole('region', { name: 'Partage des revenus' }).locator('.ep-parts-row').filter({ hasText: 'E2E CS10_A' }).getByText('100 %'),
+    ).toBeVisible({ timeout: 8_000 });
 
-    // B lost access — 403/404, never the workspace.
+    // B lost access — the Studio shell answers « Projet introuvable », never the workspace.
     const bCtx = await page.context().browser()!.newContext();
     const bPage = await bCtx.newPage();
     await login(bPage, B_EMAIL);
-    await bPage.goto(`/projet/${SLUG}/groupe`);
-    await expect(bPage.getByText('Groupe indisponible', { exact: true })).toBeVisible({ timeout: 8_000 });
-    await expect(bPage.getByText('Projet introuvable', { exact: true })).toBeVisible();
+    await bPage.goto(RIGHTS);
+    await expect(bPage.getByText('Projet introuvable', { exact: true })).toBeVisible({ timeout: 8_000 });
     await bCtx.close();
   });
 
@@ -406,15 +440,15 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     expect(badSplit.status()).toBe(400);
     expect((await badSplit.json()).message).toContain('100');
 
-    // A non-member (a fixture account with no relation to this project) is rejected on GET (project
-    // is private → 404, never leaking existence) and on mutations (403/404).
-    const utilisateur = await ctx.request.post(`${API}/auth/login`, {
-      data: { email: 'qa_e2e_utilisateur@test.com', password: PASSWORD },
+    // An unknown craft is a French 400 (never trusts the client).
+    const badCraft = await ctx.request.patch(`${API}/members/${await getSelfMemberId(ctx.request, SLUG)}`, {
+      data: { creatorRole: 'coloriste' },
     });
-    expect(utilisateur.ok()).toBeTruthy();
+    expect(badCraft.status()).toBe(400);
+
+    // A non-member is rejected on GET (private → 404, never leaking existence) and on mutations.
     const strangerCtx = await page.context().browser()!.newContext();
     const stranger = strangerCtx.request;
-    // Re-login inside the fresh context so its cookie jar carries the stranger's session.
     const strangerLogin = await stranger.post(`${API}/auth/login`, {
       data: { email: 'qa_e2e_utilisateur@test.com', password: PASSWORD },
     });
@@ -428,18 +462,21 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await strangerCtx.close();
   });
 
-  test('CS10-E14: responsive — 375 / 768 / 1280, no horizontal overflow, stacked mobile cards', async ({ page }) => {
+  test('CS10-E14: responsive — 5B and 5D at 375 / 768 / 1280, no horizontal overflow, stacked mobile rows', async ({ page }) => {
     await login(page, A_EMAIL);
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.goto(`/projet/${SLUG}/groupe`);
-      await expect(page.getByRole('heading', { name: 'Groupe & permissions' })).toBeVisible();
+      await page.goto(TAB);
+      await expect(page.getByRole('heading', { name: 'Qui fait quoi' })).toBeVisible({ timeout: 10_000 });
+      expect(await noHorizontalOverflow(page)).toBe(true);
+      await page.goto(RIGHTS);
+      await expect(page.getByRole('heading', { name: 'Ce que chacun peut' })).toBeVisible({ timeout: 10_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
     }
-    // Mobile: the fixed-width column header is hidden, rows stack (F8).
+    // Mobile: the 6-column table head is hidden, member rows stack as cards.
     await page.setViewportSize({ width: 375, height: 900 });
-    await page.goto(`/projet/${SLUG}/groupe`);
-    await expect(page.locator('.ep-group-head')).toBeHidden();
+    await page.goto(TAB);
+    await expect(page.locator('.ep-groupe-thead')).toBeHidden();
   });
 });
 
@@ -449,6 +486,13 @@ async function getSelfMemberId(ctx: import('@playwright/test').APIRequestContext
   const res = await ctx.get(`${API}/projects/${slug}/members`);
   const body = await res.json();
   return body.viewer.memberId as string;
+}
+
+/** A member's WorkCreator id by display name — the {id} of PATCH/DELETE /members/{id}. */
+async function getMemberId(ctx: import('@playwright/test').APIRequestContext, slug: string, name: string): Promise<string> {
+  const res = await ctx.get(`${API}/projects/${slug}/members`);
+  const body = await res.json();
+  return (body.members as { id: string; name: string }[]).find((m) => m.name === name)!.id;
 }
 
 /** The Project id behind a slug — `POST /invitations` takes an id, not a slug (deviation D5). */
