@@ -66,6 +66,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ SupportTicket (accountId, nullable) — deleteMany (F-21)
     // ✓ Event (accountId, nullable) — updateMany accountId=null (anonymize) (F-23)
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
+    // ✓ UserActionLog (AD-10, actorId) — KEPT, actorId + ip + userAgent nulled (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
@@ -175,6 +176,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.comment.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.review.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.roleChangeAudit.updateMany({ where: { changedBy: accountId }, data: { changedBy: null } });
+      // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
+      //   Rows where it is only the target (an admin's decision about it) are the admin's record: untouched.
+      await p.userActionLog.updateMany({ where: { actorId: accountId }, data: { actorId: null, ip: null, userAgent: null } });
       await p.editorVerificationRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
 
       // Follow (PUB-4), both directions → DELETE. A personal relation with no remaining purpose; follower
@@ -219,7 +223,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ConsentRecord intentionally untouched — RGPD legal proof
     });
 
-    // ponytail: AD-10 ActionLogService.record('account_erasure_completed') seam
+    // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
   }
 }

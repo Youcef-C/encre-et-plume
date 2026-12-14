@@ -144,6 +144,7 @@ model Account {
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")
   appeals                    Appeal[]                  @relation("AppealUser") // AD-13
   appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
+  actionLog                  UserActionLog[]           @relation("ActionLogActor") // AD-10
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
   notificationsReceived      Notification[]            @relation("NotifRecipient")
@@ -1124,7 +1125,7 @@ model Contest {
 }
 
 // PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
-model ContestEntryAudit {
+model ContestEntryAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   contestId String   @db.Uuid
   contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
@@ -1725,7 +1726,7 @@ model RelayEvent {
 // leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
 // group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
 // here: the accepted Invitation (status + respondedAt) already records them.
-model GroupEvent {
+model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
   // the durable key (the Work, its credits and earnings are never purged), so the history stays
@@ -1866,7 +1867,7 @@ model Donation {
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───
-model RoleChangeAudit {
+model RoleChangeAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   userId    String?  @db.Uuid // SetNull: the history survives a hard account delete
   user      Account? @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: SetNull)
@@ -1937,7 +1938,7 @@ model Report {
 }
 
 // ── AD-2: append-only record of who did what to a report (never edited, never deleted) ───
-model ReportAction {
+model ReportAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   reportId  String   @db.Uuid
   report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
@@ -1953,7 +1954,7 @@ model ReportAction {
 
 // ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
 // AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
-model ModerationAction {
+model ModerationAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id         String   @id @default(uuid(7)) @db.Uuid
   targetType String // comment | review | work | illustration
   targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
@@ -1977,7 +1978,7 @@ model ModerationAction {
 // ── AD-6: a sanction on an account (type 'ban' today; AD-13 adds warning / suspension on the same row) ───
 // Append-only history: a row is never deleted, lifting only fills liftedBy/liftedAt/liftReason. endsAt null = until lifted.
 // Partial unique index "Sanction_active_ban" (one active ban per account), raw SQL in migration 20261216200000.
-model Sanction {
+model Sanction { // AD-10: issue, lift and acknowledgement mirrored into UserActionLog by triggers
   id            String             @id @default(uuid(7)) @db.Uuid
   userId        String?            @db.Uuid // SetNull: the history survives a hard account delete
   user          Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
@@ -2008,7 +2009,7 @@ model Sanction {
 }
 
 // ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───
-model Appeal {
+model Appeal { // AD-10: filing and decision mirrored into UserActionLog by triggers
   id             String   @id @default(uuid(7)) @db.Uuid
   sanctionId     String   @unique @db.Uuid
   sanction       Sanction @relation(fields: [sanctionId], references: [id], onDelete: Cascade)
@@ -2088,7 +2089,7 @@ model CommentHeart {
 // An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
 // Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
 // At most one pending row per account (partial unique index in the migration).
-model EditorVerificationRequest {
+model EditorVerificationRequest { // AD-10: request and decision mirrored into UserActionLog by triggers
   id           String    @id @default(uuid(7)) @db.Uuid
   accountId    String    @db.Uuid
   account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
@@ -2153,7 +2154,7 @@ model ContractProposal {
   @@index([talentId, createdAt])
 }
 
-model ContractEvent {
+model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id         String           @id @default(uuid(7)) @db.Uuid
   contractId String           @db.Uuid
   contract   ContractProposal @relation(fields: [contractId], references: [id])
@@ -2164,4 +2165,26 @@ model ContractEvent {
 
   @@index([contractId, at])
   @@index([actorId])
+}
+
+// ── AD-10: the user action log (actor-based, append-only: no update or delete path in the API) ───
+// Two writers: ActionLogService.record() for session events (signup, login, logout, profile and
+// preference edits; best-effort) and Postgres triggers that mirror every audit record above
+// (RoleChangeAudit, ReportAction, ModerationAction, Sanction, Appeal, ContestEntryAudit, GroupEvent,
+// ContractEvent, EditorVerificationRequest) in the SAME transaction: no code path can skip it.
+// The triggers are in migration 20261216400000_ad10_user_action_log. `metadata` never copies free
+// text (notes, motifs): the source record keeps it. F-14 erasure nulls actorId, ip and userAgent.
+model UserActionLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  actorId    String?  @db.Uuid
+  actor      Account? @relation("ActionLogActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     String // ActionType (packages/shared actionlog.ts)
+  targetType String? // account | work | illustration | comment | review | report | sanction | contest | contract
+  targetId   String?  @db.Uuid
+  metadata   Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
 }

@@ -1786,6 +1786,32 @@ async function seedComments() {
   }
 }
 
+// AD-10: session events for two demo members so « Mon activité » and the staff « Journal d'activité » have real rows
+// (the audit records above reach the log through their triggers). Documentation IPs (RFC 5737). Idempotent per account.
+async function seedActionLog() {
+  const people = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } }, select: { id: true, profileSlug: true } });
+  const day = 86_400_000;
+  const now = Date.now();
+  const firefox = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) Gecko/20100101 Firefox/133.0';
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  for (const p of people) {
+    if (await prisma.userActionLog.findFirst({ where: { actorId: p.id, action: 'login' }, select: { id: true } })) continue;
+    const ip = p.profileSlug === 'dr1-yuki-moreau' ? '203.0.113.24' : '198.51.100.7';
+    const rows = [
+      { action: 'signup', at: 60, ip, userAgent: firefox },
+      { action: 'login', at: 59, ip, userAgent: firefox },
+      { action: 'profile_update', at: 59 },
+      { action: 'preferences_update', at: 30 },
+      { action: 'logout', at: 30, ip, userAgent: firefox },
+      { action: 'login', at: 2, ip: '192.0.2.41', userAgent: safari },
+      { action: 'profile_update', at: 1 },
+    ];
+    await prisma.userActionLog.createMany({
+      data: rows.map((r, i) => ({ actorId: p.id, action: r.action, ip: r.ip ?? null, userAgent: r.userAgent ?? null, createdAt: new Date(now - r.at * day + i * 60_000) })),
+    });
+  }
+}
+
 main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
@@ -1795,6 +1821,7 @@ main()
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
+  .then(() => seedActionLog().catch((err) => console.warn('[seed] action log failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;

@@ -265,6 +265,26 @@ export const getSanctionByToken = (token: string): Promise<AppealByTokenResponse
 export const appealByToken = (token: string, message: string): Promise<AppealDto> =>
   request<AppealDto>('/appeals', { method: 'POST', body: JSON.stringify({ token, message }) });
 
+// ─── User action log (AD-10) ──────────────────────────────────────────────────
+import type { ActionLogPage, ActionLogPeopleResponse, ActionLogQuery } from '@encre-et-plume/shared';
+
+const actionLogQs = (q: ActionLogQuery) => {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params.set(k, String(v));
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+};
+
+/** The caller's own log (the actor is the session). */
+export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${actionLogQs(q)}`);
+
+/** Staff (admin + maintainer): one person's log. */
+export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
+  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${actionLogQs(q)}`);
+
+export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
+  request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
+
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {
   RequestUploadRequest,

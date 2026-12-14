@@ -63,3 +63,4 @@ export * from './moderation.js';
 export * from './releases.js';
 export * from './trends.js';
 export * from './contest-organizer.js';
+export * from './actionlog.js';

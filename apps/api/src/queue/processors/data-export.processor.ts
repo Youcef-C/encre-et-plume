@@ -109,8 +109,9 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  moderation.json : les décisions de modération sur vos contenus',
         '  sanctions.json : les sanctions sur votre compte (motif, dates, levée)',
         '  appeals.json : vos appels contre ces sanctions, avec la réponse reçue',
+        "  action-log.json : votre journal d'activité (connexions, modifications, décisions), avec l'adresse IP et le navigateur des connexions",
         '',
-        // seam: future files (works, chapters, messages, action-log) added as their
+        // seam: future files (works, chapters, messages) added as their
         // epics land — no placeholders emitted.
       ].join('\n');
 
@@ -171,7 +172,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
    */
   private async gatherSinceF14(accountId: string): Promise<Record<string, unknown[]>> {
     const p = this.prisma;
-    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals] =
+    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals, actionLog] =
       await Promise.all([
         p.comment.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, parentId: true, body: true, status: true, createdAt: true } }),
         p.review.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, workId: true, storyRating: true, artRating: true, text: true, status: true, createdAt: true, updatedAt: true } }),
@@ -212,6 +213,8 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         // AD-13: its own sanctions and appeals; the staff who issued, lifted or decided stay out (no actor ids).
         p.sanction.findMany({ where: { userId: accountId }, orderBy: { startsAt: 'desc' }, select: { id: true, type: true, reason: true, sourceContext: true, startsAt: true, endsAt: true, liftedAt: true, liftReason: true, acknowledgedAt: true, createdAt: true } }),
         p.appeal.findMany({ where: { userId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, sanctionId: true, message: true, status: true, decisionNote: true, decidedAt: true, previousEndsAt: true, createdAt: true } }),
+        // AD-10: what it did (its own rows as the actor), with the ip and browser of its sessions.
+        p.userActionLog.findMany({ where: { actorId: accountId }, orderBy: { createdAt: 'desc' }, select: { action: true, targetType: true, targetId: true, metadata: true, ip: true, userAgent: true, createdAt: true } }),
       ]);
 
     return {
@@ -239,6 +242,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       'moderation.json': moderation,
       'sanctions.json': sanctions,
       'appeals.json': appeals,
+      'action-log.json': actionLog,
     };
   }
 }

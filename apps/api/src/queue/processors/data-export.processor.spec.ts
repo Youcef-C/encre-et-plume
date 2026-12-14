@@ -76,6 +76,7 @@ function makePrisma() {
     contestVote: { findMany: jest.fn().mockResolvedValue([{ entryId: 'ce-x', createdAt: new Date('2026-10-01'), entry: { contestId: 'k-1' } }]) },
     sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's-1', type: 'warning', reason: 'Ton' }]) }, // AD-13
     appeal: { findMany: jest.fn().mockResolvedValue([{ id: 'ap-1', message: 'Erreur' }]) },
+    userActionLog: { findMany: jest.fn().mockResolvedValue([{ action: 'login', ip: '203.0.113.9', userAgent: 'Firefox', createdAt: new Date('2026-12-14T10:00:00.000Z') }]) }, // AD-10
     $queryRaw: jest.fn().mockResolvedValue([{ targetType: 'comment', targetId: 'c-1', action: 'hide' }]),
   };
 }
@@ -259,11 +260,17 @@ describe('DataExportProcessor', () => {
   it('every new file lands in the archive and the README lists it', async () => {
     const zip = await archived();
     const readme = await zip.files['README.txt']!.async('string');
-    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json', 'sanctions.json', 'appeals.json']) {
+    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json', 'sanctions.json', 'appeals.json', 'action-log.json']) {
       expect(zip.files[f]).toBeDefined();
       expect(readme).toContain(f);
     }
     expect(await json(zip, 'comments.json')).toEqual([{ id: 'c-1', body: 'Superbe planche' }]);
+  });
+
+  it('AD-10: its own action log (what it did, with the ip and browser of its sessions), newest first', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'action-log.json')).toEqual([{ action: 'login', ip: '203.0.113.9', userAgent: 'Firefox', createdAt: '2026-12-14T10:00:00.000Z' }]);
+    expect(prisma.userActionLog.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { actorId: ACCOUNT_ID }, orderBy: { createdAt: 'desc' } }));
   });
 
   it('AD-13: own sanctions and appeals only, with the appeal text, and never a staff id', async () => {
