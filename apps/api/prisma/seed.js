@@ -1695,6 +1695,13 @@ async function seedEditorAccounts() {
     const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
     await prisma.contest.upsert({ where: { id: '00000000-0000-7000-8000-000000000102' }, create: { id: '00000000-0000-7000-8000-000000000102', ...draft }, update: draft });
   }
+  // AD-9: a platform contest (no organizer account, drafted by staff), and a jury member appointed to the seeded prize.
+  const platformId = '00000000-0000-7000-8000-000000000103';
+  const platform = { category: 'CONCOURS', title: 'Prix de la plateforme : le regard neuf', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: `/concours/${platformId}`, theme: 'Le regard neuf', description: 'Une illustration ou un one-shot qui porte un regard neuf sur un genre établi.', prizes: ['1re place : une mise en avant sur la page d\'accueil', '2e place : un entretien avec la rédaction'], endsAt: inDays(45), organizerId: null, publishedAt: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'illustration-seule'], genres: [], level: 'ouvert', participation: 'solo', winnerCount: 2, judgingCriteria: ['Originalité', 'Dessin', 'Respect du thème'], scoreScale: 10 };
+  await prisma.contest.upsert({ where: { id: platformId }, create: { id: platformId, ...platform }, update: platform });
+  await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { publicWeight: 30 } });
+  const juror = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' }, select: { id: true } });
+  if (juror && admin) await prisma.contestReviewer.upsert({ where: { contestId_accountId: { contestId: FID['dr2-contest-1'], accountId: juror.id } }, create: { contestId: FID['dr2-contest-1'], accountId: juror.id, addedById: admin.id }, update: {} });
   const day = 86_400_000;
   const gains = [
     ['dr1-yuki-moreau', ['mc1-theo-m', 'mc1-lea-b'], 40],

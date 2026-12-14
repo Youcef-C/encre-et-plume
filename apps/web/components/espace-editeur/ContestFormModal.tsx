@@ -15,6 +15,7 @@ import {
   type OrganizerContestDto,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
+import { contestBackend, type ContestScope } from '../../lib/contestBackend';
 import { apiErrorMessage } from '../../lib/apiError';
 import { CONTENT_TYPE_LABEL, LENGTH_LABEL, LEVEL_LABEL, prizeText, rankLabel } from '../../lib/contestOrganizer';
 import { useScrollLock } from '../../lib/useScrollLock';
@@ -34,10 +35,13 @@ const startOfDay = (d: string) => new Date(`${d}T00:00:00`).toISOString();
 
 export default function ContestFormModal({
   contest,
+  staff = false,
   onClose,
   onSaved,
 }: {
   contest?: OrganizerContestDto;
+  /** AD-9: a staff member saving a platform contest (admin routes). */
+  staff?: boolean;
   onClose: () => void;
   onSaved: (c: OrganizerContestDto) => void;
 }) {
@@ -65,6 +69,7 @@ export default function ContestFormModal({
   const [criteria, setCriteria] = useState((contest?.judgingCriteria ?? ['Narration', 'Dessin', 'Originalité']).join(', '));
   const [scale, setScale] = useState(String(contest?.scoreScale ?? 10));
   const [voting, setVoting] = useState(contest?.publicVoting ?? false);
+  const [weight, setWeight] = useState(String(contest?.publicWeight ?? 0));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -84,10 +89,11 @@ export default function ContestFormModal({
       contentTypes: types, lengthTypes: lengths, genres, level, participation: teams ? 'teams' : 'solo', maxTeamSize: teams && teamSize ? Number(teamSize) : null,
       startAt: startAt ? startOfDay(startAt) : null, deadline: endOfDay(deadline), resultsAt: resultsAt ? endOfDay(resultsAt) : null,
       winnerCount: Number(winners) || 1, prizes: filled.map((p, i) => `${rankLabel(i)} : ${p}`),
-      judgingCriteria: criteria.split(',').map((c) => c.trim()).filter(Boolean), scoreScale: Number(scale) || 10, publicVoting: voting,
+      judgingCriteria: criteria.split(',').map((c) => c.trim()).filter(Boolean), scoreScale: Number(scale) || 10, publicVoting: voting, publicWeight: voting ? Number(weight) || 0 : 0,
     };
     try {
-      onSaved(contest ? await api.updateContest(contest.id, brief) : await api.createContest(brief));
+      const b = contestBackend(staff ? 'admin' : 'editeur');
+      onSaved(contest ? await b.update(contest.id, brief) : await b.create(brief));
     } catch (e) {
       const reason = apiErrorMessage(e, '');
       setError(reason ? `${FAILED} ${reason}` : FAILED);
@@ -199,6 +205,7 @@ export default function ContestFormModal({
             {field(`${id}-crit`, 'Critères de notation, séparés par des virgules', <input id={`${id}-crit`} className="ep-input" value={criteria} onChange={(e) => setCriteria(e.target.value)} style={input} />)}
             {field(`${id}-scale`, 'Échelle de notation (de 0 à ...)', <input id={`${id}-scale`} className="ep-input" inputMode="numeric" value={scale} onChange={(e) => setScale(e.target.value)} style={input} />)}
             <OnBrandCheckbox label="Ouvrir le vote du public" checked={voting} onChange={(e) => setVoting(e.target.checked)} />
+            {voting && field(`${id}-weight`, 'Part du vote public dans le classement (de 0 à 100 %)', <input id={`${id}-weight`} className="ep-input" inputMode="numeric" value={weight} onChange={(e) => setWeight(e.target.value)} style={input} />)}
           </fieldset>
         </div>
         <div style={{ ...footerStyle, padding: '12px 15px', flexWrap: 'wrap' }}>

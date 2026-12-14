@@ -7,22 +7,26 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { OrganizerContestDto, OrganizerEntriesResponse, OrganizerEntryDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
+import { contestBackend, type ContestScope } from '../../lib/contestBackend';
 import { apiErrorMessage } from '../../lib/apiError';
 import { CONTENT_TYPE_LABEL, LENGTH_LABEL, LEVEL_LABEL, STATE_LABEL } from '../../lib/contestOrganizer';
 import { useFetchState } from '../../lib/useFetchState';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import Parts from '../Parts';
 import ContestFormModal from './ContestFormModal';
+import ContestJury from './ContestJury';
+import ContestRanking from './ContestRanking';
 import './espace-editeur.css';
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 const small = { fontSize: 12, padding: '8px 12px' } as const;
 
-function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: OrganizerContestDto; e: OrganizerEntryDto; frozen: boolean; rank: string; onRank: (v: string) => void; onChanged: () => void }) {
+function EntryRow({ contest, backend, e, frozen, rank, onRank, onChanged, needsReason }: { contest: OrganizerContestDto; backend: ReturnType<typeof contestBackend>; needsReason: boolean; e: OrganizerEntryDto; frozen: boolean; rank: string; onRank: (v: string) => void; onChanged: () => void }) {
   const [note, setNote] = useState('');
   const [visible, setVisible] = useState(false);
-  const [scores, setScores] = useState<Record<string, string>>(Object.fromEntries(Object.entries(e.scores ?? {}).map(([k, v]) => [k, String(v)])));
+  const [scores, setScores] = useState<Record<string, string>>(Object.fromEntries(Object.entries(e.myScores ?? {}).map(([k, v]) => [k, String(v)])));
   const [error, setError] = useState<string | null>(null);
+  const [reason, setReason] = useState<string | null>(null); // non-null = the disqualification reason field is open
 
   async function run(fn: () => Promise<unknown>) {
     setError(null);
@@ -34,7 +38,7 @@ function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: Or
     }
   }
   const saveScores = () =>
-    run(() => api.decideContestEntry(contest.id, e.id, { scores: Object.fromEntries(Object.entries(scores).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) }));
+    run(() => backend.decide(contest.id, e.id, { scores: Object.fromEntries(Object.entries(scores).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) }));
 
   return (
     <li style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -46,11 +50,26 @@ function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: Or
           </span>
         </span>
         {!frozen && (
-          <button type="button" className={`${e.accepted ? 'ep-btn-danger-outline' : 'ep-btn-success'} ed-tap`} style={small} onClick={() => run(() => api.decideContestEntry(contest.id, e.id, { accepted: !e.accepted }))}>
-            {e.accepted ? 'Refuser' : 'Accepter'}
+          <button type="button" className={`${e.accepted ? 'ep-btn-danger-outline' : 'ep-btn-success'} ed-tap`} style={small} onClick={() => (e.accepted && needsReason ? setReason('') : run(() => backend.decide(contest.id, e.id, { accepted: !e.accepted })))}>
+            {e.accepted ? (needsReason ? 'Disqualifier' : 'Refuser') : 'Accepter'}
           </button>
         )}
       </div>
+      {reason !== null && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, flex: '1 1 240px' }}>
+            Motif de la disqualification
+            <input className="ep-input" value={reason} maxLength={500} onChange={(ev) => setReason(ev.target.value)} style={{ padding: '8px 10px' }} />
+          </label>
+          <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setReason(null)}>Annuler</button>
+          <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!reason.trim()} onClick={() => run(() => backend.decide(contest.id, e.id, { accepted: false, reason: reason.trim() }))}>Confirmer la disqualification</button>
+        </div>
+      )}
+      {e.scores && Object.keys(e.scores).length > 0 && (
+        <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>
+          <b>Moyenne du jury</b>{' '}<Parts items={Object.entries(e.scores).map(([k, v]) => `${k} ${v}`)} />
+        </p>
+      )}
       {e.accepted && (
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           {contest.judgingCriteria.map((k) => (
@@ -77,7 +96,7 @@ function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: Or
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
           <input aria-label="Commentaire" className="ep-input" value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={2000} style={{ flex: '1 1 220px', padding: '8px 10px' }} />
           <OnBrandCheckbox label="Visible par la personne" checked={visible} onChange={(ev) => setVisible(ev.target.checked)} />
-          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!note.trim()} onClick={() => run(async () => { await api.commentContestEntry(contest.id, e.id, { body: note, visibleToApplicant: visible }); setNote(''); })}>
+          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!note.trim()} onClick={() => run(async () => { await backend.comment(contest.id, e.id, { body: note, visibleToApplicant: visible }); setNote(''); })}>
             Commenter
           </button>
         </div>
@@ -87,8 +106,12 @@ function EntryRow({ contest, e, frozen, rank, onRank, onChanged }: { contest: Or
   );
 }
 
-export default function ContestDetailClient({ id }: { id: string }) {
-  const contest = useFetchState<OrganizerContestDto>(() => api.getMyContest(id), [id]);
+/** `scope`: the editor's own contest, the staff console (lifecycle actions on top), or a reviewer's judging view. */
+export default function ContestDetailClient({ id, scope = 'editeur' }: { id: string; scope?: ContestScope }) {
+  const backend = contestBackend(scope);
+  const staff = scope === 'admin';
+  const contest = useFetchState<OrganizerContestDto & { owner?: string | null }>(() => backend.get(id), [id, scope]);
+  const [ladder, setLadder] = useState(0); // bumps when entries or winners change, so the leaderboard re-reads
   const [type, setType] = useState('');
   const [items, setItems] = useState<OrganizerEntryDto[]>([]);
   const [cursor, setCursor] = useState<string | null>(null);
@@ -108,7 +131,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [override, setOverride] = useState<OrganizerContestDto | null>(null);
+  const [override, setOverride] = useState<(OrganizerContestDto & { owner?: string | null }) | null>(null);
   const c = override ?? contest.data;
 
   // Loads `pages` pages from the start (a refresh keeps what was already loaded), then adopts the server ranks.
@@ -119,7 +142,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
       let next: string | undefined;
       let last: string | null = null;
       for (let i = 0; i < pages; i++) {
-        const r = await api.getOrganizerContestEntries(id, { type, cursor: next });
+        const r = await backend.entries(id, { type, cursor: next });
         all.push(...r.items);
         last = r.nextCursor;
         if (!last) break;
@@ -132,14 +155,14 @@ export default function ContestDetailClient({ id }: { id: string }) {
     } catch {
       setLoadState('error');
     }
-  }, [id, type]);
+  }, [id, type, scope]);
   const [pageCount, setPageCount] = useState(1);
   useEffect(() => { setPageCount(1); void load(1); }, [load]);
-  const refresh = () => { void load(pageCount); contest.retry(); };
+  const refresh = () => { void load(pageCount); contest.retry(); setLadder((n) => n + 1); };
   async function more() {
     if (!cursor) return;
     try {
-      const r = await api.getOrganizerContestEntries(id, { type, cursor });
+      const r = await backend.entries(id, { type, cursor });
       setItems((cur) => [...cur, ...r.items]);
       adopt(r.items);
       setCursor(r.nextCursor);
@@ -162,7 +185,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
   const changed = Object.keys(ranks).filter((k) => ranks[k] !== known.current[k]);
   const saveRanking = () => {
     const sent = changed.map((entryId) => ({ entryId, rank: ranks[entryId].trim() ? Number(ranks[entryId]) : null }));
-    return run(() => api.rankContestEntries(id, { ranks: sent }), () => {
+    return run(() => backend.rank(id, { ranks: sent }), () => {
       for (const r of sent) known.current[r.entryId] = r.rank === null ? '' : String(r.rank);
       refresh();
     });
@@ -173,25 +196,29 @@ export default function ContestDetailClient({ id }: { id: string }) {
   }
   if (!c) return <div role="status" aria-label="Chargement du concours" className="ep-skeleton-delayed ed-row" style={{ minHeight: 56 }} />;
   const frozen = c.state === 'results' || c.state === 'draft';
+  const platform = !c.owner; // staff create, edit and publish only the platform's own contests
+  const back = scope === 'admin' ? '/admin/concours' : scope === 'jury' ? `/concours/${id}` : '/espace-editeur/concours';
+  const owner = scope === 'admin' ? (c.owner ?? 'Plateforme') : null;
   const filters: [string, string][] = [['', 'Toutes'], ...c.contentTypes.map((t): [string, string] => [t, CONTENT_TYPE_LABEL[t]])];
 
   return (
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          <Link href="/espace-editeur/concours" style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
+          <Link href={back} style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
           <h1 className="ed-title">{c.title}</h1>
           <span style={{ fontSize: 12, color: 'var(--muted)' }}>
-            <Parts items={[STATE_LABEL[c.state], `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', '), ...(c.lengthTypes.length ? [c.lengthTypes.map((t) => LENGTH_LABEL[t]).join(', ')] : [])]} />
+            <Parts items={[STATE_LABEL[c.state], ...(owner ? [owner] : []), `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', '), ...(c.lengthTypes.length ? [c.lengthTypes.map((t) => LENGTH_LABEL[t]).join(', ')] : [])]} />
           </span>
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
-          {c.state !== 'results' && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
-          {c.state === 'draft' && (
-            <button type="button" className="ep-btn-primary ed-tap" style={small} onClick={() => run(async () => setOverride(await api.publishContest(id)), refresh)}>Publier le concours</button>
+          {scope !== 'jury' && c.state !== 'results' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
+          {scope !== 'jury' && c.state === 'draft' && (scope === 'editeur' || platform) && (
+            <button type="button" className="ep-btn-primary ed-tap" style={small} onClick={() => run(async () => setOverride(staff ? await api.setAdminContestStatus(id, 'publish') : await api.publishContest(id)), refresh)}>Publier le concours</button>
           )}
-          {c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => setConfirming(true)}>Publier les résultats</button>}
+          {staff && c.state === 'live' && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => run(() => api.setAdminContestStatus(id, 'close'), () => { setOverride(null); refresh(); })}>Clôturer</button>}
+          {scope !== 'jury' && c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => setConfirming(true)}>Publier les résultats</button>}
         </div>
       </div>
       <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
@@ -200,7 +227,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
           <div role="alertdialog" aria-label="Publier les résultats" className="ep-card" style={{ padding: 16, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <p style={{ margin: 0, fontSize: 13, flex: '1 1 260px' }}>Le classement et les notes deviennent publics et les participations ne pourront plus changer. Cette action est définitive.</p>
             <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setConfirming(false)}>Annuler</button>
-            <button type="button" className="ep-btn-success ed-tap" style={small} onClick={() => run(() => api.publishContestResults(id), () => { setConfirming(false); setOverride(null); refresh(); })}>Confirmer la publication</button>
+            <button type="button" className="ep-btn-success ed-tap" style={small} onClick={() => run(() => (staff ? api.setAdminContestStatus(id, 'publish_results') : api.publishContestResults(id)), () => { setConfirming(false); setOverride(null); refresh(); })}>Confirmer la publication</button>
           </div>
         )}
         <section className="ep-card ed-main" aria-labelledby="ce-entries" style={{ overflow: 'hidden', gap: 0 }}>
@@ -218,7 +245,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
           {loadState === 'ready' && items.length === 0 && <p style={{ padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' }}>Aucune participation pour l&apos;instant.</p>}
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
             {items.map((e) => (
-              <EntryRow key={`${e.id}-${e.accepted}-${e.rank}`} contest={c} e={e} frozen={frozen} rank={ranks[e.id] ?? ''} onRank={(v) => setRanks((cur) => ({ ...cur, [e.id]: v }))} onChanged={refresh} />
+              <EntryRow key={`${e.id}-${e.accepted}-${e.rank}`} contest={c} backend={backend} needsReason={scope !== 'editeur'} e={e} frozen={frozen} rank={ranks[e.id] ?? ''} onRank={(v) => setRanks((cur) => ({ ...cur, [e.id]: v }))} onChanged={refresh} />
             ))}
           </ul>
           {cursor && (
@@ -227,8 +254,10 @@ export default function ContestDetailClient({ id }: { id: string }) {
             </div>
           )}
         </section>
+        {c.state !== 'draft' && <ContestRanking id={id} frozen={c.state === 'results'} refreshKey={ladder} onChanged={refresh} />}
+        <ContestJury id={id} />
       </div>
-      {editing && <ContestFormModal contest={c} onClose={() => setEditing(false)} onSaved={(n) => { setOverride(n); setEditing(false); }} />}
+      {editing && <ContestFormModal contest={c} staff={staff} onClose={() => setEditing(false)} onSaved={(n) => { setOverride(n); setEditing(false); }} />}
     </div>
   );
 }

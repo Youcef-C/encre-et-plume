@@ -19,7 +19,7 @@ import ContestDetailClient from '../components/espace-editeur/ContestDetailClien
 const contest = (over: Partial<OrganizerContestDto> = {}): OrganizerContestDto => ({
   id: 'c1', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, deadline: '2027-03-01T22:59:00.000Z', resultsAt: null, winnerCount: 1,
-  prizes: ['1re place : une rencontre'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false,
+  prizes: ['1re place : une rencontre'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, publicWeight: 0,
   state: 'draft', publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
 });
 
@@ -90,7 +90,7 @@ describe('ContestDetailClient (PE-6)', () => {
 
   const entry = (n: number, over: Partial<OrganizerEntryDto> = {}): OrganizerEntryDto => ({
     id: `e${n}`, participant: { id: `p${n}`, name: `Artiste ${n}`, slug: null }, submission: { type: 'work', id: `w${n}`, title: `Titre ${n}`, href: `/oeuvre/w${n}` },
-    accepted: true, rank: null, scores: null, comments: [], createdAt: '2026-12-01T00:00:00Z', ...over,
+    accepted: true, rank: null, scores: null, myScores: null, comments: [], createdAt: '2026-12-01T00:00:00Z', ...over,
   });
   const live = () => contest({ state: 'closed', publishedAt: '2026-12-01T00:00:00Z' });
 

@@ -1738,6 +1738,11 @@ import type {
   OrganizerContestsResponse,
   OrganizerEntriesResponse,
   RankingRequest,
+  AdminContestDto,
+  AdminContestsResponse,
+  ContestRankingResponse,
+  ContestReviewersResponse,
+  ContestStatusAction,
 } from '@encre-et-plume/shared';
 export const getMyContests = (cursor?: string) => request<OrganizerContestsResponse>(`/editeur/contests${cursor ? `?cursor=${cursor}` : ''}`);
 export const getMyContest = (id: string) => request<OrganizerContestDto>(`/editeur/contests/${id}`);
@@ -1755,3 +1760,25 @@ export const commentContestEntry = (id: string, entryId: string, b: CommentEntry
 export const rankContestEntries = (id: string, b: RankingRequest) =>
   request<void>(`/editeur/contests/${id}/ranking`, { method: 'PUT', body: JSON.stringify(b) });
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
+
+// AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
+export const getAdminContests = (cursor?: string) => request<AdminContestsResponse>(`/admin/contests${cursor ? `?cursor=${cursor}` : ''}`);
+export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
+export const createAdminContest = (b: ContestBrief) => request<OrganizerContestDto>('/admin/contests', { method: 'POST', body: JSON.stringify(b) });
+export const updateAdminContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/admin/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
+export const setAdminContestStatus = (id: string, status: ContestStatusAction) => request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+export const getJudgingEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
+  const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+  return request<OrganizerEntriesResponse>(`/contests/${id}/judging/entries${p ? `?${p}` : ''}`);
+};
+export const decideJudgingEntry = (id: string, entryId: string, b: DecideEntryRequest) =>
+  request<void>(`/contests/${id}/judging/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const commentJudgingEntry = (id: string, entryId: string, b: CommentEntryRequest) =>
+  request<void>(`/contests/${id}/judging/entries/${entryId}/comments`, { method: 'POST', body: JSON.stringify(b) });
+export const rankJudgingEntries = (id: string, b: RankingRequest) => request<void>(`/contests/${id}/judging/ranking`, { method: 'PUT', body: JSON.stringify(b) });
+export const getContestRanking = (id: string) => request<ContestRankingResponse>(`/contests/${id}/judging/ranking`);
+export const getContestReviewers = (id: string) => request<ContestReviewersResponse>(`/contests/${id}/reviewers`);
+export const addContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers`, { method: 'POST', body: JSON.stringify({ accountId }) });
+export const removeContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers/${accountId}`, { method: 'DELETE' });
+
+export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);

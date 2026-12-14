@@ -129,7 +129,7 @@ export class ContestJudgingService {
       if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Cette personne fait déjà partie du jury.');
       throw e;
     }
-    await this.notify(targetId, contestId, `Vous avez été désigné pour faire partie du jury de « ${title} ».`, `reviewer-${contestId}-${targetId}`);
+    await this.notify(targetId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `reviewer-${contestId}-${targetId}`);
   }
 
   /** The roster changes for the future only: the scores and comments a juror already gave stay on the record. */
