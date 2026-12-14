@@ -161,7 +161,7 @@ export default function OeuvreClient({ slug, initialWork = null }: { slug: strin
         <aside className="ep-oeuvre-side">
           <SupportCard workId={work.id} slug={work.slug} />
           <DetailsSidebar format={work.format} publishedAt={work.publishedAt} />
-          <ShareReportBox account={account} mature={isMatureContent(work.genre, work.hashtags)} />
+          <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>

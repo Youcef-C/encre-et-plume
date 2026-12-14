@@ -153,6 +153,9 @@ model Account {
   invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
   connectionsSent            Connection[]              @relation("ConnectionsSent") // MC-8: requests this account initiated
+  following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
+  followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
+  articles                   Article[] // PUB-8: news articles authored by this account
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -171,6 +174,14 @@ model Account {
   relayReceived              RelayEvent[]              @relation("RelayTo")
   groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
   groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
+  roleChangesAbout           RoleChangeAudit[]         @relation("RoleAuditUser") // AD-1
+  roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
+  reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
+  reportsResolved            Report[]                  @relation("ReportsResolved")
+  comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
+  commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
+  commentHearts              CommentHeart[] // PUB-2
+  reportActions              ReportAction[]            @relation("ReportActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
 
@@ -409,6 +420,20 @@ model Connection {
   @@index([requesterId, status])
 }
 
+// ── PUB-4: Follow a creator ───────────────────────────────────────────────────
+// One-way, unlike Connection (MC-8). The follow graph is the audience for publish notifications.
+model Follow {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  followerId String   @db.Uuid
+  follower   Account  @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  creatorId  String   @db.Uuid
+  creator    Account  @relation("Followers", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([followerId, creatorId]) // also indexes followerId (prefix)
+  @@index([creatorId, id]) // followers list, newest first (UUIDv7 = time order)
+}
+
 // ── MC-9: Messaging (floating widget) ─────────────────────────────────────────
 // readBy[] is DERIVED, not stored: message M is read by participant P iff
 // P.lastReadAt >= M.createdAt. One timestamp per participant (O(1) mark-read) instead of a
@@ -475,6 +500,7 @@ model Message {
   replyToDeleted Boolean       @default(false)
   editedAt       DateTime? // MC-15: non-null ⇒ the bubble shows « modifié »
   likes          MessageLike[]
+  shareRef       Json? // PUB-5: { targetType, targetId } of a DM-shared work/illustration/chapter
 
   @@index([conversationId, createdAt])
   @@index([replyToId])
@@ -974,9 +1000,50 @@ model Contest {
   href      String // PUB-7 route target (link/banner only for now)
   active    Boolean   @default(true)
   endsAt    DateTime?
+  theme     String? // PUB-8: shown in the article's « Concours lié » sidebar
+  prizes    String[]  @default([]) // PUB-8: one line per reward
   createdAt DateTime  @default(now())
+  articles  Article[]
 
   @@index([active])
+}
+
+// ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
+// Its own model, not Announcement: an Announcement is a one-line ribbon tag (label + href), an
+// Article carries a markdown body, author, status and an optional contest. AD-8 writes them.
+enum ArticleCategory {
+  concours
+  a_chaud
+  evenement
+}
+
+enum ArticleStatus {
+  draft
+  pending_review // AD-8: a verified editor's article awaiting admin approval
+  published
+}
+
+model Article {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  title       String
+  category    ArticleCategory
+  body        String // markdown
+  excerpt     String
+  coverImage  String?
+  readMinutes Int             @default(1)
+  status      ArticleStatus   @default(draft)
+  authorId    String?         @db.Uuid
+  author      Account?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  contestId   String?         @db.Uuid
+  contest     Contest?        @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  publishedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([status, publishedAt, id]) // public feed, newest first
+  @@index([status, category, publishedAt, id]) // filtered feed
+  @@index([authorId])
+  @@index([contestId])
 }
 
 model EditorPick {
@@ -1571,4 +1638,137 @@ model Earning {
   @@index([scope, scopeId, earnedAt])
   @@index([subscriptionId])
   @@index([splitId])
+}
+
+// ── AD-1: append-only history of role changes (never edited, never deleted) ───
+model RoleChangeAudit {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String?  @db.Uuid // SetNull: the history survives a hard account delete
+  user      Account? @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: SetNull)
+  oldRole   Role
+  newRole   Role
+  changedBy String?  @db.Uuid
+  actor     Account? @relation("RoleAuditActor", fields: [changedBy], references: [id], onDelete: SetNull)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([changedBy])
+}
+
+// ── PUB-6: reader reports (« Signaler »). AD-2 builds the moderation queue on this. ───
+enum ReportTargetType {
+  work
+  illustration
+  comment
+  profile
+}
+
+enum ReportReason {
+  spam
+  contenu_sensible
+  usurpation
+  autre
+}
+
+enum ReportStatus {
+  queued
+  reviewing
+  resolved
+  dismissed
+}
+
+model Report {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  targetType ReportTargetType
+  targetId   String           @db.Uuid // polymorphic: no FK, the target may be deleted later
+  reporterId String?          @db.Uuid // SetNull: the report outlives the reporter account
+  reporter   Account?         @relation("ReportsMade", fields: [reporterId], references: [id], onDelete: SetNull)
+  reason     ReportReason
+  details    String?
+  status     ReportStatus     @default(queued)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
+  targetTitle      String?
+  targetOwnerName  String?
+  targetPath       String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById     String?        @db.Uuid
+  resolvedBy       Account?       @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt       DateTime?
+  resolutionAction String? // dismiss | resolve
+  resolutionNote   String?
+  actions          ReportAction[]
+  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
+
+  @@index([status, createdAt]) // AD-2: open reports, newest first
+  @@index([targetType, targetId]) // all reports about one target
+  @@index([reporterId, targetType, targetId]) // de-dup lookup + FK index
+  @@index([resolvedById]) // FK
+}
+
+// ── AD-2: append-only record of who did what to a report (never edited, never deleted) ───
+model ReportAction {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  reportId  String   @db.Uuid
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  actorId   String?  @db.Uuid
+  actor     Account? @relation("ReportActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action    String // claim | dismiss | resolve
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([reportId, createdAt])
+  @@index([actorId])
+}
+
+// ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────
+enum CommentTargetType {
+  work
+  chapter
+  illustration
+}
+
+// visible | hidden (AD-5: placeholder, restorable) | deleted (AD-5: soft delete, never a hard delete)
+enum CommentStatus {
+  visible
+  hidden
+  deleted
+}
+
+model Comment {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  targetType    CommentTargetType
+  targetId      String            @db.Uuid // polymorphic (Work | Chapter | Illustration id): no FK
+  authorId      String            @db.Uuid
+  author        Account           @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body          String
+  parentId      String?           @db.Uuid // replies are one level deep
+  parent        Comment?          @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]         @relation("CommentReplies")
+  heartCount    Int               @default(0) // denormalized, written with the CommentHeart row in one transaction
+  status        CommentStatus     @default(visible)
+  // AD-5 reads these: who moderated and when (null while the comment was never moderated).
+  moderatedById String?           @db.Uuid
+  moderatedBy   Account?          @relation("CommentModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  hearts        CommentHeart[]
+
+  @@index([targetType, targetId, parentId, id]) // paged thread read (id is time-ordered, UUIDv7)
+  @@index([parentId])
+  @@index([authorId])
+  @@index([moderatedById])
+}
+
+model CommentHeart {
+  commentId String   @db.Uuid
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([commentId, accountId])
+  @@index([accountId])
 }

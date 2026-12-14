@@ -167,7 +167,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               )}
             </div>
           </div>
-          <ShareReportBox account={account} mature={isMatureContent(work.genre, work.hashtags)} />
+          <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>

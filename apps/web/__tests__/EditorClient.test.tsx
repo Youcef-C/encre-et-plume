@@ -242,6 +242,50 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByRole('menuitem', { name: 'Copier le lien' })).toBeInTheDocument();
   });
 
+  // CS-17 — zoom scales only the writing sheet; shortcuts + persistence per user.
+  it('zooms the sheet with the buttons and Cmd/Ctrl shortcuts, and remembers the level', async () => {
+    localStorage.clear();
+    await renderEditor(makeDoc());
+    const sheet = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!;
+    const zoomOf = () => sheet().dataset.zoom;
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Zoom avant' }));
+    expect(zoomOf()).toBe('125');
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('125');
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    expect(zoomOf()).toBe('75');
+    fireEvent.keyDown(window, { key: '=', metaKey: true });
+    expect(zoomOf()).toBe('100');
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('100');
+    // The toolbar is outside the scaled sheet.
+    expect(sheet().contains(screen.getByRole('group', { name: 'Zoom' }))).toBe(false);
+    localStorage.clear();
+  });
+
+  it('CS-17: Cmd/Ctrl+wheel steps once per meaningful delta; shortcuts yield to dialogs and inputs', async () => {
+    localStorage.clear();
+    window.scrollBy = vi.fn();
+    await renderEditor(makeDoc());
+    const zoomOf = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!.dataset.zoom;
+    const canvas = document.querySelector('.ep-ed-canvas')!;
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    expect(zoomOf()).toBe('100'); // 40 accumulated, below a step
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -30 });
+    expect(zoomOf()).toBe('125');
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('125'); // an input keeps Ctrl+0
+    input.remove();
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('100');
+    localStorage.clear();
+  });
+
   it('counts « N cases » + « N mots » live from the document', async () => {
     await renderEditor(makeDoc());
     // fakeEditor: one case, text « sous la pluie ».

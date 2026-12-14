@@ -28,7 +28,7 @@ const base: AccountSummary = {
   isAdult: true,
 };
 
-function wrap(role: UserRole, account: AccountSummary | null, loading = false) {
+function wrap(role: UserRole | UserRole[], account: AccountSummary | null, loading = false) {
   return render(
     <SessionContext.Provider value={{ account, loading, refresh: vi.fn(), logout: vi.fn() }}>
       <RoleSimulationProvider>
@@ -66,5 +66,15 @@ describe('StaffGate (F-2)', () => {
   it('renders the page for the right role', () => {
     wrap('editor', { ...base, role: 'editor', verified: true });
     expect(screen.getByText('staff content')).toBeInTheDocument();
+  });
+
+  it('accepts any role of a list and still refuses the others', () => {
+    wrap(['admin', 'maintainer'], { ...base, role: 'maintainer' });
+    expect(screen.getByText('staff content')).toBeInTheDocument();
+  });
+
+  it('refuses a role outside the list', () => {
+    wrap(['admin', 'maintainer'], base);
+    expect(screen.queryByText('staff content')).not.toBeInTheDocument();
   });
 });

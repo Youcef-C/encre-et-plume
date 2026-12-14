@@ -1,5 +1,9 @@
 // Thin fetch wrapper — all requests use credentials:'include' for the ep_session cookie (D3).
+import { NEWS_CATEGORY_QUERY } from '@encre-et-plume/shared';
 import type {
+  NewsArticle,
+  NewsCategory,
+  NewsFeedResponse,
   SignupRequest,
   SignupResponse,
   LoginRequest,
@@ -42,6 +46,9 @@ import type {
   TwoFactorDisableRequest,
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
+  FollowersResponse,
+  ShareMeta,
+  ShareTargetType,
 } from '@encre-et-plume/shared';
 
 const BASE =
@@ -172,6 +179,21 @@ import type { QueueHealthResponse } from '@encre-et-plume/shared';
 
 export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
+
+// ─── Admin users (AD-1) ───────────────────────────────────────────────────────
+import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, UserRole as AdminUserRole } from '@encre-et-plume/shared';
+
+export const getAdminUsers = (q: { role?: AdminUserRole; search?: string; page?: number }): Promise<AdminUsersResponse> => {
+  const params = new URLSearchParams();
+  if (q.role) params.set('role', q.role);
+  if (q.search) params.set('search', q.search);
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  const qs = params.toString();
+  return request<AdminUsersResponse>(`/admin/users${qs ? `?${qs}` : ''}`);
+};
+
+export const changeUserRole = (userId: string, role: AdminUserRole): Promise<AdminAccountSummary> =>
+  request<AdminAccountSummary>(`/admin/users/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
 
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {
@@ -1438,3 +1460,76 @@ export const createSubscription = (body: CreateSubscriptionRequest): Promise<Cre
 /** The « paiement simulé » confirm — only exists while no payment provider key is configured. */
 export const paySimulated = (subscriptionId: string): Promise<void> =>
   request(`/payments/simulated/${encodeURIComponent(subscriptionId)}/pay`, { method: 'POST' });
+import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
+
+// ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
+export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
+  request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });
+
+// PUB-4: follow a creator (idempotent both ways; the follower is the session account).
+export const followCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });
+
+export const unfollowCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'DELETE', body: JSON.stringify({ creatorId }) });
+
+export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?: number } = {}): Promise<FollowersResponse> => {
+  const q = new URLSearchParams();
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  if (opts.limit) q.set('limit', String(opts.limit));
+  const qs = q.toString();
+  return request<FollowersResponse>(`/creators/${encodeURIComponent(creatorId)}/followers${qs ? `?${qs}` : ''}`);
+};
+
+// ─── Admin reports (AD-2) ─────────────────────────────────────────────────────
+import type {
+  AdminReportCounts,
+  AdminReportDetail,
+  AdminReportFilter,
+  AdminReportsResponse,
+  ReportActionRequest,
+} from '@encre-et-plume/shared';
+
+export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminReportsResponse>(`/admin/reports?${params}`);
+};
+
+export const getAdminReportCounts = (): Promise<AdminReportCounts> => request<AdminReportCounts>('/admin/reports/counts');
+
+export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
+  request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`);
+
+export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
+  request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+// PUB-5: public share url + OpenGraph metadata (no auth needed).
+export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
+  request<ShareMeta>(`/share/${targetType}/${encodeURIComponent(id)}`);
+
+// PUB-8: public news feed + article (no auth).
+export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {}): Promise<NewsFeedResponse> => {
+  const q = new URLSearchParams();
+  if (opts.category) q.set('category', NEWS_CATEGORY_QUERY[opts.category]);
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  const qs = q.toString();
+  return request<NewsFeedResponse>(`/news${qs ? `?${qs}` : ''}`);
+};
+
+export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
+
+// ─── PUB-2 comments ───────────────────────────────────────────────────────────
+import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
+
+export const getComments = (targetType: CommentTargetType, targetId: string, cursor?: string): Promise<CommentsResponse> => {
+  const q = new URLSearchParams({ targetType, targetId });
+  if (cursor) q.set('cursor', cursor);
+  return request<CommentsResponse>(`/comments?${q}`);
+};
+
+export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
+  request<CommentDto>('/comments', { method: 'POST', body: JSON.stringify(body) });
+
+export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
+  request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });

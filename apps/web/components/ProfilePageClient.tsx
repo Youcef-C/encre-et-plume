@@ -194,7 +194,14 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const loading = feed.state === 'loading';
   // Local edits (avatar upload/delete, profile save, tags) layered over the fetched profile; a
   // refetch or a slug change drops them.
-  const [profile, setProfile] = useOverride<ProfileResponse | null>(feed.data);
+  const [profileBase, setProfile] = useOverride<ProfileResponse | null>(feed.data);
+  // PUB-4: the viewer's own follow action outranks any refetch, including one that started before
+  // the click and lands after it (it would otherwise reset the optimistic count). Keyed by slug.
+  const [followEdit, setFollowEdit] = useState<{ slug: string; viewerIsFollowing: boolean; followers: number } | null>(null);
+  const profile =
+    profileBase && followEdit?.slug === slug
+      ? { ...profileBase, viewerIsFollowing: followEdit.viewerIsFollowing, counters: { ...profileBase.counters, followers: followEdit.followers } }
+      : profileBase;
   const [tab, setTab] = useState<ProfileTab>('Œuvres publiées');
 
   // Edit-mode state (F-6) — P10: editing REPLACES the profile with a full-width form (not a modal).
@@ -938,6 +945,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
               hasBlocked={hasBlocked}
               onBlockedChange={setBlockedOverride}
               onShowTab={showTab}
+              onFollowChange={(viewerIsFollowing, followers) => setFollowEdit({ slug, viewerIsFollowing, followers })}
             />
           )}
         </div>

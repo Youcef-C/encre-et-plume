@@ -40,9 +40,15 @@ export * from './invitations.js';
 export * from './calls.js';
 export * from './applications.js';
 export * from './connections.js';
+export * from './follows.js';
 export * from './messaging.js';
 export * from './salon.js';
 export * from './blocks.js';
 export * from './analytics.js';
 export * from './sitemap.js';
 export * from './subscriptions.js'; // MR-1
+export * from './admin.js';
+export * from './share.js';
+export * from './reports.js';
+export * from './news.js';
+export * from './comments.js';

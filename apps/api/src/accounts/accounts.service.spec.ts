@@ -33,14 +33,24 @@ const READY_MEDIA = {
 
 describe('AccountsService', () => {
   let service: AccountsService;
-  let prisma: { account: { findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock } };
+  let prisma: {
+    account: { findUnique: jest.Mock; update: jest.Mock; findMany: jest.Mock; count: jest.Mock };
+    roleChangeAudit: { create: jest.Mock };
+    $queryRaw: jest.Mock;
+    $transaction: jest.Mock;
+  };
   let media: { getForOwner: jest.Mock; deleteOwnerAvatarMedia: jest.Mock };
 
   let connections: { connectedIds: jest.Mock };
   let blocks: { blockedPairIds: jest.Mock };
 
   beforeEach(() => {
-    prisma = { account: { findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) } };
+    prisma = {
+      account: { findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]), count: jest.fn() },
+      roleChangeAudit: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'a1' }, { id: 'a2' }]), // two admins by default
+      $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+    };
     media = { getForOwner: jest.fn().mockResolvedValue(READY_MEDIA), deleteOwnerAvatarMedia: jest.fn().mockResolvedValue(undefined) };
     connections = { connectedIds: jest.fn().mockResolvedValue(new Set<string>()) };
     blocks = { blockedPairIds: jest.fn().mockResolvedValue(new Set<string>()) };
@@ -55,7 +65,7 @@ describe('AccountsService', () => {
   it('F-17: toSummary includes onboarded:false (hardcoded like needsCguReconsent)', async () => {
     prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
     prisma.account.update.mockResolvedValue(BASE_ACCOUNT);
-    const result = await service.updateRole('cuid-1', 'utilisateur');
+    const result = await service.updateRole('cuid-1', 'editor');
     expect(result.onboarded).toBe(false);
   });
 
@@ -64,11 +74,14 @@ describe('AccountsService', () => {
     prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
     prisma.account.update.mockResolvedValue(updated);
 
-    const result = await service.updateRole('cuid-1', 'editor');
+    const result = await service.updateRole('cuid-1', 'editor', 'admin-1', 'Vérifié par la rédaction');
 
     expect(prisma.account.update).toHaveBeenCalledWith({
       where: { id: 'cuid-1' },
       data: { role: 'editor' },
+    });
+    expect(prisma.roleChangeAudit.create).toHaveBeenCalledWith({
+      data: { userId: 'cuid-1', oldRole: 'utilisateur', newRole: 'editor', changedBy: 'admin-1', reason: 'Vérifié par la rédaction' },
     });
     expect(result.role).toBe('editor');
     expect(result.verified).toBe(false);
@@ -79,11 +92,59 @@ describe('AccountsService', () => {
     await expect(service.updateRole('bad-id', 'admin')).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  describe('AD-1: role change guards', () => {
+    it('refuses to demote the last admin and writes nothing', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, role: 'admin' });
+      prisma.$queryRaw.mockResolvedValue([{ id: 'cuid-1' }]);
+      await expect(service.updateRole('cuid-1', 'utilisateur', 'cuid-1')).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.account.update).not.toHaveBeenCalled();
+      expect(prisma.roleChangeAudit.create).not.toHaveBeenCalled();
+    });
+
+    it('lets an admin step down when another admin remains', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, role: 'admin' });
+      prisma.account.update.mockResolvedValue({ ...BASE_ACCOUNT, role: 'utilisateur' });
+      const result = await service.updateRole('cuid-1', 'utilisateur', 'cuid-1');
+      expect(result.role).toBe('utilisateur');
+    });
+
+    it('is a no-op (no write, no audit row) when the role does not change', async () => {
+      prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
+      await service.updateRole('cuid-1', 'utilisateur', 'admin-1');
+      expect(prisma.account.update).not.toHaveBeenCalled();
+      expect(prisma.roleChangeAudit.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AD-1: listUsers', () => {
+    it('paginates, filters by role and searches name or email', async () => {
+      prisma.account.findMany.mockResolvedValue([BASE_ACCOUNT]);
+      prisma.account.count.mockResolvedValue(41);
+      const res = await service.listUsers({ role: 'editor', search: ' yuki ', page: 3 });
+      const args = prisma.account.findMany.mock.calls[0][0];
+      expect(args.where).toEqual({
+        deletedAt: null,
+        role: 'editor',
+        OR: [
+          { displayName: { contains: 'yuki', mode: 'insensitive' } },
+          { email: { contains: 'yuki', mode: 'insensitive' } },
+        ],
+      });
+      expect(args.skip).toBe(40);
+      expect(args.take).toBe(20);
+      expect(res).toMatchObject({ page: 3, pageSize: 20, total: 41 });
+      expect(res.items[0]).toEqual({
+        id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur',
+        slug: 'yuki-moreau', createdAt: '2026-01-01T00:00:00.000Z',
+      });
+    });
+  });
+
   describe('DR-10: isAdult derivation', () => {
     it('returns isAdult: null when birthdate is not on file', async () => {
       prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
       prisma.account.update.mockResolvedValue(BASE_ACCOUNT);
-      const result = await service.updateRole('cuid-1', 'utilisateur');
+      const result = await service.updateRole('cuid-1', 'editor');
       expect(result.isAdult).toBeNull();
     });
 
@@ -91,7 +152,7 @@ describe('AccountsService', () => {
       const updated = { ...BASE_ACCOUNT, birthdate: new Date('1990-01-01') };
       prisma.account.findUnique.mockResolvedValue(BASE_ACCOUNT);
       prisma.account.update.mockResolvedValue(updated);
-      const result = await service.updateRole('cuid-1', 'utilisateur');
+      const result = await service.updateRole('cuid-1', 'editor');
       expect(result.isAdult).toBe(true);
     });
   });

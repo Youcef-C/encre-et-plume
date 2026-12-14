@@ -70,12 +70,12 @@ describe('IllustrationActions (DR-6 / DR-9)', () => {
     expect(push).toHaveBeenCalledWith('/connexion');
   });
 
-  it('authed Signaler still shows the "Bientôt disponible" stub notice', async () => {
+  it('authed Signaler opens the report modal', async () => {
     const user = userEvent.setup();
     render(<IllustrationActions detail={detail} account={reader} />);
     await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
     await user.click(screen.getByRole('menuitem', { name: /Signaler/ }));
-    expect(await screen.findByText('Bientôt disponible')).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Signaler' })).toBeInTheDocument();
   });
 
   it('MR-1: « Soutenir Yuki » leads to the artist\'s support page (not offered to the artist)', async () => {

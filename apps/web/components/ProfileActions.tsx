@@ -1,7 +1,7 @@
 'use client';
 
 // F-7 / P8 — visitor action row + « ⋯ » menu of the public profile (redesign P8: Suivre · Se
-// connecter · Message · ⋯). Suivre stays a presentational stub (PUB-4); Se connecter is MC-8; Message
+// connecter · Message · ⋯). Suivre is PUB-4 (FollowButton); Se connecter is MC-8; Message
 // opens the DM in the floating widget (MC-9). MC-3 « Proposer une collaboration »: the redesign
 // draws it inside the aside « Recherche de partenaire » card, which only exists for a seeking
 // profile — so the row carries it for a non-seeking one (a collab can be proposed to anyone).
@@ -10,48 +10,17 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { AccountSummary, ConnectionState, ProfileResponse, ApiError } from '@encre-et-plume/shared';
 import { CheckIcon } from './icons';
+import HoverSwapButton from './HoverSwapButton';
+import FollowButton from './FollowButton';
 import InviteModal, { type InviteRecipient } from './collab/InviteModal';
 import OverflowMenu, { MenuItem } from './OverflowMenu';
 import BlockConfirmModal from './blocks/BlockConfirmModal';
 import type { ProfileTab } from './ProfileTabs';
 import { useMessaging } from '../lib/messaging';
-import { usePersonalAction } from '../lib/usePersonalAction';
+import { useReport } from '../lib/useReport';
 import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
 
 const btn: React.CSSProperties = { fontSize: 12, padding: '10px 14px', whiteSpace: 'nowrap' };
-
-// MC-8 (D12): a single button whose label swaps to the "undo" action on hover/focus (Twitter
-// follow→unfollow pattern). Clicking always performs the undo action; the visible rest label shows
-// the current state. aria-label stays the action so screen readers announce what a click does.
-// The undo face is the destructive two-step idiom (.ep-btn-danger-outline).
-function HoverSwapButton({
-  restLabel,
-  hoverLabel,
-  ariaLabel,
-  onClick,
-}: {
-  restLabel: React.ReactNode;
-  hoverLabel: string;
-  ariaLabel: string;
-  onClick: () => void;
-}) {
-  const [active, setActive] = useState(false);
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={ariaLabel}
-      onMouseEnter={() => setActive(true)}
-      onMouseLeave={() => setActive(false)}
-      onFocus={() => setActive(true)}
-      onBlur={() => setActive(false)}
-      className={active ? 'ep-btn-danger-outline' : 'ep-btn-secondary'}
-      style={{ ...btn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, minWidth: 150 }}
-    >
-      {active ? hoverLabel : restLabel}
-    </button>
-  );
-}
 
 /** MC-3 invite trigger — owns its modal so both the action row and the aside card can host it. */
 export function ProposeCollabButton({
@@ -94,6 +63,7 @@ export default function ProfileActions({
   hasBlocked: hasBlockedProp,
   onBlockedChange,
   onShowTab,
+  onFollowChange,
 }: {
   profile: ProfileResponse;
   account: AccountSummary | null;
@@ -104,11 +74,12 @@ export default function ProfileActions({
   onBlockedChange?: (blocked: boolean) => void;
   /** « Voir les œuvres / les collections » in the ⋯ menu switch the profile tab (omitted → items hidden). */
   onShowTab?: (tab: ProfileTab) => void;
+  /** PUB-4: lets the page keep the « abonnés » count in step with the follow button. */
+  onFollowChange?: (isFollowing: boolean, followers: number) => void;
 }) {
   const router = useRouter();
   const { openDm } = useMessaging();
-  // PUB-6 « Signaler » is not built yet: the app-wide personal-action stub (« Bientôt disponible »).
-  const report = usePersonalAction(account);
+  const report = useReport(account);
   const [blockOpen, setBlockOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -265,9 +236,14 @@ export default function ProfileActions({
   // A fragment: the buttons are flex items of the page's `.pp-actions` row (ProfilePageClient).
   return (
     <>
-      <button type="button" className="ep-btn-primary" style={{ ...btn, padding: '10px 16px' }}>
-        Suivre
-      </button>
+      <FollowButton
+        creatorId={profile.userId}
+        name={profile.displayName}
+        account={account}
+        initial={{ isFollowing: profile.viewerIsFollowing, followers: profile.counters.followers }}
+        onChange={onFollowChange}
+        style={{ ...btn, padding: '10px 16px' }}
+      />
       {connectCta()}
       {!hasBlocked && (
         <button type="button" onClick={() => void handleMessage()} className="ep-btn-secondary" style={btn}>
@@ -309,7 +285,7 @@ export default function ProfileActions({
                       Bloquer {profile.displayName}
                     </MenuItem>
                   )}
-                  <MenuItem onClick={() => { close(); report.trigger(); }}>Signaler</MenuItem>
+                  <MenuItem onClick={() => { close(); report.open({ type: 'profile', id: profile.userId }); }}>Signaler</MenuItem>
                   <div className="pp-menu-note">
                     Bloquer coupe les messages et retire le profil de vos listes, sans le prévenir.
                   </div>
@@ -323,7 +299,7 @@ export default function ProfileActions({
       {/* MC-10 (F9): the "Bloqué" pill is rendered next to the name by ProfilePageClient, not in
           this action row (it crowded the buttons). The overflow above still flips Bloquer/Débloquer. */}
       <p role="status" aria-live="polite" className="pp-notice">
-        {report.notice ? 'Bientôt disponible' : notice}
+        {notice}
       </p>
       {error && (
         <p role="alert" className="pp-notice" style={{ fontWeight: 700, color: 'var(--red-text)' }}>
@@ -331,6 +307,7 @@ export default function ProfileActions({
         </p>
       )}
 
+      {report.element}
       {blockOpen && (
         <BlockConfirmModal
           user={{ userId: profile.userId, name: profile.displayName }}

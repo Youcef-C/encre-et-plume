@@ -92,7 +92,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
 
   it('renders the status / age / genre badges and the title (redesign P2 hero)', () => {
     render(<WorkHero work={work} account={null} />);
-    expect(screen.getByText('Complet')).toBeInTheDocument();
+    expect(screen.getByText('Terminé')).toBeInTheDocument();
     expect(screen.getByText('16+')).toBeInTheDocument();
     expect(screen.getByText('Seinen')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeInTheDocument();

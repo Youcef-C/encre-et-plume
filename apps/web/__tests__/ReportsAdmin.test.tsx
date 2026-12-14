@@ -1,0 +1,136 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AdminReportDetail, AdminReportsResponse } from '@encre-et-plume/shared';
+import ReportsAdmin from '../components/admin/ReportsAdmin';
+
+const api = vi.hoisted(() => ({ getAdminReports: vi.fn(), getAdminReport: vi.fn(), actOnReport: vi.fn() }));
+vi.mock('../lib/api', () => api);
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+const item = { id: 'r1', targetType: 'work', targetTitle: 'Néon Sutra', targetOwnerName: 'Aya', reason: 'spam', status: 'queued', createdAt: '2026-12-01T10:00:00.000Z' } as const;
+const LIST: AdminReportsResponse = { items: [item, { ...item, id: 'r2', targetType: 'profile', targetTitle: 'Théo M.', reason: 'usurpation', status: 'reviewing' }], total: 2, page: 1, pageSize: 20 };
+const DETAIL: AdminReportDetail = {
+  ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, history: [],
+};
+
+beforeEach(() => {
+  api.getAdminReports.mockReset().mockResolvedValue(LIST);
+  api.getAdminReport.mockReset().mockResolvedValue(DETAIL);
+  api.actOnReport.mockReset();
+});
+
+describe('ReportsAdmin (AD-2)', () => {
+  it('lists the queue with the four columns and text statuses, defaulting to à traiter', async () => {
+    render(<ReportsAdmin />);
+    expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
+    for (const h of ['Contenu', 'Motif', 'Statut', 'Action']) expect(screen.getByRole('columnheader', { name: h })).toBeInTheDocument();
+    expect(api.getAdminReports).toHaveBeenCalledWith({ status: 'a_traiter', page: 1 });
+    expect(screen.getByText('à traiter')).toBeInTheDocument();
+    expect(screen.getByText('en cours')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Examiner, Œuvre « Néon Sutra », Spam/ })).toBeInTheDocument();
+  });
+
+  it('shows « Aucun signalement » for an empty queue', async () => {
+    api.getAdminReports.mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 20 });
+    render(<ReportsAdmin />);
+    expect(await screen.findByText('Aucun signalement')).toBeInTheDocument();
+  });
+
+  it('opens the panel as a dialog with target link, motif, details and reporter', async () => {
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+    expect(await within(dialog).findByRole('link', { name: /Néon Sutra/ })).toHaveAttribute('href', '/oeuvre/neon-sutra');
+    expect(within(dialog).getByText('Pub répétée')).toBeInTheDocument();
+    expect(within(dialog).getByText('Sam')).toBeInTheDocument();
+  });
+
+  it('takes a report up, and refetches the queue', async () => {
+    api.actOnReport.mockResolvedValue({ ...DETAIL, status: 'reviewing' });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await user.click(await screen.findByRole('button', { name: 'Prendre en charge' }));
+    expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'claim', note: undefined });
+    expect(api.getAdminReports).toHaveBeenCalledTimes(2);
+  });
+
+  it('blocks « Marquer comme traité » until a note is given', async () => {
+    api.actOnReport.mockResolvedValue({ ...DETAIL, status: 'resolved' });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await user.click(await screen.findByRole('button', { name: 'Marquer comme traité' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Indiquez le motif');
+    expect(api.actOnReport).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText('Note interne'), 'Contenu retiré');
+    await user.click(screen.getByRole('button', { name: 'Marquer comme traité' }));
+    expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'resolve', note: 'Contenu retiré' });
+  });
+
+  it('toasts a failed action and keeps the panel open', async () => {
+    api.actOnReport.mockRejectedValue({ message: 'Ce signalement a déjà été pris en charge ou clos.' });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await user.click(await screen.findByRole('button', { name: 'Rejeter' }));
+    expect(await screen.findByText('Ce signalement a déjà été pris en charge ou clos.')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('closes on Escape', async () => {
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await screen.findByRole('dialog');
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('refetches the panel and the queue when the action is rejected (409)', async () => {
+    api.actOnReport.mockRejectedValue({ message: 'Ce signalement a déjà été pris en charge ou clos.' });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await user.click(await screen.findByRole('button', { name: 'Rejeter' }));
+    await screen.findByText('Ce signalement a déjà été pris en charge ou clos.');
+    expect(api.getAdminReport).toHaveBeenCalledTimes(2);
+    expect(api.getAdminReports).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a spinner while the action runs and keeps focus on the acting button', async () => {
+    let done!: (v: unknown) => void;
+    api.actOnReport.mockReturnValue(new Promise((r) => (done = r)));
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    const btn = await screen.findByRole('button', { name: 'Rejeter' });
+    await user.click(btn);
+    expect(await screen.findByText('Enregistrement en cours')).toBeInTheDocument();
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
+    expect(btn).toHaveFocus();
+    done({ ...DETAIL, status: 'dismissed' });
+    await waitFor(() => expect(screen.queryByText('Enregistrement en cours')).not.toBeInTheDocument());
+  });
+
+  it('steps back a page when the current one comes back empty', async () => {
+    api.getAdminReports
+      .mockResolvedValueOnce({ items: [item], total: 21, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [], total: 20, page: 2, pageSize: 20 })
+      .mockResolvedValue({ items: [item], total: 20, page: 1, pageSize: 20 });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await screen.findByText('« Néon Sutra »');
+    await user.click(screen.getByRole('button', { name: 'Suivant' }));
+    expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
+    expect(api.getAdminReports).toHaveBeenLastCalledWith({ status: 'a_traiter', page: 1 });
+  });
+});

@@ -12,7 +12,9 @@ import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSumma
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
+import ShareModal from '../ShareModal';
 import { usePersonalAction } from '../../lib/usePersonalAction';
+import { useReport } from '../../lib/useReport';
 import { useResumePosition } from '../../lib/useResumePosition';
 import { useReaction } from '../../lib/useReaction';
 import * as api from '../../lib/api';
@@ -20,6 +22,7 @@ import { CheckIcon, HeartIcon, PlusIcon, FlagIcon, ShieldIcon, BanIcon } from '.
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ResumeProgress from './ResumeProgress';
 import { dotAvatar } from './Sidebar';
+import FollowButton from '../FollowButton';
 import InviteModal from '../collab/InviteModal';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
@@ -28,15 +31,18 @@ import './oeuvre.css';
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
 /** Credits row under the title: avatar · name (profile link) · muted role. */
-export function CreditsRow({ team }: { team: WorkCreatorDto[] }) {
+export function CreditsRow({ team, account = null }: { team: WorkCreatorDto[]; account?: AccountSummary | null }) {
   if (team.length === 0) return null;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px 20px', flexWrap: 'wrap', fontSize: 13, color: 'var(--bar-soft)' }}>
       {team.map((m) => (
-        <Link key={m.id} href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
-          <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
-          {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
-        </Link>
+        <span key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Link href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
+            <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
+            {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
+          </Link>
+          <FollowButton creatorId={m.id} name={m.name} account={account} compact />
+        </span>
       ))}
     </div>
   );
@@ -59,12 +65,14 @@ const menuRule = <div style={{ height: 1, background: 'var(--line)', margin: '5p
 
 export default function WorkHero({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
   const { trigger, notice } = usePersonalAction(account);
+  const report = useReport(account);
   const resume = useResumePosition(work.slug, account);
 
   // MC-3 — "Proposer une collab" from a work: open the invite modal in from-work mode so the
   // proposer can CHOOSE the collaboration (cherry-pick which creator(s) of this work). No other
   // creator (own work / solo) → keep the deferred stub.
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const otherCreators = account ? work.team.filter((c) => c.id !== account.id) : [];
   const handleProposer = () => {
     if (!account || otherCreators.length === 0) {
@@ -134,7 +142,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
             {/* Series status — red is reserved for states (redesign « EN COURS »). */}
             <span style={{ ...heroBadge, border: '1px solid var(--red)', background: 'var(--red)', color: '#fff' }}>
-              {work.complete ? 'Complet' : 'En cours'}
+              {work.complete ? 'Terminé' : 'En cours'}
             </span>
             <span style={heroBadge}>{work.audienceRating}</span>
             {genreId ? (
@@ -155,7 +163,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             {work.title}
           </h1>
 
-          <CreditsRow team={work.team} />
+          <CreditsRow team={work.team} account={account} />
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px 18px', fontSize: 13, color: 'var(--bar-soft)', flexWrap: 'wrap' }}>
             <button
@@ -226,7 +234,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             >
               {(close) => (
                 <>
-                  <MenuItem onClick={() => { close(); trigger(); }}>Partager le lien</MenuItem>
+                  <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
                   {menuRule}
                   <MenuItem onClick={() => { close(); trigger(); }}>
@@ -236,7 +244,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                   </MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
                   {menuRule}
-                  <MenuItem onClick={() => { close(); trigger(); }}>Signaler l&apos;œuvre</MenuItem>
+                  <MenuItem onClick={() => { close(); report.open({ type: 'work', id: work.id }); }}>Signaler l&apos;œuvre</MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
                   {menuRule}
                   <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
@@ -313,6 +321,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
         )}
       </div>
 
+      {shareOpen && <ShareModal targetType="work" targetId={work.id} account={account} onClose={() => setShareOpen(false)} />}
       {inviteOpen && (
         <InviteModal
           fromWork={{
@@ -327,6 +336,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
           onClose={() => setInviteOpen(false)}
         />
       )}
+      {report.element}
     </section>
   );
 }

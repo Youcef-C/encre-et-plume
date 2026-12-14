@@ -96,8 +96,9 @@ describe('ReaderService', () => {
     expect(prisma.subscription.count).not.toHaveBeenCalled(); // anonymous: nothing to look up
 
     await expect(service.getPages('lames-de-brume', 4, 'acc-reader')).rejects.toBeInstanceOf(ForbiddenException);
+    // The one entitlement rule: an ACTIVE subscription whose paid period has not ended.
     expect(prisma.subscription.count).toHaveBeenCalledWith({
-      where: { supporterId: 'acc-reader', scope: 'project', scopeId: 'w1', status: 'active' },
+      where: { supporterId: 'acc-reader', scope: 'project', scopeId: 'w1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } },
     });
 
     prisma.subscription.count.mockResolvedValue(1);

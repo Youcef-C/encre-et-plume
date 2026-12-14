@@ -4,6 +4,7 @@ import { WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
+import { mayReadPremium } from '../reader/chapter-access';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService/CatalogService's cached().
 
@@ -92,12 +93,10 @@ export class WorksService {
     });
   }
 
-  /** MR-1: does this viewer hold an ACTIVE support subscription on the work (premium chapters unlocked)? Never cached. */
+  /** MR-1: may this viewer read the work's premium chapters (the chapter-access decision)? Never cached. */
   async isSupporter(accountId: string, slug: string): Promise<boolean> {
     const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } }, select: { id: true } });
-    if (!work) return false;
-    const n = await this.prisma.subscription.count({ where: { supporterId: accountId, scope: 'project', scopeId: work.id, status: 'active' } });
-    return n > 0;
+    return !!work && mayReadPremium(this.prisma, work.id, accountId);
   }
 
   /** H2: lightweight lookup so the controller can gate 18+ content on public listing routes. */

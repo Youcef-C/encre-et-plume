@@ -32,10 +32,15 @@ const inDays = (n) => new Date(Date.now() + n * DAY_MS);
  *
  * Shape: `00000000-0000-7000-8000-0000000GGNN` — version nibble 7, variant nibble 8, `GG` a fixture
  * group, `NN` the item. Nothing derives meaning from it; it is a naming convention, not a protocol.
- *   01 contests · 02 illustrations · 03 project calls · 04 projects   (05 is e2e-seed.js's range)
+ *   01 contests · 02 illustrations · 03 project calls · 04 projects   (05 is e2e-seed.js's range) · 06 news articles
  */
 const FID = {
   'dr2-contest-1': '00000000-0000-7000-8000-000000000101',
+  'pub8-article-1': '00000000-0000-7000-8000-000000000601',
+  'pub8-article-2': '00000000-0000-7000-8000-000000000602',
+  'pub8-article-3': '00000000-0000-7000-8000-000000000603',
+  'pub8-article-4': '00000000-0000-7000-8000-000000000604',
+  'pub8-article-draft': '00000000-0000-7000-8000-000000000605',
   'dr5-illus-1': '00000000-0000-7000-8000-000000000201',
   'dr5-illus-2': '00000000-0000-7000-8000-000000000202',
   'dr5-illus-3': '00000000-0000-7000-8000-000000000203',
@@ -280,10 +285,47 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
+];
+
+// PUB-8: « Actualités ». Bodies are markdown (pull-quote = blockquote, figure = image with a title).
+// The first one links the seeded contest so the « Concours lié » sidebar has data; the last one is a
+// draft that must never reach the public feed.
+const NEWS_AUTHOR = { email: 'redaction@seed.encre-et-plume.local', displayName: 'Rédaction Encre & Plume', profileSlug: 'redaction-encre-et-plume' };
+const ARTICLES = [
+  {
+    id: FID['pub8-article-1'], category: 'concours', daysAgo: 2, contestId: FID['dr2-contest-1'], readMinutes: 3,
+    title: 'Prix du jeune mangaka 2026 : les dépôts sont ouverts',
+    excerpt: 'Soumettez un one-shot inédit de 20 à 45 planches. La personne lauréate signe un contrat d\'édition avec une maison partenaire.',
+    body: "**Pour sa quatrième édition, le Prix du jeune mangaka récompense un talent émergent francophone.**\n\n## Qui peut participer\n\nToute personne majeure, seule ou en binôme Scénario et Dessin, avec un one-shot inédit de 20 à 45 planches, tous genres confondus.\n\n> Une œuvre originale, complète et inédite.\n\n## Le calendrier\n\n- ouverture des dépôts le 20 juin\n- clôture le 20 juillet\n- annonce du palmarès le 15 septembre\n\nLe jury réunit des éditeurs et des artistes confirmés. [Lire le règlement](/concours).",
+  },
+  {
+    id: FID['pub8-article-2'], category: 'evenement', daysAgo: 5, readMinutes: 4,
+    title: 'Live de sortie : « Lames de Brume » chapitre 2',
+    excerpt: 'Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2, en direct sur la plateforme.',
+    body: "**Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2 de leur thriller à l'encre, en direct sur la plateforme.**\n\nAprès un prologue salué par la communauté, le duo revient avec « La rencontre », un chapitre charnière où Rin franchit enfin les portes du sanctuaire. Les artistes commenteront les planches en temps réel et répondront aux questions du lectorat.\n\n> « On voulait que la pluie devienne un personnage à part entière. »\n\n### Et après\n\nLe live sera suivi d'une session de dédicaces numériques. Les personnes abonnées reçoivent une notification au lancement.",
+  },
+  {
+    id: FID['pub8-article-3'], category: 'a_chaud', daysAgo: 9, readMinutes: 2,
+    title: '« Néon Sutra » dépasse les 8 000 j\'aime',
+    excerpt: 'Le seinen cyberpunk franchit un cap et entre dans le top 3 de la semaine.',
+    body: "**« Néon Sutra » vient de dépasser les 8 000 j'aime, moins de trois mois après son premier chapitre.**\n\nLe titre entre dans le top 3 de la semaine du [classement](/classement), porté par un bouche-à-oreille très fort sur les planches du chapitre 7.\n\n---\n\nLe prochain chapitre est annoncé pour la fin du mois.",
+  },
+  {
+    id: FID['pub8-article-4'], category: 'evenement', daysAgo: 20, readMinutes: 2,
+    title: 'Atelier en ligne : réussir ses trames',
+    excerpt: 'Un atelier de deux heures pour maîtriser les trames numériques, ouvert à toute la communauté.',
+    body: "**Deux heures pour maîtriser les trames numériques, du choix de la finesse à l'impression.**\n\n1. Choisir sa trame\n2. Poser les ombres\n3. Préparer l'export\n\nL'atelier est gratuit et ouvert à toute la communauté.",
+  },
+  {
+    id: FID['pub8-article-draft'], category: 'a_chaud', daysAgo: 0, status: 'draft', readMinutes: 1,
+    title: 'Brouillon : annonce à venir',
+    excerpt: 'Cet article n\'est pas publié.',
+    body: "Cet article n'est pas publié et ne doit jamais apparaître dans le fil public.",
+  },
 ];
 
 // "Sorties programmées" — countdowns match the prototype (dans 1/4/7/16 j, lines 460-463) as
@@ -306,8 +348,8 @@ const SCHEDULED_CHAPTERS = [
 // via ANNOUNCEMENT_LABEL — see packages/shared/src/home.ts + apps/web/lib/home.ts).
 const ANNOUNCEMENTS = [
   { type: 'concours', label: '« Prix du jeune mangaka 2026 », clôture dans 30 j', href: '/concours', order: 0 },
-  { type: 'a_chaud', label: "« Néon Sutra » dépasse les 8k j'aime", href: '/actualites', order: 1 },
-  { type: 'evenement', label: '« Lames de Brume » Ch.2 vendredi', href: '/actualites', order: 2 },
+  { type: 'a_chaud', label: "« Néon Sutra » dépasse les 8k j'aime", href: `/actualites/${FID['pub8-article-3']}`, order: 1 },
+  { type: 'evenement', label: '« Lames de Brume » Ch.2 vendredi', href: `/actualites/${FID['pub8-article-2']}`, order: 2 },
 ];
 
 // DR-5: gallery "Galerie" — 14 illustrations = the prototype's 2 feature/trending cards + 12 grid
@@ -704,6 +746,18 @@ async function main() {
     await prisma.contest.upsert({ where: { id: c.id }, create: c, update: c });
   }
 
+  {
+    const author = await prisma.account.upsert({
+      where: { email: NEWS_AUTHOR.email },
+      create: { ...NEWS_AUTHOR, passwordHash: hash, role: 'maintainer', birthdate: new Date('1990-01-01'), emailVerifiedAt: new Date() },
+      update: { displayName: NEWS_AUTHOR.displayName },
+    });
+    for (const { daysAgo, status = 'published', ...a } of ARTICLES) {
+      const data = { ...a, status, authorId: author.id, contestId: a.contestId ?? null, publishedAt: status === 'published' ? inDays(-daysAgo) : null };
+      await prisma.article.upsert({ where: { id: a.id }, create: data, update: data });
+    }
+  }
+
   for (const p of EDITOR_PICKS) {
     const work = await prisma.work.findUnique({ where: { slug: p.workSlug } });
     if (!work) continue;
@@ -933,6 +987,27 @@ async function main() {
           data: { requesterId: fromId, addresseeId: account.id, status: 'pending', context: p.context },
         });
       }
+    }
+  }
+
+  // PUB-4: a few readers and creators follow Camille (profile counter + publish-notification audience).
+  // Idempotent: reset the follow graph between seed accounts, then recreate it. dr1-yuki-moreau is
+  // deliberately NOT a follower: the PUB-4 e2e follows then unfollows as her.
+  {
+    const seedIds = (
+      await prisma.account.findMany({ where: { email: { endsWith: '@seed.encre-et-plume.local' } }, select: { id: true } })
+    ).map((a) => a.id);
+    await prisma.follow.deleteMany({ where: { followerId: { in: seedIds }, creatorId: { in: seedIds } } });
+    const creator = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const followers = await prisma.account.findMany({
+      where: { profileSlug: { in: ['mc1-theo-m', 'mc1-lea-b', 'mc1-hugo-d'] } },
+      select: { id: true },
+    });
+    if (creator) {
+      await prisma.follow.createMany({
+        data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id })),
+        skipDuplicates: true,
+      });
     }
   }
 
@@ -1384,7 +1459,51 @@ async function main() {
 // Studio demo (owner, 2026-12-13) — its own project, rebuilt each run; see seed-studio-demo.js.
 const { seedStudioDemo } = require('./seed-studio-demo');
 
+// AD-2: a few reports so the « Signalements » queue is populated (one per status group), idempotent.
+async function seedReports() {
+  const reporters = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } } });
+  const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+  const work = await prisma.work.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true, title: true, slug: true } });
+  if (reporters.length < 2 || !theo || !work) return;
+  const rows = [
+    { reporterId: reporters[0].id, targetType: 'profile', targetId: theo.id, reason: 'usurpation', details: "Ce profil reprend les planches d'une autre personne.", status: 'queued', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}` },
+    { reporterId: reporters[1].id, targetType: 'work', targetId: work.id, reason: 'spam', details: 'Le résumé contient des liens publicitaires.', status: 'reviewing', targetTitle: work.title, targetPath: `/oeuvre/${work.slug}` },
+    { reporterId: reporters[1].id, targetType: 'profile', targetId: theo.id, reason: 'contenu_sensible', details: null, status: 'dismissed', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}`, resolutionAction: 'dismiss', resolutionNote: 'Contenu conforme à la charte.', resolvedAt: new Date() },
+  ];
+  for (const r of rows) {
+    const exists = await prisma.report.findFirst({ where: { reporterId: r.reporterId, targetType: r.targetType, targetId: r.targetId, reason: r.reason } });
+    if (exists) continue;
+    const report = await prisma.report.create({ data: r });
+    // The decision lands in the append-only history too.
+    if (r.resolutionAction) await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+  }
+}
+
+// PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).
+async function seedComments() {
+  const authors = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux', 'mc1-theo-m'] } }, orderBy: { profileSlug: 'asc' } });
+  if (authors.length < 3) return;
+  const [camille, theo, yuki] = authors;
+  const illustration = await prisma.illustration.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const chapter = await prisma.chapter.findFirst({ where: { status: 'published', allowComments: true, work: { publishedAt: { not: null } } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const threads = [
+    illustration && { targetType: 'illustration', targetId: illustration.id, top: [[camille, "Les ombres à l'encre sont superbes, on sent le geste du pinceau."], [theo, 'La palette est très cohérente avec le reste de la série.']], reply: [yuki, 'Merci beaucoup pour ce retour !'] },
+    chapter && { targetType: 'chapter', targetId: chapter.id, top: [[yuki, "Cette fin de chapitre m'a donné envie de lire la suite tout de suite."], [camille, 'Le rythme des dernières planches est parfait.']], reply: [theo, 'Rendez-vous au prochain chapitre.'] },
+  ].filter(Boolean);
+  for (const t of threads) {
+    if (await prisma.comment.findFirst({ where: { targetType: t.targetType, targetId: t.targetId }, select: { id: true } })) continue;
+    const parents = [];
+    for (const [author, body] of t.top) {
+      parents.push(await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: author.id, body, heartCount: 1 } }));
+      await prisma.commentHeart.create({ data: { commentId: parents[parents.length - 1].id, accountId: t.reply[0].id } });
+    }
+    await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: t.reply[0].id, body: t.reply[1], parentId: parents[0].id } });
+  }
+}
+
 main()
+  .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
+  .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');

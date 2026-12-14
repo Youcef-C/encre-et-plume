@@ -1128,3 +1128,46 @@ describe('MessagesService.listLikes (MC-15 R2-B1)', () => {
     expect(res.items[0]).not.toHaveProperty('likers');
   });
 });
+
+describe('MessagesService.sendMessage, PUB-5 share', () => {
+  const WID = '0193e6a0-0000-7000-8000-000000000001';
+  const withWork = (found: unknown) => {
+    const prisma = makePrisma() as ReturnType<typeof makePrisma> & { work: { findFirst: jest.Mock } };
+    prisma.work = { findFirst: jest.fn().mockResolvedValue(found) };
+    prisma.message.create = jest.fn().mockImplementation(({ data }) =>
+      Promise.resolve({ id: 'm9', createdAt: new Date(), attachments: [], ...data }),
+    );
+    return { ...build({ prisma }), prisma };
+  };
+
+  it('stores the normalized reference and returns the preview card', async () => {
+    const { service, prisma } = withWork({ slug: 'kuro', title: 'Kuro', synopsis: null, coverImage: '/c.jpg' });
+    const msg = await service.sendMessage('acc-1', 'conv-1', { body: 'regarde', share: { targetType: 'work', targetId: WID } });
+    expect(prisma.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ shareRef: { targetType: 'work', targetId: WID } }) }),
+    );
+    expect(msg.share).toEqual({ targetType: 'work', targetId: WID, title: 'Kuro', url: 'http://localhost:3000/oeuvre/kuro', imageUrl: '/c.jpg' });
+  });
+
+  it('404s an unpublished target and writes nothing', async () => {
+    const { service, prisma } = withWork(null);
+    await expect(service.sendMessage('acc-1', 'conv-1', { share: { targetType: 'work', targetId: WID } })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it('400s a type outside the allowlist', async () => {
+    const { service } = withWork(null);
+    await expect(
+      service.sendMessage('acc-1', 'conv-1', { share: { targetType: 'account' as never, targetId: WID } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('getMessages resolves cards for a page without per-message lookups', async () => {
+    const { service, prisma } = withWork({ slug: 'kuro', title: 'Kuro', synopsis: null, coverImage: null });
+    const row = { id: 'a', conversationId: 'conv-1', senderId: 'acc-2', body: 'x', attachments: [], createdAt: new Date(), shareRef: { targetType: 'work', targetId: WID } };
+    prisma.message.findMany = jest.fn().mockResolvedValue([row, { ...row, id: 'b' }, { ...row, id: 'c', shareRef: null }]);
+    const page = await service.getMessages('acc-1', 'conv-1', {});
+    expect(prisma.work.findFirst).toHaveBeenCalledTimes(1);
+    expect(page.items.map((m) => m.share?.title ?? null)).toEqual(['Kuro', 'Kuro', null]);
+  });
+});

@@ -3,16 +3,15 @@
 // DR-4 FE-6 — right « Réactions » aside. Replica of the redesign P3: header with « Réduire »,
 // reaction chips, « Commentaires · planche N », then the composer pinned at the bottom. The
 // redesign's emoji chips (❤ 😮 😭 🔥) become the two real reactions the API has — ♥ chapter like
-// and ★ work save (DR-9 useReaction toggles, no emojis per the UI rule). The composer stays on the
-// usePersonalAction stub (PUB-2).
-import { useState } from 'react';
+// and ★ work save (DR-9 useReaction toggles, no emojis per the UI rule). The comments are the chapter's
+// PUB-2 thread.
 import type { AccountSummary } from '@encre-et-plume/shared';
-import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReaction } from '../../lib/useReaction';
 import { formatLikeCount } from '../../lib/home';
 import { HeartIcon, StarIcon, CollapseLeftIcon } from '../icons';
 import { asideHead, asideTitle } from './ChapterAside';
 import Parts from '../Parts';
+import CommentThread from '../comments/CommentThread';
 
 type Props = {
   workSlug: string;
@@ -24,8 +23,8 @@ type Props = {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   account: AccountSummary | null;
-  /** « planche 14 » — what the comments are about. */
-  pageLabel?: string;
+  /** « chapitre 3 » — what the comments are about. */
+  chapterLabel?: string;
 };
 
 const chip = (active: boolean): React.CSSProperties => ({
@@ -43,9 +42,7 @@ const chip = (active: boolean): React.CSSProperties => ({
   color: active ? '#fff' : 'var(--rd-text)',
 });
 
-export default function ReactionsAside({ workSlug, chapterId, likeCount, favoriteCount, liked, saved, collapsed, onToggleCollapsed, account, pageLabel }: Props) {
-  const { trigger, notice } = usePersonalAction(account);
-  const [draft, setDraft] = useState('');
+export default function ReactionsAside({ workSlug, chapterId, likeCount, favoriteCount, liked, saved, collapsed, onToggleCollapsed, account, chapterLabel }: Props) {
   const like = useReaction({ targetType: 'chapter', targetId: chapterId, kind: 'like', account, initialActive: liked, initialCount: likeCount });
   const save = useReaction({ targetType: 'work', targetId: workSlug, kind: 'save', account, initialActive: saved, initialCount: favoriteCount });
 
@@ -101,11 +98,6 @@ export default function ReactionsAside({ workSlug, chapterId, likeCount, favorit
         </button>
       </div>
 
-      {notice && (
-        <p role="status" style={{ fontSize: 11, color: 'var(--rd-text)', fontWeight: 700, margin: '0 16px 10px' }}>
-          Bientôt disponible
-        </p>
-      )}
       {(like.error || save.error) && (
         <p role="alert" style={{ fontSize: 11, color: 'var(--red-text)', fontWeight: 700, margin: '0 16px 10px' }}>
           Une erreur est survenue, réessayez.
@@ -113,38 +105,13 @@ export default function ReactionsAside({ workSlug, chapterId, likeCount, favorit
       )}
 
       <div style={{ padding: '11px 16px', borderTop: '1px solid var(--rd-line)', fontSize: 11, fontWeight: 700, color: 'var(--bar-muted)' }}>
-        <Parts lead items={['Commentaires', pageLabel]} />
+        <Parts lead items={['Commentaires', chapterLabel]} />
       </div>
-      <p style={{ padding: '0 16px', margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--bar-muted)' }}>Aucun commentaire pour l&apos;instant.</p>
-
-      <div style={{ flex: 1, minHeight: 16 }} />
-      <div style={{ padding: '13px 16px', borderTop: '1px solid var(--rd-line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <input
-          aria-label="Commenter"
-          value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          placeholder="Commenter cette planche…"
-          style={{
-            minWidth: 0,
-            background: 'transparent',
-            border: '1px solid var(--bar-line)',
-            borderRadius: 4,
-            padding: '9px 11px',
-            color: 'var(--bar-text)',
-            fontSize: 12,
-            fontFamily: 'inherit',
-          }}
-        />
-        <button
-          type="button"
-          onClick={trigger}
-          aria-label="Envoyer le commentaire"
-          className="ep-btn-primary ep-rd-tap"
-          style={{ fontSize: 12, padding: 9 }}
-        >
-          Envoyer
-        </button>
-      </div>
+      {chapterId && (
+        <div style={{ padding: '0 16px 16px' }}>
+          <CommentThread targetType="chapter" targetId={chapterId} account={account} tone="reader" composerPlaceholder="Commenter ce chapitre…" />
+        </div>
+      )}
     </aside>
   );
 }

@@ -762,6 +762,13 @@ describe('MessagingWidget — MC-15 actions', () => {
     ]);
   });
 
+  it('PUB-5: a shared message renders a preview card linking to the target', async () => {
+    const share = { targetType: 'work' as const, targetId: 'w1', title: 'Kuro', url: 'http://x/oeuvre/kuro', imageUrl: null };
+    await openDm([{ ...theirMsg, share }] as unknown as (typeof theirMsg)[]);
+    const card = await screen.findByRole('link', { name: /Kuro/ });
+    expect(card).toHaveAttribute('href', 'http://x/oeuvre/kuro');
+  });
+
   it('Répondre carries replyToId on the send', async () => {
     await openDm([theirMsg]);
     vi.mocked(api.sendMessage).mockResolvedValue({ ...mineMsg, id: 'sent', body: 'Oui !' });

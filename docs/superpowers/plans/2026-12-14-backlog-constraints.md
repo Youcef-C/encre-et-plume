@@ -51,6 +51,18 @@ all merging into the integration branch `feat/backlog`:
   `RolesGuard` (`apps/api/src/auth/guards/roles.guard.ts`) reads role + verified from the DB;
   `editor` requires `verified`. Every staff/owner endpoint is enforced server-side.
 
+## Visibility gates (every new read of user content: reviews keep catching misses)
+Any endpoint that serves or accepts content attached to a work, chapter, illustration, profile,
+comment or message applies ALL of these, through the existing helpers (never a copy):
+- published / public only (`publishedAt` not null, chapter status + `publishAt`), unknown and
+  non-public both answer the same 404;
+- the DR-10 18+ gate: `AgeGateService.assertMayView18Plus(accountId, req.identityDegraded)` when the
+  target is 18+ (illustration genres via `hasPlus18Genre`, works/chapters via `isWork18Plus`);
+  degraded identity → 503, never a leak;
+- premium chapters: the reader's access decision (`reader.service.ts`), not a re-implementation;
+- MC-10 blocks/mutes between the viewer and the author;
+- soft-deleted accounts (F-14 tombstone, `Account.deletedAt`): their content and names are not served.
+
 ## Backend rules (from CLAUDE.md, restated because reviewers grade them)
 - Modular monolith: one Nest module per domain. Paginate every list; index every foreign key;
   UUIDv7 PKs in native `uuid` columns (copy the existing models' pattern); no N+1.
@@ -67,8 +79,12 @@ all merging into the integration branch `feat/backlog`:
 ## Migrations
 - Hand-write `apps/api/prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, the timestamp
   starting with **your stream's prefix** (table above), increasing within the stream.
-- Update `apps/api/prisma/schema.prisma` to match, then apply and regenerate:
-  `pnpm --filter @encre-et-plume/api exec prisma migrate deploy && pnpm --filter @encre-et-plume/api exec prisma generate`.
+- Update `apps/api/prisma/schema.prisma` to match, then apply and regenerate. **The `.env`'s
+  `DIRECT_DATABASE_URL` points at port 5433, which is now ANOTHER project's Postgres: never run a
+  Prisma command against it.** The Encre & Plume database is on port 5436. Always run, from the
+  worktree root:
+  `cd apps/api && set -a && source ../../.env && set +a && export DIRECT_DATABASE_URL="${DIRECT_DATABASE_URL/localhost:5433/localhost:5436}" && pnpm exec prisma migrate deploy && pnpm exec prisma generate`
+  (the output must name `localhost:5436`). Do not edit `.env`.
 - **Additive only.** The dev database is shared by all four streams: never drop or rename a table or
   column another story owns, never `migrate reset`, `migrate dev`, `db push --force-reset` (blocked
   for agents anyway).

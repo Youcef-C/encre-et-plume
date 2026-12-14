@@ -546,7 +546,7 @@ export default function Reader({ slug }: { slug: string }) {
               collapsed={rightCollapsed}
               onToggleCollapsed={() => setRightCollapsed((v) => !v)}
               account={account}
-              pageLabel={`${unit.toLowerCase()} ${page}`}
+              chapterLabel={currentChapter ? `chapitre ${currentChapter.number}` : undefined}
             />
           </div>
         </div>
