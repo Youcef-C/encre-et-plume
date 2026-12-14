@@ -1,9 +1,10 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { REVIEWS_PAGE_SIZE, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
+import { REVIEWS_PAGE_SIZE, type ModerationAction, type ModerationResponse, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
+import { canModerate, moderate } from '../moderation/moderation';
 import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from '../comments/comment-target';
 
 interface ReviewRow {
@@ -46,7 +47,7 @@ export class ReviewsService {
   }
 
   async list(viewerId: string | undefined, workId: string, cursor: string | undefined, identityDegraded = false): Promise<ReviewsResponse> {
-    await this.gate(workId, viewerId, identityDegraded);
+    const target = await this.gate(workId, viewerId, identityDegraded);
     const hiddenAuthors = viewerId ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
     const rows = (await this.prisma.review.findMany({
       where: { workId, status: { in: ['visible', 'hidden'] }, OR: shown(hiddenAuthors), ...(cursor ? { id: { lt: cursor } } : {}) },
@@ -59,7 +60,7 @@ export class ReviewsService {
     const mine = viewerId
       ? ((await this.prisma.review.findFirst({ where: { workId, authorId: viewerId, status: { in: ['visible', 'hidden'] } }, include: { author: AUTHOR } })) as ReviewRow | null)
       : null;
-    return { ...(await this.aggregates(workId)), reviews: page.map(toDto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && toDto(mine) };
+    return { ...(await this.aggregates(workId)), reviews: page.map(toDto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && toDto(mine), canModerate: await canModerate(this.prisma, viewerId, target.ownerIds) };
   }
 
   async upsert(authorId: string, workId: string, dto: CreateReviewRequest, identityDegraded = false): Promise<CreateReviewResponse> {
@@ -85,6 +86,14 @@ export class ReviewsService {
 
     if (created) await this.notify(authorId, row.authorName, target, row.id);
     return { ...(await this.aggregates(workId)), review: toDto(row) };
+  }
+
+  /** AD-5: hide, delete or restore. Staff, or a creator of the work the review is about. */
+  async moderate(actorId: string, id: string, action: ModerationAction): Promise<ModerationResponse> {
+    const r = await this.prisma.review.findUnique({ where: { id }, select: { workId: true, moderatedBy: { select: { role: true } } } });
+    if (!r) throw new NotFoundException('Avis introuvable.');
+    const target = await findCommentTarget(this.prisma, 'work', r.workId);
+    return moderate(this.prisma, 'review', id, r, target?.ownerIds ?? [], actorId, action);
   }
 
   private async aggregates(workId: string): Promise<ReviewAggregates> {

@@ -6,11 +6,14 @@ import {
   type CommentsResponse,
   type CommentTargetType,
   type CreateCommentRequest,
+  type ModerationAction,
+  type ModerationResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
+import { canModerate, moderate } from '../moderation/moderation';
 import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from './comment-target';
 
 const REPLIES_CAP = 500; // ponytail: replies of one page of threads fit; paginate per thread if it ever doesn't.
@@ -89,7 +92,10 @@ export class CommentsService {
       ...toDto(c, hearted.has(c.id)),
       replies: replies.filter((r) => r.parentId === c.id).map((r) => toDto(r, hearted.has(r.id))),
     }));
-    return { items, total, nextCursor: more ? page[page.length - 1].id : null, allowComments: target.allowComments };
+    return { items, total, nextCursor: more ? page[page.length - 1].id : null,
+      allowComments: target.allowComments,
+      canModerate: await canModerate(this.prisma, viewerId, target.ownerIds),
+    };
   }
 
   async create(authorId: string, dto: CreateCommentRequest, identityDegraded = false): Promise<CommentDto> {
@@ -141,6 +147,14 @@ export class CommentsService {
         : await tx.comment.findUniqueOrThrow({ where: { id: commentId }, select });
       return { heartCount: row.heartCount, viewerHearted: on };
     });
+  }
+
+  /** AD-5: hide, delete or restore. Staff, or an owner of the work the comment belongs to. */
+  async moderate(actorId: string, id: string, action: ModerationAction): Promise<ModerationResponse> {
+    const c = await this.prisma.comment.findUnique({ where: { id }, select: { targetType: true, targetId: true, moderatedBy: { select: { role: true } } } });
+    if (!c) throw new NotFoundException('Commentaire introuvable.');
+    const target = await findCommentTarget(this.prisma, c.targetType, c.targetId);
+    return moderate(this.prisma, 'comment', id, c, target?.ownerIds ?? [], actorId, action);
   }
 
   /** A reply tells the parent's author; a top-level comment tells the creators. Best-effort, never blocks the post. */

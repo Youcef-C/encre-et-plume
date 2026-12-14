@@ -6,7 +6,7 @@ import type { AccountSummary, ReviewsResponse, WorkDetail, WorkReviewDto } from 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
-vi.mock('../lib/api', () => ({ createBlock: vi.fn(), listReviews: vi.fn(), saveReview: vi.fn(), createReport: vi.fn() }));
+vi.mock('../lib/api', () => ({ createBlock: vi.fn(), listReviews: vi.fn(), saveReview: vi.fn(), createReport: vi.fn(), moderateReview: vi.fn() }));
 
 import * as api from '../lib/api';
 import ReviewsSection from '../components/oeuvre/ReviewsSection';
@@ -67,7 +67,7 @@ const work: WorkDetail = {
 };
 
 const asResponse = (items: WorkReviewDto[], extra: Partial<ReviewsResponse> = {}): ReviewsResponse => ({
-  global: 4.5, story: 4.5, art: 4.5, count: items.length, nextCursor: null, mine: null,
+  global: 4.5, story: 4.5, art: 4.5, count: items.length, nextCursor: null, mine: null, canModerate: false,
   reviews: items.map((r) => ({ ...r, ...stamp })), ...extra,
 });
 
@@ -130,6 +130,54 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
     render(<ReviewsSection work={{ ...work, team: [{ id: 'me-1', name: 'Camille R.', slug: 'c', role: 'scenariste', city: null, avatar: null }] }} account={account} />);
     await screen.findByText('Superbe.');
     expect(screen.queryByRole('button', { name: /laisser|modifier/i })).not.toBeInTheDocument();
+  });
+
+  describe('moderation (AD-5)', () => {
+    it('shows no moderation control to an ordinary reader', async () => {
+      render(<ReviewsSection work={work} account={account} />);
+      await userEvent.click(await screen.findByRole('button', { name: "Actions sur l'avis de Léa B." }));
+      expect(screen.queryByRole('menuitem', { name: 'Masquer' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Rétablir/ })).not.toBeInTheDocument();
+    });
+
+    it('Masquer hides a review then reloads the list and the average', async () => {
+      vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews, { canModerate: true }));
+      vi.mocked(api.moderateReview).mockResolvedValue({ id: 'r1', status: 'hidden' });
+      render(<ReviewsSection work={work} account={account} />);
+      await userEvent.click(await screen.findByRole('button', { name: "Actions sur l'avis de Léa B." }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Masquer' }));
+      expect(api.moderateReview).toHaveBeenCalledWith('r1', 'hide');
+      await waitFor(() => expect(api.listReviews).toHaveBeenCalledTimes(2));
+      expect(await screen.findByText('Avis masqué.')).toBeInTheDocument();
+    });
+
+    it('a hidden review offers Rétablir to staff only', async () => {
+      vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews, { canModerate: true }));
+      vi.mocked(api.moderateReview).mockResolvedValue({ id: 'r2', status: 'visible' });
+      render(<ReviewsSection work={work} account={account} />);
+      await userEvent.click(await screen.findByRole('button', { name: "Rétablir l'avis de Hugo D." }));
+      expect(api.moderateReview).toHaveBeenCalledWith('r2', 'unhide');
+    });
+
+    it('Supprimer asks first', async () => {
+      vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews, { canModerate: true }));
+      vi.mocked(api.moderateReview).mockResolvedValue({ id: 'r1', status: 'deleted' });
+      render(<ReviewsSection work={work} account={account} />);
+      await userEvent.click(await screen.findByRole('button', { name: "Actions sur l'avis de Léa B." }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }));
+      expect(api.moderateReview).not.toHaveBeenCalled();
+      await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }));
+      expect(api.moderateReview).toHaveBeenCalledWith('r1', 'delete');
+    });
+
+    it('a failed action toasts', async () => {
+      vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews, { canModerate: true }));
+      vi.mocked(api.moderateReview).mockRejectedValue({ message: 'Ce contenu a changé.' });
+      render(<ReviewsSection work={work} account={account} />);
+      await userEvent.click(await screen.findByRole('button', { name: "Actions sur l'avis de Léa B." }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Masquer' }));
+      expect(await screen.findByText('Ce contenu a changé.')).toBeInTheDocument();
+    });
   });
 
   describe('writing', () => {

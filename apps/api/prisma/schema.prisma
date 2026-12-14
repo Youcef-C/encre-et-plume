@@ -185,6 +185,7 @@ model Account {
   reviewsModerated           Review[]                  @relation("ReviewModerator") // PUB-3 / AD-5
   commentHearts              CommentHeart[] // PUB-2
   reportActions              ReportAction[]            @relation("ReportActionActor")
+  moderationActions          ModerationAction[]        @relation("ModerationActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
@@ -1637,15 +1638,16 @@ model Report {
   updatedAt  DateTime         @updatedAt
 
   // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
-  targetTitle      String?
-  targetOwnerName  String?
-  targetPath       String? // web path of the target at report time, e.g. /oeuvre/<slug>
-  resolvedById     String?        @db.Uuid
-  resolvedBy       Account?       @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
-  resolvedAt       DateTime?
-  resolutionAction String? // dismiss | resolve
-  resolutionNote   String?
-  actions          ReportAction[]
+  targetTitle       String?
+  targetOwnerName   String?
+  targetPath        String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById      String?            @db.Uuid
+  resolvedBy        Account?           @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  resolutionAction  String? // dismiss | resolve
+  resolutionNote    String?
+  actions           ReportAction[]
+  moderationActions ModerationAction[]
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -1667,6 +1669,23 @@ model ReportAction {
 
   @@index([reportId, createdAt])
   @@index([actorId])
+}
+
+// ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
+model ModerationAction {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  targetType String // comment | review
+  targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
+  action     String // hide | unhide | delete
+  actorId    String?  @db.Uuid
+  actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId   String?  @db.Uuid // set when a report decision triggered it (AD-2)
+  report     Report?  @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId])
+  @@index([reportId])
 }
 
 // ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────

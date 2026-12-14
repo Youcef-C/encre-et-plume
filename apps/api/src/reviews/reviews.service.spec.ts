@@ -21,11 +21,15 @@ function make() {
       findFirst: jest.fn().mockResolvedValue(null),
       aggregate: jest.fn().mockResolvedValue({ _avg: { storyRating: 4, artRating: 5 }, _count: { _all: 3 } }),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      findUnique: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue(row()),
       findFirstOrThrow: jest.fn().mockResolvedValue(row()),
     },
-    account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya' }) },
+    account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya', role: 'utilisateur' }) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((fn: (t: typeof prisma) => unknown) => fn(prisma));
   const blocks = {
     hiddenAuthorIds: jest.fn().mockResolvedValue(new Set<string>()),
     hiddenContent: jest.fn().mockResolvedValue(null),
@@ -147,5 +151,34 @@ describe('ReviewsService.upsert', () => {
     ageGate.assertMayView18Plus.mockResolvedValue(undefined);
     blocks.hiddenContent.mockResolvedValue({ workIds: new Set([W]) });
     await expect(svc.upsert('u1', W, dto)).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('ReviewsService moderation (AD-5)', () => {
+  it('canModerate: a creator of the work or staff, not another reader', async () => {
+    const { svc, prisma } = make();
+    expect((await svc.list('reader', W, undefined)).canModerate).toBe(false);
+    expect((await svc.list('owner', W, undefined)).canModerate).toBe(true);
+    prisma.account.findUnique.mockResolvedValue({ role: 'maintainer' });
+    expect((await svc.list('staff', W, undefined)).canModerate).toBe(true);
+  });
+
+  it('404s on an unknown review', async () => {
+    const { svc } = make();
+    await expect(svc.moderate('owner', 'r1', 'hide')).rejects.toThrow(NotFoundException);
+  });
+
+  it('a creator hides a review of their work and the audit row is written', async () => {
+    const { svc, prisma } = make();
+    prisma.review.findUnique.mockResolvedValue({ workId: W, moderatedBy: null });
+    prisma.review.updateMany.mockResolvedValue({ count: 1 });
+    expect(await svc.moderate('owner', 'r1', 'hide')).toEqual({ id: 'r1', status: 'hidden' });
+    expect(prisma.moderationAction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ targetType: 'review', targetId: 'r1', action: 'hide' }) });
+  });
+
+  it('another reader gets a 403', async () => {
+    const { svc, prisma } = make();
+    prisma.review.findUnique.mockResolvedValue({ workId: W, moderatedBy: null });
+    await expect(svc.moderate('reader', 'r1', 'delete')).rejects.toThrow(ForbiddenException);
   });
 });

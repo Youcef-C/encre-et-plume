@@ -1503,6 +1503,7 @@ export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {})
 export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
 
 // ─── PUB-2 comments ───────────────────────────────────────────────────────────
+import type { ModerationAction, ModerationResponse } from '@encre-et-plume/shared';
 import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
 
 export const getComments = (targetType: CommentTargetType, targetId: string, cursor?: string): Promise<CommentsResponse> => {
@@ -1513,6 +1514,12 @@ export const getComments = (targetType: CommentTargetType, targetId: string, cur
 
 export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
   request<CommentDto>('/comments', { method: 'POST', body: JSON.stringify(body) });
+
+// AD-5: hide, delete or restore (staff or owner of the work; the server decides).
+export const moderateComment = (id: string, action: ModerationAction): Promise<ModerationResponse> =>
+  request<ModerationResponse>(`/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ action }) });
+export const moderateReview = (id: string, action: ModerationAction): Promise<ModerationResponse> =>
+  request<ModerationResponse>(`/reviews/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ action }) });
 
 export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });

@@ -29,6 +29,8 @@ export interface CommentsResponse {
   nextCursor: string | null;
   /** False when the chapter owner turned comments off: the thread stays readable, the composer goes. */
   allowComments: boolean;
+  /** AD-5: the viewer is staff or an owner of the work, so per-item moderation controls show. */
+  canModerate: boolean;
 }
 
 export interface CreateCommentRequest {

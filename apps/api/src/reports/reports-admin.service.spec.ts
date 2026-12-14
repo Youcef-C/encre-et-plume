@@ -24,6 +24,9 @@ function make() {
   const tx = {
     report: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     reportAction: { create: jest.fn().mockResolvedValue({}) },
+    comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
+    review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
     report: {
@@ -36,6 +39,8 @@ function make() {
         { status: 'dismissed', _count: { _all: 1 } },
       ]),
     },
+    comment: tx.comment,
+    review: tx.review,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   return { tx, prisma, svc: new ReportsAdminService(prisma as never) };
@@ -90,5 +95,60 @@ describe('ReportsAdminService', () => {
     tx.report.updateMany.mockResolvedValue({ count: 0 });
     await expect(svc.act('r1', 'staff1', { action: 'claim' })).rejects.toThrow(ConflictException);
     expect(tx.reportAction.create).not.toHaveBeenCalled();
+  });
+
+  describe('content moderation from a report (AD-5)', () => {
+    const comment = (over = {}) => row({ targetType: 'comment', targetId: 'c1', ...over });
+
+    it('hide closes the report AND hides the comment, one transaction, one audit row each', async () => {
+      const { svc, tx, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment());
+      await svc.act('r1', 'staff1', { action: 'hide', note: 'Insultes' });
+      expect(tx.report.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'resolved', resolutionAction: 'hide', resolutionNote: 'Insultes' });
+      expect(tx.comment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'hidden', moderatedById: 'staff1' }) }));
+      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'staff1', reportId: 'r1' } });
+      expect(tx.reportAction.create).toHaveBeenCalledWith({ data: { reportId: 'r1', actorId: 'staff1', action: 'hide', note: 'Insultes' } });
+    });
+
+    it('remove soft-deletes a review', async () => {
+      const { svc, tx, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment({ targetType: 'review', targetId: 'v1' }));
+      await svc.act('r1', 'staff1', { action: 'remove', note: 'Haineux' });
+      expect(tx.review.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'deleted' }) }));
+    });
+
+    it('requires a note, and only applies to comments and reviews', async () => {
+      const { svc, tx, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment());
+      await expect(svc.act('r1', 's', { action: 'hide' })).rejects.toThrow(BadRequestException);
+      prisma.report.findUnique.mockResolvedValue(row());
+      await expect(svc.act('r1', 's', { action: 'hide', note: 'x' })).rejects.toThrow(BadRequestException);
+      expect(tx.report.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('rolls back (409) when the content is not in a compatible state', async () => {
+      const { svc, tx, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment());
+      tx.comment.updateMany.mockResolvedValue({ count: 0 });
+      await expect(svc.act('r1', 's', { action: 'hide', note: 'x' })).rejects.toThrow(ConflictException);
+    });
+
+    it('restore reinstates the content on a closed report without touching the report status', async () => {
+      const { svc, tx, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment({ status: 'resolved' }));
+      await svc.act('r1', 'staff1', { action: 'restore' });
+      expect(tx.report.updateMany).not.toHaveBeenCalled();
+      expect(tx.comment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'visible' }) }));
+      expect(tx.reportAction.create).toHaveBeenCalledWith({ data: { reportId: 'r1', actorId: 'staff1', action: 'restore', note: null } });
+    });
+
+    it('the detail carries the current state of a moderable target', async () => {
+      const { svc, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment());
+      prisma.comment.findUnique.mockResolvedValue({ status: 'hidden' });
+      expect((await svc.detail('r1')).targetStatus).toBe('hidden');
+      prisma.report.findUnique.mockResolvedValue(row());
+      expect((await svc.detail('r1')).targetStatus).toBeNull();
+    });
   });
 });

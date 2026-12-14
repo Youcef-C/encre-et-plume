@@ -1,10 +1,10 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { CommentDto, CommentHeartResponse, CommentsResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Delete, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { CommentDto, CommentHeartResponse, CommentsResponse, ModerationResponse } from '@encre-et-plume/shared';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RedisService } from '../redis/redis.service';
 import { CommentsService } from './comments.service';
-import { CreateCommentDto, ListCommentsQueryDto } from './dto/comments.dto';
+import { CreateCommentDto, ListCommentsQueryDto, ModerationDto } from './dto/comments.dto';
 
 const RL_LIMIT = 30; // comments per account per hour
 const RL_WINDOW_SECS = 3600;
@@ -29,6 +29,13 @@ export class CommentsController {
   async create(@Req() req: AuthRequest, @Body() dto: CreateCommentDto): Promise<CommentDto> {
     await this.rateLimit(`comment:${req.accountId}`);
     return this.service.create(req.accountId, dto);
+  }
+
+  /** AD-5: staff or an owner of the work (checked in the service from the DB, never a client claim). */
+  @Patch(':id')
+  @UseGuards(SessionGuard)
+  moderate(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ModerationDto): Promise<ModerationResponse> {
+    return this.service.moderate(req.accountId, id, dto.action);
   }
 
   @Post(':id/heart')
