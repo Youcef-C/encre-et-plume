@@ -908,6 +908,27 @@ async function main() {
     }
   }
 
+  // PUB-4: a few readers and creators follow Camille (profile counter + publish-notification audience).
+  // Idempotent: reset the follow graph between seed accounts, then recreate it. dr1-yuki-moreau is
+  // deliberately NOT a follower: the PUB-4 e2e follows then unfollows as her.
+  {
+    const seedIds = (
+      await prisma.account.findMany({ where: { email: { endsWith: '@seed.encre-et-plume.local' } }, select: { id: true } })
+    ).map((a) => a.id);
+    await prisma.follow.deleteMany({ where: { followerId: { in: seedIds }, creatorId: { in: seedIds } } });
+    const creator = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const followers = await prisma.account.findMany({
+      where: { profileSlug: { in: ['mc1-theo-m', 'mc1-lea-b', 'mc1-hugo-d'] } },
+      select: { id: true },
+    });
+    if (creator) {
+      await prisma.follow.createMany({
+        data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id })),
+        skipDuplicates: true,
+      });
+    }
+  }
+
   // MC-3 (CS-1 seam): projects owned by the login-tested sender (dr1-camille-roux) so the invite
   // modal's optional project picker renders. mc2-sans-profil stays project-less → empty-picker hint.
   // Idempotent: upsert on fixed ids. CS-1 will own real project creation.

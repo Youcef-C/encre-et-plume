@@ -20,6 +20,7 @@ import { CheckIcon, HeartIcon, PlusIcon, FlagIcon, ShieldIcon, BanIcon } from '.
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ResumeProgress from './ResumeProgress';
 import { dotAvatar } from './Sidebar';
+import FollowButton from '../FollowButton';
 import InviteModal from '../collab/InviteModal';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
@@ -28,15 +29,18 @@ import './oeuvre.css';
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
 /** Credits row under the title: avatar · name (profile link) · muted role. */
-export function CreditsRow({ team }: { team: WorkCreatorDto[] }) {
+export function CreditsRow({ team, account = null }: { team: WorkCreatorDto[]; account?: AccountSummary | null }) {
   if (team.length === 0) return null;
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: '8px 20px', flexWrap: 'wrap', fontSize: 13, color: 'var(--bar-soft)' }}>
       {team.map((m) => (
-        <Link key={m.id} href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
-          <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
-          {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
-        </Link>
+        <span key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <Link href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
+            <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
+            {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
+          </Link>
+          <FollowButton creatorId={m.id} name={m.name} account={account} compact />
+        </span>
       ))}
     </div>
   );
@@ -155,7 +159,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             {work.title}
           </h1>
 
-          <CreditsRow team={work.team} />
+          <CreditsRow team={work.team} account={account} />
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '4px 18px', fontSize: 13, color: 'var(--bar-soft)', flexWrap: 'wrap' }}>
             <button

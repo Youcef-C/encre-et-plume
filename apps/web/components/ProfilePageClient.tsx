@@ -932,6 +932,9 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
               hasBlocked={hasBlocked}
               onBlockedChange={setBlockedOverride}
               onShowTab={showTab}
+              onFollowChange={(viewerIsFollowing, followers) =>
+                setProfile((p) => (p ? { ...p, viewerIsFollowing, counters: { ...p.counters, followers } } : p))
+              }
             />
           )}
         </div>

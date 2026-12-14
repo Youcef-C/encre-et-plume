@@ -16,6 +16,8 @@ vi.mock('../lib/api', () => ({
   sendConnectionRequest: vi.fn().mockResolvedValue({ id: 'c1', status: 'pending' }),
   withdrawConnectionRequest: vi.fn().mockResolvedValue(undefined),
   removeContact: vi.fn().mockResolvedValue(undefined),
+  followCreator: vi.fn().mockResolvedValue(undefined),
+  unfollowCreator: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
@@ -30,6 +32,8 @@ const profile = {
   viewerHasBlocked: false,
   blockedByTarget: false,
   connectionState: 'none',
+  viewerIsFollowing: false,
+  counters: { followers: 12, likes: 0, works: 0, supporters: 0 },
 } as unknown as ProfileResponse;
 
 const account: AccountSummary = {
@@ -51,9 +55,19 @@ const account: AccountSummary = {
 describe('ProfileActions', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('Suivre follows, reports the new count to the page, and no button shows on your own profile', async () => {
+    const onFollowChange = vi.fn();
+    const { unmount } = render(<ProfileActions profile={profile} account={account} onFollowChange={onFollowChange} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Suivre Théo M.' }));
+    expect(onFollowChange).toHaveBeenCalledWith(true, 13);
+    unmount();
+    render(<ProfileActions profile={profile} account={{ ...account, id: 'theo-1' }} />);
+    expect(screen.queryByRole('button', { name: /suivre/i })).not.toBeInTheDocument();
+  });
+
   it('renders the P8 visitor action row (Suivre · Se connecter · Message) + the collab CTA of a non-seeking profile', () => {
     render(<ProfileActions profile={profile} account={account} />);
-    expect(screen.getByRole('button', { name: /^suivre$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^suivre théo m\.$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /se connecter/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^message$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /proposer une collab/i })).toBeInTheDocument();

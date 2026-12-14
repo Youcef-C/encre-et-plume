@@ -84,6 +84,7 @@ describe('ProfilesService', () => {
   };
   let blocks: { pairFlags: jest.Mock; isBlockedPair: jest.Mock };
   let connections: { stateBetween: jest.Mock };
+  let follows: { countFollowers: jest.Mock; isFollowing: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -97,10 +98,12 @@ describe('ProfilesService', () => {
       isBlockedPair: jest.fn().mockResolvedValue(false),
     };
     connections = { stateBetween: jest.fn().mockResolvedValue('none') };
+    follows = { countFollowers: jest.fn().mockResolvedValue(3), isFollowing: jest.fn().mockResolvedValue(true) };
     service = new ProfilesService(
       prisma as unknown as PrismaService,
       blocks as unknown as never,
       connections as unknown as never,
+      follows as unknown as never,
     );
   });
 
@@ -119,7 +122,15 @@ describe('ProfilesService', () => {
       expect(res.city).toBe('Lyon, FR');
       // roleLine no longer includes the city (location shows as "Région, Pays" instead).
       expect(res.roleLine).toBe('encre & screentone');
-      expect(res.counters).toEqual({ followers: 0, likes: 0, works: 0, supporters: 0 });
+      expect(res.counters).toEqual({ followers: 3, likes: 0, works: 0, supporters: 0 });
+      expect(res.viewerIsFollowing).toBe(false); // visitor
+    });
+
+    it('flags viewerIsFollowing for a signed-in non-owner viewer', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, profile: BASE_PROFILE });
+      const res = await service.getBySlug('yuki-moreau', 'viewer-1');
+      expect(follows.isFollowing).toHaveBeenCalledWith('viewer-1', BASE_ACCOUNT.id);
+      expect(res.viewerIsFollowing).toBe(true);
     });
 
     it('returns default nulls/empty arrays when no Profile row exists (D6)', async () => {

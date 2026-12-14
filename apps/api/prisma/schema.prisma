@@ -152,6 +152,8 @@ model Account {
   invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
   connectionsSent            Connection[]              @relation("ConnectionsSent") // MC-8: requests this account initiated
+  following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
+  followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -407,6 +409,20 @@ model Connection {
   @@unique([requesterId, addresseeId]) // backstop; service enforces one row per unordered pair
   @@index([addresseeId, status])
   @@index([requesterId, status])
+}
+
+// ── PUB-4: Follow a creator ───────────────────────────────────────────────────
+// One-way, unlike Connection (MC-8). The follow graph is the audience for publish notifications.
+model Follow {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  followerId String   @db.Uuid
+  follower   Account  @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  creatorId  String   @db.Uuid
+  creator    Account  @relation("Followers", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([followerId, creatorId]) // also indexes followerId (prefix)
+  @@index([creatorId, id]) // followers list, newest first (UUIDv7 = time order)
 }
 
 // ── MC-9: Messaging (floating widget) ─────────────────────────────────────────

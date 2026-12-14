@@ -42,6 +42,7 @@ import type {
   TwoFactorDisableRequest,
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
+  FollowersResponse,
 } from '@encre-et-plume/shared';
 
 const BASE =
@@ -1421,3 +1422,18 @@ export const updateManuscriptChapter = (
 /** « Dupliquer » — the copy (manuscript draft included) lands right after the source. */
 export const duplicateChapter = (id: string): Promise<{ id: string }> =>
   request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
+
+// PUB-4: follow a creator (idempotent both ways; the follower is the session account).
+export const followCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });
+
+export const unfollowCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'DELETE', body: JSON.stringify({ creatorId }) });
+
+export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?: number } = {}): Promise<FollowersResponse> => {
+  const q = new URLSearchParams();
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  if (opts.limit) q.set('limit', String(opts.limit));
+  const qs = q.toString();
+  return request<FollowersResponse>(`/creators/${encodeURIComponent(creatorId)}/followers${qs ? `?${qs}` : ''}`);
+};

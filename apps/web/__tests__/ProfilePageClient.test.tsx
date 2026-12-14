@@ -95,6 +95,7 @@ const mockProfile: ProfileResponse = {
   viewerHasBlocked: false,
   blockedByTarget: false,
   connectionState: 'none',
+  viewerIsFollowing: false,
 };
 
 const mockAccount: AccountSummary = {
