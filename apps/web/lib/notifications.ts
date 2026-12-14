@@ -1,6 +1,6 @@
 import type { ComponentType, CSSProperties } from 'react';
 import type { NotifType, NotificationItem } from '@encre-et-plume/shared';
-import { CheckIcon, DiamondIcon, GearIcon, HeartIcon, MailIcon, PenIcon, UserIcon, WarningIcon } from '../components/icons';
+import { CheckIcon, DiamondIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
 
 // French label composer per notification type (single source of truth on web)
 export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
@@ -24,6 +24,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   group_removed:    (n) => `Vous ne faites plus partie d'un groupe de ${n}`,
   // CS-2: mentioned via @name in a card comment (fallback when message override is absent)
   mention:          (n) => `${n} vous mentionne dans un commentaire`,
+  contest:          ()  => 'Votre participation au concours a bien été reçue',
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -47,6 +48,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   group_removed:    UserIcon,
   // CS-2: comment mention
   mention:          PenIcon,
+  contest:          StarIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -72,6 +74,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   group_removed:    '/',
   // CS-2: mention lives in a project card — route to the projects surface (same as project_activity)
   mention:          '/projets',
+  contest:          '/concours',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {
@@ -80,6 +83,7 @@ export function notificationHref(type: NotifType, refId: string | null): string 
   // through the resolver route. It asks the API what the id is and FAILS CLOSED to /projets — the
   // exact destination those notifications have today — when it is not a correction.
   if (type === 'project_activity' && refId) return `/revision/c/${refId}`;
+  if (type === 'contest' && refId) return `/concours/${refId}`;
   return NOTIF_HREF[type];
 }
 

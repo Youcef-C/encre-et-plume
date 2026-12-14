@@ -1,0 +1,259 @@
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  hasPlus18Genre,
+  isWork18Plus,
+  type ContestDetail,
+  type ContestEntriesResponse,
+  type ContestEntryCreated,
+  type ContestEntryFeedback,
+  type ContestEntryItem,
+  type ContestListResponse,
+  type ContestStatus,
+  type ContestSubmissionOptions,
+  type EnterContestRequest,
+} from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { BlocksService } from '../blocks/blocks.service';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { NotificationsService } from '../notifications/notifications.service';
+
+const DEFAULT_LIMIT = 12;
+const MAX_LIMIT = 50;
+const OPTIONS_LIMIT = 100; // ponytail: no pagination on the picker, add a search when someone has more
+const isP2002 = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002';
+const take = (limit?: number) => Math.min(Math.max(limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
+
+type ContestRow = { id: string; endsAt: Date | null; active: boolean; publicVoting: boolean; resultsPublishedAt: Date | null };
+
+/** One definition of « open », shared by the list filter, the status badge, entering and voting. */
+const isOpen = (c: Pick<ContestRow, 'endsAt' | 'active'>) => c.active && (!c.endsAt || c.endsAt > new Date());
+const statusOf = (c: Pick<ContestRow, 'endsAt' | 'active'>): ContestStatus => (isOpen(c) ? 'active' : 'closed');
+
+/**
+ * PUB-7 contest participation. Contest entries are user content: reads apply the visibility gates
+ * (published target, accepted entry, live account, blocks, 18+). PE-6 creates contests and AD-9 judges
+ * them, both on the columns and tables read here.
+ */
+@Injectable()
+export class ContestsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly blocks: BlocksService,
+    private readonly ageGate: AgeGateService,
+    private readonly notifications: NotificationsService,
+  ) {}
+
+  async list(opts: { status?: string; cursor?: string; limit?: number }): Promise<ContestListResponse> {
+    if (opts.status && opts.status !== 'active' && opts.status !== 'closed') throw new BadRequestException('Statut inconnu.');
+    const now = new Date();
+    const where: Prisma.ContestWhereInput =
+      opts.status === 'active'
+        ? { active: true, OR: [{ endsAt: null }, { endsAt: { gt: now } }] }
+        : opts.status === 'closed'
+          ? { OR: [{ active: false }, { endsAt: { lte: now } }] }
+          : {};
+    const n = take(opts.limit);
+    const rows = await this.prisma.contest.findMany({
+      where,
+      orderBy: [{ endsAt: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }],
+      take: n + 1,
+      ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
+    });
+    const page = rows.slice(0, n);
+    const counts = await this.entryCounts(page.map((c) => c.id));
+    return {
+      items: page.map((c) => ({
+        id: c.id, title: c.title, description: c.description, theme: c.theme,
+        deadline: c.endsAt?.toISOString() ?? null, entryCount: counts.get(c.id) ?? 0, status: statusOf(c),
+      })),
+      nextCursor: rows.length > n ? page[n - 1].id : null,
+    };
+  }
+
+  async get(id: string, viewerId: string | undefined): Promise<ContestDetail> {
+    const c = await this.find(id);
+    const [counts, mine] = await Promise.all([
+      this.entryCounts([id]),
+      viewerId ? this.prisma.contestEntry.findFirst({ where: { contestId: id, participantId: viewerId }, select: { id: true } }) : null,
+    ]);
+    return {
+      id: c.id, title: c.title, description: c.description, theme: c.theme,
+      deadline: c.endsAt?.toISOString() ?? null, entryCount: counts.get(id) ?? 0, status: statusOf(c),
+      rules: c.rules, prizes: c.prizes, publicVoting: c.publicVoting,
+      resultsPublished: !!c.resultsPublishedAt, myEntryId: mine?.id ?? null,
+    };
+  }
+
+  /** The caller's own published works (active creator) and illustrations: what they may enter. */
+  async submissionOptions(accountId: string): Promise<ContestSubmissionOptions> {
+    const [works, illustrations] = await Promise.all([
+      this.prisma.work.findMany({
+        where: { publishedAt: { not: null }, creators: { some: { accountId, retiredAt: null } } },
+        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, coverImage: true },
+      }),
+      this.prisma.illustration.findMany({
+        where: { artistId: accountId, publishedAt: { not: null } },
+        orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, image: true },
+      }),
+    ]);
+    return {
+      works: works.map((w) => ({ id: w.id, title: w.title, image: w.coverImage })),
+      illustrations: illustrations.map((i) => ({ id: i.id, title: i.title, image: i.image })),
+    };
+  }
+
+  async enter(accountId: string, contestId: string, dto: EnterContestRequest): Promise<ContestEntryCreated> {
+    const c = await this.find(contestId);
+    if (!isOpen(c)) throw new BadRequestException('Ce concours est clôturé.');
+    if (!!dto.workId === !!dto.illustrationId) throw new BadRequestException('Choisissez une œuvre ou une illustration.');
+    // The submission must be the caller's own and public. Unknown and not-yours answer the same 404.
+    const owned = dto.workId
+      ? await this.prisma.work.findFirst({
+          where: { id: dto.workId, publishedAt: { not: null }, creators: { some: { accountId, retiredAt: null } } },
+          select: { id: true },
+        })
+      : await this.prisma.illustration.findFirst({
+          where: { id: dto.illustrationId, artistId: accountId, publishedAt: { not: null } },
+          select: { id: true },
+        });
+    if (!owned) throw new NotFoundException('Cette participation est introuvable.');
+    let row;
+    try {
+      row = await this.prisma.contestEntry.create({
+        data: { contestId, participantId: accountId, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null },
+        select: { id: true, contestId: true, createdAt: true },
+      });
+    } catch (e) {
+      if (isP2002(e)) throw new ConflictException('Vous participez déjà à ce concours.');
+      throw e;
+    }
+    try {
+      await this.notifications.create({ recipientId: accountId, type: 'contest', refId: contestId, message: `Votre participation à « ${c.title} » a bien été reçue.` });
+    } catch {
+      /* best-effort: the entry is saved */
+    }
+    return { id: row.id, contestId: row.contestId, createdAt: row.createdAt.toISOString() };
+  }
+
+  async entries(contestId: string, viewerId: string | undefined, identityDegraded: boolean, cursor?: string, limit?: number): Promise<ContestEntriesResponse> {
+    const c = await this.find(contestId);
+    const hidden = viewerId ? await this.blocks.hiddenAuthorIds(viewerId) : new Set<string>();
+    const n = take(limit);
+    const results = !!c.resultsPublishedAt;
+    const rows = await this.prisma.contestEntry.findMany({
+      where: { contestId, ...this.visible(), ...(hidden.size ? { participantId: { notIn: [...hidden] } } : {}) },
+      orderBy: results ? [{ rank: { sort: 'asc', nulls: 'last' } }, { id: 'desc' }] : [{ id: 'desc' }],
+      take: n + 1,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      select: {
+        id: true, rank: true, participantId: true,
+        participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true } },
+        work: { select: { id: true, slug: true, title: true, coverImage: true, likeCount: true, audienceRating: true } },
+        illustration: { select: { id: true, title: true, image: true, likeCount: true, genres: true } },
+      },
+    });
+    const more = rows.length > n;
+    let page = rows.slice(0, n);
+    // 18+ gate: a known minor simply does not see those entries; a degraded identity is a 503.
+    const is18 = (r: (typeof page)[number]) => (r.work ? isWork18Plus(r.work.audienceRating) : hasPlus18Genre(r.illustration?.genres ?? []));
+    if (page.some(is18)) {
+      try {
+        await this.ageGate.assertMayView18Plus(viewerId, identityDegraded);
+      } catch (e) {
+        if (!(e instanceof ForbiddenException)) throw e;
+        page = page.filter((r) => !is18(r));
+      }
+    }
+    const ids = page.map((r) => r.id);
+    const [tally, mine] = c.publicVoting
+      ? await Promise.all([
+          this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids } }, _count: { _all: true } }),
+          viewerId ? this.prisma.contestVote.findMany({ where: { entryId: { in: ids }, voterId: viewerId }, select: { entryId: true } }) : [],
+        ])
+      : [[], []];
+    const votes = new Map(tally.map((t) => [t.entryId, t._count._all]));
+    const voted = new Set(mine.map((m) => m.entryId));
+    const items: ContestEntryItem[] = page.map((r) => {
+      const w = r.work;
+      const i = r.illustration;
+      return {
+        id: r.id,
+        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug, avatar: r.participant.avatar },
+        submission: w
+          ? { type: 'work', id: w.id, title: w.title, image: w.coverImage, href: `/oeuvre/${w.slug}`, likes: w.likeCount }
+          : { type: 'illustration', id: i!.id, title: i!.title, image: i!.image, href: `/illustration/${i!.id}`, likes: i!.likeCount },
+        votes: c.publicVoting ? (votes.get(r.id) ?? 0) : null,
+        hasVoted: voted.has(r.id),
+        isOwn: r.participantId === viewerId,
+        rank: results ? r.rank : null,
+      };
+    });
+    return { items, nextCursor: more ? rows[n - 1].id : null };
+  }
+
+  async vote(voterId: string, contestId: string, entryId: string): Promise<void> {
+    const c = await this.find(contestId);
+    const entry = await this.prisma.contestEntry.findFirst({
+      where: { id: entryId, contestId, ...this.visible() },
+      select: { id: true, participantId: true, work: { select: { audienceRating: true } }, illustration: { select: { genres: true } } },
+    });
+    // MC-10: a blocked pair gets the same neutral 404 as an unknown entry.
+    if (!entry || (await this.blocks.isBlockedPair(voterId, entry.participantId))) throw new NotFoundException('Cette participation est introuvable.');
+    if (entry.participantId === voterId) throw new ForbiddenException('Vous ne pouvez pas voter pour votre propre participation.');
+    if (!c.publicVoting || !isOpen(c) || c.resultsPublishedAt) throw new BadRequestException('Le vote du public est fermé pour ce concours.');
+    if (entry.work ? isWork18Plus(entry.work.audienceRating) : hasPlus18Genre(entry.illustration?.genres ?? [])) {
+      await this.ageGate.assertMayView18Plus(voterId);
+    }
+    try {
+      await this.prisma.contestVote.create({ data: { entryId, voterId } });
+    } catch (e) {
+      if (!isP2002(e)) throw e; // already voted: idempotent
+    }
+  }
+
+  async unvote(voterId: string, contestId: string, entryId: string): Promise<void> {
+    await this.prisma.contestVote.deleteMany({ where: { entryId, voterId, entry: { contestId } } }); // idempotent
+  }
+
+  /** Owner-scoped. Internal reviewer notes (`visibleToApplicant: false`) are never selected. */
+  async feedback(accountId: string, contestId: string, entryId: string): Promise<ContestEntryFeedback> {
+    const c = await this.find(contestId);
+    const e = await this.prisma.contestEntry.findFirst({
+      where: { id: entryId, contestId, participantId: accountId },
+      select: {
+        rank: true, scores: true,
+        comments: { where: { visibleToApplicant: true }, orderBy: { id: 'asc' }, take: 100, select: { id: true, body: true, createdAt: true } },
+      },
+    });
+    if (!e) throw new NotFoundException('Cette participation est introuvable.');
+    const out = !!c.resultsPublishedAt;
+    return {
+      comments: e.comments.map((m) => ({ id: m.id, body: m.body, createdAt: m.createdAt.toISOString() })),
+      resultsPublished: out,
+      rank: out ? e.rank : null,
+      scores: out ? (e.scores as Record<string, number> | null) : null,
+    };
+  }
+
+  /** Public-read filter for an entry: accepted, live participant, published submission. */
+  private visible(): Prisma.ContestEntryWhereInput {
+    return {
+      accepted: true,
+      participant: { deletedAt: null },
+      OR: [{ work: { publishedAt: { not: null } } }, { illustration: { publishedAt: { not: null } } }],
+    };
+  }
+
+  private async find(id: string) {
+    const c = await this.prisma.contest.findUnique({ where: { id } });
+    if (!c) throw new NotFoundException('Ce concours est introuvable.');
+    return c;
+  }
+
+  private async entryCounts(ids: string[]): Promise<Map<string, number>> {
+    if (!ids.length) return new Map();
+    const rows = await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { contestId: { in: ids }, ...this.visible() }, _count: { _all: true } });
+    return new Map(rows.map((r) => [r.contestId, r._count._all]));
+  }
+}
