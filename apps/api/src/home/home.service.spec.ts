@@ -1,4 +1,5 @@
 import { HomeService } from './home.service';
+import { RELEASABLE_WORK, ReleasesService } from '../releases/releases.service';
 import { WORK_META_INCLUDE } from '../works/work-meta';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -40,7 +41,7 @@ describe('HomeService', () => {
     };
     // Cache miss on every read so tests exercise the Prisma path deterministically.
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
-    service = new HomeService(prisma as unknown as PrismaService, redis as unknown as RedisService);
+    service = new HomeService(prisma as unknown as PrismaService, redis as unknown as RedisService, new ReleasesService(prisma as unknown as PrismaService));
   });
 
   describe('getFeatured', () => {
@@ -138,7 +139,7 @@ describe('HomeService', () => {
       const result = await service.getScheduledReleases();
 
       expect(prisma.chapter.findMany).toHaveBeenCalledWith({
-        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) }, work: PUBLIC_CONTENT },
+        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) }, work: RELEASABLE_WORK },
         orderBy: { publishAt: 'asc' },
         take: 4,
         include: { work: true },

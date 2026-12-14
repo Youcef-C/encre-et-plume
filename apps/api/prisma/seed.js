@@ -1269,6 +1269,18 @@ async function main() {
     });
   }
 
+  // DR-15: « Mes séries » of the calendar = the favorites' works, followed for their releases too.
+  for (const f of FAVORITES) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: f.accountSlug } });
+    const work = await prisma.work.findUnique({ where: { slug: f.workSlug } });
+    if (!account || !work) continue;
+    await prisma.releaseFollow.upsert({
+      where: { accountId_workId: { accountId: account.id, workId: work.id } },
+      create: { accountId: account.id, workId: work.id },
+      update: {},
+    });
+  }
+
   // DR-11: reading-history/resume fixtures — upsert on the model's own unique key so reseeding
   // never accumulates duplicates or clobbers other accounts' progress.
   for (const rp of READING_PROGRESS) {

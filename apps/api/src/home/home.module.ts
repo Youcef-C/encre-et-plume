@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { HomeController } from './home.controller';
 import { HomeService } from './home.service';
+import { ReleasesService } from '../releases/releases.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
@@ -15,6 +16,6 @@ import { BlocksModule } from '../blocks/blocks.module';
     BlocksModule,
   ],
   controllers: [HomeController],
-  providers: [HomeService, PrismaService, RedisService, OptionalSessionGuard],
+  providers: [HomeService, ReleasesService, PrismaService, RedisService, OptionalSessionGuard],
 })
 export class HomeModule {}

@@ -1695,3 +1695,19 @@ export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAcc
 
 export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
   request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });
+
+// ─── Release calendar (DR-15) ─────────────────────────────────────────────────
+import type { ReleaseFollowState, ReleasesResponse } from '@encre-et-plume/shared';
+
+export const getReleases = (q: { from: string; to: string; scope: 'all' | 'mine'; genre: string[]; format: string[] }): Promise<ReleasesResponse> => {
+  const p = new URLSearchParams({ from: q.from, to: q.to, scope: q.scope });
+  if (q.genre.length) p.set('genre', q.genre.join(','));
+  if (q.format.length) p.set('format', q.format.join(','));
+  return request<ReleasesResponse>(`/releases?${p}`);
+};
+
+export const getReleaseFollow = (slug: string): Promise<ReleaseFollowState> =>
+  request<ReleaseFollowState>(`/works/${encodeURIComponent(slug)}/release-follow`);
+
+export const setReleaseFollow = (slug: string, on: boolean): Promise<void> =>
+  request<void>(`/works/${encodeURIComponent(slug)}/release-follow`, { method: on ? 'POST' : 'DELETE' });

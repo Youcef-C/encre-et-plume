@@ -15,6 +15,7 @@ import { RedisService } from '../redis/redis.service';
 import { RANKING_ORDER_BY, toRankingRow } from '../ranking/ranking.util';
 import { WORK_META_INCLUDE, workMeta } from '../works/work-meta';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { ReleasesService } from '../releases/releases.service';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 invalidates on like events.
 
@@ -31,6 +32,7 @@ export class HomeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly releases: ReleasesService,
   ) {}
 
   async getFeatured(): Promise<FeaturedWork[]> {
@@ -85,12 +87,7 @@ export class HomeService {
 
   async getScheduledReleases(): Promise<ScheduledRelease[]> {
     return this.cached('home:scheduled', async () => {
-      const chapters = await this.prisma.chapter.findMany({
-        where: { status: 'scheduled', publishAt: { gt: new Date() }, work: PUBLIC_CONTENT },
-        orderBy: { publishAt: 'asc' },
-        take: 4,
-        include: { work: true },
-      });
+      const chapters = await this.releases.upcoming(4); // DR-15: the calendar's own visibility rules
       return chapters.map((c) => ({
         id: c.id,
         workId: c.workId,

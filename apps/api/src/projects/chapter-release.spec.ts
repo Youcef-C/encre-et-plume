@@ -21,8 +21,9 @@ describe('releaseChapter', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       project: { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      work: { update: jest.fn().mockResolvedValue({}) },
+      work: { update: jest.fn().mockResolvedValue({}), findFirst: jest.fn().mockResolvedValue({ id: 'work-1' }) },
       favorite: { findMany: jest.fn().mockResolvedValue([]) },
+      releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'cr-1' }]) },
     };
   });
@@ -36,6 +37,15 @@ describe('releaseChapter', () => {
       data: { status: 'published' },
     });
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 4 } });
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('AD-4: a moderation-hidden work still flips online but is not announced nor auto-scheduled', async () => {
+    prisma.work.findFirst.mockResolvedValue(null);
+    await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }));
+    expect(prisma.work.findFirst).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: { not: null }, moderationStatus: 'visible' }, select: { id: true } });
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(1); // the flip only: no announce claim
+    expect(prisma.favorite.findMany).not.toHaveBeenCalled();
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
@@ -60,6 +70,16 @@ describe('releaseChapter', () => {
       { recipientId: 'acc-last', type: 'release', refId: 'ch-1' },
       { idempotencyKey: 'release-ch-1-acc-last' },
     );
+  });
+
+  it('DR-15: release followers are told once (deduped vs favorites, creators and blocked pairs)', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published' }));
+    prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'both' }]);
+    prisma.releaseFollow.findMany.mockResolvedValue([{ id: 'r-1', accountId: 'both' }, { id: 'r-2', accountId: 'rf-only' }, { id: 'r-3', accountId: 'cr-1' }, { id: 'r-4', accountId: 'blocked' }]);
+    audience.blockedPairIds.mockResolvedValue(new Set(['blocked']));
+    await releaseChapter(prisma, queue as never, audience, job());
+    expect(queue.enqueue.mock.calls.map((c) => c[2].recipientId).sort()).toEqual(['both', 'rf-only']);
+    expect(prisma.releaseFollow.findMany.mock.calls[0][0].where).toEqual({ workId: 'work-1', account: { deletedAt: null } });
   });
 
   it('also tells the creators followers, once each: no duplicate with favorites, no blocked pair, no creator, no soft-deleted account', async () => {

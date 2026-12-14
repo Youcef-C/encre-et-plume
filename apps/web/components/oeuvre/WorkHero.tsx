@@ -118,6 +118,29 @@ export default function WorkHero({
     };
   }, [account, work.slug]);
 
+  // DR-15: « Suivre les sorties » (ReleaseFollow), shared with the calendar's per-work toggle.
+  const [followsReleases, setFollowsReleases] = useState(false);
+  const [followError, setFollowError] = useState(false);
+  useEffect(() => {
+    setFollowsReleases(false);
+    if (!account) return;
+    let cancelled = false;
+    api.getReleaseFollow(work.slug).then((r) => !cancelled && setFollowsReleases(r.following)).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [account, work.slug]);
+  const toggleReleaseFollow = () => {
+    if (!account) return trigger(); // signed out: the shared redirect to sign-in
+    const next = !followsReleases;
+    setFollowsReleases(next);
+    setFollowError(false);
+    api.setReleaseFollow(work.slug, next).catch(() => {
+      setFollowsReleases(!next);
+      setFollowError(true);
+    });
+  };
+
   const like = useReaction({
     targetType: 'work',
     targetId: work.slug,
@@ -255,9 +278,9 @@ export default function WorkHero({
                     <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
                     <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
                     {menuRule}
-                    <MenuItem onClick={() => { close(); trigger(); }}>
+                    <MenuItem onClick={() => { close(); toggleReleaseFollow(); }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                        Suivre les sorties<span style={menuHint}>notification</span>
+                        {followsReleases ? 'Ne plus suivre les sorties' : 'Suivre les sorties'}<span style={menuHint}>notification</span>
                       </span>
                     </MenuItem>
                     <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
@@ -275,6 +298,12 @@ export default function WorkHero({
           {notice && (
             <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--bar-soft)', fontWeight: 700 }}>
               Bientôt disponible
+            </p>
+          )}
+
+          {followError && (
+            <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
+              Impossible de modifier le suivi des sorties, réessayez.
             </p>
           )}
 
