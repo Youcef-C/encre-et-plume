@@ -8,7 +8,7 @@ import UsersAdmin from '../components/admin/UsersAdmin';
 import AdminNav from '../components/admin/AdminNav';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn(), getAdminReportCounts: vi.fn() }));
+const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -33,6 +33,7 @@ beforeEach(() => {
   api.getAdminUsers.mockReset().mockResolvedValue(PAGE);
   api.changeUserRole.mockReset();
   api.getAdminReportCounts.mockReset().mockResolvedValue({ a_traiter: 3, en_cours: 0, resolu: 0 });
+  api.getAdminEditorAccountCounts.mockReset().mockResolvedValue({ pending: 2 });
 });
 
 const navAs = (role: UserRole) =>

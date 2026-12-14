@@ -24,9 +24,10 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   group_removed:    (n) => `Vous ne faites plus partie d'un groupe de ${n}`,
   // CS-2: mentioned via @name in a card comment (fallback when message override is absent)
   mention:          (n) => `${n} vous mentionne dans un commentaire`,
+  contest:          ()  => 'Votre participation au concours a bien été reçue',
   // PUB-3: new review (fallback when the message override is absent)
   review:           (n) => `${n} a laissé un avis sur votre œuvre`,
-  contest:          ()  => 'Votre participation au concours a bien été reçue',
+  editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -50,8 +51,9 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   group_removed:    UserIcon,
   // CS-2: comment mention
   mention:          PenIcon,
-  review:           PenIcon,
   contest:          StarIcon,
+  review:           PenIcon,
+  editor_verification: PenIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -77,8 +79,9 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   group_removed:    '/',
   // CS-2: mention lives in a project card — route to the projects surface (same as project_activity)
   mention:          '/projets',
-  review:           '/notifications',
   contest:          '/concours',
+  review:           '/notifications',
+  editor_verification: '/espace-editeur',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

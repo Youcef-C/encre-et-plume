@@ -53,5 +53,5 @@ export * from './news.js';
 export * from './contests.js';
 
 export * from './comments.js';
-export * from './reviews.js';
 export * from './editor-verification.js';
+export * from './reviews.js';

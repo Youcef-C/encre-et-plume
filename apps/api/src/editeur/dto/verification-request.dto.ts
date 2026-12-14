@@ -1,8 +1,9 @@
 import { Transform } from 'class-transformer';
 import { IsOptional, IsString, IsUrl, Matches, MaxLength } from 'class-validator';
 
-// Relies on the global ValidationPipe({ whitelist: true, transform: true }). Every text field is trimmed
-// BEFORE validation, so a whitespace-only house name is rejected instead of stored as ''.
+// The global ValidationPipe (main.ts) has no `transform`, so these @Transform decorators only run when a DTO
+// goes through plainToInstance (the spec). In production the @Matches(/\S/) check rejects a blank house name
+// and EditeurService.request() trims every field before storing.
 const trim = () => Transform(({ value }) => (typeof value === 'string' ? value.trim() : value));
 
 export class VerificationRequestDto {
