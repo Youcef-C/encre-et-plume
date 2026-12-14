@@ -21,6 +21,7 @@ import { AccountErasureProcessor } from '../queue/processors/account-erasure.pro
 import { MediaService } from '../media/media.service';
 import { CommentsService } from '../comments/comments.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -51,7 +52,7 @@ beforeAll(async () => {
     dbAvailable = false;
   }
   if (!dbAvailable) {
-    console.warn('rgpd.integration: Encre & Plume database unreachable, skipping');
+    dbUnreachable('rgpd.integration');
     return;
   }
   const account = (name: string, slug: string) =>

@@ -10,6 +10,7 @@ process.env['DATABASE_URL'] = (
 ).replace('localhost:5433', 'localhost:5436');
 
 import { TrendsService } from './trends.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -38,7 +39,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('trends.integration: database unreachable, skipping');
+    dbUnreachable('trends.integration');
     return;
   }
   const mk = (k: string, extra = {}) =>

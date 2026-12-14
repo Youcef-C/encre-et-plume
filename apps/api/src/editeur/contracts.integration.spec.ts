@@ -13,6 +13,7 @@ process.env['DATABASE_URL'] = (
 
 import { ContractsService } from './contracts.service';
 import { TalentsService } from './talents.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -40,7 +41,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('contracts.integration: database unreachable, skipping');
+    dbUnreachable('contracts.integration');
     return;
   }
   editorId = await account('editor', { role: 'editor', verified: true });

@@ -15,6 +15,7 @@ import { applyPaymentEvent, renewLapsedSimulated, snapshotSplit } from './ledger
 import { MembersService } from '../projects/members.service';
 import { SubscriptionsService } from './subscriptions.service';
 import { isActiveSupporter } from './entitlement';
+import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] =
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
@@ -62,7 +63,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('payments.integration: database unreachable — skipping');
+    dbUnreachable('payments.integration');
     return;
   }
   const account = (name: string) =>

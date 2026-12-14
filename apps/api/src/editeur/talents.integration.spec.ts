@@ -11,6 +11,7 @@ process.env['DATABASE_URL'] = (
 ).replace('localhost:5433', 'localhost:5436');
 
 import { TalentsService } from './talents.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -47,7 +48,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('talents.integration: database unreachable, skipping');
+    dbUnreachable('talents.integration');
     return;
   }
   const viewer = await account('viewer', { role: 'editor', verified: true });

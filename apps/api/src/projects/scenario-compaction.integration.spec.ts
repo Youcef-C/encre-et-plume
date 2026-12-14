@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import * as Y from 'yjs';
 import { COMPACTION_IDLE_MS, compactDocument } from './scenario-compaction';
+import { dbUnreachable } from '../prisma/db-gate';
 
 // Direct connection: the pooled pgbouncer URL is transaction-mode and this suite creates/destroys rows.
 process.env['DATABASE_URL'] =
@@ -41,7 +42,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('scenario-compaction.integration: database unreachable — skipping');
+    dbUnreachable('scenario-compaction.integration');
     return;
   }
 

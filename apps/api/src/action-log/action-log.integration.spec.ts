@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
+import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] =
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
@@ -23,7 +24,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('action-log.integration: database unreachable, skipping');
+    dbUnreachable('action-log.integration');
     return;
   }
   const account = (slug: string, role: 'utilisateur' | 'admin' = 'utilisateur') =>

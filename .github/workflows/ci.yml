@@ -185,9 +185,12 @@ jobs:
       # AD-10: the logic that lives in the database (the action-log triggers, the F-14 export and erasure on the
       # real schema) is only provable on Postgres. The *.integration.spec.ts files skip when no database is
       # reachable, so the unit job never ran them; here the migrated test database is up (DIRECT_DATABASE_URL
-      # above). Once, on shard 1, before Playwright: they clean up their own tagged fixtures.
+      # above). Once, on shard 1, before Playwright: they clean up their own tagged fixtures. REQUIRE_DB=1 turns
+      # an unreachable database into a failure here (src/prisma/db-gate.ts), never a green step that ran nothing.
       - name: DB integration specs (shard 1)
         if: steps.webcheck.outputs.ok == 'true' && matrix.shard == 1
+        env:
+          REQUIRE_DB: '1'
         run: pnpm --filter api exec jest --runInBand 'integration\.spec\.ts$'
 
       # MC-1/MC-2: trouver.spec.ts and appels.spec.ts sign in as a real seeded account
