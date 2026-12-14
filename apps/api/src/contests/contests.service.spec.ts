@@ -1,0 +1,273 @@
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ContestsService } from './contests.service';
+import type { PrismaService } from '../prisma/prisma.service';
+import type { BlocksService } from '../blocks/blocks.service';
+import type { AgeGateService } from '../age-gate/age-gate.service';
+import type { NotificationsService } from '../notifications/notifications.service';
+
+const FUTURE = new Date(Date.now() + 86_400_000);
+const PAST = new Date(Date.now() - 86_400_000);
+const contest = (over: Record<string, unknown> = {}) => ({
+  id: 'c1', title: 'Prix', description: null, theme: null, rules: null, prizes: [], endsAt: FUTURE, active: true,
+  publicVoting: false, resultsPublishedAt: null, ...over,
+});
+const entryRow = (over: Record<string, unknown> = {}) => ({
+  id: 'e1', rank: null, participantId: 'p1',
+  participant: { id: 'p1', displayName: 'Mei', profileSlug: 'mei', avatar: null },
+  work: { id: 'w1', slug: 'w', title: 'Œuvre', coverImage: null, likeCount: 3, audienceRating: 'Tous publics' },
+  illustration: null, ...over,
+});
+
+function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boolean } = {}) {
+  const prisma = {
+    contest: {
+      findFirst: jest.fn().mockResolvedValue('contest' in opts ? opts.contest : contest()),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    contestEntry: {
+      create: jest.fn().mockResolvedValue({ id: 'e1', contestId: 'c1', createdAt: new Date('2026-12-01T00:00:00Z') }),
+      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest.fn().mockResolvedValue(null),
+      groupBy: jest.fn().mockResolvedValue([]),
+    },
+    contestVote: {
+      create: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      groupBy: jest.fn().mockResolvedValue([]),
+      findMany: jest.fn().mockResolvedValue([]),
+    },
+    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }), findMany: jest.fn().mockResolvedValue([]) },
+    illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }), findMany: jest.fn().mockResolvedValue([]) },
+  };
+  const blocks = {
+    hiddenAuthorIds: jest.fn().mockResolvedValue(new Set(opts.blocked ?? [])),
+    isBlockedPair: jest.fn().mockResolvedValue(false),
+  };
+  const ageGate = {
+    assertMayView18Plus: jest.fn().mockImplementation(async () => {
+      if (opts.ageForbidden) throw new ForbiddenException('18+');
+    }),
+  };
+  const notifications = { create: jest.fn().mockResolvedValue(null) };
+  const service = new ContestsService(
+    prisma as unknown as PrismaService,
+    blocks as unknown as BlocksService,
+    ageGate as unknown as AgeGateService,
+    notifications as unknown as NotificationsService,
+  );
+  return { service, prisma, blocks, ageGate, notifications };
+}
+
+describe('ContestsService.enter', () => {
+  it('rejects a closed contest, server-side', async () => {
+    const { service, prisma } = build({ contest: contest({ endsAt: PAST }) });
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(BadRequestException);
+    expect(prisma.contestEntry.create).not.toHaveBeenCalled();
+  });
+
+  it('rejects zero or two submissions', async () => {
+    const { service } = build();
+    await expect(service.enter('a', 'c1', {})).rejects.toThrow(BadRequestException);
+    await expect(service.enter('a', 'c1', { workId: 'w1', illustrationId: 'i1' })).rejects.toThrow(BadRequestException);
+  });
+
+  it('404s a work the caller is not an active creator of, or that is not published', async () => {
+    const { service, prisma } = build();
+    prisma.work.findFirst.mockResolvedValue(null);
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(NotFoundException);
+    expect(prisma.work.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: 'w1', publishedAt: { not: null }, creators: { some: { accountId: 'a', retiredAt: null } } }) }),
+    );
+  });
+
+  it('404s an illustration that is not the caller\'s own published piece', async () => {
+    const { service, prisma } = build();
+    prisma.illustration.findFirst.mockResolvedValue(null);
+    await expect(service.enter('a', 'c1', { illustrationId: 'i1' })).rejects.toThrow(NotFoundException);
+    expect(prisma.illustration.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'i1', artistId: 'a', publishedAt: { not: null } } }),
+    );
+  });
+
+  it('creates the entry for the session account and notifies them', async () => {
+    const { service, prisma, notifications } = build();
+    const out = await service.enter('a', 'c1', { workId: 'w1' });
+    expect(prisma.contestEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: { contestId: 'c1', participantId: 'a', workId: 'w1', illustrationId: null } }));
+    expect(out).toEqual({ id: 'e1', contestId: 'c1', createdAt: '2026-12-01T00:00:00.000Z' });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a', type: 'contest', refId: 'c1' }));
+  });
+
+  it('answers 409 to a second entry (P2002)', async () => {
+    const { service, prisma } = build();
+    prisma.contestEntry.create.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
+  });
+});
+
+describe('ContestsService.entries visibility', () => {
+  it('only reads accepted, published, non-deleted entries and drops blocked participants', async () => {
+    const { service, prisma } = build({ blocked: ['bad'] });
+    await service.entries('c1', 'viewer', false);
+    const where = prisma.contestEntry.findMany.mock.calls[0][0].where;
+    expect(where).toMatchObject({ contestId: 'c1', accepted: true, participant: { deletedAt: null }, participantId: { notIn: ['bad'] } });
+    expect(JSON.stringify(where)).toContain('publishedAt');
+  });
+
+  it('hides 18+ entries from a minor but keeps the rest', async () => {
+    const { service, prisma } = build({ ageForbidden: true });
+    prisma.contestEntry.findMany.mockResolvedValue([
+      entryRow({ id: 'e1' }),
+      entryRow({ id: 'e2', work: { ...entryRow().work, audienceRating: '18+' } }),
+    ]);
+    const out = await service.entries('c1', 'kid', false);
+    expect(out.items.map((i) => i.id)).toEqual(['e1']);
+  });
+
+  it('does not run the age check when nothing on the page is 18+', async () => {
+    const { service, prisma, ageGate } = build();
+    prisma.contestEntry.findMany.mockResolvedValue([entryRow()]);
+    await service.entries('c1', undefined, false);
+    expect(ageGate.assertMayView18Plus).not.toHaveBeenCalled();
+  });
+
+  it('ignores votes of soft-deleted accounts in the tally', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }) });
+    prisma.contestEntry.findMany.mockResolvedValue([entryRow()]);
+    await service.entries('c1', undefined, false);
+    expect(prisma.contestVote.groupBy.mock.calls[0][0].where).toMatchObject({ voter: { deletedAt: null } });
+  });
+
+  it('serves vote tallies only with public voting, and ranks only after results', async () => {
+    const off = build();
+    off.prisma.contestEntry.findMany.mockResolvedValue([entryRow({ rank: 1 })]);
+    const a = await off.service.entries('c1', undefined, false);
+    expect(a.items[0]).toMatchObject({ votes: null, rank: null });
+
+    const on = build({ contest: contest({ publicVoting: true, resultsPublishedAt: PAST }) });
+    on.prisma.contestEntry.findMany.mockResolvedValue([entryRow({ rank: 1 })]);
+    on.prisma.contestVote.groupBy.mockResolvedValue([{ entryId: 'e1', _count: { _all: 4 } }]);
+    const b = await on.service.entries('c1', undefined, false);
+    expect(b.items[0]).toMatchObject({ votes: 4, rank: 1 });
+  });
+});
+
+describe('ContestsService.vote', () => {
+  const entry = (over = {}) => ({ id: 'e1', participantId: 'p1', work: { audienceRating: 'Tous publics' }, illustration: null, ...over });
+
+  it('refuses when public voting is off, the contest is closed or results are out', async () => {
+    for (const c of [contest(), contest({ publicVoting: true, endsAt: PAST }), contest({ publicVoting: true, resultsPublishedAt: PAST })]) {
+      const { service, prisma } = build({ contest: c });
+      prisma.contestEntry.findFirst.mockResolvedValue(entry());
+      await expect(service.vote('v', 'c1', 'e1')).rejects.toThrow(BadRequestException);
+    }
+  });
+
+  it('refuses a vote on your own entry', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }) });
+    prisma.contestEntry.findFirst.mockResolvedValue(entry({ participantId: 'v' }));
+    await expect(service.vote('v', 'c1', 'e1')).rejects.toThrow(ForbiddenException);
+    expect(prisma.contestVote.create).not.toHaveBeenCalled();
+  });
+
+  it('404s an unknown entry and a blocked pair', async () => {
+    const a = build({ contest: contest({ publicVoting: true }) });
+    await expect(a.service.vote('v', 'c1', 'e1')).rejects.toThrow(NotFoundException);
+    const b = build({ contest: contest({ publicVoting: true }) });
+    b.prisma.contestEntry.findFirst.mockResolvedValue(entry());
+    b.blocks.isBlockedPair.mockResolvedValue(true);
+    await expect(b.service.vote('v', 'c1', 'e1')).rejects.toThrow(NotFoundException);
+  });
+
+  it('refuses a vote on an 18+ entry for a minor', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }), ageForbidden: true });
+    prisma.contestEntry.findFirst.mockResolvedValue(entry({ work: { audienceRating: '18+' } }));
+    await expect(service.vote('v', 'c1', 'e1')).rejects.toThrow(ForbiddenException);
+    expect(prisma.contestVote.create).not.toHaveBeenCalled();
+  });
+
+  it('unvote follows the same gate: closed, voting off or results out all refuse', async () => {
+    for (const c of [contest(), contest({ publicVoting: true, endsAt: PAST }), contest({ publicVoting: true, resultsPublishedAt: PAST })]) {
+      const { service, prisma } = build({ contest: c });
+      await expect(service.unvote('v', 'c1', 'e1')).rejects.toThrow(BadRequestException);
+      expect(prisma.contestVote.deleteMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is idempotent on a repeated vote (P2002) and on unvote', async () => {
+    const { service, prisma } = build({ contest: contest({ publicVoting: true }) });
+    prisma.contestEntry.findFirst.mockResolvedValue(entry());
+    prisma.contestVote.create.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    await expect(service.vote('v', 'c1', 'e1')).resolves.toBeUndefined();
+    await expect(service.unvote('v', 'c1', 'e1')).resolves.toBeUndefined();
+    expect(prisma.contestVote.deleteMany).toHaveBeenCalledWith({ where: { entryId: 'e1', voterId: 'v', entry: { contestId: 'c1' } } });
+  });
+});
+
+describe('ContestsService.feedback', () => {
+  it('is owner-scoped and returns only applicant-visible comments', async () => {
+    const { service, prisma } = build();
+    prisma.contestEntry.findFirst.mockResolvedValue({
+      rank: 2, scores: { Dessin: 8 },
+      comments: [{ id: 'm1', body: 'Beau trait', createdAt: new Date('2026-12-02T00:00:00Z') }],
+    });
+    const out = await service.feedback('a', 'c1', 'e1');
+    expect(prisma.contestEntry.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'e1', contestId: 'c1', participantId: 'a' } }),
+    );
+    expect(JSON.stringify(prisma.contestEntry.findFirst.mock.calls[0][0].select.comments)).toContain('visibleToApplicant');
+    expect(out.comments).toHaveLength(1);
+    expect(out).toMatchObject({ resultsPublished: false, rank: null, scores: null });
+  });
+
+  it('shows rank and scores once results are published', async () => {
+    const { service, prisma } = build({ contest: contest({ resultsPublishedAt: PAST }) });
+    prisma.contestEntry.findFirst.mockResolvedValue({ rank: 2, scores: { Dessin: 8 }, comments: [] });
+    expect(await service.feedback('a', 'c1', 'e1')).toMatchObject({ resultsPublished: true, rank: 2, scores: { Dessin: 8 } });
+  });
+
+  it('404s someone else\'s entry', async () => {
+    const { service } = build();
+    await expect(service.feedback('a', 'c1', 'e1')).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('ContestsService.list / get', () => {
+  it('filters active vs closed on the same open predicate and reports status', async () => {
+    const { service, prisma } = build();
+    prisma.contest.findMany.mockResolvedValue([{ ...contest(), id: 'c1' }, { ...contest({ endsAt: PAST }), id: 'c2' }]);
+    prisma.contestEntry.groupBy.mockResolvedValue([{ contestId: 'c1', _count: { _all: 812 } }]);
+    const out = await service.list({ status: 'active' });
+    expect(prisma.contest.findMany.mock.calls[0][0].where).toMatchObject({ active: true });
+    expect(out.items.map((i) => [i.id, i.status, i.entryCount])).toEqual([['c1', 'active', 812], ['c2', 'closed', 0]]);
+  });
+
+  it('rejects an unknown status', async () => {
+    await expect(build().service.list({ status: 'nope' })).rejects.toThrow(BadRequestException);
+  });
+
+  it('404s an unknown contest, and only ever reads published ones (drafts are 404)', async () => {
+    await expect(build({ contest: null }).service.get('c1', undefined)).rejects.toThrow(NotFoundException);
+    const { service, prisma } = build();
+    await service.get('c1', undefined);
+    expect(prisma.contest.findFirst).toHaveBeenCalledWith({ where: { id: 'c1', publishedAt: { not: null } } });
+    await service.list({});
+    expect(prisma.contest.findMany.mock.calls[0][0].where).toMatchObject({ publishedAt: { not: null } });
+  });
+
+  it('lists closed contests newest-ended first', async () => {
+    const { service, prisma } = build();
+    await service.list({ status: 'closed' });
+    expect(prisma.contest.findMany.mock.calls[0][0].orderBy[0]).toEqual({ endsAt: { sort: 'desc', nulls: 'last' } });
+  });
+
+  it('does not count 18+ entries for a minor, but counts everything for a visitor', async () => {
+    const minor = build({ ageForbidden: true });
+    minor.prisma.contest.findMany.mockResolvedValue([contest()]);
+    await minor.service.list({ viewerId: 'kid' });
+    expect(JSON.stringify(minor.prisma.contestEntry.groupBy.mock.calls[0][0].where)).toContain('18+');
+    const visitor = build({ ageForbidden: true });
+    visitor.prisma.contest.findMany.mockResolvedValue([contest()]);
+    await visitor.service.list({});
+    expect(JSON.stringify(visitor.prisma.contestEntry.groupBy.mock.calls[0][0].where)).not.toContain('18+');
+  });
+});

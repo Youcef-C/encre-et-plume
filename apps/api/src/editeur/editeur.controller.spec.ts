@@ -1,0 +1,18 @@
+import 'reflect-metadata';
+import { Reflector } from '@nestjs/core';
+import { EditeurController } from './editeur.controller';
+import { ROLES_KEY } from '../auth/decorators/roles.decorator';
+
+describe('EditeurController guard stack', () => {
+  const r = new Reflector();
+  const proto = EditeurController.prototype;
+
+  it('defaults to verified editors for any route', () => {
+    expect(r.get(ROLES_KEY, EditeurController)).toEqual(['editor']);
+  });
+
+  it('opts out only the two verification routes, explicitly', () => {
+    expect(r.getAllAndOverride(ROLES_KEY, [proto.access, EditeurController])).toEqual([]);
+    expect(r.getAllAndOverride(ROLES_KEY, [proto.request, EditeurController])).toEqual([]);
+  });
+});

@@ -65,7 +65,7 @@ export class CatalogService {
   /** GET /contests/active — the current active contest banner, or null if none. */
   async getActiveContest(): Promise<ActiveContest | null> {
     const [contest] = await this.prisma.contest.findMany({
-      where: { active: true },
+      where: { active: true, publishedAt: { not: null } },
       orderBy: { createdAt: 'desc' },
       take: 1,
     });

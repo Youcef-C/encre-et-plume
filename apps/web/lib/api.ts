@@ -47,6 +47,14 @@ import type {
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
   FollowersResponse,
+  ContestDetail,
+  ContestEntriesResponse,
+  ContestEntryCreated,
+  ContestEntryFeedback,
+  ContestListResponse,
+  ContestStatus,
+  ContestSubmissionOptions,
+  EnterContestRequest,
   ShareMeta,
   ShareTargetType,
 } from '@encre-et-plume/shared';
@@ -1506,6 +1514,35 @@ export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {})
 
 export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
 
+// PUB-7: contests. Reads are public; entering, voting and feedback use the session account.
+export const getContests = (opts: { status?: ContestStatus; cursor?: string } = {}): Promise<ContestListResponse> => {
+  const q = new URLSearchParams();
+  if (opts.status) q.set('status', opts.status);
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  const qs = q.toString();
+  return request<ContestListResponse>(`/contests${qs ? `?${qs}` : ''}`);
+};
+
+export const getContest = (id: string): Promise<ContestDetail> => request<ContestDetail>(`/contests/${encodeURIComponent(id)}`);
+
+export const getContestEntries = (id: string, opts: { cursor?: string } = {}): Promise<ContestEntriesResponse> =>
+  request<ContestEntriesResponse>(`/contests/${encodeURIComponent(id)}/entries${opts.cursor ? `?cursor=${encodeURIComponent(opts.cursor)}` : ''}`);
+
+export const getContestSubmissionOptions = (): Promise<ContestSubmissionOptions> =>
+  request<ContestSubmissionOptions>('/contests/submission-options');
+
+export const enterContest = (id: string, body: EnterContestRequest): Promise<ContestEntryCreated> =>
+  request<ContestEntryCreated>(`/contests/${encodeURIComponent(id)}/entries`, { method: 'POST', body: JSON.stringify(body) });
+
+export const voteContestEntry = (id: string, entryId: string): Promise<void> =>
+  request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/vote`, { method: 'POST' });
+
+export const unvoteContestEntry = (id: string, entryId: string): Promise<void> =>
+  request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/vote`, { method: 'DELETE' });
+
+export const getContestEntryFeedback = (id: string, entryId: string): Promise<ContestEntryFeedback> =>
+  request<ContestEntryFeedback>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/feedback`);
+
 // ─── PUB-2 comments ───────────────────────────────────────────────────────────
 import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
 
@@ -1520,3 +1557,11 @@ export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
 
 export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
+
+// ─── PE-1 editor space access ─────────────────────────────────────────────────
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+
+export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
+
+export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
+  request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });

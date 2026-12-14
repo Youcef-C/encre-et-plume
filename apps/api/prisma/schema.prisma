@@ -47,6 +47,7 @@ enum NotifType {
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
   review // PUB-3: a new review on your work
+  contest // PUB-7: your contest entry was received
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -147,6 +148,8 @@ model Account {
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
   watchlist                  WatchlistItem[] // DR-8: saved "Ma liste" works (reads + remove only; DR-9 owns the add)
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
+  editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
+  editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -157,6 +160,9 @@ model Account {
   following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
   followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
   articles                   Article[] // PUB-8: news articles authored by this account
+  contestEntries             ContestEntry[]            @relation("ContestParticipant") // PUB-7
+  contestVotes               ContestVote[]             @relation("ContestVoter") // PUB-7
+  organizedContests          Contest[]                 @relation("ContestOrganizer") // PUB-7 / PE-6
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -623,6 +629,7 @@ model Work {
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
   createdAt          DateTime  @default(now())
   chapters           Chapter[]
+  contestEntries     ContestEntry[] // PUB-7
 
   // ── DR-2: catalog facet columns ──────────────────────────────────────────
   themes         String[]     @default([]) // CATALOG_THEMES subset (OR-in filter)
@@ -1034,7 +1041,69 @@ model Contest {
   createdAt DateTime  @default(now())
   articles  Article[]
 
+  // ── PUB-7: participation. PE-6 (editors launch contests) fills organizerId/rules/publicVoting,
+  // AD-9 (administration) fills ContestEntry.rank/scores, comments and resultsPublishedAt. ──
+  description        String?
+  rules              String?
+  organizerId        String?        @db.Uuid
+  organizer          Account?       @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
+  publicVoting       Boolean        @default(false)
+  publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
+  resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  entries            ContestEntry[]
+
   @@index([active])
+  @@index([organizerId])
+}
+
+// One entry per participant per contest; the submission is a published work OR illustration.
+model ContestEntry {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  contestId      String                @db.Uuid
+  contest        Contest               @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  participantId  String                @db.Uuid
+  participant    Account               @relation("ContestParticipant", fields: [participantId], references: [id])
+  workId         String?               @db.Uuid
+  work           Work?                 @relation(fields: [workId], references: [id], onDelete: Cascade)
+  illustrationId String?               @db.Uuid
+  illustration   Illustration?         @relation(fields: [illustrationId], references: [id], onDelete: Cascade)
+  accepted       Boolean               @default(true) // AD-9 can reject an entry
+  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set
+  scores         Json? // AD-9: { criterion: score }, same rule
+  createdAt      DateTime              @default(now())
+  votes          ContestVote[]
+  comments       ContestEntryComment[]
+
+  @@unique([contestId, participantId]) // also indexes contestId (prefix)
+  @@unique([contestId, workId]) // co-creators cannot enter the same work twice
+  @@unique([contestId, illustrationId])
+  @@index([participantId])
+  @@index([workId])
+  @@index([illustrationId])
+}
+
+model ContestVote {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  entryId   String       @db.Uuid
+  entry     ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  voterId   String       @db.Uuid
+  voter     Account      @relation("ContestVoter", fields: [voterId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([entryId, voterId])
+  @@index([voterId])
+}
+
+// AD-9 writes these; PUB-7 serves only the ones flagged for the applicant.
+model ContestEntryComment {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  entryId            String       @db.Uuid
+  entry              ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  body               String
+  visibleToApplicant Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+
+  @@index([entryId])
 }
 
 // ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
@@ -1115,6 +1184,7 @@ model Illustration {
   contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
   soutien         Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
 
+  contestEntries ContestEntry[] // PUB-7
   collections IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
 
   @@index([publishedAt])
@@ -1718,4 +1788,27 @@ model CommentHeart {
 
   @@id([commentId, accountId])
   @@index([accountId])
+}
+
+// ── PE-1: editor verification requests ───────────────────────────────────────
+// An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
+// Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
+// At most one pending row per account (partial unique index in the migration).
+model EditorVerificationRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  accountId    String    @db.Uuid
+  account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
+  houseName    String // the maison
+  website      String?
+  message      String?
+  status       String    @default("pending") // pending | approved | rejected
+  createdAt    DateTime  @default(now())
+  decidedAt    DateTime?
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("EditorVerifDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote String?
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt]) // AD-3 queue listing
+  @@index([decidedById])
 }
