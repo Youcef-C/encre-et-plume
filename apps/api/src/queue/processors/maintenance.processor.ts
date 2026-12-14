@@ -14,6 +14,8 @@ import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
+import { publishDueArticles } from '../../news/articles-admin.service';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -64,7 +66,18 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // A time-bucketed job id: a job that exhausted its attempts stays in BullMQ's failed set under its id, and
     // re-adding that same id would be a silent no-op. Each sweep window gets a fresh id; per-entrant guards make a re-run harmless.
     const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
-    for (const c of due) await this.queueService.enqueue('notifications-fanout', 'contest-results', { contestId: c.id, bucket }, { idempotencyKey: `contest-results-${c.id}-${bucket}` });
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', CONTEST_RESULTS_JOB, { contestId: c.id, bucket }, { idempotencyKey: contestResultsJobId(c.id, bucket) });
+    return due.length;
+  }
+
+  /** AD-9: a published contest whose deadline passed (it closed by itself, or an explicit close whose fan-out was lost) and was never announced. */
+  private async reannounceContestClosures(): Promise<number> {
+    const due = await this.prisma.contest.findMany({
+      where: { publishedAt: { not: null }, endsAt: { lt: new Date(Date.now() - 10 * 60_000) }, closedAnnouncedAt: null },
+      select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
+    });
+    const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', CONTEST_CLOSED_JOB, { contestId: c.id, bucket }, { idempotencyKey: `${CONTEST_CLOSED_JOB}-${c.id}-${bucket}` });
     return due.length;
   }
 
@@ -79,6 +92,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
+      await this.reannounceContestClosures();
+      await publishDueArticles(this.prisma); // AD-8: scheduled articles whose date has come
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue

@@ -91,10 +91,27 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
   });
 
   it('already supporting: the current tier, no second subscription offered', async () => {
-    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active' } }));
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active', access: true } }));
     render(<SupportChooser work={WORK} onClose={onClose} />);
     expect(await screen.findByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /€ \/ mois/ })).not.toBeInTheDocument(); // no tier to pick (MR-3 « Soutien libre » stays)
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+  });
+
+  it('MR-4: a cancelled subscription still running, or a failing one, holds the scope too (managed, not doubled)', async () => {
+    for (const [status, access] of [['cancelled', true], ['active', false], ['past_due', false]] as const) {
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't2', status, access } }));
+      const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
+      expect(await screen.findByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+      expect(screen.queryByRole('button', { name: /€ \/ mois/ })).not.toBeInTheDocument();
+      // Access ended by a failed renewal: said so, never « Vous soutenez »; a renewal in flight is not « suspendu ».
+      if (status === 'active') expect(screen.getByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
+      if (status === 'past_due') {
+        expect(screen.getByText("Le dernier paiement de votre abonnement n'est pas passé : l'accès est suspendu.")).toBeInTheDocument();
+        expect(screen.queryByText(/Vous soutenez/)).not.toBeInTheDocument();
+      }
+      unmount();
+    }
   });
 
   it('the owner gets the way to the tier editor instead', async () => {
@@ -189,7 +206,7 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     });
 
     it('an active supporter can still give once (it is chosen by default); with no tier at all it is the one option', async () => {
-      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active' } }));
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't2', status: 'active', access: true } }));
       const { unmount } = render(<SupportChooser work={WORK} onClose={onClose} />);
       expect(await screen.findByText(/Vous soutenez cette œuvre/)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: LIBRE })).toHaveAttribute('aria-pressed', 'true');

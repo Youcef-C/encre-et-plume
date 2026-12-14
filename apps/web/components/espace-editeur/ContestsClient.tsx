@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { OrganizerContestsResponse } from '@encre-et-plume/shared';
+import type { AdminContestsResponse, OrganizerContestDto, OrganizerContestsResponse } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { STATE_LABEL } from '../../lib/contestOrganizer';
 import { useFetchState } from '../../lib/useFetchState';
@@ -15,23 +15,25 @@ import './espace-editeur.css';
 
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
-export default function ContestsClient() {
-  const feed = useFetchState<OrganizerContestsResponse>(() => api.getMyContests(), []);
+/** `staff`: the admin console list (every contest, owner shown, platform contests created here). */
+export default function ContestsClient({ staff = false }: { staff?: boolean }) {
+  const feed = useFetchState<OrganizerContestsResponse | AdminContestsResponse>(() => (staff ? api.getAdminContests() : api.getMyContests()), [staff]);
+  const base = staff ? '/admin/concours' : '/espace-editeur/concours';
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const items = feed.data?.items ?? [];
+  const items: (OrganizerContestDto & { owner?: string | null })[] = feed.data?.items ?? [];
 
   return (
     <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
       <div className="ed-head">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Espace édition</div>
-          <h1 className="ed-title">Concours</h1>
+          {!staff && <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Espace édition</div>}
+          {staff ? <h2 className="ed-title">Concours</h2> : <h1 className="ed-title">Concours</h1>}
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
           <button type="button" onClick={() => setOpen(true)} className="ep-btn-primary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}>
-            Lancer un concours
+            {staff ? '＋ Nouveau concours' : 'Lancer un concours'}
           </button>
         </div>
       </div>
@@ -44,16 +46,16 @@ export default function ContestsClient() {
           </div>
         )}
         {feed.state === 'ready' && items.length === 0 && (
-          <p style={{ padding: '30px 16px', textAlign: 'center', fontSize: 13, color: 'var(--muted)', margin: 0 }}>Vous n&apos;avez pas encore lancé de concours.</p>
+          <p style={{ padding: '30px 16px', textAlign: 'center', fontSize: 13, color: 'var(--muted)', margin: 0 }}>{staff ? 'Aucun concours.' : "Vous n'avez pas encore lancé de concours."}</p>
         )}
         {items.length > 0 && (
           <ul className="ep-card ed-main" style={{ listStyle: 'none', margin: 0, padding: 0, overflow: 'hidden', gap: 0 }}>
             {items.map((c) => (
               <li key={c.id} className="ed-row" style={{ gap: 12, justifyContent: 'space-between' }}>
                 <span style={{ fontSize: 14, minWidth: 0 }}>
-                  <Link href={`/espace-editeur/concours/${c.id}`} style={{ fontWeight: 700, color: 'inherit' }}>{c.title}</Link>{' '}
+                  <Link href={`${base}/${c.id}`} style={{ fontWeight: 700, color: 'inherit' }}>{c.title}</Link>{' '}
                   <span style={{ color: 'var(--muted2)', fontSize: 12 }}>
-                    <Parts items={[`Date limite ${date(c.deadline)}`, `${c.entryCount} participations`]} />
+                    <Parts items={[...(staff ? [c.owner ?? 'Plateforme'] : []), `Date limite ${date(c.deadline)}`, `${c.entryCount} participations`]} />
                   </span>
                 </span>
                 <span style={{ fontSize: 11, fontWeight: 700, padding: '3px 8px', border: '1px solid var(--ink)', borderRadius: 4, whiteSpace: 'nowrap' }}>{STATE_LABEL[c.state]}</span>
@@ -62,7 +64,7 @@ export default function ContestsClient() {
           </ul>
         )}
       </div>
-      {open && <ContestFormModal onClose={() => setOpen(false)} onSaved={(c) => { setOpen(false); router.push(`/espace-editeur/concours/${c.id}`); }} />}
+      {open && <ContestFormModal staff={staff} onClose={() => setOpen(false)} onSaved={(c) => { setOpen(false); router.push(`${base}/${c.id}`); }} />}
     </div>
   );
 }

@@ -20,6 +20,8 @@ export interface ContestDetail extends ContestListItem {
   resultsPublished: boolean;
   /** The caller's own entry, when signed in and entered. */
   myEntryId: string | null;
+  /** AD-9: the caller is appointed to this contest's jury (shows the « Jury » link). */
+  isJuror: boolean;
 }
 
 export interface ContestListResponse {

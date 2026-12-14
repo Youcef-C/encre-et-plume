@@ -54,6 +54,8 @@ enum NotifType {
   contract_reply // PE-4: the talent answered your contract proposal
   moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
   donation // MR-3: someone sent you a one-off donation
+  contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
+  article_review // AD-8: an admin approved or refused your contest article
   sanction // AD-13: a sanction or an appeal decision on your account
 }
 
@@ -124,19 +126,19 @@ enum ConsentDocument {
 }
 
 model Account {
-  fundingGoals FundingGoal[] // MR-2 (profile scope)
-  id                         String                    @id @default(uuid(7)) @db.Uuid
+  fundingGoals               FundingGoal[] // MR-2 (profile scope)
+  id                         String                      @id @default(uuid(7)) @db.Uuid
   displayName                String
-  email                      String                    @unique
+  email                      String                      @unique
   passwordHash               String
-  role                       Role                      @default(utilisateur)
-  verified                   Boolean                   @default(false) // ponytail: flat flag; AD-3 sets it, no separate Editor table
-  profileSlug                String                    @unique
+  role                       Role                        @default(utilisateur)
+  verified                   Boolean                     @default(false) // ponytail: flat flag; AD-3 sets it, no separate Editor table
+  profileSlug                String                      @unique
   avatar                     String?
-  preferences                Json                      @default("{\"theme\":\"system\"}") // F-6: extensible JSON; promote to sub-model if preferences multiply
-  createdAt                  DateTime                  @default(now())
+  preferences                Json                        @default("{\"theme\":\"system\"}") // F-6: extensible JSON; promote to sub-model if preferences multiply
+  createdAt                  DateTime                    @default(now())
   emailVerifiedAt            DateTime? // F-11: null = unverified; set on confirmation
-  birthdate                  DateTime?                 @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
+  birthdate                  DateTime?                   @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
   bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
   sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
@@ -146,8 +148,8 @@ model Account {
   appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
-  notificationsReceived      Notification[]            @relation("NotifRecipient")
-  notificationsSent          Notification[]            @relation("NotifSource")
+  notificationsReceived      Notification[]              @relation("NotifRecipient")
+  notificationsSent          Notification[]              @relation("NotifSource")
   notificationPreferences    NotificationPreference[]
   media                      Media[]
   emailVerificationTokens    EmailVerificationToken[]
@@ -171,49 +173,54 @@ model Account {
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
   contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
-  projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
-  projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
-  invitationsSent            Invitation[]              @relation("InvitationsSent") // MC-3: collab invites sent
-  invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
+  projects                   Project[]                   @relation("ProjectOwner") // CS-1 seam: projects this account owns
+  projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
+  invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
+  invitationsReceived        Invitation[]                @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
-  connectionsSent            Connection[]              @relation("ConnectionsSent") // MC-8: requests this account initiated
-  following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
-  followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
-  articles                   Article[] // PUB-8: news articles authored by this account
-  contestEntries             ContestEntry[]            @relation("ContestParticipant") // PUB-7
-  contestVotes               ContestVote[]             @relation("ContestVoter") // PUB-7
-  organizedContests          Contest[]                 @relation("ContestOrganizer") // PUB-7 / PE-6
-  contestAudits              ContestEntryAudit[]       @relation("ContestAuditActor")
-  connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
+  connectionsSent            Connection[]                @relation("ConnectionsSent") // MC-8: requests this account initiated
+  following                  Follow[]                    @relation("Following") // PUB-4: creators this account follows
+  followers                  Follow[]                    @relation("Followers") // PUB-4: accounts following this creator
+  articles                   Article[]                   @relation("ArticleAuthor") // PUB-8: news articles authored by this account
+  articlesReviewed           Article[]                   @relation("ArticleReviewer") // AD-8
+  articleEvents              ArticleEvent[] // AD-8
+  contestEntries             ContestEntry[]              @relation("ContestParticipant") // PUB-7
+  contestVotes               ContestVote[]               @relation("ContestVoter") // PUB-7
+  organizedContests          Contest[]                   @relation("ContestOrganizer") // PUB-7 / PE-6
+  contestAudits              ContestEntryAudit[]         @relation("ContestAuditActor")
+  contestReviews             ContestReviewer[]           @relation("ContestReviewerAccount") // AD-9
+  contestReviewersAdded      ContestReviewer[]           @relation("ContestReviewerAddedBy")
+  contestScores              ContestEntryScore[]         @relation("ContestScoreReviewer")
+  connectionsReceived        Connection[]                @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
-  messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
+  messagesSent               Message[]                   @relation("MessagesSent") // MC-9: messages this account sent
   messageLikes               MessageLike[] // MC-15: messages this account liked
-  blocksMade                 UserBlock[]               @relation("BlocksMade") // MC-10: block/mute rows this account created
-  blocksReceived             UserBlock[]               @relation("BlocksReceived") // MC-10: rows where this account is the target
-  pageAssignments            PageAssignee[]            @relation("PageAssignee") // CS-2: kanban cards this account is assigned to
-  pagesCreated               Page[]                    @relation("PageAuthor") // CS-10: kanban cards this account created (delete gate)
-  pageComments               PageComment[]             @relation("PageCommentAuthor") // CS-2: card comments this account authored
-  assetVersions              AssetVersion[]            @relation("AssetVersionAuthor") // CS-3: asset versions this account uploaded
-  scenarioComments           ScenarioComment[]         @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
-  corrections                Correction[]              @relation("CorrectionAuthor") // CS-5: review corrections this account filed
-  correctionsResolved        Correction[]              @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
+  blocksMade                 UserBlock[]                 @relation("BlocksMade") // MC-10: block/mute rows this account created
+  blocksReceived             UserBlock[]                 @relation("BlocksReceived") // MC-10: rows where this account is the target
+  pageAssignments            PageAssignee[]              @relation("PageAssignee") // CS-2: kanban cards this account is assigned to
+  pagesCreated               Page[]                      @relation("PageAuthor") // CS-10: kanban cards this account created (delete gate)
+  pageComments               PageComment[]               @relation("PageCommentAuthor") // CS-2: card comments this account authored
+  assetVersions              AssetVersion[]              @relation("AssetVersionAuthor") // CS-3: asset versions this account uploaded
+  scenarioComments           ScenarioComment[]           @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
+  corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
+  correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
-  relayActs                  RelayEvent[]              @relation("RelayActor")
-  relayReceived              RelayEvent[]              @relation("RelayTo")
-  groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
-  groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
-  roleChangesAbout           RoleChangeAudit[]         @relation("RoleAuditUser") // AD-1
-  roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
-  reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
-  reportsResolved            Report[]                  @relation("ReportsResolved")
-  comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
-  commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
-  reviews                    Review[]                  @relation("ReviewAuthor") // PUB-3
-  reviewsModerated           Review[]                  @relation("ReviewModerator") // PUB-3 / AD-5
+  relayActs                  RelayEvent[]                @relation("RelayActor")
+  relayReceived              RelayEvent[]                @relation("RelayTo")
+  groupEventsActed           GroupEvent[]                @relation("GroupEventActor")
+  groupEventsAbout           GroupEvent[]                @relation("GroupEventSubject")
+  roleChangesAbout           RoleChangeAudit[]           @relation("RoleAuditUser") // AD-1
+  roleChangesMade            RoleChangeAudit[]           @relation("RoleAuditActor") // AD-1
+  reportsMade                Report[]                    @relation("ReportsMade") // PUB-6
+  reportsResolved            Report[]                    @relation("ReportsResolved")
+  comments                   Comment[]                   @relation("CommentAuthor") // PUB-2
+  commentsModerated          Comment[]                   @relation("CommentModerator") // PUB-2 / AD-5
+  reviews                    Review[]                    @relation("ReviewAuthor") // PUB-3
+  reviewsModerated           Review[]                    @relation("ReviewModerator") // PUB-3 / AD-5
   commentHearts              CommentHeart[] // PUB-2
-  reportActions              ReportAction[]            @relation("ReportActionActor")
-  moderationActions          ModerationAction[]        @relation("ModerationActionActor")
-  heldChapters               Chapter[]                 @relation("ChapterHolder")
+  reportActions              ReportAction[]              @relation("ReportActionActor")
+  moderationActions          ModerationAction[]          @relation("ModerationActionActor")
+  heldChapters               Chapter[]                   @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
   donations                  Donation[] // MR-3: one-off donations this account sent
 
@@ -637,8 +644,8 @@ model EmailChangeToken {
 // existing Account+Profile (role via Profile.creatorRoles, see trendingScore above).
 
 model Work {
-  id                 String    @id @default(uuid(7)) @db.Uuid
-  slug               String    @unique
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  slug               String         @unique
   title              String
   coverImage         String? // media URL; null → CSS halftone placeholder on FE
   genre              String // display fr label — "Shōnen" | "Seinen" | "Fantastique" | "Josei" | …
@@ -648,30 +655,30 @@ model Work {
   // from DR-1: kept as the fr display label, reused verbatim by cards.)
   // (the `meta` String column was DROPPED 2026-08-02 — the hero/ranking line is derived from
   //  `creators` + `chapterCount` by shared `workMetaLine()`; see api/src/works/work-meta.ts)
-  likeCount          Int       @default(0) // ponytail: denormalized total; DR-9 owns the increment
-  weeklyLikeDelta    Int       @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
-  priorWeekLikeDelta Int       @default(0) // ponytail: prior-period delta for growth %; same note
+  likeCount          Int            @default(0) // ponytail: denormalized total; DR-9 owns the increment
+  weeklyLikeDelta    Int            @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
+  priorWeekLikeDelta Int            @default(0) // ponytail: prior-period delta for growth %; same note
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
-  createdAt          DateTime  @default(now())
+  createdAt          DateTime       @default(now())
   chapters           Chapter[]
   contestEntries     ContestEntry[] // PUB-7
 
   // ── DR-2: catalog facet columns ──────────────────────────────────────────
-  themes         String[]     @default([]) // CATALOG_THEMES subset (OR-in filter)
-  format         String       @default("Manga") // one of CATALOG_FORMATS
-  language       String       @default("Français") // one of CATALOG_LANGUAGES
-  audienceRating String       @default("Tous publics") // CATALOG_AUDIENCE_RATINGS — DR-10 reads this for 18+ gating
-  complete       Boolean      @default(false) // STATUT: true = "Œuvres complètes"
-  chapterCount   Int          @default(0) // published-chapter counter — kept denormalized ON PURPOSE: Prisma cannot
+  themes           String[]          @default([]) // CATALOG_THEMES subset (OR-in filter)
+  format           String            @default("Manga") // one of CATALOG_FORMATS
+  language         String            @default("Français") // one of CATALOG_LANGUAGES
+  audienceRating   String            @default("Tous publics") // CATALOG_AUDIENCE_RATINGS — DR-10 reads this for 18+ gating
+  complete         Boolean           @default(false) // STATUT: true = "Œuvres complètes"
+  chapterCount     Int               @default(0) // published-chapter counter — kept denormalized ON PURPOSE: Prisma cannot
   // filter or sort on a relation count and DR-2's LONGUEUR facet does exactly
   // that. It has ONE writer, `syncWorkChapterCount()` (works/chapter-count.ts),
   // called from every chapter create/delete; never hand-set it.
-  ratingAvg      Float        @default(0) // ponytail: denormalized; PUB-3 reviews own it
-  publishedAt    DateTime? // null = not in catalog; non-null = published + recency sort key
+  ratingAvg        Float             @default(0) // ponytail: denormalized; PUB-3 reviews own it
+  publishedAt      DateTime? // null = not in catalog; non-null = published + recency sort key
   // AD-4: hidden = revoked by the editorial staff, out of every public read (moderation/visibility.ts);
   // reversible, the row, its credits and its earnings stay. Who, when and the motif live in ModerationAction.
   moderationStatus ContentVisibility @default(visible)
-  editorPicks    EditorPick[]
+  editorPicks      EditorPick[]
 
   // ── DR-3: work page "Œuvre" columns ──────────────────────────────────────
   synopsis       String? // "Synopsis" block body
@@ -1098,26 +1105,30 @@ model Contest {
   // AD-9 (administration) fills ContestEntry.rank/scores, comments and resultsPublishedAt. ──
   description        String?
   rules              String?
-  organizerId        String?        @db.Uuid
-  organizer          Account?       @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
-  publicVoting       Boolean        @default(false)
+  organizerId        String?             @db.Uuid
+  organizer          Account?            @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
+  publicVoting       Boolean             @default(false)
   publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  closedAnnouncedAt  DateTime? // AD-9: set once the entrants were told the contest closed; the */10 sweep re-queues a closure never announced
   resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
-  contentTypes    String[]  @default([])
-  lengthTypes     String[]  @default([])
-  genres          String[]  @default([])
-  level           String    @default("ouvert")
-  participation   String    @default("solo")
-  maxTeamSize     Int?
-  startAt         DateTime?
-  resultsAt       DateTime?
-  winnerCount     Int       @default(1)
-  judgingCriteria String[]  @default([])
-  scoreScale      Int       @default(10)
-  audit           ContestEntryAudit[]
+  contentTypes       String[]            @default([])
+  lengthTypes        String[]            @default([])
+  genres             String[]            @default([])
+  level              String              @default("ouvert")
+  participation      String              @default("solo")
+  maxTeamSize        Int?
+  startAt            DateTime?
+  resultsAt          DateTime?
+  winnerCount        Int                 @default(1)
+  judgingCriteria    String[]            @default([])
+  scoreScale         Int                 @default(10)
+  audit              ContestEntryAudit[]
+  // ── AD-9: jury and public-vote weighting ──
+  publicWeight       Int                 @default(0) // percent of the ranking given to the public vote (0 = jury only); used when publicVoting
+  reviewers          ContestReviewer[]
 
   @@index([active])
   @@index([organizerId])
@@ -1140,6 +1151,37 @@ model ContestEntryAudit {
   @@index([actorId])
 }
 
+// AD-9: a person appointed to judge ONE contest (any role). Contest-scoped rights, never a global role.
+model ContestReviewer {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  contestId String   @db.Uuid
+  contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation("ContestReviewerAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  addedById String   @db.Uuid
+  addedBy   Account  @relation("ContestReviewerAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([contestId, accountId])
+  @@index([accountId])
+  @@index([addedById])
+}
+
+// AD-9: one reviewer's score for one criterion of one entry. The jury mean is derived, never stored here.
+model ContestEntryScore {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  entryId    String       @db.Uuid
+  entry      ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  reviewerId String       @db.Uuid
+  reviewer   Account      @relation("ContestScoreReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  criterion  String
+  value      Int
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([entryId, reviewerId, criterion])
+  @@index([reviewerId])
+}
+
 // One entry per participant per contest; the submission is a published work OR illustration.
 model ContestEntry {
   id             String                @id @default(uuid(7)) @db.Uuid
@@ -1157,6 +1199,7 @@ model ContestEntry {
   createdAt      DateTime              @default(now())
   votes          ContestVote[]
   comments       ContestEntryComment[]
+  juryScores     ContestEntryScore[]
 
   @@unique([contestId, participantId]) // also indexes contestId (prefix)
   @@unique([contestId, workId]) // co-creators cannot enter the same work twice
@@ -1203,29 +1246,52 @@ enum ArticleStatus {
   draft
   pending_review // AD-8: a verified editor's article awaiting admin approval
   published
+  unpublished // AD-8: taken down by staff; reads stop, can be republished
 }
 
 model Article {
-  id          String          @id @default(uuid(7)) @db.Uuid
-  title       String
-  category    ArticleCategory
-  body        String // markdown
-  excerpt     String
-  coverImage  String?
-  readMinutes Int             @default(1)
-  status      ArticleStatus   @default(draft)
-  authorId    String?         @db.Uuid
-  author      Account?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
-  contestId   String?         @db.Uuid
-  contest     Contest?        @relation(fields: [contestId], references: [id], onDelete: SetNull)
-  publishedAt DateTime?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  id              String          @id @default(uuid(7)) @db.Uuid
+  title           String
+  category        ArticleCategory
+  body            String // markdown
+  excerpt         String
+  coverImage      String?
+  readMinutes     Int             @default(1)
+  status          ArticleStatus   @default(draft)
+  authorId        String?         @db.Uuid
+  author          Account?        @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  contestId       String?         @db.Uuid
+  contest         Contest?        @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  publishedAt     DateTime?
+  scheduledAt     DateTime? // AD-8: a `draft` with a scheduledAt is « Programmé »; the */10 sweep publishes it when due
+  reviewedById    String?         @db.Uuid // AD-8: the admin who approved or rejected an editor's article
+  reviewedBy      Account?        @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  rejectionReason String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
 
   @@index([status, publishedAt, id]) // public feed, newest first
   @@index([status, category, publishedAt, id]) // filtered feed
   @@index([authorId])
   @@index([contestId])
+  @@index([reviewedById])
+  @@index([status, scheduledAt]) // AD-8: the scheduled-publication sweep
+}
+
+// AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
+// outlives a deleted article (the title is snapshotted).
+model ArticleEvent {
+  id           String   @id @default(uuid(7)) @db.Uuid
+  articleId    String   @db.Uuid
+  articleTitle String
+  actorId      String?  @db.Uuid // null = the scheduler
+  actor        Account? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete
+  detail       Json?
+  createdAt    DateTime @default(now())
+
+  @@index([articleId, createdAt])
+  @@index([actorId])
 }
 
 model EditorPick {
@@ -1246,31 +1312,31 @@ model EditorPick {
 // ── DR-5: illustration gallery "Galerie" ──────────────────────────────────────
 
 model Illustration {
-  id              String    @id @default(uuid(7)) @db.Uuid
-  title           String
-  artistId        String?   @db.Uuid // nullable like Review.authorId (seed fixtures may lack a real Account)
-  artist          Account?  @relation(fields: [artistId], references: [id])
-  artistName      String // denormalized display name (always present)
-  category        String // GALLERY_CATEGORY_KEYS: personnages|couvertures|decors|fanart|process
-  genres          String[]  @default([]) // Round 2: F-20 vocabulary fr labels (like Work.genre/themes) — genre[] facet
-  image           String? // media URL; null -> CSS halftone placeholder (coverStyle)
-  width           Int? // dimensions (DR-6/preview meta)
-  height          Int?
-  description     String? // DR-6: meta-block paragraph
-  hashtags        String[]  @default([]) // DR-6: free descriptive chips ("#encre") — NOT F-20 genres
-  tools           String? // DR-6: "Détails" -> Outils, e.g. "Encre · CSP"
-  license         String? // DR-6: "Détails" -> Licence; null -> "© Tous droits réservés" (BE default)
-  likeCount       Int       @default(0) // ponytail: denormalized; DR-9 owns the increment
-  weeklyLikeDelta Int       @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
-  publishedAt     DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
+  id               String            @id @default(uuid(7)) @db.Uuid
+  title            String
+  artistId         String?           @db.Uuid // nullable like Review.authorId (seed fixtures may lack a real Account)
+  artist           Account?          @relation(fields: [artistId], references: [id])
+  artistName       String // denormalized display name (always present)
+  category         String // GALLERY_CATEGORY_KEYS: personnages|couvertures|decors|fanart|process
+  genres           String[]          @default([]) // Round 2: F-20 vocabulary fr labels (like Work.genre/themes) — genre[] facet
+  image            String? // media URL; null -> CSS halftone placeholder (coverStyle)
+  width            Int? // dimensions (DR-6/preview meta)
+  height           Int?
+  description      String? // DR-6: meta-block paragraph
+  hashtags         String[]          @default([]) // DR-6: free descriptive chips ("#encre") — NOT F-20 genres
+  tools            String? // DR-6: "Détails" -> Outils, e.g. "Encre · CSP"
+  license          String? // DR-6: "Détails" -> Licence; null -> "© Tous droits réservés" (BE default)
+  likeCount        Int               @default(0) // ponytail: denormalized; DR-9 owns the increment
+  weeklyLikeDelta  Int               @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
+  publishedAt      DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
   moderationStatus ContentVisibility @default(visible) // AD-4: same rule as Work.moderationStatus
-  createdAt       DateTime  @default(now())
+  createdAt        DateTime          @default(now())
   // CS-1 (induced): a standalone illustration is also contest-linkable + supportable.
-  contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
-  soutien         Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
+  contestId        String?           @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
+  soutien          Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
 
   contestEntries ContestEntry[] // PUB-7
-  collections IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
+  collections    IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
 
   @@index([publishedAt])
   @@index([weeklyLikeDelta])
@@ -1763,9 +1829,10 @@ model SupportTier {
   popular       Boolean        @default(false) // « POPULAIRE » (at most one per scope, service-enforced)
   order         Int            @default(0)
   // Soft delete: subscriptions (and the earnings behind them) keep pointing at the tier they paid for.
-  deletedAt     DateTime?
-  createdAt     DateTime       @default(now())
-  subscriptions Subscription[]
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  subscriptions     Subscription[] @relation("SubscriptionTier")
+  nextSubscriptions Subscription[] @relation("SubscriptionNextTier") // MR-4: downgrades scheduled to it
 
   @@index([scope, scopeId, order])
 }
@@ -1776,13 +1843,16 @@ model Subscription {
   supporter        Account     @relation(fields: [supporterId], references: [id])
   scope            String // 'project' | 'profile'
   scopeId          String      @db.Uuid
-  tierId           String      @db.Uuid
-  tier             SupportTier @relation(fields: [tierId], references: [id])
-  status           String      @default("pending") // pending (checkout open) | active; MR-4 adds the rest
+  tierId           String       @db.Uuid
+  tier             SupportTier  @relation("SubscriptionTier", fields: [tierId], references: [id])
+  nextTierId       String?      @db.Uuid // MR-4: a downgrade, applied by the next renewal
+  nextTier         SupportTier? @relation("SubscriptionNextTier", fields: [nextTierId], references: [id])
+  status           String      @default("pending") // pending (checkout open) | active | past_due (renewal failed) | cancelled (MR-4)
   providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
   checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
   startedAt        DateTime?
-  currentPeriodEnd DateTime?
+  currentPeriodEnd DateTime? // paid until: access runs to here, a cancelled subscription included
+  cancelledAt      DateTime? // MR-4: stopped renewing (the supporter's cancel, or the provider ended it)
   createdAt        DateTime    @default(now())
   earnings         Earning[]
 
@@ -1790,6 +1860,7 @@ model Subscription {
   @@index([supporterId, scope, scopeId])
   @@index([tierId, status])
   @@index([scope, scopeId, status])
+  @@index([nextTierId])
 }
 
 // Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction
@@ -1917,17 +1988,17 @@ model Report {
   updatedAt  DateTime         @updatedAt
 
   // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
-  targetTitle      String?
-  targetOwnerName  String?
-  targetPath       String? // web path of the target at report time, e.g. /oeuvre/<slug>
-  resolvedById     String?        @db.Uuid
-  resolvedBy       Account?       @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
-  resolvedAt       DateTime?
-  resolutionAction String? // dismiss | resolve
-  resolutionNote   String?
-  actions          ReportAction[]
+  targetTitle       String?
+  targetOwnerName   String?
+  targetPath        String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById      String?            @db.Uuid
+  resolvedBy        Account?           @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  resolutionAction  String? // dismiss | resolve
+  resolutionNote    String?
+  actions           ReportAction[]
   moderationActions ModerationAction[]
-  sanctions Sanction[] // AD-6
+  sanctions         Sanction[] // AD-6
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -1954,19 +2025,19 @@ model ReportAction {
 // ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
 // AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
 model ModerationAction {
-  id         String   @id @default(uuid(7)) @db.Uuid
-  targetType String // comment | review | work | illustration
-  targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
-  action     String // hide | unhide | delete
-  note       String? // AD-4: the motif of a work or illustration revoke, sent to its creators
-  actorWasStaff Boolean @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
-  actorId    String?  @db.Uuid
-  actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
-  reportId   String?  @db.Uuid // set when a report decision triggered it (AD-2)
-  report     Report?  @relation(fields: [reportId], references: [id], onDelete: SetNull)
-  sanctionId String?  @db.Uuid // AD-6: set when a ban hid this content (the unban restores exactly these)
-  sanction   Sanction? @relation(fields: [sanctionId], references: [id], onDelete: SetNull)
-  createdAt  DateTime @default(now())
+  id            String    @id @default(uuid(7)) @db.Uuid
+  targetType    String // comment | review | work | illustration
+  targetId      String    @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
+  action        String // hide | unhide | delete
+  note          String? // AD-4: the motif of a work or illustration revoke, sent to its creators
+  actorWasStaff Boolean   @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
+  actorId       String?   @db.Uuid
+  actor         Account?  @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId      String?   @db.Uuid // set when a report decision triggered it (AD-2)
+  report        Report?   @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  sanctionId    String?   @db.Uuid // AD-6: set when a ban hid this content (the unban restores exactly these)
+  sanction      Sanction? @relation(fields: [sanctionId], references: [id], onDelete: SetNull)
+  createdAt     DateTime  @default(now())
 
   @@index([targetType, targetId, createdAt])
   @@index([actorId])

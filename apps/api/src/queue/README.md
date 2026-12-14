@@ -31,6 +31,17 @@ StripeEventsProcessor
   MR-3 donations: a payment-mode `checkout.session.completed` / `async_payment_succeeded` claims the
   Donation (pending → paid) and records its Earning (kind 'donation'); `expired` / `async_payment_failed`
   mark it failed.
+  MR-4 lifecycle: `invoice.paid` only moves `currentPeriodEnd` forward; a renewal (it moves it) lands the
+  downgrade scheduled in `nextTierId` and brings a past_due subscription back (never a cancelled one); a
+  charge inside the paid period is an upgrade's proration (metadata `upgradeTierId` names its tier);
+  `invoice.payment_failed` for an unpaid period → past_due; `customer.subscription.deleted` → cancelled.
+  Cancel / resume / tier change are API calls to the provider under a row lock; the API writes the row once
+  the provider confirmed (no `customer.subscription.updated` mirror: no other writer exists).
+  MR-4 `subscription-renewal` job (same queue, every 5 min, registered by PaymentsModule with the fake
+  only): the fake charges no card, so each due active subscription gets the `invoice.paid` the provider
+  would send, stored (deduped on a period-keyed event id) and applied in one transaction. past_due and
+  cancelled rows are left alone.
+  Stripe setting REQUIRED (see .env.example): after all retries fail, CANCEL the subscription.
 ```
 
 Attribution: `applyPaymentEvent` records the RevenueSplit version in force WHEN the money was earned

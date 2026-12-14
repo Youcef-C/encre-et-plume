@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -19,7 +20,9 @@ import {
   DONATION_MESSAGE_MAX,
   DONATION_MIN_CENTS,
   MESSAGE_MAX_LENGTH,
+  SUBSCRIBER_FILTERS,
   SUPPORT_SCOPES,
+  type SubscriberFilter,
   type SupportScope,
 } from '@encre-et-plume/shared';
 
@@ -208,7 +211,8 @@ export class CreateDonationDto {
 
 /** GET /donations — every scope the viewer owns, or one (`scope` + `id`). */
 export class DonationsQueryDto {
-  @IsOptional()
+  // Required as soon as an id is given: an id alone is refused, never silently read as « every scope ».
+  @ValidateIf((q: DonationsQueryDto) => q.scope !== undefined || q.id !== undefined)
   @IsIn([...SUPPORT_SCOPES], SCOPE)
   scope?: SupportScope;
 
@@ -226,4 +230,60 @@ export class ThankDonationDto {
   @IsNotEmpty(THANKS_EMPTY)
   @MaxLength(MESSAGE_MAX_LENGTH, THANKS_MAX)
   message!: string;
+}
+
+// MR-4: subscriptions management.
+
+const CHECK_AMOUNT = { message: 'Vérifiez le montant à payer avant de confirmer.' };
+
+/** PATCH /subscriptions/:id — echoes the preview the supporter saw (its instant, the amount now, the new price). */
+export class ChangeSubscriptionTierDto {
+  @IsUUID('all', TIER)
+  tierId!: string;
+
+  @IsInt(CHECK_AMOUNT)
+  prorationDate!: number;
+
+  @IsInt(CHECK_AMOUNT)
+  @Min(0, CHECK_AMOUNT)
+  expectedAmountCents!: number;
+
+  @IsInt(CHECK_AMOUNT)
+  @Min(0, CHECK_AMOUNT)
+  expectedPriceCents!: number;
+}
+
+/** GET /subscriptions/:id/tier-change */
+export class TierChangePreviewQueryDto {
+  @IsUUID('all', TIER)
+  tierId!: string;
+}
+
+/** GET /me/subscriptions */
+export class MySubscriptionsQueryDto {
+  @IsOptional()
+  @IsUUID('all', CURSOR)
+  cursor?: string;
+}
+
+/** GET /subscribers — one scope's roster; « contribution » (€ / mois, highest first) is the one sort. */
+export class SubscribersQueryDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  id!: string;
+
+  @IsOptional()
+  @IsIn([...SUBSCRIBER_FILTERS], { message: 'Segment inconnu.' })
+  filter?: SubscriberFilter;
+
+  @IsOptional()
+  @IsIn(['contribution'], { message: 'Tri inconnu.' })
+  sort?: 'contribution';
+
+  /** The next page's offset, as handed back in `nextCursor`. */
+  @IsOptional()
+  @Matches(/^\d{1,6}$/, CURSOR)
+  cursor?: string;
 }

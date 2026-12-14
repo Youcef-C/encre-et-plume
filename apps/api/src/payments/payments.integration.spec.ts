@@ -11,8 +11,10 @@ import { PrismaClient } from '@prisma/client';
 import { StripeEventsProcessor } from '../queue/processors/stripe-events.processor';
 import { PaymentEventsService } from './payment-events.service';
 import { createPaymentProvider } from './payment-provider';
-import { snapshotSplit } from './ledger';
+import { applyPaymentEvent, renewLapsedSimulated, snapshotSplit } from './ledger';
 import { MembersService } from '../projects/members.service';
+import { SubscriptionsService } from './subscriptions.service';
+import { isActiveSupporter } from './entitlement';
 
 process.env['DATABASE_URL'] =
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
@@ -224,5 +226,185 @@ describe('MR-3 donations on the same money path (real Postgres)', () => {
   it('the database refuses a donation of 0 €', async () => {
     if (!dbAvailable) return;
     await expect(prisma.donation.create({ data: { donorId: ids.fan, scope: 'project', scopeId: ids.work, amountCents: 0 } })).rejects.toThrow();
+  });
+});
+
+describe('MR-4 subscriptions management on the same money path (real Postgres, the fake provider)', () => {
+  // The fake's pending « confirmation requise » lives in Redis; an in-memory stand-in here.
+  const store = new Map<string, string>();
+  const redis = {
+    get: async (k: string) => store.get(k) ?? null,
+    set: async (k: string, v: string) => void store.set(k, v),
+    del: async (k: string) => void store.delete(k),
+    setNx: async (k: string, v: string) => (store.has(k) ? false : (store.set(k, v), true)),
+    delIfEquals: async (k: string, v: string) => void (store.get(k) === v && store.delete(k)),
+  };
+  /** The PATCH body: the preview the supporter saw. */
+  const seen = (p: { tier: { id: string; priceCents: number }; prorationDate: number; amountDueCents: number }) => ({
+    tierId: p.tier.id,
+    prorationDate: p.prorationDate,
+    expectedAmountCents: p.amountDueCents,
+    expectedPriceCents: p.tier.priceCents,
+  });
+  const service = () =>
+    new SubscriptionsService(
+      prisma as never,
+      provider,
+      ingestion,
+      { assertMayView18Plus: jest.fn() } as never,
+      { hiddenContent: jest.fn().mockResolvedValue(null) } as never,
+      redis as never,
+    );
+  /** The event the service just pushed through the webhook path (the queue is the stand-in). */
+  const lastEnqueued = () => {
+    const id = (queue.enqueue.mock.calls.at(-1) as unknown[])[2] as { eventId: string };
+    eventIds.push(id.eventId);
+    return id.eventId;
+  };
+  const tier = (name: string, priceCents: number) => prisma.supportTier.create({ data: { scope: 'project', scopeId: ids.work, name, priceCents } });
+
+  it('cancel = the future only: access runs to the paid period end, recorded earnings untouched; resume renews again', async () => {
+    if (!dbAvailable) return;
+    const before = await prisma.earning.count({ where: { scopeId: ids.work } });
+    const cancelled = await service().cancel(ids.fan, ids.sub);
+    expect(cancelled.status).toBe('cancelled');
+    expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
+    expect(await prisma.earning.count({ where: { scopeId: ids.work } })).toBe(before);
+    // Held while it runs: no second subscription beside it.
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow(/Mes abonnements/);
+
+    const resumed = await service().resume(ids.fan, ids.sub);
+    expect(resumed).toMatchObject({ status: 'active', cancelledAt: null });
+  });
+
+  it('upgrade: the amount previewed is the amount charged, an Earning on the split in force NOW; the tier moves', async () => {
+    if (!dbAvailable) return;
+    const atelier = await tier('Atelier', 2500);
+    // Provider events carry whole seconds: step past the second of the MR-1 revocation above (v2).
+    await new Promise((r) => setTimeout(r, 1100));
+    const preview = await service().previewTierChange(ids.fan, ids.sub, atelier.id);
+    expect(preview.when).toBe('now');
+    const { subscription, confirmUrl } = await service().changeTier(ids.fan, ids.sub, seen(preview));
+    expect(confirmUrl).toBeNull();
+    expect(subscription.tier.id).toBe(atelier.id);
+    await processor.process({ eventId: lastEnqueued() }, {} as never);
+
+    const proration = await prisma.earning.findFirstOrThrow({ where: { subscriptionId: ids.sub }, orderBy: { createdAt: 'desc' }, include: { split: true } });
+    expect(proration.amountCents).toBe(preview.amountDueCents); // stated before commitment = charged
+    expect(proration.split.version).toBe(2); // after the MR-1 revocation: earned now, attributed now
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).toMatchObject({ status: 'active', tierId: atelier.id });
+  });
+
+  it('DSP2 with the fake (from 30 €): « confirmation requise », nothing moves until its page pays; then the invoice moves the tier', async () => {
+    if (!dbAvailable) return;
+    const grand = await tier('Grand mécénat', 9900);
+    const preview = await service().previewTierChange(ids.fan, ids.sub, grand.id);
+    expect(preview.amountDueCents).toBeGreaterThanOrEqual(3000);
+    const { confirmUrl } = await service().changeTier(ids.fan, ids.sub, seen(preview));
+    expect(confirmUrl).toMatch(/\/soutenir\/paiement-simule\?/);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).tierId).not.toBe(grand.id);
+
+    const session = new URL(confirmUrl!).searchParams.get('session')!;
+    await service().paySimulated(ids.fan, session);
+    await processor.process({ eventId: lastEnqueued() }, {} as never);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).tierId).toBe(grand.id);
+    expect(await prisma.earning.findUnique({ where: { providerRef: `in_sim_${session}` } })).toMatchObject({ amountCents: preview.amountDueCents });
+  });
+
+  it('DOWNGRADE at the period end: perks kept until then, nothing charged; the renewal (the fake\'s, as the provider\'s) lands it and bills its price', async () => {
+    if (!dbAvailable) return;
+    const before = await prisma.earning.count({ where: { subscriptionId: ids.sub } });
+    const current = (await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).tierId;
+    const preview = await service().previewTierChange(ids.fan, ids.sub, ids.tier); // back to Mécène 12 €
+    expect(preview).toMatchObject({ when: 'renewal', amountDueCents: 0 });
+    const { subscription } = await service().changeTier(ids.fan, ids.sub, seen(preview));
+    expect(subscription).toMatchObject({ tier: { id: current }, nextTier: { id: ids.tier } });
+    expect(await prisma.earning.count({ where: { subscriptionId: ids.sub } })).toBe(before);
+
+    // The paid period ends: the fake's renewal job.
+    const lapsedAt = new Date(Date.now() - 60_000);
+    await prisma.subscription.update({ where: { id: ids.sub }, data: { currentPeriodEnd: lapsedAt } });
+    expect(await renewLapsedSimulated(prisma, { id: ids.sub })).toBe(1);
+    expect(await renewLapsedSimulated(prisma, { id: ids.sub })).toBe(0); // the next period is not due yet
+    eventIds.push(`evt_sim_renew_${ids.sub}_${Math.floor(lapsedAt.getTime() / 1000)}`);
+    const renewed = await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } });
+    expect(renewed).toMatchObject({ status: 'active', tierId: ids.tier, nextTierId: null });
+    expect(renewed.currentPeriodEnd!.getTime()).toBeGreaterThan(Date.now());
+    expect(await prisma.earning.findUnique({ where: { providerRef: `in_sim_renew_${ids.sub}_${Math.floor(lapsedAt.getTime() / 1000)}` } })).toMatchObject({ amountCents: 1200 });
+  });
+
+  it('the MR-1 carry: a lapsed fake subscription is renewed on the way in (access back), never a 409 while access is closed', async () => {
+    if (!dbAvailable) return;
+    // Another period than the one renewed above (a renewal is keyed on the period it renews), and past the
+    // renewal grace (access closed).
+    const lapsedAt = new Date(Date.now() - 3 * 3600 * 1000);
+    await prisma.subscription.update({ where: { id: ids.sub }, data: { currentPeriodEnd: lapsedAt } });
+    eventIds.push(`evt_sim_renew_${ids.sub}_${Math.floor(lapsedAt.getTime() / 1000)}`);
+    expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(false);
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow('Vous soutenez déjà avec un abonnement actif.');
+    expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
+  });
+
+  it('the worker vs a concurrent cancel: the cancel survives (the worker locks the row before it reads it)', async () => {
+    if (!dbAvailable) return;
+    const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } });
+    expect(sub.status).toBe('active');
+    const end = Math.floor(sub.currentPeriodEnd!.getTime() / 1000);
+    const renewal = {
+      id: `evt_it_${randomUUID()}`,
+      type: 'invoice.paid',
+      created: Math.floor(Date.now() / 1000),
+      data: {
+        object: {
+          id: `in_it_race_${tag}`,
+          amount_paid: 1200,
+          currency: 'eur',
+          parent: { subscription_details: { subscription: sub.providerRef, metadata: { subscriptionId: sub.id, tierId: sub.tierId } } },
+          lines: { data: [{ period: { end: end + 30 * 24 * 3600 } }] },
+        },
+      },
+    };
+    // A worker that has read the row and is slow to write it back (its write waits for `release`).
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const bind = <T extends object>(o: T, k: string | symbol) => {
+      const v = Reflect.get(o, k);
+      return typeof v === 'function' ? v.bind(o) : v;
+    };
+    const worker = prisma.$transaction(
+      async (tx) => {
+        const slow = new Proxy(tx, {
+          get: (t, k) =>
+            k !== 'subscription'
+              ? bind(t, k)
+              : new Proxy(t.subscription, {
+                  get: (d, q) => (q === 'update' ? async (a: unknown) => (await gate, (d.update as (x: unknown) => unknown)(a)) : bind(d, q)),
+                }),
+        });
+        await applyPaymentEvent(slow as never, renewal as never);
+      },
+      { timeout: 10_000 },
+    );
+    await new Promise((r) => setTimeout(r, 200)); // the worker holds the row and has read « active »
+    const cancelling = service().cancel(ids.fan, ids.sub); // its guarded update waits for the worker
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await Promise.all([worker, cancelling]);
+    const after = await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } });
+    expect(after.status).toBe('cancelled'); // never overwritten back to active
+    expect(after.currentPeriodEnd!.getTime()).toBe((end + 30 * 24 * 3600) * 1000); // the renewal landed too
+    await service().resume(ids.fan, ids.sub); // as it was, for the next test
+  });
+
+  it('the provider ended a subscription (customer.subscription.deleted): cancelled, idempotently', async () => {
+    if (!dbAvailable) return;
+    const live = await prisma.subscription.findFirstOrThrow({ where: { supporterId: ids.fan, scopeId: ids.work, status: 'active' } });
+    const id = `evt_it_${randomUUID()}`;
+    eventIds.push(id);
+    const ended = { id, object: 'event', type: 'customer.subscription.deleted', created: Math.floor(Date.now() / 1000), data: { object: { id: live.providerRef, canceled_at: null, metadata: { subscriptionId: live.id } } } };
+    await deliver(ended);
+    await deliver(ended);
+    await Promise.all([processor.process({ eventId: id }, {} as never), processor.process({ eventId: id }, {} as never)]);
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: live.id } })).toMatchObject({ status: 'cancelled' });
   });
 });

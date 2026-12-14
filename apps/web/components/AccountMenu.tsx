@@ -242,6 +242,10 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <Link href="/ma-liste" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Ma liste &amp; coups de cœur
               </Link>
+              {/* MR-4: the supporter's own subscriptions (not drawn by the redesign's menu either: deviation). */}
+              <Link href="/mes-abonnements" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+                Mes abonnements
+              </Link>
               <Link href="/mes-candidatures" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes candidatures
               </Link>

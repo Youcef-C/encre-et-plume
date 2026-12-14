@@ -24,6 +24,8 @@ vi.mock('../lib/api', () => ({
   updateSupportTier: vi.fn(),
   deleteSupportTier: vi.fn(),
   getFundingGoals: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'work-1', canEdit: false, goals: [] }),
+  getSubscribers: vi.fn().mockResolvedValue({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, totals: { recurring: 0, withAccess: 0 }, items: [], nextCursor: null }),
+  getSubscriberMetrics: vi.fn().mockResolvedValue({ total: 0, tiers: [], retentionRate: null, churnRate: null, periodDays: 30 }),
 }));
 
 import * as api from '../lib/api';
@@ -160,18 +162,45 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
 
   it('already subscribed: shows the current tier, no second subscription offered', async () => {
     session.account = fan;
-    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active' } }));
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: true } }));
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
     expect(await screen.findByText(/Vous soutenez Lames de Brume/)).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Mécène' })).getByText('Votre palier')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+  });
+
+  it('MR-4: a cancelled subscription still running (or a failing one) holds the scope: no second subscription, « Gérer »', async () => {
+    session.account = fan;
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'cancelled', access: true } }));
+    const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
+    expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
+    // The roster is the owner's only.
+    expect(screen.queryByRole('heading', { name: 'Abonnements du projet' })).not.toBeInTheDocument();
+    expect(api.getSubscribers).not.toHaveBeenCalled();
+    unmount();
+
+    // A renewal in flight (active, access momentarily over): still « Vous soutenez », never « suspendu ».
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: false } }));
+    const gap = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByText(/Vous soutenez Lames de Brume/)).toBeInTheDocument();
+    expect(screen.queryByText(/n'est pas passé/)).not.toBeInTheDocument();
+    gap.unmount();
+
+    // A failing one past its paid period: no « Vous soutenez » once access has ended.
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'past_due', access: false } }));
+    render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByText("Le dernier paiement de votre abonnement n'est pas passé : l'accès est suspendu.")).toBeInTheDocument();
+    expect(screen.queryByText(/Vous soutenez/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toBeInTheDocument();
   });
 
   it('payment success: thanks + the granted perks once the payment is confirmed', async () => {
     session.account = fan;
     vi.mocked(api.getSupportTiers)
-      .mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't3', status: 'pending' } }))
-      .mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active' } }));
+      .mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't3', status: 'pending', access: false } }))
+      .mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: true } }));
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" paiement="ok" pollMs={1} />);
     expect(await screen.findByText('Merci pour votre soutien !')).toBeInTheDocument();
     const perks = screen.getByRole('list', { name: 'Vos récompenses' });
@@ -210,11 +239,14 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
       await user.type(within(again).getByLabelText('Montant en euros'), '600');
       await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
       expect(within(again).getByRole('alert')).toHaveTextContent('Le don ne peut pas dépasser 500 €.');
+      expect(within(again).getByLabelText('Montant en euros')).toHaveAttribute('aria-invalid', 'true');
       expect(api.createDonation).not.toHaveBeenCalled();
       await user.clear(within(again).getByLabelText('Montant en euros'));
       await user.type(within(again).getByLabelText('Montant en euros'), '6');
       await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
       expect(await within(again).findByRole('alert')).toHaveTextContent("Le paiement n'a pas pu démarrer. Réessayez dans un instant.");
+      // A payment error is not the amount's fault: the field is not flagged invalid.
+      expect(within(again).getByLabelText('Montant en euros')).not.toHaveAttribute('aria-invalid');
       expect(assign).not.toHaveBeenCalled();
     });
 
@@ -233,6 +265,8 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     it('back from the payment page: thanks on success, nothing charged on cancel', async () => {
       const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="ok" />);
       expect(await screen.findByText('Merci pour votre don !')).toBeInTheDocument();
+      // A delayed method (bank transfer, SEPA) is taken into account, not yet accepted.
+      expect(screen.getByText('Votre paiement a bien été pris en compte.')).toBeInTheDocument();
       unmount();
       render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="annule" />);
       expect(await screen.findByText("Paiement annulé : aucun montant n'a été prélevé.")).toBeInTheDocument();
@@ -243,6 +277,12 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     beforeEach(() => {
       session.account = { ...fan, id: 'acc-owner' };
       vi.mocked(api.getSupportTiers).mockResolvedValue(page({ canEdit: true }));
+    });
+
+    it('MR-4: the owner sees the roster of the scope below the tiers', async () => {
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      expect(await screen.findByRole('heading', { name: 'Abonnements du projet' })).toBeInTheDocument();
+      await waitFor(() => expect(api.getSubscribers).toHaveBeenCalledWith('project', 'work-1', 'all'));
     });
 
     it('the owner manages tiers instead of subscribing', async () => {

@@ -313,6 +313,11 @@ export default function ContestClient({ id }: { id: string }) {
             </div>
           )}
           <Participate contest={c} onEntered={() => setVersion((v) => v + 1)} notify={notify} />
+          {c.isJuror && (
+            <div style={{ padding: '0 18px 18px' }}>
+              <Link href={`/concours/${c.id}/jury`} className="ep-btn-secondary" style={{ display: 'inline-block', padding: '10px 14px', fontSize: 13, minHeight: 44 }}>Jury</Link>
+            </div>
+          )}
         </aside>
       </div>
     );

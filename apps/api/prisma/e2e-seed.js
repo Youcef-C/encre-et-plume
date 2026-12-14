@@ -109,6 +109,11 @@ const SPECS = [
   // The teardown sweeps the donations, their test earnings and the profile's split with the accounts.
   { key: 'MR3_FAN', email: 'qa_e2e_mr3_fan@test.com', slug: 'e2e-mr3-fan' },
   { key: 'MR3_OWNER', email: 'qa_e2e_mr3_owner@test.com', slug: 'e2e-mr3-owner' },
+  // MR-4 subscriptions management — a supporter of the owner's profile tiers (subscribes, changes tier,
+  // cancels, resumes in « Mes abonnements ») and the creator reading the roster. Swept by the teardown
+  // with their subscriptions, test earnings and profile tiers.
+  { key: 'MR4_FAN', email: 'qa_e2e_mr4_fan@test.com', slug: 'e2e-mr4-fan' },
+  { key: 'MR4_OWNER', email: 'qa_e2e_mr4_owner@test.com', slug: 'e2e-mr4-owner' },
 ];
 
 async function main() {

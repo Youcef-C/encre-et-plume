@@ -10,18 +10,85 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { CreateSubscriptionRequest, CreateSubscriptionResponse, SubscriptionDto, SupportScope } from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
+import type {
+  ChangeSubscriptionTierRequest,
+  ChangeSubscriptionTierResponse,
+  CreateSubscriptionRequest,
+  CreateSubscriptionResponse,
+  MySubscriptionItem,
+  MySubscriptionsResponse,
+  SubscriptionDto,
+  SupportScope,
+  TierChangePreview,
+} from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
-import { PAYMENT_PROVIDER, webOrigin, type PaymentProvider } from './payment-provider';
+import { PAYMENT_PROVIDER, webOrigin, type PaymentProvider, type TierChangeInput } from './payment-provider';
 import { PaymentEventsService } from './payment-events.service';
 import { assertScopeVisible, resolveSupportScope } from './scope';
+import { heldSubscription } from './entitlement';
+import { renewLapsedSimulated } from './ledger';
 
 const MONTH_S = 30 * 24 * 3600;
+const PAGE = 20;
 const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === 'P2002';
 
-/** MR-1 subscribe: a pending row, then the provider's hosted checkout. Activation is the worker's job. */
+const TIER = { select: { id: true, name: true, priceCents: true } } as const;
+const OWNED_INCLUDE = { tier: TIER, nextTier: TIER } as const;
+const UNREACHABLE = 'Le prestataire de paiement ne répond pas. Réessayez dans un instant.';
+/** How long a previewed amount stays the one charged (Stripe's `proration_date` must be recent). */
+const PRORATION_WINDOW_S = 15 * 60;
+/** A change's mutex outlives a slow provider call; the guarded row update still protects past it. */
+const MUTEX_S = 30;
+const STALE = 'Le montant a changé depuis votre vérification : vérifiez-le à nouveau.';
+
+type Db = Prisma.TransactionClient;
+type TierLite = { id: string; name: string; priceCents: number };
+type Plan = { kind: 'upgrade' | 'downgrade' | 'keep'; tier: TierLite; title: string };
+
+/** The fake's pending « confirmation requise » for an upgrade, kept until its « paiement simulé » page pays it. */
+interface SimulatedUpgrade {
+  subscriptionId: string;
+  supporterId: string;
+  tierId: string;
+  amountCents: number;
+  /** The state it was priced on: a confirm after any change is refused. */
+  fromTierId: string;
+  periodEnd: string;
+}
+const simulatedUpgradeKey = (session: string) => `sim:tier-change:${session}`;
+
+/** Why POST /subscriptions refuses a second subscription beside the one the supporter holds. */
+const HELD: Record<string, string> = {
+  active: 'Vous soutenez déjà avec un abonnement actif.',
+  past_due: 'Le dernier paiement de votre abonnement a échoué : retrouvez-le dans « Mes abonnements ».',
+  cancelled: 'Votre abonnement annulé court encore : reprenez-le dans « Mes abonnements ».',
+};
+
+interface OwnedRow {
+  id: string;
+  scope: string;
+  scopeId: string;
+  tierId: string;
+  status: string;
+  providerRef: string | null;
+  startedAt: Date | null;
+  currentPeriodEnd: Date | null;
+  cancelledAt: Date | null;
+  nextTierId: string | null;
+  tier: TierLite;
+  nextTier: TierLite | null;
+}
+
+/**
+ * MR-1 subscribe: a pending row, then the provider's hosted checkout. Activation is the worker's job.
+ * MR-4 « Mes abonnements »: the supporter's own list, tier change, cancel and resume. Each goes through
+ * the provider first; once it confirmed, the row is written here (so the page reflects it at once). The
+ * provider's lifecycle events (renewal, failure, end) are the worker's (ledger.ts).
+ */
 @Injectable()
 export class SubscriptionsService {
   private readonly logger = new Logger(SubscriptionsService.name);
@@ -32,6 +99,7 @@ export class SubscriptionsService {
     private readonly events: PaymentEventsService,
     private readonly ageGate: AgeGateService,
     private readonly blocks: BlocksService,
+    private readonly redis: RedisService,
   ) {}
 
   async create(accountId: string, dto: CreateSubscriptionRequest, identityDegraded = false): Promise<CreateSubscriptionResponse> {
@@ -79,12 +147,15 @@ export class SubscriptionsService {
    * the row the first one wrote.
    */
   private async pendingRow(accountId: string, scope: SupportScope, scopeId: string, tierId: string) {
+    // MR-4 carry: the fake charges no card, so its due renewal happens here first: the supporter is
+    // renewed (and keeps access), never left holding a lapsed row that 409s while access is closed.
+    if (this.provider.simulated) await renewLapsedSimulated(this.prisma, { supporterId: accountId, scope, scopeId });
     for (let attempt = 0; ; attempt++) {
-      const mine = await this.prisma.subscription.findMany({
-        where: { supporterId: accountId, scope, scopeId, status: { in: ['pending', 'active'] } },
-      });
-      // One active subscription per scope (also a partial unique index); changing tier is MR-4.
-      if (mine.some((s) => s.status === 'active')) throw new ConflictException('Vous soutenez déjà avec un abonnement actif.');
+      const mine = await this.prisma.subscription.findMany({ where: { supporterId: accountId, scope, scopeId, ...heldSubscription() } });
+      // One subscription per scope (also a partial unique index on active): a tier change, a resume or
+      // « Mes abonnements », never a second one paying beside it.
+      const held = mine.find((s) => s.status !== 'pending');
+      if (held) throw new ConflictException(HELD[held.status]);
       if (mine[0]) return mine[0];
       try {
         return await this.prisma.subscription.create({ data: { supporterId: accountId, scope, scopeId, tierId } });
@@ -94,10 +165,323 @@ export class SubscriptionsService {
     }
   }
 
-  private providerError(e: unknown, subscriptionId: string): never {
+  /** GET /me/subscriptions — current and past (never an open checkout), newest first. */
+  async listMine(accountId: string, cursor?: string): Promise<MySubscriptionsResponse> {
+    // The fake charges no card: its due renewals happen here too (and in the renewal job), so the list
+    // never shows a running subscription whose next charge is already past.
+    if (this.provider.simulated) await renewLapsedSimulated(this.prisma, { supporterId: accountId });
+    const rows = (await this.prisma.subscription.findMany({
+      where: { supporterId: accountId, status: { not: 'pending' } },
+      orderBy: { id: 'desc' },
+      take: PAGE,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      include: OWNED_INCLUDE,
+    })) as OwnedRow[];
+    return { items: await this.items(this.prisma, rows), nextCursor: rows.length === PAGE ? rows[rows.length - 1].id : null };
+  }
+
+  /**
+   * GET /subscriptions/:id/tier-change — what the change does, priced, BEFORE the supporter commits (C.
+   * conso L221-5): an upgrade's charge now (the provider's own computation at `prorationDate`), or the
+   * renewal a downgrade lands on, or the scheduled downgrade it cancels.
+   */
+  async previewTierChange(accountId: string, id: string, tierId: string, identityDegraded = false): Promise<TierChangePreview> {
+    const sub = await this.owned(this.prisma, accountId, id);
+    const plan = await this.plan(this.prisma, sub, tierId, accountId, identityDegraded);
+    const prorationDate = Math.floor(Date.now() / 1000);
+    const { amountDueCents } =
+      plan.kind === 'upgrade'
+        ? await this.provider.previewTierChange(this.input(sub, plan, prorationDate)).catch((e) => this.providerError(e, sub.id, UNREACHABLE))
+        : { amountDueCents: 0 };
+    return {
+      tier: plan.tier,
+      when: plan.kind === 'upgrade' ? 'now' : plan.kind === 'downgrade' ? 'renewal' : 'keep',
+      amountDueCents,
+      effectiveAt: plan.kind === 'downgrade' ? sub.currentPeriodEnd!.toISOString() : null,
+      prorationDate,
+    };
+  }
+
+  /**
+   * PATCH /subscriptions/:id — only a running, renewing subscription, to a live tier of the same scope.
+   * The request echoes the preview the supporter saw; any difference (a price edited, a renewal in between)
+   * is a 409, so the amount charged is always the amount shown (C. conso L221-5).
+   * - Upgrade: the difference for the rest of the paid period is charged now, at the preview's
+   *   `prorationDate`. The bank may ask for a confirmation (DSP2): the change then waits for that payment,
+   *   whose invoice moves the tier (ledger.ts). With the fake, the charge is sent through the webhook path
+   *   and becomes an Earning when applied, like any charge.
+   * - Downgrade (controller ruling): at the PERIOD END. Nothing charged nor credited; the row keeps its tier
+   *   and perks and records `nextTierId`, which the renewal lands. Choosing the current tier again cancels it.
+   * One change at a time per subscription (Redis mutex); the provider is called with no transaction open,
+   * the row is then written by a guarded update (compare-and-swap).
+   */
+  async changeTier(accountId: string, id: string, req: ChangeSubscriptionTierRequest, identityDegraded = false): Promise<ChangeSubscriptionTierResponse> {
+    return this.exclusive(accountId, id, async (sub) => {
+      if (req.tierId === sub.nextTierId) return { subscription: (await this.items(this.prisma, [sub]))[0], confirmUrl: null };
+      const plan = await this.plan(this.prisma, sub, req.tierId, accountId, identityDegraded);
+      const now = Math.floor(Date.now() / 1000);
+      if (plan.kind === 'upgrade' && (req.prorationDate < now - PRORATION_WINDOW_S || req.prorationDate > now + 60)) {
+        throw new ConflictException('Le montant affiché a expiré : vérifiez-le à nouveau.');
+      }
+      if (plan.tier.priceCents !== req.expectedPriceCents) throw new ConflictException(STALE);
+      const input = this.input(sub, plan, plan.kind === 'upgrade' ? req.prorationDate : now);
+      // The amount, recomputed by the provider at the same instant, must be the one shown.
+      const { amountDueCents } =
+        plan.kind === 'upgrade'
+          ? await this.provider.previewTierChange(input).catch((e) => this.providerError(e, sub.id, UNREACHABLE))
+          : { amountDueCents: 0 };
+      if (amountDueCents !== req.expectedAmountCents) throw new ConflictException(STALE);
+
+      const outcome = await this.provider.changeSubscriptionTier(input).catch((e) => this.providerError(e, sub.id, UNREACHABLE));
+      if (plan.kind !== 'upgrade') {
+        const { count } = await this.prisma.subscription.updateMany({
+          where: { id, status: 'active', nextTierId: sub.nextTierId },
+          data: { nextTierId: plan.kind === 'keep' ? null : plan.tier.id },
+        });
+        if (count !== 1) this.moved(sub.id, 'tier change scheduled');
+        return { subscription: (await this.items(this.prisma, [await this.owned(this.prisma, accountId, id)]))[0], confirmUrl: null };
+      }
+      if (outcome.status === 'requires_confirmation') {
+        // Nothing moves until the bank confirmed. The fake keeps what its « paiement simulé » page will pay,
+        // and from which state (a later change voids it, as the provider voids its invoice).
+        if (this.provider.simulated) {
+          const pending: SimulatedUpgrade = {
+            subscriptionId: sub.id,
+            supporterId: accountId,
+            tierId: plan.tier.id,
+            amountCents: amountDueCents,
+            fromTierId: sub.tierId,
+            periodEnd: sub.currentPeriodEnd!.toISOString(),
+          };
+          await this.redis.set(simulatedUpgradeKey(outcome.sessionId), JSON.stringify(pending), 'EX', 3600);
+        }
+        return { subscription: (await this.items(this.prisma, [sub]))[0], confirmUrl: outcome.confirmUrl };
+      }
+      if (this.provider.simulated) await this.simulateUpgradeCharge(sub, plan.tier.id, amountDueCents, randomUUID());
+      // The charge's invoice.paid also moves the tier (its metadata names it); whichever lands first, the
+      // other finds the row already there: never an error after the money moved.
+      const moved = await this.prisma.subscription.updateMany({
+        where: { id, status: 'active', tierId: { in: [sub.tierId, plan.tier.id] } },
+        data: { tierId: plan.tier.id },
+      });
+      const after = await this.owned(this.prisma, accountId, id);
+      if (moved.count === 0 && after.tierId !== plan.tier.id) this.moved(sub.id, `tier change to ${plan.tier.id} charged`);
+      return { subscription: (await this.items(this.prisma, [after]))[0], confirmUrl: null };
+    });
+  }
+
+  /**
+   * POST /subscriptions/:id/cancel — the future only: a running subscription stops renewing and keeps its
+   * access until the end of the paid period; a failing one ends now (nothing paid is left to run, and the
+   * provider stops retrying the card). Earnings already recorded are untouched, nothing is refunded.
+   */
+  async cancel(accountId: string, id: string): Promise<MySubscriptionItem> {
+    return this.exclusive(accountId, id, async (sub) => {
+      if (sub.status === 'cancelled') return (await this.items(this.prisma, [sub]))[0];
+      if (sub.status !== 'active' && sub.status !== 'past_due') throw new ConflictException("Ce soutien n'a pas encore été payé.");
+      this.assertLinked(sub);
+      if (sub.providerRef) {
+        await this.provider
+          .cancelSubscription(sub.providerRef, { atPeriodEnd: sub.status === 'active' })
+          .catch((e) => this.providerError(e, sub.id, UNREACHABLE));
+      }
+      // Guarded: still running (the worker may have flipped active / past_due meanwhile: still the supporter's cancel).
+      const { count } = await this.prisma.subscription.updateMany({
+        where: { id, status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: new Date() },
+      });
+      const after = await this.owned(this.prisma, accountId, id);
+      if (count !== 1 && after.status !== 'cancelled') this.moved(sub.id, 'cancelled at the provider');
+      return (await this.items(this.prisma, [after]))[0];
+    });
+  }
+
+  /**
+   * POST /subscriptions/:id/resume — a cancelled subscription renews again while its paid period runs.
+   * Gated like subscribing (a revoked work, a block, a deleted creator: the same 404), and never beside
+   * another active subscription: that is checked BEFORE the provider renews anything.
+   */
+  async resume(accountId: string, id: string, identityDegraded = false): Promise<MySubscriptionItem> {
+    return this.exclusive(accountId, id, async (sub) => {
+      if (sub.status === 'active') return (await this.items(this.prisma, [sub]))[0];
+      if (sub.status !== 'cancelled' || !sub.currentPeriodEnd || sub.currentPeriodEnd <= new Date()) {
+        throw new ConflictException('Cet abonnement est terminé : abonnez-vous à nouveau depuis la page de soutien.');
+      }
+      this.assertLinked(sub);
+      await this.assertVisible(this.prisma, sub, accountId, identityDegraded);
+      const other = await this.prisma.subscription.count({
+        where: { supporterId: accountId, scope: sub.scope, scopeId: sub.scopeId, status: 'active', id: { not: id } },
+      });
+      if (other > 0) throw new ConflictException('Un autre abonnement est déjà actif sur ce soutien.');
+      if (sub.providerRef) await this.provider.resumeSubscription(sub.providerRef).catch((e) => this.providerError(e, sub.id, UNREACHABLE));
+      let count = 0;
+      try {
+        ({ count } = await this.prisma.subscription.updateMany({
+          where: { id, status: 'cancelled', currentPeriodEnd: { gt: new Date() } },
+          data: { status: 'active', cancelledAt: null },
+        }));
+      } catch (e) {
+        if (!isUniqueViolation(e)) throw e;
+      }
+      if (count !== 1) this.moved(sub.id, 'resumed at the provider');
+      return (await this.items(this.prisma, [await this.owned(this.prisma, accountId, id)]))[0];
+    });
+  }
+
+  /** The provider did something the row could not follow (it moved under us): 409, loud for reconciliation. */
+  private moved(subscriptionId: string, what: string): never {
+    this.logger.error(`subscription ${subscriptionId} ${what} but its row moved: reconciliation needed`);
+    throw new ConflictException('Cet abonnement vient de changer. Rechargez la page.');
+  }
+
+  /** What a tier change is: checks shared by the preview and the change. */
+  private async plan(db: Db, sub: OwnedRow, tierId: string, accountId: string, identityDegraded: boolean): Promise<Plan> {
+    if (sub.status !== 'active' || !sub.currentPeriodEnd || sub.currentPeriodEnd <= new Date()) {
+      throw new ConflictException('Seul un abonnement en cours peut changer de palier.');
+    }
+    this.assertLinked(sub);
+    const target = await this.assertVisible(db, sub, accountId, identityDegraded);
+    if (tierId === sub.tierId) {
+      if (!sub.nextTierId) throw new BadRequestException("C'est déjà votre palier.");
+      return { kind: 'keep', tier: sub.tier, title: target.title };
+    }
+    const tier = await db.supportTier.findFirst({ where: { id: tierId, scope: sub.scope, scopeId: sub.scopeId, deletedAt: null }, select: TIER.select });
+    if (!tier) throw new BadRequestException('Ce palier ne fait pas partie de ce soutien.');
+    if (tier.priceCents <= sub.tier.priceCents) return { kind: 'downgrade', tier, title: target.title };
+    if (sub.nextTierId) {
+      throw new ConflictException("Un changement de palier est déjà prévu : gardez d'abord votre palier actuel pour monter de palier.");
+    }
+    return { kind: 'upgrade', tier, title: target.title };
+  }
+
+  private input(sub: OwnedRow, plan: Plan, prorationDate: number): TierChangeInput {
+    return {
+      providerRef: sub.providerRef ?? '',
+      subscriptionId: sub.id,
+      tierId: plan.tier.id,
+      amountCents: plan.tier.priceCents,
+      label: `${plan.tier.name} (${plan.title})`,
+      prorate: plan.kind === 'upgrade',
+      prorationDate,
+      currentAmountCents: sub.tier.priceCents,
+      periodEnd: Math.floor(sub.currentPeriodEnd!.getTime() / 1000),
+      returnPath: '/mes-abonnements',
+    };
+  }
+
+  /** The scope still takes support from this viewer (published, 18+ gate, MC-10 blocks, live creator). */
+  private async assertVisible(db: Db, sub: { scope: string; scopeId: string }, accountId: string, identityDegraded: boolean) {
+    const scope = sub.scope as SupportScope;
+    const target = await resolveSupportScope(db, scope, sub.scopeId);
+    if (!target) throw new NotFoundException('Soutien introuvable');
+    await assertScopeVisible({ ageGate: this.ageGate, blocks: this.blocks }, target, scope, sub.scopeId, accountId, identityDegraded);
+    return target;
+  }
+
+  /** With a real provider, a row the provider does not know cannot be changed here: fail closed. */
+  private assertLinked(sub: OwnedRow): void {
+    if (sub.providerRef || this.provider.simulated) return;
+    this.logger.error(`subscription ${sub.id} has no provider reference`);
+    throw new ConflictException("Cet abonnement n'est pas relié au prestataire de paiement : écrivez-nous pour le modifier.");
+  }
+
+  /**
+   * One change at a time per subscription: a Redis mutex (token-checked release), so the provider calls run
+   * with NO database transaction open (a provider brownout never pins pool connections). The caller's
+   * ownership is checked first (someone else's id never touches the mutex: the same 404), and the row is
+   * read again once the mutex is held. Redis down → `setNx` is false → 409: changes fail closed.
+   */
+  private async exclusive<T>(accountId: string, id: string, fn: (sub: OwnedRow) => Promise<T>): Promise<T> {
+    await this.owned(this.prisma, accountId, id);
+    const key = `sub-change:${id}`;
+    const token = randomUUID();
+    if (!(await this.redis.setNx(key, token, MUTEX_S))) {
+      throw new ConflictException('Une modification de cet abonnement est déjà en cours. Réessayez dans un instant.');
+    }
+    try {
+      return await fn(await this.owned(this.prisma, accountId, id));
+    } finally {
+      await this.redis.delIfEquals(key, token);
+    }
+  }
+
+  /** The caller's own subscription; anyone else's answers the same 404 as an unknown id. */
+  private async owned(db: Db, accountId: string, id: string): Promise<OwnedRow> {
+    const sub = (await db.subscription.findFirst({ where: { id, supporterId: accountId }, include: OWNED_INCLUDE })) as OwnedRow | null;
+    if (!sub) throw new NotFoundException('Abonnement introuvable');
+    return sub;
+  }
+
+  /** Titles, support pages and creator avatars, one query per scope kind. */
+  private async items(db: Db, rows: OwnedRow[]): Promise<MySubscriptionItem[]> {
+    const ids = (scope: string) => [...new Set(rows.filter((r) => r.scope === scope).map((r) => r.scopeId))];
+    const [workIds, accountIds] = [ids('project'), ids('profile')];
+    const [works, accounts] = await Promise.all([
+      workIds.length ? db.work.findMany({ where: { id: { in: workIds } }, select: { id: true, title: true, slug: true } }) : [],
+      accountIds.length
+        ? db.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, displayName: true, profileSlug: true, avatar: true } })
+        : [],
+    ]);
+    const page = new Map<string, { title: string; path: string; avatar: string | null }>([
+      ...works.map((w) => [w.id, { title: w.title, path: `/soutenir/oeuvre/${w.slug}`, avatar: null }] as const),
+      ...accounts.map((a) => [a.id, { title: a.displayName, path: `/soutenir/profil/${a.profileSlug}`, avatar: a.avatar }] as const),
+    ]);
+    return rows.map((r) => ({
+      id: r.id,
+      scope: r.scope as SupportScope,
+      scopeId: r.scopeId,
+      scopeTitle: page.get(r.scopeId)?.title ?? 'Œuvre retirée',
+      scopePath: page.get(r.scopeId)?.path ?? null,
+      tier: r.tier,
+      nextTier: r.nextTier,
+      avatar: page.get(r.scopeId)?.avatar ?? null,
+      status: r.status as MySubscriptionItem['status'],
+      startedAt: r.startedAt?.toISOString() ?? null,
+      currentPeriodEnd: r.currentPeriodEnd?.toISOString() ?? null,
+      cancelledAt: r.cancelledAt?.toISOString() ?? null,
+    }));
+  }
+
+  /**
+   * The fake's upgrade charge: the `invoice.paid` the provider would send for the difference over the rest
+   * of the paid period (tagged with the tier it pays for), pushed signed through the real webhook path (the
+   * worker records the Earning). `key` makes it idempotent (a double confirm is one charge).
+   */
+  private async simulateUpgradeCharge(
+    sub: { id: string; tierId: string; providerRef: string | null; currentPeriodEnd: Date | null },
+    upgradeTierId: string,
+    amount: number,
+    key: string,
+  ): Promise<void> {
+    if (amount <= 0) return;
+    const periodEnd = Math.floor(sub.currentPeriodEnd!.getTime() / 1000);
+    const now = Math.floor(Date.now() / 1000);
+    const payload = JSON.stringify({
+      id: `evt_sim_${key}`,
+      object: 'event',
+      type: 'invoice.paid',
+      created: now,
+      data: {
+        object: {
+          id: `in_sim_${key}`,
+          object: 'invoice',
+          amount_paid: amount,
+          currency: 'eur',
+          parent: {
+            type: 'subscription_details',
+            subscription_details: { subscription: sub.providerRef, metadata: { subscriptionId: sub.id, tierId: sub.tierId, upgradeTierId } },
+          },
+          lines: { data: [{ period: { start: now, end: periodEnd } }] },
+        },
+      },
+    });
+    await this.events.ingest(Buffer.from(payload), this.provider.signEvent(payload));
+  }
+
+  private providerError(e: unknown, subscriptionId: string, message = "Le paiement n'a pas pu démarrer. Réessayez dans un instant."): never {
     if (e instanceof HttpException) throw e;
-    this.logger.error(`checkout failed for subscription ${subscriptionId}: ${(e as Error).message}`);
-    throw new BadGatewayException("Le paiement n'a pas pu démarrer. Réessayez dans un instant.");
+    this.logger.error(`provider call failed for subscription ${subscriptionId}: ${(e as Error).message}`);
+    throw new BadGatewayException(message);
   }
 
   /**
@@ -108,6 +492,23 @@ export class SubscriptionsService {
    */
   async paySimulated(accountId: string, sessionId: string): Promise<void> {
     if (!this.provider.simulated) throw new NotFoundException();
+    // MR-4: the confirmation the fake's bank asked for an upgrade (« confirmation requise »).
+    const upgrade = await this.redis.get(simulatedUpgradeKey(sessionId));
+    if (upgrade) {
+      const p = JSON.parse(upgrade) as SimulatedUpgrade;
+      if (p.supporterId !== accountId) throw new NotFoundException('Paiement introuvable ou expiré.');
+      const sub = await this.prisma.subscription.findFirst({ where: { id: p.subscriptionId, supporterId: accountId } });
+      // Valid only for the state it was priced on: any later change voids it (as the provider voids its invoice).
+      const unchanged =
+        sub?.status === 'active' && sub.tierId === p.fromTierId && sub.nextTierId === null && sub.currentPeriodEnd?.toISOString() === p.periodEnd;
+      if (!sub || !unchanged) {
+        await this.redis.del(simulatedUpgradeKey(sessionId));
+        throw new ConflictException("Ce paiement n'est plus valable : votre abonnement a changé depuis.");
+      }
+      await this.simulateUpgradeCharge(sub, p.tierId, p.amountCents, sessionId);
+      await this.redis.del(simulatedUpgradeKey(sessionId));
+      return;
+    }
     const sub = await this.prisma.subscription.findFirst({
       where: { checkoutRef: sessionId, supporterId: accountId },
       include: { tier: { select: { priceCents: true } } },

@@ -1580,6 +1580,48 @@ export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
 /** « Remercier »: the message goes to the donor as a direct message; once per donation. */
 export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
+
+// ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
+import type {
+  ChangeSubscriptionTierRequest,
+  ChangeSubscriptionTierResponse,
+  MySubscriptionItem,
+  MySubscriptionsResponse,
+  SubscriberFilter,
+  SubscriberMetrics,
+  SubscribersResponse,
+  TierChangePreview,
+} from '@encre-et-plume/shared';
+
+/** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
+export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>
+  request(`/me/subscriptions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** What a tier change does, priced, before committing (an upgrade's charge now, a downgrade's renewal date). */
+export const previewTierChange = (id: string, tierId: string): Promise<TierChangePreview> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/tier-change?tierId=${encodeURIComponent(tierId)}`);
+
+/**
+ * Echoes the preview the supporter saw (instant, amount now, new price): a 409 when anything moved since.
+ * Upgrade: charged pro rata now (or a bank confirmation first); downgrade: at the period end.
+ */
+export const changeSubscriptionTier = (id: string, body: ChangeSubscriptionTierRequest): Promise<ChangeSubscriptionTierResponse> =>
+  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+/** Stops renewing; access and perks run until the end of the paid period. */
+export const cancelSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+
+export const resumeSubscription = (id: string): Promise<MySubscriptionItem> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/resume`, { method: 'POST' });
+
+/** Owner only: one scope's roster, sorted by contribution; `cursor` pages on. */
+export const getSubscribers = (scope: SupportScope, id: string, filter: SubscriberFilter, cursor?: string): Promise<SubscribersResponse> =>
+  request(`/subscribers?scope=${scope}&id=${encodeURIComponent(id)}&filter=${filter}&sort=contribution${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** Owner only: per-tier distribution and retention. */
+export const getSubscriberMetrics = (scope: SupportScope, id: string): Promise<SubscriberMetrics> =>
+  request(`/subscribers/metrics?scope=${scope}&id=${encodeURIComponent(id)}`);
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
@@ -1787,6 +1829,13 @@ import type {
   OrganizerContestsResponse,
   OrganizerEntriesResponse,
   RankingRequest,
+  AdminContestDto,
+  AdminContestsResponse,
+  ContestRankingResponse,
+  ContestReviewersResponse,
+  ContestStatusAction,
+  AddEntryRequest,
+  ContestVotingRequest,
 } from '@encre-et-plume/shared';
 export const getMyContests = (cursor?: string) => request<OrganizerContestsResponse>(`/editeur/contests${cursor ? `?cursor=${cursor}` : ''}`);
 export const getMyContest = (id: string) => request<OrganizerContestDto>(`/editeur/contests/${id}`);
@@ -1810,3 +1859,49 @@ import type { RedactionOverview } from '@encre-et-plume/shared';
 
 // Maintainer only.
 export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
+
+// AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
+export const getAdminContests = (cursor?: string) => request<AdminContestsResponse>(`/admin/contests${cursor ? `?cursor=${cursor}` : ''}`);
+export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
+export const createAdminContest = (b: ContestBrief) => request<OrganizerContestDto>('/admin/contests', { method: 'POST', body: JSON.stringify(b) });
+export const updateAdminContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/admin/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
+export const setAdminContestStatus = (id: string, status: ContestStatusAction) => request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+export const getJudgingEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
+  const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+  return request<OrganizerEntriesResponse>(`/contests/${id}/judging/entries${p ? `?${p}` : ''}`);
+};
+export const decideJudgingEntry = (id: string, entryId: string, b: DecideEntryRequest) =>
+  request<void>(`/contests/${id}/judging/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const commentJudgingEntry = (id: string, entryId: string, b: CommentEntryRequest) =>
+  request<void>(`/contests/${id}/judging/entries/${entryId}/comments`, { method: 'POST', body: JSON.stringify(b) });
+export const rankJudgingEntries = (id: string, b: RankingRequest) => request<void>(`/contests/${id}/judging/ranking`, { method: 'PUT', body: JSON.stringify(b) });
+export const getJudgingSubmissionOptions = (id: string, creatorId: string) => request<ContestSubmissionOptions>(`/contests/${id}/judging/submission-options?creatorId=${creatorId}`);
+export const addJudgingEntry = (id: string, b: AddEntryRequest) => request<void>(`/contests/${id}/judging/entries`, { method: 'POST', body: JSON.stringify(b) });
+export const setContestVoting = (id: string, b: ContestVotingRequest) => request<void>(`/contests/${id}/judging/voting`, { method: 'PATCH', body: JSON.stringify(b) });
+export const getContestRanking = (id: string) => request<ContestRankingResponse>(`/contests/${id}/judging/ranking`);
+export const getContestReviewers = (id: string) => request<ContestReviewersResponse>(`/contests/${id}/reviewers`);
+export const addContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers`, { method: 'POST', body: JSON.stringify({ accountId }) });
+export const removeContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers/${accountId}`, { method: 'DELETE' });
+
+export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);
+
+// AD-8: article authoring (staff and verified editors).
+import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
+
+export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string } = {}): Promise<AdminArticlesResponse> => {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
+  const qs = params.toString();
+  return request<AdminArticlesResponse>(`/admin/articles${qs ? `?${qs}` : ''}`);
+};
+export const getAdminArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`);
+export const previewArticle = (body: string): Promise<ArticlePreview> => request<ArticlePreview>('/admin/articles/preview', { method: 'POST', body: JSON.stringify({ body }) });
+export const createArticle = (b: ArticleWriteRequest): Promise<AdminArticle> => request<AdminArticle>('/admin/articles', { method: 'POST', body: JSON.stringify(b) });
+export const updateArticle = (id: string, b: Partial<ArticleWriteRequest>): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const publishArticle = (id: string, scheduledAt?: string): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify(scheduledAt ? { scheduledAt } : {}) });
+export const unpublishArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/unpublish`, { method: 'POST' });
+export const rejectArticle = (id: string, reason: string): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+export const deleteArticle = (id: string): Promise<void> => request<void>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
