@@ -86,6 +86,13 @@ describe('FollowButton', () => {
     await waitFor(() => expect(followed).not.toHaveAttribute('aria-disabled'));
   });
 
+  it('keeps the optimistic state when a stale refetched initial lands after the click', async () => {
+    const { rerender } = render(<FollowButton {...base} initial={{ isFollowing: false, followers: 3 }} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Suivre Théo M.' }));
+    rerender(<FollowButton {...base} initial={{ isFollowing: false, followers: 4 }} />);
+    expect(screen.getByRole('button', { name: 'Ne plus suivre Théo M.' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('loads its own state when no initial value is given (work credits, illustration)', async () => {
     vi.mocked(getFollowers).mockResolvedValueOnce({ count: 4, isFollowing: true, items: [], nextCursor: null });
     render(<FollowButton {...base} />);

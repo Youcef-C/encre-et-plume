@@ -63,6 +63,7 @@ export default function ArticleClient({ id }: { id: string }) {
       </div>
     );
   } else if (state === 'error' || !a) {
+    // 400 = a malformed id (the API validates it as a UUID): the article cannot exist, same page as 404.
     const missing = (error as { statusCode?: number } | null)?.statusCode === 404 || (error as { statusCode?: number } | null)?.statusCode === 400;
     body = missing ? (
       <div style={{ textAlign: 'center', padding: '50px 0' }}>

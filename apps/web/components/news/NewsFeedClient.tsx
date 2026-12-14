@@ -70,6 +70,9 @@ function Feed({ category }: { category: NewsCategory | undefined }) {
 
   return (
     <>
+      <p role="status" className="sr-only">
+        {items.length} {items.length > 1 ? 'actualités affichées' : 'actualité affichée'}
+      </p>
       <ul className="ep-news-list" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
         {items.map((a) => (
           <li key={a.id} className="ep-card ep-news-item">
@@ -136,26 +139,15 @@ export default function NewsFeedClient() {
               type="button"
               aria-pressed={on}
               onClick={() => select(key)}
-              className="ep-chip-toggle"
-              style={{
-                background: on ? 'var(--red)' : 'var(--surface)',
-                color: on ? '#fff' : 'var(--ink)',
-                border: `1px solid ${on ? 'var(--red)' : 'var(--line)'}`,
-                borderRadius: 4,
-                padding: '8px 14px',
-                minHeight: 44,
-                cursor: 'pointer',
-                fontWeight: 700,
-                fontSize: 13,
-                fontFamily: 'inherit',
-              }}
+              className={`ep-chip-toggle ${on ? 'ep-btn-dark' : 'ep-btn-secondary'}`}
+              style={{ padding: '8px 14px', minHeight: 44, fontSize: 13 }}
             >
               {label}
             </button>
           );
         })}
       </div>
-      <div aria-live="polite">
+      <div>
         <Feed key={category ?? 'tout'} category={category} />
       </div>
     </div>

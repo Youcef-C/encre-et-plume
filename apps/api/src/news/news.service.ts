@@ -29,7 +29,7 @@ const md = new Marked({
 
 const SANITIZE: sanitizeHtml.IOptions = {
   allowedTags: ['p', 'br', 'h2', 'h3', 'ul', 'ol', 'li', 'blockquote', 'strong', 'em', 'a', 'img', 'figure', 'figcaption', 'hr', 'code', 'pre'],
-  allowedAttributes: { a: ['href', 'title'], img: ['src', 'alt'] },
+  allowedAttributes: { a: ['href', 'title', 'rel'], img: ['src', 'alt'] },
   allowedSchemes: ['http', 'https', 'mailto'],
   allowedSchemesByTag: { img: ['http', 'https'] },
   allowProtocolRelative: false,
@@ -41,16 +41,16 @@ export function renderArticleBody(markdown: string): string {
   return sanitizeHtml(md.parse(markdown, { async: false }) as string, SANITIZE);
 }
 
-const listSelect = { id: true, title: true, category: true, excerpt: true, coverImage: true, publishedAt: true } as const;
+const listSelect = { id: true, title: true, category: true, excerpt: true, coverImage: true, publishedAt: true, createdAt: true } as const;
 
-function toItem(a: { id: string; title: string; category: string; excerpt: string; coverImage: string | null; publishedAt: Date | null }): NewsListItem {
+function toItem(a: { id: string; title: string; category: string; excerpt: string; coverImage: string | null; publishedAt: Date | null; createdAt: Date }): NewsListItem {
   return {
     id: a.id,
     title: a.title,
     category: a.category as NewsCategory,
     excerpt: a.excerpt,
     coverImage: a.coverImage,
-    publishedAt: (a.publishedAt as Date).toISOString(),
+    publishedAt: (a.publishedAt ?? a.createdAt).toISOString(),
   };
 }
 

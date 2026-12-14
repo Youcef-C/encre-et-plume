@@ -13,7 +13,7 @@ export class NewsController {
     @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string,
     @Query('limit') limit?: string,
   ): Promise<NewsFeedResponse> {
-    return this.service.list({ category, cursor, limit: limit ? Number(limit) || undefined : undefined });
+    return this.service.list({ category, cursor, limit: limit ? Math.trunc(Number(limit)) || undefined : undefined });
   }
 
   @Get(':id')

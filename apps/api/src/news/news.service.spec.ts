@@ -9,6 +9,7 @@ const row = (over: Record<string, unknown> = {}) => ({
   excerpt: 'Extrait',
   coverImage: null,
   publishedAt: new Date('2026-06-20T10:00:00Z'),
+  createdAt: new Date('2026-06-19T10:00:00Z'),
   body: '**Gras**',
   readMinutes: 4,
   author: { id: 'u1', displayName: 'Rédaction Encre & Plume', avatar: null, profileSlug: 'redaction' },
@@ -96,6 +97,20 @@ describe('renderArticleBody', () => {
     const html = renderArticleBody('![alt](https://cdn.e.fr/a.png "Légende")');
     expect(html).toContain('<figure>');
     expect(html).toContain('<figcaption>Légende</figcaption>');
+  });
+});
+
+describe('published row without a date', () => {
+  it('falls back to createdAt instead of throwing', async () => {
+    const { service } = build([row({ publishedAt: null })]);
+    const res = await service.list({});
+    expect(res.items[0].publishedAt).toBe('2026-06-19T10:00:00.000Z');
+  });
+});
+
+describe('links', () => {
+  it('keeps rel="noopener noreferrer" on rendered links', () => {
+    expect(renderArticleBody('[l](https://e.fr)')).toContain('rel="noopener noreferrer"');
   });
 });
 
