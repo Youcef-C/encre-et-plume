@@ -6,10 +6,10 @@
 import Link from 'next/link';
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSession } from '../lib/session';
-import { canReach, demoRolesEnabled, useEffectiveRole } from '../lib/role';
+import { canReach, demoRolesEnabled, ROLE_LABELS, useEffectiveRole } from '../lib/role';
 import { useUnreadCount, useUnreadCounts } from '../lib/unread';
 import CountBadge from './CountBadge';
-import type { UserRole } from '@encre-et-plume/shared';
+import { USER_ROLES, type UserRole } from '@encre-et-plume/shared';
 import Parts from './Parts';
 
 // Avatar fallback — redesign: halftone-dot disc, no ring.
@@ -52,13 +52,7 @@ const ROLE_LINKS: { role: UserRole; href: string; label: string }[] = [
   { role: 'admin',      href: '/admin',             label: 'Panneau admin' },
 ];
 
-// Demo role labels: gender-neutral crafts (inclusive-writing rule, no masculine-only nouns)
-const DEMO_ROLES: { role: UserRole; label: string }[] = [
-  { role: 'utilisateur', label: 'Membre' },
-  { role: 'maintainer',  label: 'Rédaction' },
-  { role: 'editor',      label: 'Édition' },
-  { role: 'admin',       label: 'Admin' },
-];
+const DEMO_ROLES = USER_ROLES.map((role) => ({ role, label: ROLE_LABELS[role] }));
 
 // Shared menuitem style — redesign account menu: 13px rows, no icons, a muted count on the right.
 export const menuItemStyle: React.CSSProperties = {
