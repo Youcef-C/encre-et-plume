@@ -1844,6 +1844,8 @@ async function seedRights() {
       data: { workId: project.workId, version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses, notes: r.notes, createdById: project.ownerId, createdAt: at },
     });
     await prisma.groupEvent.create({ data: { ...base, actorId: project.ownerId, kind: 'rights_changed', after: { version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses }, createdAt: at } });
+    // The withdrawn clauses the promotion and editor-space surfaces filter on (RightsService keeps them in step).
+    await prisma.work.update({ where: { id: project.workId }, data: { rightsOptOuts: Object.keys(r.clauses).filter((k) => r.clauses[k] === false) } });
     for (const [i, m] of members.entries()) {
       if (r.acceptedBy && !r.acceptedBy.includes(m.account.profileSlug)) continue;
       const when = new Date(at.getTime() + (i + 1) * 3_600_000);

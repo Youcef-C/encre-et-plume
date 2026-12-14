@@ -45,7 +45,8 @@ describe('GET /editeur/talents/:id/works (CS-11)', () => {
     const c = new EditeurController({} as never, talents as never, {} as never, {} as never, contests as never);
     const res = await c.talentWorks({ accountId: 'ed-1', identityDegraded: false } as never, 'ta-1');
     expect(talents.assertEligible).toHaveBeenCalledWith('ed-1', 'ta-1');
-    expect(contests.submissionOptions).toHaveBeenCalledWith('ta-1', { accountId: 'ed-1', identityDegraded: false });
+    // CS-11: a work its group withdrew from the editor space is not offered.
+    expect(contests.submissionOptions).toHaveBeenCalledWith('ta-1', { accountId: 'ed-1', identityDegraded: false }, { NOT: { rightsOptOuts: { has: 'espace_editeurs' } } });
     expect(res).toEqual({ items: [{ id: 'w1', title: 'Les Marées', image: null }] });
   });
 });

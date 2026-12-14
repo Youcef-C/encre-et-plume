@@ -30,11 +30,11 @@ async function account(k: string, extra: Record<string, unknown> = {}) {
 }
 
 /** A creator with one follower and one published work credit; `rating` / `retired` shape the credit. */
-async function creator(k: string, follower: string, opts: { rating?: string; retired?: boolean; deleted?: boolean; revoked?: boolean } = {}) {
+async function creator(k: string, follower: string, opts: { rating?: string; retired?: boolean; deleted?: boolean; revoked?: boolean; optOut?: boolean } = {}) {
   const a = await account(k, opts.deleted ? { deletedAt: new Date() } : {});
   await prisma.profile.create({ data: { accountId: a.id, creatorRoles: ['dessinateur'], city: 'Lyon' } });
   const w = await prisma.work.create({
-    data: { slug: slug(`w-${k}`), title: `PE-2 ${k}`, genre: 'Seinen', publishedAt: new Date(), audienceRating: opts.rating ?? 'Tous publics', complete: true, ...(opts.revoked ? { moderationStatus: 'hidden' as const } : {}) },
+    data: { slug: slug(`w-${k}`), title: `PE-2 ${k}`, genre: 'Seinen', publishedAt: new Date(), audienceRating: opts.rating ?? 'Tous publics', complete: true, ...(opts.revoked ? { moderationStatus: 'hidden' as const } : {}), ...(opts.optOut ? { rightsOptOuts: ['espace_editeurs'] } : {}) },
   });
   workIds.push(w.id);
   await prisma.workCreator.create({ data: { workId: w.id, accountId: a.id, role: 'dessinateur', retiredAt: opts.retired ? new Date() : null } });
@@ -61,6 +61,7 @@ beforeAll(async () => {
   await creator('retired', reader.id, { retired: true });
   await creator('revoked', reader.id, { revoked: true }); // AD-4: a work revoked by the staff earns no radar credit
   await creator('tombstoned', reader.id, { deleted: true });
+  await creator('opted-out', reader.id, { optOut: true }); // CS-11: its group withdrew « Visibilité dans l'espace éditeurs »
   await prisma.userBlock.create({ data: { blockerId: viewer.id, blockedId: blockedByMe.id, kind: 'block' } });
   await prisma.userBlock.create({ data: { blockerId: blocksMe.id, blockedId: viewer.id, kind: 'mute' } });
 }, 30000);
@@ -78,7 +79,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-it('returns only the normal creator: blocks (both directions), 18+ only, retired credit and tombstone are gated out', async () => {
+it('returns only the normal creator: blocks (both directions), 18+ only, retired credit, tombstone and an editor-space opt-out (CS-11) are gated out', async () => {
   if (!dbAvailable) return;
   // The service clamps pages to 50 and the dev DB may hold more creators: run its statement unpaged.
   const rows = await prisma.$queryRaw<{ slug: string; abonnes: number; growth: number; completed: number }[]>(
@@ -99,7 +100,7 @@ describe('shortlist (PE-3)', () => {
     if (!dbAvailable) return;
     const svc = new TalentsService(prisma as never);
     const byslug = async (k: string) => (await prisma.account.findFirstOrThrow({ where: { profileSlug: slug(k) } })).id;
-    for (const k of ['blocked-by-me', 'blocks-me', 'only-18', 'retired', 'revoked', 'tombstoned']) {
+    for (const k of ['blocked-by-me', 'blocks-me', 'only-18', 'retired', 'revoked', 'tombstoned', 'opted-out']) {
       await expect(svc.addToShortlist(viewerId, await byslug(k))).rejects.toThrow('Talent introuvable.');
     }
     const normal = await byslug('normal');

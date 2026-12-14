@@ -78,3 +78,8 @@ export interface RightsSummary {
   clauses: RightsClauses;
   complete: boolean;
 }
+
+/** GET /rights/:id/location: where a rights notification opens (the project's « Droits & licence »). */
+export interface RightsLocationResponse {
+  projectSlug: string;
+}

@@ -663,6 +663,10 @@ model Work {
   weeklyLikeDelta    Int            @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
   priorWeekLikeDelta Int            @default(0) // ponytail: prior-period delta for growth %; same note
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
+  // CS-11: licence clauses the group withdrew (RIGHTS_CLAUSES keys), kept in step with RightsAgreement by RightsService.
+  // An opt-out applies as soon as it is written; lifting one waits until every current member accepted. Read through
+  // `rightsAllowWhere` / `rightsAllowSql` (projects/rights.ts), never by hand.
+  rightsOptOuts      String[]       @default([])
   createdAt          DateTime       @default(now())
   chapters           Chapter[]
   contestEntries     ContestEntry[] // PUB-7

@@ -1,3 +1,4 @@
+import { rightsAllowWhere } from '../projects/rights';
 import type { CatalogQuery } from '@encre-et-plume/shared';
 import { CATALOG_PAGE_SIZE, GENRES } from '@encre-et-plume/shared';
 import { CatalogService } from './catalog.service';
@@ -264,7 +265,7 @@ describe('CatalogService', () => {
       const result = await service.getTrending();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { ...PUBLIC_CONTENT },
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 3,
       });
@@ -322,6 +323,18 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('CS-11: promotion is a clause the group grants', () => {
+    it('a work whose group withdrew « Extraits pour la promotion » is neither a staff pick nor « En vogue »', async () => {
+      await service.getEditorPicks();
+      await service.getTrending();
+      expect(prisma.editorPick.findMany.mock.calls[0][0].where.work).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+      expect(prisma.work.findMany.mock.calls[0][0].where).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+      // The catalog itself is publication, not promotion: an opted-out work stays listed.
+      await service.findWorks(EMPTY_QUERY);
+      expect(JSON.stringify(prisma.work.findMany.mock.calls[1][0].where)).not.toContain('rightsOptOuts');
+    });
+  });
+
   describe('getEditorPicks', () => {
     it('orders by order asc and maps blurb + workSlug (joined Work)', async () => {
       prisma.editorPick.findMany.mockResolvedValue([
@@ -331,7 +344,7 @@ describe('CatalogService', () => {
       const result = await service.getEditorPicks();
 
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
-        where: { work: PUBLIC_CONTENT },
+        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') } },
         orderBy: { order: 'asc' },
         include: { work: true },
       });

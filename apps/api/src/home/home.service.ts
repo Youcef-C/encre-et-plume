@@ -16,6 +16,7 @@ import { RANKING_ORDER_BY, toRankingRow } from '../ranking/ranking.util';
 import { WORK_META_INCLUDE, workMeta } from '../works/work-meta';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { ReleasesService } from '../releases/releases.service';
+import { rightsAllowWhere } from '../projects/rights';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 invalidates on like events.
 
@@ -38,7 +39,8 @@ export class HomeService {
   async getFeatured(): Promise<FeaturedWork[]> {
     return this.cached('home:featured', async () => {
       const works = await this.prisma.work.findMany({
-        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT },
+        // CS-11: a work whose group withdrew « Extraits pour la promotion » is never featured.
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -57,7 +59,7 @@ export class HomeService {
   async getTrendingThisWeek(): Promise<TrendingWork[]> {
     return this.cached('home:trending', async () => {
       const works = await this.prisma.work.findMany({
-        where: { ...PUBLIC_CONTENT },
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });

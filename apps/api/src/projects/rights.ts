@@ -1,4 +1,5 @@
-import type { RightsClause, RightsClauses, RightsSummary } from '@encre-et-plume/shared';
+import { Prisma } from '@prisma/client';
+import { RIGHTS_CLAUSES, type RightsClause, type RightsClauses, type RightsSummary } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 
 // CS-11: the rights rule, dependency-free so the publish gate, the release job, contests and contracts all read the
@@ -54,3 +55,19 @@ export function summarizeRights(
     complete: pendingConsents(memberIds, latest.consents).length === 0,
   };
 }
+
+/**
+ * THE rule for the platform-side clauses (`promotion`, `espace_editeurs`), like PUBLIC_CONTENT for moderation: a work
+ * whose group withdrew the clause (`Work.rightsOptOuts`) is left out. Spread it into a Work `where` (a relation:
+ * `work: { ...PUBLIC_CONTENT, ...rightsAllowWhere(c) }`); never a copy of it. Promotion: home « À la une », the home and
+ * Découvrir trending strips, the « Sélection éditeur » picks. Editor space: the talent radar and shortlist, the trends,
+ * a talent's works and a proposal's bound title. A signed contract stays readable to its parties.
+ */
+export const rightsAllowWhere = (clause: Extract<RightsClause, 'promotion' | 'espace_editeurs'>) => ({ NOT: { rightsOptOuts: { has: clause } } }) as const;
+
+/** The same rule in raw SQL (`alias` = the Work alias). */
+export const rightsAllowSql = (alias: string, clause: Extract<RightsClause, 'promotion' | 'espace_editeurs'>) =>
+  Prisma.sql`NOT (${clause} = ANY(${Prisma.raw(`${alias}."rightsOptOuts"`)}))`;
+
+/** The clauses a version withdraws, in vocabulary order. */
+export const optOutsOf = (clauses: RightsClauses): string[] => RIGHTS_CLAUSES.filter((c) => clauses[c] === false);

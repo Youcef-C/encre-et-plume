@@ -8,7 +8,7 @@ import { AssetsController, AssetRootController } from './assets.controller';
 import { ChapterScenarioController, ScenarioDocumentsController } from './scenario-documents.controller';
 import { CorrectionsController, CorrectionsPagesController } from './corrections.controller';
 import { GroupMembersController, MembersController } from './members.controller';
-import { RightsController } from './rights.controller';
+import { RightsController, RightsLocationController } from './rights.controller';
 import { ChaptersController, ProjectChaptersController } from './chapters.controller';
 import { NovelChaptersController } from './novel-chapters.controller';
 import { ProjectsService } from './projects.service';
@@ -55,7 +55,7 @@ import { MessagingModule } from '../messaging/messaging.module';
     NotificationsModule, // CS-2 stage→corrections notify (F-5)
     MessagingModule, // CS-8: the Discussion tab DELEGATES to MC-9's MessagesService (no chat backend of its own)
   ],
-  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, RightsController, ProjectChaptersController, ChaptersController, NovelChaptersController],
+  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController],
   providers: [ProjectsService, ProjectChatService, ProjectDeletionService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
   exports: [ProjectsService, MembersService],
 })

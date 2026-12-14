@@ -6,7 +6,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 // the same refId column) → exactly where those notifications land today, /projets.
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-vi.mock('../lib/api', () => ({ getCorrectionLocation: vi.fn() }));
+vi.mock('../lib/api', () => ({ getCorrectionLocation: vi.fn(), getRightsLocation: vi.fn() }));
 
 import * as api from '../lib/api';
 import CorrectionResolver from '../components/revision/CorrectionResolver';
@@ -17,6 +17,8 @@ describe('CorrectionResolver', () => {
   beforeEach(() => {
     router.replace.mockClear();
     mocked.getCorrectionLocation.mockReset();
+    mocked.getRightsLocation.mockReset();
+    mocked.getRightsLocation.mockRejectedValue({ statusCode: 404, message: 'Accord introuvable.' });
   });
 
   it('redirects a correction id to the review screen with that correction selected', async () => {
@@ -25,6 +27,14 @@ describe('CorrectionResolver', () => {
     await waitFor(() =>
       expect(router.replace).toHaveBeenCalledWith('/projet/lames-de-brume/revision/page-1?correction=corr-1'),
     );
+  });
+
+  it('CS-11: a rights agreement id opens « Droits & licence » in its project', async () => {
+    mocked.getCorrectionLocation.mockRejectedValue({ statusCode: 404, message: 'Demande introuvable' });
+    mocked.getRightsLocation.mockResolvedValue({ projectSlug: 'lames-de-brume' });
+    render(<CorrectionResolver id="ag-2" />);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/projet/lames-de-brume/groupe#droits'));
+    expect(mocked.getRightsLocation).toHaveBeenCalledWith('ag-2');
   });
 
   it('falls back to /projets when the id is not a correction (CS-2 project-activity shape)', async () => {
@@ -36,7 +46,7 @@ describe('CorrectionResolver', () => {
   it('announces the redirection while it resolves', () => {
     mocked.getCorrectionLocation.mockReturnValue(new Promise(() => {}));
     render(<CorrectionResolver id="corr-1" />);
-    expect(screen.getByRole('status').textContent).toContain('Ouverture de la correction');
+    expect(screen.getByRole('status').textContent).toContain('Ouverture');
   });
 
   // CS-24 follow-up — a `scenario` correction is a tagged CS-4 comment; the review list is dessin-only

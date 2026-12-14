@@ -28,6 +28,7 @@ function build(p: unknown = project(), latest: unknown = null) {
     rightsConsent: { create: jest.fn() },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Mira Ito' }) },
     groupEvent: { create: jest.fn() },
+    work: { findUnique: jest.fn().mockResolvedValue({ rightsOptOuts: [] }), update: jest.fn() },
     $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
   };
   Object.assign(tx, prisma);
@@ -85,7 +86,7 @@ describe('RightsService', () => {
     expect(prisma.groupEvent.create.mock.calls[0][0].data).toMatchObject({ workId: 'work-1', projectId: 'proj-1', actorId: 'acc-lead', kind: 'rights_changed', after: expect.objectContaining({ version: 3 }) });
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
     expect(queue.enqueue.mock.calls[0]).toEqual([
-      'notifications-fanout', 'rights-consent', expect.objectContaining({ recipientId: 'acc-yuki', type: 'project_activity', refId: 'proj-1' }), { idempotencyKey: 'rights-ag-new-acc-yuki' },
+      'notifications-fanout', 'rights-consent', expect.objectContaining({ recipientId: 'acc-yuki', type: 'project_activity', refId: 'ag-new' }), { idempotencyKey: 'rights-ag-new-acc-yuki' },
     ]);
   });
 
@@ -120,5 +121,43 @@ describe('RightsService', () => {
     const again = build(project(), agreement(3, ['acc-yuki']));
     await again.svc.consent('acc-yuki', 'x', { version: 3 });
     expect(again.prisma.rightsConsent.create).not.toHaveBeenCalled();
+  });
+});
+
+describe('CS-11: the withdrawn clauses every surface filters on (Work.rightsOptOuts)', () => {
+  it('an opt-out applies as soon as it is written; lifting one waits for every consent', async () => {
+    const { svc, prisma } = build(project(), agreement(2, ['acc-lead', 'acc-yuki']));
+    prisma.work.findUnique.mockResolvedValue({ rightsOptOuts: ['promotion'] });
+    await svc.update('acc-lead', 'x', { ...terms, clauses: { ...RIGHTS_DEFAULT_CLAUSES, concours: false } });
+    // promotion is granted again by the new terms, but nobody accepted them yet: it stays withdrawn.
+    expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { rightsOptOuts: ['promotion', 'concours'] } });
+ 
+    // A solo owner decides alone: their new terms apply as written.
+    const solo = build(project([LEAD]), agreement(1, []));
+    solo.prisma.work.findUnique.mockResolvedValue({ rightsOptOuts: ['promotion'] });
+    await solo.svc.update('acc-lead', 'x', { ...terms, clauses: { ...RIGHTS_DEFAULT_CLAUSES, concours: false } });
+    expect(solo.prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { rightsOptOuts: ['concours'] } });
+  });
+
+  it('the consent that completes the agreement makes its clauses the ones in force', async () => {
+    const latest = agreement(3, ['acc-lead'], { clauses: { ...RIGHTS_DEFAULT_CLAUSES, concours: false } });
+    const done = build(project(), latest);
+    await done.svc.consent('acc-yuki', 'x', { version: 3 });
+    expect(done.prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { rightsOptOuts: ['concours'] } });
+
+    const half = build(project([LEAD, YUKI, creator('acc-léa', 'Léa Martin')]), latest);
+    await half.svc.consent('acc-yuki', 'x', { version: 3 });
+    expect(half.prisma.work.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('CS-11: the notification deep link (GET /rights/:id/location)', () => {
+  it("resolves an agreement to its project's slug for a current member only", async () => {
+    const { svc, prisma } = build();
+    prisma.rightsAgreement.findUnique = jest.fn().mockResolvedValue({ work: { project: { slug: 'lames-de-brume', ...project() } } });
+    await expect(svc.location('acc-yuki', 'ag-2')).resolves.toEqual({ projectSlug: 'lames-de-brume' });
+    await expect(svc.location('acc-out', 'ag-2')).rejects.toBeInstanceOf(NotFoundException);
+    prisma.rightsAgreement.findUnique.mockResolvedValue(null);
+    await expect(svc.location('acc-yuki', 'ag-x')).rejects.toBeInstanceOf(NotFoundException);
   });
 });

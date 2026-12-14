@@ -20,7 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MessagesService } from '../messaging/messages.service';
 import { TalentsService } from './talents.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
-import { summarizeRights } from '../projects/rights';
+import { rightsAllowWhere, summarizeRights } from '../projects/rights';
 
 const PARTY = { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } as const;
 const INCLUDE = {
@@ -162,7 +162,7 @@ export class ContractsService {
     // CS-11: the title it binds must be public and the talent's own (a current credit).
     const work = dto.workId
       ? await this.prisma.work.findFirst({
-          where: { id: dto.workId, ...PUBLIC_CONTENT, creators: { some: { accountId: talentId, retiredAt: null } } },
+          where: { id: dto.workId, ...PUBLIC_CONTENT, ...rightsAllowWhere('espace_editeurs'), creators: { some: { accountId: talentId, retiredAt: null } } },
           select: { id: true, title: true, creators: { where: { retiredAt: null }, select: { accountId: true } } },
         })
       : null;

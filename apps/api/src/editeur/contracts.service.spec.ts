@@ -255,7 +255,8 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
   it('ties the proposal to a public work of the talent, and asks every other co-author for their signature', async () => {
     const { service, prisma, notifications } = build();
     await expect(service.propose(ED, { talentId: TA, terms: terms(), workId: 'w-x' })).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'w-x', creators: { some: { accountId: TA, retiredAt: null } }, moderationStatus: 'visible' });
+    // CS-11: a title its group withdrew from the editor space cannot be bound either.
+    expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'w-x', creators: { some: { accountId: TA, retiredAt: null } }, moderationStatus: 'visible', NOT: { rightsOptOuts: { has: 'espace_editeurs' } } });
     expect(prisma.contractProposal.create).not.toHaveBeenCalled();
 
     prisma.work.findFirst.mockResolvedValue({ id: 'w1', title: 'Les Marées', creators: [{ accountId: TA }, { accountId: CO }] });

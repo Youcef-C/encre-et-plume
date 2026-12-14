@@ -23,6 +23,7 @@ import { TrendsService } from './trends.service';
 import { ContestsService } from '../contests/contests.service';
 import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
+import { rightsAllowWhere } from '../projects/rights';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -95,7 +96,7 @@ export class EditeurController {
   @Get('talents/:id/works')
   async talentWorks(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<TalentWorksResponse> {
     await this.talents.assertEligible(req.accountId, id);
-    const { works } = await this.contests.submissionOptions(id, { accountId: req.accountId, identityDegraded: req.identityDegraded ?? false });
+    const { works } = await this.contests.submissionOptions(id, { accountId: req.accountId, identityDegraded: req.identityDegraded ?? false }, rightsAllowWhere('espace_editeurs'));
     return { items: works };
   }
 

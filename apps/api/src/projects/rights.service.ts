@@ -6,6 +6,7 @@ import {
   type RightsAgreementDto,
   type RightsClauses,
   type RightsConsentRequest,
+  type RightsLocationResponse,
   type RightsOwnershipModel,
   type RightsResponse,
   type UpdateRightsRequest,
@@ -14,7 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { canManageProject } from './members.service';
 import { isMemberOf } from './projects.service';
-import { rightsStatus } from './rights';
+import { optOutsOf, pendingConsents, rightsStatus } from './rights';
 
 type Agreement = NonNullable<Awaited<ReturnType<typeof rightsStatus>>['agreement']>;
 
@@ -30,6 +31,7 @@ const toDto = (a: Agreement): RightsAgreementDto => ({
 
 const PROJECT_SELECT = {
   id: true,
+  slug: true,
   title: true,
   ownerId: true,
   visibility: true,
@@ -113,6 +115,11 @@ export class RightsService {
           data: { workId: project.workId, version, ownershipModel, soleOwnerId, clauses, notes, createdById: accountId },
           select: { id: true },
         });
+        // The withdrawn clauses every surface filters on: a new opt-out applies at once; a clause granted again
+        // stays withdrawn until every member accepted these terms (see consent()). A solo owner decides alone.
+        const work = await tx.work.findUnique({ where: { id: project.workId }, select: { rightsOptOuts: true } });
+        const kept = new Set([...(members.length > 1 ? (work?.rightsOptOuts ?? []) : []), ...optOutsOf(clauses)]);
+        await tx.work.update({ where: { id: project.workId }, data: { rightsOptOuts: RIGHTS_CLAUSES.filter((c) => kept.has(c)) } });
         await tx.groupEvent.create({
           data: {
             projectId: project.id,
@@ -141,7 +148,7 @@ export class RightsService {
           {
             recipientId: m.accountId,
             type: 'project_activity',
-            refId: project.id,
+            refId: created.id, // the agreement: the notification opens « Droits & licence »
             sourceUserId: accountId,
             message: `${actor?.displayName ?? 'Un membre'} propose de nouveaux termes de droits & licence pour « ${project.title} » : votre accord est demandé.`,
           },
@@ -166,6 +173,11 @@ export class RightsService {
     try {
       await this.prisma.$transaction(async (tx) => {
         await tx.rightsConsent.create({ data: { agreementId: agreement.id, accountId, agreementVersion: agreement.version } });
+        // The last consent puts these terms in force: their clauses become exactly the ones the surfaces honour.
+        const members = (project.work?.creators ?? []).map((c) => c.accountId);
+        if (pendingConsents(members, [...agreement.consents, { accountId }]).length === 0) {
+          await tx.work.update({ where: { id: project.workId }, data: { rightsOptOuts: optOutsOf(agreement.clauses as RightsClauses) } });
+        }
         await tx.groupEvent.create({
           data: { projectId: project.id, workId: project.workId, actorId: accountId, subjectId: accountId, kind: 'rights_consented', after: { version: agreement.version } },
         });
@@ -176,6 +188,14 @@ export class RightsService {
     }
     // ponytail: AD-10 ActionLogService.record('rights_consented') seam (not built); GroupEvent is the record.
     return this.view(project, accountId);
+  }
+
+  /** The notification deep link: an agreement → its project's slug, for a current member only (else the same 404). */
+  async location(accountId: string, agreementId: string): Promise<RightsLocationResponse> {
+    const row = await this.prisma.rightsAgreement.findUnique({ where: { id: agreementId }, select: { work: { select: { project: { select: PROJECT_SELECT } } } } });
+    const project = row?.work.project as (Project & { slug: string | null }) | null | undefined;
+    if (!project?.slug || !isMemberOf(project, accountId)) throw new NotFoundException('Accord introuvable.');
+    return { projectSlug: project.slug };
   }
 
   /** Same 404/403 matrix as the group page: unknown → 404, non-member public → 403, private → 404. */

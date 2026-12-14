@@ -187,6 +187,7 @@ export default function DroitsLicence({ slug }: { slug: string }) {
             {a
               ? "Enregistrer de nouveaux termes remet chaque acceptation « En attente » : la publication reste bloquée jusqu'à ce que chaque membre les accepte de nouveau."
               : "Chaque membre du groupe devra accepter ces termes avant la prochaine publication."}
+            {!data.solo && " Une clause retirée l'est tout de suite ; une clause rétablie attend l'accord de chaque membre."}
           </p>
           {soleMissing && <p style={{ margin: '8px 0 0', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>Choisissez la personne propriétaire.</p>}
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>

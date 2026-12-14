@@ -723,7 +723,7 @@ async function main() {
   {
     const a = accounts.CS10_A.id;
     const b = accounts.CS10_B.id;
-    const workData = { slug: 'e2e-cs11-droits', title: 'E2E CS11 Droits', format: 'Manga', genre: 'Seinen', themes: [], audienceRating: 'Tous publics', publishedAt: null };
+    const workData = { slug: 'e2e-cs11-droits', title: 'E2E CS11 Droits', format: 'Manga', genre: 'Seinen', themes: [], audienceRating: 'Tous publics', publishedAt: null, rightsOptOuts: [] };
     const work = await prisma.work.upsert({ where: { slug: 'e2e-cs11-droits' }, create: workData, update: workData });
     const projectData = { ownerId: a, title: 'E2E CS11 Droits', kind: 'Manga', genre: 'Seinen', status: 'en cours', slug: 'e2e-cs11-droits', workId: work.id, visibility: 'prive' };
     await prisma.project.upsert({ where: { slug: 'e2e-cs11-droits' }, create: projectData, update: projectData });

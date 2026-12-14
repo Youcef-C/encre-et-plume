@@ -310,4 +310,12 @@ describe('ContestsService.submissionOptions (AD-9 staff view of a creator)', () 
     expect((await b.service.submissionOptions('cr1')).works).toHaveLength(2);
     expect(b.ageGate.assertMayView18Plus).not.toHaveBeenCalled();
   });
+  it('CS-11: a caller may narrow the works (the editor space leaves out the opted-out ones); the creator\'s own pick is not narrowed', async () => {
+    const b = build();
+    rows(b);
+    await b.service.submissionOptions('cr1', { accountId: 'ed1', identityDegraded: false }, { NOT: { rightsOptOuts: { has: 'espace_editeurs' } } });
+    expect(b.prisma.work.findMany.mock.calls[0][0].where).toMatchObject({ NOT: { rightsOptOuts: { has: 'espace_editeurs' } }, creators: { some: { accountId: 'cr1', retiredAt: null } } });
+    await b.service.submissionOptions('cr1');
+    expect(b.prisma.work.findMany.mock.calls[1][0].where).not.toHaveProperty('NOT');
+  });
 });
