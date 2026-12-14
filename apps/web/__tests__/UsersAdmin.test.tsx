@@ -88,6 +88,37 @@ describe('UsersAdmin (AD-1)', () => {
     expect(screen.getByRole('combobox', { name: 'Rôle de Sam Roche' })).toHaveTextContent('Admin');
   });
 
+  it('starts focus on Annuler, closes on Escape, and returns focus to the switcher', async () => {
+    const user = userEvent.setup();
+    render(<UsersAdmin />);
+    await screen.findByText('Yuki Moreau');
+    const trigger = screen.getByRole('combobox', { name: 'Rôle de Yuki Moreau' });
+    await user.click(trigger);
+    await user.click(await screen.findByRole('option', { name: 'Admin' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Annuler' })).toHaveFocus();
+    await user.keyboard('{Tab}{Tab}'); // wraps inside the dialog
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(api.changeUserRole).not.toHaveBeenCalled();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('confirm intent follows the privilege change: granting is primary, lowering is danger', async () => {
+    const user = userEvent.setup();
+    render(<UsersAdmin />);
+    await screen.findByText('Yuki Moreau');
+    await user.click(screen.getByRole('combobox', { name: 'Rôle de Yuki Moreau' }));
+    await user.click(await screen.findByRole('option', { name: 'Admin' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirmer' })).toHaveClass('ep-btn-primary');
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+
+    await user.click(screen.getByRole('combobox', { name: 'Rôle de Sam Roche' }));
+    await user.click(await screen.findByRole('option', { name: 'Rédaction' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirmer' })).toHaveClass('ep-btn-danger');
+  });
+
   it('shows an empty state when nothing matches', async () => {
     api.getAdminUsers.mockResolvedValue({ ...PAGE, items: [], total: 0 });
     render(<UsersAdmin />);

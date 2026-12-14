@@ -1486,8 +1486,8 @@ model GroupEvent {
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───
 model RoleChangeAudit {
   id        String   @id @default(uuid(7)) @db.Uuid
-  userId    String   @db.Uuid
-  user      Account  @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: Cascade)
+  userId    String?  @db.Uuid // SetNull: the history survives a hard account delete
+  user      Account? @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: SetNull)
   oldRole   Role
   newRole   Role
   changedBy String?  @db.Uuid

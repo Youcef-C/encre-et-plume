@@ -69,8 +69,10 @@ test('a refused change (last admin) toasts the message', async ({ page }) => {
   await expect(page.getByText('Impossible de retirer le dernier compte admin.')).toBeVisible();
 });
 
-test('a non-admin sees no console', async ({ page }) => {
+test('a visitor gets the sign-in prompt, not the console', async ({ page }) => {
   await page.route('**/auth/me', (route) => route.fulfill({ status: 401, json: { statusCode: 401, message: 'Non connecté' } }));
   await page.goto('/admin/utilisateurs');
+  await expect(page.getByRole('heading', { name: 'Espace réservé' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Se connecter' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
 });

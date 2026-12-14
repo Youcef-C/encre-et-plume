@@ -31,7 +31,6 @@ export default function UsersAdmin() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useScrollLock(pending !== null);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -108,7 +107,11 @@ export default function UsersAdmin() {
           </button>
         </div>
       ) : state === 'loading' || !data ? (
-        <div className="ep-card" role="status" aria-busy="true" aria-label="Chargement des comptes" style={{ minHeight: 220 }} />
+        <div role="status" aria-busy="true" aria-label="Chargement des comptes" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
+          {[1, 2, 3, 4].map((i) => (
+            <div key={i} aria-hidden="true" style={{ height: 58, borderBottom: '1px solid var(--line)', background: 'var(--surface2)', opacity: 0.5 + i * 0.1 }} />
+          ))}
+        </div>
       ) : data.items.length === 0 ? (
         <div className="ep-card" style={{ padding: 17 }}>
           <p style={{ margin: 0, color: 'var(--muted)', fontWeight: 500 }}>Aucun compte ne correspond.</p>
@@ -163,53 +166,96 @@ export default function UsersAdmin() {
       )}
 
       {pending && (
-        <>
-          <div aria-hidden="true" onClick={() => !saving && setPending(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(22, 19, 15, 0.65)', zIndex: 60 }} />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="role-confirm-title"
-            onKeyDown={(e) => e.key === 'Escape' && !saving && setPending(null)}
-            style={{
-              position: 'fixed',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%, -50%)',
-              zIndex: 61,
-              width: 'min(420px, calc(100vw - 32px))',
-              background: 'var(--surface)',
-              border: '1px solid var(--line)',
-              borderRadius: 4,
-              padding: 18,
-            }}
-          >
-            <h3 id="role-confirm-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '0 0 10px' }}>
-              Changer le rôle
-            </h3>
-            <p style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 16px' }}>
-              {pending.user.displayName} passera de {ROLE_LABELS[pending.user.role]} à {ROLE_LABELS[pending.role]}. Ses droits changent immédiatement.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
-              <button type="button" className="ep-btn-secondary" disabled={saving} onClick={() => setPending(null)} style={{ minHeight: 44, padding: '0 16px' }}>
-                Annuler
-              </button>
-              <button
-                type="button"
-                autoFocus
-                className={pending.user.role === 'admin' || pending.user.role === 'maintainer' ? 'ep-btn-danger' : 'ep-btn-success'}
-                disabled={saving}
-                onClick={() => void confirm()}
-                style={{ minHeight: 44, padding: '0 16px' }}
-              >
-                Confirmer
-              </button>
-            </div>
-          </div>
-        </>
+        <RoleConfirmDialog user={pending.user} next={pending.role} saving={saving} onCancel={() => setPending(null)} onConfirm={() => void confirm()} />
       )}
 
       <Toast message={toast} />
     </section>
+  );
+}
+
+// Privilege order for the confirm button intent (editor sits below the rédaction staff).
+const RANK: Record<UserRole, number> = { utilisateur: 0, editor: 1, maintainer: 2, admin: 3 };
+
+function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
+  user: AdminUser;
+  next: UserRole;
+  saving: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  useScrollLock(true);
+
+  // Focus starts on Cancel (Enter must never be a one-key role change), Escape works wherever focus is,
+  // and focus returns to what opened the dialog.
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    cancelRef.current?.focus();
+    return () => opener?.focus();
+  }, []);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) return onCancel();
+      if (e.key !== 'Tab' || !dialogRef.current) return;
+      const f = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled])'));
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (!dialogRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onCancel, saving]);
+
+  const lowering = RANK[next] < RANK[user.role];
+  return (
+    <>
+      <div aria-hidden="true" onClick={() => !saving && onCancel()} style={{ position: 'fixed', inset: 0, background: 'rgba(22, 19, 15, 0.65)', zIndex: 60 }} />
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="role-confirm-title"
+        style={{
+          position: 'fixed',
+          top: '50%',
+          left: '50%',
+          transform: 'translate(-50%, -50%)',
+          zIndex: 61,
+          width: 'min(420px, calc(100vw - 32px))',
+          background: 'var(--surface)',
+          border: '1px solid var(--line)',
+          borderRadius: 4,
+          padding: 18,
+        }}
+      >
+        <h3 id="role-confirm-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase', margin: '0 0 10px' }}>
+          Changer le rôle
+        </h3>
+        <p style={{ fontSize: 14, lineHeight: 1.5, margin: '0 0 16px' }}>
+          {user.displayName} passera de {ROLE_LABELS[user.role]} à {ROLE_LABELS[next]}. Le changement s&apos;applique dès sa prochaine requête.
+        </p>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap' }}>
+          <button ref={cancelRef} type="button" className="ep-btn-secondary" disabled={saving} onClick={onCancel} style={{ minHeight: 44, padding: '0 16px' }}>
+            Annuler
+          </button>
+          <button type="button" className={lowering ? 'ep-btn-danger' : 'ep-btn-primary'} disabled={saving} onClick={onConfirm} style={{ minHeight: 44, padding: '0 16px' }}>
+            Confirmer
+          </button>
+        </div>
+      </div>
+    </>
   );
 }
 
