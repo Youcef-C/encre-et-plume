@@ -15,8 +15,10 @@ import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { DataExportProcessor } from '../queue/processors/data-export.processor';
 import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
 
-process.env['DATABASE_URL'] =
-  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
+// The E&P database is on :5436; :5433 is another project's Postgres, never written to from here.
+process.env['DATABASE_URL'] = (
+  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
+).replace('localhost:5433', 'localhost:5436');
 
 const prisma = new PrismaClient();
 let dbAvailable = false;

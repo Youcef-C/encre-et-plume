@@ -16,8 +16,10 @@ import { MembersService } from '../projects/members.service';
 import { SubscriptionsService } from './subscriptions.service';
 import { isActiveSupporter } from './entitlement';
 
-process.env['DATABASE_URL'] =
-  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
+// The E&P database is on :5436; :5433 is another project's Postgres, never written to from here.
+process.env['DATABASE_URL'] = (
+  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
+).replace('localhost:5433', 'localhost:5436');
 
 const prisma = new PrismaClient();
 let dbAvailable = false;
