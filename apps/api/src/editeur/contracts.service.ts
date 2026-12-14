@@ -169,16 +169,19 @@ export class ContractsService {
    */
   private async notify(n: Parameters<NotificationsService['create']>[0]): Promise<void> {
     try {
-      const blocked = await this.prisma.userBlock.findFirst({
-        where: {
-          kind: 'block',
-          OR: [
-            { blockerId: n.recipientId, blockedId: n.sourceUserId! },
-            { blockerId: n.sourceUserId!, blockedId: n.recipientId },
-          ],
-        },
-        select: { id: true },
-      });
+      const from = n.sourceUserId;
+      const blocked = from
+        ? await this.prisma.userBlock.findFirst({
+            where: {
+              kind: 'block',
+              OR: [
+                { blockerId: n.recipientId, blockedId: from },
+                { blockerId: from, blockedId: n.recipientId },
+              ],
+            },
+            select: { id: true },
+          })
+        : null;
       if (!blocked) await this.notifications.create(n);
     } catch (e) {
       this.logger.warn(`contract ${n.refId} notification not sent (${e instanceof Error ? e.name : 'error'})`);

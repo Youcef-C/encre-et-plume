@@ -15,8 +15,8 @@ import TrendsClient from '../components/espace-editeur/TrendsClient';
 
 const data = (over: Partial<TrendsResponse> = {}): TrendsResponse => ({
   window: 30,
-  risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200 }],
-  acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340 }],
+  risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200, isNew: false }],
+  acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340, isNew: false }],
   ...over,
 });
 
@@ -41,6 +41,16 @@ describe('TrendsClient (PE-5)', () => {
     await user.click(screen.getByRole('button', { name: '7 j' }));
     expect(api.getTrends).toHaveBeenLastCalledWith(7);
     expect(await screen.findByRole('button', { name: '7 j' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('shows « Nouveau » for a title with no reads before, and a line for the empty section', async () => {
+    vi.mocked(api.getTrends).mockResolvedValue(
+      data({ risingGenres: [], acceleratingTitles: [{ workId: 'w2', slug: 'neuf', title: 'Neuf', genre: 'Josei', acceleration: 900, reads: 50, isNew: true }] }),
+    );
+    render(<TrendsClient />);
+    expect(await screen.findByText('Nouveau')).toBeInTheDocument();
+    expect(screen.queryByText(/900/)).not.toBeInTheDocument();
+    expect(screen.getByText('Aucun genre en hausse sur cette période.')).toBeInTheDocument();
   });
 
   it('empty state', async () => {

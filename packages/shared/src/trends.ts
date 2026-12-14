@@ -8,9 +8,11 @@ export const TRENDS_LIMIT = 10;
 
 export interface RisingGenreDto {
   genre: string;
-  /** Reads over the window against the window before it, in % (with no reads before, reads 100). Always above 0. */
+  /** Growth in reads over the window against the window before it, in %, the base floored at TREND_MIN_READS. Always above 0. */
   momentum: number;
   reads: number;
+  /** No reads at all before the window: shown as « Nouveau », not as a percentage. */
+  isNew: boolean;
 }
 
 export interface AcceleratingTitleDto {
@@ -21,6 +23,7 @@ export interface AcceleratingTitleDto {
   /** Same measure as momentum, for one work. */
   acceleration: number;
   reads: number;
+  isNew: boolean;
 }
 
 export interface TrendsResponse {

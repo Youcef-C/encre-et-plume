@@ -12,11 +12,13 @@ import { ArrowUpIcon } from '../icons';
 import Parts from '../Parts';
 import './espace-editeur.css';
 
+const noneStyle = { padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' } as const;
 const fmt = (n: number) => n.toLocaleString('fr-FR');
 
-function Delta({ pct, window }: { pct: number; window: TrendWindow }) {
+function Delta({ pct, isNew, days }: { pct: number; isNew: boolean; days: TrendWindow }) {
+  if (isNew) return <b style={{ fontSize: 14, whiteSpace: 'nowrap' }}>Nouveau</b>;
   return (
-    <b role="group" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 14, whiteSpace: 'nowrap' }} aria-label={`Plus ${pct} pour cent sur ${window} jours`}>
+    <b role="group" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 14, whiteSpace: 'nowrap' }} aria-label={`Plus ${pct} pour cent sur ${days} jours`}>
       <span aria-hidden="true" style={{ display: 'inline-flex' }}>
         <ArrowUpIcon size={13} />
       </span>
@@ -37,8 +39,8 @@ function Section({ id, title, children }: { id: string; title: string; children:
 }
 
 export default function TrendsClient() {
-  const [window, setWindow] = useState<TrendWindow>(30);
-  const feed = useFetchState<TrendsResponse>(() => api.getTrends(window), [window]);
+  const [days, setDays] = useState<TrendWindow>(30);
+  const feed = useFetchState<TrendsResponse>(() => api.getTrends(days), [days]);
   const d = feed.data;
   const empty = d && d.risingGenres.length === 0 && d.acceleratingTitles.length === 0;
 
@@ -55,9 +57,9 @@ export default function TrendsClient() {
             <button
               key={w}
               type="button"
-              aria-pressed={w === window}
-              onClick={() => setWindow(w)}
-              className={`${w === window ? 'ep-btn-dark' : 'ep-btn-secondary'} ed-tap`}
+              aria-pressed={w === days}
+              onClick={() => setDays(w)}
+              className={`${w === days ? 'ep-btn-dark' : 'ep-btn-secondary'} ed-tap`}
               style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap' }}
             >
               {w} j
@@ -88,18 +90,20 @@ export default function TrendsClient() {
         {d && !empty && (
           <>
             <Section id="tr-genres" title="Genres en hausse">
+              {d.risingGenres.length === 0 && <p style={noneStyle}>Aucun genre en hausse sur cette période.</p>}
               <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {d.risingGenres.map((g) => (
                   <li key={g.genre} className="ed-row" style={{ gap: 12, justifyContent: 'space-between' }}>
                     <span style={{ fontSize: 14, fontWeight: 700 }}>
                       <Parts lead items={[g.genre, `${fmt(g.reads)} lectures`]} />
                     </span>
-                    <Delta pct={g.momentum} window={d.window} />
+                    <Delta pct={g.momentum} isNew={g.isNew} days={d.window} />
                   </li>
                 ))}
               </ol>
             </Section>
             <Section id="tr-titles" title="Titres en accélération">
+              {d.acceleratingTitles.length === 0 && <p style={noneStyle}>Aucun titre en accélération sur cette période.</p>}
               <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {d.acceleratingTitles.map((t) => (
                   <li key={t.workId} className="ed-row" style={{ gap: 12, justifyContent: 'space-between' }}>
@@ -109,7 +113,7 @@ export default function TrendsClient() {
                         <Parts items={[t.genre, `${fmt(t.reads)} lectures`]} />
                       </span>
                     </span>
-                    <Delta pct={t.acceleration} window={d.window} />
+                    <Delta pct={t.acceleration} isNew={t.isNew} days={d.window} />
                   </li>
                 ))}
               </ol>

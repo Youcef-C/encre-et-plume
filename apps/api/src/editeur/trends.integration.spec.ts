@@ -50,6 +50,7 @@ beforeAll(async () => {
   await work('steady', `Plat ${tag}`, BIG, BIG);
   await work('falling', `Baisse ${tag}`, BIG, BIG * 2);
   await work('tiny', `Mince ${tag}`, 5, 1);
+  await work('jump', `Saut ${tag}`, 10, 1); // 1 to 10 reads: the base is floored, so +90 %, never +900 %
   await work('fresh', `Neuf ${tag}`, BIG, 0);
   await work('draft', `Brouillon ${tag}`, BIG * 5, BIG, { publishedAt: null });
   await work('adult', `Adulte ${tag}`, BIG * 5, BIG, { audienceRating: '18+' });
@@ -72,17 +73,21 @@ it('ranks rising titles and genres by momentum over the window, and gates everyt
   const r = await new TrendsService(prisma as never).trends(7);
   expect(r.window).toBe(7);
   const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
-  // +200 % first, then a work with no read before the window (reads 100); steady, falling, tiny and every gated work are out
-  expect(mine.map((t) => t.slug)).toEqual([`pe5-${tag}-rising`, `pe5-${tag}-fresh`]);
-  expect(mine[0]).toMatchObject({ acceleration: 200, reads: BIG * 3 });
-  expect(mine[1]).toMatchObject({ acceleration: 100 });
-  const genres = r.risingGenres.map((g) => g.genre).filter((g) => g.endsWith(tag));
-  expect(genres).toEqual([`Genre ${tag}`, `Neuf ${tag}`]);
+  // a work with no read before the window is « new » and ranks on the floored base; steady, falling, tiny and every gated work are out
+  expect(mine.map((t) => t.slug)).toEqual([`pe5-${tag}-fresh`, `pe5-${tag}-rising`, `pe5-${tag}-jump`]);
+  expect(mine[0]).toMatchObject({ isNew: true, reads: BIG });
+  expect(mine[1]).toMatchObject({ acceleration: 200, reads: BIG * 3, isNew: false });
+  expect(mine[2]).toMatchObject({ acceleration: 90, isNew: false });
+  const genres = r.risingGenres.filter((g) => g.genre.endsWith(tag));
+  expect(genres.map((g) => g.genre)).toEqual([`Neuf ${tag}`, `Genre ${tag}`, `Saut ${tag}`]);
+  expect(genres[2]).toMatchObject({ momentum: 90, isNew: false });
 });
 
 it('a 30 day window sees the same reads in its current half', async () => {
   if (!dbAvailable) return;
   const r = await new TrendsService(prisma as never).trends(30);
-  // every stat sits inside the last 30 days: no prior half, so only brand-new momentum (100) shows
-  expect(r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`)).every((t) => t.acceleration === 100)).toBe(true);
+  // every stat sits inside the last 30 days: no prior half, so everything is new
+  const mine = r.acceleratingTitles.filter((t) => t.slug.startsWith(`pe5-${tag}-`));
+  expect(mine.length).toBeGreaterThan(0);
+  expect(mine.every((t) => t.isNew)).toBe(true);
 });

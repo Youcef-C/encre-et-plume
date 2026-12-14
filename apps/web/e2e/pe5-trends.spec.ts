@@ -7,8 +7,8 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const TRENDS = {
   window: 30,
-  risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200 }],
-  acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340 }],
+  risingGenres: [{ genre: 'Seinen', momentum: 24, reads: 1200, isNew: false }],
+  acceleratingTitles: [{ workId: 'w1', slug: 'les-marees', title: 'Les Marées', genre: 'Seinen', acceleration: 58, reads: 340, isNew: false }],
 };
 
 async function asEditor(page: Page) {
