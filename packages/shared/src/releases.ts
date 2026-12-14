@@ -24,6 +24,8 @@ export interface ReleaseItem {
 
 export interface ReleasesResponse {
   items: ReleaseItem[];
+  /** The window held more than the cap: the list is cut, narrow the period or the filters. */
+  truncated: boolean;
 }
 
 export interface ReleaseFollowState {

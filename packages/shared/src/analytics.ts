@@ -39,3 +39,27 @@ export type DailyMetric = (typeof DAILY_METRICS)[number];
 export const EVENT_RETENTION_DAYS = 90;
 /** `DailyStat` rows are kept this long — the privacy policy's 25-month cap. */
 export const DAILY_STAT_RETENTION_MONTHS = 25;
+
+/** AD-7: GET /admin/stats. Counts are current totals, public ones follow the moderation visibility rule. */
+export interface AdminStatsDay {
+  day: string; // yyyy-mm-dd (UTC)
+  visits: number;
+  uniques: number;
+  reads: number;
+  signups: number;
+}
+export interface AdminStats {
+  users: number;
+  works: number;
+  reads: number;
+  contestsActive: number;
+  reports: { open: number; resolved: number };
+  /** « Quelle part des inscrits publie »: three figures, never one percentage (the funnel). */
+  funnel: { registered: number; contributors: number; creators: number; publishedAuthors: number };
+  topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number }[];
+  /** Last 30 days from the nightly DailyStat rollup, one entry per day (zeros where nothing was rolled up). */
+  series: AdminStatsDay[];
+  /** Σ signups ÷ Σ uniques over the series, in percent with one decimal; null without any visitor. */
+  signupConversion: number | null;
+  generatedAt: string;
+}

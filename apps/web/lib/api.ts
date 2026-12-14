@@ -188,6 +188,11 @@ import type { QueueHealthResponse } from '@encre-et-plume/shared';
 export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
 
+// ─── Platform stats (AD-7, admin only) ───────────────────────────────────────
+import type { AdminStats } from '@encre-et-plume/shared';
+
+export const getAdminStats = (): Promise<AdminStats> => request<AdminStats>('/admin/stats');
+
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
 import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, UserRole as AdminUserRole } from '@encre-et-plume/shared';
 
