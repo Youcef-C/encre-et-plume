@@ -26,6 +26,13 @@ function validate(email: string, password: string): FieldErrors {
   return errors;
 }
 
+// Same-origin relative path only ("/x", never "//host" or "/\\host" or a scheme); else home.
+export function safeRedirect(raw: string | null): string {
+  return raw && /^\/(?![/\\])/.test(raw) && !/[\r\n]/.test(raw) ? raw : '/';
+}
+
+const redirectTarget = () => safeRedirect(new URLSearchParams(window.location.search).get('redirect'));
+
 export default function LoginForm() {
   const router = useRouter();
   const { refresh } = useSession();
@@ -71,7 +78,7 @@ export default function LoginForm() {
         return;
       }
       await refresh();
-      router.push('/');
+      router.push(redirectTarget());
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.error === EMAIL_NOT_VERIFIED) {
@@ -96,7 +103,7 @@ export default function LoginForm() {
     try {
       await twoFactorVerify({ challengeToken, code: tfaCode });
       await refresh();
-      router.push('/');
+      router.push(redirectTarget());
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.error === TWO_FACTOR_CHALLENGE_INVALID) {
