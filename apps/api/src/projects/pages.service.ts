@@ -634,7 +634,7 @@ export class PagesService {
   /** READ resolver for the by-slug routes (the relay journal): 404 unknown, 403 non-member. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');

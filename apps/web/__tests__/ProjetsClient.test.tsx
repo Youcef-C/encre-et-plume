@@ -11,6 +11,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     getMyProjects: vi.fn(),
     archiveProject: vi.fn(),
     restoreProject: vi.fn(),
+    restoreDeletedProject: vi.fn(),
     updateProjectInfo: vi.fn(),
     updateCollection: vi.fn(),
     deleteCollection: vi.fn(),
@@ -108,8 +109,8 @@ const response = (items: MyProjectItem[], over: Partial<MyProjectsResponse> = {}
 const getMine = () => api.getMyProjects as ReturnType<typeof vi.fn>;
 
 /** Active list + « Archivés » list — the component asks for each separately. */
-function serve(active: MyProjectsResponse, archived: MyProjectsResponse = response([])) {
-  getMine().mockImplementation((p: MyProjectsQuery) => Promise.resolve(p.archived ? archived : active));
+function serve(active: MyProjectsResponse, archived: MyProjectsResponse = response([]), deleted: MyProjectsResponse = response([])) {
+  getMine().mockImplementation((p: MyProjectsQuery) => Promise.resolve(p.deleted ? deleted : p.archived ? archived : active));
 }
 
 function renderClient(acc: AccountSummary | null = account) {
@@ -353,7 +354,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('loads the next page of active rows with « Charger plus »', async () => {
     getMine().mockImplementation((p: MyProjectsQuery) =>
       Promise.resolve(
-        p.archived
+        p.archived || p.deleted
           ? response([])
           : p.page === 2
             ? response([project({ id: 'p21', title: 'Vingt-et-un', slug: 'p21' })], { total: 2, page: 2 })
@@ -372,7 +373,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('shows a loading skeleton, then an empty state with the ＋ Nouveau projet row', async () => {
     let resolve!: (r: MyProjectsResponse) => void;
     getMine().mockImplementation((p: MyProjectsQuery) =>
-      p.archived ? Promise.resolve(response([])) : new Promise<MyProjectsResponse>((r) => (resolve = r)),
+      (p.archived || p.deleted) ? Promise.resolve(response([])) : new Promise<MyProjectsResponse>((r) => (resolve = r)),
     );
     renderClient();
     expect(screen.getByRole('status', { name: /chargement/i })).toBeInTheDocument();
@@ -386,7 +387,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
 
   it('a terminal failure shows the error with Réessayer, which reloads', async () => {
     getMine().mockImplementation((p: MyProjectsQuery) =>
-      p.archived ? Promise.resolve(response([])) : Promise.reject({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' }),
+      (p.archived || p.deleted) ? Promise.resolve(response([])) : Promise.reject({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' }),
     );
     renderClient();
     const retry = await screen.findByRole('button', { name: 'Réessayer' });
@@ -399,7 +400,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('keeps the skeleton and retries on a transient failure', async () => {
     let calls = 0;
     getMine().mockImplementation((p: MyProjectsQuery) => {
-      if (p.archived) return Promise.resolve(response([]));
+      if (p.archived || p.deleted) return Promise.resolve(response([]));
       calls += 1;
       return calls === 1 ? Promise.reject({ statusCode: 500, message: 'boom', error: 'X' }) : Promise.resolve(response([project()]));
     });
@@ -413,5 +414,17 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     renderClient(null);
     expect(screen.getByRole('heading', { name: 'Mes projets' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /se connecter/i })).toHaveAttribute('href', '/connexion?redirect=/projets');
+  });
+  it('CS-16: « Supprimés » lists the deleted projects with their purge date; Restaurer moves one back', async () => {
+    const gone = project({ id: 'p-del', title: 'Carnets de la marée', slug: 'carnets', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2027-01-08T10:00:00.000Z' });
+    serve(response([]), response([]), response([gone]));
+    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
+    renderClient();
+    const list = await screen.findByRole('list', { name: 'Projets supprimés' });
+    expect(list).toHaveTextContent('Supprimé le 9 décembre, purge le 8 janvier');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Restaurer Carnets de la marée' }));
+    expect(api.restoreDeletedProject).toHaveBeenCalledWith('carnets');
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Projets supprimés' })).toBeNull());
   });
 });

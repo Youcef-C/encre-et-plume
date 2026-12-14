@@ -574,6 +574,7 @@ import type {
   MyProjectsResponse,
   MyProjectsQuery,
   ArchiveProjectResponse,
+  DeleteProjectResponse,
   CreateInvitationRequest,
   CreateInvitationsResponse,
   InvitationDto,
@@ -612,6 +613,11 @@ export const updateProjectInfo = (
 // Studio 3A « Archiver » / « Restaurer » (leadership only, gated server-side).
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
+// CS-16 « Supprimer le projet » (soft delete, 30 days to restore) — leader-only, gated server-side.
+export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+export const restoreDeletedProject = (slug: string): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}/restore`, { method: 'POST' });
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 
@@ -835,6 +841,7 @@ export const getMyProjects = (params?: MyProjectsQuery): Promise<MyProjectsRespo
   if (params.page && params.page > 1) p.set('page', String(params.page));
   if (params.sort) p.set('sort', params.sort);
   if (params.archived) p.set('archived', '1');
+  if (params.deleted) p.set('deleted', '1');
   const qs = p.toString();
   return request<MyProjectsResponse>(`/projects/mine${qs ? `?${qs}` : ''}`);
 };

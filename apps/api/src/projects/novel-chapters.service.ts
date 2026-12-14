@@ -131,7 +131,7 @@ export class NovelChaptersService {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT });
     const project = chapter
       ? await this.prisma.project.findFirst({
-          where: { workId: chapter.workId },
+          where: { workId: chapter.workId, deletedAt: null },
           select: { id: true, slug: true, title: true, ownerId: true, kind: true, work: { select: { format: true, creators: GROUP_GATE_CREATORS } } },
         })
       : null;

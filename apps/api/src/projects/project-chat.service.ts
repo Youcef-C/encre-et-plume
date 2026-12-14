@@ -70,7 +70,7 @@ export class ProjectChatService {
   /** The project's thread, created on first access, participants kept equal to the project's members. */
   private async resolveConversation(accountId: string, slug: string): Promise<string> {
     const project = (await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Projet introuvable');

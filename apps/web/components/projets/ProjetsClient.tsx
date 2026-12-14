@@ -19,6 +19,7 @@ import {
   deleteCollection,
   getMyProjects,
   restoreProject,
+  restoreDeletedProject,
   updateCollection,
   updateProjectInfo,
 } from '../../lib/api';
@@ -108,6 +109,7 @@ function DeleteItem({ onConfirm }: { onConfirm: () => void }) {
 interface RowActions {
   onArchive: (item: MyProjectItem) => void;
   onRestore: (item: MyProjectItem) => void;
+  onRestoreDeleted: (item: MyProjectItem) => void;
   onRenamed: (id: string, title: string) => void;
   onDeleteCollection: (item: MyProjectItem) => void;
 }
@@ -407,6 +409,12 @@ export default function ProjetsClient() {
     () => (account ? getMyProjects({ scope: 'all', type: 'studio', archived: true, sort, page: 1 }) : Promise.resolve(null)),
     [account, sort],
   );
+  // CS-16: the soft-deleted projects this person leads, restorable until their purge date.
+  const deletedFeed = useFetchState(
+    () => (account ? getMyProjects({ scope: 'all', type: 'studio', deleted: true, sort, page: 1 }) : Promise.resolve(null)),
+    [account, sort],
+  );
+  const [deletedList, setDeleted] = useOverride<MyProjectsResponse | null>(deletedFeed.data);
   const [active, setActive] = useOverride<MyProjectsResponse | null>(activeFeed.data);
   const [archivedList, setArchived] = useOverride<MyProjectsResponse | null>(archivedFeed.data);
 
@@ -433,6 +441,16 @@ export default function ProjetsClient() {
         () => {
           setArchived((b) => without(b, item.id));
           setActive((b) => withFirst(b, { ...item, archivedAt: null }));
+        },
+        () => setActionError(true),
+      );
+    },
+    onRestoreDeleted: (item) => {
+      setActionError(false);
+      restoreDeletedProject(item.slug ?? item.id).then(
+        () => {
+          setDeleted((b) => without(b, item.id));
+          setActive((b) => withFirst(b, { ...item, deletedAt: null, purgeAt: null }));
         },
         () => setActionError(true),
       );
@@ -469,6 +487,7 @@ export default function ProjetsClient() {
   const items = active?.items ?? [];
   const archivedItems = archivedList?.items ?? [];
   const archivedTotal = archivedList?.total ?? archivedItems.length;
+  const deletedItems = deletedList?.items ?? [];
 
   return (
     <div className="ep-projets">
@@ -575,8 +594,41 @@ export default function ProjetsClient() {
               )}
             </>
           )}
+
+          {deletedItems.length > 0 && (
+            <>
+              <div className="ep-projets-band">
+                <Parts items={['Supprimés', deletedItems.length]} />
+                <div style={{ flex: 1 }} />
+                <span className="ep-projets-band-note">Restaurables avant la purge</span>
+              </div>
+              <ul aria-label="Projets supprimés" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {deletedItems.map((item) => (
+                  <li key={`deleted-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 20px', borderBottom: '1px solid var(--line)' }}>
+                    <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+                      <b style={{ display: 'block', fontSize: 14, overflowWrap: 'anywhere' }}>{item.title}</b>
+                      <span style={{ fontSize: 12, color: 'var(--muted2)' }}>
+                        {`Supprimé le ${dayLabel(item.deletedAt)}, purge le ${dayLabel(item.purgeAt)}`}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ep-btn-compact ep-btn-compact--secondary"
+                      aria-label={`Restaurer ${item.title}`}
+                      onClick={() => actions.onRestoreDeleted(item)}
+                      style={{ padding: '8px 14px', minHeight: 44 }}
+                    >
+                      Restaurer
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </section>
       </div>
     </div>
   );
 }
+
+const dayLabel = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '');

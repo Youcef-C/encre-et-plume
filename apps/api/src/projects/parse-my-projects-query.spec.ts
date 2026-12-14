@@ -11,6 +11,7 @@ describe('parseMyProjectsQuery', () => {
       page: 1,
       sort: 'activite',
       archived: false,
+      deleted: false,
     });
   });
 

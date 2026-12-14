@@ -70,7 +70,18 @@ export interface MyProjectItem extends ProjectSummary {
   online?: boolean; // publicly visible (project: some chapter online; collection/illustration: published)
   archivedAt?: string | null; // ISO; archived rows come back only with `archived: true`
   canManage?: boolean; // owner ∪ leader ∪ co-leader → Archiver / Restaurer
+  deletedAt?: string | null; // CS-16: ISO; soft-deleted rows come back only with `deleted: true`
+  purgeAt?: string | null; // CS-16: ISO, deletedAt + PROJECT_DELETION_GRACE_DAYS
   canWrite?: boolean; // « Écriture » → Renommer
+}
+
+/** CS-16: a deleted project is restorable for this long, then the maintenance sweep purges it. */
+export const PROJECT_DELETION_GRACE_DAYS = 30;
+
+/** DELETE /projects/:slug and POST /projects/:slug/restore (CS-16). `deletedAt` is null after a restore. */
+export interface DeleteProjectResponse {
+  deletedAt: string | null;
+  purgeAt: string | null;
 }
 
 /** POST / DELETE /projects/:slug/archive (Studio 3A Archiver / Restaurer). */
@@ -92,6 +103,7 @@ export interface MyProjectsQuery {
   page?: number; // 1-based, pageSize fixed PROJECTS_PAGE_SIZE
   sort?: ProjectSort; // default 'activite'
   archived?: boolean; // true → only archived projects (« Archivés »); default → only active rows
+  deleted?: boolean; // CS-16: true → the projects the caller leads that are soft-deleted (« Supprimés »)
 }
 
 export interface MyProjectsResponse {
@@ -370,7 +382,7 @@ export interface ProjectWorkspaceResponse {
   reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
-  viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean };
+  viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean; isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */ };
   // ── Studio 5C « La fiche publique » (the server always sends these; optional for old fixtures) ──
   altTitle?: string | null;
   rhythm?: string | null; // a PROJECT_RHYTHMS label

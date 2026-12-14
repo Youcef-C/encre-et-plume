@@ -472,7 +472,7 @@ export class MembersService {
    */
   async getGroupLeaders(projectId: string): Promise<string[]> {
     const project = (await this.prisma.project.findFirst({
-      where: { id: projectId },
+      where: { id: projectId, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     if (!project) return [];
@@ -486,7 +486,7 @@ export class MembersService {
   /** Same 404/403 matrix as the workspace read: unknown → 404, non-member public → 403, private → 404. */
   private async loadBySlug(accountId: string, slug: string): Promise<GroupProject> {
     const project = (await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     if (!project) throw new NotFoundException('Projet introuvable');
@@ -502,7 +502,7 @@ export class MembersService {
     const ref = await this.prisma.workCreator.findUnique({ where: { id: memberId }, select: { workId: true } });
     if (!ref) throw new NotFoundException('Membre introuvable');
     const project = (await this.prisma.project.findFirst({
-      where: { workId: ref.workId },
+      where: { workId: ref.workId, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     const row = project?.work?.creators.find((c) => c.id === memberId);

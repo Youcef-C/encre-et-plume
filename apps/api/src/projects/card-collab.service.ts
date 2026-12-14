@@ -162,7 +162,7 @@ export class CardCollabService {
   /** READ resolver — the project row; the caller applies `assertCanRead`/`assertMember`. */
   private async loadProjectBySlug(slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 D-2: always the shared gate select, so the write variant below can actually gate.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });

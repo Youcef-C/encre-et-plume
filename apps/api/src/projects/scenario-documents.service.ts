@@ -396,7 +396,7 @@ export class ScenarioDocumentsService {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { id: true, number: true, title: true, workId: true } });
     const project = chapter
       ? ((await this.prisma.project.findFirst({
-          where: { workId: chapter.workId },
+          where: { workId: chapter.workId, deletedAt: null },
           select: { id: true, slug: true, title: true, ownerId: true, work: { select: { creators: GROUP_GATE_CREATORS } } },
         })) as DocProject | null)
       : null;

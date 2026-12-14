@@ -201,7 +201,7 @@ export class EditorGateway implements OnGatewayInit {
 
   private async chapterScope(chapterId: string) {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { workId: true } });
-    const project = chapter ? await this.prisma.project.findFirst({ where: { workId: chapter.workId }, select: { id: true, ...EditorGateway.GATE } }) : null;
+    const project = chapter ? await this.prisma.project.findFirst({ where: { workId: chapter.workId, deletedAt: null }, select: { id: true, ...EditorGateway.GATE } }) : null;
     return project ? { projectId: project.id, project } : null;
   }
 

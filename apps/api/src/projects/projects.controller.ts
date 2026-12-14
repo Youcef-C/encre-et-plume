@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuard
 import type {
   ArchiveProjectResponse,
   CreateProjectResponse,
+  DeleteProjectResponse,
   MessageDto,
   MyProjectsResponse,
   ProjectChatPage,
@@ -14,6 +15,7 @@ import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
 import { ProjectChatService } from './project-chat.service';
+import { ProjectDeletionService } from './project-deletion.service';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectInfoDto } from './dto/update-project-info.dto';
 import { CreatePageDto } from './dto/page.dto';
@@ -34,6 +36,7 @@ export class ProjectsController {
     private readonly service: ProjectsService,
     private readonly pages: PagesService,
     private readonly chat: ProjectChatService,
+    private readonly deletion: ProjectDeletionService,
   ) {}
 
   // NOTE: '/mine' is declared BEFORE ':slug' so the literal route wins over the param route.
@@ -70,6 +73,17 @@ export class ProjectsController {
   @Delete(':slug/archive')
   restore(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<ArchiveProjectResponse> {
     return this.service.setArchived(req.accountId, slug, false);
+  }
+
+  // CS-16 « Supprimer le projet » / « Restaurer » — leader-only (gate in the service).
+  @Delete(':slug')
+  remove(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<DeleteProjectResponse> {
+    return this.deletion.remove(req.accountId, slug);
+  }
+
+  @Post(':slug/restore')
+  restoreDeleted(@Req() req: AuthRequest, @Param('slug') slug: string): Promise<DeleteProjectResponse> {
+    return this.deletion.restore(req.accountId, slug);
   }
 
   @Post(':slug/pages')

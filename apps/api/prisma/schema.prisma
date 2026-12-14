@@ -148,6 +148,7 @@ model Account {
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
+  projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]              @relation("InvitationsSent") // MC-3: collab invites sent
   invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
@@ -360,8 +361,16 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
+  // active list and every lookup; restorable by a leader until the grace window ends, then the
+  // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
+  deletedAt           DateTime?
+  deletedById         String?        @db.Uuid
+  deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
 
   @@index([ownerId])
+  @@index([deletedById])
+  @@index([deletedAt]) // the purge sweep's « past the window » scan
 }
 
 model Invitation {

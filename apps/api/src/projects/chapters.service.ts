@@ -371,7 +371,7 @@ export class ChaptersService {
     const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
     if (!chapter) throw new NotFoundException('Chapitre introuvable');
     const project = (await this.prisma.project.findFirst({
-      where: { workId: chapter.workId },
+      where: { workId: chapter.workId, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Chapitre introuvable');
@@ -477,7 +477,7 @@ export class ChaptersService {
   /** Same 404/403 matrix as the workspace read: unknown → 404, non-member public → 403, private → 404. */
   private async loadProjectBySlug(accountId: string, slug: string): Promise<ProjectRow> {
     const project = (await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Projet introuvable');
@@ -494,7 +494,7 @@ export class ChaptersService {
     if (!chapter) throw new NotFoundException('Chapitre introuvable');
 
     const project = (await this.prisma.project.findFirst({
-      where: { workId: chapter.workId },
+      where: { workId: chapter.workId, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Chapitre introuvable');
