@@ -1905,3 +1905,20 @@ export const unpublishArticle = (id: string): Promise<AdminArticle> => request<A
 export const rejectArticle = (id: string, reason: string): Promise<AdminArticle> =>
   request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
 export const deleteArticle = (id: string): Promise<void> => request<void>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+// AD-14: support ticket triage (maintainer + admin).
+import type { AdminSupportTicketDetail, AdminSupportTicketsResponse, SupportCategory, SupportTicketFilter, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
+
+export const getAdminSupportTickets = (q: { status: SupportTicketFilter; category?: SupportCategory | ''; page?: number }): Promise<AdminSupportTicketsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.category) params.set('category', q.category);
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminSupportTicketsResponse>(`/admin/support/tickets?${params}`);
+};
+export const getAdminSupportTicket = (id: string): Promise<AdminSupportTicketDetail> => request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`);
+export const updateAdminSupportTicket = (id: string, b: UpdateSupportTicketRequest): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const replyToSupportTicket = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/reply`, { method: 'POST', body: JSON.stringify({ body }) });
+export const addSupportTicketNote = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/notes`, { method: 'POST', body: JSON.stringify({ body }) });

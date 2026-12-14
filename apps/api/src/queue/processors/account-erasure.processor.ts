@@ -111,7 +111,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await (p as never as { notificationPreference: { deleteMany: (q: unknown) => Promise<unknown> } })
         .notificationPreference.deleteMany({ where: { accountId } });
 
-      // 6b. SupportTicket (F-21) — delete outright; no staff inbox yet to lose history from
+      // 6b. SupportTicket (F-21) — delete outright, with its AD-14 thread (replies and notes are about the person: FK cascade)
       await p.supportTicket.deleteMany({ where: { accountId } });
 
       // 6c. Event (F-23 B16) — ANONYMISE, never delete. The rows are aggregate audience data;

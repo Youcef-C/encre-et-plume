@@ -173,6 +173,8 @@ model Account {
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
   contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
+  assignedTickets            SupportTicket[] @relation("TicketAssignee") // AD-14
+  supportTicketEvents        SupportTicketEvent[] // AD-14: what this staff member did on tickets
   projects                   Project[]                   @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
@@ -1377,10 +1379,32 @@ model SupportTicket {
   message   String
   context   Json? // { url?, userAgent?, requestId? } for bug reports
   status    String   @default("new") // new | open | resolved (AD-14 owns transitions)
+  assigneeId String? @db.Uuid // AD-14: the staff member in charge
+  assignee  Account? @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
+  events    SupportTicketEvent[]
 
   @@index([accountId])
+  @@index([assigneeId])
   @@index([status, createdAt]) // AD-14 staff triage listing
+}
+
+// AD-14: append-only thread and audit of a ticket (status changes, assignments, replies sent, internal notes).
+// Never updated or deleted by the API; it goes with the ticket on an F-14 erasure (replies and notes are about
+// the person). AD-10's action log mirrors it through a trigger on this table.
+model SupportTicketEvent {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorId   String?       @db.Uuid
+  actor     Account?      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  kind      String // status | assign | reply | note
+  body      String? // reply or note text
+  detail    Json? // { from, to } for status, { assigneeId } for assign
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+  @@index([actorId])
 }
 
 // ── CS-2: project workspace kanban (Espace projet) ───────────────────────────
