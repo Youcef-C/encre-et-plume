@@ -155,6 +155,14 @@ describe('CardCollabService', () => {
   // through the write resolver; it is flagged in the notes so it can be reverted if wrong.
   // Comments are the recorded exception (a comment is not « Écriture »), so they deliberately resolve
   // through the READ resolver — the opt-out is visible at the call site.
+  describe('CS-16 soft-deleted project', () => {
+    it('the label and comment resolvers filter on the project not being deleted', async () => {
+      prisma.projectLabel.findUnique.mockResolvedValue(null);
+      await expect(service.updateLabel('acc-me', 'lab-1', { name: 'x' })).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.projectLabel.findUnique.mock.calls[0][0].where).toEqual({ id: 'lab-1', project: { deletedAt: null } });
+    });
+  });
+
   describe('CS-10 — permission gates', () => {
     const member = (accountId: string, groupRole: string, permissions: string[]) => ({ accountId, groupRole, permissions });
     const ROSTER = [

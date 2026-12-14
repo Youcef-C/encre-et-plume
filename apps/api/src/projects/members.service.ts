@@ -171,7 +171,7 @@ export class MembersService {
   // ── GET /projects/:slug/members ───────────────────────────────────────────
   async getMembers(accountId: string, slug: string): Promise<GroupMembersResponse> {
     const project = await this.ensureOwnerMembership(await this.loadBySlug(accountId, slug), accountId, slug);
-    return toResponse(project, accountId, await this.loadActivity(project.id));
+    return toResponse(project, accountId, await this.loadActivity(project.id, project.workId));
   }
 
   /**
@@ -179,8 +179,8 @@ export class MembersService {
    * append-only group history (`GroupEvent`: removals, departures, role / leadership / share changes).
    * Capped, newest first.
    */
-  private async loadActivity(projectId: string): Promise<GroupActivityItem[]> {
-    const [rows, events] = await Promise.all([this.loadInvitationRows(projectId), this.loadGroupEvents(projectId)]);
+  private async loadActivity(projectId: string, workId: string): Promise<GroupActivityItem[]> {
+    const [rows, events] = await Promise.all([this.loadInvitationRows(projectId), this.loadGroupEvents(workId)]);
     const items: GroupActivityItem[] = [];
     for (const r of rows) {
       const creatorRole = joiningCraft(r.toUser.profile?.creatorRoles);
@@ -194,9 +194,10 @@ export class MembersService {
     return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, GROUP_ACTIVITY_LIMIT);
   }
 
-  private loadGroupEvents(projectId: string): Promise<GroupEventRow[]> {
+  // Keyed on the Work: the history outlives the Project (CS-16 purge) and stays readable from the work.
+  private loadGroupEvents(workId: string): Promise<GroupEventRow[]> {
     return this.prisma.groupEvent.findMany({
-      where: { projectId },
+      where: { workId },
       orderBy: { createdAt: 'desc' },
       take: GROUP_ACTIVITY_LIMIT,
       select: {
@@ -304,7 +305,7 @@ export class MembersService {
     }
 
     // The group history records what actually moved: the « Rôle » (craft / toggles) and the status.
-    const subject = { projectId: project.id, actorId: accountId, subjectId: row.accountId };
+    const subject = { projectId: project.id, workId: project.workId, actorId: accountId, subjectId: row.accountId };
     const events: GroupEventData[] = [];
     const roleBefore: Record<string, string | string[]> = {};
     const roleAfter: Record<string, string | string[]> = {};
@@ -376,6 +377,7 @@ export class MembersService {
       await tx.groupEvent.create({
         data: {
           projectId: project.id,
+          workId: project.workId,
           actorId: accountId,
           subjectId: row.accountId,
           kind: leaving ? 'left' : 'removed',
@@ -446,6 +448,7 @@ export class MembersService {
           await tx.groupEvent.createMany({
             data: moved.map((s) => ({
               projectId: project.id,
+              workId: project.workId,
               actorId: accountId,
               subjectId: before.get(s.memberId)!.accountId,
               kind: 'share_changed' as const,
@@ -472,7 +475,7 @@ export class MembersService {
    */
   async getGroupLeaders(projectId: string): Promise<string[]> {
     const project = (await this.prisma.project.findFirst({
-      where: { id: projectId },
+      where: { id: projectId, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     if (!project) return [];
@@ -486,7 +489,7 @@ export class MembersService {
   /** Same 404/403 matrix as the workspace read: unknown → 404, non-member public → 403, private → 404. */
   private async loadBySlug(accountId: string, slug: string): Promise<GroupProject> {
     const project = (await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     if (!project) throw new NotFoundException('Projet introuvable');
@@ -502,7 +505,7 @@ export class MembersService {
     const ref = await this.prisma.workCreator.findUnique({ where: { id: memberId }, select: { workId: true } });
     if (!ref) throw new NotFoundException('Membre introuvable');
     const project = (await this.prisma.project.findFirst({
-      where: { workId: ref.workId },
+      where: { workId: ref.workId, deletedAt: null },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
     const row = project?.work?.creators.find((c) => c.id === memberId);
@@ -524,7 +527,7 @@ export class MembersService {
       where: { id: project.id },
       include: GROUP_INCLUDE,
     })) as unknown as GroupProject | null;
-    return toResponse(fresh ?? project, accountId, await this.loadActivity(project.id));
+    return toResponse(fresh ?? project, accountId, await this.loadActivity(project.id, project.workId));
   }
 }
 

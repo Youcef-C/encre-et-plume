@@ -51,3 +51,5 @@ export * from './share.js';
 export * from './reports.js';
 export * from './news.js';
 export * from './contests.js';
+
+export * from './comments.js';

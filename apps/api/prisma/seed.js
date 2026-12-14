@@ -1012,6 +1012,20 @@ async function main() {
       await prisma.project.upsert({ where: { id: p.id }, create: { id: p.id, ...data }, update: data });
     }
 
+    // CS-16: a project Camille deleted five days ago, still inside its 30-day grace window, so
+    // « Mes projets » shows a « Supprimés » row with « Restaurer ».
+    {
+      const slug = 'carnets-de-la-maree';
+      const work = await prisma.work.upsert({ where: { slug }, create: { slug, title: 'Carnets de la marée', genre: 'Seinen' }, update: {} });
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId: camille.id } },
+        create: { workId: work.id, accountId: camille.id, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+        update: { groupRole: 'leader' },
+      });
+      const data = { ownerId: camille.id, title: 'Carnets de la marée', kind: 'Manga', genre: 'Seinen', status: 'en cours', cover: null, slug, workId: work.id, deletedAt: new Date(Date.now() - 5 * 86_400_000), deletedById: camille.id };
+      await prisma.project.upsert({ where: { slug }, create: data, update: { deletedAt: data.deletedAt, deletedById: camille.id } });
+    }
+
     // Remove the duplicate Work left behind by the old `spectres-avril` project fixture. Best-effort
     // and only when nothing points at it — a work still owned by a project is never touched.
     for (const slug of DUPLICATE_WORK_SLUGS) {
@@ -1448,7 +1462,30 @@ async function seedReports() {
   }
 }
 
+// PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).
+async function seedComments() {
+  const authors = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux', 'mc1-theo-m'] } }, orderBy: { profileSlug: 'asc' } });
+  if (authors.length < 3) return;
+  const [camille, theo, yuki] = authors;
+  const illustration = await prisma.illustration.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const chapter = await prisma.chapter.findFirst({ where: { status: 'published', allowComments: true, work: { publishedAt: { not: null } } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const threads = [
+    illustration && { targetType: 'illustration', targetId: illustration.id, top: [[camille, "Les ombres à l'encre sont superbes, on sent le geste du pinceau."], [theo, 'La palette est très cohérente avec le reste de la série.']], reply: [yuki, 'Merci beaucoup pour ce retour !'] },
+    chapter && { targetType: 'chapter', targetId: chapter.id, top: [[yuki, "Cette fin de chapitre m'a donné envie de lire la suite tout de suite."], [camille, 'Le rythme des dernières planches est parfait.']], reply: [theo, 'Rendez-vous au prochain chapitre.'] },
+  ].filter(Boolean);
+  for (const t of threads) {
+    if (await prisma.comment.findFirst({ where: { targetType: t.targetType, targetId: t.targetId }, select: { id: true } })) continue;
+    const parents = [];
+    for (const [author, body] of t.top) {
+      parents.push(await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: author.id, body, heartCount: 1 } }));
+      await prisma.commentHeart.create({ data: { commentId: parents[parents.length - 1].id, accountId: t.reply[0].id } });
+    }
+    await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: t.reply[0].id, body: t.reply[1], parentId: parents[0].id } });
+  }
+}
+
 main()
+  .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {

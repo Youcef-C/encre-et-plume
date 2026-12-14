@@ -880,6 +880,23 @@ describe('ScenarioDocumentsService — « Écriture » permission on the REST wr
 });
 
 // ── CS-22 — durable relative anchors persisted alongside the absolute pair ────────────────────────
+describe('ScenarioDocumentsService — CS-16 soft-deleted project', () => {
+  it('the card resolver filters on the project not being deleted and 404s a deleted one', async () => {
+    const prisma = buildPrisma();
+    prisma.page.findUnique.mockResolvedValue(null);
+    const { service } = makeService(prisma);
+    await expect(service.getDocument('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.page.findUnique.mock.calls[0][0].where).toEqual({ id: 'page-1', project: { deletedAt: null } });
+  });
+
+  it('a row that still carries deletedAt grants no membership', async () => {
+    const prisma = buildPrisma();
+    prisma.page.findUnique.mockResolvedValue(PAGE({ project: PROJECT({ deletedAt: new Date() }) }));
+    const { service } = makeService(prisma);
+    await expect(service.getDocument('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
 describe('ScenarioDocumentsService.addComment — CS-22 relative anchors', () => {
   const withDoc = () => {
     const prisma = buildPrisma();

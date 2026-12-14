@@ -751,7 +751,7 @@ export class AssetsService {
   /** READ resolver — membership only (list/preview/versions). Writes use `resolveWritableProject`. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 B-4: load groupRole/permissions, not just accountId — without them no gate is possible
       // downstream, which is exactly how the write routes below stayed open to any member.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
@@ -775,7 +775,7 @@ export class AssetsService {
   /** READ resolver — an asset with its project membership context + current link set. */
   private async loadMemberAsset(accountId: string, assetId: string) {
     const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
+      where: { id: assetId, project: { deletedAt: null } },
       include: {
         project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
         pageLinks: { select: { pageId: true } },

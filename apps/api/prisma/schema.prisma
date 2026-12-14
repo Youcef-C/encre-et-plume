@@ -149,6 +149,7 @@ model Account {
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
+  projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]              @relation("InvitationsSent") // MC-3: collab invites sent
   invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
@@ -181,6 +182,9 @@ model Account {
   roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
   reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
   reportsResolved            Report[]                  @relation("ReportsResolved")
+  comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
+  commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
+  commentHearts              CommentHeart[] // PUB-2
   reportActions              ReportAction[]            @relation("ReportActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
@@ -368,8 +372,16 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
+  // active list and every lookup; restorable by a leader until the grace window ends, then the
+  // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
+  deletedAt           DateTime?
+  deletedById         String?        @db.Uuid
+  deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
 
   @@index([ownerId])
+  @@index([deletedById])
+  @@index([deletedAt]) // the purge sweep's « past the window » scan
 }
 
 model Invitation {
@@ -643,6 +655,7 @@ model Work {
   // the two may differ until PUB-3 reconciles them).
   creators       WorkCreator[]
   planches       Planche[]
+  groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
@@ -1597,8 +1610,13 @@ model RelayEvent {
 // here: the accepted Invitation (status + respondedAt) already records them.
 model GroupEvent {
   id        String   @id @default(uuid(7)) @db.Uuid
-  projectId String   @db.Uuid
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
+  // the durable key (the Work, its credits and earnings are never purged), so the history stays
+  // readable from the work. Backfilled from Project.workId for every pre-CS-16 row.
+  projectId String?  @db.Uuid
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId    String?  @db.Uuid
+  work      Work?    @relation(fields: [workId], references: [id], onDelete: SetNull)
   actorId   String?  @db.Uuid // who made the change; SetNull if the account is deleted
   actor     Account? @relation("GroupEventActor", fields: [actorId], references: [id], onDelete: SetNull)
   subjectId String?  @db.Uuid // whose membership changed; SetNull if the account is deleted
@@ -1609,6 +1627,7 @@ model GroupEvent {
   createdAt DateTime @default(now())
 
   @@index([projectId, createdAt])
+  @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
 }
@@ -1694,4 +1713,54 @@ model ReportAction {
 
   @@index([reportId, createdAt])
   @@index([actorId])
+}
+
+// ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────
+enum CommentTargetType {
+  work
+  chapter
+  illustration
+}
+
+// visible | hidden (AD-5: placeholder, restorable) | deleted (AD-5: soft delete, never a hard delete)
+enum CommentStatus {
+  visible
+  hidden
+  deleted
+}
+
+model Comment {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  targetType    CommentTargetType
+  targetId      String            @db.Uuid // polymorphic (Work | Chapter | Illustration id): no FK
+  authorId      String            @db.Uuid
+  author        Account           @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body          String
+  parentId      String?           @db.Uuid // replies are one level deep
+  parent        Comment?          @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]         @relation("CommentReplies")
+  heartCount    Int               @default(0) // denormalized, written with the CommentHeart row in one transaction
+  status        CommentStatus     @default(visible)
+  // AD-5 reads these: who moderated and when (null while the comment was never moderated).
+  moderatedById String?           @db.Uuid
+  moderatedBy   Account?          @relation("CommentModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  hearts        CommentHeart[]
+
+  @@index([targetType, targetId, parentId, id]) // paged thread read (id is time-ordered, UUIDv7)
+  @@index([parentId])
+  @@index([authorId])
+  @@index([moderatedById])
+}
+
+model CommentHeart {
+  commentId String   @db.Uuid
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([commentId, accountId])
+  @@index([accountId])
 }

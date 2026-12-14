@@ -9,6 +9,7 @@ import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
 import { CHAPTER_RELEASE_JOB, releaseChapter, type ChapterReleaseJob } from '../../projects/chapter-release';
 import { QueueService } from '../queue.service';
+import { purgeDeletedProjects } from '../../projects/project-purge';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -60,6 +61,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'notifications', run: () => this.sweepNotifications() },
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
+      { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
     ];
 
     const failed: string[] = [];

@@ -4,6 +4,7 @@ import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
 import { ProjectChatService } from './project-chat.service';
+import { ProjectDeletionService } from './project-deletion.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 
 describe('ProjectsController', () => {
@@ -33,6 +34,7 @@ describe('ProjectsController', () => {
         { provide: ProjectsService, useValue: service },
         { provide: PagesService, useValue: pages },
         { provide: ProjectChatService, useValue: chat },
+        { provide: ProjectDeletionService, useValue: {} },
       ],
     })
       .overrideGuard(SessionGuard)
@@ -56,6 +58,7 @@ describe('ProjectsController', () => {
       page: 2,
       sort: 'activite',
       archived: false,
+      deleted: false,
     });
   });
 
@@ -69,6 +72,7 @@ describe('ProjectsController', () => {
       page: 1,
       sort: 'activite',
       archived: false,
+      deleted: false,
     });
   });
 
