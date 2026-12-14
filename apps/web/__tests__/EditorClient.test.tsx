@@ -242,6 +242,29 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByRole('menuitem', { name: 'Copier le lien' })).toBeInTheDocument();
   });
 
+  // CS-17 — zoom scales only the writing sheet; shortcuts + persistence per user.
+  it('zooms the sheet with the buttons and Cmd/Ctrl shortcuts, and remembers the level', async () => {
+    localStorage.clear();
+    await renderEditor(makeDoc());
+    const sheet = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!;
+    const zoomOf = () => sheet().dataset.zoom;
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Zoom avant' }));
+    expect(zoomOf()).toBe('125');
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('125');
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    expect(zoomOf()).toBe('75');
+    fireEvent.keyDown(window, { key: '=', metaKey: true });
+    expect(zoomOf()).toBe('100');
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    expect(localStorage.getItem('ep:editorZoom:me')).toBeNull();
+    // The toolbar is outside the scaled sheet.
+    expect(sheet().contains(screen.getByRole('group', { name: 'Zoom' }))).toBe(false);
+    localStorage.clear();
+  });
+
   it('counts « N cases » + « N mots » live from the document', async () => {
     await renderEditor(makeDoc());
     // fakeEditor: one case, text « sous la pluie ».

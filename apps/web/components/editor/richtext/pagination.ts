@@ -140,8 +140,11 @@ function measureAll(view: EditorView): Spacer[] {
     const contentEl = dom.querySelector<HTMLElement>(':scope > .ep-case-content');
     if (!contentEl) return;
 
-    const width = dom.offsetWidth;
+    // CS-17: under a CSS `zoom` the sheet's layout units differ from its on-screen rects. Measure in layout
+    // units: the computed width is unzoomed, so rect ÷ k brings every rect back into the same units.
+    const width = parseFloat(getComputedStyle(dom).width) || dom.offsetWidth;
     if (width <= 0) return;
+    const k = dom.getBoundingClientRect().width / width || 1;
     const pageH = Math.round(width * A4_RATIO);
     const cs = getComputedStyle(contentEl);
     const padY = parseFloat(cs.paddingTop) || 0;
@@ -171,7 +174,7 @@ function measureAll(view: EditorView): Spacer[] {
       } catch {
         return;
       }
-      blocks.push({ pos, top: r.top - contentTop, height: r.height });
+      blocks.push({ pos, top: (r.top - contentTop) / k, height: r.height / k });
     });
     dom.classList.remove('ep-pag-measure');
 

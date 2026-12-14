@@ -51,6 +51,8 @@ import CompareVersionsModal from './CompareVersionsModal';
 import SnapshotConfirmModal from './SnapshotConfirmModal';
 import CommentsPanel, { type NovelPanel } from './CommentsPanel';
 import EditorToolbar from './EditorToolbar';
+import ZoomControl from './ZoomControl';
+import { SHEET_W, fitZoom, stepZoom, useEditorZoom } from './zoom';
 import { CaretDownIcon } from '../icons';
 import './editeur.css';
 
@@ -761,6 +763,48 @@ export function EditorLoaded({
     return () => ro.disconnect();
   }, []);
 
+  // CS-17 — zoom of the writing sheet only (CSS `zoom` on .ep-ed-sheet), remembered per user. The first
+  // visit defaults to fit-to-width when the canvas is narrower than the sheet (mobile/tablet).
+  const canvasRef = useRef<HTMLElement>(null);
+  const fit = useCallback(() => fitZoom((canvasRef.current?.clientWidth ?? 0) - 24), []);
+  const [zoom, setZoom] = useEditorZoom(account.id, () => Math.min(100, fit()));
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.key === '=' || e.key === '+') setZoom(stepZoom(zoomRef.current, 1));
+      else if (e.key === '-') setZoom(stepZoom(zoomRef.current, -1));
+      else if (e.key === '0') setZoom(100);
+      else return;
+      e.preventDefault();
+    };
+    // Cmd/Ctrl + wheel (also a trackpad pinch): zoom, keeping the point under the pointer in place.
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !canvas) return;
+      e.preventDefault();
+      const from = zoomRef.current;
+      const to = stepZoom(from, e.deltaY < 0 ? 1 : -1);
+      if (to === from) return;
+      const r = canvas.getBoundingClientRect();
+      const k = to / from;
+      const px = e.clientX - r.left + canvas.scrollLeft;
+      setZoom(to);
+      canvas.scrollLeft += px * (k - 1);
+      window.scrollBy(0, (e.clientY - r.top) * (k - 1));
+    };
+    window.addEventListener('keydown', onKey);
+    canvas?.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      canvas?.removeEventListener('wheel', onWheel);
+    };
+  }, [setZoom]);
+
+  // zoom > 100 keeps the sheet at its full layout width so the canvas scrolls instead of reflowing.
+  const sheetStyle = { zoom: zoom / 100, minWidth: zoom > 100 ? SHEET_W : undefined } as React.CSSProperties;
+
   // ── The chapter and its planches (from the Studio's one workspace fetch). ──────────────────
   const chapter = initial.chapter;
   const chapterPages = useMemo(
@@ -884,6 +928,7 @@ export function EditorLoaded({
           )}
           <div style={{ flex: '1 1 auto', minWidth: 12 }} />
           <Presence self={{ color: myColor, avatar: account.avatar ?? null }} peers={peers} />
+          <ZoomControl zoom={zoom} onZoom={setZoom} onFit={() => setZoom(fit())} />
           <span className="ep-ed-count">
             {novel ? (
               <Parts
@@ -986,10 +1031,10 @@ export function EditorLoaded({
         </aside>
         )}
 
-        <main className="ep-ed-canvas">
+        <main className="ep-ed-canvas" ref={canvasRef}>
           <ConnectionBanner status={status} />
           {viewVersion != null ? (
-            <div className="ep-ed-sheet">
+            <div className="ep-ed-sheet" style={sheetStyle} data-zoom={zoom}>
               <div role="status" className="ep-ed-note">
                 <Parts items={['Lecture seule', `v${viewVersion}`]} />
                 <button type="button" onClick={backToLive} className="ep-btn-secondary ep-ed-note-btn">
@@ -1008,7 +1053,7 @@ export function EditorLoaded({
               )}
             </div>
           ) : (
-            <div className="ep-ed-sheet">
+            <div className="ep-ed-sheet" style={sheetStyle} data-zoom={zoom}>
               {/* CS-10 — a member without the group « Écriture » permission reads but never writes. */}
               {!canWrite && (
                 <div role="status" className="ep-ed-note">
