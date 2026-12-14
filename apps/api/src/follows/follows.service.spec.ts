@@ -79,6 +79,24 @@ describe('FollowsService.list / followerIds', () => {
     await expect(build({ creator: null }).service.list('x', undefined)).rejects.toThrow(NotFoundException);
   });
 
+  it('count, list and followerIds all exclude soft-deleted followers', async () => {
+    const { service, prisma } = build();
+    await service.countFollowers('c1');
+    expect(prisma.follow.count).toHaveBeenCalledWith({ where: { creatorId: 'c1', follower: { deletedAt: null } } });
+    await service.list('c1', undefined);
+    expect(prisma.follow.findMany.mock.calls[0][0].where.follower).toEqual({ deletedAt: null });
+    await service.followerIds('c1');
+    expect(prisma.follow.findMany.mock.calls[1][0].where.follower).toEqual({ deletedAt: null });
+  });
+
+  it('clamps limit to 50 (and to at least 1)', async () => {
+    const { service, prisma } = build();
+    await service.list('c1', undefined, undefined, 500);
+    expect(prisma.follow.findMany.mock.calls[0][0].take).toBe(51);
+    await service.list('c1', undefined, undefined, -3);
+    expect(prisma.follow.findMany.mock.calls[1][0].take).toBe(2);
+  });
+
   it('followerIds returns the follower account ids for notification fan-out', async () => {
     const { service, prisma } = build();
     prisma.follow.findMany.mockResolvedValue([{ id: 'f2', followerId: 'a2' }, { id: 'f1', followerId: 'a1' }]);

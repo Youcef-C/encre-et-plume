@@ -1,3 +1,4 @@
+import { ParseUUIDPipe } from '@nestjs/common';
 import { FollowsController } from './follows.controller';
 import type { FollowsService } from './follows.service';
 import type { AuthRequest } from '../auth/guards/session.guard';
@@ -26,5 +27,12 @@ describe('FollowsController', () => {
     const { controller, service } = build();
     await controller.list({} as AuthRequest, 'c1', 'cur', '10');
     expect(service.list).toHaveBeenCalledWith('c1', undefined, 'cur', 10);
+  });
+
+  it('rejects a non-UUID cursor with 400 instead of reaching Prisma', async () => {
+    const pipe = new ParseUUIDPipe({ optional: true });
+    const meta = { type: 'query' as const, data: 'cursor' };
+    await expect(pipe.transform('abc', meta)).rejects.toMatchObject({ status: 400 });
+    await expect(pipe.transform(undefined as unknown as string, meta)).resolves.toBeUndefined();
   });
 });

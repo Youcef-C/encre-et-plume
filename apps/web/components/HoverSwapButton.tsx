@@ -13,6 +13,7 @@ export default function HoverSwapButton({
   pressed,
   disabled,
   compact,
+  idleIntent,
   style,
   onClick,
 }: {
@@ -23,10 +24,13 @@ export default function HoverSwapButton({
   disabled?: boolean;
   /** Dense size (`.ep-btn-compact--<intent>`), e.g. next to a credit line. */
   compact?: boolean;
+  /** When set, the button shows this intent and does not swap (e.g. « Suivre » before following), so one element keeps focus across states. */
+  idleIntent?: 'primary';
   style?: React.CSSProperties;
   onClick: () => void;
 }) {
-  const [active, setActive] = useState(false);
+  const [hover, setHover] = useState(false);
+  const active = hover && !idleIntent;
   return (
     <button
       type="button"
@@ -34,12 +38,12 @@ export default function HoverSwapButton({
       aria-label={ariaLabel}
       aria-pressed={pressed}
       disabled={disabled}
-      onMouseEnter={() => setActive(true)}
-      onMouseLeave={() => setActive(false)}
-      onFocus={() => setActive(true)}
-      onBlur={() => setActive(false)}
-      className={compact ? `ep-btn-compact ep-btn-compact--${active ? 'danger' : 'secondary'}` : active ? 'ep-btn-danger-outline' : 'ep-btn-secondary'}
-      style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, ...(compact ? { minWidth: 112 } : { fontSize: 12, padding: '10px 14px', minWidth: 150 }), ...style }}
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+      onFocus={() => setHover(true)}
+      onBlur={() => setHover(false)}
+      className={idleIntent ? (compact ? 'ep-btn-compact ep-btn-compact--primary' : 'ep-btn-primary') : compact ? `ep-btn-compact ep-btn-compact--${active ? 'danger' : 'secondary'}` : active ? 'ep-btn-danger-outline' : 'ep-btn-secondary'}
+      style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, ...(idleIntent ? {} : compact ? { minWidth: 112 } : { fontSize: 12, padding: '10px 14px', minWidth: 150 }), ...style }}
     >
       {active ? hoverLabel : restLabel}
     </button>

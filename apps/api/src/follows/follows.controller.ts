@@ -30,7 +30,7 @@ export class FollowsController {
   list(
     @Req() req: AuthRequest,
     @Param('id', ParseUUIDPipe) id: string,
-    @Query('cursor') cursor?: string,
+    @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string,
     @Query('limit') limit?: string,
   ): Promise<FollowersResponse> {
     return this.service.list(id, req.accountId, cursor, limit ? Number(limit) || undefined : undefined);

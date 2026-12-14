@@ -3,7 +3,7 @@
 // PUB-4: « Suivre » on a creator profile, a work's credits and an illustration's artist card.
 // One-way follow, separate from the MC-8 connection. Optimistic: the state and count flip at once,
 // the button is disabled (with a spinner) during the request, and a failure reverts with a toast.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AccountSummary } from '@encre-et-plume/shared';
 import { CheckIcon, PlusIcon } from './icons';
@@ -38,6 +38,8 @@ export default function FollowButton({
   const [state, setState] = useState<FollowState>(initial ?? { isFollowing: false, followers: 0 });
   const [pending, setPending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(toastTimer.current), []);
   const isSelf = Boolean(account) && account?.id === creatorId;
 
   useEffect(() => {
@@ -73,7 +75,8 @@ export default function FollowButton({
       setState(prev);
       onChange?.(prev.isFollowing, prev.followers);
       setToast('Impossible de modifier votre abonnement.');
-      setTimeout(() => setToast(null), 3000);
+      clearTimeout(toastTimer.current);
+      toastTimer.current = setTimeout(() => setToast(null), 3000);
     } finally {
       setPending(false);
     }
@@ -88,36 +91,29 @@ export default function FollowButton({
 
   return (
     <>
-      {state.isFollowing ? (
-        <HoverSwapButton
-          restLabel={
+      <HoverSwapButton
+        restLabel={
+          state.isFollowing ? (
             <>
               {spinner ?? <CheckIcon size={13} style={{ color: 'var(--green)' }} />}
               Suivi
             </>
-          }
-          hoverLabel="Ne plus suivre"
-          ariaLabel={`Ne plus suivre ${name}`}
-          pressed
-          disabled={pending}
-          compact={compact}
-          style={style}
-          onClick={() => void toggle()}
-        />
-      ) : (
-        <button
-          type="button"
-          onClick={() => void toggle()}
-          aria-label={`Suivre ${name}`}
-          aria-pressed={false}
-          disabled={pending}
-          className={compact ? 'ep-btn-compact ep-btn-compact--primary' : 'ep-btn-primary'}
-          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, ...style }}
-        >
-          {spinner ?? (compact && <PlusIcon size={12} />)}
-          Suivre
-        </button>
-      )}
+          ) : (
+            <>
+              {spinner ?? (compact && <PlusIcon size={12} />)}
+              Suivre
+            </>
+          )
+        }
+        hoverLabel="Ne plus suivre"
+        ariaLabel={state.isFollowing ? `Ne plus suivre ${name}` : `Suivre ${name}`}
+        pressed={state.isFollowing}
+        disabled={pending}
+        compact={compact}
+        idleIntent={state.isFollowing ? undefined : 'primary'}
+        style={style}
+        onClick={() => void toggle()}
+      />
       <Toast message={toast} />
     </>
   );

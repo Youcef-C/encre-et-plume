@@ -11,7 +11,8 @@ function isP2002(e: unknown): boolean {
 
 /**
  * PUB-4 follow graph. Seam for other modules: `followerIds()` pages a creator's follower account ids
- * (the publish-notification audience, PUB-1), `countFollowers()` feeds the profile counter.
+ * (the publish-notification audience, PUB-1), `countFollowers()` feeds the profile counter. All of them
+ * ignore soft-deleted followers, so the counter, the list and the audience agree.
  */
 @Injectable()
 export class FollowsService {
@@ -39,7 +40,7 @@ export class FollowsService {
   }
 
   countFollowers(creatorId: string): Promise<number> {
-    return this.prisma.follow.count({ where: { creatorId } });
+    return this.prisma.follow.count({ where: { creatorId, follower: { deletedAt: null } } });
   }
 
   async isFollowing(followerId: string, creatorId: string): Promise<boolean> {
@@ -49,7 +50,7 @@ export class FollowsService {
   /** Follower account ids, newest first, keyset-paged on the follow id (UUIDv7 = time order). */
   async followerIds(creatorId: string, cursor?: string, take = MAX_LIMIT): Promise<{ ids: string[]; nextCursor: string | null }> {
     const rows = await this.prisma.follow.findMany({
-      where: { creatorId, ...(cursor ? { id: { lt: cursor } } : {}) },
+      where: { creatorId, follower: { deletedAt: null }, ...(cursor ? { id: { lt: cursor } } : {}) },
       orderBy: { id: 'desc' },
       take: take + 1,
       select: { id: true, followerId: true },

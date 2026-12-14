@@ -60,6 +60,16 @@ describe('FollowButton', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Impossible de modifier votre abonnement.');
   });
 
+  it('keeps the same button element across the toggle so keyboard focus survives', async () => {
+    render(<FollowButton {...base} initial={{ isFollowing: false, followers: 3 }} />);
+    const btn = screen.getByRole('button', { name: 'Suivre Théo M.' });
+    btn.focus();
+    await userEvent.keyboard('{Enter}');
+    await waitFor(() => expect(btn).toHaveAttribute('aria-pressed', 'true'));
+    expect(btn).toBe(screen.getByRole('button', { name: 'Ne plus suivre Théo M.' }));
+    expect(btn).toHaveFocus();
+  });
+
   it('loads its own state when no initial value is given (work credits, illustration)', async () => {
     vi.mocked(getFollowers).mockResolvedValueOnce({ count: 4, isFollowing: true, items: [], nextCursor: null });
     render(<FollowButton {...base} />);
