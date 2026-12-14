@@ -173,6 +173,21 @@ import type { QueueHealthResponse } from '@encre-et-plume/shared';
 export const getQueueHealth = (): Promise<QueueHealthResponse> =>
   request<QueueHealthResponse>('/admin/queues/health');
 
+// ─── Admin users (AD-1) ───────────────────────────────────────────────────────
+import type { AccountSummary as AdminAccountSummary, AdminUsersResponse, UserRole as AdminUserRole } from '@encre-et-plume/shared';
+
+export const getAdminUsers = (q: { role?: AdminUserRole; search?: string; page?: number }): Promise<AdminUsersResponse> => {
+  const params = new URLSearchParams();
+  if (q.role) params.set('role', q.role);
+  if (q.search) params.set('search', q.search);
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  const qs = params.toString();
+  return request<AdminUsersResponse>(`/admin/users${qs ? `?${qs}` : ''}`);
+};
+
+export const changeUserRole = (userId: string, role: AdminUserRole): Promise<AdminAccountSummary> =>
+  request<AdminAccountSummary>(`/admin/users/${encodeURIComponent(userId)}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
+
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {
   RequestUploadRequest,

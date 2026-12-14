@@ -20,6 +20,14 @@ export function canReach(required: UserRole, effectiveRole: UserRole, account: A
   return required !== 'editor' || effectiveRole !== account.role || account.verified === true;
 }
 
+/** Gender-neutral role labels (inclusive-writing rule); the stored keys stay the F-2 values. */
+export const ROLE_LABELS: Record<UserRole, string> = {
+  utilisateur: 'Membre',
+  maintainer: 'Rédaction',
+  editor: 'Édition',
+  admin: 'Admin',
+};
+
 interface RoleSimCtx {
   effectiveRole: UserRole;
   setSimulatedRole: (role: UserRole | null) => void;

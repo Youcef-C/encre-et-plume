@@ -170,6 +170,8 @@ model Account {
   relayReceived              RelayEvent[]              @relation("RelayTo")
   groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
   groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
+  roleChangesAbout           RoleChangeAudit[]         @relation("RoleAuditUser") // AD-1
+  roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
@@ -1479,4 +1481,20 @@ model GroupEvent {
   @@index([projectId, createdAt])
   @@index([actorId])
   @@index([subjectId])
+}
+
+// ── AD-1: append-only history of role changes (never edited, never deleted) ───
+model RoleChangeAudit {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @db.Uuid
+  user      Account  @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: Cascade)
+  oldRole   Role
+  newRole   Role
+  changedBy String?  @db.Uuid
+  actor     Account? @relation("RoleAuditActor", fields: [changedBy], references: [id], onDelete: SetNull)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([changedBy])
 }
