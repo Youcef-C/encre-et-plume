@@ -17,7 +17,7 @@ import { anchoredPanelStyle, useAnchoredPopover } from './useAnchoredPopover';
 import { CaretDownIcon, MenuIcon, SearchIcon, XIcon } from './icons';
 
 // Redesign top bar: five primary links in this order — the logo is the way home, « Accueil » and
-// « Lire » are gone. Actualités/Calendrier 404 until their epics land — rendered per replica.
+// « Lire » are gone. Calendrier 404 until its epic lands — rendered per replica.
 const NAV_LINKS = [
   { href: '/decouvrir',  label: 'Découvrir'  },
   { href: '/galerie',    label: 'Galerie'    },

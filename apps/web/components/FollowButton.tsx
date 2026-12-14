@@ -42,8 +42,10 @@ export default function FollowButton({
   useEffect(() => () => clearTimeout(toastTimer.current), []);
   const isSelf = Boolean(account) && account?.id === creatorId;
 
+  // Once the viewer has acted, their state outranks a refetched `initial` that may predate the click.
+  const acted = useRef(false);
   useEffect(() => {
-    if (initial) setState(initial);
+    if (initial && !acted.current) setState(initial);
   }, [initial?.isFollowing, initial?.followers]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -65,6 +67,7 @@ export default function FollowButton({
       return;
     }
     const prev = state;
+    acted.current = true;
     const next = { isFollowing: !prev.isFollowing, followers: Math.max(0, prev.followers + (prev.isFollowing ? -1 : 1)) };
     setState(next);
     onChange?.(next.isFollowing, next.followers);

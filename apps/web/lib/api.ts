@@ -1,5 +1,9 @@
 // Thin fetch wrapper — all requests use credentials:'include' for the ep_session cookie (D3).
+import { NEWS_CATEGORY_QUERY } from '@encre-et-plume/shared';
 import type {
+  NewsArticle,
+  NewsCategory,
+  NewsFeedResponse,
   SignupRequest,
   SignupResponse,
   LoginRequest,
@@ -1472,3 +1476,14 @@ export const actOnReport = (id: string, body: ReportActionRequest): Promise<Admi
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
   request<ShareMeta>(`/share/${targetType}/${encodeURIComponent(id)}`);
+
+// PUB-8: public news feed + article (no auth).
+export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {}): Promise<NewsFeedResponse> => {
+  const q = new URLSearchParams();
+  if (opts.category) q.set('category', NEWS_CATEGORY_QUERY[opts.category]);
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  const qs = q.toString();
+  return request<NewsFeedResponse>(`/news${qs ? `?${qs}` : ''}`);
+};
+
+export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
