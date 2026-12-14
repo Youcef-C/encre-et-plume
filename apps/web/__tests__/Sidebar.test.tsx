@@ -54,13 +54,13 @@ describe('SupportCard (DR-3 FE-7)', () => {
 
 describe('ShareReportBox — « Avertissements » (DR-3 / DR-10)', () => {
   it('shows the « Contenu mature » warning when the work is mature (never blurred)', () => {
-    render(<ShareReportBox account={null} mature />);
+    render(<ShareReportBox workId="w1" account={null} mature />);
     expect(screen.getByText('Avertissements')).toBeInTheDocument();
     expect(screen.getByText('Contenu mature')).toBeInTheDocument();
   });
 
   it('shows no warning for all-ages content, only Partager / Signaler', () => {
-    render(<ShareReportBox account={null} />);
+    render(<ShareReportBox workId="w1" account={null} />);
     expect(screen.queryByText('Contenu mature')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Partager' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Signaler' })).toBeInTheDocument();

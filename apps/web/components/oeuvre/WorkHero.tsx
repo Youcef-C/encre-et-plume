@@ -12,6 +12,7 @@ import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSumma
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
+import ShareModal from '../ShareModal';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReport } from '../../lib/useReport';
 import { useResumePosition } from '../../lib/useResumePosition';
@@ -71,6 +72,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
   // proposer can CHOOSE the collaboration (cherry-pick which creator(s) of this work). No other
   // creator (own work / solo) → keep the deferred stub.
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const otherCreators = account ? work.team.filter((c) => c.id !== account.id) : [];
   const handleProposer = () => {
     if (!account || otherCreators.length === 0) {
@@ -231,7 +233,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             >
               {(close) => (
                 <>
-                  <MenuItem onClick={() => { close(); trigger(); }}>Partager le lien</MenuItem>
+                  <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
                   <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
                   {menuRule}
                   <MenuItem onClick={() => { close(); trigger(); }}>
@@ -318,6 +320,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
         )}
       </div>
 
+      {shareOpen && <ShareModal targetType="work" targetId={work.id} account={account} onClose={() => setShareOpen(false)} />}
       {inviteOpen && (
         <InviteModal
           fromWork={{

@@ -43,6 +43,8 @@ import type {
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
   FollowersResponse,
+  ShareMeta,
+  ShareTargetType,
 } from '@encre-et-plume/shared';
 
 const BASE =
@@ -1466,3 +1468,7 @@ export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
 
 export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+// PUB-5: public share url + OpenGraph metadata (no auth needed).
+export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
+  request<ShareMeta>(`/share/${targetType}/${encodeURIComponent(id)}`);
