@@ -20,7 +20,9 @@ function make() {
       findMany: jest.fn().mockResolvedValue([]),
       findFirst: jest.fn().mockResolvedValue(null),
       aggregate: jest.fn().mockResolvedValue({ _avg: { storyRating: 4, artRating: 5 }, _count: { _all: 3 } }),
-      upsert: jest.fn().mockResolvedValue(row()),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      create: jest.fn().mockResolvedValue(row()),
+      findFirstOrThrow: jest.fn().mockResolvedValue(row()),
     },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya' }) },
   };
@@ -94,22 +96,37 @@ describe('ReviewsService.list', () => {
 
 describe('ReviewsService.upsert', () => {
   const dto = { storyRating: 5, artRating: 4, text: '  Superbe  ' };
+  const p2002 = Object.assign(new Error('unique'), { code: 'P2002' });
 
-  it('creates or updates the one review of the viewer, trimmed, and tells the creators', async () => {
+  it('creates the review, trimmed, and tells the creators with the review type', async () => {
     const { svc, prisma, notifications } = make();
     const res = await svc.upsert('u1', W, dto);
-    const arg = prisma.review.upsert.mock.calls[0][0];
-    expect(arg.where).toEqual({ workId_authorId: { workId: W, authorId: 'u1' } });
-    expect(arg.create).toMatchObject({ workId: W, authorId: 'u1', authorName: 'Aya', storyRating: 5, artRating: 4, text: 'Superbe' });
-    expect(arg.update).toEqual({ storyRating: 5, artRating: 4, text: 'Superbe' }); // never touches moderation state
+    expect(prisma.review.create.mock.calls[0][0].data).toMatchObject({ workId: W, authorId: 'u1', authorName: 'Aya', storyRating: 5, artRating: 4, text: 'Superbe' });
     expect(res).toMatchObject({ global: 4.5, count: 3, review: { id: 'r1' } });
-    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'owner', type: 'comment', sourceUserId: 'u1' }));
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'owner', type: 'review', refId: 'r1', sourceUserId: 'u1' }));
   });
 
-  it('does not notify again when updating', async () => {
+  it('updates a visible review in one conditional statement and does not notify again', async () => {
     const { svc, prisma, notifications } = make();
-    prisma.review.findFirst.mockResolvedValue({ id: 'r1', status: 'visible' });
+    prisma.review.updateMany.mockResolvedValue({ count: 1 });
     await svc.upsert('u1', W, dto);
+    expect(prisma.review.updateMany).toHaveBeenCalledWith({ where: { workId: W, authorId: 'u1', status: 'visible' }, data: { storyRating: 5, artRating: 4, text: 'Superbe' } });
+    expect(prisma.review.create).not.toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('a hidden or deleted review is never rewritten (the unique pair exists, no visible row to update)', async () => {
+    const { svc, prisma } = make();
+    prisma.review.create.mockRejectedValue(p2002);
+    await expect(svc.upsert('u1', W, dto)).rejects.toThrow(ForbiddenException);
+    expect(prisma.review.updateMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('a double submit that loses the create race updates the winner instead', async () => {
+    const { svc, prisma, notifications } = make();
+    prisma.review.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+    prisma.review.create.mockRejectedValue(p2002);
+    await expect(svc.upsert('u1', W, dto)).resolves.toMatchObject({ review: { id: 'r1' } });
     expect(notifications.create).not.toHaveBeenCalled();
   });
 
@@ -117,15 +134,7 @@ describe('ReviewsService.upsert', () => {
     const { svc, prisma } = make();
     prisma.work.findFirst.mockResolvedValue(workRow({ creators: [{ accountId: 'u1' }] }));
     await expect(svc.upsert('u1', W, dto)).rejects.toThrow(ForbiddenException);
-    expect(prisma.review.upsert).not.toHaveBeenCalled();
-  });
-
-  it('refuses a hidden or deleted review being rewritten (moderation is not undone by editing)', async () => {
-    const { svc, prisma } = make();
-    prisma.review.findFirst.mockResolvedValue({ id: 'r1', status: 'deleted' });
-    await expect(svc.upsert('u1', W, dto)).rejects.toThrow(ForbiddenException);
-    prisma.review.findFirst.mockResolvedValue({ id: 'r1', status: 'hidden' });
-    await expect(svc.upsert('u1', W, dto)).rejects.toThrow(ForbiddenException);
+    expect(prisma.review.create).not.toHaveBeenCalled();
   });
 
   it('applies the visibility gates (404 unpublished, age gate, block pair)', async () => {

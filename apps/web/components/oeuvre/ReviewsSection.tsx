@@ -16,6 +16,7 @@ import {
 } from '@encre-et-plume/shared';
 import { ratingLabel } from '../../lib/work';
 import { useScrollLock } from '../../lib/useScrollLock';
+import { radioArrowKeys } from '../../lib/radioKeys';
 import { useReport } from '../../lib/useReport';
 import { createBlock, listReviews, saveReview } from '../../lib/api';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
@@ -41,7 +42,9 @@ function Rating({ label, value, onChange }: { label: string; value: number; onCh
             role="radio"
             aria-checked={n === value}
             aria-label={`${n} sur 5, ${label}`}
+            tabIndex={n === (value || 1) ? 0 : -1}
             onClick={() => onChange(n)}
+            onKeyDown={(e) => radioArrowKeys(e, n - 1, 5, (i) => onChange(i + 1))}
             className="ep-oeuvre-tap"
             style={{ background: 'none', border: 'none', padding: 2, cursor: 'pointer' }}
           >
@@ -123,7 +126,7 @@ function ReviewModal({ workId, mine, onClose, onSaved }: { workId: string; mine:
             className="ep-input"
             style={{ minHeight: 70, fontSize: 12, lineHeight: 1.45, padding: 10, resize: 'vertical' }}
           />
-          <div style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>Un avis par personne, modifiable. L’équipe de l’œuvre est prévenue mais ne peut pas le supprimer.</div>
+          <div style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>Un avis par personne, modifiable.</div>
           {error && (
             <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
               {error}
@@ -151,6 +154,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
   const [mine, setMine] = useState<ReviewDto | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const report = useReport(account);
   const router = useRouter();
 
@@ -163,7 +167,8 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
           setMine(res.mine);
           setNext(res.nextCursor);
         })
-        .catch((e) => setNotice(messageOf(e))),
+        .catch((e) => setNotice(messageOf(e)))
+        .finally(() => setLoading(false)),
     [work.id],
   );
   useEffect(() => {
@@ -236,7 +241,13 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
         </p>
       )}
 
-      {reviews.length === 0 ? (
+      {loading ? (
+        <div aria-busy="true" aria-label="Chargement des avis" className="ep-oeuvre-reviews">
+          {[0, 1].map((i) => (
+            <div key={i} style={{ height: 72, borderRadius: 4, background: 'repeating-linear-gradient(45deg,var(--hatch) 0 2px,transparent 2px 7px)' }} />
+          ))}
+        </div>
+      ) : reviews.length === 0 ? (
         <p style={{ fontSize: 12, color: 'var(--muted2)', margin: 0 }}>Aucun avis pour le moment</p>
       ) : (
         <div className="ep-oeuvre-reviews">

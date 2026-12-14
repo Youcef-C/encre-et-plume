@@ -46,6 +46,7 @@ enum NotifType {
   connection_accepted // MC-8: the recipient accepted the connection request
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
+  review // PUB-3: a new review on your work
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -889,7 +890,9 @@ model Review {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @default(now()) @updatedAt
 
-  @@unique([workId, authorId]) // one review per person per work (nulls never collide)
+  // One review per person per work (nulls never collide). No dedupe step in the migration on purpose: before
+  // PUB-3 the only writer was prisma/seed.js (deleteMany then one row per distinct author), so no duplicate pair existed.
+  @@unique([workId, authorId])
   @@index([workId, createdAt])
   @@index([workId, id]) // paged read, newest first (UUIDv7)
   @@index([authorId])

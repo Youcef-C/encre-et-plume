@@ -65,20 +65,25 @@ export class ReviewsService {
   async upsert(authorId: string, workId: string, dto: CreateReviewRequest, identityDegraded = false): Promise<CreateReviewResponse> {
     const target = await this.gate(workId, authorId, identityDegraded);
     if (target.ownerIds.includes(authorId)) throw new ForbiddenException('Vous ne pouvez pas noter votre propre œuvre.');
-    const existing = (await this.prisma.review.findFirst({ where: { workId, authorId }, select: { id: true, status: true } })) as { id: string; status: string } | null;
-    // Rewriting a moderated review would undo the moderation (AD-5): it stays as it is.
-    if (existing && existing.status !== 'visible') throw new ForbiddenException('Cet avis a été modéré et ne peut plus être modifié.');
-
     const account = await this.prisma.account.findUnique({ where: { id: authorId }, select: { displayName: true } });
     const data = { storyRating: dto.storyRating, artRating: dto.artRating, text: dto.text.trim() };
-    const row = (await this.prisma.review.upsert({
-      where: { workId_authorId: { workId, authorId } },
-      create: { workId, authorId, authorName: account?.displayName ?? '', ...data },
-      update: data,
-      include: { author: AUTHOR },
-    })) as ReviewRow;
+    // The state check and the write are one statement: a review hidden or deleted meanwhile is never rewritten (AD-5).
+    const updated = await this.prisma.review.updateMany({ where: { workId, authorId, status: 'visible' }, data });
+    let created = false;
+    if (!updated.count) {
+      try {
+        await this.prisma.review.create({ data: { workId, authorId, authorName: account?.displayName ?? '', ...data } });
+        created = true;
+      } catch (e) {
+        // The pair exists but is not visible (moderated), or a double submit lost the race on the unique pair.
+        if ((e as { code?: string }).code !== 'P2002') throw e;
+        const again = await this.prisma.review.updateMany({ where: { workId, authorId, status: 'visible' }, data });
+        if (!again.count) throw new ForbiddenException('Cet avis a été modéré et ne peut plus être modifié.');
+      }
+    }
+    const row = (await this.prisma.review.findFirstOrThrow({ where: { workId, authorId }, include: { author: AUTHOR } })) as ReviewRow;
 
-    if (!existing) await this.notify(authorId, row.authorName, target);
+    if (created) await this.notify(authorId, row.authorName, target, row.id);
     return { ...(await this.aggregates(workId)), review: toDto(row) };
   }
 
@@ -94,10 +99,10 @@ export class ReviewsService {
   }
 
   /** The creators hear about a new review (not an edit). Best-effort, never blocks the post. */
-  private async notify(authorId: string, authorName: string, target: CommentTarget): Promise<void> {
+  private async notify(authorId: string, authorName: string, target: CommentTarget, reviewId: string): Promise<void> {
     for (const recipientId of target.ownerIds.filter((id) => id !== authorId)) {
       try {
-        await this.notifications.create({ recipientId, type: 'comment', sourceUserId: authorId, message: `${authorName} a laissé un avis sur ${target.title}.` });
+        await this.notifications.create({ recipientId, type: 'review', refId: reviewId, sourceUserId: authorId, message: `${authorName} a laissé un avis sur ${target.title}.` });
       } catch {
         /* best-effort */
       }

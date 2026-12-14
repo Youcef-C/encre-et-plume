@@ -96,6 +96,13 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows a loading skeleton until the list answers', async () => {
+    vi.mocked(api.listReviews).mockReturnValue(new Promise(() => {}));
+    render(<ReviewsSection work={work} account={null} />);
+    expect(screen.getByLabelText('Chargement des avis')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.queryByText('Superbe.')).not.toBeInTheDocument();
+  });
+
   it('shows the empty state', async () => {
     vi.mocked(api.listReviews).mockResolvedValue(asResponse([], { global: 0, story: 0, art: 0, count: 0 }));
     render(<ReviewsSection work={{ ...work, reviews: [], reviewCount: 0 }} account={null} />);
@@ -140,6 +147,17 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
       expect(screen.getByRole('radiogroup', { name: 'Note Dessin' })).toBeInTheDocument();
       await user.keyboard('{Escape}');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('the pickers are roving radiogroups: one tab stop, arrows pick and move focus', async () => {
+      const user = await open();
+      const radios = screen.getAllByRole('radio', { name: /sur 5, Histoire/ });
+      expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+      radios[0].focus();
+      await user.keyboard('{ArrowRight}{ArrowRight}');
+      expect(screen.getByRole('radio', { name: '3 sur 5, Histoire' })).toHaveAttribute('aria-checked', 'true');
+      expect(screen.getByRole('radio', { name: '3 sur 5, Histoire' })).toHaveFocus();
+      expect(screen.getByRole('radio', { name: '3 sur 5, Histoire' }).tabIndex).toBe(0);
     });
 
     it('blocks the submit until both ratings are set', async () => {
