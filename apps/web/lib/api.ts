@@ -1577,7 +1577,11 @@ export const heartComment = (id: string, on: boolean): Promise<CommentHeartRespo
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
 
 // ─── PE-1 editor space access ─────────────────────────────────────────────────
-import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto, TalentsResponse } from '@encre-et-plume/shared';
+
+/** PE-2: the talent radar (verified editors only). */
+export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
+  request<TalentsResponse>(`/editeur/talents${query.toString() ? `?${query.toString()}` : ''}`);
 
 export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
 

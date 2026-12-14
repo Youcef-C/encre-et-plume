@@ -1,10 +1,12 @@
-import { Body, Controller, Get, Post, Req, UseGuards } from '@nestjs/common';
-import type { EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { EditorAccessDto, EditorVerificationRequestDto, TalentsResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { EditeurService } from './editeur.service';
 import { VerificationRequestDto } from './dto/verification-request.dto';
+import { TalentsQueryDto } from './dto/talents-query.dto';
+import { TalentsService } from './talents.service';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -13,7 +15,10 @@ import { VerificationRequestDto } from './dto/verification-request.dto';
 @UseGuards(SessionGuard, RolesGuard)
 @Roles('editor')
 export class EditeurController {
-  constructor(private readonly service: EditeurService) {}
+  constructor(
+    private readonly service: EditeurService,
+    private readonly talents: TalentsService,
+  ) {}
 
   @Get('access')
   @Roles() // session-only: an unverified editor reads its own status
@@ -25,5 +30,16 @@ export class EditeurController {
   @Roles() // session-only: an unverified editor files the request
   request(@Req() req: AuthRequest, @Body() dto: VerificationRequestDto): Promise<EditorVerificationRequestDto> {
     return this.service.request(req.accountId, dto);
+  }
+
+  /** PE-2: the talent radar. Class default applies: verified editors only. */
+  @Get('talents')
+  talentRadar(
+    @Req() req: AuthRequest,
+    @Query() q: TalentsQueryDto,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ): Promise<TalentsResponse> {
+    return this.talents.list(req.accountId, q, page, pageSize);
   }
 }

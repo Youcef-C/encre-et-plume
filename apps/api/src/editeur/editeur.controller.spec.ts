@@ -15,4 +15,8 @@ describe('EditeurController guard stack', () => {
     expect(r.getAllAndOverride(ROLES_KEY, [proto.access, EditeurController])).toEqual([]);
     expect(r.getAllAndOverride(ROLES_KEY, [proto.request, EditeurController])).toEqual([]);
   });
+
+  it('the talent radar keeps the verified-editor default (no opt-out)', () => {
+    expect(r.getAllAndOverride(ROLES_KEY, [proto.talentRadar, EditeurController])).toEqual(['editor']);
+  });
 });
