@@ -145,17 +145,16 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByText('MODÉRATION')).toBeInTheDocument();
   });
 
-  it('anonymous clicking a personal action ("Soutenir") redirects to /connexion', async () => {
-    const user = userEvent.setup();
+  it('MR-1: « Soutenir » opens the work\'s support page, for everyone (sign-in comes before payment)', () => {
     render(<WorkHero work={work} account={null} />);
-    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(screen.getByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
   });
 
-  it('authed clicking a personal action shows a "Bientôt disponible" affordance', async () => {
+  it('authed clicking a not-yet-built action shows a "Bientôt disponible" affordance', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={admin} />);
-    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+    await user.click(screen.getByRole('button', { name: "Plus d'actions sur l'œuvre" }));
+    await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
     expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });

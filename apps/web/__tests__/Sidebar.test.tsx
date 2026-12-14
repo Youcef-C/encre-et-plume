@@ -10,6 +10,8 @@ vi.mock('next/link', () => ({
     <a href={href} {...rest}>{children}</a>
   ),
 }));
+vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn() }));
+import * as api from '../lib/api';
 
 import { DetailsSidebar, SupportCard, FundingGoals } from '../components/oeuvre/Sidebar';
 import ShareReportBox from '../components/oeuvre/ShareReportBox';
@@ -35,20 +37,36 @@ describe('DetailsSidebar (DR-3 FE-7)', () => {
   });
 });
 
-describe('SupportCard (DR-3 FE-7)', () => {
+describe('SupportCard (DR-3 FE-7, MR-1)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders the « Soutenir l\'œuvre » card with the « #soutenir » anchor the paywall links to', () => {
-    const { container } = render(<SupportCard account={null} />);
+  const tiersPage = (prices: number[]) => ({
+    scope: 'project' as const,
+    scopeId: 'w1',
+    canEdit: false,
+    mySubscription: null,
+    tiers: prices.map((priceCents, i) => ({ id: `t${i}`, name: `P${i}`, priceCents, perks: [], popular: false, order: i, subscriberCount: 0 })),
+  });
+
+  it('renders the « Soutenir l\'œuvre » card with the « #soutenir » anchor', () => {
+    vi.mocked(api.getSupportTiers).mockResolvedValue(tiersPage([]));
+    const { container } = render(<SupportCard workId="w1" slug="lames-de-brume" />);
     expect(screen.getByText("Soutenir l'œuvre")).toBeInTheDocument();
     expect(container.querySelector('#soutenir')).toBeInTheDocument();
   });
 
-  it('anonymous clicking Soutenir redirects to /connexion', async () => {
-    const user = userEvent.setup();
-    render(<SupportCard account={null} />);
-    await user.click(screen.getByRole('button', { name: '3 € / mois' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+  it('its button opens the support page, labelled with the cheapest real tier', async () => {
+    vi.mocked(api.getSupportTiers).mockResolvedValue(tiersPage([1200, 300, 600]));
+    render(<SupportCard workId="w1" slug="lames-de-brume" />);
+    const link = await screen.findByRole('link', { name: '3 € / mois' });
+    expect(link).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
+    expect(api.getSupportTiers).toHaveBeenCalledWith('project', 'w1');
+  });
+
+  it('no tier (or the lookup failing) still links, labelled « Soutenir »', async () => {
+    vi.mocked(api.getSupportTiers).mockRejectedValue(new Error('down'));
+    render(<SupportCard workId="w1" slug="lames-de-brume" />);
+    expect(await screen.findByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
   });
 });
 

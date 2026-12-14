@@ -1,10 +1,9 @@
 'use client';
 
 // DR-4 FE-6 (F8) — « Chapitre verrouillé », the reader overlay of the redesign P3: header + ✕,
-// « Ch. N · Titre » eyebrow, the reason, then « Retour à la série » / « Soutenir ». MR-1/MR-4 (real
-// purchase/subscription) aren't built, so « Soutenir » deep-links to the work page's support card
-// (/oeuvre/<slug>#soutenir) — an honest stub, no checkout. The redesign's tier box (« 3 € / mois ·
-// Marin·e ») is not drawn: the API has no support tiers yet.
+// « Ch. N · Titre » eyebrow, the reason, then « Retour à la série » / « Soutenir ». MR-1: « Soutenir »
+// opens the work's support page (/soutenir/oeuvre/<slug>), where an active subscription unlocks the
+// premium chapters. The redesign's tier box (« 3 € / mois · Marin·e ») is not drawn yet.
 import { useEffect } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import Link from 'next/link';
@@ -82,7 +81,7 @@ export default function Paywall({ chapter, workSlug, onClose }: Props) {
           <Link href={`/oeuvre/${workSlug}`} className="ep-btn-secondary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
             Retour à la série
           </Link>
-          <Link href={`/oeuvre/${workSlug}#soutenir`} className="ep-btn-primary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
+          <Link href={`/soutenir/oeuvre/${workSlug}`} className="ep-btn-primary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
             Soutenir
           </Link>
         </div>

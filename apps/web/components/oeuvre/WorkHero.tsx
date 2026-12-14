@@ -215,9 +215,10 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               )}
               {save.active ? 'Dans ma liste' : 'Ma liste'}
             </button>
-            <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+            {/* MR-1: the work's support page — open to visitors, sign-in comes before payment. */}
+            <Link href={`/soutenir/oeuvre/${work.slug}`} className="ep-oeuvre-ghost" style={{ padding: '12px 16px', textDecoration: 'none' }}>
               Soutenir
-            </button>
+            </Link>
             <OverflowMenu
               label="Plus d'actions sur l'œuvre"
               width={246}

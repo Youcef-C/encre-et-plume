@@ -78,6 +78,19 @@ describe('IllustrationActions (DR-6 / DR-9)', () => {
     expect(await screen.findByText('Bientôt disponible')).toBeInTheDocument();
   });
 
+  it('MR-1: « Soutenir Yuki » leads to the artist\'s support page (not offered to the artist)', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<IllustrationActions detail={detail} account={null} />);
+    await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
+    await user.click(screen.getByRole('menuitem', { name: 'Soutenir Yuki' }));
+    expect(push).toHaveBeenCalledWith('/soutenir/profil/dr1-yuki-moreau');
+    unmount();
+
+    render(<IllustrationActions detail={detail} account={{ ...reader, id: 'a1' } as AccountSummary} />);
+    await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
+    expect(screen.queryByRole('menuitem', { name: 'Soutenir Yuki' })).not.toBeInTheDocument();
+  });
+
   it('the ⋯ menu offers the visitor entries, and the owner entries only to the owner', async () => {
     const user = userEvent.setup();
     const { unmount } = render(<IllustrationActions detail={detail} account={reader} />);

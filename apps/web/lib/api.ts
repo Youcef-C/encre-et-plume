@@ -1406,3 +1406,35 @@ export const updateManuscriptChapter = (
 /** « Dupliquer » — the copy (manuscript draft included) lands right after the source. */
 export const duplicateChapter = (id: string): Promise<{ id: string }> =>
   request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
+
+// ─── MR-1 · support tiers « Paliers & récompenses » + subscriptions ─────────────────────────────
+import type {
+  CreateSubscriptionRequest,
+  CreateSubscriptionResponse,
+  CreateSupportTierRequest,
+  SupportScope,
+  SupportTiersResponse,
+  UpdateSupportTierRequest,
+} from '@encre-et-plume/shared';
+
+/** Public; signed in, it also says whether you own the scope and your own subscription on it. */
+export const getSupportTiers = (scope: SupportScope, id: string): Promise<SupportTiersResponse> =>
+  request(`/support/tiers?scope=${scope}&id=${encodeURIComponent(id)}`);
+
+/** Owner only. Every tier write answers the refreshed list. */
+export const createSupportTier = (body: CreateSupportTierRequest): Promise<SupportTiersResponse> =>
+  request('/support/tiers', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateSupportTier = (id: string, body: UpdateSupportTierRequest): Promise<SupportTiersResponse> =>
+  request(`/support/tiers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const deleteSupportTier = (id: string): Promise<SupportTiersResponse> =>
+  request(`/support/tiers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** Starts a monthly subscription; the caller then goes to `checkoutUrl` (the provider's payment page). */
+export const createSubscription = (body: CreateSubscriptionRequest): Promise<CreateSubscriptionResponse> =>
+  request('/subscriptions', { method: 'POST', body: JSON.stringify(body) });
+
+/** The « paiement simulé » confirm — only exists while no payment provider key is configured. */
+export const paySimulated = (subscriptionId: string): Promise<void> =>
+  request(`/payments/simulated/${encodeURIComponent(subscriptionId)}/pay`, { method: 'POST' });

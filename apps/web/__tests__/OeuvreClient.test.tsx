@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     getWork: vi.fn(),
     getWorkChapters: vi.fn(),
     getWorkPlanches: vi.fn(),
+    getSupportTiers: vi.fn().mockResolvedValue({ tiers: [] }), // MR-1: the aside's « à partir de » price
   };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));

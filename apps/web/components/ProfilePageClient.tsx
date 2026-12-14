@@ -916,15 +916,21 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
         {/* Owner: « Modifier » (P10 replaces the page with the form) / Visitor: action row + ⋯ */}
         <div className="pp-actions">
           {isOwner ? (
-            <button
-              type="button"
-              onClick={handleStartEdit}
-              aria-label="Modifier le profil"
-              className="ep-btn-secondary"
-              style={{ fontSize: 12, padding: '10px 14px' }}
-            >
-              Modifier
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleStartEdit}
+                aria-label="Modifier le profil"
+                className="ep-btn-secondary"
+                style={{ fontSize: 12, padding: '10px 14px' }}
+              >
+                Modifier
+              </button>
+              {/* MR-1: the owner's own support tiers (« Paliers & récompenses » editor). */}
+              <Link href={`/soutenir/profil/${slug}`} className="ep-btn-secondary" style={{ fontSize: 12, padding: '10px 14px', textDecoration: 'none' }}>
+                Mes paliers
+              </Link>
+            </>
           ) : (
             <ProfileActions
               profile={profile}

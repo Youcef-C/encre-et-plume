@@ -285,6 +285,8 @@ export default function ProfileActions({
         >
           {(close) => (
             <>
+              {/* MR-1: the redesign's row has no « Soutenir »; the creator's support page lives here. */}
+              <MenuItem onClick={() => { close(); router.push(`/soutenir/profil/${profile.slug}`); }}>Soutenir {profile.displayName}</MenuItem>
               <MenuItem onClick={() => { close(); void share(); }}>Partager le profil</MenuItem>
               <MenuItem onClick={() => { close(); void copyLink(); }}>Copier le lien</MenuItem>
               {onShowTab && (

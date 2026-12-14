@@ -22,8 +22,8 @@ describe('Paywall (DR-4 FE-6 / F8)', () => {
     render(<Paywall chapter={{ number: 4, title: null }} workSlug="lames-de-brume" onClose={onClose} />);
     expect(screen.getByRole('dialog', { name: /Chapitre verrouillé/ })).toBeInTheDocument();
     expect(screen.getByText('Ch. 4')).toBeInTheDocument();
-    // « Soutenir » deep-links to the work page's support card; « Retour à la série » to the work.
-    expect(screen.getByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/oeuvre/lames-de-brume#soutenir');
+    // MR-1: « Soutenir » opens the work's support page; « Retour à la série » the work.
+    expect(screen.getByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
     expect(screen.getByRole('link', { name: 'Retour à la série' })).toHaveAttribute('href', '/oeuvre/lames-de-brume');
   });
 
