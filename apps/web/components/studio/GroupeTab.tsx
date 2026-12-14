@@ -93,6 +93,10 @@ function activityText(a: GroupActivityItem): React.ReactNode {
         </>
       );
     }
+    case 'project_deleted':
+      return `${actor} a supprimé le projet`;
+    case 'project_restored':
+      return `${actor} a restauré le projet`;
     case 'share_changed': {
       const delta = a.share ? ` : ${a.share.from} % → ${a.share.to} %` : '';
       return target ? `${actor} a changé la part de ${target}${delta}` : `${actor} a changé sa part${delta}`;

@@ -130,7 +130,7 @@ export class InvitationsService {
     // to get a 403 here. Same message for every rejected caller (no group-shape disclosure).
     if (dto.projectId) {
       const project = await this.prisma.project.findFirst({
-        where: { id: dto.projectId },
+        where: { id: dto.projectId, deletedAt: null },
         select: { ownerId: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true, groupRole: true } } } } },
       });
       if (!project || !canManageProject(project, fromUserId)) {
@@ -272,7 +272,7 @@ export class InvitationsService {
     accountId: string,
     creatorRoles: string[] | null | undefined,
   ): Promise<void> {
-    const project = await this.prisma.project.findUnique({ where: { id: projectId }, select: { workId: true } });
+    const project = await this.prisma.project.findUnique({ where: { id: projectId, deletedAt: null }, select: { workId: true } });
     if (!project) return; // the project is gone — nothing to join (`workId` is NOT NULL)
     const workId = project.workId;
 

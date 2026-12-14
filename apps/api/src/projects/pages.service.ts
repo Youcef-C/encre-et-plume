@@ -318,9 +318,9 @@ export class PagesService {
    *  member → full read; non-member + public project → read; non-member + non-public → 404 (no leak). */
   async getDetail(accountId: string, pageId: string): Promise<PageDetailResponse> {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       include: {
-        project: { select: { ownerId: true, visibility: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
+        project: { select: { ownerId: true, visibility: true, deletedAt: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
         labels: { include: { label: true } },
         assignees: { orderBy: ASSIGNEE_ORDER, include: { user: { select: { id: true, displayName: true, avatar: true } } } },
         checklistItems: { orderBy: { order: 'asc' } },
@@ -580,7 +580,7 @@ export class PagesService {
    */
   async loadMemberPage(accountId: string, pageId: string) {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       include: {
         // CS-10: the group columns ride along so the write resolver can gate. One shared select
         // constant — the whole B-2/B-4 bug class started as a select that omitted these.
@@ -634,7 +634,7 @@ export class PagesService {
   /** READ resolver for the by-slug routes (the relay journal): 404 unknown, 403 non-member. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');

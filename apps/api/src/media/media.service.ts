@@ -424,6 +424,7 @@ export class MediaService {
         mediaId,
         asset: {
           project: {
+            deletedAt: null,
             OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
           },
         },

@@ -277,7 +277,7 @@ describe('InvitationsService', () => {
         prisma.project.findFirst.mockResolvedValue({ ownerId: 'acc-from', work: { creators: [] } });
         await invite();
         expect(prisma.project.findFirst).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { id: 'proj-1' } }),
+          expect.objectContaining({ where: { id: 'proj-1', deletedAt: null } }),
         );
       });
 
@@ -380,7 +380,7 @@ describe('InvitationsService', () => {
       prisma.workCreator.count.mockResolvedValue(2); // owner + one other → next order 2
       await service.respond('acc-to', 'inv-1', { status: 'accepted' });
       expect(prisma.project.findUnique).toHaveBeenCalledWith({
-        where: { id: 'proj-1' },
+        where: { id: 'proj-1', deletedAt: null },
         select: { workId: true },
       });
       expect(prisma.workCreator.create).toHaveBeenCalledWith({

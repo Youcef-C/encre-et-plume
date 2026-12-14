@@ -295,7 +295,7 @@ export class CallsService {
     // MC-4X req6: an optional linked project must be owned by the author (never trust a client id).
     if (dto.projectId) {
       const project = (await this.prisma.project.findUnique({
-        where: { id: dto.projectId },
+        where: { id: dto.projectId, deletedAt: null },
         select: { ownerId: true },
       })) as { ownerId: string } | null;
       if (!project) throw new BadRequestException('Ce projet est introuvable.');

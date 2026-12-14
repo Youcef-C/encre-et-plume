@@ -338,6 +338,19 @@ describe('AssetsService', () => {
   });
 
   // ── getVersions (B6) ──────────────────────────────────────────────────────
+  describe('CS-16 soft-deleted project', () => {
+    it('the by-id asset resolver filters on the project not being deleted (reads, versions, deletes)', async () => {
+      prisma.asset.findUnique.mockResolvedValue(null);
+      await expect(service.getVersions('acc-me', 'asset-1')).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.asset.findUnique.mock.calls[0][0].where).toEqual({ id: 'asset-1', project: { deletedAt: null } });
+    });
+
+    it('a row that still carries deletedAt grants no membership', async () => {
+      prisma.asset.findUnique.mockResolvedValue({ ...ASSET(), project: PROJECT({ deletedAt: new Date() }) });
+      await expect(service.getVersions('acc-me', 'asset-1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
   describe('getVersions', () => {
     it('returns the chain desc with author name', async () => {
       prisma.asset.findUnique.mockResolvedValue({ ...ASSET(), project: PROJECT() });

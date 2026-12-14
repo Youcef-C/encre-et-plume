@@ -28,6 +28,7 @@ import {
   CONTENT_WARNINGS,
   GENRES,
   PAGE_STAGES,
+  PROJECT_DELETION_GRACE_DAYS,
   PROJECT_RHYTHMS,
   PROJECT_VISIBILITIES,
   PROJECTS_PAGE_SIZE,
@@ -38,7 +39,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
-import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission, isGroupLeader } from './members.service';
 import { WORKSPACE_PAGE_INCLUDE, toWorkspacePage } from './pages.service';
 import { createProjectConversation } from './project-conversation';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
@@ -333,7 +334,7 @@ export class ProjectsService {
   private async legacyPicker(accountId: string): Promise<MyProjectsResponse> {
     const rows = await this.prisma.project.findMany({
       // Archived projects are « hors ligne »: never offered by the pickers (invite, calls, Studio bar).
-      where: { ownerId: accountId, archivedAt: null },
+      where: { ownerId: accountId, archivedAt: null, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     return {
@@ -350,15 +351,23 @@ export class ProjectsService {
   private async dashboard(accountId: string, query: ParsedMyProjectsQuery): Promise<MyProjectsResponse> {
     // Studio 3A: the active list and the « Archivés » list are two calls on the same pipeline.
     // Collections and standalone illustrations have no archive column → active list only.
-    const archived = query.archived === true;
+    const deleted = query.deleted === true;
+    const archived = !deleted && query.archived === true;
     const [projects, owner, collections, illustrations] = await Promise.all([
       this.prisma.project.findMany({
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
-        where: {
-          archivedAt: archived ? { not: null } : null,
-          OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
-        },
+        where: deleted
+          ? // CS-16: the soft-deleted projects the caller can restore (owner, leader or co-leader); members see them gone.
+            {
+              deletedAt: { not: null },
+              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: { in: ['leader', 'coleader'] } } } } }],
+            }
+          : {
+              deletedAt: null,
+              archivedAt: archived ? { not: null } : null,
+              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
+            },
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
           // 3A: creators carry the CS-10 gate columns → memberCount + canManage / canWrite per row.
@@ -371,11 +380,11 @@ export class ProjectsService {
         },
       }),
       this.prisma.account.findUnique({ where: { id: accountId }, select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } }),
-      archived ? [] : this.collections.getMine(accountId),
+      archived || deleted ? [] : this.collections.getMine(accountId),
       // Illustrations: owned, private/unpublished included (owner view). In the `illustrations` view we
       // want EVERY illustration as a flat row (drop the membership filter); in every other view only the
       // UNCOLLECTED ones (collected ones already surface via their collection row — no double-count).
-      archived || query.type === 'studio'
+      archived || deleted || query.type === 'studio'
         ? []
         : this.prisma.illustration.findMany({
             where:
@@ -429,6 +438,7 @@ export class ProjectsService {
         | null;
       const gate = { ownerId, work: { creators: work?.creators ?? [] } };
       const archivedAt = p['archivedAt'] as Date | null | undefined;
+      const deletedAt = p['deletedAt'] as Date | null | undefined;
       const status =
         work?.format === 'One-shot' && work.publishedAt !== null ? 'terminé' : (p['status'] as string);
       rows.push({
@@ -445,6 +455,7 @@ export class ProjectsService {
         // 3A: the per-card stats are attached after the page slice (attachStudioStats).
         memberCount: new Set([ownerId, ...gate.work.creators.map((c) => c.accountId)]).size,
         archivedAt: archivedAt ? archivedAt.toISOString() : null,
+        ...(deletedAt && { deletedAt: deletedAt.toISOString(), purgeAt: new Date(deletedAt.getTime() + PROJECT_DELETION_GRACE_DAYS * 86_400_000).toISOString() }),
         canManage: canManageProject(gate, accountId),
         canWrite: hasGroupPermission(gate, accountId, 'ecriture'),
         _createdAt: (p['createdAt'] as Date).getTime(),
@@ -630,7 +641,7 @@ export class ProjectsService {
    */
   async getWorkspace(accountId: string, slug: string): Promise<ProjectWorkspaceResponse> {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: {
         work: {
           include: {
@@ -732,6 +743,7 @@ export class ProjectsService {
         isOwner,
         canWrite: hasGroupPermission(gate as never, accountId, 'ecriture'),
         canManage: canManageProject(gate as never, accountId),
+        isLeader: isGroupLeader(gate as never, accountId),
       },
       // Studio 5C « La fiche publique » — Project + Work columns already loaded by this one read.
       altTitle: project.altTitle,
@@ -845,7 +857,7 @@ export class ProjectsService {
    *  the deliberate opt-out; writes use `resolveWritableProject`. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 D-2: always the shared gate select — a resolver that cannot see the permission columns
       // cannot gate, which is precisely how B-4 happened.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
@@ -884,9 +896,11 @@ export async function resolveCoverMedia(media: MediaService, accountId: string, 
 /** CS-2 membership: the project owner OR a WorkCreator on the linked Work. Shared by the workspace
  *  read, the info PATCH, and the page routes (PagesService) — the single membership rule for CS-2. */
 export function isMemberOf(
-  project: { ownerId: string; work: { creators: { accountId: string }[] } | null },
+  project: { ownerId: string; deletedAt?: Date | null; work: { creators: { accountId: string }[] } | null },
   accountId: string,
 ): boolean {
+  // CS-16: a soft-deleted project has no members for any route that reaches it (by slug, page, asset, label…).
+  if (project.deletedAt) return false;
   if (project.ownerId === accountId) return true;
   return project.work?.creators.some((c) => c.accountId === accountId) ?? false;
 }

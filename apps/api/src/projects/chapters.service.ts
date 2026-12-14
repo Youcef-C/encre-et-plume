@@ -371,7 +371,7 @@ export class ChaptersService {
     const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
     if (!chapter) throw new NotFoundException('Chapitre introuvable');
     const project = (await this.prisma.project.findFirst({
-      where: { workId: chapter.workId },
+      where: { workId: chapter.workId, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Chapitre introuvable');
@@ -408,6 +408,10 @@ export class ChaptersService {
     const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
 
     await this.prisma.$transaction(async (tx) => {
+      // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its
+      // offline check and our commit; once that delete has committed the row no longer matches.
+      const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
       await tx.planche.deleteMany({ where: { chapterId } });
       await tx.planche.createMany({
         data: checked.map((c, i) => ({
@@ -477,7 +481,7 @@ export class ChaptersService {
   /** Same 404/403 matrix as the workspace read: unknown → 404, non-member public → 403, private → 404. */
   private async loadProjectBySlug(accountId: string, slug: string): Promise<ProjectRow> {
     const project = (await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Projet introuvable');
@@ -494,7 +498,7 @@ export class ChaptersService {
     if (!chapter) throw new NotFoundException('Chapitre introuvable');
 
     const project = (await this.prisma.project.findFirst({
-      where: { workId: chapter.workId },
+      where: { workId: chapter.workId, deletedAt: null },
       include: PROJECT_GATE_INCLUDE,
     })) as unknown as ProjectRow | null;
     if (!project) throw new NotFoundException('Chapitre introuvable');
