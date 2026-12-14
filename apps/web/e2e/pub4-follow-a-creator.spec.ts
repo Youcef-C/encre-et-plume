@@ -29,6 +29,8 @@ test.describe('PUB-4 follow a creator', () => {
   test('a signed-in viewer follows and unfollows, count and state persist', async ({ page }) => {
     await login(page, YUKI_EMAIL);
     await page.goto('/dr1-camille-roux');
+    // Settle first: a late viewer-aware profile refetch would overwrite the optimistic count.
+    await page.waitForLoadState('networkidle');
     await expect(followers(page)).toHaveText('3');
 
     await page.getByRole('button', { name: /^Suivre Camille/ }).click();
@@ -36,6 +38,7 @@ test.describe('PUB-4 follow a creator', () => {
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toHaveAttribute('aria-pressed', 'true');
 
     await page.reload();
+    await page.waitForLoadState('networkidle');
     await expect(followers(page)).toHaveText('4');
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toBeVisible();
 
