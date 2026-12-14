@@ -1905,3 +1905,22 @@ import type { RedactionOverview } from '@encre-et-plume/shared';
 
 // Maintainer only.
 export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
+
+// AD-14: support ticket triage (maintainer + admin).
+import type { AdminSupportTicketDetail, AdminSupportTicketsResponse, SupportCategory, SupportTicketFilter, UpdateSupportTicketRequest } from '@encre-et-plume/shared';
+
+export const getAdminSupportTickets = (q: { status: SupportTicketFilter; category?: SupportCategory | ''; page?: number }): Promise<AdminSupportTicketsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.category) params.set('category', q.category);
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminSupportTicketsResponse>(`/admin/support/tickets?${params}`);
+};
+export const getAdminSupportTicket = (id: string): Promise<AdminSupportTicketDetail> => request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`);
+export const updateAdminSupportTicket = (id: string, b: UpdateSupportTicketRequest): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const replyToSupportTicket = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/reply`, { method: 'POST', body: JSON.stringify({ body }) });
+export const resendSupportReply = (id: string, eventId: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/replies/${encodeURIComponent(eventId)}/resend`, { method: 'POST' });
+export const addSupportTicketNote = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/notes`, { method: 'POST', body: JSON.stringify({ body }) });

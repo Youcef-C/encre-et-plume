@@ -131,6 +131,27 @@ export function renderEmailChangeNoticeEmail(params: Record<string, string>): { 
   };
 }
 
+export function renderSupportReplyEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Réponse à votre message | Encre & Plume`,
+    text: [
+      `Bonjour ${params['name'] ?? ''},`,
+      ``,
+      `Voici la réponse de notre équipe à votre message :`,
+      ``,
+      params['reply'] ?? '',
+      ``,
+      `Votre message :`,
+      (params['original'] ?? '').split('\n').map((l) => `> ${l}`).join('\n'),
+      ``,
+      `Pour poursuivre l'échange, écrivez-nous depuis la page Contact.`,
+      ``,
+      `À bientôt,`,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderSupportTicketReceivedEmail(params: Record<string, string>): { subject: string; text: string } {
   const contextSummary = params['contextSummary'] ?? '';
   return {
@@ -290,6 +311,9 @@ export function renderEmail(
       break;
     case 'support_ticket_received': // F-21
       raw = renderSupportTicketReceivedEmail(params);
+      break;
+    case 'support_reply': // AD-14
+      raw = renderSupportReplyEmail(params);
       break;
     case 'account_banned': // AD-6
       raw = renderAccountBannedEmail(params);

@@ -57,7 +57,12 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
           where: { ownerId: accountId },
           select: { id: true, kind: true, contentType: true, size: true, width: true, height: true, visibility: true, createdAt: true },
         }),
-        this.prisma.supportTicket.findMany({ where: { accountId }, orderBy: { createdAt: 'desc' } }), // F-21
+        // F-21 + AD-14: the person's own tickets with the replies they received; internal notes and staff ids are not theirs
+        this.prisma.supportTicket.findMany({
+          where: { accountId },
+          orderBy: { createdAt: 'desc' },
+          select: { id: true, category: true, name: true, email: true, message: true, context: true, status: true, createdAt: true, events: { where: { kind: 'reply' }, orderBy: { createdAt: 'asc' }, select: { body: true, createdAt: true } } },
+        }),
         // F-23 B15: an Event with accountId set IS personal data → art. 20 portability. Rows with
         // accountId = null are aggregate-only and belong to nobody, so they are not exportable.
         this.prisma.event.findMany({ where: { accountId }, orderBy: { at: 'desc' } }),

@@ -29,7 +29,6 @@ process.env['DATABASE_URL'] = (
 const prisma = new PrismaClient();
 let dbAvailable = false;
 const tag = randomUUID().slice(0, 8);
-const startedAt = new Date();
 const NAME = `Yuki Moreau ${tag}`; // the erased person
 const OTHER = `Léa Martin ${tag}`;
 
@@ -249,8 +248,6 @@ afterAll(async () => {
     await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } }); // versions cascade
     await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } });
     await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
-    // the deleted Work's history lost both keys (SetNull): sweep this run's orphan
-    await prisma.groupEvent.deleteMany({ where: { workId: null, projectId: null, kind: 'project_deleted', createdAt: { gte: startedAt } } });
     await prisma.chapter.deleteMany({ where: { workId: { in: works } } });
     await prisma.sanction.deleteMany({ where: { id: { in: [ids.banOnMe, ids.banByMe] } } });
     await prisma.media.deleteMany({ where: { ownerId: { in: accounts } } });
@@ -540,7 +537,7 @@ describe('F-14 follow-up fix round 1 (real Postgres)', () => {
     expect(await prisma.media.findUnique({ where: { id: ids.p3Att } })).toBeNull();
     // the chat of the shared project stays
     expect(await prisma.conversation.findUnique({ where: { id: ids.chat } })).not.toBeNull();
-    // the never-published Work goes too: draft chapter, planche and credit with it; the history stays (workId nulled)
+    // the never-published Work goes too: draft chapter, planche and credit with it; its group history goes with it in the same transaction
     expect(await prisma.work.findUnique({ where: { id: ids.w3 } })).toBeNull();
     expect(await prisma.chapter.findUnique({ where: { id: ids.p3Chapter } })).toBeNull();
     expect(await prisma.planche.count({ where: { workId: ids.w3 } })).toBe(0);
