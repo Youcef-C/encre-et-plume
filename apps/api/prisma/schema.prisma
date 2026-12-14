@@ -55,6 +55,7 @@ enum NotifType {
   moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
   donation // MR-3: someone sent you a one-off donation
   contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
+  article_review // AD-8: an admin approved or refused your contest article
   sanction // AD-13: a sanction or an appeal decision on your account
 }
 

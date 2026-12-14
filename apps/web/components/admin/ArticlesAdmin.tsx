@@ -11,7 +11,9 @@ import { fmtDateTime } from '../../lib/sanctions';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
 
-export default function ArticlesAdmin() {
+/** `editor`: the verified editor's own articles under /espace-editeur (the API scopes the list to them). */
+export default function ArticlesAdmin({ mode = 'staff' }: { mode?: 'staff' | 'editor' }) {
+  const base = mode === 'editor' ? '/espace-editeur/actualites' : '/admin/articles';
   const [status, setStatus] = useState('');
   const [category, setCategory] = useState('');
   const [items, setItems] = useState<AdminArticleItem[]>([]);
@@ -47,8 +49,8 @@ export default function ArticlesAdmin() {
         <h2 id="admin-articles-title" className="ep-page-title" style={{ fontSize: 28, margin: 0 }}>
           Actualités
         </h2>
-        <Link href="/admin/articles/nouveau" className="ep-btn-primary" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 18px', textDecoration: 'none' }}>
-          ＋ Nouvel article
+        <Link href={mode === 'editor' ? '/espace-editeur/concours' : `${base}/nouveau`} className="ep-btn-primary" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, padding: '0 18px', textDecoration: 'none' }}>
+          {mode === 'editor' ? 'Choisir un concours' : '＋ Nouvel article'}
         </Link>
       </div>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 16 }}>
@@ -87,12 +89,13 @@ export default function ArticlesAdmin() {
         <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
           {items.map((a) => (
             <li key={a.id}>
-              <Link href={`/admin/articles/${a.id}`} className="ep-card" style={{ display: 'block', padding: '12px 16px', textDecoration: 'none', color: 'inherit', minHeight: 44 }}>
+              <Link href={`${base}/${a.id}`} className="ep-card" style={{ display: 'block', padding: '12px 16px', textDecoration: 'none', color: 'inherit', minHeight: 44 }}>
                 <div style={{ fontWeight: 700, fontSize: 15, overflowWrap: 'anywhere' }}>{a.title}</div>
                 <div style={{ fontSize: 13, marginTop: 4 }}>
                   <Parts
                     items={[
                       ARTICLE_STATUS_LABEL[a.status],
+                      a.rejected && <b key="r" style={{ color: 'var(--red-text)' }}>Refusé</b>,
                       NEWS_CATEGORY_LABEL[a.category],
                       a.author?.displayName ?? 'Compte supprimé',
                       a.status === 'scheduled' && a.scheduledAt ? `Le ${fmtDateTime(a.scheduledAt)}` : fmtDateTime(a.publishedAt ?? a.updatedAt),

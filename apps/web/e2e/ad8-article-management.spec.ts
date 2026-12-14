@@ -7,7 +7,7 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const ID = '55555555-5555-4555-8555-555555555555';
 
 const ARTICLE = {
-  id: ID, title: "L'atelier trames est ouvert", category: 'evenement', status: 'draft', author: { id: 's1', displayName: 'Rédaction' }, contest: null,
+  id: ID, rejected: false, title: "L'atelier trames est ouvert", category: 'evenement', status: 'draft', author: { id: 's1', displayName: 'Rédaction' }, contest: null,
   publishedAt: null, scheduledAt: null, updatedAt: '2026-12-10T10:00:00.000Z', body: "Un atelier de **deux heures**.", coverImage: null, readMinutes: 1, rejectionReason: null,
   events: [{ id: 'ev1', action: 'create', actor: { id: 's1', displayName: 'Rédaction' }, createdAt: '2026-12-10T10:00:00.000Z' }],
 };
@@ -66,4 +66,22 @@ test("an admin refuses an editor's pending article only with a reason", async ({
   await page.getByLabel('Motif du refus').fill('Hors sujet');
   await page.getByRole('button', { name: 'Refuser' }).click();
   await expect(page.getByText('Refusé : Hors sujet')).toBeVisible();
+});
+
+test('a verified editor sees the refusal reason on their own article and can only resend it', async ({ page }) => {
+  await page.route('**/auth/me', (route) =>
+    route.fulfill({
+      json: {
+        id: 'e1', email: 'maison@example.com', displayName: 'Maison Kodama', role: 'editor', verified: true, createdAt: new Date().toISOString(), slug: 'kodama', avatar: null,
+        emailVerified: true, needsCguReconsent: false, onboarded: true, isAdult: true, preferences: { theme: 'system', dmPolicy: 'requests' },
+      },
+    }),
+  );
+  await page.route(`${API}/editeur/contests**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.route(`${API}/admin/articles/preview`, (route) => route.fulfill({ json: { bodyHtml: '', readMinutes: 1 } }));
+  await page.route(`${API}/admin/articles/${ID}`, (route) => route.fulfill({ json: { ...ARTICLE, rejected: true, rejectionReason: 'Hors sujet', contest: { id: 'c1', title: 'Prix Kodama' } } }));
+  await page.goto(`/espace-editeur/actualites/${ID}`);
+  await expect(page.getByText('Refusé : Hors sujet')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Envoyer pour approbation' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Publier' })).toHaveCount(0);
 });
