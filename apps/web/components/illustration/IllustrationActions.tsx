@@ -5,7 +5,7 @@
 // the like count is shown in the byline, so it is reported up via `onLikeCount`. The ⋯ menu is the
 // redesign's grouping: Visiteur (Copier le lien · Voir les autres illustrations · Proposer une collab)
 // and, for the owner, Si c'est la vôtre (Modifier l'illustration · Gérer les collections) — Signaler
-// stays the deferred stub. "Ajouter à une collection" (a visitor adding someone else's illustration)
+// is the PUB-6 report modal. "Ajouter à une collection" (a visitor adding someone else's illustration)
 // has no backend and is omitted; the redesign's « Enregistrer dans » popover is marked "à valider",
 // so Ma liste keeps saving in one click.
 import { useEffect, useState } from 'react';
@@ -14,6 +14,7 @@ import type { AccountSummary, IllustrationDetail, ReactionViewerState } from '@e
 import * as api from '../../lib/api';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReaction } from '../../lib/useReaction';
+import { useReport } from '../../lib/useReport';
 import { CheckIcon, HeartIcon, PlusIcon } from '../icons';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import InviteModal, { type InviteRecipient } from '../collab/InviteModal';
@@ -55,6 +56,7 @@ export default function IllustrationActions({
 }) {
   const router = useRouter();
   const { trigger, notice } = usePersonalAction(account);
+  const report = useReport(account);
   const [copied, setCopied] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const { artist } = detail;
@@ -174,7 +176,7 @@ export default function IllustrationActions({
               ) : (
                 <>
                   <div style={menuSep} />
-                  <MenuItem accent onClick={() => { close(); trigger(); }}>
+                  <MenuItem accent onClick={() => { close(); report.open({ type: 'illustration', id: detail.id }); }}>
                     <span style={{ fontWeight: 700 }}>Signaler</span>
                   </MenuItem>
                 </>
@@ -199,6 +201,7 @@ export default function IllustrationActions({
           Une erreur est survenue, réessayez.
         </p>
       )}
+      {report.element}
       {inviteOpen && recipient && <InviteModal recipient={recipient} onClose={() => setInviteOpen(false)} />}
     </div>
   );
