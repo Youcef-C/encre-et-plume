@@ -226,9 +226,9 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <Link href="/projets" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes projets
               </Link>
-              {/* MR-3: « Revenus » (the « Dons » tab until MR-5 adds « Aperçu »). Not drawn by the redesign's
-                  menu, which is « the only door to the personal pages »: recorded deviation. */}
-              <Link href="/revenus/dons" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+              {/* MR-3 / MR-5: « Revenus » (its « Aperçu » tab). Not drawn by the redesign's menu, which is
+                  « the only door to the personal pages »: recorded deviation. */}
+              <Link href="/revenus" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Revenus
               </Link>
               <MenuSep />

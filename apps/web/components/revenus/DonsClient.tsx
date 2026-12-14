@@ -8,11 +8,8 @@
 // amount, the quoted message and « Remercier » (a composer; the API sends it as an MC-9 direct message),
 // then « Merci envoyé » (neutral: the donor's gender is unknown).
 // The prototype's « Anonyme » row is a deleted or hidden donor: no message, no thanks.
-// Recorded deviations: the tab row holds « Dons » only until MR-5 (Aperçu, Ma page de soutien) and MR-6
-// (Versements) add theirs; the header's summary line and actions are MR-5's; the eyebrow « Espace
-// créateur·rice » becomes the neutral « Espace création ».
+// The header, the tab row and the sign-in gate are the section's shell (RevenusShell, MR-5).
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import { MESSAGE_MAX_LENGTH, type DonationItem, type DonationStats } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
@@ -25,7 +22,6 @@ import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, ove
 import { dotAvatar } from '../oeuvre/Sidebar';
 import { CheckIcon } from '../icons';
 import Parts from '../Parts';
-import './revenus.css';
 
 const euros = (cents: number) => `${formatEuros(cents)} €`;
 const thanksFor = (d: DonationItem) => (d.message ? 'Merci beaucoup pour votre don et votre message !' : 'Merci beaucoup pour votre don !');
@@ -38,29 +34,13 @@ const STATS: { key: keyof DonationStats; label: string; money: boolean }[] = [
 ];
 
 export default function DonsClient() {
-  const { account, loading: sessionLoading } = useSession();
+  const { account } = useSession();
   const feed = useFetchState(() => (account ? api.getDonations() : Promise.resolve(null)), [account?.id]);
   // The next pages and the « Merci envoyé » edits layer over the fetched page; a refetch drops them.
   const [data, setData] = useOverride(feed.data);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
   const [thanking, setThanking] = useState<DonationItem | null>(null);
-
-  if (sessionLoading) return <div aria-busy="true" style={{ minHeight: 300 }} />;
-
-  if (!account) {
-    return (
-      <main style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 className="ep-page-title" style={{ marginBottom: 10 }}>
-          Revenus
-        </h1>
-        <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>Connectez-vous pour consulter les dons que vous avez reçus.</p>
-        <Link href="/connexion?redirect=/revenus/dons" className="ep-btn-primary" style={{ display: 'inline-block', fontSize: 13, padding: '10px 20px', textDecoration: 'none' }}>
-          Se connecter
-        </Link>
-      </main>
-    );
-  }
 
   const items = data?.items ?? [];
   const cursor = data?.nextCursor ?? null;
@@ -79,20 +59,7 @@ export default function DonsClient() {
   }
 
   return (
-    <main className="ep-rev">
-      <header style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-        <div className="ep-eyebrow" style={{ color: 'var(--red-text)' }}>
-          Espace création
-        </div>
-        <h1 className="ep-page-title">Revenus</h1>
-      </header>
-
-      <nav aria-label="Revenus" className="ep-rev-tabs">
-        <Link href="/revenus/dons" aria-current="page" className="ep-rev-tab">
-          Dons
-        </Link>
-      </nav>
-
+    <>
       {feed.state === 'error' ? (
         <div role="alert" style={{ background: 'var(--surface)', borderRadius: 4, padding: '28px 16px', textAlign: 'center' }}>
           <p style={{ color: 'var(--red-text)', fontSize: 13, fontWeight: 700, margin: '0 0 12px' }}>Impossible de charger les dons.</p>
@@ -165,7 +132,7 @@ export default function DonsClient() {
           }}
         />
       )}
-    </main>
+    </>
   );
 }
 

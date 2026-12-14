@@ -433,12 +433,12 @@ describe('Header — dropdown entries', () => {
     expect(item).toHaveAttribute('href', '/yuki-moreau');
   });
 
-  it('MR-3: shows the Revenus link (the « Dons » tab)', async () => {
+  it('MR-3 / MR-5: shows the Revenus link (its « Aperçu » tab)', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
     await openMenu(user);
     const item = await screen.findByRole('menuitem', { name: 'Revenus' });
-    expect(item).toHaveAttribute('href', '/revenus/dons');
+    expect(item).toHaveAttribute('href', '/revenus');
   });
 
   it('MR-4: shows the « Mes abonnements » link (the supporter manages their subscriptions)', async () => {

@@ -91,6 +91,8 @@ test.describe('MR-3 « Soutien libre » and « Dons »', () => {
     // The account menu leads there.
     await page.getByRole('button', { name: /Menu de E2E MR3_OWNER/ }).click();
     await page.getByRole('menuitem', { name: 'Revenus' }).click();
+    await expect(page).toHaveURL('/revenus'); // MR-5: « Aperçu » first, « Dons » one tab away
+    await page.getByRole('navigation', { name: 'Revenus' }).getByRole('link', { name: 'Dons' }).click();
     await expect(page).toHaveURL('/revenus/dons');
     await expect(page.getByRole('heading', { level: 1, name: 'Revenus' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Dons' })).toHaveAttribute('aria-current', 'page');

@@ -1577,6 +1577,22 @@ export const createDonation = (body: CreateDonationRequest): Promise<CreateDonat
 export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
   request(`/donations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
+// ─── MR-5 « Revenus » › « Aperçu » (the signed-in account's own figures) ────────────
+import type { RevenueActivityResponse, RevenueByTier, RevenueOverview, RevenueProjectsResponse, RevenueTrend } from '@encre-et-plume/shared';
+
+export const getRevenueOverview = (): Promise<RevenueOverview> => request('/revenue/overview');
+
+export const getRevenueProjects = (cursor?: string): Promise<RevenueProjectsResponse> =>
+  request(`/revenue/projects${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const getRevenueTrend = (months: number): Promise<RevenueTrend> => request(`/revenue/trend?months=${months}`);
+
+/** « Par palier » for the project (or page) of mine that earned most over the last 30 days. */
+export const getRevenueByTier = (): Promise<RevenueByTier> => request('/revenue/by-tier');
+
+export const getRevenueActivity = (cursor?: string): Promise<RevenueActivityResponse> =>
+  request(`/revenue/activity${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
 /** « Remercier »: the message goes to the donor as a direct message; once per donation. */
 export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });

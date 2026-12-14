@@ -11,10 +11,12 @@ vi.mock('next/link', () => ({
   ),
 }));
 vi.mock('../lib/session', () => ({ useSession: () => session }));
-vi.mock('../lib/api', () => ({ getDonations: vi.fn(), thankDonation: vi.fn() }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/revenus/dons' }));
+vi.mock('../lib/api', () => ({ getDonations: vi.fn(), thankDonation: vi.fn(), getRevenueOverview: vi.fn() }));
 
 import * as api from '../lib/api';
 import DonsClient from '../components/revenus/DonsClient';
+import RevenusShell from '../components/revenus/RevenusShell';
 
 const HOUR = 3_600_000;
 const donation = (over: Partial<DonationItem> = {}): DonationItem => ({
@@ -46,10 +48,17 @@ describe('DonsClient (MR-3 « Revenus » › « Dons »)', () => {
     session.account = { id: 'acc-owner', displayName: 'Camille Roux', slug: 'camille' } as AccountSummary;
     session.loading = false;
     vi.mocked(api.getDonations).mockResolvedValue(res());
+    vi.mocked(api.getRevenueOverview).mockResolvedValue({
+      myMonthlyCents: 0, thisMonth: { totalCents: 0, subscriptionsCents: 0, donationsCents: 0 }, subscribers: { count: 0, delta: 0 }, grossCents: 0, projectCount: 0, nextPayoutDate: '2027-01-01T00:00:00.000Z',
+    });
   });
 
-  it('the « Revenus » header with the « Dons » tab, and four labelled stat cards for this month', async () => {
-    render(<DonsClient />);
+  it('the « Revenus » header (MR-5 shell) with the « Dons » tab current, and four labelled stat cards for this month', async () => {
+    render(
+      <RevenusShell>
+        <DonsClient />
+      </RevenusShell>,
+    );
     expect(screen.getByRole('heading', { level: 1, name: 'Revenus' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Dons' })).toHaveAttribute('aria-current', 'page');
     const stats = await screen.findByRole('list', { name: 'Dons du mois' });
@@ -156,9 +165,13 @@ describe('DonsClient (MR-3 « Revenus » › « Dons »)', () => {
     expect(screen.queryByRole('button', { name: 'Voir plus' })).not.toBeInTheDocument();
   });
 
-  it('signed out: a way to sign in, no request', () => {
+  it('signed out: the shell offers a way to sign in back to this tab, no request', () => {
     session.account = null;
-    render(<DonsClient />);
+    render(
+      <RevenusShell>
+        <DonsClient />
+      </RevenusShell>,
+    );
     expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/connexion?redirect=/revenus/dons');
     expect(api.getDonations).not.toHaveBeenCalled();
   });
