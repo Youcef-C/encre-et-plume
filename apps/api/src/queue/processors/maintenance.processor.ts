@@ -96,7 +96,9 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
     if (job?.name === SUPPORT_REPLY_SWEEP_JOB) {
-      if (this.email) await resendPendingReplies(this.prisma, this.email);
+      // Optional only because older unit specs build the processor without it: a wiring gap must fail the job loudly, never skip it.
+      if (!this.email) throw new Error('support-reply-sweep: EmailService is not wired into MaintenanceProcessor');
+      await resendPendingReplies(this.prisma, this.email);
       return;
     }
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {

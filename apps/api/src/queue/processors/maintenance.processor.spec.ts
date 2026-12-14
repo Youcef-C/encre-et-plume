@@ -115,6 +115,10 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.supportTicket.findMany).toHaveBeenCalled();
   });
 
+  it('AD-14 · without EmailService the support-reply job rejects (a wiring gap is visible, not a silent skip)', async () => {
+    await expect(processor.process({}, { name: SUPPORT_REPLY_SWEEP_JOB } as Job)).rejects.toThrow(/EmailService is not wired/);
+  });
+
   it('B8 · delegates the data-exports sweep to the existing PrivacyService.purgeExpiredExports()', async () => {
     await processor.process({}, {} as Job);
     expect(privacy.purgeExpiredExports).toHaveBeenCalledTimes(1);
