@@ -16,6 +16,13 @@ export function readMinutes(markdown: string): number {
   return Math.max(1, Math.round(words / WORDS_PER_MINUTE));
 }
 
+/** The card/feed teaser: the body as plain text, cut on a word boundary. AD-8 stores it on every write. */
+export function articleExcerpt(markdown: string, max = 200): string {
+  const text = sanitizeHtml(renderArticleBody(markdown), { allowedTags: [], allowedAttributes: {} }).replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+  if (text.length <= max) return text;
+  return `${text.slice(0, max).replace(/\s+\S*$/, '')}…`;
+}
+
 // An image with a title becomes a captioned figure. Raw HTML in the source is escaped by the
 // sanitizer below, which is the real boundary: only the allowlist survives.
 const md = new Marked({

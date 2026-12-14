@@ -26,7 +26,7 @@ import ContestClient from '../components/concours/ContestClient';
 const contest = (over: Partial<ContestDetail> = {}): ContestDetail => ({
   id: 'c1', title: 'Prix du jeune mangaka 2026', description: 'Un prix.', theme: 'Ombre et lumière',
   deadline: new Date(Date.now() + 30 * 86_400_000).toISOString(), entryCount: 2, status: 'active',
-  rules: null, prizes: ['Contrat'], publicVoting: true, resultsPublished: false, myEntryId: null, ...over,
+  rules: null, prizes: ['Contrat'], publicVoting: true, resultsPublished: false, myEntryId: null, isJuror: false, ...over,
 });
 const entry = (over: Partial<ContestEntryItem> = {}): ContestEntryItem => ({
   id: 'e1', participant: { id: 'p1', name: 'Mei', slug: 'mei', avatar: null },
@@ -135,5 +135,16 @@ describe('ContestClient', () => {
     vi.mocked(api.getContest).mockRejectedValue({ statusCode: 404, message: 'x', error: 'Not Found' });
     render(<ContestClient id="c1" />);
     expect(await screen.findByRole('heading', { name: 'Concours introuvable' })).toBeInTheDocument();
+  });
+
+  it('AD-9: an appointed juror gets a « Jury » link to the judging view; everyone else does not', async () => {
+    vi.mocked(api.getContest).mockResolvedValue(contest({ isJuror: true }));
+    const { unmount } = render(<ContestClient id="c1" />);
+    expect(await screen.findByRole('link', { name: 'Jury' })).toHaveAttribute('href', '/concours/c1/jury');
+    unmount();
+    vi.mocked(api.getContest).mockResolvedValue(contest({ isJuror: false }));
+    render(<ContestClient id="c1" />);
+    await screen.findByRole('complementary', { name: 'Participer' });
+    expect(screen.queryByRole('link', { name: 'Jury' })).toBeNull();
   });
 });

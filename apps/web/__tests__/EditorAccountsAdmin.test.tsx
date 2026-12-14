@@ -85,4 +85,12 @@ describe('EditorAccountsAdmin (AD-3)', () => {
     expect(await screen.findByText('Compte vérifié')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Vérifier,/ })).not.toBeInTheDocument();
   });
+
+  it('F-14: a decided request whose house name was erased with the account reads « Maison effacée »', async () => {
+    api.getAdminEditorAccounts.mockResolvedValue(
+      page([{ ...item, status: 'rejected', accountName: 'Utilisateur supprimé', houseName: '', website: null, message: null, decidedAt: '2026-12-02T10:00:00.000Z', decidedByName: 'Sam' }]),
+    );
+    render(<EditorAccountsAdmin />);
+    expect(await screen.findByText('Maison effacée')).toBeInTheDocument();
+  });
 });

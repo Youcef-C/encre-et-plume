@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  ANONYMIZED_DISPLAY_NAME,
   COMMENTS_PAGE_SIZE,
   type CommentDto,
   type CommentHeartResponse,
@@ -22,14 +23,14 @@ const SHOWN = { in: ['visible', 'hidden'] as ('visible' | 'hidden')[] }; // `del
 interface CommentRow {
   id: string;
   authorId: string;
-  author: { displayName: string; profileSlug: string; avatar: string | null };
+  author: { displayName: string; profileSlug: string; avatar: string | null; deletedAt?: Date | null };
   body: string;
   status: string;
   heartCount: number;
   createdAt: Date;
   parentId?: string | null;
 }
-const AUTHOR = { select: { displayName: true, profileSlug: true, avatar: true } };
+const AUTHOR = { select: { displayName: true, profileSlug: true, avatar: true, deletedAt: true } };
 
 /**
  * PUB-2. Threads are two levels deep (comment, replies). A hidden comment (AD-5) keeps its slot but its
@@ -58,8 +59,16 @@ export class CommentsService {
     // Authors in a block pair, muted, or erased (F-14 tombstones at once, erasure is async) are never shown.
     const on = { targetType: q.targetType, targetId: q.targetId, status: SHOWN, authorId: { notIn: hiddenAuthors }, author: { deletedAt: null } };
 
+    // F-14: an erased author's top-level comment stays as a « Commentaire supprimé » placeholder while a
+    // reply that would be shown hangs under it (others' replies are not silently deleted); alone, it goes.
+    const { author: live, ...anyAuthor } = on;
     const top = (await this.prisma.comment.findMany({
-      where: { ...on, parentId: null, ...(q.cursor ? { id: { lt: q.cursor } } : {}) },
+      where: {
+        ...anyAuthor,
+        parentId: null,
+        OR: [{ author: live }, { replies: { some: on } }],
+        ...(q.cursor ? { id: { lt: q.cursor } } : {}),
+      },
       orderBy: { id: 'desc' }, // UUIDv7: id order is creation order
       take: COMMENTS_PAGE_SIZE + 1,
       include: { author: AUTHOR },
@@ -89,7 +98,7 @@ export class CommentsService {
     const viewer = await moderationViewer(this.prisma, viewerId, target.ownerIds);
     const hiddenIds = viewer.can ? [...page, ...replies].filter((c) => c.status === 'hidden').map((c) => c.id) : [];
     const locked = await staffLockedIds(this.prisma, 'comment', hiddenIds);
-    const dto = (c: CommentRow) => ({ ...toDto(c, hearted.has(c.id)), canRestore: c.status === 'hidden' && canRestoreItem(viewer, locked, c.id) });
+    const dto = (c: CommentRow) => ({ ...toDto(c, hearted.has(c.id)), canRestore: !c.author.deletedAt && c.status === 'hidden' && canRestoreItem(viewer, locked, c.id) });
     const items = page.map((c) => ({ ...dto(c), replies: replies.filter((r) => r.parentId === c.id).map(dto) }));
     return { items, total, nextCursor: more ? page[page.length - 1].id : null,
       allowComments: target.allowComments,
@@ -177,6 +186,13 @@ export class CommentsService {
 }
 
 function toDto(c: CommentRow, viewerHearted: boolean): CommentDto {
+  // Erasure is async (the tombstone lands later), so nothing of the person leaves, not even the live name.
+  if (c.author.deletedAt) {
+    return {
+      id: c.id, authorId: '', authorName: ANONYMIZED_DISPLAY_NAME, authorSlug: '', authorAvatar: null,
+      body: '', hidden: false, heartCount: 0, viewerHearted: false, createdAt: c.createdAt.toISOString(), replies: [], deleted: true,
+    };
+  }
   const hidden = c.status === 'hidden';
   return {
     id: c.id,

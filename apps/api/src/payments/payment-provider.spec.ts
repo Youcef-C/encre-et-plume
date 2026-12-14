@@ -1,5 +1,5 @@
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
-import { createPaymentProvider, stripeProvider, webOrigin } from './payment-provider';
+import { ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { SIMULATED_SCA_FROM_CENTS, createPaymentProvider, simulatedProration, stripeProvider, webOrigin } from './payment-provider';
 
 const CHECKOUT = {
   subscriptionId: 'sub-1',
@@ -150,6 +150,161 @@ describe('payment provider seam', () => {
 
     retrieve.mockResolvedValue({ status: 'complete' });
     await expect(provider.expireCheckout('cs_1')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  describe('MR-4 subscription changes', () => {
+    const NOW = 1_767_000_000;
+    // 3 € → 12 €, half of a 30-day period left: (1200 - 300) / 2 = 450.
+    const CHANGE = {
+      providerRef: 'sub_stripe_1',
+      subscriptionId: 'sub-1',
+      tierId: 'tier-4',
+      amountCents: 1200,
+      label: 'Mécène (Lames de Brume)',
+      prorate: true,
+      prorationDate: NOW,
+      currentAmountCents: 300,
+      periodEnd: NOW + 15 * 24 * 3600,
+      returnPath: '/mes-abonnements',
+    };
+
+    it('the fake: no provider-side state; it prices an upgrade pro rata and nothing else', async () => {
+      const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
+      await expect(provider.cancelSubscription('sub_sim_1', { atPeriodEnd: true })).resolves.toBeUndefined();
+      await expect(provider.resumeSubscription('sub_sim_1')).resolves.toBeUndefined();
+      await expect(provider.previewTierChange(CHANGE)).resolves.toEqual({ amountDueCents: 450 });
+      await expect(provider.previewTierChange({ ...CHANGE, prorate: false })).resolves.toEqual({ amountDueCents: 0 });
+      await expect(provider.changeSubscriptionTier(CHANGE)).resolves.toEqual({ status: 'applied' });
+      expect(simulatedProration({ ...CHANGE, prorationDate: CHANGE.periodEnd + 10 })).toBe(0);
+    });
+
+    it('the fake asks for « confirmation requise » from 30 € (DSP2): the « paiement simulé » page, a one-off, back to « Mes abonnements »', async () => {
+      const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
+      // 3 € → 75 € with the whole month left: 72 €.
+      const big = { ...CHANGE, amountCents: 7500, periodEnd: NOW + 30 * 24 * 3600 };
+      expect(simulatedProration(big)).toBeGreaterThanOrEqual(SIMULATED_SCA_FROM_CENTS);
+      const outcome = await provider.changeSubscriptionTier(big);
+      expect(outcome.status).toBe('requires_confirmation');
+      if (outcome.status !== 'requires_confirmation') return;
+      const url = new URL(outcome.confirmUrl);
+      expect(url.pathname).toBe('/soutenir/paiement-simule');
+      expect(url.searchParams.get('session')).toBe(outcome.sessionId);
+      expect(outcome.sessionId).toMatch(/^cs_sim_[0-9a-f-]{36}$/);
+      expect(url.searchParams.get('montant')).toBe('7200');
+      expect(url.searchParams.get('frequence')).toBe('unique');
+      expect(url.searchParams.get('ok')).toBe('/mes-abonnements?palier=ok');
+      expect(url.searchParams.get('annule')).toBe('/mes-abonnements?palier=annule');
+    });
+
+    it('production without a key: unavailable (503), never the fake', async () => {
+      const provider = createPaymentProvider({ NODE_ENV: 'production' });
+      await expect(provider.cancelSubscription('sub_1', { atPeriodEnd: true })).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(provider.resumeSubscription('sub_1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(provider.previewTierChange(CHANGE)).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('with a key: cancel at the period end (access runs on), or now; resume undoes a cancel at the period end', async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const cancel = jest.fn().mockResolvedValue({});
+      const provider = stripeProvider({ subscriptions: { update, cancel } } as never, 'whsec_1');
+      await provider.cancelSubscription('sub_stripe_1', { atPeriodEnd: true });
+      expect(update).toHaveBeenCalledWith('sub_stripe_1', { cancel_at_period_end: true });
+      expect(cancel).not.toHaveBeenCalled();
+      await provider.cancelSubscription('sub_stripe_1', { atPeriodEnd: false });
+      expect(cancel).toHaveBeenCalledWith('sub_stripe_1');
+      await provider.resumeSubscription('sub_stripe_1');
+      expect(update).toHaveBeenLastCalledWith('sub_stripe_1', { cancel_at_period_end: false });
+    });
+
+    const stripeMock = (updateResult: object = {}) => {
+      const retrieve = jest.fn().mockResolvedValue({ items: { data: [{ id: 'si_1', price: { product: 'prod_1' } }] } });
+      const update = jest.fn().mockResolvedValue(updateResult);
+      const products = { update: jest.fn().mockResolvedValue({}) };
+      const createPreview = jest.fn().mockResolvedValue({ amount_due: 451 });
+      const provider = stripeProvider({ subscriptions: { retrieve, update }, products, invoices: { createPreview } } as never, 'whsec_1');
+      return { provider, update, products, createPreview };
+    };
+    const PRICE = { currency: 'eur', product: 'prod_1', unit_amount: 1200, recurring: { interval: 'month' } };
+
+    it('with a key: the preview is Stripe\'s own invoice preview at the SAME proration instant the change will use', async () => {
+      const { provider, createPreview } = stripeMock();
+      await expect(provider.previewTierChange(CHANGE)).resolves.toEqual({ amountDueCents: 451 });
+      expect(createPreview).toHaveBeenCalledWith({
+        subscription: 'sub_stripe_1',
+        subscription_details: { items: [{ id: 'si_1', price_data: PRICE }], proration_behavior: 'always_invoice', proration_date: NOW },
+      });
+    });
+
+    it('with a key: an upgrade tags the proration first, charges it pending-if-incomplete (DSP2), then retags the tier', async () => {
+      const { provider, update, products } = stripeMock({ pending_update: null, latest_invoice: { id: 'in_1', hosted_invoice_url: 'https://invoice.stripe.com/i/1' } });
+      await expect(provider.changeSubscriptionTier(CHANGE)).resolves.toEqual({ status: 'applied' });
+      expect(update.mock.calls).toEqual([
+        ['sub_stripe_1', { metadata: { upgradeTierId: 'tier-4' } }],
+        [
+          'sub_stripe_1',
+          {
+            items: [{ id: 'si_1', price_data: PRICE }],
+            proration_behavior: 'always_invoice',
+            proration_date: NOW,
+            payment_behavior: 'pending_if_incomplete',
+            expand: ['latest_invoice'],
+          },
+        ],
+        ['sub_stripe_1', { metadata: { tierId: 'tier-4', upgradeTierId: '' } }],
+      ]);
+      expect(products.update).toHaveBeenCalledWith('prod_1', { name: 'Mécène (Lames de Brume)' });
+    });
+
+    it('with a key: the bank wants a confirmation (3DS): the change stays pending, the supporter goes to the hosted invoice', async () => {
+      const { provider, update, products } = stripeMock({ pending_update: { expires_at: 1 }, latest_invoice: { id: 'in_2', hosted_invoice_url: 'https://invoice.stripe.com/i/2' } });
+      await expect(provider.changeSubscriptionTier(CHANGE)).resolves.toEqual({
+        status: 'requires_confirmation',
+        confirmUrl: 'https://invoice.stripe.com/i/2',
+        sessionId: 'in_2',
+      });
+      expect(update).toHaveBeenCalledTimes(2); // no retag before the payment is confirmed
+      expect(products.update).not.toHaveBeenCalled();
+    });
+
+    it('with a key: a pending change without its confirmation page is never « applied »: a French 502, the tag kept', async () => {
+      const { provider, update, products } = stripeMock({ pending_update: { expires_at: 1 }, latest_invoice: { id: 'in_3', hosted_invoice_url: null } });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toMatchObject({ status: 502 });
+      expect(update).toHaveBeenCalledTimes(2); // no retag: upgradeTierId stays on the subscription
+      expect(products.update).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
+    it('with a key: a scheduled downgrade swaps the price for the next renewal, nothing charged', async () => {
+      const { provider, update } = stripeMock();
+      await provider.changeSubscriptionTier({ ...CHANGE, prorate: false });
+      expect(update).toHaveBeenCalledWith('sub_stripe_1', {
+        items: [{ id: 'si_1', price_data: PRICE }],
+        metadata: { subscriptionId: 'sub-1', tierId: 'tier-4' },
+        proration_behavior: 'none',
+      });
+    });
+
+    it('with a key: renaming the product is cosmetic, its failure never fails a change that happened', async () => {
+      const { provider, products } = stripeMock({ pending_update: null, latest_invoice: null });
+      products.update.mockRejectedValue(new Error('rate limited'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await expect(provider.changeSubscriptionTier(CHANGE)).resolves.toEqual({ status: 'applied' });
+      await expect(provider.changeSubscriptionTier({ ...CHANGE, prorate: false })).resolves.toEqual({ status: 'applied' });
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/prod_1 not renamed/));
+      warn.mockRestore();
+    });
+
+    it('with a key: a refused card leaves the subscription unchanged and answers a French 402', async () => {
+      const { provider, update, products } = stripeMock();
+      update.mockResolvedValueOnce({}).mockRejectedValueOnce(Object.assign(new Error('Your card was declined.'), { type: 'StripeCardError' }));
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toMatchObject({
+        status: 402,
+        message: 'Le paiement du complément a été refusé : votre palier ne change pas.',
+      });
+      expect(products.update).not.toHaveBeenCalled();
+    });
   });
 
   it('webOrigin takes the first configured web origin', () => {

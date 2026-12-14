@@ -272,3 +272,28 @@ describe('ContestsService.list / get', () => {
     expect(JSON.stringify(visitor.prisma.contestEntry.groupBy.mock.calls[0][0].where)).not.toContain('18+');
   });
 });
+
+describe('ContestsService.submissionOptions (AD-9 staff view of a creator)', () => {
+  const rows = (b: ReturnType<typeof build>) => {
+    b.prisma.work.findMany.mockResolvedValue([
+      { id: 'w1', title: 'Tout public', coverImage: null, audienceRating: 'Tout public' },
+      { id: 'w2', title: 'Adulte', coverImage: null, audienceRating: '18+' },
+    ]);
+  };
+  it('drops 18+ items when the viewer fails the DR-10 gate, keeps them otherwise', async () => {
+    const forbidden = build({ ageForbidden: true });
+    rows(forbidden);
+    const r = await forbidden.service.submissionOptions('cr1', { accountId: 'staff1', identityDegraded: false });
+    expect(r.works.map((w) => w.id)).toEqual(['w1']);
+    expect(forbidden.ageGate.assertMayView18Plus).toHaveBeenCalledWith('staff1', false);
+    const ok = build();
+    rows(ok);
+    expect((await ok.service.submissionOptions('cr1', { accountId: 'staff1', identityDegraded: false })).works).toHaveLength(2);
+  });
+  it('the creator picking their own items is not gated', async () => {
+    const b = build({ ageForbidden: true });
+    rows(b);
+    expect((await b.service.submissionOptions('cr1')).works).toHaveLength(2);
+    expect(b.ageGate.assertMayView18Plus).not.toHaveBeenCalled();
+  });
+});

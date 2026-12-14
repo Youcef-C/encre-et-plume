@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import {
   MAX_SUPPORT_TIERS,
   type CreateSupportTierRequest,
+  type SubscriptionStatus,
   type SupportScope,
   type SupportTiersResponse,
   type UpdateSupportTierRequest,
@@ -9,7 +10,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
-import { liveSubscription } from './entitlement';
+import { heldSubscription, isRecurring, rowHasAccess } from './entitlement';
 import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
 
 /** MR-1 « Paliers & récompenses »: public read, scope-owner CRUD. Every write answers the refreshed list. */
@@ -32,24 +33,30 @@ export class TiersService {
     const counts = tiers.length
       ? await this.prisma.subscription.groupBy({
           by: ['tierId'],
-          where: { tierId: { in: tiers.map((t) => t.id) }, ...liveSubscription() },
+          where: { tierId: { in: tiers.map((t) => t.id) }, ...isRecurring() },
           _count: { _all: true },
         })
       : [];
     const countOf = new Map(counts.map((c) => [c.tierId, c._count._all]));
     const mine = viewerId
       ? await this.prisma.subscription.findMany({
-          where: { supporterId: viewerId, scope, scopeId, status: { in: ['pending', 'active'] } },
-          select: { id: true, tierId: true, status: true },
+          where: { supporterId: viewerId, scope, scopeId, ...heldSubscription() },
+          select: { id: true, tierId: true, status: true, currentPeriodEnd: true },
         })
       : [];
-    const my = mine.find((s) => s.status === 'active') ?? mine[0] ?? null;
+    // MR-4: the one the supporter holds (renewing, failing, or cancelled while it runs) over an open checkout.
+    const my = mine.find((s) => s.status !== 'pending') ?? mine[0] ?? null;
 
     return {
       scope,
       scopeId,
       canEdit: !!viewerId && viewerId === target.ownerId,
-      mySubscription: my && { id: my.id, tierId: my.tierId, status: my.status as 'pending' | 'active' },
+      mySubscription: my && {
+        id: my.id,
+        tierId: my.tierId,
+        status: my.status as SubscriptionStatus,
+        access: rowHasAccess(my),
+      },
       acceptsDonations: target.ownerId !== null,
       tiers: tiers.map((t) => ({
         id: t.id,

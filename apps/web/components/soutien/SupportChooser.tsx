@@ -44,6 +44,8 @@ export default function SupportChooser({
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Only a refused amount flags the field; a payment error is not the amount's fault.
+  const [amountInvalid, setAmountInvalid] = useState(false);
 
   useEffect(() => dialogRef.current?.focus(), []);
   useEffect(() => {
@@ -55,7 +57,7 @@ export default function SupportChooser({
         setPage(p);
         // The highlighted tier is chosen by default, like the drawn chooser; « Soutien libre » when no
         // tier can be chosen (none offered, or already subscribed).
-        const subscribed = p.mySubscription?.status === 'active';
+        const subscribed = !!p.mySubscription && p.mySubscription.status !== 'pending';
         const tier = subscribed ? undefined : (p.tiers.find((t) => t.popular) ?? p.tiers[0]);
         setSelected(tier?.id ?? (p.acceptsDonations && !p.canEdit ? LIBRE : null));
       })
@@ -65,8 +67,11 @@ export default function SupportChooser({
     };
   }, [work.id]);
 
-  const active = page?.mySubscription?.status === 'active' ? page.tiers.find((t) => t.id === page.mySubscription?.tierId) : undefined;
-  const tiersOpen = !!page && !page.canEdit && !active && page.tiers.length > 0;
+  // MR-4: held = renewing, failing, or cancelled while its paid period runs; managed in « Mes abonnements ».
+  const mine = page?.mySubscription;
+  const held = !!mine && mine.status !== 'pending';
+  const active = held ? page?.tiers.find((t) => t.id === mine?.tierId) : undefined;
+  const tiersOpen = !!page && !page.canEdit && !held && page.tiers.length > 0;
   const libreOpen = !!page && !page.canEdit && page.acceptsDonations;
   const canChoose = tiersOpen || libreOpen;
   const libre = selected === LIBRE;
@@ -78,6 +83,7 @@ export default function SupportChooser({
       return;
     }
     const don = libre ? parseDonation(amount) : null;
+    setAmountInvalid(!!don && 'error' in don);
     if (don && 'error' in don) {
       setError(don.error);
       return;
@@ -123,14 +129,24 @@ export default function SupportChooser({
           ) : page.tiers.length === 0 ? (
             <p style={note}>Aucun palier proposé pour l&apos;instant.</p>
           ) : active ? (
-            <p style={note}>
-              Vous soutenez cette œuvre : palier <b style={{ color: 'var(--ink)' }}>{active.name}</b>, {tierPrice(active.priceCents)} par mois.
-            </p>
+            <>
+              {/* « Suspendu » for a failed renewal only (past_due, access over), never a renewal in flight. */}
+              {mine?.status !== 'past_due' || mine.access ? (
+                <p style={note}>
+                  Vous soutenez cette œuvre : palier <b style={{ color: 'var(--ink)' }}>{active.name}</b>, {tierPrice(active.priceCents)} par mois.
+                </p>
+              ) : (
+                <p style={note}>Le dernier paiement de votre abonnement n&apos;est pas passé : l&apos;accès est suspendu.</p>
+              )}
+              <Link href="/mes-abonnements" style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>
+                Gérer mon abonnement
+              </Link>
+            </>
           ) : null}
 
-          {page && ((page.tiers.length > 0 && !active) || libreOpen) && (
+          {page && ((page.tiers.length > 0 && !held) || libreOpen) && (
             <div role="group" aria-label="Paliers" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
-              {!active &&
+              {!held &&
                 page.tiers.map((t) => (
                   <TierOption key={t.id} tier={t} selected={tiersOpen && selected === t.id} onSelect={tiersOpen ? () => setSelected(t.id) : undefined} />
                 ))}
@@ -138,7 +154,7 @@ export default function SupportChooser({
             </div>
           )}
 
-          {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={!!error} />}
+          {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={amountInvalid} />}
 
           {page?.canEdit && (
             <Link href={`/soutenir/oeuvre/${work.slug}`} style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>

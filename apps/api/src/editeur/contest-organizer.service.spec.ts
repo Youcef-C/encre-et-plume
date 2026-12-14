@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { ContestBrief } from '@encre-et-plume/shared';
 import { ContestOrganizerService } from './contest-organizer.service';
 
@@ -16,9 +16,15 @@ function setup() {
   const tx: Record<string, any> = {};
   const prisma: Record<string, any> = {
     contest: { create: jest.fn(), update: jest.fn(), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-    contestEntry: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), updateMany: jest.fn(), count: jest.fn().mockResolvedValue(0), groupBy: jest.fn().mockResolvedValue([]) },
+    contestEntry: { create: jest.fn().mockResolvedValue({ id: 'new1' }), findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue([]), update: jest.fn(), updateMany: jest.fn(), count: jest.fn().mockResolvedValue(0), groupBy: jest.fn().mockResolvedValue([]) },
+    contestEntryScore: { upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
+    contestVote: { groupBy: jest.fn().mockResolvedValue([]) },
     contestEntryComment: { create: jest.fn().mockResolvedValue({ id: 'cm1' }) },
     contestEntryAudit: { create: jest.fn() },
+    $executeRaw: jest.fn(),
+    account: { findFirst: jest.fn() },
+    work: { findFirst: jest.fn() },
+    illustration: { findFirst: jest.fn() },
     $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
   };
   Object.assign(tx, prisma);
@@ -30,7 +36,7 @@ function setup() {
 const row = (over: Record<string, unknown> = {}) => ({
   id: 'c1', organizerId: 'ed1', title: 'T', theme: 'th', description: null, rules: null, contentTypes: ['manga'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, endsAt: new Date(Date.now() + 30 * DAY), resultsAt: null, winnerCount: 1,
-  prizes: ['1re place : x'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, active: true, publishedAt: null,
+  prizes: ['1re place : x'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, publicWeight: 0, active: true, publishedAt: null,
   resultsPublishedAt: null, ...over,
 });
 
@@ -88,7 +94,7 @@ describe('ContestOrganizerService', () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
     prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
-    await svc.decide(actor, 'c1', 'e1', { accepted: false });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
     expect(prisma.contestEntry.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ accepted: false }) }));
     expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'ed1', entryId: 'e1', action: 'reject' });
     expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'p1' }), expect.anything());
@@ -209,8 +215,8 @@ describe('ContestOrganizerService', () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
     prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
-    await svc.decide(actor, 'c1', 'e1', { accepted: false });
-    await svc.decide(actor, 'c1', 'e1', { accepted: false });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
     const keys = queue.enqueue.mock.calls.map((c: any) => c[3].idempotencyKey);
     expect(keys[0]).toBe(keys[1]);
   });
@@ -218,11 +224,191 @@ describe('ContestOrganizerService', () => {
   it('filters entries by the declared content type and pages with a cursor', async () => {
     const { svc, prisma } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    const mk = (n: number) => ({ id: `e${n}`, accepted: true, rank: null, scores: null, createdAt: new Date(), participant: { id: 'p', displayName: 'P', profileSlug: 'p', deletedAt: null }, work: { id: 'w', slug: 'w', title: 'W', audienceRating: 'Tout public' }, illustration: null, comments: [] });
+    const mk = (n: number) => ({ id: `e${n}`, accepted: true, rank: null, scores: null, juryScores: [], createdAt: new Date(), participant: { id: 'p', displayName: 'P', profileSlug: 'p', deletedAt: null }, work: { id: 'w', slug: 'w', title: 'W', audienceRating: 'Tout public' }, illustration: null, comments: [] });
     prisma.contestEntry.findMany.mockResolvedValue(Array.from({ length: 21 }, (_, i) => mk(i)));
     const r = await svc.entries(actor, 'c1', { type: 'roman' });
     expect(prisma.contestEntry.findMany.mock.calls[0][0].where.AND[0]).toEqual({ work: { format: 'Roman' } });
     expect(r.items).toHaveLength(20);
     expect(r.nextCursor).toBe('e19');
+  });
+
+  describe('AD-9 judging', () => {
+    const reviewer = { accountId: 'rv1', organizerId: 'ed1' as string | null };
+    const live = (over = {}) => row({ publishedAt: new Date(), ...over });
+    const mk = (id: string, over: Record<string, unknown> = {}) => ({ id, rank: null, participant: { id: `p${id}`, displayName: `P${id}` }, work: { title: `W${id}`, audienceRating: 'Tout public' }, illustration: null, ...over });
+
+    it("a reviewer's scores are their own rows; nothing is written to the shared entry (no lost update between jurors)", async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      await svc.decide(reviewer, 'c1', 'e1', { scores: { Narration: 8 } });
+      expect(prisma.contestEntryScore.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { entryId_reviewerId_criterion: { entryId: 'e1', reviewerId: 'rv1', criterion: 'Narration' } } }));
+      expect(prisma.contestEntry.update).not.toHaveBeenCalled();
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'rv1', action: 'score' });
+    });
+
+    it('the entries list serves the jury mean computed from the rows while the contest is open', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      const e = { id: 'e1', accepted: true, rank: null, scores: { Narration: 1 }, juryScores: [{ criterion: 'Narration', value: 8 }], createdAt: new Date(), participant: { id: 'p', displayName: 'P', profileSlug: 'p', avatar: null, deletedAt: null }, work: { id: 'w', slug: 'w', title: 'W', audienceRating: 'Tout public', coverImage: '/c.png' }, illustration: null, comments: [] };
+      prisma.contestEntry.findMany.mockResolvedValue([e]);
+      prisma.contestEntryScore.groupBy.mockResolvedValue([{ entryId: 'e1', criterion: 'Narration', _avg: { value: 6.54 } }]);
+      const r = await svc.entries(reviewer, 'c1', {});
+      expect(r.items[0]).toMatchObject({ scores: { Narration: 6.5 }, myScores: { Narration: 8 }, submission: { image: '/c.png' }, publicVotes: 0 });
+    });
+
+    it('rejects a non-integer score', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      await expect(svc.decide(reviewer, 'c1', 'e1', { scores: { Narration: 7.5 } })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('disqualifying always needs a reason, even for the organizer, recorded in the audit', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      await expect(svc.decide(actor, 'c1', 'e1', { accepted: false })).rejects.toBeInstanceOf(BadRequestException);
+      await svc.decide(reviewer, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ action: 'reject', detail: { reason: 'Hors sujet' } });
+    });
+
+    it('close freezes entries now, audits, tells the owning editor and queues the participants fan-out', async () => {
+      const { svc, prisma, queue } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      await svc.close({ accountId: 'staff1', organizerId: 'ed1' }, 'c1');
+      expect(prisma.contest.update.mock.calls[0][0].data.endsAt).toBeInstanceOf(Date);
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'staff1', action: 'close' });
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'ed1' }), expect.anything());
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-closed', { contestId: 'c1' }, { idempotencyKey: 'contest-closed-c1' });
+    });
+
+    it('close refuses an already closed contest', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ endsAt: new Date(Date.now() - DAY) }));
+      await expect(svc.close(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('publishing results freezes the jury mean on the entries inside the same transaction', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ endsAt: new Date(Date.now() - DAY) }));
+      prisma.contestEntry.count.mockResolvedValue(1);
+      await svc.publishResults(actor, 'c1');
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(String(prisma.$executeRaw.mock.calls[0][0].join(''))).toContain('UPDATE "ContestEntry"');
+    });
+
+    it('a rank above winnerCount is a 409', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ winnerCount: 2 }));
+      await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 3 }] })).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('leaderboard scores EVERY entry before the cap: a late entry with the best score is returned', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ publicVoting: true, publicWeight: 50 }));
+      prisma.contestEntryScore.groupBy.mockResolvedValue([{ entryId: 'a', criterion: 'Narration', _avg: { value: 10 } }, { entryId: 'b', criterion: 'Narration', _avg: { value: 4 } }]);
+      prisma.contestVote.groupBy.mockResolvedValue([{ entryId: 'b', _count: { _all: 10 } }, { entryId: 'a', _count: { _all: 5 } }]);
+      // The first query is restricted to the best-scoring ids, whatever their position by id.
+      prisma.contestEntry.findMany.mockImplementation(async ({ where }: { where: { id?: { in?: string[]; notIn?: string[] } } }) => (where.id?.in ? [mk('a'), mk('b')] : [mk('c')]));
+      prisma.contestEntry.count.mockResolvedValue(3);
+      const r = await svc.leaderboard(actor, 'c1');
+      // a: jury 100, public 50 -> 75; b: jury 40, public 100 -> 70; c: 0
+      expect(r.items.map((i) => [i.entryId, i.score])).toEqual([['a', 75], ['b', 70], ['c', 0]]);
+      expect(r.items[0]).toMatchObject({ juryScore: 100, publicVotes: 5 });
+      expect(r.truncated).toBe(false);
+      expect(prisma.contestEntry.findMany.mock.calls[0][0].where.id.in).toEqual(['a', 'b']);
+    });
+
+    it('leaderboard says when it truncated', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findMany.mockResolvedValue([mk('a')]);
+      prisma.contestEntry.count.mockResolvedValue(900);
+      expect((await svc.leaderboard(actor, 'c1')).truncated).toBe(true);
+    });
+
+    it('leaderboard ignores the public vote when it is off', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ publicVoting: false, publicWeight: 80 }));
+      prisma.contestEntry.findMany.mockResolvedValue([mk('a')]);
+      prisma.contestEntryScore.groupBy.mockResolvedValue([{ entryId: 'a', criterion: 'Narration', _avg: { value: 5 } }]);
+      prisma.contestVote.groupBy.mockResolvedValue([{ entryId: 'a', _count: { _all: 9 } }]);
+      prisma.contestEntry.count.mockResolvedValue(1);
+      expect((await svc.leaderboard(actor, 'c1')).items[0].score).toBe(50);
+    });
+
+    it('leaderboard hides 18+ entries from a known minor (DR-10)', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findMany.mockResolvedValue([mk('a', { work: { title: 'Adulte', audienceRating: '18+' } }), mk('b')]);
+      prisma.contestEntry.count.mockResolvedValue(2);
+      const gate = jest.fn().mockRejectedValue(new ForbiddenException());
+      (svc as any).ageGate.assertMayView18Plus = gate;
+      const r = await svc.leaderboard(actor, 'c1');
+      expect(gate).toHaveBeenCalled();
+      expect(r.items.map((i) => i.entryId)).toEqual(['b']);
+    });
+
+    it('a staff brief with a weight outside 0-100 is refused', async () => {
+      const { svc } = setup();
+      await expect(svc.create(actor, brief({ publicVoting: true, publicWeight: 120 }))).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('addEntry: an existing public work of the named creator, audited, creator notified; a hidden or foreign one is a 404', async () => {
+      const { svc, prisma, queue } = setup();
+      const staff = { accountId: 'staff1', organizerId: null as string | null };
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: null }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.work.findFirst.mockResolvedValue({ audienceRating: 'Tout public' });
+      await svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w1' });
+      expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'w1', creators: { some: { accountId: 'cr1', retiredAt: null } } });
+      expect(prisma.contestEntry.create.mock.calls[0][0].data).toMatchObject({ contestId: 'c1', participantId: 'cr1', workId: 'w1' });
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'staff1', action: 'add-entry' });
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'cr1' }), expect.anything());
+      prisma.work.findFirst.mockResolvedValue(null);
+      await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w2' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('addEntry: blocks are checked against the contest organizer too, and a banned creator is refused', async () => {
+      const { svc, prisma } = setup();
+      const staff = { accountId: 'staff1', organizerId: 'ed1' as string | null };
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: 'ed1' }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.work.findFirst.mockResolvedValue({ audienceRating: 'Tout public' });
+      (svc as any).blocks.hiddenAuthorIds.mockImplementation(async (id: string) => (id === 'ed1' ? new Set(['cr1']) : new Set()));
+      await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w1' })).rejects.toBeInstanceOf(NotFoundException);
+      expect((svc as any).blocks.hiddenAuthorIds).toHaveBeenCalledWith('ed1');
+      expect(prisma.account.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'cr1', deletedAt: null, bannedAt: null });
+    });
+
+    it('addEntry: a duplicate is a 409 and one of work or illustration is required', async () => {
+      const { svc, prisma } = setup();
+      const staff = { accountId: 'staff1', organizerId: null as string | null };
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: null }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.illustration.findFirst.mockResolvedValue({ genres: [] });
+      await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1' })).rejects.toBeInstanceOf(BadRequestException);
+      prisma.contestEntry.create.mockRejectedValue({ code: 'P2002' });
+      await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', illustrationId: 'i1' })).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('setVoting changes the vote and its weight while live, audited with before and after', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ publicVoting: false }));
+      await svc.setVoting(actor, 'c1', { publicVoting: true, publicWeight: 40 });
+      expect(prisma.contest.update).toHaveBeenCalledWith({ where: { id: 'c1' }, data: { publicVoting: true, publicWeight: 40 } });
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ action: 'voting', detail: { from: { publicVoting: false, publicWeight: 0 }, to: { publicVoting: true, publicWeight: 40 } } });
+      await expect(svc.setVoting(actor, 'c1', { publicVoting: true, publicWeight: 140 })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('entryScores lists each juror and the mean', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live());
+      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      prisma.contestEntryScore.findMany.mockResolvedValue([{ criterion: 'Narration', value: 8, reviewer: { id: 'r1', displayName: 'Mina' } }]);
+      prisma.contestEntryScore.groupBy.mockResolvedValue([{ entryId: 'e1', criterion: 'Narration', _avg: { value: 8 } }]);
+      expect(await svc.entryScores(actor, 'c1', 'e1')).toEqual({ reviewers: [{ accountId: 'r1', name: 'Mina', scores: { Narration: 8 } }], mean: { Narration: 8 } });
+    });
   });
 });

@@ -4,6 +4,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-results-job';
 import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
 
 const RESULTS_BATCH = 500;
@@ -29,7 +30,8 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   ) {}
 
   async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
-    if (job.name === 'contest-results') return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === CONTEST_RESULTS_JOB) return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === CONTEST_CLOSED_JOB) return this.contestClosed(data as ContestResultsFanoutJob);
     if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
     const d = data as NotificationsFanoutJob;
     await this.notifications.create({
@@ -43,6 +45,7 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
 
   /** One entrant's results notice: skipped when that exact notice already exists (the job may be re-added by a later sweep window). */
   private async contestResult(d: NotificationsFanoutJob): Promise<void> {
+    // Rare cross-bucket race (check-then-create, two overlapping sweep buckets): bounded, at worst one duplicate in-app notice.
     const exists = await this.prisma.notification.findFirst({
       where: { recipientId: d.recipientId, type: d.type, refId: d.refId ?? null, message: d.message ?? null },
       select: { id: true },
@@ -54,6 +57,22 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   private async contestResults({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
     const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true, resultsAnnouncedAt: true } });
     if (!c?.resultsPublishedAt || c.resultsAnnouncedAt) return; // not published (or already announced): nothing to do
+    await this.tellEntrants(contestId, `Les résultats de « ${c.title} » sont publiés.`, `contest-results-%-${bucket ?? 'first'}`);
+    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
+    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
+  }
+
+  /** AD-9: the contest was closed; each accepted entrant is told once (per-entrant keys make a retry harmless). */
+  private async contestClosed({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, closedAnnouncedAt: true } });
+    if (!c || c.closedAnnouncedAt) return;
+    await this.tellEntrants(contestId, `Le concours « ${c.title} » est clôturé : les participations ne changent plus.`, `contest-closed-%-${bucket ?? 'first'}`);
+    // Done: the */10 sweep stops re-queuing it. A crash before this line means a re-run, harmless (per-entrant guards).
+    await this.prisma.contest.updateMany({ where: { id: contestId, closedAnnouncedAt: null }, data: { closedAnnouncedAt: new Date() } });
+  }
+
+  /** One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. */
+  private async tellEntrants(contestId: string, message: string, key: string): Promise<void> {
     for (let cursor: string | undefined; ; ) {
       const batch = await this.prisma.contestEntry.findMany({
         where: { contestId, accepted: true, participant: { deletedAt: null } },
@@ -61,16 +80,10 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       for (const e of batch) {
-        await this.queues.enqueue(
-          'notifications-fanout', 'contest-result',
-          { recipientId: e.participantId, type: 'contest', refId: contestId, message: `Les résultats de « ${c.title} » sont publiés.` },
-          { idempotencyKey: `contest-results-${e.id}-${bucket ?? 'first'}` },
-        );
+        await this.queues.enqueue('notifications-fanout', 'contest-result', { recipientId: e.participantId, type: 'contest', refId: contestId, message }, { idempotencyKey: key.replace('%', e.id) });
       }
       if (batch.length < RESULTS_BATCH) break;
       cursor = batch[batch.length - 1].id;
     }
-    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
-    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
   }
 }

@@ -477,7 +477,7 @@ describe('WorksService', () => {
 
       await expect(service.isSupporter('acc-fan', 'lames-de-brume')).resolves.toBe(true);
       expect(prisma.subscription.count).toHaveBeenCalledWith({
-        where: { supporterId: 'acc-fan', scope: 'project', scopeId: 'w1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } },
+        where: { supporterId: 'acc-fan', scope: 'project', scopeId: 'w1', OR: [{ status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } }, { status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }] },
       });
 
       prisma.subscription.count.mockResolvedValue(0);

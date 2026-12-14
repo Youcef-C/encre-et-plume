@@ -1085,9 +1085,19 @@ describe('MessagesService.listLikes (MC-15 R2-B1)', () => {
 
     expect(prisma.messageLike.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { messageId: 'msg-1', accountId: { notIn: ['acc-9'] } },
+        where: { messageId: 'msg-1', account: { deletedAt: null }, accountId: { notIn: ['acc-9'] } },
       }),
     );
+  });
+
+  // F-14: an erased account's like is kept (the count others see), but the account is never listed.
+  it('F-14: never lists an erased account (filtered in the query, so a page never shrinks)', async () => {
+    const { service, prisma } = build();
+    prisma.message.findUnique.mockResolvedValue(MSG());
+
+    await service.listLikes('acc-1', 'msg-1', {});
+
+    expect(prisma.messageLike.findMany.mock.calls[0][0].where).toEqual({ messageId: 'msg-1', account: { deletedAt: null } });
   });
 
   it('paginates: a full page returns the last accountId as the cursor, and the cursor is applied', async () => {

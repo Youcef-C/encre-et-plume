@@ -153,13 +153,17 @@ function CommentItem({
       <span aria-hidden="true" style={{ ...dotAvatar(28, c.authorAvatar), marginTop: 2 }} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-          <Link href={`/${c.authorSlug}`} style={{ fontSize: 13, fontWeight: 700, color: 'var(--cm-text)', textDecoration: 'none' }}>
-            {c.authorName}
-          </Link>
+          {c.deleted ? (
+            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--cm-muted)' }}>{c.authorName}</span>
+          ) : (
+            <Link href={`/${c.authorSlug}`} style={{ fontSize: 13, fontWeight: 700, color: 'var(--cm-text)', textDecoration: 'none' }}>
+              {c.authorName}
+            </Link>
+          )}
           <time dateTime={c.createdAt} style={{ fontSize: 11, color: 'var(--cm-muted)' }}>
             {relativeTime(c.createdAt)}
           </time>
-          {!c.hidden && account && (account.id !== c.authorId || moderation) && (
+          {!c.hidden && !c.deleted && account && (account.id !== c.authorId || moderation) && (
             <span style={{ marginLeft: 'auto' }}>
               <OverflowMenu label={`Actions sur le commentaire de ${c.authorName}`} width={180} triggerStyle={{ background: 'transparent', color: 'var(--cm-text)', borderColor: 'var(--cm-line)' }}>
                 {(close) => (
@@ -202,7 +206,10 @@ function CommentItem({
           )}
         </div>
 
-        {c.hidden ? (
+        {c.deleted ? (
+          // F-14: the author erased the account; the placeholder keeps the replies under it.
+          <p style={{ margin: '4px 0 0', fontSize: 13, fontStyle: 'italic', color: 'var(--cm-muted)' }}>Commentaire supprimé</p>
+        ) : c.hidden ? (
           <div aria-busy={moderation?.pending === c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <p style={{ margin: '4px 0 0', fontSize: 13, fontStyle: 'italic', color: 'var(--cm-muted)' }}>Commentaire masqué</p>
             {moderation && c.canRestore && (

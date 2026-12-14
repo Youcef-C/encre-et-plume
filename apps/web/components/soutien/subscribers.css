@@ -1,0 +1,73 @@
+/* MR-4 roster « Abonnements du projet » (the prototype's « Abonnés du projet » in the redesign tokens:
+   flat --surface card, 1px --line rows, the 2px ink rule under the table head). Under 640px each row
+   reflows into a wrapped line (person first, then tier, since, amount, message), nothing overflows. */
+.ep-roster {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ep-roster table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.ep-roster th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  padding: 11px 18px;
+  border-bottom: 2px solid var(--ink);
+  white-space: nowrap;
+}
+.ep-roster td {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+.ep-roster tbody tr:last-child td { border-bottom: 0; }
+/* « À risque »: the row accent; the text label in the person cell says why. */
+.ep-roster-row--risk td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+.ep-roster-label { display: none; }
+.ep-roster .ep-btn-compact { white-space: nowrap; }
+
+@media (max-width: 640px) {
+  .ep-roster thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .ep-roster tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ep-roster tbody tr:last-child { border-bottom: 0; }
+  .ep-roster td { display: block; padding: 0; border: 0; }
+  .ep-roster td:first-child { flex-basis: 100%; }
+  .ep-roster td:last-child { margin-left: auto; }
+  .ep-roster-row--risk td:first-child { box-shadow: none; }
+  .ep-roster-row--risk { box-shadow: inset 3px 0 0 var(--red); }
+  .ep-roster-label { display: inline; color: var(--muted2); font-size: 11px; font-weight: 700; }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .ep-roster .ep-btn-compact { min-height: 44px; }
+}
+
+.ep-roster-dist {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 17px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
