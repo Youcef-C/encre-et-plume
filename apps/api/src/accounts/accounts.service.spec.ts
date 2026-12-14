@@ -135,8 +135,18 @@ describe('AccountsService', () => {
       expect(res).toMatchObject({ page: 3, pageSize: 20, total: 41 });
       expect(res.items[0]).toEqual({
         id: 'cuid-1', displayName: 'Yuki Moreau', email: 'yuki@test.com', role: 'utilisateur',
-        slug: 'yuki-moreau', createdAt: '2026-01-01T00:00:00.000Z',
+        slug: 'yuki-moreau', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null,
       });
+    });
+
+    it('AD-6: filters by status and shows the active ban reason', async () => {
+      prisma.account.findMany.mockResolvedValue([{ ...BASE_ACCOUNT, bannedAt: new Date('2026-12-01'), sanctions: [{ reason: 'Harcèlement' }] }]);
+      prisma.account.count.mockResolvedValue(1);
+      const res = await service.listUsers({ status: 'banned' });
+      expect(prisma.account.findMany.mock.calls[0][0].where).toEqual({ deletedAt: null, bannedAt: { not: null } });
+      expect(res.items[0]).toMatchObject({ status: 'banned', banReason: 'Harcèlement', bannedAt: '2026-12-01T00:00:00.000Z' });
+      await service.listUsers({ status: 'active' });
+      expect(prisma.account.findMany.mock.calls[1][0].where).toEqual({ deletedAt: null, bannedAt: null });
     });
   });
 

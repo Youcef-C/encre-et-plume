@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -12,6 +12,8 @@ import { FollowsService } from '../../follows/follows.service';
 import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
+import { RedisService } from '../../redis/redis.service';
+import { reconcileBanFlags } from '../../accounts/ban';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,6 +51,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly queueService: QueueService,
     private readonly follows: FollowsService,
     private readonly blocks: BlocksService,
+    @Optional() private readonly redis?: RedisService, // AD-6: the ban-flag reconciliation (absent in unit specs that predate it)
   ) {}
 
   /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
@@ -95,6 +98,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
+      // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
+      ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),
     ];
 
     const failed: string[] = [];

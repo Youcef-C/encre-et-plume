@@ -87,6 +87,16 @@ export class MessagingGateway implements OnGatewayConnection, OnGatewayDisconnec
     private readonly sessionStore: SessionStore,
   ) {}
 
+  /**
+   * AD-6: a ban ends the person's open sockets on BOTH namespaces (auth only runs at the handshake). Both join
+   * `user:<id>`; the Redis adapter fans the disconnect out to every instance.
+   */
+  async disconnectUser(accountId: string): Promise<void> {
+    const room = `user:${accountId}`;
+    this.server.in(room).disconnectSockets(true);
+    this.server.of('/editor').in(room).disconnectSockets(true);
+  }
+
   async handleConnection(socket: Socket): Promise<void> {
     const token = readCookie(socket.handshake.headers.cookie, 'ep_session');
     if (!token) return void socket.disconnect(true);

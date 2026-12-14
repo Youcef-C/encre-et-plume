@@ -89,6 +89,23 @@ describe('EditorGateway.authenticate (Socket.IO connection middleware, fail clos
     expect(next).toHaveBeenCalledWith();
     expect(socket.data['accountId']).toBe('acc-me');
   });
+
+  it('AD-6: joins the person room so a ban can disconnect this socket (before next())', async () => {
+    const { gateway } = build();
+    const socket = makeSocket('ep_session=good');
+    const next = jest.fn();
+    (socket as unknown as { join?: jest.Mock }).join = jest.fn().mockResolvedValue(undefined);
+    await gateway.authenticate(socket as never, next);
+    expect((socket as unknown as { join: jest.Mock }).join).toHaveBeenCalledWith('user:acc-me');
+  });
+
+  it('AD-6: a banned account never gets a socket (the shared session check refuses it)', async () => {
+    const redis = { getOrThrow: jest.fn((k: string) => Promise.resolve(k.startsWith('banned:') ? '1' : null)) };
+    const { gateway } = build({ redis });
+    const next = jest.fn();
+    await gateway.authenticate(makeSocket('ep_session=good') as never, next);
+    expect(next).toHaveBeenCalledWith(expect.any(Error));
+  });
 });
 
 describe('EditorGateway.handleJoin (membership-gated)', () => {

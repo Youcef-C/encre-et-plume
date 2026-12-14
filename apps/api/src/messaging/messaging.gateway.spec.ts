@@ -40,6 +40,21 @@ function build(over: {
   return { gateway, jwt, redis, prisma, sessionStore };
 }
 
+describe('MessagingGateway.disconnectUser (AD-6)', () => {
+  it('disconnects every socket of the person on both namespaces (fanned out by the Redis adapter)', async () => {
+    const { gateway } = build();
+    const main = jest.fn();
+    const editor = jest.fn();
+    const server = { in: jest.fn().mockReturnValue({ disconnectSockets: main }), of: jest.fn().mockReturnValue({ in: jest.fn().mockReturnValue({ disconnectSockets: editor }) }) };
+    (gateway as unknown as { server: unknown }).server = server;
+    await gateway.disconnectUser('acc-1');
+    expect(server.in).toHaveBeenCalledWith('user:acc-1');
+    expect(main).toHaveBeenCalledWith(true);
+    expect(server.of).toHaveBeenCalledWith('/editor');
+    expect(editor).toHaveBeenCalledWith(true);
+  });
+});
+
 describe('MessagingGateway.handleConnection (fail closed)', () => {
   it('disconnects a handshake with no cookie', async () => {
     const { gateway } = build();

@@ -17,5 +17,6 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/contenus', label: 'Contenus', roles: ['admin', 'maintainer'] },
   { href: '/admin/comptes-editeurs', label: 'Comptes éditeurs', roles: ['admin'], badge: 'editors' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', roles: ['admin'] },
+  { href: '/admin/statistiques', label: 'Statistiques', roles: ['admin'] },
   { href: '/admin/queues', label: "Files d'attente", roles: ['admin'] },
 ];

@@ -4,6 +4,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
 import { AccountsController, AdminUsersController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
+import { BansService } from './bans.service';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
@@ -33,7 +34,10 @@ describe('AccountsController', () => {
     listUsers: jest.Mock;
   };
 
+  let bans: { ban: jest.Mock; unban: jest.Mock };
+
   beforeEach(async () => {
+    bans = { ban: jest.fn().mockResolvedValue(undefined), unban: jest.fn().mockResolvedValue(undefined) };
     service = {
       updateRole: jest.fn(),
       updatePreferences: jest.fn(),
@@ -49,6 +53,7 @@ describe('AccountsController', () => {
       controllers: [AccountsController, AdminUsersController],
       providers: [
         { provide: AccountsService, useValue: service },
+        { provide: BansService, useValue: bans },
         // Guards are unit-tested separately; override so they pass here
         { provide: SessionGuard, useValue: { canActivate: () => true } },
         { provide: RolesGuard, useValue: { canActivate: () => true } },
@@ -63,6 +68,13 @@ describe('AccountsController', () => {
 
     controller = module.get<AccountsController>(AccountsController);
     adminUsers = module.get<AdminUsersController>(AdminUsersController);
+  });
+
+  it('AD-6: ban and unban act as the session account, never a body field', async () => {
+    await adminUsers.ban({ accountId: 'admin-1' } as AuthRequest, 'u2', { reason: 'Harcèlement' });
+    expect(bans.ban).toHaveBeenCalledWith('admin-1', 'u2', { reason: 'Harcèlement' });
+    await adminUsers.unban({ accountId: 'admin-1' } as AuthRequest, 'u2', { reason: 'Erreur' });
+    expect(bans.unban).toHaveBeenCalledWith('admin-1', 'u2', { reason: 'Erreur' });
   });
 
   it('PATCH /accounts/:id/role returns updated AccountSummary (BE-AC4)', async () => {

@@ -67,6 +67,14 @@ describe('OptionalSessionGuard (DR-10 BE-4)', () => {
     expect(jwtService.verify).toHaveBeenCalledWith('good-jwt', { algorithms: ['HS256'] });
   });
 
+  it('treats a banned account as a visitor (AD-6)', async () => {
+    jwtService.verify.mockReturnValue({ sub: 'acc-1', jti: 'j1', ims: 9e12 });
+    redis.get.mockImplementation((key: string) => Promise.resolve(key === 'banned:acc-1' ? '1' : null));
+    const { context, req } = makeContext('good');
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(req['accountId']).toBeUndefined();
+  });
+
   describe('fail closed on Redis errors (M3)', () => {
     it('never authenticates (leaves accountId unset) when the denylist check errors', async () => {
       jwtService.verify.mockReturnValue({ sub: 'acc-1', jti: 'tok-1', iat: 1000, exp: 999999999 });

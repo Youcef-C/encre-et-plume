@@ -75,6 +75,19 @@ describe('genre vocabulary (@encre-et-plume/shared)', () => {
 
 // ─── ProfilesService tests ─────────────────────────────────────────────────────
 
+describe('ProfilesService (AD-6)', () => {
+  const make = () => {
+    const prisma = { account: { findUnique: jest.fn() } };
+    return { prisma, svc: new ProfilesService(prisma as never, {} as never, {} as never, {} as never) };
+  };
+  it('a banned profile and its collections answer the same 404 as an unknown one', async () => {
+    const { prisma, svc } = make();
+    prisma.account.findUnique.mockResolvedValue({ id: 'u2', bannedAt: new Date(), profile: null });
+    await expect(svc.getBySlug('aya')).rejects.toThrow('Not Found');
+    await expect(svc.getCollections('aya')).rejects.toThrow('Not Found');
+  });
+});
+
 describe('ProfilesService', () => {
   let service: ProfilesService;
   let prisma: {

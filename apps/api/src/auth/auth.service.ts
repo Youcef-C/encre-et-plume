@@ -209,6 +209,8 @@ export class AuthService {
       });
     }
 
+    this.assertNotBanned(account);
+
     // BE-2 R2: bcrypt compare runs first (above) so we don't leak which check failed
     if (!account.emailVerifiedAt) {
       throw new ForbiddenException({
@@ -231,8 +233,18 @@ export class AuthService {
     };
   }
 
+  /** AD-6: no new session for a banned account (403 after the credentials were proven, so nothing leaks to a guesser). */
+  private assertNotBanned(account: Account): void {
+    if (account.bannedAt) {
+      throw new ForbiddenException({ statusCode: 403, message: "Ce compte a été suspendu par l'équipe d'Encre & Plume.", error: 'ACCOUNT_BANNED' });
+    }
+  }
+
   /** BE-4 R2: public seam so AuthController can issue a session token after email confirm. */
-  issueSessionToken(accountId: string): string {
+  async issueSessionToken(accountId: string): Promise<string> {
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) throw new UnauthorizedException();
+    this.assertNotBanned(account); // AD-6: a banned account that confirms its e-mail gets no session
     return this.signToken(accountId);
   }
 
@@ -243,6 +255,7 @@ export class AuthService {
   ): Promise<{ account: AccountSummary; token: string }> {
     const account = await this.prisma.account.findUnique({ where: { id: accountId } });
     if (!account) throw new UnauthorizedException();
+    this.assertNotBanned(account);
     const maxAge = rememberMe ? REMEMBER_ME_MAX_AGE_S : undefined;
     return { account: this.toSummary(account), token: this.signToken(accountId, maxAge) };
   }

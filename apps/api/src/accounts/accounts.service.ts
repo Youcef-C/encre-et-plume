@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserStatus } from '@encre-et-plume/shared';
 import { ACCOUNT_SEARCH_MAX, ADMIN_USERS_PAGE_SIZE, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
@@ -125,7 +125,7 @@ export class AccountsService {
       if (target.role === role) return toSummary(target);
 
       if (target.role === 'admin') {
-        const admins = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE role = 'admin' AND "deletedAt" IS NULL FOR UPDATE`;
+        const admins = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE role = 'admin' AND "deletedAt" IS NULL AND "bannedAt" IS NULL FOR UPDATE`;
         if (admins.length <= 1) throw new ConflictException('Impossible de retirer le dernier compte admin.');
       }
 
@@ -138,12 +138,13 @@ export class AccountsService {
   }
 
   /** AD-1: paginated user list for the admin console (role filter + name/email search). */
-  async listUsers(q: { role?: UserRole; search?: string; page?: number }): Promise<AdminUsersResponse> {
+  async listUsers(q: { role?: UserRole; status?: AdminUserStatus; search?: string; page?: number }): Promise<AdminUsersResponse> {
     const page = Math.max(1, Math.floor(q.page ?? 1) || 1);
     const search = (q.search ?? '').trim().slice(0, SEARCH_QUERY_MAX);
     const where = {
       deletedAt: null,
       ...(q.role ? { role: q.role } : {}),
+      ...(q.status ? { bannedAt: q.status === 'banned' ? { not: null } : null } : {}),
       ...(search
         ? { OR: [{ displayName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }] }
         : {}),
@@ -154,6 +155,7 @@ export class AccountsService {
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: (page - 1) * ADMIN_USERS_PAGE_SIZE,
         take: ADMIN_USERS_PAGE_SIZE,
+        include: { sanctions: { where: { type: 'ban', liftedAt: null }, take: 1, select: { reason: true } } }, // one indexed lookup per page row set, no N+1
       }),
       this.prisma.account.count({ where }),
     ]);
@@ -165,6 +167,9 @@ export class AccountsService {
         role: a.role as UserRole,
         slug: a.profileSlug,
         createdAt: a.createdAt.toISOString(),
+        status: a.bannedAt ? ('banned' as const) : ('active' as const),
+        banReason: a.bannedAt ? (a.sanctions[0]?.reason ?? null) : null,
+        bannedAt: a.bannedAt?.toISOString() ?? null,
       })),
       page,
       pageSize: ADMIN_USERS_PAGE_SIZE,

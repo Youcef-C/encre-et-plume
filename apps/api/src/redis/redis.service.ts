@@ -69,6 +69,28 @@ export class RedisService implements OnModuleDestroy {
     return this.client.incr(key);
   }
 
+  /** AD-6: strict writes for the ban flag and epoch: a Redis outage must fail the ban, never leave live sessions. */
+  async setOrThrow(key: string, value: string, ttl?: number): Promise<void> {
+    if (ttl) await this.client.set(key, value, 'EX', ttl);
+    else await this.client.set(key, value);
+  }
+
+  async delOrThrow(key: string): Promise<void> {
+    await this.client.del(key);
+  }
+
+  /** AD-6: every key matching a glob, via non-blocking SCAN (the ban-flag reconciliation sweep). Rethrows: a sweep must not pretend it saw nothing. */
+  async scanKeys(pattern: string): Promise<string[]> {
+    const out: string[] = [];
+    let cursor = '0';
+    do {
+      const [next, keys] = await this.client.scan(cursor, 'MATCH', pattern, 'COUNT', 500);
+      cursor = next;
+      out.push(...keys);
+    } while (cursor !== '0');
+    return out;
+  }
+
   async expire(key: string, ttl: number): Promise<void> {
     await this.client.expire(key, ttl).catch(() => {}); // fail-open
   }

@@ -75,12 +75,24 @@ export class ContentModerationService {
     }
   }
 
+  /**
+   * Drop the caches that would keep serving the old state of these works or illustrations: their own page (an
+   * illustration's collections), the chapter/planche lists and the 60 s public lists. Shared with AD-6's ban cascade.
+   */
+  async dropCaches(type: ContentType, ids: string[]): Promise<void> {
+    for (const id of ids) {
+      const target = await this.target(type, id);
+      if (!target) continue;
+      for (const slug of target.pageSlugs) await this.redis.del(`work:${slug}`);
+      if (type === 'work') await this.redis.delByPattern(`work:${target.pageSlugs[0]}:*`); // chapters + planches lists
+    }
+    if (ids.length) for (const pattern of PUBLIC_LIST_CACHES) await this.redis.delByPattern(pattern);
+  }
+
   private async sideEffects(type: ContentType, id: string, hidden: boolean, motif: string | null): Promise<void> {
     const target = await this.target(type, id);
     if (!target) return;
-    for (const slug of target.pageSlugs) await this.redis.del(`work:${slug}`);
-    if (type === 'work') await this.redis.delByPattern(`work:${target.pageSlugs[0]}:*`); // chapters + planches lists
-    for (const pattern of PUBLIC_LIST_CACHES) await this.redis.delByPattern(pattern);
+    await this.dropCaches(type, [id]);
 
     const message = hidden
       ? `${NOUN[type]} « ${target.title} » a été révoquée par l'équipe éditoriale : elle n'est plus visible du public, rien n'est supprimé.${motif ? ` Motif : ${motif}` : ''}`

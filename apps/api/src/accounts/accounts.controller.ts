@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type { AccountSearchResponse, AccountSummary, AdminUsersResponse, BirthdateResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { AccountsService } from './accounts.service';
+import { BansService } from './bans.service';
+import { BanDto, UnbanDto } from './dto/ban.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
@@ -79,7 +81,10 @@ export class AccountsController {
 @UseGuards(SessionGuard, RolesGuard)
 @Roles('admin')
 export class AdminUsersController {
-  constructor(private readonly accountsService: AccountsService) {}
+  constructor(
+    private readonly accountsService: AccountsService,
+    private readonly bans: BansService,
+  ) {}
 
   @Get()
   list(@Query() q: ListUsersQueryDto): Promise<AdminUsersResponse> {
@@ -89,5 +94,18 @@ export class AdminUsersController {
   @Patch(':id/role')
   changeRole(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: UpdateRoleDto): Promise<AccountSummary> {
     return this.accountsService.updateRole(id, dto.role, req.accountId, dto.reason);
+  }
+
+  // AD-6: admin only (the class-level @Roles); the actor is the session, never a body field.
+  @Post(':id/ban')
+  @HttpCode(204)
+  ban(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: BanDto): Promise<void> {
+    return this.bans.ban(req.accountId, id, dto);
+  }
+
+  @Post(':id/unban')
+  @HttpCode(204)
+  unban(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: UnbanDto): Promise<void> {
+    return this.bans.unban(req.accountId, id, dto);
   }
 }
