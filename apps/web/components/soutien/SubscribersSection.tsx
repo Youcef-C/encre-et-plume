@@ -5,9 +5,11 @@
 // of that section in the redesign tokens: the heading and its count line, the segment chips « Tous »,
 // « Nouveaux », « Mécènes », « À risque » with their counts (a toggle group, auto-applied), « Trié par :
 // contribution », then the table: avatar, name and handle (or the « Nouvel abonnement » / « À risque »
-// line), the tier badge (filled for the Mécène tier and above), « Depuis », « € / mois », « Message ».
+// line: the flag only, never its reason), the tier badge (filled for the Mécène tier and above), « Depuis »,
+// « € / mois », « Message ». The headline counts both predicates: who renews, whose access still runs.
 // Recorded deviations: inclusive copy (« Abonnés du projet » becomes « Abonnements du projet », the
-// « Abonné·e » column « Personne », « N abonné·es » « N personnes abonnées »); « contribution » has no ▾
+// « Abonné·e » column « Personne », « N abonné·es » « N personnes abonnées », plus « M avec un accès en
+// cours »); « contribution » has no ▾
 // (it is the only sort); « Voir les N abonné·es → » is the page's « Voir plus »; the « Par palier » card
 // with « rétention / churn » (drawn on the prototype's « Revenus › Aperçu », MR-5's) sits under the table
 // because the story asks for it here.
@@ -29,14 +31,10 @@ const FILTERS: { key: SubscriberFilter; label: string }[] = [
   { key: 'patrons', label: 'Mécènes' },
   { key: 'at_risk', label: 'À risque' },
 ];
-const RISK: Record<NonNullable<SubscriberRow['atRisk']>, string> = {
-  payment_failed: 'paiement échoué',
-  cancelling: 'annulation demandée',
-};
 
 const euros = (cents: number) => `${formatEuros(cents)} €`;
 const pct = (n: number) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
-const people = (n: number) => `${n} personne${n > 1 ? 's' : ''} abonnée${n > 1 ? 's' : ''}`;
+const people = (n: number) => `personne${n > 1 ? 's' : ''} abonnée${n > 1 ? 's' : ''}`;
 
 /** How long ago, the prototype's « 2 h », « 12 j », « 14 mois ». */
 export function durationSince(iso: string, now = Date.now()): string {
@@ -54,9 +52,10 @@ export default function SubscribersSection({ scope, scopeId, title }: { scope: S
   const [data, setData] = useOverride<SubscribersResponse | null>(feed.data);
   const metrics = useFetchState(() => api.getSubscriberMetrics(scope, scopeId), [scope, scopeId]);
   // The chips keep their counts while another segment loads.
-  const lastCounts = useRef<SubscribersResponse['counts'] | null>(null);
-  if (data) lastCounts.current = data.counts;
-  const counts = data?.counts ?? lastCounts.current;
+  const last = useRef<Pick<SubscribersResponse, 'counts' | 'totals'> | null>(null);
+  if (data) last.current = { counts: data.counts, totals: data.totals };
+  const counts = data?.counts ?? last.current?.counts ?? null;
+  const totals = data?.totals ?? last.current?.totals ?? null;
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
 
@@ -81,11 +80,21 @@ export default function SubscribersSection({ scope, scopeId, title }: { scope: S
         <h2 id="ep-roster-title" style={sectionTitle}>
           {heading}
         </h2>
-        {counts && (
-          <span style={{ fontSize: 13, color: 'var(--muted2)' }}>
-            {people(counts.all)}
-            {scope === 'project' ? ` à ${title}` : ''}
-          </span>
+        {totals && (
+          // Both predicates, labelled: the subscriptions that renew, and those whose access still runs.
+          <Parts
+            peers
+            items={[
+              <>
+                <b>{totals.recurring}</b> {people(totals.recurring)}
+                {scope === 'project' ? ` à ${title}` : ''}
+              </>,
+              <>
+                <b>{totals.withAccess}</b> avec un accès en cours
+              </>,
+            ]}
+            style={{ fontSize: 13 }}
+          />
         )}
       </div>
 
@@ -237,7 +246,8 @@ function RosterRow({ row: r }: { row: SubscriberRow }) {
               <b style={{ fontSize: 14 }}>{name}</b>
             )}
             {r.atRisk ? (
-              <Parts items={['À risque', RISK[r.atRisk]]} style={{ fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }} />
+              // The flag only: why (a refused card, a cancel) stays the supporter's (data minimisation).
+              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>À risque</span>
             ) : r.isNew ? (
               <Parts items={['Nouvel abonnement', r.supporter ? `@${r.supporter.slug}` : null]} style={{ fontSize: 12, color: 'var(--red-text)' }} />
             ) : (

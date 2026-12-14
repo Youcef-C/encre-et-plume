@@ -22,7 +22,7 @@ import { DonationsController } from './donations.controller';
 import { SubscribersService } from './subscribers.service';
 import { SubscribersController } from './subscribers.controller';
 import { QueueService } from '../queue/queue.service';
-import { SUBSCRIPTION_LAPSE_JOB } from '../queue/processors/stripe-events.processor';
+import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
 import type { PaymentProvider } from './payment-provider';
 
 /**
@@ -60,16 +60,15 @@ export class PaymentsModule implements OnModuleInit {
   ) {}
 
   /**
-   * MR-4: the fake provider never renews nor ends a subscription, so its clock is a repeatable job that
-   * ends the lapsed ones (BullMQ dedupes the repeatable, API and worker both register it). A real
-   * provider's own events do that instead.
+   * MR-4: the fake provider charges no card, so its renewals are a repeatable job (BullMQ dedupes the
+   * repeatable; API and worker both register it). A real provider's own renewal events do that instead.
    */
   async onModuleInit(): Promise<void> {
     if (!this.provider.simulated) return;
     try {
-      await this.queue.schedule('stripe-events', SUBSCRIPTION_LAPSE_JOB, {}, { pattern: '*/5 * * * *' });
+      await this.queue.schedule('stripe-events', SUBSCRIPTION_RENEWAL_JOB, {}, { pattern: '*/5 * * * *' });
     } catch {
-      // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy end on the
+      // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy renewal on the
       // supporter's own reads and new checkouts still applies.
     }
   }

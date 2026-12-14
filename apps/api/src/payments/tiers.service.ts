@@ -10,7 +10,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
-import { heldSubscription, liveSubscription } from './entitlement';
+import { heldSubscription, isRecurring } from './entitlement';
 import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
 
 /** MR-1 « Paliers & récompenses »: public read, scope-owner CRUD. Every write answers the refreshed list. */
@@ -33,7 +33,7 @@ export class TiersService {
     const counts = tiers.length
       ? await this.prisma.subscription.groupBy({
           by: ['tierId'],
-          where: { tierId: { in: tiers.map((t) => t.id) }, ...liveSubscription() },
+          where: { tierId: { in: tiers.map((t) => t.id) }, ...isRecurring() },
           _count: { _all: true },
         })
       : [];
@@ -41,7 +41,7 @@ export class TiersService {
     const mine = viewerId
       ? await this.prisma.subscription.findMany({
           where: { supporterId: viewerId, scope, scopeId, ...heldSubscription() },
-          select: { id: true, tierId: true, status: true },
+          select: { id: true, tierId: true, status: true, currentPeriodEnd: true },
         })
       : [];
     // MR-4: the one the supporter holds (renewing, failing, or cancelled while it runs) over an open checkout.
@@ -51,7 +51,12 @@ export class TiersService {
       scope,
       scopeId,
       canEdit: !!viewerId && viewerId === target.ownerId,
-      mySubscription: my && { id: my.id, tierId: my.tierId, status: my.status as SubscriptionStatus },
+      mySubscription: my && {
+        id: my.id,
+        tierId: my.tierId,
+        status: my.status as SubscriptionStatus,
+        access: my.status !== 'pending' && !!my.currentPeriodEnd && my.currentPeriodEnd > new Date(),
+      },
       acceptsDonations: target.ownerId !== null,
       tiers: tiers.map((t) => ({
         id: t.id,

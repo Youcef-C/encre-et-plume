@@ -7,16 +7,19 @@
 // the actions the story names: « Changer de palier » (the scope's tiers as the chooser's option cards) and
 // « Annuler l'abonnement » (two steps: outline, then the red confirm in a dialog saying access runs to the
 // period end). A cancelled subscription still running can be resumed; an ended one offers to subscribe
-// again. Live wiring: GET /me/subscriptions, PATCH /subscriptions/:id, POST …/cancel and …/resume.
+// again. A tier change is priced BEFORE the supporter commits (C. conso L221-5 / L221-14): the preview's
+// amount is on the confirm button (« Payer 4,50 € et changer de palier »); a downgrade waits for the period
+// end (« Palier X à partir du … », cancellable); a payment the bank wants confirmed (DSP2) goes to its page.
+// Live wiring: GET /me/subscriptions, GET …/tier-change, PATCH /subscriptions/:id, POST …/cancel, …/resume.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { MySubscriptionItem, SupportTiersResponse } from '@encre-et-plume/shared';
+import type { MySubscriptionItem, SupportTierDto, SupportTiersResponse, TierChangePreview } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import { useScrollLock } from '../../lib/useScrollLock';
-import { formatEuros } from '../../lib/work';
+import { formatCentsAmount, formatEuros } from '../../lib/work';
 import { formatPublishedDate as longDate } from '../../lib/illustration';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import { dotAvatar } from '../oeuvre/Sidebar';
@@ -25,6 +28,7 @@ import Parts from '../Parts';
 import '../revenus/revenus.css';
 
 const euros = (cents: number) => `${formatEuros(cents)} €`;
+const amount = (cents: number) => `${formatCentsAmount(cents)} €`;
 const ended = (s: MySubscriptionItem) => s.status === 'cancelled' && (!s.currentPeriodEnd || new Date(s.currentPeriodEnd).getTime() <= Date.now());
 const note: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' };
 const rowBtn: React.CSSProperties = { fontSize: 12, padding: '8px 14px', minHeight: 44 };
@@ -38,7 +42,7 @@ const badge = (tone: 'muted' | 'red'): React.CSSProperties => ({
   whiteSpace: 'nowrap',
 });
 
-export default function MesAbonnementsClient() {
+export default function MesAbonnementsClient({ palier }: { /** ?palier=ok|annule: back from a payment confirmation. */ palier?: string } = {}) {
   const { account, loading: sessionLoading } = useSession();
   const feed = useFetchState(() => (account ? api.getMySubscriptions() : Promise.resolve(null)), [account?.id]);
   // The next pages and the row edits layer over the fetched page; a refetch drops them.
@@ -87,6 +91,14 @@ export default function MesAbonnementsClient() {
         <h1 className="ep-page-title">Mes abonnements</h1>
         <p style={{ margin: 0, fontSize: 14, color: 'var(--muted)' }}>Les œuvres et les artistes que vous soutenez chaque mois.</p>
       </header>
+
+      {(palier === 'ok' || palier === 'annule') && (
+        <p role="status" style={{ background: 'var(--surface)', borderRadius: 4, padding: '13px 17px', margin: 0, fontSize: 13, fontWeight: 700 }}>
+          {palier === 'ok'
+            ? "Paiement confirmé : votre nouveau palier s'affiche dès sa prise en compte."
+            : 'Paiement annulé : votre palier ne change pas.'}
+        </p>
+      )}
 
       {feed.state === 'error' ? (
         <div role="alert" style={{ background: 'var(--surface)', borderRadius: 4, padding: '28px 16px', textAlign: 'center' }}>
@@ -175,6 +187,8 @@ function SubscriptionRow({
   const [error, setError] = useState<string | null>(null);
   const over = ended(sub);
   const until = sub.currentPeriodEnd ? longDate(sub.currentPeriodEnd) : '';
+  // The paid period ended and the renewal is on its way (the provider charges shortly after the end).
+  const renewing = sub.status === 'active' && (!sub.currentPeriodEnd || new Date(sub.currentPeriodEnd).getTime() <= Date.now());
 
   async function resume() {
     setPending(true);
@@ -189,7 +203,7 @@ function SubscriptionRow({
 
   const cover: React.CSSProperties =
     sub.scope === 'profile'
-      ? dotAvatar(44, null)
+      ? dotAvatar(44, sub.avatar)
       : { width: 44, height: 44, flex: 'none', borderRadius: 4, border: '1px solid var(--line)', background: 'var(--hatch-fill)' };
 
   return (
@@ -213,13 +227,18 @@ function SubscriptionRow({
         <Parts items={[sub.tier.name, sub.startedAt ? `Depuis le ${longDate(sub.startedAt)}` : null]} style={{ fontSize: 13 }} />
         <p style={{ ...note, color: sub.status === 'past_due' ? 'var(--red-text)' : 'var(--muted)' }}>
           {sub.status === 'active'
-            ? `Prochain prélèvement le ${until}`
+            ? renewing
+              ? 'Renouvellement en cours'
+              : `Prochain prélèvement le ${until}`
             : sub.status === 'past_due'
               ? "Le dernier prélèvement n'est pas passé : votre banque l'a refusé. Le prestataire réessaie dans les prochains jours ; vous pouvez aussi annuler."
               : over
                 ? `Terminé le ${until}`
                 : `Accès jusqu'au ${until}, sans nouveau prélèvement`}
         </p>
+        {sub.status === 'active' && sub.nextTier && !renewing && (
+          <p style={{ ...note, color: 'var(--ink)', fontWeight: 700 }}>{`Palier ${sub.nextTier.name} à partir du ${until}`}</p>
+        )}
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
           {sub.status === 'active' && (
             <button type="button" onClick={onChange} className="ep-btn-secondary" style={rowBtn}>
@@ -332,8 +351,11 @@ function CancelDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; onClo
 function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; onClose: () => void; onDone: (item: MySubscriptionItem) => void }) {
   const [page, setPage] = useState<SupportTiersResponse | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [preview, setPreview] = useState<TierChangePreview | null>(null);
   const [pending, setPending] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const until = sub.currentPeriodEnd ? longDate(sub.currentPeriodEnd) : '';
 
   useEffect(() => {
     let live = true;
@@ -346,19 +368,50 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
     };
   }, [sub.scope, sub.scopeId]);
 
-  const chosen = page?.tiers.find((t) => t.id === selected) ?? null;
+  // The price BEFORE any commitment: each choice is priced by the server (the provider's own computation).
+  useEffect(() => {
+    if (!selected) return;
+    let live = true;
+    setPreview(null);
+    setError(null);
+    api
+      .previewTierChange(sub.id, selected)
+      .then((p) => live && setPreview(p))
+      .catch((e) => live && setError(apiErrorMessage(e, 'Le montant ne peut pas être calculé. Réessayez.')));
+    return () => {
+      live = false;
+    };
+  }, [sub.id, selected]);
+
+  // While a downgrade is scheduled: keep the current tier (cancels it) or pick another lower one; an
+  // upgrade waits until the current tier is kept (the server says so too).
+  const choices: SupportTierDto[] = (page?.tiers ?? []).filter((t) => !sub.nextTier || (t.priceCents <= sub.tier.priceCents && t.id !== sub.nextTier.id));
 
   async function confirm() {
-    if (!chosen) return;
+    if (!preview || !selected) return;
     setPending(true);
     setError(null);
     try {
-      onDone(await api.changeSubscriptionTier(sub.id, chosen.id));
+      const res = await api.changeSubscriptionTier(sub.id, selected, preview.prorationDate);
+      if (res.confirmUrl) {
+        setRedirecting(true);
+        window.location.assign(res.confirmUrl);
+        return;
+      }
+      onDone(res.subscription);
     } catch (e) {
       setError(apiErrorMessage(e, "Le palier n'a pas pu changer. Réessayez."));
       setPending(false);
     }
   }
+
+  const cta = !preview
+    ? 'Valider le changement'
+    : preview.when === 'now'
+      ? `Payer ${amount(preview.amountDueCents)} et changer de palier`
+      : preview.when === 'renewal'
+        ? `Changer de palier le ${until}`
+        : `Garder le palier ${sub.tier.name}`;
 
   return (
     <Dialog
@@ -370,8 +423,8 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={{ ...footerBtn, minHeight: 44 }}>
             Annuler
           </button>
-          <button type="button" onClick={() => void confirm()} disabled={pending || !chosen} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
-            Valider le changement
+          <button type="button" onClick={() => void confirm()} disabled={pending || !preview} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
+            {cta}
           </button>
         </>
       }
@@ -379,6 +432,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
       <p style={{ ...note, color: 'var(--ink)' }}>
         <b>{sub.scopeTitle}</b>
       </p>
+      {sub.nextTier && <p style={{ ...note, color: 'var(--ink)' }}>{`Passage au palier ${sub.nextTier.name} prévu le ${until}.`}</p>}
       {!page && !error && (
         <p role="status" style={note}>
           Chargement des paliers…
@@ -386,8 +440,8 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
       )}
       {page && (
         <div role="group" aria-label="Paliers" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-          {page.tiers.map((t) =>
-            t.id === sub.tier.id ? (
+          {choices.map((t) =>
+            t.id === sub.tier.id && !sub.nextTier ? (
               <div key={t.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <TierOption tier={t} selected={false} />
                 <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted2)' }}>Votre palier</span>
@@ -398,11 +452,19 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
           )}
         </div>
       )}
-      {chosen && (
+      {sub.nextTier && <p style={note}>Pour monter de palier, gardez d&apos;abord votre palier actuel.</p>}
+      {preview && (
         <p style={note}>
-          {chosen.priceCents > sub.tier.priceCents
-            ? `La différence pour la période en cours est prélevée maintenant, au prorata. Le prochain prélèvement sera de ${euros(chosen.priceCents)}.`
-            : `Le nouveau palier s'applique tout de suite. Le mois en cours n'est ni remboursé ni crédité ; le prochain prélèvement sera de ${euros(chosen.priceCents)}.`}
+          {preview.when === 'now'
+            ? `${amount(preview.amountDueCents)} pour la période en cours, prélevés maintenant : la différence de prix jusqu'au ${until}, au prorata. Le prochain prélèvement sera de ${euros(preview.tier.priceCents)}.`
+            : preview.when === 'renewal'
+              ? `Vous gardez le palier ${sub.tier.name} et ses récompenses jusqu'au ${until}. Rien n'est prélevé maintenant ; à partir du ${until} : palier ${preview.tier.name}, ${euros(preview.tier.priceCents)} par mois.`
+              : `Le passage prévu est annulé : vous gardez le palier ${sub.tier.name}, ${euros(sub.tier.priceCents)} par mois.`}
+        </p>
+      )}
+      {redirecting && (
+        <p role="status" style={{ ...note, color: 'var(--ink)', fontWeight: 700 }}>
+          Votre banque demande une confirmation du paiement : redirection vers sa page…
         </p>
       )}
       {error && (

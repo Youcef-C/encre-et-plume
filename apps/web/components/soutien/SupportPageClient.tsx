@@ -230,9 +230,13 @@ export default function SupportPageClient({
 
       {held && myTier && paiement !== 'ok' && (
         <p style={{ ...panel, margin: 0, fontSize: 13, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          <span>
-            Vous soutenez {loaded?.title} : palier <b>{myTier.name}</b>, {tierPrice(myTier.priceCents)} par mois.
-          </span>
+          {mine?.access ? (
+            <span>
+              Vous soutenez {loaded?.title} : palier <b>{myTier.name}</b>, {tierPrice(myTier.priceCents)} par mois.
+            </span>
+          ) : (
+            <span>Le dernier paiement de votre abonnement n&apos;est pas passé : l&apos;accès est suspendu.</span>
+          )}
           <Link href="/mes-abonnements" className="ep-btn-secondary" style={{ fontSize: 12, padding: '8px 14px', minHeight: 44, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
             Gérer mon abonnement
           </Link>

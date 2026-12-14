@@ -3,6 +3,8 @@ import MesAbonnementsClient from '../../components/abonnements/MesAbonnementsCli
 
 export const metadata = { title: 'Mes abonnements', robots: { index: false, follow: false } };
 
-export default function MesAbonnementsPage() {
-  return <MesAbonnementsClient />;
+export default async function MesAbonnementsPage({ searchParams }: { searchParams: Promise<{ palier?: string }> }) {
+  // ?palier=ok|annule: back from the page where the bank confirmed (or not) an upgrade's payment.
+  const { palier } = await searchParams;
+  return <MesAbonnementsClient palier={palier} />;
 }

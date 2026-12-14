@@ -39,7 +39,7 @@ describe('currentMonthlyCents / goalDto', () => {
     prisma.subscription.groupBy.mockResolvedValue([{ tierId: 'a', _count: { _all: 2 } }, { tierId: 'b', _count: { _all: 1 } }]);
     prisma.supportTier.findMany.mockResolvedValue([{ id: 'a', priceCents: 300 }, { id: 'b', priceCents: 1200 }]);
     expect(await currentMonthlyCents(prisma as never, 'project', 'work-1')).toBe(1800);
-    expect(prisma.subscription.groupBy.mock.calls[0][0].where).toEqual({ scope: 'project', scopeId: 'work-1', status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } });
+    expect(prisma.subscription.groupBy.mock.calls[0][0].where).toEqual({ scope: 'project', scopeId: 'work-1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }); // isRecurring
     expect(goalDto({ id: 'g', title: 't', description: '', targetCents: 3600 }, 1800).pct).toBe(50);
     expect(goalDto({ id: 'g', title: 't', description: '', targetCents: 1000 }, 1800).pct).toBe(100);
   });

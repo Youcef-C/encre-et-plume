@@ -75,10 +75,26 @@ test.describe('MR-4 subscriptions management', () => {
     const change = fan.page.getByRole('dialog', { name: 'Changer de palier' });
     await expect(change.getByText('Votre palier')).toBeVisible();
     await change.getByRole('button', { name: /^Mécène, 12 € \/ mois/ }).click();
-    await expect(change.getByText(/La différence pour la période en cours est prélevée maintenant, au prorata/)).toBeVisible();
-    await change.getByRole('button', { name: 'Valider le changement' }).click();
+    // The price is stated BEFORE commitment, and the button names the payment obligation.
+    await expect(change.getByText(/pour la période en cours, prélevés maintenant/)).toBeVisible();
+    await change.getByRole('button', { name: /^Payer [\d,]+ € et changer de palier$/ }).click();
     await expect(change).toBeHidden();
     await expect(row.getByText('12 € / mois')).toBeVisible();
+
+    // A downgrade waits for the period end (perks kept), and can be cancelled meanwhile.
+    await row.getByRole('button', { name: 'Changer de palier' }).click();
+    await change.getByRole('button', { name: /^Soutien, 3 € \/ mois/ }).click();
+    await expect(change.getByText(/Vous gardez le palier Mécène et ses récompenses jusqu'au/)).toBeVisible();
+    await change.getByRole('button', { name: /^Changer de palier le / }).click();
+    await expect(change).toBeHidden();
+    await expect(row.getByText(/^Palier Soutien à partir du /)).toBeVisible();
+    await expect(row.getByText('12 € / mois')).toBeVisible();
+    await row.getByRole('button', { name: 'Changer de palier' }).click();
+    await expect(change.getByText(/^Passage au palier Soutien prévu le /)).toBeVisible();
+    await change.getByRole('button', { name: /^Mécène, 12 € \/ mois/ }).click();
+    await change.getByRole('button', { name: 'Garder le palier Mécène' }).click();
+    await expect(change).toBeHidden();
+    await expect(row.getByText(/à partir du/)).toHaveCount(0);
 
     // Cancel: the dialog says access runs to the period end; the cancelled state; no second subscription.
     await row.getByRole('button', { name: "Annuler l'abonnement" }).click();
@@ -94,12 +110,13 @@ test.describe('MR-4 subscriptions management', () => {
     const again = await fan.page.request.post(`${API}/subscriptions`, { data: { scope: 'profile', scopeId: me.userId, tierId: tiers.tiers[0].id } });
     expect(again.status()).toBe(409);
 
-    // The owner's roster: the supporter on « Mécène », flagged « À risque » (cancellation pending), with a text label.
+    // The owner's roster: the supporter on « Mécène », flagged « À risque » with a text label, never the reason.
     await owner.page.goto(`/soutenir/profil/${OWNER_SLUG}`);
     await expect(owner.page.getByRole('heading', { name: 'Abonnements à votre profil' })).toBeVisible();
     const table = owner.page.getByRole('table', { name: 'Abonnements à votre profil' });
     const fanRow = table.getByRole('row').filter({ hasText: 'Mécène' });
-    await expect(fanRow).toContainText('À risque annulation demandée');
+    await expect(fanRow).toContainText('À risque');
+    await expect(fanRow).not.toContainText('annulation');
     await expect(fanRow).toContainText('12 €');
     await expect(table.getByRole('columnheader', { name: '€ / mois' })).toHaveAttribute('aria-sort', 'descending');
     const segments = owner.page.getByRole('group', { name: 'Segments' });

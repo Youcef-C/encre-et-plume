@@ -55,7 +55,7 @@ describe('TiersService', () => {
       });
       expect(prisma.subscription.groupBy).toHaveBeenCalledWith({
         by: ['tierId'],
-        where: { tierId: { in: ['t1', 't2'] }, status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } },
+        where: { tierId: { in: ['t1', 't2'] }, status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }, // isRecurring: a cancel stops counting
         _count: { _all: true },
       });
       expect(res).toEqual({
@@ -74,14 +74,14 @@ describe('TiersService', () => {
     it('canEdit for the scope owner; the viewer\'s own subscription, a held one (MR-4: renewing, failing, or cancelled while it runs) preferred over pending', async () => {
       const { prisma, service } = makeDeps();
       prisma.subscription.findMany.mockResolvedValue([
-        { id: 's-p', tierId: 't1', status: 'pending' },
-        { id: 's-a', tierId: 't2', status: 'cancelled' },
+        { id: 's-p', tierId: 't1', status: 'pending', currentPeriodEnd: null },
+        { id: 's-a', tierId: 't2', status: 'cancelled', currentPeriodEnd: new Date(Date.now() + 86_400_000) },
       ]);
       const owner = await service.list('acc-owner', 'project', 'work-1');
       expect(owner.canEdit).toBe(true);
       const fan = await service.list('acc-fan', 'project', 'work-1');
       expect(fan.canEdit).toBe(false);
-      expect(fan.mySubscription).toEqual({ id: 's-a', tierId: 't2', status: 'cancelled' });
+      expect(fan.mySubscription).toEqual({ id: 's-a', tierId: 't2', status: 'cancelled', access: true });
       expect(prisma.subscription.findMany).toHaveBeenCalledWith({
         where: {
           supporterId: 'acc-fan',
@@ -89,7 +89,7 @@ describe('TiersService', () => {
           scopeId: 'work-1',
           OR: [{ status: { in: ['pending', 'active', 'past_due'] } }, { status: 'cancelled', currentPeriodEnd: { gt: expect.any(Date) } }],
         },
-        select: { id: true, tierId: true, status: true },
+        select: { id: true, tierId: true, status: true, currentPeriodEnd: true },
       });
     });
 

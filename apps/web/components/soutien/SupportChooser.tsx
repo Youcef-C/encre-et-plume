@@ -130,9 +130,13 @@ export default function SupportChooser({
             <p style={note}>Aucun palier proposé pour l&apos;instant.</p>
           ) : active ? (
             <>
-              <p style={note}>
-                Vous soutenez cette œuvre : palier <b style={{ color: 'var(--ink)' }}>{active.name}</b>, {tierPrice(active.priceCents)} par mois.
-              </p>
+              {mine?.access ? (
+                <p style={note}>
+                  Vous soutenez cette œuvre : palier <b style={{ color: 'var(--ink)' }}>{active.name}</b>, {tierPrice(active.priceCents)} par mois.
+                </p>
+              ) : (
+                <p style={note}>Le dernier paiement de votre abonnement n&apos;est pas passé : l&apos;accès est suspendu.</p>
+              )}
               <Link href="/mes-abonnements" style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>
                 Gérer mon abonnement
               </Link>

@@ -30,6 +30,8 @@ export interface MySubscriptionDto {
   id: string;
   tierId: string;
   status: SubscriptionStatus;
+  /** MR-4: the paid period still runs (chapters and perks open); false for a failing one past its end. */
+  access: boolean;
 }
 
 /** GET /support/tiers?scope=&id= */
@@ -190,13 +192,18 @@ export interface SubscriberRow {
   monthlyCents: number;
   /** Started within NEW_SUBSCRIBER_DAYS. */
   isNew: boolean;
-  /** « À risque »: the last payment failed, or the supporter cancelled (access runs to the period end). */
-  atRisk: 'payment_failed' | 'cancelling' | null;
+  /**
+   * « À risque »: the last payment failed, or the supporter cancelled (access runs to the period end). The
+   * reason stays with the supporter (data minimisation): the creator sees the flag only.
+   */
+  atRisk: boolean;
 }
 
 export interface SubscribersResponse {
   /** Every segment's size, for the chips. */
   counts: Record<SubscriberFilter, number>;
+  /** The headline: subscriptions that renew (« personnes abonnées ») and those whose access still runs. */
+  totals: { recurring: number; withAccess: number };
   /** Sorted by contribution (€ / mois), highest first. */
   items: SubscriberRow[];
   nextCursor: string | null;
@@ -222,6 +229,10 @@ export interface MySubscriptionItem {
   /** The scope's support page on the web; null when the work is gone (the subscription still lists, to be cancelled). */
   scopePath: string | null;
   tier: { id: string; name: string; priceCents: number };
+  /** A downgrade scheduled for the next renewal (« Palier X à partir du … »). */
+  nextTier: { id: string; name: string; priceCents: number } | null;
+  /** The creator's avatar for a profile subscription; null for a work (its cover placeholder). */
+  avatar: string | null;
   status: Exclude<SubscriptionStatus, 'pending'>;
   startedAt: string | null;
   /** Paid until: the next renewal while active, the end of access once cancelled. */
@@ -234,7 +245,30 @@ export interface MySubscriptionsResponse {
   nextCursor: string | null;
 }
 
-/** PATCH /subscriptions/:id — an upgrade is charged pro rata at once, a downgrade applies at once, unprorated. */
+/**
+ * GET /subscriptions/:id/tier-change?tierId= — what a tier change does BEFORE the supporter commits
+ * (Code de la consommation L221-5 / L221-14: the price is stated before any payment obligation).
+ * - `now`: an upgrade, the difference for the rest of the paid period charged at once (`amountDueCents`);
+ * - `renewal`: a downgrade, nothing charged, the new tier and price from the next renewal (`effectiveAt`);
+ * - `keep`: the current tier again, which cancels the downgrade already scheduled.
+ */
+export interface TierChangePreview {
+  tier: { id: string; name: string; priceCents: number };
+  when: 'now' | 'renewal' | 'keep';
+  amountDueCents: number;
+  effectiveAt: string | null;
+  /** Sent back with the PATCH: the charge is computed at this instant, so it is the amount shown. */
+  prorationDate: number;
+}
+
+/** PATCH /subscriptions/:id — an upgrade needs the `prorationDate` of the preview the supporter saw. */
 export interface ChangeSubscriptionTierRequest {
   tierId: string;
+  prorationDate?: number;
+}
+
+export interface ChangeSubscriptionTierResponse {
+  subscription: MySubscriptionItem;
+  /** The bank asks the supporter to confirm the upgrade's payment (DSP2 strong authentication): go there. */
+  confirmUrl: string | null;
 }

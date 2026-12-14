@@ -1702,9 +1702,10 @@ model SupportTier {
   popular       Boolean        @default(false) // « POPULAIRE » (at most one per scope, service-enforced)
   order         Int            @default(0)
   // Soft delete: subscriptions (and the earnings behind them) keep pointing at the tier they paid for.
-  deletedAt     DateTime?
-  createdAt     DateTime       @default(now())
-  subscriptions Subscription[]
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  subscriptions     Subscription[] @relation("SubscriptionTier")
+  nextSubscriptions Subscription[] @relation("SubscriptionNextTier") // MR-4: downgrades scheduled to it
 
   @@index([scope, scopeId, order])
 }
@@ -1715,8 +1716,10 @@ model Subscription {
   supporter        Account     @relation(fields: [supporterId], references: [id])
   scope            String // 'project' | 'profile'
   scopeId          String      @db.Uuid
-  tierId           String      @db.Uuid
-  tier             SupportTier @relation(fields: [tierId], references: [id])
+  tierId           String       @db.Uuid
+  tier             SupportTier  @relation("SubscriptionTier", fields: [tierId], references: [id])
+  nextTierId       String?      @db.Uuid // MR-4: a downgrade, applied by the next renewal
+  nextTier         SupportTier? @relation("SubscriptionNextTier", fields: [nextTierId], references: [id])
   status           String      @default("pending") // pending (checkout open) | active | past_due (renewal failed) | cancelled (MR-4)
   providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
   checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
@@ -1730,6 +1733,7 @@ model Subscription {
   @@index([supporterId, scope, scopeId])
   @@index([tierId, status])
   @@index([scope, scopeId, status])
+  @@index([nextTierId])
 }
 
 // Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction

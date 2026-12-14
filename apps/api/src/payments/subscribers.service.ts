@@ -11,7 +11,7 @@ import {
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
-import { liveSubscription } from './entitlement';
+import { hasAccess, isRecurring } from './entitlement';
 
 const DAY_MS = 24 * 3600 * 1000;
 // ponytail: offset paging (the sort is on the tier's price, a relation); keyset on (price, id) if a
@@ -52,7 +52,8 @@ const pct = (x: number) => Math.round(x * 1000) / 10;
 /**
  * MR-4 « Abonnements du projet »: the scope owner's roster, its segments and its retention. The population
  * is every subscription whose paid period still runs plus the failing ones the provider is retrying
- * (« À risque : paiement échoué »), so a supporter about to be lost is visible before they are.
+ * (« À risque »), so a supporter about to be lost is visible before they are. The headline counts both
+ * predicates (entitlement.ts): the subscriptions that renew, and those whose access still runs.
  */
 @Injectable()
 export class SubscribersService {
@@ -70,8 +71,10 @@ export class SubscribersService {
     const where = segments(q.scope, q.id, patronTierIds(tiers));
     const offset = Number(q.cursor ?? 0);
 
-    const [counts, rows, hidden] = await Promise.all([
+    const [counts, recurring, withAccess, rows, hidden] = await Promise.all([
       Promise.all(SUBSCRIBER_FILTERS.map((f) => this.prisma.subscription.count({ where: where[f] }))),
+      this.prisma.subscription.count({ where: { scope: q.scope, scopeId: q.id, ...isRecurring() } }),
+      this.prisma.subscription.count({ where: { scope: q.scope, scopeId: q.id, ...hasAccess() } }),
       this.prisma.subscription.findMany({
         where: where[q.filter ?? 'all'],
         orderBy: [{ tier: { priceCents: 'desc' } }, { startedAt: 'asc' }, { id: 'asc' }],
@@ -89,6 +92,7 @@ export class SubscribersService {
     const newSince = Date.now() - NEW_SUBSCRIBER_DAYS * DAY_MS;
     return {
       counts: Object.fromEntries(SUBSCRIBER_FILTERS.map((f, i) => [f, counts[i]])) as SubscribersResponse['counts'],
+      totals: { recurring, withAccess },
       items: rows.map((r): SubscriberRow => {
         const shown = !r.supporter.deletedAt && !hidden.has(r.supporterId);
         const since = r.startedAt ?? new Date(0);
@@ -100,7 +104,8 @@ export class SubscribersService {
           since: since.toISOString(),
           monthlyCents: r.tier.priceCents,
           isNew: since.getTime() >= newSince,
-          atRisk: r.status === 'past_due' ? 'payment_failed' : r.status === 'cancelled' ? 'cancelling' : null,
+          // The flag only: why (a refused card, a cancel) stays the supporter's (data minimisation).
+          atRisk: r.status === 'past_due' || r.status === 'cancelled',
         };
       }),
       nextCursor: rows.length === PAGE ? String(offset + PAGE) : null,
@@ -156,7 +161,8 @@ export class SubscribersService {
 
 /** The four segments' filters. */
 function segments(scope: SupportScope, scopeId: string, patronIds: string[]): Record<SubscriberFilter, Prisma.SubscriptionWhereInput> {
-  const all = { scope, scopeId, OR: [liveSubscription(), { status: 'past_due' }] };
+  // Everyone with access, plus the failing ones the provider still retries (« À risque » before they leave).
+  const all = { scope, scopeId, OR: [hasAccess(), { status: 'past_due' }] };
   return {
     all,
     new: { ...all, startedAt: { gte: new Date(Date.now() - NEW_SUBSCRIBER_DAYS * DAY_MS) } },

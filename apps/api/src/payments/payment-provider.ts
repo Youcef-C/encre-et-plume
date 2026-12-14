@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 
@@ -49,12 +49,33 @@ export interface TierChangeInput {
   amountCents: number; // the new monthly price
   label: string;
   /**
-   * Upgrade: the difference for the rest of the paid period is invoiced and charged NOW (or nothing
-   * changes: a refused card is a 402). Downgrade: no proration at all, the paid period is neither refunded
-   * nor credited and the next renewal bills the new price.
+   * Upgrade: the difference for the rest of the paid period is charged NOW (the bank may ask the supporter
+   * to confirm: DSP2 strong authentication). Otherwise (a downgrade scheduled, or cancelled): nothing is
+   * charged, the next renewal bills `amountCents`.
    */
   prorate: boolean;
+  /** Unix seconds: the instant the proration is computed at, the one the supporter saw (preview). */
+  prorationDate: number;
+  /** The price paid for the current period and where it ends (the fake computes the proration from them). */
+  currentAmountCents: number;
+  periodEnd: number;
+  /** Web path the provider's confirmation page sends the supporter back to. */
+  returnPath: string;
 }
+
+/** An upgrade's charge went through, or the bank wants the supporter to confirm it on the provider's page. */
+export type TierChangeOutcome = { status: 'applied' } | { status: 'requires_confirmation'; confirmUrl: string; sessionId: string };
+
+/** The fake's proration (Stripe prorates the same way, to the second): the price difference over the rest of the period. */
+export function simulatedProration(i: Pick<TierChangeInput, 'amountCents' | 'currentAmountCents' | 'periodEnd' | 'prorationDate'>): number {
+  return Math.max(0, Math.round(((i.amountCents - i.currentAmountCents) * Math.max(0, i.periodEnd - i.prorationDate)) / (30 * 24 * 3600)));
+}
+
+/**
+ * The fake's strong authentication: from 30 € the bank asks the supporter to confirm (the DSP2 low-value
+ * exemption ends there), so the « confirmation requise » path is walkable without a card.
+ */
+export const SIMULATED_SCA_FROM_CENTS = 3000;
 
 export interface PaymentProvider {
   /** The local fake: no money moves. */
@@ -72,8 +93,10 @@ export interface PaymentProvider {
   cancelSubscription(providerRef: string, opts: { atPeriodEnd: boolean }): Promise<void>;
   /** MR-4: undo a cancel at the period end, while that period still runs. */
   resumeSubscription(providerRef: string): Promise<void>;
+  /** MR-4: what a tier change charges now (an upgrade's proration at `prorationDate`; 0 otherwise). */
+  previewTierChange(input: TierChangeInput): Promise<{ amountDueCents: number }>;
   /** MR-4: the tier change (see TierChangeInput.prorate); the upgrade's charge comes back as `invoice.paid`. */
-  changeSubscriptionTier(input: TierChangeInput): Promise<void>;
+  changeSubscriptionTier(input: TierChangeInput): Promise<TierChangeOutcome>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
   /** Fake only: signs a payload the way the provider does, so it can enter the real webhook path. */
@@ -87,7 +110,21 @@ export function webOrigin(env: Env = process.env): string {
   return (env['WEB_ORIGIN'] ?? 'http://localhost:3000').split(',')[0].trim();
 }
 
+const logger = new Logger('PaymentProvider');
+
 export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentProvider {
+  // Our checkouts hold one item, priced inline on a product of its own.
+  const onlyItem = async (ref: string) => {
+    const sub = await stripe.subscriptions.retrieve(ref);
+    const item = sub.items.data[0];
+    return { item: item.id, product: typeof item.price.product === 'string' ? item.price.product : item.price.product.id };
+  };
+  // The invoices name the tier paid for. Cosmetic: the change already happened, so a failure is logged, never an error.
+  const renameBestEffort = (product: string, name: string) =>
+    stripe.products.update(product, { name }).then(
+      () => undefined,
+      (e: Error) => logger.warn(`product ${product} not renamed after a tier change: ${e.message}`),
+    );
   return {
     simulated: false,
     async createSubscriptionCheckout(i) {
@@ -140,18 +177,44 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
     async resumeSubscription(ref) {
       await stripe.subscriptions.update(ref, { cancel_at_period_end: false });
     },
+    async previewTierChange(i) {
+      if (!i.prorate) return { amountDueCents: 0 };
+      const { item, product } = await onlyItem(i.providerRef);
+      const preview = await stripe.invoices.createPreview({
+        subscription: i.providerRef,
+        subscription_details: {
+          items: [{ id: item, price_data: { currency: 'eur', product, unit_amount: i.amountCents, recurring: { interval: 'month' } } }],
+          proration_behavior: 'always_invoice',
+          proration_date: i.prorationDate,
+        },
+      });
+      return { amountDueCents: preview.amount_due };
+    },
     async changeSubscriptionTier(i) {
-      // Our checkouts hold one item, priced inline on a product of its own: swap the price on that item.
-      const sub = await stripe.subscriptions.retrieve(i.providerRef);
-      const item = sub.items.data[0];
-      const product = typeof item.price.product === 'string' ? item.price.product : item.price.product.id;
-      try {
+      const { item, product } = await onlyItem(i.providerRef);
+      const price = { currency: 'eur', product, unit_amount: i.amountCents, recurring: { interval: 'month' as const } };
+      if (!i.prorate) {
+        // Nothing charged now; the next renewal bills the new price (the row moves its tier then).
         await stripe.subscriptions.update(i.providerRef, {
-          items: [{ id: item.id, price_data: { currency: 'eur', product, unit_amount: i.amountCents, recurring: { interval: 'month' } } }],
-          // Copied onto every later invoice: the next renewal (and this upgrade's charge) carry the new tier.
+          items: [{ id: item, price_data: price }],
           metadata: { subscriptionId: i.subscriptionId, tierId: i.tierId },
-          proration_behavior: i.prorate ? 'always_invoice' : 'none',
-          payment_behavior: 'error_if_incomplete',
+          proration_behavior: 'none',
+        });
+        await renameBestEffort(product, i.label);
+        return { status: 'applied' };
+      }
+      // A pending update takes no metadata: tag the proration's invoice FIRST (its subscription_details
+      // snapshot the metadata), so its invoice.paid names the tier it paid for, now or after a confirmation.
+      await stripe.subscriptions.update(i.providerRef, { metadata: { upgradeTierId: i.tierId } });
+      let updated: Stripe.Subscription;
+      try {
+        updated = await stripe.subscriptions.update(i.providerRef, {
+          items: [{ id: item, price_data: price }],
+          proration_behavior: 'always_invoice',
+          proration_date: i.prorationDate,
+          // DSP2: a payment the bank wants confirmed leaves the change PENDING (applied once paid), never half done.
+          payment_behavior: 'pending_if_incomplete',
+          expand: ['latest_invoice'],
         });
       } catch (e) {
         if ((e as { type?: string }).type === 'StripeCardError') {
@@ -159,7 +222,16 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
         }
         throw e;
       }
-      await stripe.products.update(product, { name: i.label }); // the invoices name the tier now paid for
+      const invoice = updated.latest_invoice as Stripe.Invoice | null;
+      if (updated.pending_update && invoice?.hosted_invoice_url) {
+        return { status: 'requires_confirmation', confirmUrl: invoice.hosted_invoice_url, sessionId: invoice.id ?? '' };
+      }
+      // Applied: the tier the next renewals carry, best-effort (the worker keeps the row's tier anyway).
+      await stripe.subscriptions
+        .update(i.providerRef, { metadata: { tierId: i.tierId, upgradeTierId: '' } })
+        .catch((e: Error) => logger.warn(`metadata of ${i.providerRef} not updated after a tier change: ${e.message}`));
+      await renameBestEffort(product, i.label);
+      return { status: 'applied' };
     },
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', webhookSecret) as unknown as ProviderEvent,
     signEvent: () => {
@@ -200,10 +272,19 @@ function simulatedProvider(env: Env): PaymentProvider {
     // it on the row is what retires the old « paiement simulé » page.
     expireCheckout: async () => undefined,
     // MR-4: the fake keeps no subscription of its own, the row is the record. The charge an upgrade
-    // triggers is sent by SubscriptionsService (like paySimulated); the end of a period by the lapse job.
+    // triggers is sent by SubscriptionsService (like paySimulated); renewals by the renewal job.
     cancelSubscription: async () => undefined,
     resumeSubscription: async () => undefined,
-    changeSubscriptionTier: async () => undefined,
+    previewTierChange: async (i) => ({ amountDueCents: i.prorate ? simulatedProration(i) : 0 }),
+    async changeSubscriptionTier(i) {
+      if (!i.prorate || simulatedProration(i) < SIMULATED_SCA_FROM_CENTS) return { status: 'applied' };
+      const back = `${webOrigin(env)}${i.returnPath}`;
+      const page = await checkout(
+        { amountCents: simulatedProration(i), label: i.label, successUrl: `${back}?palier=ok`, cancelUrl: `${back}?palier=annule` },
+        true,
+      );
+      return { status: 'requires_confirmation', confirmUrl: page.url, sessionId: page.sessionId };
+    },
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
     signEvent: (payload) => stripe.webhooks.generateTestHeaderString({ payload, secret }),
   };
@@ -220,6 +301,7 @@ function unavailableProvider(): PaymentProvider {
     expireCheckout: async () => off(),
     cancelSubscription: async () => off(),
     resumeSubscription: async () => off(),
+    previewTierChange: async () => off(),
     changeSubscriptionTier: async () => off(),
     verifyEvent: off,
     signEvent: off,

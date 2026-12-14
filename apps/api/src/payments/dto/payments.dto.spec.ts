@@ -5,6 +5,7 @@ import {
   CreateDonationDto,
   MySubscriptionsQueryDto,
   SubscribersQueryDto,
+  TierChangePreviewQueryDto,
   CreateFundingGoalDto,
   CreateSubscriptionDto,
   CreateSupportTierDto,
@@ -37,6 +38,7 @@ describe('payments DTOs answer in French (shown as-is by the support UI)', () =>
     ['ChangeSubscriptionTierDto', ChangeSubscriptionTierDto],
     ['SubscribersQueryDto', SubscribersQueryDto],
     ['MySubscriptionsQueryDto', MySubscriptionsQueryDto],
+    ['TierChangePreviewQueryDto', TierChangePreviewQueryDto],
   ])('%s: no class-validator English default', async (_name, cls) => {
     const all = await messages(cls as new () => object, BROKEN);
     expect(all.length).toBeGreaterThan(0);
@@ -85,5 +87,8 @@ describe('MR-4 queries', () => {
   it('a tier change names a tier', async () => {
     expect(await messages(ChangeSubscriptionTierDto, { tierId: id })).toEqual([]);
     expect(await messages(ChangeSubscriptionTierDto, {})).toContain('Palier introuvable');
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, prorationDate: 1_767_000_000 })).toEqual([]);
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, prorationDate: 'maintenant' })).toContain('Vérifiez le montant à payer avant de confirmer.');
+    expect(await messages(TierChangePreviewQueryDto, { tierId: 'x' })).toContain('Palier introuvable');
   });
 });

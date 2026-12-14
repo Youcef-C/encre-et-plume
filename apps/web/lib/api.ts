@@ -1520,15 +1520,27 @@ export const thankDonation = (id: string, message: string): Promise<DonationItem
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
 
 // ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
-import type { MySubscriptionItem, MySubscriptionsResponse, SubscriberFilter, SubscriberMetrics, SubscribersResponse } from '@encre-et-plume/shared';
+import type {
+  ChangeSubscriptionTierResponse,
+  MySubscriptionItem,
+  MySubscriptionsResponse,
+  SubscriberFilter,
+  SubscriberMetrics,
+  SubscribersResponse,
+  TierChangePreview,
+} from '@encre-et-plume/shared';
 
 /** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
 export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>
   request(`/me/subscriptions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
-/** Upgrade: the difference is charged pro rata now; downgrade: at once, unprorated. */
-export const changeSubscriptionTier = (id: string, tierId: string): Promise<MySubscriptionItem> =>
-  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ tierId }) });
+/** What a tier change does, priced, before committing (an upgrade's charge now, a downgrade's renewal date). */
+export const previewTierChange = (id: string, tierId: string): Promise<TierChangePreview> =>
+  request(`/subscriptions/${encodeURIComponent(id)}/tier-change?tierId=${encodeURIComponent(tierId)}`);
+
+/** Upgrade: charged pro rata at the previewed `prorationDate` (or a bank confirmation first); downgrade: at the period end. */
+export const changeSubscriptionTier = (id: string, tierId: string, prorationDate: number): Promise<ChangeSubscriptionTierResponse> =>
+  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ tierId, prorationDate }) });
 
 /** Stops renewing; access and perks run until the end of the paid period. */
 export const cancelSubscription = (id: string): Promise<MySubscriptionItem> =>

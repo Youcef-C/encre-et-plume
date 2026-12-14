@@ -611,13 +611,14 @@ const SUPPORT_TIERS = [
 // the earnings ledger against the split in force (Camille Roux 100 %, Yuki 100 % on her page), so
 // subscriber counts and MR-5's revenue agree. MR-4 adds the roster's other cases: long-time supporters,
 // a renewal the bank refused (past_due, « À risque : paiement échoué »), a cancel whose paid month still
-// runs (« À risque : annulation demandée ») and one that ended ten days ago (the 30-day churn).
-// `periodEndInDays` defaults to the first month (30 - startedDaysAgo).
+// runs (« À risque ») and one that ended ten days ago (the 30-day churn), plus a downgrade scheduled for
+// the next renewal (`nextTierId`: Atelier until the period end, then Mécène). The past_due row survives the
+// fake's renewal job (it renews `active` rows only). `periodEndInDays` defaults to the first month.
 const SUPPORT_SUBSCRIPTIONS = [
   { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20 },
   { id: '00000000-0000-7000-8000-000000001812', supporterSlug: 'mc1-ines-k', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 12 },
   { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
-  { id: '00000000-0000-7000-8000-000000001814', supporterSlug: 'mc1-lea-b', tierId: '00000000-0000-7000-8000-000000001804', startedDaysAgo: 426, periodEndInDays: 10 },
+  { id: '00000000-0000-7000-8000-000000001814', supporterSlug: 'mc1-lea-b', tierId: '00000000-0000-7000-8000-000000001804', startedDaysAgo: 426, periodEndInDays: 10, nextTierId: '00000000-0000-7000-8000-000000001803' },
   { id: '00000000-0000-7000-8000-000000001815', supporterSlug: 'mc1-noe-p', tierId: '00000000-0000-7000-8000-000000001801', startedDaysAgo: 150, periodEndInDays: 18 },
   { id: '00000000-0000-7000-8000-000000001816', supporterSlug: 'mc1-diego-s', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 335, periodEndInDays: -1, status: 'past_due' },
   { id: '00000000-0000-7000-8000-000000001817', supporterSlug: 'mc1-sora-t', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 270, periodEndInDays: 8, status: 'cancelled', cancelledDaysAgo: 3 },
@@ -1526,6 +1527,7 @@ async function main() {
         supporterId: supporter.id, scope: tier.scope, scopeId, tierId: s.tierId, status: s.status ?? 'active',
         providerRef: `sub_seed_${s.id.slice(-4)}`, startedAt, currentPeriodEnd: periodEnd,
         cancelledAt: s.cancelledDaysAgo === undefined ? null : inDays(-s.cancelledDaysAgo),
+        nextTierId: s.nextTierId ?? null,
       };
       await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
       // The month that paid up to `periodEnd` (a refused renewal: the month before it).

@@ -29,19 +29,20 @@ const row = (over: Partial<SubscriberRow> = {}): SubscriberRow => ({
   since: ago(426 * DAY),
   monthlyCents: 2500,
   isNew: false,
-  atRisk: null,
+  atRisk: false,
   ...over,
 });
 
 const ROWS: SubscriberRow[] = [
   row(),
   row({ id: 'sub-2', supporter: { id: 'acc-theo', displayName: 'Théo Lambert', slug: 'theolmbrt', avatar: null }, tierName: 'Mécène', monthlyCents: 1200, since: ago(2 * HOUR), isNew: true }),
-  row({ id: 'sub-3', supporter: { id: 'acc-cam', displayName: 'Camille D.', slug: 'camd', avatar: null }, tierName: 'Apprentissage', patron: false, monthlyCents: 600, since: ago(335 * DAY), atRisk: 'payment_failed' }),
-  row({ id: 'sub-4', supporter: null, tierName: 'Lecture', patron: false, monthlyCents: 300, since: ago(12 * DAY), atRisk: 'cancelling' }),
+  row({ id: 'sub-3', supporter: { id: 'acc-cam', displayName: 'Camille D.', slug: 'camd', avatar: null }, tierName: 'Apprentissage', patron: false, monthlyCents: 600, since: ago(335 * DAY), atRisk: true }),
+  row({ id: 'sub-4', supporter: null, tierName: 'Lecture', patron: false, monthlyCents: 300, since: ago(12 * DAY), atRisk: true }),
 ];
 
 const page = (over: Partial<SubscribersResponse> = {}): SubscribersResponse => ({
   counts: { all: 87, new: 9, patrons: 20, at_risk: 4 },
+  totals: { recurring: 84, withAccess: 86 },
   items: ROWS,
   nextCursor: null,
   ...over,
@@ -78,7 +79,8 @@ describe('SubscribersSection (MR-4 roster « Abonnements du projet », owner onl
     expect(headers).toEqual(['Personne', 'Palier', 'Depuis', '€ / mois', 'Message']);
     expect(within(table).getByRole('columnheader', { name: '€ / mois' })).toHaveAttribute('aria-sort', 'descending');
     expect(screen.getByText(/Trié par/)).toHaveTextContent('Trié par : contribution');
-    expect(screen.getByText('87 personnes abonnées à Lames de Brume')).toBeInTheDocument();
+    // Both predicates, labelled: who renews, and whose access still runs.
+    expect(screen.getByText(/personnes abonnées à Lames de Brume/).closest('.ep-parts')).toHaveTextContent('84 personnes abonnées à Lames de Brume 86 avec un accès en cours');
     expect(api.getSubscribers).toHaveBeenCalledWith('project', 'work-1', 'all');
 
     const rows = within(table).getAllByRole('row').slice(1);
@@ -93,13 +95,14 @@ describe('SubscribersSection (MR-4 roster « Abonnements du projet », owner onl
     expect(within(rows[1]).getAllByRole('cell')[0]).toHaveTextContent('Nouvel abonnement');
   });
 
-  it('« À risque » rows carry a text label, never colour alone; a hidden or deleted supporter is « Anonyme », not messageable', async () => {
+  it('« À risque » rows carry a text label, never colour alone, and never the reason (minimisation); a hidden or deleted supporter is « Anonyme », not messageable', async () => {
     renderIt();
     const table = await screen.findByRole('table');
     const rows = within(table).getAllByRole('row').slice(1);
-    expect(rows[2]).toHaveTextContent('À risque paiement échoué');
+    expect(within(rows[2]).getByText('À risque')).toBeInTheDocument();
     expect(rows[2]).toHaveClass('ep-roster-row--risk');
-    expect(rows[3]).toHaveTextContent('À risque annulation demandée');
+    expect(table).not.toHaveTextContent(/paiement échoué|annulation/);
+    expect(within(rows[3]).getByText('À risque')).toBeInTheDocument();
     expect(rows[3]).toHaveTextContent('Anonyme');
     expect(within(rows[3]).queryByRole('button', { name: /Message/ })).not.toBeInTheDocument();
     expect(rows[0]).not.toHaveClass('ep-roster-row--risk');
@@ -143,7 +146,7 @@ describe('SubscribersSection (MR-4 roster « Abonnements du projet », owner onl
   });
 
   it('no subscribers at all; loading; error with retry; « Voir plus » pages on', async () => {
-    vi.mocked(api.getSubscribers).mockResolvedValueOnce(page({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, items: [] }));
+    vi.mocked(api.getSubscribers).mockResolvedValueOnce(page({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, totals: { recurring: 0, withAccess: 0 }, items: [] }));
     const { unmount } = renderIt();
     expect(await screen.findByText("Aucun abonnement pour l'instant")).toBeInTheDocument();
     unmount();
@@ -170,6 +173,6 @@ describe('SubscribersSection (MR-4 roster « Abonnements du projet », owner onl
   it('a profile scope names it as such', async () => {
     render(<SubscribersSection scope="profile" scopeId="acc-yuki" title="Yuki Moreau" />);
     expect(screen.getByRole('heading', { name: 'Abonnements à votre profil' })).toBeInTheDocument();
-    expect(await screen.findByText('87 personnes abonnées')).toBeInTheDocument();
+    expect((await screen.findByText(/personnes abonnées/)).closest('.ep-parts')).toHaveTextContent('84 personnes abonnées 86 avec un accès en cours');
   });
 });

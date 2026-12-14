@@ -67,20 +67,22 @@ describe('payments controllers', () => {
   });
 
   it('MR-4 authorization: managing a subscription and the roster need a session; the caller reaches the service', async () => {
-    for (const m of ['create', 'mine', 'changeTier', 'cancel', 'resume']) expect(guardsOf(SubscriptionsController.prototype, m)).toContain(SessionGuard);
+    for (const m of ['create', 'mine', 'previewTierChange', 'changeTier', 'cancel', 'resume']) expect(guardsOf(SubscriptionsController.prototype, m)).toContain(SessionGuard);
     for (const m of ['roster', 'metrics']) expect(guardsOf(SubscribersController.prototype, m)).toContain(SessionGuard);
     const req = { accountId: 'v', identityDegraded: true } as never;
 
-    const subs = { listMine: jest.fn(), changeTier: jest.fn(), cancel: jest.fn(), resume: jest.fn() };
+    const subs = { listMine: jest.fn(), previewTierChange: jest.fn(), changeTier: jest.fn(), cancel: jest.fn(), resume: jest.fn() };
     const ctrl = new SubscriptionsController(subs as never);
     await ctrl.mine({ cursor: 'sub-9' }, req);
     expect(subs.listMine).toHaveBeenCalledWith('v', 'sub-9');
-    await ctrl.changeTier('sub-1', { tierId: 'tier-3' }, req);
-    expect(subs.changeTier).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', true);
+    await ctrl.previewTierChange('sub-1', { tierId: 'tier-3' }, req);
+    expect(subs.previewTierChange).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', true);
+    await ctrl.changeTier('sub-1', { tierId: 'tier-3', prorationDate: 1_767_000_000 }, req);
+    expect(subs.changeTier).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', 1_767_000_000, true);
     await ctrl.cancel('sub-1', req);
     expect(subs.cancel).toHaveBeenCalledWith('v', 'sub-1');
     await ctrl.resume('sub-1', req);
-    expect(subs.resume).toHaveBeenCalledWith('v', 'sub-1');
+    expect(subs.resume).toHaveBeenCalledWith('v', 'sub-1', true);
 
     const roster = { roster: jest.fn(), metrics: jest.fn() };
     const sctrl = new SubscribersController(roster as never);

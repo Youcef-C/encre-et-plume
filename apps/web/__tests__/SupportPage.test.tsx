@@ -24,7 +24,7 @@ vi.mock('../lib/api', () => ({
   updateSupportTier: vi.fn(),
   deleteSupportTier: vi.fn(),
   getFundingGoals: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'work-1', canEdit: false, goals: [] }),
-  getSubscribers: vi.fn().mockResolvedValue({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, items: [], nextCursor: null }),
+  getSubscribers: vi.fn().mockResolvedValue({ counts: { all: 0, new: 0, patrons: 0, at_risk: 0 }, totals: { recurring: 0, withAccess: 0 }, items: [], nextCursor: null }),
   getSubscriberMetrics: vi.fn().mockResolvedValue({ total: 0, tiers: [], retentionRate: null, churnRate: null, periodDays: 30 }),
 }));
 
@@ -162,7 +162,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
 
   it('already subscribed: shows the current tier, no second subscription offered', async () => {
     session.account = fan;
-    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active' } }));
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: true } }));
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
     expect(await screen.findByText(/Vous soutenez Lames de Brume/)).toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Mécène' })).getByText('Votre palier')).toBeInTheDocument();
@@ -172,20 +172,28 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
 
   it('MR-4: a cancelled subscription still running (or a failing one) holds the scope: no second subscription, « Gérer »', async () => {
     session.account = fan;
-    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'cancelled' } }));
-    render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'cancelled', access: true } }));
+    const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
     expect(await screen.findByRole('link', { name: 'Gérer mon abonnement' })).toHaveAttribute('href', '/mes-abonnements');
     expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
     // The roster is the owner's only.
     expect(screen.queryByRole('heading', { name: 'Abonnements du projet' })).not.toBeInTheDocument();
     expect(api.getSubscribers).not.toHaveBeenCalled();
+    unmount();
+
+    // A failing one past its paid period: no « Vous soutenez » once access has ended.
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'past_due', access: false } }));
+    render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByText("Le dernier paiement de votre abonnement n'est pas passé : l'accès est suspendu.")).toBeInTheDocument();
+    expect(screen.queryByText(/Vous soutenez/)).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Gérer mon abonnement' })).toBeInTheDocument();
   });
 
   it('payment success: thanks + the granted perks once the payment is confirmed', async () => {
     session.account = fan;
     vi.mocked(api.getSupportTiers)
-      .mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't3', status: 'pending' } }))
-      .mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active' } }));
+      .mockResolvedValueOnce(page({ mySubscription: { id: 's1', tierId: 't3', status: 'pending', access: false } }))
+      .mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: true } }));
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" paiement="ok" pollMs={1} />);
     expect(await screen.findByText('Merci pour votre soutien !')).toBeInTheDocument();
     const perks = screen.getByRole('list', { name: 'Vos récompenses' });

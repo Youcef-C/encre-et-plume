@@ -234,8 +234,18 @@ export class ThankDonationDto {
 
 // MR-4: subscriptions management.
 
-/** PATCH /subscriptions/:id */
+/** PATCH /subscriptions/:id — an upgrade carries the `prorationDate` of the preview the supporter saw. */
 export class ChangeSubscriptionTierDto {
+  @IsUUID('all', TIER)
+  tierId!: string;
+
+  @IsOptional()
+  @IsInt({ message: 'Vérifiez le montant à payer avant de confirmer.' })
+  prorationDate?: number;
+}
+
+/** GET /subscriptions/:id/tier-change */
+export class TierChangePreviewQueryDto {
   @IsUUID('all', TIER)
   tierId!: string;
 }

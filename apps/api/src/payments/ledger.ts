@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ProviderEvent } from './payment-provider';
 
 type Tx = Prisma.TransactionClient;
@@ -83,7 +83,11 @@ interface InvoiceObject {
   amount_paid: number;
   currency: string;
   parent?: {
-    subscription_details?: { subscription?: string; metadata?: { subscriptionId?: string; tierId?: string } | null } | null;
+    subscription_details?: {
+      subscription?: string | null;
+      // tierId: the tier a checkout paid for (MR-1); upgradeTierId: the tier an upgrade's proration pays for (MR-4).
+      metadata?: { subscriptionId?: string; tierId?: string; upgradeTierId?: string } | null;
+    } | null;
   } | null;
   lines?: { data?: { period?: { end?: number } }[] };
 }
@@ -99,8 +103,9 @@ interface SubscriptionObject {
 /**
  * Applies one verified provider event inside the caller's transaction. Logs carry ids only (RGPD).
  * - `invoice.paid` (MR-1: the first charge and every renewal; MR-4: an upgrade's proration): one Earning
- *   per invoice against the split in force when it was earned, and the subscription active on the tier
- *   that invoice paid for.
+ *   per invoice against the split in force when it was earned. The tier: a first charge takes the tier its
+ *   checkout was for (metadata `tierId`); a renewal (it moves paid-through forward) lands the downgrade the
+ *   row scheduled (`nextTierId`); a charge inside the paid period is an upgrade's (metadata `upgradeTierId`).
  * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »).
  * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
  *   retries did) → cancelled.
@@ -158,23 +163,28 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     return null;
   }
 
-  // The tier THIS invoice paid for (the pending row may have been re-pointed by a later checkout; an
-  // upgrade's proration carries the new tier).
-  const tierId = details?.metadata?.tierId ?? sub.tierId;
   const periodEnd = invoice.lines?.data?.[0]?.period?.end;
   // Paid-through only ever moves forward, whatever order the provider's events arrive in.
   const paidThrough = periodEnd !== undefined ? new Date(periodEnd * 1000) : null;
+  const advances = !!paidThrough && (!sub.currentPeriodEnd || paidThrough > sub.currentPeriodEnd);
+  const tierId =
+    sub.status === 'pending'
+      ? (details?.metadata?.tierId ?? sub.tierId) // the tier THIS checkout was for (the pending row may have been re-pointed)
+      : advances
+        ? (sub.nextTierId ?? sub.tierId) // a renewal: the downgrade scheduled for it lands
+        : await upgradeTier(tx, sub, details?.metadata?.upgradeTierId); // a charge inside the paid period: an upgrade
   await tx.subscription.update({
     where: { id: sub.id },
     data: {
-      // MR-4: a charge never revives a cancelled subscription (an upgrade paid after the cancel); a
-      // retried renewal that went through brings a past_due one back.
-      status: sub.status === 'cancelled' ? 'cancelled' : 'active',
+      // MR-4: a charge never revives a cancelled subscription (an upgrade paid after the cancel); only a
+      // retried renewal that moves paid-through forward brings a past_due one back.
+      status: sub.status === 'cancelled' ? 'cancelled' : sub.status === 'past_due' && !advances ? 'past_due' : 'active',
       tierId,
+      ...(advances && { nextTierId: null }),
       providerRef: providerRef ?? sub.providerRef,
       checkoutRef: null,
       startedAt: sub.startedAt ?? earnedAt,
-      ...(paidThrough && (!sub.currentPeriodEnd || paidThrough > sub.currentPeriodEnd) && { currentPeriodEnd: paidThrough }),
+      ...(advances && { currentPeriodEnd: paidThrough }),
     },
   });
   if (sub.status !== 'pending') return null; // the creator hears of a NEW supporter only
@@ -188,6 +198,14 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     scope: sub.scope,
     scopeId: sub.scopeId,
   };
+}
+
+/** The tier an upgrade's proration paid for, when it is one of the subscription's own scope; else unchanged. */
+async function upgradeTier(tx: Tx, sub: { id: string; scope: string; scopeId: string; tierId: string }, upgradeTierId: string | undefined) {
+  if (!upgradeTierId || upgradeTierId === sub.tierId) return sub.tierId;
+  const tier = await tx.supportTier.findFirst({ where: { id: upgradeTierId, scope: sub.scope, scopeId: sub.scopeId }, select: { id: true } });
+  if (!tier) logger.warn(`upgrade charge names tier ${upgradeTierId} outside subscription ${sub.id}'s scope: tier unchanged`);
+  return tier?.id ?? sub.tierId;
 }
 
 /**
@@ -293,4 +311,76 @@ async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice 
     scope: donation.scope,
     scopeId: donation.scopeId,
   };
+}
+
+const MONTH_S = 30 * 24 * 3600;
+
+interface RenewalRow {
+  id: string;
+  providerRef: string | null;
+  tierId: string;
+  nextTierId: string | null;
+  currentPeriodEnd: Date | null;
+  tier: { priceCents: number };
+  nextTier: { priceCents: number } | null;
+}
+
+/** The `invoice.paid` the provider sends when it renews a subscription for the month after its paid period. */
+export function simulatedRenewalEvent(sub: RenewalRow, now = new Date()): ProviderEvent {
+  const start = Math.floor(sub.currentPeriodEnd!.getTime() / 1000);
+  const key = `${sub.id}_${start}`;
+  return {
+    id: `evt_sim_renew_${key}`,
+    type: 'invoice.paid',
+    created: Math.floor(now.getTime() / 1000),
+    data: {
+      object: {
+        id: `in_sim_renew_${key}`,
+        object: 'invoice',
+        amount_paid: (sub.nextTier ?? sub.tier).priceCents,
+        currency: 'eur',
+        parent: {
+          type: 'subscription_details',
+          subscription_details: { subscription: sub.providerRef, metadata: { subscriptionId: sub.id, tierId: sub.nextTierId ?? sub.tierId } },
+        },
+        lines: { data: [{ period: { start, end: start + MONTH_S } }] },
+      },
+    },
+  };
+}
+
+/**
+ * MR-4, the fake provider's renewals (no card to charge, so nothing else renews): every renewing subscription
+ * whose paid period is over gets the `invoice.paid` the provider would send, stored deduped on its event id
+ * and applied in ONE transaction, like any provider event (the month becomes an Earning, a scheduled
+ * downgrade lands). Deterministic ids: a re-run, or two workers, renew a period once. past_due and
+ * cancelled subscriptions are left alone. Never runs with a real provider (its own renewals do this).
+ * ponytail: one period per subscription per run; a long-dormant dev database catches up a month per run.
+ */
+export async function renewLapsedSimulated(
+  prisma: Pick<PrismaClient, 'subscription' | '$transaction'>,
+  where: Prisma.SubscriptionWhereInput = {},
+  take = 200,
+): Promise<number> {
+  const due = (await prisma.subscription.findMany({
+    where: { ...where, status: 'active', currentPeriodEnd: { lte: new Date() } },
+    include: { tier: { select: { priceCents: true } }, nextTier: { select: { priceCents: true } } },
+    orderBy: { id: 'asc' },
+    take,
+  })) as RenewalRow[];
+  let renewed = 0;
+  for (const sub of due) {
+    const event = simulatedRenewalEvent(sub);
+    const applied = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.paymentEvent.createMany({
+        data: [{ eventId: event.id, type: event.type, payload: event as unknown as Prisma.InputJsonValue, processedAt: new Date() }],
+        skipDuplicates: true,
+      });
+      if (count === 0) return false; // this period was already renewed
+      await applyPaymentEvent(tx, event);
+      return true;
+    });
+    if (applied) renewed++;
+  }
+  return renewed;
 }

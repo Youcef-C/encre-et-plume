@@ -80,18 +80,28 @@ describe('SubscribersService (MR-4 roster « Abonnements du projet »)', () => {
       },
     });
     expect(res.items).toEqual([
-      { id: 'sub-1', supporter: { id: 'acc-sasha', displayName: 'Sasha N.', slug: 'sasha-n', avatar: null }, tierName: 'Atelier', patron: true, since: expect.any(String), monthlyCents: 2500, isNew: false, atRisk: null },
-      expect.objectContaining({ id: 'sub-2', tierName: 'Mécène', patron: true, isNew: true, atRisk: null }),
-      expect.objectContaining({ id: 'sub-3', patron: false, atRisk: 'payment_failed' }),
-      expect.objectContaining({ id: 'sub-4', atRisk: 'cancelling' }),
+      { id: 'sub-1', supporter: { id: 'acc-sasha', displayName: 'Sasha N.', slug: 'sasha-n', avatar: null }, tierName: 'Atelier', patron: true, since: expect.any(String), monthlyCents: 2500, isNew: false, atRisk: false },
+      expect.objectContaining({ id: 'sub-2', tierName: 'Mécène', patron: true, isNew: true, atRisk: false }),
+      // The flag, never the reason (a refused card, a cancel): data minimisation.
+      expect.objectContaining({ id: 'sub-3', patron: false, atRisk: true }),
+      expect.objectContaining({ id: 'sub-4', atRisk: true }),
     ]);
+    expect(JSON.stringify(res)).not.toMatch(/payment_failed|cancelling|past_due/);
   });
 
   it('the four segments: where clauses for the chosen one, and every segment counted for the chips', async () => {
     const { service, prisma } = makeDeps();
-    prisma.subscription.count.mockResolvedValueOnce(87).mockResolvedValueOnce(9).mockResolvedValueOnce(20).mockResolvedValueOnce(4);
+    prisma.subscription.count
+      .mockResolvedValueOnce(87)
+      .mockResolvedValueOnce(9)
+      .mockResolvedValueOnce(20)
+      .mockResolvedValueOnce(4)
+      .mockResolvedValueOnce(84)
+      .mockResolvedValueOnce(86);
     const res = await service.roster('acc-owner', { scope: 'project', id: 'work-1', filter: 'patrons' });
     expect(res.counts).toEqual({ all: 87, new: 9, patrons: 20, at_risk: 4 });
+    // The headline, both predicates labelled: the subscriptions that renew, and those whose access still runs.
+    expect(res.totals).toEqual({ recurring: 84, withAccess: 86 });
 
     const wheres = prisma.subscription.count.mock.calls.map((c) => c[0].where);
     expect(wheres[0]).toEqual(BASE);
@@ -104,6 +114,8 @@ describe('SubscribersService (MR-4 roster « Abonnements du projet »)', () => {
       scopeId: 'work-1',
       OR: [{ status: 'past_due' }, { status: 'cancelled', currentPeriodEnd: { gt: expect.any(Date) } }],
     });
+    expect(wheres[4]).toEqual({ scope: 'project', scopeId: 'work-1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } });
+    expect(wheres[5]).toEqual({ scope: 'project', scopeId: 'work-1', status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } });
     expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: wheres[2] }));
     // « Nouveaux »: the last 30 days.
     expect(Date.now() - (wheres[1].startedAt.gte as Date).getTime()).toBeGreaterThanOrEqual(30 * DAY - 1000);
