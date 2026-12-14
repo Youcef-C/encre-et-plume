@@ -1,4 +1,5 @@
-// Deterministic halftone-dot cover placeholder — used wherever a cover image may be missing
+// Cover placeholder — used wherever a cover image may be missing. Redesign (2026-12-13): a flat
+// hatched tile (`--thumb` + `--hatch` diagonal), the same for every work; was a per-id halftone.
 // (DR-2 CatalogCard, DR-3 WorkHero/ChapterList rows). Never a broken <img>; extracted from
 // CatalogCard's original inline coverStyle() so both callers share one formula (ponytail reuse).
 import type { CSSProperties } from 'react';
@@ -15,12 +16,9 @@ export const COVER_FRAME_HEIGHT = 165;
 // image is centered (was top-left), so a cover preview reads from its centre, not its corner.
 export function coverStyle(id: string, cover: string | null, fit: 'cover' | 'contain' = 'cover'): CSSProperties {
   if (cover) return { backgroundImage: `url(${cover})`, backgroundSize: fit, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' };
-  const hash = [...id].reduce((acc, c) => acc + c.charCodeAt(0), 0);
-  const dark = hash % 3 === 2;
-  const angle = [125, 215, 60, 150, 40, 75][hash % 6];
+  void id; // ponytail: kept in the signature so the 26 callers stay unchanged
   return {
-    backgroundColor: dark ? 'var(--ink)' : 'var(--accent)',
-    backgroundImage: `radial-gradient(rgba(${dark ? '255,255,255,.16' : '22,19,15,.5'}) 1.5px,transparent 1.6px), linear-gradient(${angle}deg, ${dark ? 'var(--accent) 40%,var(--ink) 40%' : 'var(--ink) 42%,var(--accent) 42%'})`,
-    backgroundSize: 'var(--dot) var(--dot), cover',
+    backgroundColor: 'var(--thumb)',
+    backgroundImage: 'var(--hatch-fill)',
   };
 }

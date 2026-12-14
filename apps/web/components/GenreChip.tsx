@@ -2,24 +2,24 @@
 
 import { XIcon } from './icons';
 
-// F-20 (round 1b) — shared removable chip, always filled accent red, used
-// identically by ProfileTags ("Genres & affinités") and ProfilePageClient's
-// "Recherche active" genre picker — no toggle/deselect state, just add/remove.
-type Props = { label: string; onRemove: () => void };
+// F-20 (round 1b) — shared removable chip used by ProfileTags ("Genres & affinités"), the profile's
+// "Recherche active" genre picker and the Studio fiche — no toggle state, just add/remove.
+// Redesign: the flat grey chip (« port », « drame » in 5C) — `--chip` fill, ink text, 12px bold.
+// `primary` = the red chip of a « le 1ᵉʳ = genre principal » list (P16 Créer un projet).
+type Props = { label: string; onRemove: () => void; primary?: boolean };
 
-export default function GenreChip({ label, onRemove }: Props) {
+export default function GenreChip({ label, onRemove, primary }: Props) {
   return (
     <span
       style={{
         display: 'inline-flex',
         alignItems: 'center',
-        gap: 6,
-        background: 'var(--accent)',
-        color: '#fff',
-        border: '2px solid var(--ink)',
-        borderRadius: 5,
-        padding: '4px 8px 4px 12px',
-        fontSize: 13,
+        gap: 4,
+        background: primary ? 'var(--red)' : 'var(--chip)',
+        color: primary ? '#fff' : 'var(--ink)',
+        borderRadius: 4,
+        padding: '3px 4px 3px 10px',
+        fontSize: 12,
         fontWeight: 700,
       }}
     >
@@ -34,12 +34,14 @@ export default function GenreChip({ label, onRemove }: Props) {
           justifyContent: 'center',
           background: 'transparent',
           border: 'none',
-          color: '#fff',
+          color: primary ? '#fff' : 'var(--muted)',
           cursor: 'pointer',
-          padding: 2,
+          padding: 4,
+          minWidth: 24,
+          minHeight: 24,
         }}
       >
-        <XIcon size={14} />
+        <XIcon size={12} />
       </button>
     </span>
   );

@@ -188,7 +188,7 @@ export class MatchesService {
       role: row.creatorRoles[0] as CreatorRole,
       genre,
       affinityScore,
-      reason: fragments.slice(0, 2).join(' · '),
+      reason: fragments.slice(0, 2).join(', '),
     };
     return { item, trendingScore: row.trendingScore, createdAt: row.createdAt };
   }

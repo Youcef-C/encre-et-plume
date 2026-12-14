@@ -1,10 +1,11 @@
 'use client';
 
-// F-14: "Mes données" — data export block.
+// F-14: "Mes données" — data export row (P14 redesign: « Exporter mes données » → Demander).
 // Shows export states: idle | pending | ready | expired | failed
 import { useEffect, useState } from 'react';
 import { getDataExport, requestDataExport } from '../lib/api';
 import type { DataExportDto } from '@encre-et-plume/shared';
+import { DownloadIcon } from './icons';
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('fr-FR', {
@@ -54,111 +55,62 @@ export default function MesDonnees() {
     }
   };
 
-  if (loading) {
-    return (
-      <div style={{ padding: '16px 0', color: 'var(--ink2)', fontSize: 14 }}>
-        Chargement…
-      </div>
-    );
-  }
-
   const status = data?.status ?? 'idle';
+  const canRequest = !loading && (status === 'idle' || status === 'expired' || status === 'failed');
 
+  // P14 row « Exporter mes données » → Demander; the export states read in the hint line.
   return (
-    <div>
-      {/* Title row */}
-      <h3
-        style={{
-          fontFamily: 'var(--font-display)',
-          fontSize: 16,
-          margin: '0 0 10px',
-          color: 'var(--ink)',
-          letterSpacing: '0.02em',
-          textTransform: 'uppercase',
-        }}
-      >
-        Exporter mes données
-      </h3>
-      <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 14px', lineHeight: 1.55 }}>
-        Téléchargez une archive de toutes vos données conformément à l&apos;article 20 du RGPD (portabilité).
-      </p>
-
-      {/* State: idle / expired / failed → request button */}
-      {(status === 'idle' || status === 'expired' || status === 'failed') && (
-        <div>
-          {status === 'expired' && (
-            <p role="status" style={{ fontSize: 13, color: 'var(--ink2)', margin: '0 0 10px' }}>
-              Le lien a expiré. Vous pouvez demander un nouvel export.
-            </p>
-          )}
-          {status === 'failed' && (
-            <p role="alert" style={{ fontSize: 13, color: 'var(--accent)', margin: '0 0 10px' }}>
-              Une erreur est survenue lors de la génération de l&apos;export. Veuillez réessayer.
-            </p>
-          )}
-          <button
-            type="button"
-            className="ep-btn-secondary"
-            onClick={() => void handleRequest()}
-            style={{ fontSize: 14, padding: '10px 18px' }}
-          >
-            Télécharger mes données
-          </button>
-        </div>
-      )}
-
-      {/* State: pending → generating message */}
-      {status === 'pending' && (
-        <p
-          role="status"
-          style={{
-            fontSize: 14,
-            color: 'var(--ink)',
-            background: 'var(--paper)',
-            border: '2px solid var(--border)',
-            borderRadius: 6,
-            padding: '12px 14px',
-            margin: 0,
-          }}
-        >
-          Export en cours de préparation — vous serez notifié·e.
-        </p>
-      )}
-
-      {/* State: ready → download link */}
-      {status === 'ready' && data?.downloadUrl && (
-        <div>
+    <div className="ep-set-row">
+      <span className="ep-set-text">
+        <b className="ep-set-title">Exporter mes données</b>
+        <span className="ep-set-desc">
+          Compte, profil, portfolio et notifications, au format JSON (RGPD, article 20 : portabilité).
+        </span>
+        {loading && <span className="ep-set-desc">Chargement…</span>}
+        {status === 'expired' && (
+          <span role="status" className="ep-set-desc">
+            Le lien a expiré. Vous pouvez demander un nouvel export.
+          </span>
+        )}
+        {status === 'failed' && (
+          <span role="alert" className="ep-set-desc" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+            Une erreur est survenue lors de la génération de l&apos;export. Veuillez réessayer.
+          </span>
+        )}
+        {status === 'pending' && (
+          <span role="status" className="ep-set-desc" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+            Export en cours de préparation. Vous recevrez une notification.
+          </span>
+        )}
+        {status === 'ready' && data?.expiresAt && (
+          <span className="ep-set-desc">Archive disponible jusqu&apos;au {formatDate(data.expiresAt)}.</span>
+        )}
+      </span>
+      <span className="ep-set-ctl">
+        {status === 'ready' && data?.downloadUrl ? (
           <a
             href={data.downloadUrl}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label="Télécharger l'archive de mes données au format .zip — lien valable quelques minutes"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '10px 18px',
-              background: 'var(--card)',
-              border: '3px solid var(--ink)',
-              borderRadius: 6,
-              boxShadow: '3px 3px 0 var(--shadow)',
-              color: 'var(--ink)',
-              fontWeight: 700,
-              fontSize: 14,
-              textDecoration: 'none',
-              transition: 'transform 0.08s, box-shadow 0.08s',
-            }}
+            aria-label="Télécharger l'archive de mes données au format .zip, lien valable quelques minutes"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, textDecoration: 'none' }}
           >
-            <span aria-hidden="true">↓</span>
+            <DownloadIcon size={13} />
             Télécharger l&apos;archive (.zip)
           </a>
-          {data.expiresAt && (
-            <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '8px 0 0' }}>
-              Archive disponible jusqu&apos;au {formatDate(data.expiresAt)}.
-            </p>
-          )}
-        </div>
-      )}
+        ) : (
+          <button
+            type="button"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            onClick={() => void handleRequest()}
+            disabled={!canRequest}
+            aria-label="Demander l'export de mes données"
+          >
+            Demander
+          </button>
+        )}
+      </span>
     </div>
   );
 }

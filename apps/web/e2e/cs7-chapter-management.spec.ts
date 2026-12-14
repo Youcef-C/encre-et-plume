@@ -12,6 +12,7 @@ import * as path from 'path';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 /** R6-1: a real image to link as a PAGE asset — the same fixture CS-3/CS-2 iter2 import. */
 const IMAGE_FIXTURE = path.join(__dirname, 'fixtures/avatar-50x50.jpg');
 
@@ -41,16 +42,28 @@ async function openChapitres(page: Page, slug: string) {
   await expect(page.getByRole('tab', { name: 'Chapitres' })).toHaveAttribute('aria-selected', 'true');
 }
 
-/** Fill the add/edit form and save. */
+/** Studio 5E — the chapter form is « La fiche du chapitre » under Infos (`?view=chapitre&ch=N`). */
+async function openChapterSheet(page: Page, slug: string, number: number) {
+  await page.goto(`/projet/${slug}?tab=infos&view=chapitre&ch=${number}`);
+  await expect(page.getByRole('heading', { name: 'La fiche du chapitre' })).toBeVisible({ timeout: 10_000 });
+}
+
+/** The chapter list moved out of the old Chapitres tab: creation goes through the API (same route). */
+async function createChapterViaApi(page: Page, slug: string, body: { title?: string; number?: number }) {
+  const res = await page.context().request.post(`${API}/projects/${slug}/chapters`, { data: body });
+  expect(res.ok()).toBe(true);
+}
+
+/** Fill the chapter sheet and save: fields autosave, « Enregistrer » flushes at once. */
 async function fillChapterForm(page: Page, values: { title?: string; number?: string; resume?: string }) {
   if (values.title !== undefined) {
-    await page.getByLabel('TITRE').fill(values.title);
+    await page.getByLabel('Titre du chapitre').fill(values.title);
   }
   if (values.number !== undefined) {
-    await page.getByLabel('N°').fill(values.number);
+    await page.getByLabel('Numéro').fill(values.number);
   }
   if (values.resume !== undefined) {
-    await page.getByLabel('RÉSUMÉ').fill(values.resume);
+    await page.getByLabel('Résumé du chapitre').fill(values.resume);
   }
   await page.getByRole('button', { name: 'Enregistrer' }).click();
 }
@@ -82,55 +95,47 @@ test.describe.serial('CS-7 · chapter management', () => {
     await page.close();
   });
 
-  test('CS7-E1: empty state, then "＋ Ajouter un chapitre" creates a chapter', async ({ page }) => {
+  test('CS7-E1: a new chapter is named, numbered and summarised in « La fiche du chapitre »', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
+    await createChapterViaApi(page, slug, { title: 'Chapitre 1', number: 1 });
+    await openChapterSheet(page, slug, 1);
 
-    await expect(page.getByText('Aucun chapitre pour le moment')).toBeVisible();
-
-    await page.getByRole('button', { name: '＋ Ajouter un chapitre' }).click();
     await fillChapterForm(page, { title: 'Prologue — L’orage', number: '0', resume: 'Sous l’orage.' });
+    await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 5_000 });
 
-    await expect(page.getByText('Prologue — L’orage')).toBeVisible({ timeout: 5_000 });
-    // R3-2 (reverses R2-7c): every chapter has a planned length, so the pill always carries a number.
-    await expect(page.getByText('En cours · 0%')).toBeVisible();
-
-    await page.reload();
-    await expect(page.getByText('Prologue — L’orage')).toBeVisible();
+    // Persisted: the sheet re-read from the server at its new number.
+    await openChapterSheet(page, slug, 0);
+    await expect(page.getByLabel('Titre du chapitre')).toHaveValue('Prologue — L’orage');
+    await expect(page.getByLabel('Résumé du chapitre')).toHaveValue('Sous l’orage.');
+    await expect(page.getByText('13 / 400 caractères')).toBeVisible();
   });
 
-  test('CS7-E2: inline edit of title / N° / résumé persists after reload', async ({ page }) => {
+  test('CS7-E2: editing title / numéro / résumé persists after reload', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
+    await openChapterSheet(page, slug, 0);
 
-    await page.getByRole('button', { name: 'Modifier' }).click();
     await fillChapterForm(page, { title: 'Prologue — La foudre', number: '1', resume: 'Rin trouve le sanctuaire.' });
+    await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 5_000 });
 
-    await expect(page.getByText('Prologue — La foudre')).toBeVisible({ timeout: 5_000 });
-    await page.reload();
-    await expect(page.getByText('Prologue — La foudre')).toBeVisible();
-    await expect(page.getByText('Rin trouve le sanctuaire.')).toHaveCount(0); // collapsed by default
+    await openChapterSheet(page, slug, 1);
+    await expect(page.getByLabel('Titre du chapitre')).toHaveValue('Prologue — La foudre');
+    await expect(page.getByLabel('Numéro')).toHaveValue('1');
+    await expect(page.getByLabel('Résumé du chapitre')).toHaveValue('Rin trouve le sanctuaire.');
   });
 
   test('CS7-E3: a duplicate number is refused with a collision warning and nothing is saved', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
+    // A second chapter, then try to steal the first one's number from its sheet.
+    await createChapterViaApi(page, slug, { title: 'Ch. 2 — La rencontre', number: 2 });
+    await openChapterSheet(page, slug, 2);
 
-    // A second chapter, then try to steal the first one's number.
-    await page.getByRole('button', { name: '＋ Ajouter un chapitre' }).click();
-    await fillChapterForm(page, { title: 'Ch. 2 — La rencontre', number: '2' });
-    await expect(page.getByText('Ch. 2 — La rencontre')).toBeVisible({ timeout: 5_000 });
+    await fillChapterForm(page, { number: '1' });
+    // Filtered: Next's route announcer is a role=alert too.
+    await expect(page.getByRole('alert').filter({ hasText: 'déjà utilisé' })).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByLabel('Numéro')).toHaveAttribute('aria-invalid', 'true');
 
-    const secondCard = page.getByRole('listitem').filter({ hasText: 'Ch. 2 — La rencontre' });
-    await secondCard.getByRole('button', { name: 'Modifier' }).click();
-    await secondCard.getByLabel('N°').fill('1');
-    await secondCard.getByRole('button', { name: 'Enregistrer' }).click();
-
-    await expect(secondCard.getByRole('alert')).toContainText('déjà utilisé');
-    await expect(secondCard.getByLabel('N°')).toHaveAttribute('aria-invalid', 'true');
-
-    await page.reload();
-    await expect(page.getByText('Ch. 2 — La rencontre')).toBeVisible();
+    await openChapterSheet(page, slug, 2);
+    await expect(page.getByLabel('Titre du chapitre')).toHaveValue('Ch. 2 — La rencontre');
   });
 
   // R5-5 — the dashed tile CREATES a page in this chapter (it used to open a link picker, retiring
@@ -168,7 +173,7 @@ test.describe.serial('CS-7 · chapter management', () => {
     await card.getByRole('button', { name: 'Modifier' }).click();
     await card.getByRole('button', { name: 'Supprimer le chapitre' }).click();
     const blocked = page.getByRole('alertdialog');
-    await expect(blocked).toContainText('déplacez-les ou supprimez-les d’abord');
+    await expect(blocked).toContainText('Déplacez-les ou supprimez-les d’abord');
     await expect(blocked.getByRole('button', { name: 'Supprimer' })).toHaveCount(0);
     await blocked.getByRole('button', { name: 'Fermer' }).click();
     await expect(page.getByText('Prologue — La foudre')).toBeVisible();
@@ -210,17 +215,12 @@ test.describe.serial('CS-7 · chapter management', () => {
       { width: 1280, height: 900 },
     ]) {
       await page.setViewportSize(size);
-      await openChapitres(page, slug);
-      await expect(page.getByText('Ch. 2 — La rencontre')).toBeVisible();
+      // The chapter sheet (Studio 5E) and its fields are usable at every width.
+      await openChapterSheet(page, slug, 2);
+      await expect(page.getByLabel('Titre du chapitre')).toHaveValue('Ch. 2 — La rencontre');
+      await expect(page.getByLabel('Numéro')).toBeVisible();
+      await expect(page.getByLabel('Résumé du chapitre')).toBeVisible();
       expect(await noHorizontalOverflow(page)).toBe(true);
-
-      // The edit form is reachable and its fields usable at every width.
-      await page.getByRole('button', { name: 'Modifier' }).first().click();
-      await expect(page.getByLabel('TITRE')).toBeVisible();
-      await expect(page.getByLabel('N°')).toBeVisible();
-      await expect(page.getByLabel('RÉSUMÉ')).toBeVisible();
-      expect(await noHorizontalOverflow(page)).toBe(true);
-      await page.getByRole('button', { name: 'Annuler' }).click();
     }
   });
 });
@@ -300,19 +300,17 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the Tableau', () => {
     expect(await noHorizontalOverflow(page)).toBe(true);
   });
 
-  test('CS7-E9: the auto-named chapters are listed and renamable from the Chapitres tab', async ({ page }) => {
+  test('CS7-E9: the auto-named chapters are listed and renamable from « La fiche du chapitre »', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
+    await openChapterSheet(page, slug, 2);
 
-    await expect(page.getByText('Chapitre 1')).toBeVisible({ timeout: 10_000 });
-    const second = page.getByRole('listitem').filter({ hasText: 'Chapitre 2' });
-    await second.getByRole('button', { name: 'Modifier' }).click();
-    await second.getByLabel('TITRE').fill('La rencontre');
-    await second.getByRole('button', { name: 'Enregistrer' }).click();
+    // The sheet's « Chapitres » card lists every chapter and switches between them.
+    await expect(page.getByRole('button', { name: /Ch\. 1 · Chapitre 1/ })).toBeVisible({ timeout: 10_000 });
+    await fillChapterForm(page, { title: 'La rencontre' });
+    await expect(page.getByRole('button', { name: /Ch\. 2 · La rencontre/ })).toBeVisible({ timeout: 5_000 });
 
-    await expect(page.getByText('La rencontre')).toBeVisible({ timeout: 5_000 });
     await page.reload();
-    await expect(page.getByText('La rencontre')).toBeVisible();
+    await expect(page.getByLabel('Titre du chapitre')).toHaveValue('La rencontre');
   });
 });
 
@@ -522,10 +520,14 @@ test.describe.serial('CS-7 R6 · the page strip shows the linked planche', () =>
 
     // 2 · import an image DECLARED as « Page » (CS-3 type selector), then link it to Page 1.
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await expect(page.getByLabel('Type de fichier')).toBeVisible({ timeout: 10_000 });
-    await page.getByLabel('Type de fichier').click();
-    await page.getByRole('option', { name: 'Page', exact: true }).click();
-    await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE);
+    // Studio 5A import: « Ressource » (project-wide) — the CS-3 « Page » type no longer exists; the card
+    // modal below still re-types it on link.
+    await page.getByRole('button', { name: '＋ Importer' }).click({ timeout: 10_000 });
+    const importDialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await importDialog.getByRole('radio', { name: 'Ressource', exact: true }).check({ force: true });
+    await importDialog.getByLabel('Fichiers à importer').setInputFiles(IMAGE_FIXTURE);
+    await importDialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(importDialog).toHaveCount(0, { timeout: 30_000 });
     await expect(page.locator('[data-asset-card]').filter({ hasText: 'avatar-50x50.jpg' })).toBeVisible({ timeout: 30_000 });
 
     await page.goto(`/projet/${slug}`);

@@ -41,6 +41,13 @@ export class PagesController {
     return this.pages.deleteHandoff(req.accountId, id);
   }
 
+  // Studio 2C « Relancer » — remind the holder; members only, once an hour per planche (429).
+  @Post(':id/nudge')
+  @HttpCode(204)
+  nudge(@Req() req: AuthRequest, @Param('id') id: string): Promise<void> {
+    return this.pages.nudge(req.accountId, id);
+  }
+
   @Get(':id')
   detail(@Req() req: AuthRequest, @Param('id') id: string): Promise<PageDetailResponse> {
     return this.pages.getDetail(req.accountId, id);

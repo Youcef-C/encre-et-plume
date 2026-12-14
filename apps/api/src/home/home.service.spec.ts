@@ -54,8 +54,8 @@ describe('HomeService', () => {
         include: WORK_META_INCLUDE,
       });
       expect(result).toEqual([
-        { id: 'w1', slug: 'neon-sutra', title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', genre: 'Shōnen', is18plus: false },
-        { id: 'w2', slug: 'lames-de-brume', title: 'Lames de Brume', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', genre: 'Shōnen', is18plus: false },
+        { id: 'w1', slug: 'neon-sutra', title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', genre: 'Shōnen', is18plus: false },
+        { id: 'w2', slug: 'lames-de-brume', title: 'Lames de Brume', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', genre: 'Shōnen', is18plus: false },
       ]);
     });
 
@@ -114,8 +114,8 @@ describe('HomeService', () => {
         include: WORK_META_INCLUDE,
       });
       expect(result).toEqual([
-        { id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', is18plus: false },
-        { id: 'w2', slug: 'neon-sutra', rank: 2, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', is18plus: false },
+        { id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', is18plus: false },
+        { id: 'w2', slug: 'neon-sutra', rank: 2, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', is18plus: false },
       ]);
     });
   });

@@ -1,5 +1,6 @@
 import { IsArray, IsBoolean, IsObject, IsOptional, IsString, MaxLength, ValidateIf } from 'class-validator';
-import type { UpdateProjectInfoRequest } from '@encre-et-plume/shared';
+import type { ProjectVisibility, UpdateProjectInfoRequest } from '@encre-et-plume/shared';
+import { PROJECT_SYNOPSIS_MAX } from '@encre-et-plume/shared';
 
 // Shape validation only — semantic rules (non-empty title, hashtag normalization, cover
 // ownership/kind/ready) live in ProjectsService.updateInfo (the trust boundary + tests).
@@ -12,7 +13,7 @@ export class UpdateProjectInfoDto implements UpdateProjectInfoRequest {
 
   @IsOptional()
   @IsString()
-  @MaxLength(2000)
+  @MaxLength(PROJECT_SYNOPSIS_MAX) // Studio 5C « N / 600 caractères »
   synopsis?: string;
 
   @IsOptional()
@@ -30,4 +31,38 @@ export class UpdateProjectInfoDto implements UpdateProjectInfoRequest {
   @ValidateIf((_o, v) => v !== null)
   @IsObject()
   cover?: { mediaId: string } | null;
+
+  // ── Studio 5C — vocabularies (rhythm, warnings, genre, public, langue) and the visibility
+  //    leadership gate are checked in ProjectsService.updateInfo ──
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  @MaxLength(120)
+  altTitle?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_o, v) => v !== null)
+  @IsString()
+  rhythm?: string | null;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  warnings?: string[];
+
+  @IsOptional()
+  @IsString()
+  genre?: string;
+
+  @IsOptional()
+  @IsString()
+  audienceRating?: string;
+
+  @IsOptional()
+  @IsString()
+  language?: string;
+
+  @IsOptional()
+  @IsString()
+  visibility?: ProjectVisibility;
 }

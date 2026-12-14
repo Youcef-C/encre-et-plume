@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import ReinitialiserMotDePasseClient from './ReinitialiserMotDePasseClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Réinitialiser le mot de passe — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Réinitialiser le mot de passe', robots: { index: false, follow: false } };
 
 export default function ReinitialiserMotDePassePage() {
   return (
@@ -14,7 +14,7 @@ export default function ReinitialiserMotDePassePage() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'var(--ink2)',
+            color: 'var(--muted)',
           }}
         >
           Chargement…

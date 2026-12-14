@@ -7,6 +7,7 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from '../../lib/session';
 import NewProjectWizard from '../../components/creer/NewProjectWizard';
+import StudioBar from '../../components/studio/StudioBar';
 
 const ROUTE = '/creer';
 
@@ -21,11 +22,19 @@ export default function NouveauProjetPage() {
 
   if (loading || !account) {
     return (
+      <div className="ep-studio">
+      <StudioBar kind="create" />
       <div role="status" aria-label="Chargement…" className="ep-skeleton-delayed" style={{ maxWidth: 740, margin: '0 auto', padding: 30 }}>
-        <div aria-hidden="true" style={{ height: 420, background: 'var(--tone)', opacity: 0.4, borderRadius: 12 }} />
+        <div aria-hidden="true" style={{ height: 420, background: 'var(--chip)', opacity: 0.4, borderRadius: 4 }} />
+      </div>
       </div>
     );
   }
 
-  return <NewProjectWizard />;
+  return (
+    <div className="ep-studio">
+      <StudioBar kind="create" />
+      <NewProjectWizard />
+    </div>
+  );
 }

@@ -3,7 +3,7 @@
 import MaListeClient from '../../components/maliste/MaListeClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Ma liste — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Ma liste', robots: { index: false, follow: false } };
 
 export default function MaListePage() {
   return <MaListeClient />;

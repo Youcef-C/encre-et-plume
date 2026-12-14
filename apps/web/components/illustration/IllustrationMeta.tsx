@@ -1,53 +1,68 @@
-// DR-6 FE-T3 (FE-4) — meta block. Replica of prototype ILLUSTRATION lines 675-683: title, byline
-// (artist · category · ♥), description paragraph (omitted when null), hashtag chips.
-// F-22: two visually-distinct tag layers — controlled genre chips (-> /galerie?genre=<id> facet)
-// and freetext `#hashtag` chips (-> /galerie?tag=<tag> search).
+// DR-6 FE-T3 (FE-4) — meta block. Redesign P19: Anton 38 title, byline "par <artist> · <catégorie> ·
+// ♥ N" (red), description (15/1.7, max 680px), then two chip rows — genres as filled `--chip` tags
+// (-> /galerie?genre=<id> facet) and freetext `#hashtag` outline tags (-> /galerie?tags=<tag>).
+// `likeCount` is the live count from the action card (falls back to the fetched one).
+import Link from 'next/link';
 import { resolveGenreId, type IllustrationDetail } from '@encre-et-plume/shared';
 import { EMPTY_GALLERY_FILTERS, filtersToGalleryQuery } from '../../lib/gallery';
 import { formatLikeCount } from '../../lib/home';
 import { HeartIcon } from '../icons';
-import TagChipLink from '../TagChipLink';
+import Parts from '../Parts';
 
-const chipStyle: React.CSSProperties = {
-  background: 'var(--paper)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '3px 10px',
+const chip: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
   fontSize: 12,
   fontWeight: 700,
+  borderRadius: 4,
+  padding: '6px 11px',
+  textDecoration: 'none',
 };
+const genreChip: React.CSSProperties = { ...chip, background: 'var(--chip)', color: 'var(--ink)' };
+const tagChip: React.CSSProperties = { ...chip, border: '1px solid var(--line)', color: 'var(--muted)' };
+const row: React.CSSProperties = { display: 'flex', gap: 7, flexWrap: 'wrap' };
 
-export default function IllustrationMeta({ detail }: { detail: IllustrationDetail }) {
+export default function IllustrationMeta({ detail, likeCount }: { detail: IllustrationDetail; likeCount?: number }) {
+  const likes = formatLikeCount(likeCount ?? detail.likeCount);
   return (
-    <div>
-      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 38, textTransform: 'uppercase', margin: '18px 0 4px', lineHeight: 1 }}>
+    <>
+      <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 38, lineHeight: 1, textTransform: 'uppercase', margin: 0, overflowWrap: 'anywhere' }}>
         {detail.title}
       </h1>
-      <div style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, marginBottom: 14 }}>
-        par <b style={{ color: 'var(--ink)' }}>{detail.artist.name}</b> · <span>{detail.categoryLabel}</span> ·{' '}
-        <span
-          aria-label={`${formatLikeCount(detail.likeCount)} j'aime`}
-          style={{ color: 'var(--accent)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3 }}
-        >
-          <HeartIcon size={12} /> {formatLikeCount(detail.likeCount)}
-        </span>
+      <div style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500 }}>
+        <Parts
+          peers
+          items={[
+            <>
+              par <b>{detail.artist.name}</b>
+            </>,
+            detail.categoryLabel,
+            <span key="likes"
+              aria-label={`${likes} j'aime`}
+              style={{ color: 'var(--red-text)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}
+            >
+              <HeartIcon size={12} /> {likes}
+            </span>,
+          ]}
+        />
       </div>
-      {detail.description && (
-        <p style={{ fontSize: 15, lineHeight: 1.7, color: 'var(--ink)', margin: '0 0 14px' }}>{detail.description}</p>
-      )}
+      {detail.description && <p style={{ fontSize: 15, lineHeight: 1.7, maxWidth: 680, margin: 0 }}>{detail.description}</p>}
       {(detail.genres ?? []).length > 0 && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+        <div style={row}>
           {(detail.genres ?? []).map((label) => {
             const id = resolveGenreId(label);
             return id ? (
-              <TagChipLink
+              <Link
                 key={label}
                 href={`/galerie?${filtersToGalleryQuery({ ...EMPTY_GALLERY_FILTERS, genre: [id] })}`}
-                label={label}
-                ariaLabel={`Filtrer par ${label}`}
-              />
+                aria-label={`Filtrer par ${label}`}
+                className="ep-tag-chip ep-illus-chip"
+                style={genreChip}
+              >
+                {label}
+              </Link>
             ) : (
-              <span key={label} style={chipStyle}>
+              <span key={label} style={genreChip}>
                 {label}
               </span>
             );
@@ -55,17 +70,20 @@ export default function IllustrationMeta({ detail }: { detail: IllustrationDetai
         </div>
       )}
       {detail.hashtags.length > 0 && (
-        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 30 }}>
+        <div style={row}>
           {detail.hashtags.map((tag) => (
-            <TagChipLink
+            <Link
               key={tag}
               href={`/galerie?${filtersToGalleryQuery({ ...EMPTY_GALLERY_FILTERS, tags: [tag] })}`}
-              label={`#${tag}`}
-              ariaLabel={`Rechercher le hashtag #${tag}`}
-            />
+              aria-label={`Rechercher le hashtag #${tag}`}
+              className="ep-tag-chip ep-illus-chip"
+              style={tagChip}
+            >
+              #{tag}
+            </Link>
           ))}
         </div>
       )}
-    </div>
+    </>
   );
 }

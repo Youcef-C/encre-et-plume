@@ -40,7 +40,7 @@ describe('DesabonnementClient — unsubscribe landing', () => {
     vi.mocked(api.unsubscribe).mockResolvedValue({ unsubscribed: true, group: 'Messages' });
     render(<DesabonnementClient />);
     await waitFor(() => {
-      const link = screen.getByRole('link', { name: /gérer mes préférences/i });
+      const link = screen.getByRole('link', { name: /régler mes notifications/i });
       expect(link).toHaveAttribute('href', '/parametres');
     });
   });

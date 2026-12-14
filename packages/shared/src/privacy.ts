@@ -22,5 +22,5 @@ export interface DeleteAccountResponse {
 
 export const ANONYMIZED_DISPLAY_NAME = 'Utilisateur supprimé';
 export const PENDING_BALANCE_MSG =
-  'Solde à verser en attente — retirez vos gains avant de supprimer votre compte.';
+  'Solde à verser en attente : retirez vos gains avant de supprimer votre compte.';
 export const DATA_EXPORT_ARCHIVE_TTL_DAYS = 7;

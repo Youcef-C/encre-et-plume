@@ -46,7 +46,7 @@ export class CollectionsService {
   /** F-2/D7: the "Illustrator/Creator role" maps to a non-empty `Profile.creatorRoles`. */
   async assertCreator(accountId: string): Promise<void> {
     const profile = await this.prisma.profile.findUnique({ where: { accountId }, select: { creatorRoles: true } });
-    if (!profile?.creatorRoles?.length) throw new ForbiddenException('Réservé aux créateur·rices');
+    if (!profile?.creatorRoles?.length) throw new ForbiddenException('Réservé aux artistes');
   }
 
   async create(accountId: string, dto: CreateCollectionRequest): Promise<CollectionSummary> {
@@ -100,7 +100,8 @@ export class CollectionsService {
   }
 
   /** GET /collections/mine — the caller's collections (newest first) for the multiselect + edit panel. */
-  async getMine(accountId: string): Promise<CollectionSummary[]> {
+  // `createdAt` rides along for the Studio 3A dashboard sort (not part of the public contract).
+  async getMine(accountId: string): Promise<Array<CollectionSummary & { createdAt?: Date }>> {
     const works = await this.prisma.work.findMany({
       where: { format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } } },
       orderBy: { createdAt: 'desc' },
@@ -112,6 +113,7 @@ export class CollectionsService {
       title: w.title,
       cover: w.coverImage,
       count: (w as unknown as { _count: { collectionItems: number } })._count.collectionItems,
+      createdAt: w.createdAt,
     }));
   }
 
@@ -369,7 +371,7 @@ export class CollectionsService {
       if (!image) throw new BadRequestException("La couverture n'est pas encore prête");
       const created = await tx.illustration.create({
         data: {
-          title: `Couverture · ${ctx.workTitle}`,
+          title: `Couverture : ${ctx.workTitle}`,
           artistId: ctx.ownerId,
           artistName: ctx.ownerName,
           category: 'couvertures', // D12: maps to the existing vocabulary key (no new category)

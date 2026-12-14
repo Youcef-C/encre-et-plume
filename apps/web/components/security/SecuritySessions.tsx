@@ -1,13 +1,18 @@
 'use client';
 
-// F-18: Security block — active sessions list with per-row revoke and "revoke others" confirm.
+// F-18: Security row — active sessions. P14 redesign: the row counts the connected devices and its
+// « Voir » button opens the drawn « Sessions actives » modal (one line per device + Déconnecter,
+// footer Fermer / Tout déconnecter). Rendered as a fragment so the row stays a sibling of the other
+// Sécurité rows. The redesign's city slot shows the session IP (the only location the API has).
 
 import { useEffect, useRef, useState } from 'react';
 import { getSessions, revokeSession, revokeOtherSessions } from '../../lib/api';
 import type { SessionSummary } from '@encre-et-plume/shared';
 import type { ApiError } from '@encre-et-plume/shared';
+import { XIcon } from '../icons';
+import Parts from '../Parts';
 
-// ponytail: simple UA → browser name; no UA-parser lib
+// ponytail: simple UA → browser / OS names; no UA-parser lib
 function parseDevice(ua: string | null): string {
   if (!ua) return 'Appareil inconnu';
   if (/Edg\//i.test(ua)) return 'Edge';
@@ -16,6 +21,16 @@ function parseDevice(ua: string | null): string {
   if (/Chrome\//i.test(ua)) return 'Chrome';
   if (/Safari\//i.test(ua)) return 'Safari';
   return 'Navigateur';
+}
+function parseOs(ua: string | null): string | null {
+  if (!ua) return null;
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Mac OS X|Macintosh/i.test(ua)) return 'macOS';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return null;
 }
 
 // ponytail: no dayjs/date-fns — simple relative time
@@ -52,16 +67,17 @@ export default function SecuritySessions() {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
-  const [confirmOthers, setConfirmOthers] = useState(false);
+  const [open, setOpen] = useState(false);
   const [revokeOthersLoading, setRevokeOthersLoading] = useState(false);
 
-  const triggerOthersRef = useRef<HTMLButtonElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
   const load = async () => {
     try {
       const data = await getSessions();
       setSessions(data.sessions);
+      setLoadError(null);
     } catch (err) {
       const apiErr = err as ApiError;
       setLoadError(apiErr.message ?? 'Impossible de charger les sessions.');
@@ -70,237 +86,144 @@ export default function SecuritySessions() {
 
   useEffect(() => { void load(); }, []);
 
-  // Focus first button when dialog opens
   useEffect(() => {
-    if (confirmOthers) {
-      // give DOM a tick to render
-      requestAnimationFrame(() => {
-        dialogRef.current
-          ?.querySelector<HTMLElement>('button')
-          ?.focus();
-      });
-    } else {
-      triggerOthersRef.current?.focus();
-    }
-  }, [confirmOthers]);
+    if (open) requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLElement>('button')?.focus());
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
 
   const handleRevoke = async (id: string) => {
     setRevoking(id);
     try {
       await revokeSession(id);
-      await load();
     } catch {
       // best-effort; reload anyway to show current state
-      await load();
-    } finally {
-      setRevoking(null);
     }
+    await load();
+    setRevoking(null);
   };
 
   const handleRevokeOthers = async () => {
     setRevokeOthersLoading(true);
     try {
       await revokeOtherSessions();
-      setConfirmOthers(false);
-      await load();
     } catch {
-      await load();
-    } finally {
-      setRevokeOthersLoading(false);
+      // best-effort; reload anyway to show current state
     }
+    await load();
+    setRevokeOthersLoading(false);
   };
 
-  if (!sessions && !loadError) {
-    return (
-      <div aria-busy="true">
-        {[1, 2].map((i) => (
-          <div
-            key={i}
-            className="ep-skeleton-delayed"
-            aria-hidden="true"
-            style={{
-              height: 60,
-              background: 'var(--tone)',
-              borderRadius: 6,
-              marginBottom: 10,
-            }}
-          />
-        ))}
-      </div>
-    );
-  }
-
-  if (loadError) {
-    return (
-      <p role="alert" className="ep-error">
-        {loadError}
-      </p>
-    );
-  }
-
-  const otherSessions = (sessions ?? []).filter((s) => !s.current);
+  const count = sessions?.length ?? 0;
+  const hasOthers = (sessions ?? []).some((s) => !s.current);
 
   return (
-    <div>
-      {/* Session list */}
-      {sessions && sessions.length === 0 && (
-        <p style={{ color: 'var(--ink2)', fontSize: 14 }}>Aucune session active.</p>
-      )}
-
-      <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 20px' }}>
-        {(sessions ?? []).map((s) => (
-          <li
-            key={s.id}
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              justifyContent: 'space-between',
-              gap: 12,
-              padding: '14px 0',
-              borderBottom: '1px solid var(--border)',
-              flexWrap: 'wrap',
-            }}
+    <>
+      <div className="ep-set-row">
+        <span className="ep-set-text">
+          <h3 className="ep-set-title">Sessions actives</h3>
+          {loadError ? (
+            <span role="alert" className="ep-set-desc" style={{ color: 'var(--red-text)' }}>
+              {loadError}
+            </span>
+          ) : (
+            sessions && (
+              <span className="ep-set-desc">
+                {count} {count > 1 ? 'appareils connectés' : 'appareil connecté'}
+              </span>
+            )
+          )}
+        </span>
+        <span className="ep-set-ctl">
+          <button
+            ref={triggerRef}
+            type="button"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            onClick={() => setOpen(true)}
+            disabled={!sessions}
+            aria-haspopup="dialog"
           >
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  flexWrap: 'wrap',
-                  marginBottom: 4,
-                }}
-              >
-                <span style={{ fontWeight: 700, fontSize: 14 }}>
-                  {parseDevice(s.userAgent)}
-                </span>
-                {s.current && (
-                  <span
-                    style={{
-                      background: 'var(--ink)',
-                      color: 'var(--card)',
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '2px 8px',
-                      borderRadius: 4,
-                      letterSpacing: '0.04em',
-                      textTransform: 'uppercase',
-                    }}
-                  >
-                    Session actuelle
-                  </span>
-                )}
-              </div>
-              {s.ip && (
-                <p style={{ margin: '0 0 2px', fontSize: 13, color: 'var(--ink2)' }}>
-                  {s.ip}
-                </p>
-              )}
-              <p style={{ margin: 0, fontSize: 12, color: 'var(--ink2)' }}>
-                Dernière activité : {relativeTime(s.lastSeenAt)}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void handleRevoke(s.id)}
-              disabled={s.current || revoking === s.id}
-              className="ep-btn-danger"
-              style={{ fontSize: 13, padding: '8px 14px', minHeight: 44 }}
-              aria-label={`Déconnecter la session ${parseDevice(s.userAgent)}`}
-            >
-              {revoking === s.id ? 'Déconnexion…' : 'Déconnecter'}
-            </button>
-          </li>
-        ))}
-      </ul>
+            Voir
+          </button>
+        </span>
+      </div>
 
-      {/* Global revoke others */}
-      {otherSessions.length > 0 && (
-        <button
-          ref={triggerOthersRef}
-          type="button"
-          onClick={() => setConfirmOthers(true)}
-          className="ep-btn-danger"
-          style={{ fontSize: 14, padding: '10px 16px', minHeight: 44 }}
-        >
-          Déconnecter toutes les autres sessions
-        </button>
-      )}
-
-      {/* Confirm dialog */}
-      {confirmOthers && (
+      {open && (
         <>
-          <div
-            aria-hidden="true"
-            onClick={() => setConfirmOthers(false)}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              background: 'rgba(22,19,15,0.65)',
-              zIndex: 60,
-            }}
-          />
+          <div aria-hidden="true" className="ep-set-scrim" onClick={close} />
           <div
             ref={dialogRef}
             role="dialog"
             aria-modal="true"
-            aria-labelledby="revoke-others-title"
+            aria-labelledby="sessions-title"
+            className="ep-set-modal"
             onKeyDown={(e) => {
-              if (e.key === 'Escape') setConfirmOthers(false);
+              if (e.key === 'Escape') close();
               trapFocus(e, dialogRef);
             }}
-            style={{
-              position: 'fixed',
-              top: '50%',
-              left: '50%',
-              transform: 'translate(-50%,-50%)',
-              zIndex: 61,
-              width: 'min(440px, calc(100vw - 32px))',
-              background: 'var(--card)',
-              border: '3px solid var(--ink)',
-              borderRadius: 8,
-              boxShadow: '6px 6px 0 var(--shadow)',
-              padding: '28px 32px',
-            }}
           >
-            <h2
-              id="revoke-others-title"
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 18,
-                margin: '0 0 14px',
-                color: 'var(--ink)',
-              }}
-            >
-              Déconnecter les autres sessions
-            </h2>
-            <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 24px' }}>
-              Toutes vos autres sessions actives seront déconnectées. Votre session actuelle
-              reste active.
-            </p>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              <button
-                type="button"
-                className="ep-btn-primary"
-                onClick={() => void handleRevokeOthers()}
-                disabled={revokeOthersLoading}
-                style={{ flex: 1, fontSize: 14 }}
-              >
-                {revokeOthersLoading ? 'Déconnexion…' : 'Confirmer'}
+            <div className="ep-set-modal-head">
+              <h2 id="sessions-title">Sessions actives</h2>
+              <button type="button" className="ep-set-modal-x" aria-label="Fermer" onClick={close}>
+                <XIcon size={14} />
               </button>
+            </div>
+            <div className="ep-set-modal-body">
+              {count === 0 && <p style={{ margin: 0 }}>Aucune session active.</p>}
+              {(sessions ?? []).map((s) => {
+                const device = parseDevice(s.userAgent);
+                return (
+                  <div
+                    key={s.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      borderBottom: '1px solid var(--line)',
+                      paddingBottom: 10,
+                    }}
+                  >
+                    <span style={{ minWidth: 0, flex: 1 }}>
+                      <b style={{ display: 'block', fontSize: 12, color: 'var(--ink)', overflowWrap: 'anywhere' }}>
+                        <Parts items={[device, parseOs(s.userAgent), s.ip]} />
+                      </b>
+                      <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                        {s.current ? 'cet appareil' : relativeTime(s.lastSeenAt)}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleRevoke(s.id)}
+                      disabled={s.current || revoking === s.id}
+                      className="ep-set-textbtn"
+                      aria-label={`Déconnecter la session ${device}`}
+                    >
+                      {revoking === s.id ? 'Déconnexion…' : 'Déconnecter'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="ep-set-modal-foot">
+              <button type="button" className="ep-btn-secondary" onClick={close}>
+                Fermer
+              </button>
+              {/* Every OTHER session: the current one stays signed in. */}
               <button
                 type="button"
-                className="ep-btn-secondary"
-                onClick={() => setConfirmOthers(false)}
-                disabled={revokeOthersLoading}
-                style={{ flex: 1, fontSize: 14 }}
+                className="ep-btn-danger"
+                onClick={() => void handleRevokeOthers()}
+                disabled={!hasOthers || revokeOthersLoading}
               >
-                Annuler
+                {revokeOthersLoading ? 'Déconnexion…' : 'Tout déconnecter'}
               </button>
             </div>
           </div>
         </>
       )}
-    </div>
+    </>
   );
 }

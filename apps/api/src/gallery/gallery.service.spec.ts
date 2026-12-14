@@ -321,7 +321,7 @@ describe('GalleryService', () => {
         id: 'acc1',
         name: 'Yuki Moreau',
         slug: 'dr1-yuki-moreau',
-        role: 'Dessinateur·rice',
+        role: 'Dessin',
         city: 'Lyon',
         avatar: 'https://cdn.test/avatar.png',
       });
@@ -348,7 +348,7 @@ describe('GalleryService', () => {
       expect(result?.genres).toEqual([]);
     });
 
-    it('maps the scenariste role to its French label "Scénariste"', async () => {
+    it('maps the scenariste role to its French label "Scénario"', async () => {
       prisma.illustration.findFirst.mockResolvedValue(
         ILLUSTRATION_ROW({
           artistId: 'acc2',
@@ -358,7 +358,7 @@ describe('GalleryService', () => {
 
       const result = await service.getIllustration('i1');
 
-      expect(result?.artist.role).toBe('Scénariste');
+      expect(result?.artist.role).toBe('Scénario');
     });
 
     it('unlinked artist: name-only defaults (no id/slug/city/avatar, default role label)', async () => {
@@ -370,7 +370,7 @@ describe('GalleryService', () => {
         id: null,
         name: 'Yuki Moreau',
         slug: null,
-        role: 'Dessinateur·rice',
+        role: 'Dessin',
         city: null,
         avatar: null,
       });

@@ -16,7 +16,7 @@ export default function CountBadge({ count, label }: Props) {
       style={{
         minWidth: 20,
         height: 20,
-        borderRadius: 10,
+        borderRadius: 4,
         background: 'var(--accent)',
         color: '#fff',
         fontSize: 11,

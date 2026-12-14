@@ -83,9 +83,9 @@ describe('QuickPreview (DR-5 FE-10)', () => {
     expect(screen.queryByRole('img', { name: 'Illustration 18+' })).not.toBeInTheDocument();
   });
 
-  it('QA round-1 regression: the cover box keeps its exact 320px height when is18plus (no stretch)', () => {
+  it('QA round-1 regression: the cover box keeps its exact 210px height when is18plus (no stretch)', () => {
     render(<QuickPreview id="dr5-illus-1" state="ready" preview={{ ...preview, is18plus: true }} onClose={() => {}} />);
-    expect(screen.getByTestId('quick-preview-cover')).toHaveStyle({ height: '320px' });
+    expect(screen.getByTestId('quick-preview-cover')).toHaveStyle({ height: '210px' });
   });
 
   it('the close button renders and dismisses identically across loading/error/ready states', () => {

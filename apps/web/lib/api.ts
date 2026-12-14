@@ -557,6 +557,7 @@ export const getMatchSuggestions = (limit?: number): Promise<MatchSuggestionsRes
 import type {
   MyProjectsResponse,
   MyProjectsQuery,
+  ArchiveProjectResponse,
   CreateInvitationRequest,
   CreateInvitationsResponse,
   InvitationDto,
@@ -592,6 +593,12 @@ export const updateProjectInfo = (
     body: JSON.stringify(body),
   });
 
+// Studio 3A « Archiver » / « Restaurer » (leadership only, gated server-side).
+export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
+  request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
+export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
+  request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
+
 export const createPage = (slug: string, body: CreatePageRequest): Promise<WorkspacePage> =>
   request<WorkspacePage>(`/projects/${encodeURIComponent(slug)}/pages`, {
     method: 'POST',
@@ -620,6 +627,18 @@ export const updatePageStage = (id: string, stage: PageStage): Promise<Workspace
     method: 'PATCH',
     body: JSON.stringify({ stage } satisfies UpdatePageStageRequest),
   });
+
+// Studio 2C « Relais » — the journal (newest first, cursor-paginated) and « Relancer » (429 within the hour).
+import type { RelayJournalResponse } from '@encre-et-plume/shared';
+export const getRelay = (slug: string, chapterId?: string, cursor?: string): Promise<RelayJournalResponse> => {
+  const q = new URLSearchParams();
+  if (chapterId) q.set('chapterId', chapterId);
+  if (cursor) q.set('cursor', cursor);
+  return request(`/projects/${encodeURIComponent(slug)}/relay${q.size ? `?${q}` : ''}`);
+};
+
+export const nudgePage = (pageId: string): Promise<void> =>
+  request<void>(`/pages/${encodeURIComponent(pageId)}/nudge`, { method: 'POST' });
 
 // ─── CS-2 card-modal extension: detail, labels, checklist, comments ────────────
 import type {
@@ -696,6 +715,8 @@ import type {
   AddAssetVersionRequest,
   AssetVersionItem,
   AssetPreviewResponse,
+  AssetHistoryResponse,
+  AssetUsageResponse,
   LinkAssetRequest,
 } from '@encre-et-plume/shared';
 
@@ -706,9 +727,28 @@ export const listProjectAssets = (slug: string, q: AssetListQuery = {}): Promise
   if (q.q) p.set('q', q.q);
   if (q.sort && q.sort !== 'recent') p.set('sort', q.sort);
   if (q.page && q.page > 1) p.set('page', String(q.page));
+  if (q.chapterId) p.set('chapterId', q.chapterId);
+  if (q.kind) p.set('kind', q.kind);
   const qs = p.toString();
   return request<AssetListResponse>(`/projects/${encodeURIComponent(slug)}/assets${qs ? `?${qs}` : ''}`);
 };
+
+// Studio 5A « Versions précédentes » — the non-current versions of the chapter's files.
+export const listAssetHistory = (
+  slug: string,
+  q: Pick<AssetListQuery, 'chapterId' | 'kind' | 'page'> = {},
+): Promise<AssetHistoryResponse> => {
+  const p = new URLSearchParams();
+  if (q.chapterId) p.set('chapterId', q.chapterId);
+  if (q.kind) p.set('kind', q.kind);
+  if (q.page && q.page > 1) p.set('page', String(q.page));
+  const qs = p.toString();
+  return request<AssetHistoryResponse>(`/projects/${encodeURIComponent(slug)}/assets/history${qs ? `?${qs}` : ''}`);
+};
+
+// Studio 5A « Espace du projet » — bytes per kind against the quota.
+export const getAssetUsage = (slug: string): Promise<AssetUsageResponse> =>
+  request<AssetUsageResponse>(`/projects/${encodeURIComponent(slug)}/assets/usage`);
 
 export const createProjectAsset = (slug: string, body: CreateAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/projects/${encodeURIComponent(slug)}/assets`, {
@@ -777,6 +817,8 @@ export const getMyProjects = (params?: MyProjectsQuery): Promise<MyProjectsRespo
   if (params.status && params.status !== 'tous') p.set('status', params.status);
   if (params.type && params.type !== 'tous') p.set('type', params.type);
   if (params.page && params.page > 1) p.set('page', String(params.page));
+  if (params.sort) p.set('sort', params.sort);
+  if (params.archived) p.set('archived', '1');
   const qs = p.toString();
   return request<MyProjectsResponse>(`/projects/mine${qs ? `?${qs}` : ''}`);
 };
@@ -1128,6 +1170,22 @@ export const deleteCaseComment = (
 export const sharePage = (pageId: string): Promise<SharePageResponse> =>
   request<SharePageResponse>(`/pages/${encodeURIComponent(pageId)}/share`, { method: 'POST' });
 
+// Studio 2B — the chapter's continuous scenario (same document store, scoped by chapter).
+import type { ChapterScenarioResponse, ScenarioVersionHtmlResponse } from '@encre-et-plume/shared';
+const chapterScenario = (chapterId: string) => `/chapters/${encodeURIComponent(chapterId)}/scenario`;
+export const getChapterScenario = (chapterId: string): Promise<ChapterScenarioResponse> =>
+  request<ChapterScenarioResponse>(chapterScenario(chapterId));
+export const autosaveChapterScenario = (chapterId: string, body: AutosaveDocumentRequest): Promise<AutosaveDocumentResponse> =>
+  request<AutosaveDocumentResponse>(chapterScenario(chapterId), { method: 'PATCH', body: JSON.stringify(body) });
+export const snapshotChapterScenario = (chapterId: string, body: SnapshotVersionRequest): Promise<SnapshotVersionResponse> =>
+  request<SnapshotVersionResponse>(`${chapterScenario(chapterId)}/versions`, { method: 'POST', body: JSON.stringify(body) });
+export const getChapterScenarioVersion = (chapterId: string, version: number): Promise<ScenarioVersionHtmlResponse> =>
+  request<ScenarioVersionHtmlResponse>(`${chapterScenario(chapterId)}/versions/${version}`);
+export const addChapterScenarioComment = (chapterId: string, caseNo: number, body: CreateCaseCommentRequest): Promise<CaseCommentDto> =>
+  request<CaseCommentDto>(`${chapterScenario(chapterId)}/cases/${caseNo}/comments`, { method: 'POST', body: JSON.stringify(body) });
+export const deleteChapterScenarioComment = (chapterId: string, commentId: string): Promise<DeleteCaseCommentResponse> =>
+  request<DeleteCaseCommentResponse>(`${chapterScenario(chapterId)}/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
+
 // ─── CS-5 Révision & corrections ──────────────────────────────────────────────
 import type {
   ReviewPayload,
@@ -1260,6 +1318,14 @@ export const updateChapter = (id: string, body: UpdateChapterRequest): Promise<C
     body: JSON.stringify(body),
   });
 
+/** Studio 5F « Publier le chapitre » — leadership only; 409 `{ blockers }` when the server's checklist
+ *  disagrees with the screen's. */
+export const publishChapter = (
+  id: string,
+  body: import('@encre-et-plume/shared').PublishChapterRequest,
+): Promise<import('@encre-et-plume/shared').PublishChapterResponse> =>
+  request(`/chapters/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify(body) });
+
 // 204, no body. R2-6: 409 while the chapter still holds cards (move or delete them first) and 409
 // on a published chapter — a chapter delete never destroys or orphans a member's cards.
 export const deleteChapter = (id: string): Promise<void> =>
@@ -1326,3 +1392,17 @@ export const getMessageLikes = (messageId: string, cursor?: string): Promise<Mes
   request<MessageLikesPage>(
     `/messages/${encodeURIComponent(messageId)}/likes${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
   );
+
+// ─── Studio 6A/6B · romans — a novel chapter's stage, la main, objectif, place ─────────────────────
+
+/** « Écriture »-gated. 409 on « Validé » while a comment against the manuscript's current version is
+ *  open, and when a move would renumber a published chapter. */
+export const updateManuscriptChapter = (
+  id: string,
+  body: import('@encre-et-plume/shared').UpdateManuscriptChapterRequest,
+): Promise<import('@encre-et-plume/shared').NovelChapterState> =>
+  request(`/chapters/${encodeURIComponent(id)}/manuscript`, { method: 'PATCH', body: JSON.stringify(body) });
+
+/** « Dupliquer » — the copy (manuscript draft included) lands right after the source. */
+export const duplicateChapter = (id: string): Promise<{ id: string }> =>
+  request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });

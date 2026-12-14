@@ -19,7 +19,7 @@ const mangas = [
   { id: '3', rank: 3, title: 'Lames de Brume', cover: null, meta: 'Yuki M. · 3,4k ♥', href: '/oeuvre/lames-de-brume', is18plus: false },
 ];
 const createurs = [
-  { id: '4', rank: 1, title: 'Yuki Moreau', cover: null, meta: 'Dessinateur·rice', href: '/dr1-yuki-moreau', is18plus: false },
+  { id: '4', rank: 1, title: 'Yuki Moreau', cover: null, meta: 'Dessin', href: '/dr1-yuki-moreau', is18plus: false },
 ];
 const illustrations = [
   { id: '5', rank: 1, title: 'Pluie de Néons', cover: null, meta: 'Yuki Moreau · Couvertures · 12401 ♥', href: '/illustration/abc', is18plus: false },
@@ -56,6 +56,8 @@ test.describe('Classement all-time ranking', () => {
   test.beforeEach(async ({ page }) => {
     await mockHomeFeeds(page);
     await mockRanking(page);
+    // Redesign rail « Plus fortes hausses » reads the catalogue trending feed — empty keeps it hidden.
+    await page.route(`${API}/catalog/trending`, (route) => route.fulfill({ json: [] }));
     await page.route(`${API}/auth/me`, (route) =>
       route.fulfill({ status: 401, json: { statusCode: 401, message: 'Non authentifié', error: 'UNAUTHORIZED' } }),
     );
@@ -74,6 +76,8 @@ test.describe('Classement all-time ranking', () => {
     await expect(rows).toHaveCount(3);
     await expect(rows.first()).toContainText('Néon Sutra');
     await expect(page.getByRole('button', { name: 'Mangas' })).toHaveAttribute('aria-pressed', 'true');
+    // Redesign period pill: works rank on all-time likes.
+    await expect(page.getByText('Depuis toujours')).toBeVisible();
   });
 
   test('clicking "Dessinateurs & Scénaristes" filters the list and updates the URL + pressed tab', async ({ page }) => {
@@ -94,16 +98,16 @@ test.describe('Classement all-time ranking', () => {
 
   test('clicking "Lire" navigates to the row href', async ({ page }) => {
     await page.goto('/classement');
-    await page.getByRole('link', { name: 'Lire — Néon Sutra' }).click();
+    await page.getByRole('link', { name: 'Lire, Néon Sutra' }).click();
     await expect(page).toHaveURL('/oeuvre/neon-sutra');
   });
 
   test('the row action reads "Voir" for illustrations and "Voir le profil" for créateurs', async ({ page }) => {
     await page.goto('/classement?category=illustrations');
-    await expect(page.getByRole('link', { name: 'Voir — Pluie de Néons' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Voir, Pluie de Néons' })).toBeVisible();
 
     await page.goto('/classement?category=createurs');
-    await expect(page.getByRole('link', { name: 'Voir le profil — Yuki Moreau' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Voir le profil, Yuki Moreau' })).toBeVisible();
   });
 
   test('a category with no ranked entries shows the empty-state message', async ({ page }) => {
@@ -132,7 +136,7 @@ test.describe('Classement all-time ranking', () => {
     await page.goto('/classement');
 
     await expect(page.getByText(/impossible de charger le classement/i)).toHaveCount(0);
-    await expect(page.getByText('Connexion instable — nouvelle tentative…')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Connexion instable, nouvelle tentative…')).toBeVisible({ timeout: 15_000 });
 
     failing = false;
     await expect(page.getByText('Néon Sutra')).toBeVisible({ timeout: 40_000 });

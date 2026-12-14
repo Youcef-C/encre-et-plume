@@ -4,13 +4,13 @@
 import { Suspense } from 'react';
 import DecouvrirClient from '../../components/catalog/DecouvrirClient';
 
-export const metadata = { title: 'Découvrir — Encre & Plume' };
+export const metadata = { title: 'Découvrir' };
 
 export default function DecouvrirPage() {
   return (
     <Suspense
       fallback={
-        <div style={{ minHeight: 'calc(100dvh - 69px)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink2)' }}>
+        <div style={{ minHeight: 'calc(100dvh - 60px)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
           Chargement du catalogue…
         </div>
       }

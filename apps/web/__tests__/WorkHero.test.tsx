@@ -31,6 +31,10 @@ vi.mock('../lib/api', async (importOriginal) => {
 import * as api from '../lib/api';
 import WorkHero from '../components/oeuvre/WorkHero';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const work: WorkDetail = {
   id: 'w1',
   slug: 'lames-de-brume',
@@ -86,13 +90,24 @@ describe('WorkHero (DR-3 FE-2)', () => {
     vi.mocked(api.getMyProjects).mockResolvedValue({ items: [] });
   });
 
-  it('renders the back link, badges with text equivalents, and title', () => {
+  it('renders the status / age / genre badges and the title (redesign P2 hero)', () => {
     render(<WorkHero work={work} account={null} />);
-    expect(screen.getByText('‹ Catalogue').closest('a')).toHaveAttribute('href', '/decouvrir');
-    expect(screen.getByText(/Complet/)).toBeInTheDocument();
+    expect(screen.getByText('Complet')).toBeInTheDocument();
+    expect(screen.getByText('16+')).toBeInTheDocument();
     expect(screen.getByText('Seinen')).toBeInTheDocument();
-    expect(screen.getByText('MANGA')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeInTheDocument();
+  });
+
+  it('credits the team under the title (profile links) and along the cover\'s bottom edge', () => {
+    const team = [
+      { id: 'c1', name: 'Théo Lambert', slug: 'theo', role: 'scenariste', city: null, avatar: null },
+      { id: 'c2', name: 'Maya Chen', slug: 'maya', role: 'dessinateur', city: null, avatar: null },
+    ];
+    render(<WorkHero work={{ ...work, team }} account={null} />);
+    expect(screen.getByRole('link', { name: /Maya Chen/ })).toHaveAttribute('href', '/maya');
+    expect(screen.getByRole('link', { name: /Théo Lambert/ })).toHaveAttribute('href', '/theo');
+    // P2 credits the team under the title only (the cover credits bar is the HOME hero's).
+    expect(document.querySelector('.ep-oeuvre-cover-credits')).toBeNull();
   });
 
   it('F-22: the genre badge is a link to the Découvrir genre facet', () => {
@@ -112,9 +127,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     render(<WorkHero work={work} account={null} />);
     expect(screen.getByText('3,4k')).toBeInTheDocument();
     expect(screen.getByText('128k')).toBeInTheDocument();
-    expect(screen.getByText('340')).toBeInTheDocument();
-    expect(screen.getByText('/5 · 2 avis')).toBeInTheDocument();
-    expect(screen.getByText('4,5')).toBeInTheDocument();
+    expect(screen.getByText('12')).toBeInTheDocument();
   });
 
   it('the "Lire" action links to the reader route', () => {
@@ -135,14 +148,14 @@ describe('WorkHero (DR-3 FE-2)', () => {
   it('anonymous clicking a personal action ("Soutenir") redirects to /connexion', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
-    await user.click(screen.getByRole('button', { name: /Soutenir/ }));
+    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
     expect(push).toHaveBeenCalledWith('/connexion');
   });
 
   it('authed clicking a personal action shows a "Bientôt disponible" affordance', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={admin} />);
-    await user.click(screen.getByRole('button', { name: /Soutenir/ }));
+    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
     expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });
@@ -160,7 +173,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByRole('button', { name: 'Retirer le j\'aime' })).toBeInTheDocument();
   });
 
-  it('DR-9: "＋ Ma liste" toggles saved state and the favoris stat count', async () => {
+  it('DR-9: "＋ Ma liste" toggles the saved state (the redesign hero shows no favoris count)', async () => {
     const user = userEvent.setup();
     vi.mocked(api.saveReaction).mockResolvedValue({ active: true, count: 341 });
     render(<WorkHero work={work} account={admin} />);
@@ -168,7 +181,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     const saveBtn = screen.getByRole('button', { name: 'Ajouter à ma liste' });
     await user.click(saveBtn);
     expect(screen.getByRole('button', { name: 'Retirer de ma liste' })).toHaveAttribute('aria-pressed', 'true');
-    await waitFor(() => expect(screen.getByText('341')).toBeInTheDocument());
+    await waitFor(() => expect(api.saveReaction).toHaveBeenCalledWith({ targetType: 'work', targetId: 'lames-de-brume' }));
   });
 
   it('DR-9: anonymous ♥ click redirects to /connexion', async () => {
@@ -198,18 +211,18 @@ describe('WorkHero (DR-3 FE-2)', () => {
     );
   });
 
-  it('signed-in with history: CTA becomes "Reprendre la lecture", deep-links to the saved chapter/page, and shows the progress bar (F1/F2/F3)', async () => {
+  it('signed-in with history: CTA becomes "Reprendre au ch. N", deep-links to the saved chapter/page, and shows the « Votre lecture » box (F1/F2/F3)', async () => {
     vi.mocked(api.getReadingHistoryForWork).mockResolvedValue(resumeEntry);
     render(<WorkHero work={work} account={admin} />);
 
-    await waitFor(() => expect(screen.getByText('Reprendre la lecture')).toBeInTheDocument());
-    expect(screen.getByText('Reprendre la lecture').closest('a')).toHaveAttribute(
-      'href',
-      '/lecteur/lames-de-brume?chapitre=4&page=12',
-    );
+    await waitFor(() => expect(screen.getByText('Reprendre au ch. 4')).toBeInTheDocument());
+    const cta = screen.getByRole('link', { name: /Reprendre la lecture/ });
+    expect(cta).toHaveAttribute('href', '/lecteur/lames-de-brume?chapitre=4&page=12');
+    expect(cta).toHaveTextContent('Reprendre au ch. 4');
     expect(screen.queryByText('Lire')).not.toBeInTheDocument();
     expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    expect(screen.getByText('Ch. 4 · Lames de Brume — page 12/28')).toBeInTheDocument();
+    expect(screen.getByText('Votre lecture')).toBeInTheDocument();
+    expect(screen.getByText(partsText('Ch. 4 planche 12 / 28'))).toBeInTheDocument();
   });
 
   it('anonymous: unchanged "Lire" CTA, no progress bar, no history fetch (F4)', () => {
@@ -230,14 +243,12 @@ describe('WorkHero (DR-3 FE-2)', () => {
 
   // ── Issue 1: bigger, clearer ♥ "j'aime" button ──────────────────────────────
 
-  it('the ♥ "j\'aime" control is a clearly-clickable button (≥44px tap target, on-brand affordance)', () => {
+  it('the ♥ "j\'aime" stat is a clearly-clickable button (≥44px tap target, heart pictogram)', () => {
     render(<WorkHero work={work} account={null} />);
     const likeBtn = screen.getByRole('button', { name: "J'aime" });
     expect(likeBtn).toHaveClass('ep-like-btn');
     expect(likeBtn).toHaveStyle({ minHeight: '44px' });
-    const icon = likeBtn.querySelector('svg');
-    expect(icon).toHaveAttribute('width', '20');
-    expect(icon).toHaveAttribute('height', '20');
+    expect(likeBtn.querySelector('svg')).toBeTruthy();
   });
 
   // ── Issue 2: animated icon swap on the "Ma liste" save toggle ───────────────
@@ -256,15 +267,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(toggledBtn.querySelector('svg')).toHaveClass('ep-icon-pop');
   });
 
-  it('shows no "Contenu mature" tag for all-ages content', () => {
-    render(<WorkHero work={work} account={null} />);
-    expect(screen.queryByText('Contenu mature')).not.toBeInTheDocument();
-  });
-
-  it('shows a "Contenu mature" warning tag when the genre/hashtags are mature (never blurred)', () => {
-    render(<WorkHero work={{ ...work, genre: 'Gore' }} account={null} />);
-    expect(screen.getByText('Contenu mature')).toBeInTheDocument();
-  });
+  // The DR-10 « Contenu mature » warning moved to the aside « Avertissements » card (ShareReportBox).
 
   // ── MC-3: "Proposer une collab" from a multi-creator work opens the choice modal ──
 
@@ -277,10 +280,25 @@ describe('WorkHero (DR-3 FE-2)', () => {
     ],
   };
 
+  // The redesign draws no « Proposer une collab » button: it lives in the hero's ⋯ menu.
+  async function openProposer(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole('button', { name: /plus d'actions/i }));
+    await user.click(await screen.findByRole('menuitem', { name: /proposer une collab/i }));
+  }
+
+  it('the ⋯ menu lists the redesign\'s commands', async () => {
+    const user = userEvent.setup();
+    render(<WorkHero work={work} account={null} />);
+    await user.click(screen.getByRole('button', { name: /plus d'actions/i }));
+    for (const name of ['Partager le lien', 'Copier vers Ma liste', /Suivre les sorties/, 'Marquer comme lu', "Signaler l'œuvre", 'Masquer cette série']) {
+      expect(screen.getByRole('menuitem', { name })).toBeInTheDocument();
+    }
+  });
+
   it('MC-3: "Proposer une collab" opens the from-work modal scoped to the other creators', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={multiCreatorWork} account={admin} />);
-    await user.click(screen.getByRole('button', { name: /proposer une collab/i }));
+    await openProposer(user);
     // From-work modal: the collaboration choice + a creator-scoped picker.
     expect(
       await screen.findByRole('radio', { name: /proposer une autre collaboration/i }),
@@ -294,7 +312,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
   it('MC-3: "Proposer une collab" on a work with no other creators shows the deferred affordance', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={{ ...work, team: [{ id: 'a1', name: 'Admin', slug: 'admin', role: 'scenariste', city: null, avatar: null }] }} account={admin} />);
-    await user.click(screen.getByRole('button', { name: /proposer une collab/i }));
+    await openProposer(user);
     expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });

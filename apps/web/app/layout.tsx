@@ -6,6 +6,8 @@ import { SessionProvider, RoleSimulationProvider, UnreadProvider, MessagingProvi
 import Header from '../components/Header';
 import MessagingWidget from '../components/messaging/MessagingWidget';
 import SalonDock from '../components/salon/SalonDock';
+import HideInStudio from '../components/HideInStudio';
+import { NavHistory } from '../lib/nav-history';
 import RoleBanner from '../components/RoleBanner';
 import LegalFooter from '../components/LegalFooter';
 import CookieBanner from '../components/CookieBanner';
@@ -32,15 +34,17 @@ const zenKaku = Zen_Kaku_Gothic_New({
 // to the deployed origin (see lib/site.ts for the localhost fallback).
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
-  title: 'Encre & Plume',
+  // One title template for the whole site (owner 2026-12-14: no em dash, the tab title included).
+  title: { default: 'Encre & Plume', template: '%s | Encre & Plume' },
   description: 'Plateforme française de collaboration manga',
   openGraph: { siteName: 'Encre & Plume', locale: 'fr_FR', type: 'website' },
 };
 
-// ponytail: theme picker disabled — light forced (was: SSR ep_theme cookie read; see git history)
+// Theme follows the system light/dark setting (owner, 2026-12-13); no picker — globals.css swaps the
+// redesign's dark tokens in under `prefers-color-scheme: dark` while data-theme="system".
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="fr" data-theme="light" className={`${anton.variable} ${zenKaku.variable}`}>
+    <html lang="fr" data-theme="system" className={`${anton.variable} ${zenKaku.variable}`}>
       <body>
         <SessionProvider>
           <ThemeProvider>
@@ -48,6 +52,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <UnreadProvider>
                 <MessagingProvider>
                   <RoleSimulationProvider>
+                    <NavHistory />
                     <Header />
                     <RoleBanner />
                     <main>{children}</main>
@@ -58,7 +63,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <ToastHost />
                     <CguReconsentModal />
                     <MessagingWidget />
-                    <SalonDock />
+                    <HideInStudio>
+                      <SalonDock />
+                    </HideInStudio>
                   </RoleSimulationProvider>
                 </MessagingProvider>
               </UnreadProvider>

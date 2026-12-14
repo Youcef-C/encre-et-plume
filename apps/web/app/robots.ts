@@ -38,6 +38,7 @@ export default function robots(): MetadataRoute.Robots {
         '/projet/',
         '/projets',
         '/reinitialiser-mot-de-passe',
+        '/reprendre',
         '/trouver',
         '/verifier-email',
       ],

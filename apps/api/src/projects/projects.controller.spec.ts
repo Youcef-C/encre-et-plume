@@ -8,8 +8,8 @@ import { SessionGuard } from '../auth/guards/session.guard';
 
 describe('ProjectsController', () => {
   let controller: ProjectsController;
-  let service: { getMine: jest.Mock; getWorkspace: jest.Mock; updateInfo: jest.Mock };
-  let pages: { createPage: jest.Mock };
+  let service: { getMine: jest.Mock; getWorkspace: jest.Mock; updateInfo: jest.Mock; setArchived: jest.Mock };
+  let pages: { createPage: jest.Mock; listRelay: jest.Mock };
   let chat: { list: jest.Mock; send: jest.Mock };
 
   beforeEach(async () => {
@@ -17,8 +17,12 @@ describe('ProjectsController', () => {
       getMine: jest.fn().mockResolvedValue({ items: [] }),
       getWorkspace: jest.fn().mockResolvedValue({ id: 'p' }),
       updateInfo: jest.fn().mockResolvedValue({ title: 'x' }),
+      setArchived: jest.fn().mockResolvedValue({ archivedAt: null }),
     };
-    pages = { createPage: jest.fn().mockResolvedValue({ id: 'page-1' }) };
+    pages = {
+      createPage: jest.fn().mockResolvedValue({ id: 'page-1' }),
+      listRelay: jest.fn().mockResolvedValue({ events: [], nextCursor: null, heldSince: {} }),
+    };
     chat = {
       list: jest.fn().mockResolvedValue({ items: [], nextCursor: null, conversationId: 'conv-1', canPost: true }),
       send: jest.fn().mockResolvedValue({ id: 'msg-1' }),
@@ -44,12 +48,28 @@ describe('ProjectsController', () => {
 
   it('passes the session accountId + parsed query to the service', async () => {
     await controller.mine({ accountId: 'acc-me' } as never, { scope: 'all', status: 'en-pause', type: 'manga', q: ' brume ', page: '2' });
-    expect(service.getMine).toHaveBeenCalledWith('acc-me', { scope: 'all', status: 'en-pause', type: 'manga', q: 'brume', page: 2 });
+    expect(service.getMine).toHaveBeenCalledWith('acc-me', {
+      scope: 'all',
+      status: 'en-pause',
+      type: 'manga',
+      q: 'brume',
+      page: 2,
+      sort: 'activite',
+      archived: false,
+    });
   });
 
   it('defaults to the legacy picker query when no params are passed', async () => {
     await controller.mine({ accountId: 'acc-me' } as never, {});
-    expect(service.getMine).toHaveBeenCalledWith('acc-me', { scope: 'projects', status: 'tous', type: 'tous', q: undefined, page: 1 });
+    expect(service.getMine).toHaveBeenCalledWith('acc-me', {
+      scope: 'projects',
+      status: 'tous',
+      type: 'tous',
+      q: undefined,
+      page: 1,
+      sort: 'activite',
+      archived: false,
+    });
   });
 
   // ── CS-2 workspace routes ──────────────────────────────────────────────────
@@ -68,6 +88,14 @@ describe('ProjectsController', () => {
     expect(pages.createPage).toHaveBeenCalledWith('acc-me', 'lames-de-brume', { stage: 'nemu' });
   });
 
+  // ── Studio 3A Archiver / Restaurer ───────────────────────────────────────
+  it('POST :slug/archive → setArchived(accountId, slug, true); DELETE → false', async () => {
+    await controller.archive({ accountId: 'acc-me' } as never, 'lames-de-brume');
+    expect(service.setArchived).toHaveBeenCalledWith('acc-me', 'lames-de-brume', true);
+    await controller.restore({ accountId: 'acc-me' } as never, 'lames-de-brume');
+    expect(service.setArchived).toHaveBeenLastCalledWith('acc-me', 'lames-de-brume', false);
+  });
+
   // ── CS-8 discussion routes ─────────────────────────────────────────────────
   it('GET :slug/messages → chat.list(accountId, slug, { cursor, limit })', async () => {
     await controller.messages({ accountId: 'acc-me' } as never, 'lames-de-brume', 'msg-9', '10');
@@ -82,5 +110,11 @@ describe('ProjectsController', () => {
   it('POST :slug/messages → chat.send(accountId, slug, body)', async () => {
     await controller.sendMessage({ accountId: 'acc-me' } as never, 'lames-de-brume', { text: 'Salut' } as never);
     expect(chat.send).toHaveBeenCalledWith('acc-me', 'lames-de-brume', { text: 'Salut' });
+  });
+
+  // ── Studio 2C « Journal du relais » ────────────────────────────────────────
+  it('GET :slug/relay → pages.listRelay(accountId, slug, { chapterId, cursor })', async () => {
+    await controller.relay({ accountId: 'acc-me' } as never, 'lames-de-brume', 'ch-1', 'ev-9');
+    expect(pages.listRelay).toHaveBeenCalledWith('acc-me', 'lames-de-brume', { chapterId: 'ch-1', cursor: 'ev-9' });
   });
 });

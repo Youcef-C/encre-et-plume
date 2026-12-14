@@ -4,11 +4,14 @@
 // edit infos (title/description/genres), set the cover (F-10 drop or promote a member), reorder
 // members (↑/↓ with aria-live), add/remove members, edit contest + Soutien (thin config), and delete
 // the collection (member illustrations survive). Every mutation goes through the DR-12 endpoints.
+// Redesign: no frame draws this page (P20 draws the public collection + its ⋯ menu and the « Ajouter
+// des illustrations » picker), so it uses the P18/P20 idioms — Anton title, white surface cards,
+// 10px tracked labels, --surface2 inputs, 12px intent buttons, 1px line member rows.
+import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  collectionMetaLine,
   resolveGenreId,
   type ActiveContest,
   type ApiError,
@@ -32,31 +35,39 @@ import HashtagChipsInput from '../form/HashtagChipsInput';
 import UploadControl from '../UploadControl';
 import AddIllustrationsPicker from './AddIllustrationsPicker';
 import EditIllustrationForm from '../illustration/EditIllustrationForm';
+import './collections.css';
+import Parts from '../Parts';
 
 type State = 'loading' | 'ready' | 'notfound' | 'error';
 
 const card: React.CSSProperties = {
-  border: '3px solid var(--ink)',
-  borderRadius: 10,
-  boxShadow: '5px 5px 0 var(--shadow)',
-  background: 'var(--card)',
-  padding: 18,
-  marginBottom: 22,
+  borderRadius: 4,
+  background: 'var(--surface)',
+  padding: 20,
+  marginBottom: 16,
 };
-const label: React.CSSProperties = { fontSize: 12, fontWeight: 700, color: 'var(--ink2)', display: 'block', marginBottom: 6 };
+const sectionHead: React.CSSProperties = {
+  fontFamily: 'var(--font-display)',
+  fontSize: 18,
+  textTransform: 'uppercase',
+  margin: '0 0 14px',
+  paddingBottom: 10,
+  borderBottom: '2px solid var(--ink)',
+};
+const label: React.CSSProperties = {
+  fontSize: 10, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)',
+  display: 'block', marginBottom: 6,
+};
 const inputStyle: React.CSSProperties = {
-  width: '100%', border: '2px solid var(--ink)', borderRadius: 8, padding: '10px 12px', fontSize: 14,
-  fontFamily: 'inherit', background: 'var(--card)', color: 'var(--ink)', boxSizing: 'border-box',
+  width: '100%', border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px', fontSize: 13,
+  fontFamily: 'inherit', background: 'var(--surface2)', color: 'var(--ink)', boxSizing: 'border-box',
 };
+// OnBrandSelect triggers read as the same --surface2 field as the inputs (P18 « Catégorie »).
+const selectStyle: React.CSSProperties = { background: 'var(--surface2)', padding: '10px 12px', fontSize: 13, fontWeight: 400 };
 // Layout-only base; color comes from .ep-btn-primary / .ep-btn-secondary / .ep-btn-danger(-outline).
-const smallBtn: React.CSSProperties = {
-  fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 6, padding: '7px 12px',
-  minHeight: 40, cursor: 'pointer', fontFamily: 'inherit',
-};
+const smallBtn: React.CSSProperties = { fontSize: 12, padding: '8px 12px' };
 const arrowBtn: React.CSSProperties = {
-  width: 40, height: 40, flex: 'none', fontSize: 16, fontWeight: 700, lineHeight: 1,
-  border: '2px solid var(--ink)', borderRadius: 6, background: 'var(--card)', color: 'var(--ink)',
-  cursor: 'pointer', fontFamily: 'inherit',
+  width: 36, height: 36, flex: 'none', padding: 0, fontSize: 15, lineHeight: 1,
 };
 
 function eurosToCents(v: string): number {
@@ -266,30 +277,28 @@ export default function ManageCollectionClient({ id }: { id: string }) {
 
   if (state === 'loading') {
     return (
-      <div role="status" aria-label="Chargement de la collection…" className="ep-skeleton-delayed" style={{ maxWidth: 820, margin: '0 auto', padding: '28px' }}>
-        <div aria-hidden="true" style={{ height: 40, width: '55%', background: 'var(--tone)', opacity: 0.5, borderRadius: 4, marginBottom: 20 }} />
-        <div aria-hidden="true" style={{ height: 160, background: 'var(--tone)', opacity: 0.4, borderRadius: 8 }} />
+      <div role="status" aria-label="Chargement de la collection…" className="ep-skeleton-delayed" style={{ maxWidth: 820, margin: '0 auto', padding: '26px 24px' }}>
+        <div aria-hidden="true" style={{ height: 40, width: '55%', background: 'var(--chip)', opacity: 0.5, borderRadius: 4, marginBottom: 20 }} />
+        <div aria-hidden="true" style={{ height: 160, background: 'var(--chip)', opacity: 0.4, borderRadius: 4 }} />
       </div>
     );
   }
 
   if (state === 'notfound') {
     return (
-      <div style={{ maxWidth: 820, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
+      <div style={{ maxWidth: 820, margin: '0 auto', padding: '60px 24px', textAlign: 'center' }}>
         <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 'clamp(28px, 5vw, 44px)', textTransform: 'uppercase', margin: '0 0 12px' }}>
           Collection introuvable
         </h1>
-        <Link href="/galerie" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-          ‹ Galerie
-        </Link>
+        <BackButton fallbackHref="/galerie" fallbackLabel="Retour à la galerie" />
       </div>
     );
   }
 
   if (state === 'error' || !detail) {
     return (
-      <div role="alert" style={{ maxWidth: 820, margin: '0 auto', padding: '60px 28px', textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>{error?.message ?? 'Impossible de charger cette collection.'}</p>
+      <div role="alert" style={{ maxWidth: 820, margin: '0 auto', padding: '60px 24px', textAlign: 'center' }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, marginBottom: 12 }}>{error?.message ?? 'Impossible de charger cette collection.'}</p>
         <button type="button" onClick={() => setRetryKey((k) => k + 1)} className="ep-btn-primary" style={smallBtn}>
           Réessayer
         </button>
@@ -298,19 +307,23 @@ export default function ManageCollectionClient({ id }: { id: string }) {
   }
 
   return (
-    <div style={{ maxWidth: 820, margin: '0 auto', padding: '28px 28px 80px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap', marginBottom: 22 }}>
-        <h1 style={{ fontSize: 36, textTransform: 'uppercase', margin: 0 }}>{detail.title}</h1>
-        <span style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500 }}>{collectionMetaLine(detail.count)}</span>
-        <Link href={`/oeuvre/${detail.slug}`} style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>
-          Voir l’œuvre →
-        </Link>
+    <div style={{ maxWidth: 820, margin: '0 auto', padding: '26px 24px 48px' }}>
+      {/* Header — P20 idiom: red COLLECTION tag, Anton title, muted count. */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 20 }}>
+        <BackButton fallbackHref={`/oeuvre/${detail.slug}`} fallbackLabel="Retour à la collection" />
+        <span style={{ alignSelf: 'flex-start', fontSize: 11, fontWeight: 700, background: 'var(--red)', color: '#fff', borderRadius: 4, padding: '4px 10px' }}>COLLECTION</span>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>
+          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 38, lineHeight: 0.96, textTransform: 'uppercase', margin: 0, overflowWrap: 'anywhere' }}>{detail.title}</h1>
+          <Parts lead items={[`${detail.count} illustration${detail.count === 1 ? '' : 's'}`, 'collection']} style={{ fontSize: 14, color: 'var(--muted)' }} />
+          <Link href={`/oeuvre/${detail.slug}`} style={{ marginLeft: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--red-text)', textDecoration: 'none' }}>
+            Voir l’œuvre →
+          </Link>
+        </div>
       </div>
 
       {/* Infos */}
       <section style={card}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', margin: '0 0 14px' }}>Infos</h2>
+        <h2 style={sectionHead}>Infos</h2>
         <div style={{ marginBottom: 14 }}>
           <label htmlFor="mc-title" style={label}>Titre</label>
           <input id="mc-title" value={title} onChange={(e) => setTitle(e.target.value)} style={inputStyle} aria-label="Titre" />
@@ -345,26 +358,32 @@ export default function ManageCollectionClient({ id }: { id: string }) {
         {/* Concours */}
         <div style={{ marginBottom: 14 }}>
           <label htmlFor="mc-contest" style={label}>Lié à un concours</label>
-          <OnBrandSelect id="mc-contest" value={contestId} onChange={(e) => setContestId(e.target.value)} aria-label="Lié à un concours">
+          <OnBrandSelect id="mc-contest" style={selectStyle} value={contestId} onChange={(e) => setContestId(e.target.value)} aria-label="Lié à un concours">
             <option value="">Aucun concours</option>
-            {contest && <option value={contest.id}>{contest.category} · {contest.title}</option>}
+            {contest && (
+              <option value={contest.id}>
+                {contest.category} : {contest.title}
+              </option>
+            )}
             {/* keep the currently-linked contest selectable even if it's no longer the active one */}
             {contestId && (!contest || contest.id !== contestId) && <option value={contestId}>Concours lié</option>}
           </OnBrandSelect>
         </div>
 
         {/* Soutien (thin config) */}
-        <fieldset style={{ border: '2px solid var(--ink)', borderRadius: 8, padding: '12px 14px', margin: '0 0 14px' }}>
-          <legend style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>Soutien · optionnel</legend>
+        <fieldset style={{ border: 'none', borderTop: '1px solid var(--line)', padding: '14px 0 0', margin: '0 0 14px' }}>
+          <legend style={{ fontSize: 13, fontWeight: 700, padding: '0 8px 0 0' }}>
+            <Parts items={['Soutien', <span key="opt" style={{ color: 'var(--red-text)' }}>optionnel</span>]} />
+          </legend>
           <span style={label}>Paliers d’abonnement</span>
           {tiers.map((t, i) => (
             <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
               <input aria-label={`Nom du palier ${i + 1}`} value={t.name} onChange={(e) => setTiers((cur) => cur.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} placeholder="Nom du palier" style={{ ...inputStyle, flex: 2, minWidth: 120 }} />
               <input aria-label={`Prix mensuel du palier ${i + 1} (€)`} type="number" min={0} step="0.5" value={t.euros} onChange={(e) => setTiers((cur) => cur.map((x, j) => (j === i ? { ...x, euros: e.target.value } : x)))} placeholder="€/mois" style={{ ...inputStyle, flex: 1, minWidth: 90 }} />
-              <button type="button" aria-label={`Retirer le palier ${i + 1}`} onClick={() => setTiers((cur) => cur.filter((_, j) => j !== i))} className="ep-btn-secondary" style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><XIcon size={14} /></button>
+              <button type="button" aria-label={`Retirer le palier ${i + 1}`} onClick={() => setTiers((cur) => cur.filter((_, j) => j !== i))} className="ep-btn-secondary ep-tap44" style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><XIcon size={14} /></button>
             </div>
           ))}
-          <button type="button" onClick={() => setTiers((cur) => [...cur, { name: '', euros: '' }])} className="ep-btn-secondary" style={{ ...smallBtn, marginBottom: 12 }}>＋ Ajouter un palier</button>
+          <button type="button" onClick={() => setTiers((cur) => [...cur, { name: '', euros: '' }])} className="ep-btn-secondary ep-tap44" style={{ ...smallBtn, marginBottom: 12 }}>＋ Ajouter un palier</button>
           <div style={{ marginBottom: 12 }}>
             <OnBrandCheckbox label="Autoriser les dons uniques" checked={allowDonations} onChange={(e) => setAllowDonations(e.target.checked)} style={{ fontWeight: 700 }} />
           </div>
@@ -373,10 +392,10 @@ export default function ManageCollectionClient({ id }: { id: string }) {
             <div key={i} style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
               <input aria-label={`Titre de l’objectif ${i + 1}`} value={g.title} onChange={(e) => setGoals((cur) => cur.map((x, j) => (j === i ? { ...x, title: e.target.value } : x)))} placeholder="Objectif" style={{ ...inputStyle, flex: 2, minWidth: 120 }} />
               <input aria-label={`Cible de l’objectif ${i + 1} (€)`} type="number" min={0} step="1" value={g.euros} onChange={(e) => setGoals((cur) => cur.map((x, j) => (j === i ? { ...x, euros: e.target.value } : x)))} placeholder="Cible €" style={{ ...inputStyle, flex: 1, minWidth: 90 }} />
-              <button type="button" aria-label={`Retirer l’objectif ${i + 1}`} onClick={() => setGoals((cur) => cur.filter((_, j) => j !== i))} className="ep-btn-secondary" style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><XIcon size={14} /></button>
+              <button type="button" aria-label={`Retirer l’objectif ${i + 1}`} onClick={() => setGoals((cur) => cur.filter((_, j) => j !== i))} className="ep-btn-secondary ep-tap44" style={{ ...smallBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}><XIcon size={14} /></button>
             </div>
           ))}
-          <button type="button" onClick={() => setGoals((cur) => [...cur, { title: '', euros: '' }])} className="ep-btn-secondary" style={smallBtn}>＋ Ajouter un objectif</button>
+          <button type="button" onClick={() => setGoals((cur) => [...cur, { title: '', euros: '' }])} className="ep-btn-secondary ep-tap44" style={smallBtn}>＋ Ajouter un objectif</button>
         </fieldset>
 
         {/* Task C: the info fields are local state committed only here — "Sauvegarder" persists,
@@ -386,8 +405,8 @@ export default function ManageCollectionClient({ id }: { id: string }) {
             type="button"
             onClick={() => void saveInfos()}
             disabled={saving}
-            className="ep-btn-primary"
-            style={{ ...smallBtn, opacity: saving ? 0.6 : 1 }}
+            className="ep-btn-primary ep-tap44"
+            style={smallBtn}
           >
             {saving ? 'Enregistrement…' : 'Sauvegarder'}
           </button>
@@ -401,14 +420,14 @@ export default function ManageCollectionClient({ id }: { id: string }) {
             Annuler
           </button>
           {savedNote && (
-            <span role="status" style={{ fontSize: 13, color: 'var(--ink2)', fontWeight: 700 }}>Enregistré</span>
+            <span role="status" style={{ fontSize: 12, color: 'var(--green)', fontWeight: 700 }}>Enregistré</span>
           )}
         </div>
       </section>
 
       {/* Couverture */}
       <section style={card}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', margin: '0 0 14px' }}>Couverture</h2>
+        <h2 style={sectionHead}>Couverture</h2>
         {/* FE-15: no separate preview box — UploadControl's persistent drop box + its own side preview
             (seeded from `currentUrl`, re-keyed on the current cover so promoting a member updates it)
             are the one consistent frame (D23, supersedes the FE-10 two-box markup). */}
@@ -427,31 +446,31 @@ export default function ManageCollectionClient({ id }: { id: string }) {
             setDetail(updated);
           }}
         />
-        {coverBusy && <p style={{ fontSize: 12, color: 'var(--ink2)' }}>Optimisation en cours…</p>}
+        {coverBusy && <p style={{ fontSize: 12, color: 'var(--muted)' }}>Optimisation en cours…</p>}
       </section>
 
       {/* Membres */}
       <section style={card}>
-        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', margin: '0 0 14px' }}>Membres</h2>
+        <h2 style={sectionHead}>Membres</h2>
         <div role="status" aria-live="polite" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0,0,0,0)', whiteSpace: 'nowrap' }}>
           {announce}
         </div>
         {members.length === 0 ? (
-          <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Aucune illustration</p>
+          <p style={{ color: 'var(--muted)', fontSize: 13, margin: 0 }}>Aucune illustration</p>
         ) : (
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
             {members.map((m, i) => (
-              <li key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 12, border: '2px solid var(--ink)', borderRadius: 8, padding: '8px 10px', flexWrap: 'wrap' }}>
-                <span aria-hidden="true" style={{ width: 44, height: 44, flex: 'none', border: '2px solid var(--ink)', borderRadius: 6, overflow: 'hidden', ...coverStyle(m.id, m.thumbnail) }} />
-                <b style={{ fontSize: 14, flex: 1, minWidth: 120 }}>{m.title}</b>
+              <li key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 12, border: '1px solid var(--line)', borderRadius: 4, padding: '8px 10px', flexWrap: 'wrap' }}>
+                <span aria-hidden="true" style={{ width: 40, height: 53, flex: 'none', border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(m.id, m.thumbnail) }} />
+                <b style={{ fontSize: 14, flex: 1, minWidth: 120, overflowWrap: 'anywhere' }}>{m.title}</b>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                  <button type="button" aria-label={`Monter ${m.title}`} onClick={() => void reorder(i, i - 1)} disabled={reorderPending || i === 0} style={{ ...arrowBtn, opacity: reorderPending || i === 0 ? 0.5 : 1 }}>↑</button>
-                  <button type="button" aria-label={`Descendre ${m.title}`} onClick={() => void reorder(i, i + 1)} disabled={reorderPending || i === members.length - 1} style={{ ...arrowBtn, opacity: reorderPending || i === members.length - 1 ? 0.5 : 1 }}>↓</button>
-                  <button type="button" onClick={() => void promoteMemberCover(m.id)} className="ep-btn-secondary" style={smallBtn}>Utiliser comme couverture</button>
-                  <button type="button" aria-label={`Modifier ${m.title}`} onClick={() => void openMemberEdit(m.id)} disabled={memberLoadingId === m.id} className="ep-btn-secondary" style={{ ...smallBtn, opacity: memberLoadingId === m.id ? 0.6 : 1 }}>
+                  <button type="button" aria-label={`Monter ${m.title}`} onClick={() => void reorder(i, i - 1)} disabled={reorderPending || i === 0} className="ep-btn-secondary ep-tap44" style={arrowBtn}>↑</button>
+                  <button type="button" aria-label={`Descendre ${m.title}`} onClick={() => void reorder(i, i + 1)} disabled={reorderPending || i === members.length - 1} className="ep-btn-secondary ep-tap44" style={arrowBtn}>↓</button>
+                  <button type="button" onClick={() => void promoteMemberCover(m.id)} className="ep-btn-secondary ep-tap44" style={smallBtn}>Utiliser comme couverture</button>
+                  <button type="button" aria-label={`Modifier ${m.title}`} onClick={() => void openMemberEdit(m.id)} disabled={memberLoadingId === m.id} className="ep-btn-secondary ep-tap44" style={smallBtn}>
                     {memberLoadingId === m.id ? 'Chargement…' : 'Modifier'}
                   </button>
-                  <button type="button" aria-label={`Retirer ${m.title}`} onClick={() => void removeMember(m.id)} className="ep-btn-danger-outline" style={{ ...smallBtn, borderColor: 'var(--danger)' }}>Retirer</button>
+                  <button type="button" aria-label={`Retirer ${m.title}`} onClick={() => void removeMember(m.id)} className="ep-btn-danger-outline ep-tap44" style={smallBtn}>Retirer</button>
                 </div>
               </li>
             ))}
@@ -460,7 +479,7 @@ export default function ManageCollectionClient({ id }: { id: string }) {
 
         {/* Add picker (FE-11, D18 — replaces the round-1 inline one-at-a-time add rows). */}
         <div style={{ marginTop: 18 }}>
-          <button type="button" onClick={() => setPickerOpen(true)} className="ep-btn-primary" style={smallBtn}>
+          <button type="button" onClick={() => setPickerOpen(true)} className="ep-btn-primary ep-tap44" style={smallBtn}>
             ＋ Ajouter des illustrations
           </button>
         </div>
@@ -484,16 +503,16 @@ export default function ManageCollectionClient({ id }: { id: string }) {
       )}
 
       {/* Danger zone */}
-      <section style={{ ...card, borderColor: 'var(--accent)' }}>
+      <section style={{ ...card, border: '1px solid var(--red)' }}>
         {!confirmDelete ? (
-          <button type="button" onClick={() => setConfirmDelete(true)} className="ep-btn-danger-outline" style={{ ...smallBtn, borderColor: 'var(--danger)' }}>
+          <button type="button" onClick={() => setConfirmDelete(true)} className="ep-btn-danger-outline ep-tap44" style={smallBtn}>
             Supprimer la collection
           </button>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 14, fontWeight: 500 }}>Les illustrations ne seront pas supprimées.</span>
-            <button type="button" onClick={() => setConfirmDelete(false)} disabled={deleting} className="ep-btn-secondary" style={smallBtn}>Annuler</button>
-            <button type="button" onClick={() => void handleDelete()} disabled={deleting} className="ep-btn-danger" style={smallBtn}>
+            <span style={{ fontSize: 13 }}>Les illustrations ne seront pas supprimées.</span>
+            <button type="button" onClick={() => setConfirmDelete(false)} disabled={deleting} className="ep-btn-secondary ep-tap44" style={smallBtn}>Annuler</button>
+            <button type="button" onClick={() => void handleDelete()} disabled={deleting} className="ep-btn-danger ep-tap44" style={smallBtn}>
               {deleting ? 'Suppression…' : 'Oui, supprimer'}
             </button>
           </div>

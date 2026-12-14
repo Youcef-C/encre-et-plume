@@ -1,12 +1,13 @@
 /**
  * MC-15 « Répondre · Modifier · Supprimer · J'aime » — scoped e2e acceptance suite.
  *
- * ONE action layer, THREE surfaces: the MC-9 widget (DMs + groups), the MC-11 salon dock and the
- * CS-8 project Discussion. All three read and write the SAME `Message` table, so what differs is
- * only the per-surface matrix:
+ * ONE action layer, TWO surfaces: the MC-9 widget (DMs + groups, including each project's group
+ * thread — the Studio rework removed CS-8's Discussion tab, so the project thread is reached through
+ * the widget's « E2E CS8 · Discussion » row) and the MC-11 salon dock. Both read and write the SAME
+ * `Message` table, so what differs is only the per-surface matrix (redesign P7 menu labels):
  *
- *   widget / project Discussion : Répondre ✔  Modifier ✔  Supprimer ✔  J'aime ✔
- *   salon « Le Comptoir »       : Répondre ✔  Modifier ✘  Supprimer ✘  J'aime ✔
+ *   widget (DM / group / project) : Répondre en citant ✔  Modifier ✔  Supprimer pour tout le monde ✔  J'aime ✔
+ *   salon « Le Comptoir »         : Répondre en citant ✔  Modifier ✘  Supprimer ✘                     J'aime ✔
  *
  * The salon's two ✘ are enforced by the SERVER (403), not by the menu — this spec proves both: the
  * items are absent AND a direct PATCH/DELETE is refused.
@@ -32,16 +33,31 @@ async function login(page: Page, email: string) {
   await expect(page).toHaveURL('/', { timeout: 10_000 });
 }
 
+const msgPanel = (page: Page) => page.getByRole('dialog', { name: 'Messages' });
+
+/**
+ * Opens the project's group thread in the MC-9 widget. CS-8's own GET /projects/:slug/messages still
+ * provisions the conversation on first access (the e2e seed deletes it each run), so it is called
+ * first — then the page loads, its widget lists the « E2E CS8 · Discussion » row, and we open it.
+ */
 async function openDiscussion(page: Page) {
-  await page.goto(`/projet/${SLUG}?tab=discussion`);
-  await expect(page.getByText('Discussion du projet')).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByLabel('Écrire à l’équipe')).toBeVisible({ timeout: 10_000 });
+  expect((await page.request.get(`${API}/projects/${SLUG}/messages`)).ok()).toBeTruthy();
+  await page.goto('/');
+  await page.getByRole('button', { name: /^Messages/ }).click();
+  const panel = msgPanel(page);
+  await panel
+    .locator('button')
+    .filter({ has: page.locator('b', { hasText: /^E2E CS8 · Discussion$/ }) })
+    .first()
+    .click();
+  await expect(panel.getByLabel('Écrire un message')).toBeVisible({ timeout: 10_000 });
 }
 
 async function sendMessage(page: Page, text: string) {
-  await page.getByLabel('Écrire à l’équipe').fill(text);
-  await page.getByRole('button', { name: 'Envoyer' }).click();
-  await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 10_000 });
+  const panel = msgPanel(page);
+  await panel.getByLabel('Écrire un message').fill(text);
+  await panel.getByRole('button', { name: 'Envoyer' }).click();
+  await expect(panel.getByRole('log').getByText(text, { exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
 /** The "…" trigger of the bubble carrying `text` (the row is the message's own container). */
@@ -54,10 +70,10 @@ function actionsFor(page: Page, text: string) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CS-8 project Discussion — the full matrix row
+// The project's group thread (in the widget) — the full matrix row
 // ─────────────────────────────────────────────────────────────────────────────
 
-test.describe('MC-15 — project Discussion (Répondre · Modifier · Supprimer · J’aime)', () => {
+test.describe('MC-15 — project thread in the widget (Répondre · Modifier · Supprimer · J’aime)', () => {
   test.describe.configure({ mode: 'serial' });
 
   const OWNER_MSG = `MC15 base ${Date.now()}`;
@@ -72,9 +88,9 @@ test.describe('MC-15 — project Discussion (Répondre · Modifier · Supprimer 
 
     await actionsFor(page, OWNER_MSG).click();
     const menu = page.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: 'Répondre' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Répondre en citant' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Modifier' })).toBeVisible();
-    await expect(menu.getByRole('menuitem', { name: 'Supprimer' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Supprimer pour tout le monde' })).toBeVisible();
     await page.keyboard.press('Escape');
 
     // The co-author sees the same bubble as INCOMING: Répondre only (edit/delete are author-only).
@@ -82,9 +98,9 @@ test.describe('MC-15 — project Discussion (Répondre · Modifier · Supprimer 
     await openDiscussion(page);
     await expect(page.getByText(OWNER_MSG, { exact: true })).toBeVisible({ timeout: 15_000 });
     await actionsFor(page, OWNER_MSG).click();
-    await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Répondre' })).toBeVisible();
+    await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Répondre en citant' })).toBeVisible();
     await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Modifier' })).toHaveCount(0);
-    await expect(page.getByRole('menu').getByRole('menuitem', { name: 'Supprimer' })).toHaveCount(0);
+    await expect(page.getByRole('menu').getByRole('menuitem', { name: /^Supprimer/ })).toHaveCount(0);
   });
 
   test('MC15-E2: Répondre quotes the message, and clicking the quote jumps to the original', async ({ page }) => {
@@ -100,7 +116,7 @@ test.describe('MC-15 — project Discussion (Répondre · Modifier · Supprimer 
     expect(originalId).toBeTruthy();
 
     await actionsFor(page, OWNER_MSG).click();
-    await page.getByRole('menuitem', { name: 'Répondre' }).click();
+    await page.getByRole('menuitem', { name: 'Répondre en citant' }).click();
     await expect(page.getByText(/Réponse à/)).toBeVisible();
 
     await sendMessage(page, REPLY_MSG);
@@ -202,7 +218,7 @@ test.describe('MC-15 — project Discussion (Répondre · Modifier · Supprimer 
       await expect(pageB.getByText(DOOMED, { exact: true })).toBeVisible({ timeout: 15_000 });
 
       await actionsFor(pageA, DOOMED).click();
-      await pageA.getByRole('menuitem', { name: 'Supprimer' }).click();
+      await pageA.getByRole('menuitem', { name: 'Supprimer pour tout le monde' }).click();
       // A destroy is never one click.
       await expect(pageA.getByText('Supprimer le message')).toBeVisible();
       await expect(pageA.getByText(DOOMED, { exact: true })).toBeVisible();
@@ -293,7 +309,7 @@ test.describe('MC-15 — the salon carries NEITHER Modifier NOR Supprimer', () =
     await expect(header).toHaveAttribute('aria-expanded', 'true');
   }
 
-  test('MC15-E6: the menu offers Répondre alone — and PATCH/DELETE on a salon message are 403', async ({
+  test('MC15-E6: the menu offers no Modifier/Supprimer — and PATCH/DELETE on a salon message are 403', async ({
     page,
     context,
   }) => {
@@ -314,9 +330,9 @@ test.describe('MC-15 — the salon carries NEITHER Modifier NOR Supprimer', () =
 
     await feed.getByRole('button', { name: /^Actions du message/ }).last().click();
     const menu = page.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: 'Répondre' })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: 'Répondre en citant' })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Modifier' })).toHaveCount(0);
-    await expect(menu.getByRole('menuitem', { name: 'Supprimer' })).toHaveCount(0);
+    await expect(menu.getByRole('menuitem', { name: /^Supprimer/ })).toHaveCount(0);
 
     // The gate is the SERVER's, not the menu's: a client that sends them anyway is refused.
     const patch = await context.request.patch(`${API}/messages/${message.id}`, {
@@ -345,7 +361,7 @@ test.describe('MC-15 — the salon carries NEITHER Modifier NOR Supprimer', () =
 
     // Répondre puts the quote in the dock's composer.
     await feed.getByRole('button', { name: /^Actions du message/ }).last().click();
-    await page.getByRole('menuitem', { name: 'Répondre' }).click();
+    await page.getByRole('menuitem', { name: 'Répondre en citant' }).click();
     await expect(page.getByText(/Réponse à/)).toBeVisible();
   });
 
@@ -398,7 +414,7 @@ test.describe('MC-15 — the salon carries NEITHER Modifier NOR Supprimer', () =
 // MC-9 widget — the same shared components inside the floating panel
 // ─────────────────────────────────────────────────────────────────────────────
 
-test('MC15-E8: the widget’s bubbles carry the menu (mine: 3 items, theirs: Répondre)', async ({
+test('MC15-E8: the widget’s bubbles carry the menu (mine: 4 items, theirs: 3 without edit/delete)', async ({
   browser,
 }) => {
   // Deliberately NOT the MC-9 MSG_A/MSG_B seeded DM: opening it marks it read and would eat the
@@ -416,22 +432,21 @@ test('MC15-E8: the widget’s bubbles carry the menu (mine: 3 items, theirs: Ré
     await sendMessage(pageB, THEIRS);
 
     await login(pageA, A_EMAIL);
-    await openDiscussion(pageA); // provisions/refreshes the conversation for A too
+    await openDiscussion(pageA); // opens the same thread in A's widget
     await sendMessage(pageA, MINE);
 
-    await pageA.getByRole('button', { name: /^Messages/ }).click();
-    const panel = pageA.getByRole('dialog', { name: 'Messages' });
-    await panel.getByText('E2E CS8 · Discussion', { exact: true }).first().click();
+    const log = msgPanel(pageA).getByRole('log', { name: 'Messages' });
+    await expect(log.getByText(THEIRS, { exact: true })).toBeVisible({ timeout: 15_000 });
 
-    const log = panel.getByRole('log', { name: 'Messages' });
-    await expect(log.getByText(MINE, { exact: true })).toBeVisible({ timeout: 15_000 });
-
+    // Mine: Répondre en citant · Copier le texte · Modifier · Supprimer pour tout le monde.
     await log.getByRole('button', { name: 'Actions du message de moi' }).last().click();
-    await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(3);
+    await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(4);
 
+    // Theirs (a group, so no Bloquer): Répondre en citant · Copier le texte · Signaler ce message.
     await log.getByRole('button', { name: /Actions du message de E2E CS10_B/ }).last().click();
-    await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(1);
-    await expect(pageA.getByRole('menu').getByRole('menuitem', { name: 'Répondre' })).toBeVisible();
+    await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(3);
+    await expect(pageA.getByRole('menu').getByRole('menuitem', { name: 'Répondre en citant' })).toBeVisible();
+    await expect(pageA.getByRole('menu').getByRole('menuitem', { name: 'Modifier' })).toHaveCount(0);
   } finally {
     await ctxA.close();
     await ctxB.close();

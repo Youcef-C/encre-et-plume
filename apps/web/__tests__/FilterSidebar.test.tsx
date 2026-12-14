@@ -1,16 +1,16 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { EMPTY_FILTERS } from '../lib/catalog';
 import FilterSidebar from '../components/catalog/FilterSidebar';
 
-describe('FilterSidebar (DR-2 FE-4, round 2 — auto-apply, no "Appliquer")', () => {
-  it('renders the "Filtrer" title and "Réinitialiser" affordance calling onReset (F1)', async () => {
+describe('FilterSidebar (DR-2 FE-4 — redesign checklists, auto-apply, no "Appliquer")', () => {
+  it('renders the "Filtrer" title and a "Tout effacer" affordance calling onReset (F1)', async () => {
     const user = userEvent.setup();
     const onReset = vi.fn();
     render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={onReset} />);
     expect(screen.getByText('Filtrer')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Réinitialiser' }));
+    await user.click(screen.getByRole('button', { name: 'Tout effacer' }));
     expect(onReset).toHaveBeenCalled();
   });
 
@@ -24,23 +24,15 @@ describe('FilterSidebar (DR-2 FE-4, round 2 — auto-apply, no "Appliquer")', ()
     expect(screen.queryByText(/th[eè]mes/i)).not.toBeInTheDocument();
   });
 
-  it('renders a TRIER dropdown as the very first filter control, immediate on change', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-    const select = screen.getByRole('combobox', { name: 'Trier' });
-    expect(select).toBeInTheDocument();
-    await user.click(select);
-    await user.click(screen.getByRole('option', { name: 'Nouveautés' }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ tri: 'nouveautes' }));
+  it('no longer carries the sort — it lives in the catalogue header « Trier » menu', () => {
+    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
+    expect(screen.queryByRole('combobox', { name: 'Trier' })).not.toBeInTheDocument();
   });
 
-  it('TRIER options are Populaires / Nouveautés / Mieux notées', async () => {
-    const user = userEvent.setup();
+  it('renders the redesign groups in order: Genre, Statut, Public, then the extra facets, Étiquettes last', () => {
     render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
-    await user.click(screen.getByRole('combobox', { name: 'Trier' }));
-    const optionLabels = screen.getAllByRole('option').map((o) => o.textContent);
-    expect(optionLabels).toEqual(['Populaires', 'Nouveautés', 'Mieux notées']);
+    const groups = screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+    expect(groups).toEqual(['Genre', 'Statut', 'Public', 'Format', 'Longueur', 'Langue', 'Étiquettes']);
   });
 
   describe('debounced search', () => {
@@ -69,103 +61,145 @@ describe('FilterSidebar (DR-2 FE-4, round 2 — auto-apply, no "Appliquer")', ()
     });
   });
 
-  describe('GENRE picker (full F-20 vocabulary, GenreSuggestInput + GenreChip)', () => {
-    it('renders a GenreChip per selected genre id with the fr label', () => {
+  describe('GENRE checklist + ÉTIQUETTES picker (full F-20 vocabulary)', () => {
+    it('lists Seinen / Shōnen / Josei / Tranche de vie, ticked when selected', () => {
       render(<FilterSidebar filters={{ ...EMPTY_FILTERS, genre: ['shonen'] }} onChange={vi.fn()} onReset={vi.fn()} />);
-      expect(screen.getByText('Shōnen')).toBeInTheDocument();
+      const genre = within(screen.getByRole('group', { name: 'Genre' }));
+      expect(genre.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)).toEqual([
+        'Seinen',
+        'Shōnen',
+        'Josei',
+        'Tranche de vie',
+      ]);
+      expect(genre.getByRole('checkbox', { name: 'Shōnen' })).toBeChecked();
+      expect(genre.getByRole('checkbox', { name: 'Seinen' })).not.toBeChecked();
     });
 
-    it('adding a genre via the picker resolves the fr label to an id and calls onChange', async () => {
+    it('ticking a listed genre adds its id; unticking removes it', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      const { rerender } = render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
+      await user.click(screen.getByRole('checkbox', { name: 'Tranche de vie' }));
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ genre: ['slice-of-life'] }));
+
+      rerender(<FilterSidebar filters={{ ...EMPTY_FILTERS, genre: ['seinen', 'josei'] }} onChange={onChange} onReset={vi.fn()} />);
+      await user.click(screen.getByRole('checkbox', { name: 'Seinen' }));
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ genre: ['josei'] }));
+    });
+
+    it('adding a genre via the ÉTIQUETTES picker resolves the fr label to an id and calls onChange', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
       render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-      const input = screen.getByRole('combobox', { name: /genre/i });
+      const input = screen.getByRole('combobox', { name: 'Ajouter un genre' });
       await user.type(input, 'Action');
       await user.keyboard('{Enter}');
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ genre: ['action'] }));
     });
 
-    it('removing a genre chip calls onChange without that id', async () => {
+    it('a selected genre outside the checklist shows as a removable GenreChip under ÉTIQUETTES', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
-      render(
-        <FilterSidebar filters={{ ...EMPTY_FILTERS, genre: ['seinen', 'shonen'] }} onChange={onChange} onReset={vi.fn()} />,
-      );
-      await user.click(screen.getByRole('button', { name: /retirer sh[oō]nen/i }));
+      render(<FilterSidebar filters={{ ...EMPTY_FILTERS, genre: ['seinen', 'action'] }} onChange={onChange} onReset={vi.fn()} />);
+      // The listed genre stays a ticked checkbox, never a chip.
+      expect(screen.queryByRole('button', { name: 'Retirer Seinen' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Retirer Action' }));
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ genre: ['seinen'] }));
     });
   });
 
-  it('renders STATUT radios, immediate on change', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-    await user.click(screen.getByRole('radio', { name: 'Œuvres complètes' }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ statut: 'complete' }));
-  });
-
-  it('renders FORMAT chips, immediate multi-select on change', async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-    await user.click(screen.getByRole('button', { name: 'Manga' }));
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ format: ['Manga'] }));
-  });
-
-  describe('PUBLIC multi-select chips (round 2b)', () => {
-    it('renders "Tous public" / "Mature" / "+18"', () => {
-      render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
-      expect(screen.getByRole('button', { name: 'Tous public' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Mature' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: '+18' })).toBeInTheDocument();
-    });
-
-    it('"Tous public" is selected (aria-pressed) when public is empty', () => {
-      render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
-      expect(screen.getByRole('button', { name: 'Tous public' })).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByRole('button', { name: 'Mature' })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByRole('button', { name: '+18' })).toHaveAttribute('aria-pressed', 'false');
-    });
-
-    it('clicking "Mature" selects it (Tous public no longer pressed) and calls onChange', async () => {
+  describe('STATUT (single-select, exclusive checkboxes)', () => {
+    it('reads « En cours » / « Terminé »; ticking one sets statut', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
       render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-      await user.click(screen.getByRole('button', { name: 'Mature' }));
+      const statut = within(screen.getByRole('group', { name: 'Statut' }));
+      expect(statut.getAllByRole('checkbox')).toHaveLength(2);
+      await user.click(statut.getByRole('checkbox', { name: 'Terminé' }));
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ statut: 'complete' }));
+    });
+
+    it('ticking the other one replaces it; unticking the checked one clears it', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<FilterSidebar filters={{ ...EMPTY_FILTERS, statut: 'complete' }} onChange={onChange} onReset={vi.fn()} />);
+      expect(screen.getByRole('checkbox', { name: 'Terminé' })).toBeChecked();
+      await user.click(screen.getByRole('checkbox', { name: 'En cours' }));
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ statut: 'en-cours' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Terminé' }));
+      expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ statut: undefined }));
+    });
+  });
+
+  it('renders FORMAT checkboxes, immediate multi-select on change', async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
+    await user.click(screen.getByRole('checkbox', { name: 'Manga' }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ format: ['Manga'] }));
+  });
+
+  describe('PUBLIC multi-select (round 2b)', () => {
+    it('renders "Tout public" / "Mature" / "18+"', () => {
+      render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
+      expect(screen.getByRole('checkbox', { name: 'Tout public' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Mature' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: '18+' })).toBeInTheDocument();
+    });
+
+    it('"Tout public" is ticked when public is empty', () => {
+      render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
+      expect(screen.getByRole('checkbox', { name: 'Tout public' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Mature' })).not.toBeChecked();
+      expect(screen.getByRole('checkbox', { name: '18+' })).not.toBeChecked();
+    });
+
+    it('ticking "Mature" selects it and calls onChange', async () => {
+      const user = userEvent.setup();
+      const onChange = vi.fn();
+      render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
+      await user.click(screen.getByRole('checkbox', { name: 'Mature' }));
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ public: ['mature'] }));
     });
 
-    it('"Mature" and "+18" toggle independently — both can be selected at once', async () => {
+    it('"Mature" and "18+" toggle independently — both can be selected at once', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
       render(<FilterSidebar filters={{ ...EMPTY_FILTERS, public: ['mature'] }} onChange={onChange} onReset={vi.fn()} />);
-      expect(screen.getByRole('button', { name: 'Mature' })).toHaveAttribute('aria-pressed', 'true');
-      await user.click(screen.getByRole('button', { name: '+18' }));
+      expect(screen.getByRole('checkbox', { name: 'Mature' })).toBeChecked();
+      expect(screen.getByRole('checkbox', { name: 'Tout public' })).not.toBeChecked();
+      await user.click(screen.getByRole('checkbox', { name: '18+' }));
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ public: ['mature', '18plus'] }));
     });
 
-    it('clicking "Tous public" clears both Mature and +18', async () => {
+    it('ticking "Tout public" clears both Mature and 18+', async () => {
       const user = userEvent.setup();
       const onChange = vi.fn();
       render(<FilterSidebar filters={{ ...EMPTY_FILTERS, public: ['mature', '18plus'] }} onChange={onChange} onReset={vi.fn()} />);
-      await user.click(screen.getByRole('button', { name: 'Tous public' }));
+      await user.click(screen.getByRole('checkbox', { name: 'Tout public' }));
       expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ public: [] }));
     });
   });
 
-  it('renders LONGUEUR radios, immediate on change', async () => {
+  it('renders LONGUEUR checkboxes (single-select), immediate on change', async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     render(<FilterSidebar filters={EMPTY_FILTERS} onChange={onChange} onReset={vi.fn()} />);
-    await user.click(screen.getByRole('radio', { name: /court/i }));
+    await user.click(screen.getByRole('checkbox', { name: /court/i }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ longueur: 'court' }));
   });
 
-  it('renders exactly 3 LANGUE chips, no "Traduit"', () => {
+  it('renders exactly 3 LANGUE checkboxes, no "Traduit"', () => {
     render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'Français' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'English' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '日本語' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Traduit' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Français' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'English' })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: '日本語' })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: 'Traduit' })).not.toBeInTheDocument();
+  });
+
+  it('never renders a bare native radio or chip toggle (redesign checklist style only)', () => {
+    render(<FilterSidebar filters={EMPTY_FILTERS} onChange={vi.fn()} onReset={vi.fn()} />);
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(document.querySelectorAll('[aria-pressed]')).toHaveLength(0);
   });
 });

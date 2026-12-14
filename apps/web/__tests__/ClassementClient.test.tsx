@@ -5,7 +5,7 @@ import type { RankingEntry } from '@encre-et-plume/shared';
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, getRankingByCategory: vi.fn() };
+  return { ...actual, getRankingByCategory: vi.fn(), getCatalogTrending: vi.fn() };
 });
 
 vi.mock('next/navigation', () => ({
@@ -28,7 +28,7 @@ const mangas: RankingEntry[] = [
   { id: '2', rank: 2, title: 'Le Dernier Ronin', cover: null, meta: 'Manga · 5,7k ♥', href: '/oeuvre/le-dernier-ronin', is18plus: true },
 ];
 const createurs: RankingEntry[] = [
-  { id: '3', rank: 1, title: 'Yuki Moreau', cover: null, meta: 'Dessinateur·rice', href: '/dr1-yuki-moreau', is18plus: false },
+  { id: '3', rank: 1, title: 'Yuki Moreau', cover: null, meta: 'Dessin', href: '/dr1-yuki-moreau', is18plus: false },
 ];
 const illustrations: RankingEntry[] = [
   { id: '5', rank: 1, title: 'Pluie de Néons', cover: null, meta: 'Yuki Moreau · Couvertures · 12401 ♥', href: '/illustration/abc', is18plus: false },
@@ -39,15 +39,48 @@ describe('ClassementClient (DR-7 category tabs)', () => {
     vi.clearAllMocks();
     vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('') as unknown as ReturnType<typeof useSearchParams>);
     vi.mocked(useRouter).mockReturnValue({ push: vi.fn() } as unknown as ReturnType<typeof useRouter>);
+    vi.mocked(api.getCatalogTrending).mockResolvedValue([]);
   });
 
-  it('shows the header verbatim (back link, eyebrow, title, subtitle)', async () => {
+  it('shows the header (back link, title, subtitle) and the « Depuis toujours » period pill', async () => {
     vi.mocked(api.getRankingByCategory).mockResolvedValue(mangas);
     render(<ClassementClient />);
     expect(screen.getByRole('link', { name: '‹ Accueil' })).toHaveAttribute('href', '/');
-    expect(screen.getByText('Tous les temps')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Classement' })).toBeInTheDocument();
+    expect(screen.getByText('Depuis toujours')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByText('Néon Sutra')).toBeInTheDocument());
+  });
+
+  it('the period pill reads « Cette semaine » on the créateurs tab (they rank on the last 7 days)', async () => {
+    vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('category=createurs') as unknown as ReturnType<typeof useSearchParams>);
+    vi.mocked(api.getRankingByCategory).mockResolvedValue(createurs);
+    render(<ClassementClient />);
+    expect(screen.getByText('Cette semaine')).toBeInTheDocument();
+    expect(screen.queryByText('Depuis toujours')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('Yuki Moreau')).toBeInTheDocument());
+  });
+
+  it('the « Plus fortes hausses » card lists the trending risers with their growth, hidden when none', async () => {
+    vi.mocked(api.getRankingByCategory).mockResolvedValue(mangas);
+    vi.mocked(api.getCatalogTrending).mockResolvedValue([
+      { id: 't1', slug: 'onibi', rank: 1, title: 'Onibi', cover: null, genre: 'Fantastique', likeCount: 10, growthPct: 14, is18plus: false },
+    ]);
+    render(<ClassementClient />);
+    await waitFor(() => expect(screen.getByText('Plus fortes hausses')).toBeInTheDocument());
+    const riser = screen.getByRole('link', { name: /Onibi/ });
+    expect(riser).toHaveAttribute('href', '/oeuvre/onibi');
+    expect(riser).toHaveTextContent(/＋14 %.*Fantastique/);
+    expect(screen.getByText('Comment ça se compte')).toBeInTheDocument();
+  });
+
+  it('hides « Plus fortes hausses » when nothing actually rose (empty feed or 0 % growth)', async () => {
+    vi.mocked(api.getRankingByCategory).mockResolvedValue(mangas);
+    vi.mocked(api.getCatalogTrending).mockResolvedValue([
+      { id: 't1', slug: 'onibi', rank: 1, title: 'Onibi', cover: null, genre: 'Fantastique', likeCount: 10, growthPct: 0, is18plus: false },
+    ]);
+    render(<ClassementClient />);
+    await waitFor(() => expect(screen.getByText('Néon Sutra')).toBeInTheDocument());
+    expect(screen.queryByText('Plus fortes hausses')).not.toBeInTheDocument();
   });
 
   it('shows a loading skeleton first, then renders the ranked rows', async () => {
@@ -124,21 +157,21 @@ describe('ClassementClient (DR-7 category tabs)', () => {
   it('uses "Lire" as the row action for the mangas category', async () => {
     vi.mocked(api.getRankingByCategory).mockResolvedValue(mangas);
     render(<ClassementClient />);
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Lire — Néon Sutra' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Lire, Néon Sutra' })).toBeInTheDocument());
   });
 
   it('uses "Voir" as the row action for the illustrations category', async () => {
     vi.mocked(api.getRankingByCategory).mockResolvedValue(illustrations);
     vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('category=illustrations') as unknown as ReturnType<typeof useSearchParams>);
     render(<ClassementClient />);
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Voir — Pluie de Néons' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Voir, Pluie de Néons' })).toBeInTheDocument());
   });
 
   it('uses "Voir le profil" as the row action for the createurs category', async () => {
     vi.mocked(api.getRankingByCategory).mockResolvedValue(createurs);
     vi.mocked(useSearchParams).mockReturnValue(new URLSearchParams('category=createurs') as unknown as ReturnType<typeof useSearchParams>);
     render(<ClassementClient />);
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Voir le profil — Yuki Moreau' })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Voir le profil, Yuki Moreau' })).toBeInTheDocument());
   });
 
   it('shows an empty-state message when a category has no ranked entries', async () => {

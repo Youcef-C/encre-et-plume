@@ -76,7 +76,8 @@ describe('OeuvreClient (DR-3 FE-1)', () => {
     render(<OeuvreClient slug="lames-de-brume" />);
     expect(screen.getByRole('status', { name: /chargement/i })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeInTheDocument());
-    expect(screen.getByText('ÉQUIPE CRÉATIVE')).toBeInTheDocument();
+    // The team is credited in the hero (profile link) — the redesign has no ÉQUIPE CRÉATIVE card.
+    expect(screen.getByRole('link', { name: /Camille Roux/ })).toHaveAttribute('href', '/camille-roux');
   });
 
   // F-24 FE-6: the server wrapper seeds the first render so a crawler reads the title and synopsis.
@@ -100,14 +101,16 @@ describe('OeuvreClient (DR-3 FE-1)', () => {
     expect(api.getWork).toHaveBeenCalledWith('lames-de-brume');
   });
 
-  it('renders Partager/Signaler above the ÉQUIPE CRÉATIVE box (DR-3 2026-07-09)', async () => {
+  it('renders the redesign aside in order: Soutenir l\'œuvre, Détails, then Partager/Signaler', async () => {
     mockReady();
     render(<OeuvreClient slug="lames-de-brume" />);
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeInTheDocument());
-    const partager = screen.getByRole('button', { name: /Partager/ });
-    expect(screen.getByRole('button', { name: /Signaler/ })).toBeInTheDocument();
-    const team = screen.getByText('ÉQUIPE CRÉATIVE');
-    expect(partager.compareDocumentPosition(team) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const soutenir = screen.getByText("Soutenir l'œuvre");
+    const details = screen.getByText('Détails');
+    const partager = screen.getByRole('button', { name: 'Partager' });
+    expect(screen.getByRole('button', { name: 'Signaler' })).toBeInTheDocument();
+    expect(soutenir.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(details.compareDocumentPosition(partager) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it('shows a 404 view for an unknown slug', async () => {
@@ -182,7 +185,7 @@ describe('OeuvreClient (DR-3 FE-1)', () => {
     // Present in the DOM...
     const heading = screen.getByText('Lames de Brume', { selector: 'h1' });
     expect(heading).toBeInTheDocument();
-    expect(screen.getByText('Camille Roux')).toBeInTheDocument();
+    expect(screen.getAllByText('Camille Roux').length).toBeGreaterThan(0);
     // ...but hidden from the accessibility tree (role queries filter aria-hidden subtrees)...
     expect(screen.queryByRole('heading', { level: 1, name: 'Lames de Brume' })).not.toBeInTheDocument();
     // ...wrapped in a blurred, non-interactive, aria-hidden container.

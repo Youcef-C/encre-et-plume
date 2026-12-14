@@ -1,17 +1,21 @@
 'use client';
 
 // MC-9 FE-4 / MC-13 + contacts-DM follow-up 5b — "Nouvelle conversation": ONE on-brand modal behind
-// the widget header's single start-a-conversation button. Pick people with the shared reachable-user
+// the widget header's « Nouveau » button. Redesign P7 « Bouton Nouveau »: Destinataires (chips) →
+// « Rechercher un contact… » + the candidate rows → Premier message → Annuler / Créer. Pick people with the shared reachable-user
 // search (contacts first, never a native select); picked people show as removable chips.
 //   · exactly 1 person  → a DM   (openDm → POST /conversations { participantId } — dmPolicy F-19 and
 //                                 the block rules MC-10 are decided server-side, as everywhere else)
 //   · 2 or more people  → a group (POST /conversations { participantIds }), with an OPTIONAL name
 //                                 (settable later from "Gérer le groupe").
-// Focus-trap/Esc as InviteModal.
+// Focus-trap/Esc as InviteModal. Deviations: the drawn « Conversation de groupe » checkbox is not a
+// control here — 2+ people IS a group — so the hint says so, the optional group name stays, and the
+// submit names what will happen (« Démarrer la conversation » / « Créer le groupe »).
 import { useEffect, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import {
   GROUP_NAME_MAX_LENGTH,
+  MESSAGE_MAX_LENGTH,
   type ReachableUser,
   type ConversationItem,
 } from '@encre-et-plume/shared';
@@ -20,6 +24,9 @@ import { apiErrorMessage } from '../../lib/apiError';
 import { useMessaging } from '../../lib/messaging';
 import ReachableUserSearch from './ReachableUserSearch';
 import { XIcon } from '../icons';
+import { dotAvatar } from '../oeuvre/Sidebar';
+import './messaging.css';
+import Parts from '../Parts';
 
 function focusTrap(e: React.KeyboardEvent, ref: React.RefObject<HTMLDivElement | null>) {
   if (e.key !== 'Tab' || !ref.current) return;
@@ -42,15 +49,29 @@ function focusTrap(e: React.KeyboardEvent, ref: React.RefObject<HTMLDivElement |
   }
 }
 
+const label: React.CSSProperties = {
+  display: 'block',
+  fontSize: 10,
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
+  fontWeight: 700,
+};
+const hint: React.CSSProperties = { margin: 0, fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 };
+
 export default function NewConversationModal({
   onClose,
   onCreated,
+  onFirstMessage,
 }: {
   onClose: () => void;
   onCreated: (conversation: ConversationItem) => void;
+  /** « Premier message »: handed back once the conversation is open, for the widget to send. */
+  onFirstMessage?: (body: string) => void;
 }) {
   const { openDm } = useMessaging();
   const [name, setName] = useState('');
+  const [message, setMessage] = useState('');
   const [selected, setSelected] = useState<ReachableUser[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +112,7 @@ export default function NewConversationModal({
         setSubmitting(false);
         return;
       }
+      if (message.trim()) onFirstMessage?.(message.trim());
       onClose();
       return;
     }
@@ -101,6 +123,7 @@ export default function NewConversationModal({
         ...(trimmed ? { name: trimmed } : {}), // the name is optional — settable later
         participantIds: selected.map((s) => s.id),
       });
+      if (message.trim()) onFirstMessage?.(message.trim());
       onCreated(conv);
     } catch (err) {
       setError(apiErrorMessage(err));
@@ -113,7 +136,7 @@ export default function NewConversationModal({
   return (
     <div
       onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(22,19,15,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}
+      style={{ position: 'fixed', inset: 0, zIndex: 80, background: 'rgba(22,19,15,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
     >
       <div
         ref={dialogRef}
@@ -129,56 +152,57 @@ export default function NewConversationModal({
           }
           focusTrap(e, dialogRef);
         }}
-        style={{ width: 420, maxWidth: '100%', maxHeight: 'calc(100dvh - 48px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, boxShadow: '7px 7px 0 var(--shadow)' }}
+        style={{ width: 360, maxWidth: '100%', maxHeight: 'calc(100dvh - 40px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 4, outline: 'none' }}
       >
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '15px 18px', borderBottom: '3px solid var(--ink)' }}>
-          <div id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 19, textTransform: 'uppercase', lineHeight: 1 }}>
+        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '11px 14px', borderBottom: '1px solid var(--line)' }}>
+          <div id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
             Nouvelle conversation
           </div>
-          <button type="button" onClick={onClose} aria-label="Fermer" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}>
-            <XIcon size={18} />
+          <button type="button" onClick={onClose} aria-label="Fermer" className="msg-tap" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 0, minWidth: 24, minHeight: 24, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+            <XIcon size={14} />
           </button>
         </div>
 
-        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '16px 18px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', marginBottom: 6 }}>
-              Avec qui&nbsp;?
-            </div>
-            <ReachableUserSearch
-              label="Ajouter une personne"
-              excludeIds={selected.map((s) => s.id)}
-              onPick={addParticipant}
-            />
-            <p style={{ margin: '6px 2px 0', fontSize: 11, color: 'var(--ink2)', lineHeight: 1.45 }}>
-              Une personne&nbsp;: conversation privée. Plusieurs&nbsp;: un groupe.
-            </p>
-            {selected.length > 0 && (
-              <ul aria-label="Personnes sélectionnées" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, listStyle: 'none', margin: '10px 0 0', padding: 0 }}>
-                {selected.map((s) => (
-                  <li
-                    key={s.id}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 999, padding: '4px 6px 4px 12px', background: 'var(--paper)', minHeight: 36 }}
+        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '13px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={label}>Destinataires</div>
+          {selected.length > 0 && (
+            <ul aria-label="Personnes sélectionnées" style={{ display: 'flex', flexWrap: 'wrap', gap: 7, listStyle: 'none', margin: 0, padding: 0 }}>
+              {selected.map((s) => (
+                <li
+                  key={s.id}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, border: '1px solid var(--ink)', borderRadius: 4, padding: '4px 4px 4px 9px' }}
+                >
+                  <span aria-hidden="true" style={dotAvatar(18, s.avatarUrl)} />
+                  {s.name}
+                  <button
+                    type="button"
+                    onClick={() => removeParticipant(s.id)}
+                    aria-label={`Retirer ${s.name}`}
+                    className="msg-tap"
+                    style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 22, minHeight: 22, border: 'none', background: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
                   >
-                    {s.name}
-                    <button
-                      type="button"
-                      onClick={() => removeParticipant(s.id)}
-                      aria-label={`Retirer ${s.name}`}
-                      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, border: 'none', background: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
-                    >
-                      <XIcon size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+                    <XIcon size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <ReachableUserSearch
+            label="Ajouter une personne"
+            placeholder="Rechercher un contact…"
+            excludeIds={selected.map((s) => s.id)}
+            onPick={addParticipant}
+          />
+          <p style={hint}>
+            {isGroup
+              ? <Parts items={['Conversation de groupe', `${selected.length} personnes`]} />
+              : 'Une personne\u00a0: conversation privée. Plusieurs\u00a0: un groupe.'}
+          </p>
 
           {/* The name only exists for a group, and even there it is optional (follow-up 5b). */}
           {isGroup && (
             <div>
-              <label htmlFor="group-name" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--ink2)', marginBottom: 6 }}>
+              <label htmlFor="group-name" style={{ ...label, marginBottom: 6 }}>
                 Nom du groupe (facultatif)
               </label>
               <input
@@ -186,32 +210,46 @@ export default function NewConversationModal({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 maxLength={GROUP_NAME_MAX_LENGTH}
-                placeholder="Projet · …"
-                style={{ width: '100%', border: '2px solid var(--ink)', borderRadius: 8, padding: '9px 12px', fontSize: 14, fontFamily: 'inherit', background: 'var(--card)', color: 'var(--ink)', boxSizing: 'border-box' }}
+                placeholder="Projet : …"
+                className="ep-input"
+                style={{ fontSize: 12 }}
               />
-              <p style={{ margin: '6px 2px 0', fontSize: 11, color: 'var(--ink2)', lineHeight: 1.45 }}>
-                Sans nom, le groupe prend celui de ses membres. Vous pourrez le renommer plus tard.
-              </p>
+              <p style={{ ...hint, marginTop: 6 }}>Sans nom, le groupe prend celui de ses membres. Vous pourrez le renommer plus tard.</p>
             </div>
           )}
 
+          <div>
+            <label htmlFor="first-message" style={{ ...label, marginBottom: 6 }}>
+              Premier message
+            </label>
+            <textarea
+              id="first-message"
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              maxLength={MESSAGE_MAX_LENGTH}
+              placeholder="Écrivez votre message…"
+              className="ep-input"
+              style={{ fontSize: 12, lineHeight: 1.45, minHeight: 56, resize: 'vertical', display: 'block' }}
+            />
+          </div>
+
           {error && (
-            <p role="alert" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: 0 }}>
+            <p role="alert" style={{ fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: 0 }}>
               {error}
             </p>
           )}
         </div>
 
-        <div style={{ flex: 'none', display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10, padding: '14px 18px', borderTop: '3px solid var(--ink)', background: 'var(--paper)' }}>
-          <button type="button" onClick={onClose} className="ep-btn-secondary" style={{ fontSize: 14, fontWeight: 700, border: '2px solid var(--ink)', padding: '9px 18px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit' }}>
+        <div style={{ flex: 'none', display: 'flex', gap: 7, padding: '11px 14px', borderTop: '1px solid var(--line)', background: 'var(--surface2)' }}>
+          <button type="button" onClick={onClose} className="ep-btn-secondary msg-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
             Annuler
           </button>
           <button
             type="button"
             onClick={() => void handleSubmit()}
             disabled={submitting}
-            className="ep-btn-primary"
-            style={{ fontSize: 14, fontWeight: 700, border: '2px solid var(--ink)', padding: '9px 18px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit', opacity: submitting ? 0.6 : 1 }}
+            className="ep-btn-primary msg-tap"
+            style={{ flex: 1, fontSize: 12, padding: 9 }}
           >
             {submitting ? 'Un instant…' : submitLabel}
           </button>

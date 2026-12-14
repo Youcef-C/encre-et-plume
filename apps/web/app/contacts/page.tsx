@@ -2,7 +2,7 @@
 import ContactsClient from '../../components/contacts/ContactsClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Contacts & connexions — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Contacts & connexions', robots: { index: false, follow: false } };
 
 export default function ContactsPage() {
   return <ContactsClient />;

@@ -55,7 +55,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
   //   moved to ReactionsModule's DELETE /reactions/save, B5 — single unsave implementation).
   // ReactionsModule (DR-9): POST/DELETE /reactions/{like,save} + GET /reactions/state.
   // SupportModule (F-21): public POST /support/tickets — help/contact/bug channel.
-  // PartnersModule (MC-1): authenticated GET /partners — "Trouver un·e partenaire" creator directory.
+  // PartnersModule (MC-1): authenticated GET /partners — "Trouver des partenaires" creator directory.
   // CallsModule (MC-1): authenticated GET /calls — "Appels à projets" preview (MC-4 extends).
   // MatchesModule (MC-2): authenticated GET /matches/suggestions — affinity-scored partner suggestions.
   // ProjectsModule (CS-1 seam): authenticated GET /projects/mine — MC-3 invite picker source.

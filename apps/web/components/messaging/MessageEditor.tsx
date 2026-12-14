@@ -48,7 +48,7 @@ export default function MessageEditor({
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0, alignSelf: 'stretch' }}>
       <textarea
         ref={ref}
         value={value}
@@ -67,22 +67,11 @@ export default function MessageEditor({
             void save();
           }
         }}
-        style={{
-          fontSize: 14,
-          lineHeight: 1.45,
-          color: 'var(--ink)',
-          background: 'var(--paper)',
-          border: '2px solid var(--ink)',
-          borderRadius: 8,
-          padding: '8px 11px',
-          fontFamily: 'inherit',
-          outline: 'none',
-          resize: 'vertical',
-          minWidth: 0,
-        }}
+        className="ep-input"
+        style={{ lineHeight: 1.45, resize: 'vertical', minWidth: 0 }}
       />
       {error && (
-        <span role="alert" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>
+        <span role="alert" style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>
           {error}
         </span>
       )}
@@ -91,35 +80,14 @@ export default function MessageEditor({
           type="button"
           onClick={() => void save()}
           disabled={!canSave}
-          className="ep-btn-primary"
-          style={{
-            border: '2px solid var(--ink)',
-            borderRadius: 8,
-            padding: '6px 13px',
-            minHeight: 44,
-            cursor: canSave ? 'pointer' : 'not-allowed',
-            opacity: canSave ? 1 : 0.55,
-            fontFamily: 'inherit',
-            fontWeight: 700,
-            fontSize: 13,
-          }}
+          className="ep-btn-compact ep-btn-compact--primary msg-tap"
         >
           {busy ? 'Enregistrement…' : 'Enregistrer'}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="ep-btn-secondary"
-          style={{
-            border: '2px solid var(--ink)',
-            borderRadius: 8,
-            padding: '6px 13px',
-            minHeight: 44,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            fontWeight: 700,
-            fontSize: 13,
-          }}
+          className="ep-btn-compact ep-btn-compact--secondary msg-tap"
         >
           Annuler
         </button>

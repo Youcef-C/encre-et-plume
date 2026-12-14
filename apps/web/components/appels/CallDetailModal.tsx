@@ -1,82 +1,44 @@
 'use client';
 
-// MC-4X — "Voir le détail" modal. Induced addition (no drawn prototype frame): replicates the
-// established PostCallModal/ApplyCallModal shell (overlay, 3px ink border, radius 12,
-// 7px 7px 0 shadow, header + XIcon "Fermer", focus trap, Esc/overlay close, role=dialog). Fetches
-// GET /calls/:id and shows the FULL call: description, all sample images, PDF document links,
-// author/meta/chips/deadline/applicant count, and the same gated Candidater as the board card.
+// MC-4X — "Voir l'appel" modal, replica of the redesign P5 dialog: the call title in the header row,
+// eyebrow + "Clôture le …", author line, "Le projet" description, a 2-col facts grid (Postes / Format /
+// Genres), "Pièces jointes" thumbs + PDF chips, the ÉQUIPE list (req6), then a surface2 footer with the
+// same gated Candidater as the board card (or the owner's Éditer / Clôturer / Supprimer). Fetches
+// GET /calls/:id. Esc / overlay close, focus trap, role=dialog.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { CREATOR_ROLES, type CallCard, type CallDetail, type ApiError } from '@encre-et-plume/shared';
+import { CALL_FORMAT_LABELS, CREATOR_ROLES, GENRES, type CallDetail, type ApiError } from '@encre-et-plume/shared';
 import { getCallDetail, deleteCall, closeCall } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { roleGateHint, ROLE_LABEL } from '../../lib/calls';
 import { formatBytes } from '../../lib/format';
-import { XIcon } from '../icons';
+import { FileTextIcon } from '../icons';
 import PostCallModal from './PostCallModal';
 import StatusBadge from '../candidatures/StatusBadge';
-
-function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
-  if (e.key !== 'Tab' || !dialogRef.current) return;
-  const focusable = Array.from(
-    dialogRef.current.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ),
-  );
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (e.shiftKey) {
-    if (document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    }
-  } else if (document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
-}
+import { PersonAvatar } from '../trouver/PartnerCard';
+import { POST_LABEL, closedBadge } from './CallBoardCard';
+import {
+  ModalHeader,
+  bodyStyle,
+  focusTrap,
+  footerBtn,
+  footerStyle,
+  overlayStyle,
+  panelStyle,
+  sectionLabel,
+} from './modalShell';
+import Parts from '../Parts';
 
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
 const fmtDate = (iso: string) => dateFmt.format(new Date(iso));
 
-// F3-4 contrast: ink (not ink2) — kills the washed 11px labels; AA in both themes.
-const sectionHeading: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  color: 'var(--ink)',
-  letterSpacing: '.03em',
-  margin: '18px 0 8px',
-};
-
-const chip: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  background: 'var(--paper)',
-  border: '2px solid var(--ink)', // F3-4: bold-border rule (was the app's only 1.5px outlier)
-  borderRadius: 5,
-  padding: '1px 8px',
-};
-
-const closedBadge: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  color: 'var(--accent)',
-  border: '2px solid var(--accent)',
-  borderRadius: 5,
-  padding: '2px 9px',
-};
-
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+const fact = (label: string, value: React.ReactNode) => (
+  <span>
+    <span style={{ color: 'var(--muted)' }}>{label}</span>
+    <br />
+    <b>{value}</b>
+  </span>
+);
 
 type State =
   | { status: 'loading' }
@@ -161,355 +123,180 @@ export default function CallDetailModal({
   const closed = call?.status === 'closed';
   const showGate = call && !closed && !call.isOwner;
 
+  const genreLabels = call ? call.genres.map((id) => GENRES.find((g) => g.id === id)?.fr ?? id) : [];
+  const formatParts = call ? [call.format ? CALL_FORMAT_LABELS[call.format] : null, call.scope].filter(Boolean) : [];
+  const authorPost = call ? POST_LABEL[call.direction === 'writerSeeksIllustrator' ? 'scenariste' : 'dessinateur'] : '';
+
   return (
     <>
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 70,
-        background: 'rgba(22,19,15,.55)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-      }}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={call ? titleId : undefined}
-        aria-label={call ? undefined : 'Détail de l’appel'}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            onClose();
-            return;
-          }
-          focusTrap(e, dialogRef);
-        }}
-        style={{
-          width: 640,
-          maxWidth: '100%',
-          maxHeight: 'calc(100dvh - 48px)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
-        }}
-      >
-        {/* Header */}
+      <div onClick={onClose} style={overlayStyle}>
         <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 11,
-            padding: '15px 18px',
-            borderBottom: '3px solid var(--ink)',
-            background: 'var(--card)',
+          ref={dialogRef}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby={titleId}
+          tabIndex={-1}
+          onClick={(e) => e.stopPropagation()}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              onClose();
+              return;
+            }
+            focusTrap(e, dialogRef);
           }}
+          style={panelStyle(420)}
         >
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: 'var(--ink)' }}>
-            Détail de l&apos;appel
-          </span>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer la fenêtre"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
-          >
-            <XIcon size={18} />
-          </button>
-        </div>
+          <ModalHeader id={titleId} title={call ? call.title : 'Détail de l’appel'} onClose={onClose} closeLabel="Fermer la fenêtre" />
 
-        {/* Scrolling body — header above and footer below stay pinned. */}
-        <div style={{ flex: '1 1 auto', overflowY: 'auto' }}>
-        {state.status === 'loading' && (
-          <div role="status" aria-label="Chargement du détail…" style={{ padding: 24 }}>
-            <div className="ep-skeleton-delayed" style={{ height: 24, width: '60%', background: 'var(--tone)', borderRadius: 6, marginBottom: 12 }} />
-            <div className="ep-skeleton-delayed" style={{ height: 120, background: 'var(--tone)', borderRadius: 8, opacity: 0.6 }} />
-          </div>
-        )}
-
-        {state.status === 'error' && (
-          <div role="alert" style={{ padding: 24 }}>
-            <p style={{ color: 'var(--accent)', fontWeight: 700, marginBottom: 12 }}>
-              Impossible de charger le détail de l&apos;appel.
-            </p>
-            <button
-              type="button"
-              onClick={() => setReloadKey((k) => k + 1)}
-              className="ep-btn-primary"
-              style={{
-                fontSize: 13,
-                border: '2px solid var(--ink)',
-                padding: '8px 16px',
-              }}
-            >
-              Réessayer
-            </button>
-          </div>
-        )}
-
-        {call && (
-          <div style={{ padding: '16px 18px' }}>
-            <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.05em', color: 'var(--accent)' }}>
-              {call.heading}
+          {state.status === 'loading' && (
+            <div role="status" aria-label="Chargement du détail…" style={bodyStyle}>
+              <div className="ep-skeleton-delayed" style={{ height: 16, width: '60%', background: 'var(--chip)', borderRadius: 4 }} />
+              <div className="ep-skeleton-delayed" style={{ height: 120, background: 'var(--chip)', borderRadius: 4, opacity: 0.6 }} />
             </div>
-            <h2
-              id={titleId}
-              style={{ fontFamily: 'var(--font-display)', fontSize: 30, fontWeight: 400, textTransform: 'uppercase', margin: '4px 0 8px', lineHeight: 1 }}
-            >
-              {call.title}
-            </h2>
+          )}
 
-            {call.tags.length > 0 && (
-              <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
-                {call.tags.map((tag) => (
-                  <span key={tag} style={chip}>
-                    {tag}
-                  </span>
-                ))}
+          {state.status === 'error' && (
+            <div role="alert" style={bodyStyle}>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: 0 }}>
+                Impossible de charger le détail de l&apos;appel.
+              </p>
+              <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="ep-btn-primary" style={{ alignSelf: 'flex-start' }}>
+                Réessayer
+              </button>
+            </div>
+          )}
+
+          {call && (
+            <div style={bodyStyle}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <span style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.05em', color: 'var(--red-text)', minWidth: 0 }}>
+                  {call.heading}
+                </span>
+                <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)', flex: 'none' }}>
+                  {closed ? <span style={closedBadge}>Clôturé</span> : call.deadline ? `Clôture le ${fmtDate(call.deadline)}` : null}
+                </span>
               </div>
-            )}
 
-            {/* Meta line */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13, color: 'var(--ink2)' }}>
-              {call.authorAvatar ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={call.authorAvatar}
-                  alt=""
-                  width={24}
-                  height={24}
-                  style={{ width: 24, height: 24, borderRadius: '50%', border: '2px solid var(--ink)', objectFit: 'cover', flex: 'none' }}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9, fontSize: 12, color: 'var(--muted)', flexWrap: 'wrap' }}>
+                <PersonAvatar url={call.authorAvatar} name={call.authorName} size={26} />
+                <b style={{ color: 'var(--ink)' }}>{call.authorName}</b>
+                <span>{authorPost}</span>
+                <Parts
+                  peers
+                  items={[
+                    `Publié le ${fmtDate(call.createdAt)}`,
+                    <>
+                      <b>{call.applicationCount}</b> candidatures
+                    </>,
+                  ]}
                 />
-              ) : (
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 24,
-                    height: 24,
-                    borderRadius: '50%',
-                    background: 'var(--tone) radial-gradient(var(--ink) 1.4px,transparent 1.5px) 0 0 / 5px 5px',
-                    border: '2px solid var(--ink)',
-                    flex: 'none',
-                  }}
-                />
-              )}
-              <span>{call.authorName}</span>
-              <span aria-hidden="true">·</span>
-              <span>Publié le {fmtDate(call.createdAt)}</span>
-              <span aria-hidden="true">·</span>
-              {closed ? (
-                <span style={closedBadge}>Clôturé</span>
-              ) : call.deadline ? (
-                <span>Clôture le {fmtDate(call.deadline)}</span>
-              ) : null}
-              {(closed || call.deadline) && <span aria-hidden="true">·</span>}
-              <span>{call.applicationCount} candidatures</span>
-            </div>
+              </div>
 
-            {/* Postes — §8: accepted vs sought per role. */}
-            <div style={sectionHeading}>Postes</div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              {CREATOR_ROLES.filter((r) => (call.seats[r] ?? 0) > 0).map((r) => {
-                const filled = (call.acceptedByRole[r] ?? 0) >= (call.seats[r] ?? 0);
-                return (
-                  <span
-                    key={r}
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 700,
-                      // Solid tag: green once every seat for the role is filled, red while seats remain.
-                      border: '2px solid var(--ink)',
-                      color: '#fff',
-                      background: filled ? '#1f8a5b' : 'var(--accent)',
-                      borderRadius: 6,
-                      padding: '5px 10px',
-                    }}
-                  >
-                    {ROLE_LABEL[r]} : {call.acceptedByRole[r] ?? 0}/{call.seats[r]}
-                  </span>
-                );
-              })}
-            </div>
+              <div style={sectionLabel}>Le projet</div>
+              <p style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)', margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                {call.description}
+              </p>
 
-            {/* Description */}
-            <div style={sectionHeading}>Description</div>
-            <p style={{ fontSize: 14, color: 'var(--ink)', margin: 0, lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
-              {call.description}
-            </p>
+              {/* Facts grid — Postes carries §8 accepted / sought per role. */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 9, fontSize: 12 }}>
+                {fact(
+                  'Postes',
+                  CREATOR_ROLES.filter((r) => (call.seats[r] ?? 0) > 0).map((r) => (
+                    <span key={r} style={{ display: 'block' }}>
+                      {ROLE_LABEL[r]} : {call.acceptedByRole[r] ?? 0}/{call.seats[r]}
+                    </span>
+                  )),
+                )}
+                {formatParts.length > 0 && fact('Format', <Parts items={formatParts} />)}
+                {genreLabels.length > 0 && fact('Genres', genreLabels.join(', '))}
+              </div>
 
-            {/* Visuels d'exemple — omitted when empty */}
-            {call.samples.length > 0 && (
-              <>
-                <div style={sectionHeading}>Visuels d&apos;exemple</div>
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  {call.samples.map((src, i) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={src}
-                      src={src}
-                      alt={`Visuel d'exemple ${i + 1} — ${call.title}`}
-                      style={{ width: 160, height: 200, objectFit: 'cover', border: '2px solid var(--ink)', borderRadius: 6, flex: 'none' }}
-                    />
-                  ))}
-                </div>
-              </>
-            )}
-
-            {/* Documents joints — omitted when empty */}
-            {call.documents.length > 0 && (
-              <>
-                <div style={sectionHeading}>Documents joints</div>
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {call.documents.map((doc, i) => (
-                    <li key={doc.url}>
+              {(call.samples.length > 0 || call.documents.length > 0) && (
+                <>
+                  <div style={sectionLabel}>Pièces jointes</div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {call.samples.map((src, i) => (
+                      <a key={src} href={src} target="_blank" rel="noopener noreferrer" style={{ display: 'block', flex: 'none' }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={src}
+                          alt={`Visuel d'exemple ${i + 1}, ${call.title}`}
+                          style={{ width: 44, height: 56, objectFit: 'cover', border: '1px solid var(--line)', borderRadius: 4, display: 'block', background: 'var(--thumb)' }}
+                        />
+                      </a>
+                    ))}
+                    {call.documents.map((doc, i) => (
                       <a
+                        key={doc.url}
                         href={doc.url}
                         download
                         rel="noopener noreferrer"
+                        className="ap-tap"
                         style={{
                           display: 'inline-flex',
                           alignItems: 'center',
-                          gap: 8,
-                          maxWidth: '100%',
-                          fontSize: 13,
+                          gap: 6,
+                          fontSize: 11,
                           fontWeight: 700,
                           color: 'var(--ink)',
-                          border: '2px solid var(--ink)',
-                          borderRadius: 6,
-                          padding: '8px 12px',
-                          minHeight: 44,
-                          boxSizing: 'border-box',
-                          background: 'var(--card)',
+                          border: '1px solid var(--line)',
+                          borderRadius: 4,
+                          padding: '6px 10px',
                           textDecoration: 'none',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
                         }}
                       >
-                        Document {i + 1} (PDF · {formatBytes(doc.size)})
+                        <FileTextIcon size={13} />
+                        <Parts items={[`Document ${i + 1}`, `PDF ${formatBytes(doc.size)}`]} />
                       </a>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+                    ))}
+                  </div>
+                </>
+              )}
 
-            {/* ÉQUIPE — req6: author + accepted project collaborators + accepted applicants. */}
-            {call.team.length > 0 && (
-              <>
-                <div style={sectionHeading}>ÉQUIPE</div>
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {call.team.map((member) => (
-                    <li
-                      key={member.userId}
-                      style={{ display: 'flex', alignItems: 'center', gap: 12, border: '2px solid var(--ink)', borderRadius: 8, padding: '8px 12px', background: 'var(--card)' }}
-                    >
-                      {member.avatarUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          src={member.avatarUrl}
-                          alt=""
-                          width={36}
-                          height={36}
-                          style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover', border: '2px solid var(--ink)', flex: 'none' }}
-                        />
-                      ) : (
-                        <span
-                          aria-hidden="true"
-                          style={{
-                            width: 36,
-                            height: 36,
-                            borderRadius: '50%',
-                            border: '2px solid var(--ink)',
-                            background: 'var(--tone)',
-                            backgroundImage: 'radial-gradient(var(--ink) 1.4px,transparent 1.5px)',
-                            backgroundSize: 'var(--dot) var(--dot)',
-                            flex: 'none',
-                          }}
-                        />
-                      )}
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div style={{ fontSize: 14, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {member.name}
-                        </div>
-                        {member.role && (
-                          <div style={{ fontSize: 12, color: 'var(--ink2)' }}>{ROLE_LABEL[member.role]}</div>
-                        )}
-                      </div>
-                      <Link
-                        href={`/${member.slug}`}
-                        className="ep-btn-secondary"
-                        style={{
-                          fontSize: 12,
-                          border: '2px solid var(--ink)',
-                          padding: '6px 12px',
-                          minHeight: 44,
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          boxSizing: 'border-box',
-                          textDecoration: 'none',
-                          flex: 'none',
-                        }}
-                      >
-                        Profil
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
+              {/* ÉQUIPE — req6: author + accepted project collaborators + accepted applicants. */}
+              {call.team.length > 0 && (
+                <>
+                  <div style={sectionLabel}>ÉQUIPE</div>
+                  <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {call.team.map((member) => (
+                      <li key={member.userId} style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        <PersonAvatar url={member.avatarUrl} name={member.name} size={26} />
+                        <span style={{ minWidth: 0, flex: 1 }}>
+                          <b style={{ display: 'block', fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {member.name}
+                          </b>
+                          {member.role && <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{ROLE_LABEL[member.role]}</span>}
+                        </span>
+                        <Link
+                          href={`/${member.slug}`}
+                          className="ep-btn-compact ep-btn-compact--secondary ap-tap"
+                          style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none', flex: 'none' }}
+                        >
+                          Profil
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
 
-            {/* Role-gate hint sits below the body, referenced by the disabled footer button. */}
-            {showGate && !call.hasApplied && !call.viewerHasRole && (
-              <p id={hintId} style={{ fontSize: 12, color: 'var(--ink2)', margin: '16px 0 0' }}>
-                {roleGateHint(call.seekingRoles)}
-              </p>
-            )}
-          </div>
-        )}
-        </div>
+              {/* Role-gate hint, referenced by the disabled footer button. */}
+              {showGate && !call.hasApplied && !call.viewerHasRole && (
+                <p id={hintId} style={{ fontSize: 11, color: 'var(--muted)', margin: 0 }}>
+                  {roleGateHint(call.seekingRoles)}
+                </p>
+              )}
+            </div>
+          )}
 
-        {/* Footer — same Candidater gating as the board card. */}
-        {call && (
-          <div
-            style={{
-              flex: 'none',
-              display: 'flex',
-              justifyContent: 'flex-end',
-              alignItems: 'center',
-              gap: 10,
-              padding: '14px 18px',
-              borderTop: '3px solid var(--ink)',
-              background: 'var(--paper)',
-            }}
-          >
-            {confirming ? (
-              // Round 3 (F3-3): inline on-brand delete confirm — MC-6 pattern, no window.confirm.
-              <div
-                role="group"
-                aria-label="Confirmer la suppression de l'appel"
-                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, width: '100%' }}
-              >
-                <span style={{ fontSize: 13, color: 'var(--ink2)' }}>Supprimer cet appel et ses candidatures ?</span>
-                <span style={{ marginLeft: 'auto', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => void handleDelete()}
-                    disabled={deleting}
-                    className="ep-btn-danger"
-                    style={{ ...footerBtn, boxShadow: '2px 2px 0 var(--shadow)', opacity: deleting ? 0.6 : 1 }}
-                  >
+          {/* Footer — same Candidater gating as the board card. */}
+          {call && (
+            <div style={footerStyle}>
+              {confirming ? (
+                // Round 3 (F3-3): inline on-brand delete confirm — MC-6 pattern, no window.confirm.
+                <div role="group" aria-label="Confirmer la suppression de l'appel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7, width: '100%' }}>
+                  <span style={{ fontSize: 12, color: 'var(--muted)', width: '100%' }}>Supprimer cet appel et ses candidatures ?</span>
+                  <button type="button" onClick={() => void handleDelete()} disabled={deleting} className="ep-btn-danger" style={footerBtn}>
                     Confirmer la suppression
                   </button>
                   <button
@@ -524,29 +311,19 @@ export default function CallDetailModal({
                   >
                     Annuler
                   </button>
-                </span>
-                {deleteError && (
-                  <span role="alert" style={{ width: '100%', textAlign: 'right', fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
-                    {deleteError}
+                  {deleteError && (
+                    <span role="alert" style={{ width: '100%', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
+                      {deleteError}
+                    </span>
+                  )}
+                </div>
+              ) : closeConfirming ? (
+                // MC-4 amendment: inline on-brand close-early confirm (same pattern as delete).
+                <div role="group" aria-label="Confirmer la clôture de l'appel" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7, width: '100%' }}>
+                  <span style={{ fontSize: 12, color: 'var(--muted)', width: '100%' }}>
+                    Clôturer cet appel ? Les collaborateurs acceptés sont conservés.
                   </span>
-                )}
-              </div>
-            ) : closeConfirming ? (
-              // MC-4 amendment: inline on-brand close-early confirm (same pattern as delete).
-              <div
-                role="group"
-                aria-label="Confirmer la clôture de l'appel"
-                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, width: '100%' }}
-              >
-                <span style={{ fontSize: 13, color: 'var(--ink2)' }}>Clôturer cet appel ? Les collaborateurs acceptés sont conservés.</span>
-                <span style={{ marginLeft: 'auto', display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={() => void handleCloseCall()}
-                    disabled={closing}
-                    className="ep-btn-primary"
-                    style={{ ...footerBtn, boxShadow: '2px 2px 0 var(--shadow)', opacity: closing ? 0.6 : 1 }}
-                  >
+                  <button type="button" onClick={() => void handleCloseCall()} disabled={closing} className="ep-btn-primary" style={footerBtn}>
                     {closing ? 'Clôture…' : 'Confirmer la clôture'}
                   </button>
                   <button
@@ -561,104 +338,92 @@ export default function CallDetailModal({
                   >
                     Annuler
                   </button>
-                </span>
-                {closeError && (
-                  <span role="alert" style={{ width: '100%', textAlign: 'right', fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
-                    {closeError}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <>
-                <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
-                  Fermer
-                </button>
+                  {closeError && (
+                    <span role="alert" style={{ width: '100%', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
+                      {closeError}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
+                    Fermer
+                  </button>
 
-                {call.isOwner ? (
-                  // Owner controls (D12): Éditer only on open calls; Supprimer always (destructive outline).
-                  <>
-                    {closed && <span style={closedBadge}>Clôturé</span>}
-                    {!closed && (
-                      <button type="button" onClick={() => setEditing(true)} className="ep-btn-secondary" style={footerBtn}>
-                        Éditer
-                      </button>
-                    )}
-                    {/* MC-4 amendment: end the call early — open calls only (distinct from delete). */}
-                    {!closed && (
+                  {call.isOwner ? (
+                    // Owner controls (D12): Éditer + Clôturer only on open calls; Supprimer always.
+                    <>
+                      {closed && <span style={{ ...closedBadge, alignSelf: 'center' }}>Clôturé</span>}
+                      {!closed && (
+                        <button type="button" onClick={() => setEditing(true)} className="ep-btn-secondary" style={footerBtn}>
+                          Éditer
+                        </button>
+                      )}
+                      {!closed && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCloseError(null);
+                            setCloseConfirming(true);
+                          }}
+                          className="ep-btn-primary"
+                          style={footerBtn}
+                        >
+                          Clôturer l&apos;appel
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
-                          setCloseError(null);
-                          setCloseConfirming(true);
+                          setDeleteError(null);
+                          setConfirming(true);
                         }}
-                        className="ep-btn-primary"
+                        className="ep-btn-danger-outline"
                         style={footerBtn}
                       >
-                        Clôturer l&apos;appel
+                        Supprimer
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDeleteError(null);
-                        setConfirming(true);
-                      }}
-                      className="ep-btn-danger-outline"
-                      style={{ fontSize: 14, fontWeight: 700, padding: '9px 18px', minHeight: 44, fontFamily: 'inherit' }}
-                    >
-                      Supprimer
-                    </button>
-                  </>
-                ) : call.hasApplied &&
-                  (call.myApplicationStatus === 'accepted' || call.myApplicationStatus === 'rejected') ? (
-                  // MC-14: a decided (accepted/rejected) application shows its real status even after the
-                  // call auto-closed on the viewer's own accepted seat — hoisted above the `closed` branch
-                  // so "Clôturé" never masks the applicant's own verdict. Pending-on-closed still → Clôturé.
-                  <StatusBadge status={call.myApplicationStatus} />
-                ) : closed ? (
-                  <span style={closedBadge}>Clôturé</span>
-                ) : call.hasApplied ? (
-                  // Pending/historic (null status): keep "Candidature envoyée".
-                  (
+                    </>
+                  ) : call.hasApplied && (call.myApplicationStatus === 'accepted' || call.myApplicationStatus === 'rejected') ? (
+                    // MC-14: a decided application shows its real status even after the call auto-closed.
+                    <span style={{ alignSelf: 'center' }}>
+                      <StatusBadge status={call.myApplicationStatus} />
+                    </span>
+                  ) : closed ? (
+                    <span style={{ ...closedBadge, alignSelf: 'center' }}>Clôturé</span>
+                  ) : call.hasApplied ? (
                     <span
                       style={{
-                        background: 'var(--tone)',
-                        color: 'var(--ink)', // F3-4: ink (was ink2 — the real AA fail)
-                        border: '2px solid var(--ink)',
-                        borderRadius: 6,
-                        padding: '9px 18px',
+                        ...footerBtn,
                         fontWeight: 700,
-                        fontSize: 14,
+                        color: 'var(--ink)',
+                        background: 'var(--chip)',
+                        borderRadius: 4,
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
                       }}
                     >
                       Candidature envoyée
                     </span>
-                  )
-                ) : call.viewerHasRole ? (
-                  <button
-                    type="button"
-                    onClick={() => onCandidater(call)}
-                    className="ep-btn-primary"
-                    style={footerBtn}
-                  >
-                    Candidater
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    disabled
-                    aria-describedby={hintId}
-                    style={{ ...footerBtn, cursor: 'not-allowed', background: 'var(--tone)', color: 'var(--ink)' }}
-                  >
-                    Candidater
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={call.viewerHasRole ? () => onCandidater(call) : undefined}
+                      disabled={!call.viewerHasRole}
+                      aria-describedby={call.viewerHasRole ? undefined : hintId}
+                      className="ep-btn-primary"
+                      style={footerBtn}
+                    >
+                      Candidater
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
 
       {/* Round 3: owner edit — the shared form in pre-filled edit mode; own overlay stacks above. */}
       {editing && call && (

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, within } from '@testing-library/react';
 import SettingsNav from '../components/settings/SettingsNav';
 
 describe('SettingsNav', () => {
@@ -10,7 +10,7 @@ describe('SettingsNav', () => {
 
   it('renders the seven section links, in order, with correct anchors', () => {
     render(<SettingsNav />);
-    const links = screen.getAllByRole('link');
+    const links = within(screen.getByRole('navigation', { name: 'Sections des paramètres' })).getAllByRole('link');
     expect(links).toHaveLength(7);
 
     const expected = [
@@ -27,6 +27,12 @@ describe('SettingsNav', () => {
       expect(links[i]).toHaveTextContent(label);
       expect(links[i]).toHaveAttribute('href', href);
     });
+  });
+
+  it('the rail ends with « Aide & contact » and « Déconnexion », outside the section nav', () => {
+    render(<SettingsNav />);
+    expect(screen.getByRole('link', { name: 'Aide & contact' })).toHaveAttribute('href', '/contact');
+    expect(screen.getByRole('button', { name: 'Déconnexion' })).toBeInTheDocument();
   });
 
   it('clicking a nav link expands the target section and collapses the others (accordion)', () => {

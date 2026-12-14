@@ -153,21 +153,21 @@ describe('NotificationsService', () => {
     });
 
     it('persists and returns a per-notification message override (CS-2)', async () => {
-      const row = makeRow({ type: 'mention', message: 'Vous avez été mentionné·e sur « Page 7 »' });
+      const row = makeRow({ type: 'mention', message: 'Nouvelle mention sur « Page 7 »' });
       prisma.notification.create.mockResolvedValue(row);
 
       const item = await service.create({
         recipientId: ACCOUNT_A,
         type: 'mention',
-        message: 'Vous avez été mentionné·e sur « Page 7 »',
+        message: 'Nouvelle mention sur « Page 7 »',
       });
 
       expect(prisma.notification.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ message: 'Vous avez été mentionné·e sur « Page 7 »' }),
+          data: expect.objectContaining({ message: 'Nouvelle mention sur « Page 7 »' }),
         }),
       );
-      expect(item!.message).toBe('Vous avez été mentionné·e sur « Page 7 »');
+      expect(item!.message).toBe('Nouvelle mention sur « Page 7 »');
     });
 
     it('defaults message to null when not provided (CS-2, additive)', async () => {

@@ -1,11 +1,8 @@
 'use client';
 
-// MC-15 — the like heart, on the LEFT of the bubble. Double-clicking the bubble likes it too, but
-// D-2 says double-click is never the ONLY way: this heart is a real, focusable toggle.
-//
-// It is always in the DOM (the CSS reveals it on hover/focus while nobody has liked yet, and paints
-// it outright once there is a like) — otherwise there would be no control to click before the first
-// like, and double-click would be the only path after all.
+// MC-15 — the like heart, in the bubble's meta line (redesign P7/P9: a bare « ♡ » at rest, a red
+// outlined « ♥ 3 » chip once liked). Double-clicking the bubble likes it too, but D-2 says
+// double-click is never the ONLY way: this heart is a real, focusable toggle, always painted.
 //
 // R2-B: the count beside it is a SECOND, separate control that opens « qui a aimé » — the heart only
 // ever toggles, the count only ever opens the list (R2-B3). D-8 supersedes D-5 for that reason: the
@@ -19,6 +16,8 @@ export default function MessageLikeToggle({
   count,
   authorName,
   onToggle,
+  likersOpen,
+  onLikersOpenChange,
 }: {
   /** Needed by the likers list, which fetches on demand rather than reading the message DTO. */
   messageId: string;
@@ -26,41 +25,63 @@ export default function MessageLikeToggle({
   count: number;
   authorName: string;
   onToggle: (next: boolean) => void;
+  /** Optional control of the likers list, so the « ⋯ » menu can open it too. */
+  likersOpen?: boolean;
+  onLikersOpenChange?: (open: boolean) => void;
 }) {
   const state = liked ? 'Je n’aime plus le message' : 'J’aime le message';
   const label =
     count > 0
       ? `${state} de ${authorName}, ${count} j’aime`
       : `${state} de ${authorName}`;
+  const chip = count > 0;
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', flex: 'none' }}>
+    <span
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: 4,
+        flex: 'none',
+        fontSize: 11,
+        fontWeight: 700,
+        color: chip ? 'var(--red-text)' : 'var(--muted2)',
+        ...(chip ? { border: '1px solid var(--red)', borderRadius: 4, padding: '2px 7px' } : null),
+      }}
+    >
       <button
         type="button"
         // A switch-style toggle: the state is announced, never inferred from the fill colour.
         aria-pressed={liked}
         aria-label={label}
         onClick={() => onToggle(!liked)}
-        className={liked || count > 0 ? 'ep-like-toggle ep-like-toggle--on' : 'ep-like-toggle'}
+        className="msg-hit"
         style={{
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          minWidth: 30,
-          minHeight: 44,
+          minWidth: 14,
           padding: 0,
           border: 'none',
           background: 'none',
-          color: liked ? 'var(--accent)' : 'var(--ink2)',
+          color: 'inherit',
           cursor: 'pointer',
           fontFamily: 'inherit',
-          flex: 'none',
         }}
       >
-        <HeartIcon size={14} filled={liked} />
+        {/* Filled = I like it; the chip alone says somebody does. */}
+        <HeartIcon size={12} filled={liked} />
       </button>
-      {/* Only ever rendered once somebody liked — so it needs no hover reveal of its own. */}
-      {count > 0 && <MessageLikers messageId={messageId} count={count} authorName={authorName} />}
+      {/* Only ever rendered once somebody liked. */}
+      {count > 0 && (
+        <MessageLikers
+          messageId={messageId}
+          count={count}
+          authorName={authorName}
+          open={likersOpen}
+          onOpenChange={onLikersOpenChange}
+        />
+      )}
     </span>
   );
 }

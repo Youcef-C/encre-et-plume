@@ -1,101 +1,60 @@
-// DR-1 — sidebar "Populaire · Classement de tous les temps". Replica of prototype ACCUEIL lines 476-493.
-'use client';
-
+// 4A — rail « Classement · cette semaine ». Replica of the redesign Accueil rail (Studio - Directions,
+// #4a): Anton head over a 2px ink rule, rows « 01 » · title · week-on-week delta (red when it rises,
+// grey when flat or falling), « Voir le classement complet ».
+// Data: GET /home/trending-this-week — the only weekly ranking with a real delta (growthPct). It
+// returns the top 4 (the redesign draws 7).
 import Link from 'next/link';
-import type { RankingRow } from '@encre-et-plume/shared';
-import { useSession } from '../lib/session';
-import { useAgeCleared } from '../lib/ageGate';
-import { CrownIcon } from './icons';
-import Cover18Overlay from './age/Cover18Overlay';
+import type { TrendingWork } from '@encre-et-plume/shared';
 
-function coverStyle(cover: string | null): React.CSSProperties {
-  if (cover) return { backgroundImage: `url(${cover})`, backgroundSize: 'cover' };
-  return {
-    backgroundColor: 'var(--tone)',
-    backgroundImage: 'radial-gradient(var(--ink) 1.4px, transparent 1.5px)',
-    backgroundSize: '5px 5px',
-  };
+function delta(pct: number): { label: string; up: boolean } {
+  if (pct > 0) return { label: `＋${pct} %`, up: true };
+  if (pct < 0) return { label: `−${Math.abs(pct)} %`, up: false };
+  return { label: '–', up: false };
 }
 
-export default function RankingSidebar({ items }: { items: RankingRow[] }) {
-  const { account } = useSession();
-  const cleared = useAgeCleared(account);
-
+export default function RankingSidebar({ items }: { items: TrendingWork[] }) {
   return (
-    <aside
-      style={{
-        width: '100%',
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 12,
-        boxShadow: '6px 6px 0 var(--shadow)',
-        overflow: 'hidden',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '15px 16px', background: '#16130f', color: '#f1ece1' }}>
-        <CrownIcon size={19} style={{ color: 'var(--accent)' }} />
-        <div>
-          <div style={{ fontFamily: 'var(--font-display)', fontSize: 19, textTransform: 'uppercase', lineHeight: 1 }}>Populaire</div>
-          <div style={{ fontSize: 11, color: '#cabfb2' }}>Classement de tous les temps</div>
-        </div>
+    <section aria-labelledby="acc-rank-title" className="acc-card" style={{ overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ padding: '14px 15px', borderBottom: '2px solid var(--ink)', display: 'flex', alignItems: 'baseline', gap: 10 }}>
+        <h2 id="acc-rank-title" style={{ fontSize: 19, textTransform: 'uppercase', margin: 0, lineHeight: 1.2 }}>
+          Classement
+        </h2>
+        <span style={{ fontSize: 11, color: 'var(--muted2)' }}>cette semaine</span>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column' }}>
-        {items.length === 0 ? (
-          <p style={{ padding: 14, fontSize: 14, color: 'var(--ink2)' }}>Aucun classement pour l&apos;instant.</p>
-        ) : (
-          items.map((item) => (
-            <Link
-              key={item.id}
-              href={`/oeuvre/${item.slug}`}
-              className="ep-menu-item"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 11,
-                padding: '10px 14px',
-                borderBottom: '2px solid var(--border)',
-                color: 'inherit',
-                textDecoration: 'none',
-              }}
-            >
-              <span
-                style={{
-                  width: 26,
-                  height: 26,
-                  flex: 'none',
-                  border: '2px solid var(--ink)',
-                  borderRadius: 6,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontFamily: 'var(--font-display)',
-                  fontSize: 15,
-                  background: item.rank <= 3 ? 'var(--accent)' : 'var(--paper)',
-                  color: item.rank <= 3 ? '#fff' : 'var(--ink)',
-                }}
-              >
-                {item.rank}
-              </span>
-              <div data-testid="ranking-sidebar-cover" style={{ position: 'relative', width: 36, height: 48, flex: 'none' }}>
-                <div
-                  aria-hidden="true"
-                  style={{ width: '100%', height: '100%', border: '2px solid var(--ink)', borderRadius: 4, ...coverStyle(item.cover) }}
-                />
-                <Cover18Overlay is18plus={item.is18plus} cleared={cleared} label="Œuvre 18+" />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <b style={{ fontSize: 14, display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {item.title}
-                </b>
-                <div style={{ fontSize: 11, color: 'var(--ink2)' }}>{item.meta}</div>
-              </div>
-            </Link>
-          ))
-        )}
-        <Link href="/classement" style={{ textAlign: 'center', fontSize: 13, fontWeight: 700, color: 'var(--accent)', padding: 12 }}>
-          Voir le classement complet →
-        </Link>
-      </div>
-    </aside>
+      {items.length === 0 ? (
+        <p style={{ padding: '12px 15px', margin: 0, fontSize: 13, color: 'var(--muted)', borderBottom: '1px solid var(--line)' }}>
+          Aucun classement pour l&apos;instant.
+        </p>
+      ) : (
+        <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          {items.map((item) => {
+            const d = delta(item.growthPct);
+            return (
+              <li key={item.id}>
+                <Link href={`/oeuvre/${item.slug}`} className="acc-rank-row">
+                  <span
+                    aria-hidden="true"
+                    style={{ fontFamily: 'var(--font-display)', fontSize: 19, width: 24, flex: 'none', color: item.rank <= 3 ? 'var(--ink)' : 'var(--muted2)' }}
+                  >
+                    {String(item.rank).padStart(2, '0')}
+                  </span>
+                  <b className="acc-ellipsis" style={{ flex: 1, fontSize: 13 }}>
+                    <span className="sr-only">{item.rank}. </span>
+                    {item.title}
+                  </b>
+                  <span style={{ fontSize: 12, fontWeight: d.up ? 700 : 400, color: d.up ? 'var(--red-text)' : 'var(--muted2)', flex: 'none' }}>
+                    <span aria-hidden="true">{d.label}</span>
+                    <span className="sr-only">{item.growthPct === 0 ? 'stable' : `${item.growthPct} % sur la semaine`}</span>
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <Link href="/classement" className="acc-rank-more">
+        Voir le classement complet
+      </Link>
+    </section>
   );
 }

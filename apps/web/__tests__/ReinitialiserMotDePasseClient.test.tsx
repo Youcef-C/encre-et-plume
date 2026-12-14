@@ -40,7 +40,7 @@ describe('ReinitialiserMotDePasseClient', () => {
 
     await user.type(screen.getByLabelText(/nouveau mot de passe/i), 'short');
     await user.type(screen.getByLabelText(/confirmer/i), 'short');
-    await user.click(screen.getByRole('button', { name: /réinitialiser le mot de passe/i }));
+    await user.click(screen.getByRole('button', { name: /^enregistrer$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/au moins 8 caractères/)).toBeInTheDocument();
@@ -53,7 +53,7 @@ describe('ReinitialiserMotDePasseClient', () => {
 
     await user.type(screen.getByLabelText(/nouveau mot de passe/i), 'password123');
     await user.type(screen.getByLabelText(/confirmer/i), 'different456');
-    await user.click(screen.getByRole('button', { name: /réinitialiser le mot de passe/i }));
+    await user.click(screen.getByRole('button', { name: /^enregistrer$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/ne correspondent pas/)).toBeInTheDocument();
@@ -67,11 +67,11 @@ describe('ReinitialiserMotDePasseClient', () => {
 
     await user.type(screen.getByLabelText(/nouveau mot de passe/i), 'newpassword123');
     await user.type(screen.getByLabelText(/confirmer/i), 'newpassword123');
-    await user.click(screen.getByRole('button', { name: /réinitialiser le mot de passe/i }));
+    await user.click(screen.getByRole('button', { name: /^enregistrer$/i }));
 
     await waitFor(() => {
       expect(
-        screen.getByText(/Mot de passe mis à jour — reconnectez-vous/),
+        screen.getByText(/Mot de passe mis à jour\. Reconnectez-vous/),
       ).toBeInTheDocument();
     });
   });
@@ -87,7 +87,7 @@ describe('ReinitialiserMotDePasseClient', () => {
 
     await user.type(screen.getByLabelText(/nouveau mot de passe/i), 'newpassword123');
     await user.type(screen.getByLabelText(/confirmer/i), 'newpassword123');
-    await user.click(screen.getByRole('button', { name: /réinitialiser le mot de passe/i }));
+    await user.click(screen.getByRole('button', { name: /^enregistrer$/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Lien invalide ou expiré/)).toBeInTheDocument();
@@ -102,7 +102,7 @@ describe('ReinitialiserMotDePasseClient', () => {
 
     await user.type(screen.getByLabelText(/nouveau mot de passe/i), 'newpassword123');
     await user.type(screen.getByLabelText(/confirmer/i), 'newpassword123');
-    await user.click(screen.getByRole('button', { name: /réinitialiser le mot de passe/i }));
+    await user.click(screen.getByRole('button', { name: /^enregistrer$/i }));
 
     await waitFor(() => expect(screen.getByRole('status')).toBeInTheDocument());
   });

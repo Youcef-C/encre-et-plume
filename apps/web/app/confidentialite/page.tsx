@@ -8,14 +8,14 @@ import { getLegalDocument } from '../../lib/api';
 import LegalPage from '../../components/LegalPage';
 
 export const metadata: Metadata = {
-  title: 'Politique de confidentialité — Encre & Plume',
+  title: 'Politique de confidentialité',
 };
 
 export default async function ConfidentialitePage() {
   try {
     const doc = await getLegalDocument('privacy');
-    return <LegalPage doc={doc} />;
+    return <LegalPage kind="privacy" doc={doc} />;
   } catch {
-    return <LegalPage error="Contenu indisponible pour le moment." />;
+    return <LegalPage kind="privacy" error="Contenu indisponible pour le moment." />;
   }
 }

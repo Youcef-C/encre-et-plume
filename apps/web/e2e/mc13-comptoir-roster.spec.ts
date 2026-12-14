@@ -118,10 +118,10 @@ const rosterRegion = (page: Page) => page.getByRole('region', { name: /Membres p
 const msgFab = (page: Page) => page.getByRole('button', { name: /^Messages/ });
 const msgPanel = (page: Page) => page.getByRole('dialog', { name: 'Messages' });
 
-/** Reads the roster panel's "N en ligne dans Le Comptoir" header count as a number. */
+/** Reads the roster list's « N au comptoir » header count as a number (redesign P9). */
 async function readRosterCount(page: Page): Promise<number> {
   const text = await rosterRegion(page).locator('b').first().textContent();
-  const match = text?.match(/(\d+)\s*en ligne/);
+  const match = text?.match(/(\d+)\s*au comptoir/);
   if (!match) throw new Error(`roster count text not found: "${text}"`);
   return parseInt(match[1], 10);
 }
@@ -134,7 +134,7 @@ async function readDockOnlineCount(page: Page): Promise<number> {
   return parseInt(match[1], 10);
 }
 
-/** Reads the (collapsed) roster trigger's own badge count from its aria-label. */
+/** Reads the « Présents » trigger's member count from its aria-label. */
 async function readTriggerCount(page: Page): Promise<number> {
   const label = await rosterToggle(page).getAttribute('aria-label');
   const match = label?.match(/(\d+)\s*en ligne/);
@@ -350,8 +350,9 @@ test('MC13-E4: the roster trigger only renders once the dock is unfolded; its la
   await expect(async () => {
     expect(await readTriggerCount(page)).toBe(countBeforeJoin + 1);
   }).toPass({ timeout: 10_000 });
-  const badgeText = await toggle.locator('.ep-salon-roster-badge').textContent();
-  expect(badgeText).toBe(String(countBeforeJoin + 1));
+  // Redesign P9: « Présents » carries no badge — the count lives in its label (above) and in the
+  // list's « N au comptoir » header.
+  await expect(toggle).toHaveText('Présents');
 
   await leaveSalon(page);
 });
@@ -470,7 +471,7 @@ test('MC13-E8: "Nouvelle conversation" search finds a reachable non-contact (dmP
     await setDmPolicy(pageClosed, 'contacts'); // non-contact + dmPolicy=contacts → MUST be excluded
 
     await msgFab(pageA).click();
-    await pageA.getByRole('button', { name: '＋ Conversation' }).click();
+    await pageA.getByRole('button', { name: 'Nouveau', exact: true }).click();
     const modal = pageA.getByRole('dialog').filter({ hasText: 'Nouvelle conversation' });
     await expect(modal).toBeVisible();
 
@@ -522,7 +523,7 @@ test('MC13-E9: GroupMembersPanel "Ajouter un membre" direct-adds a reachable non
 
     // Create a minimal group (A + both seed members) first — no name, it stays optional.
     await msgFab(pageA).click();
-    await pageA.getByRole('button', { name: '＋ Conversation' }).click();
+    await pageA.getByRole('button', { name: 'Nouveau', exact: true }).click();
     const createModal = pageA.getByRole('dialog').filter({ hasText: 'Nouvelle conversation' });
     const createSearch = createModal.getByRole('combobox', { name: 'Ajouter une personne' });
     await createSearch.fill(tagSeed);

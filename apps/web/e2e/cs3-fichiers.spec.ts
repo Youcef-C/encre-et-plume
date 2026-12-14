@@ -1,5 +1,9 @@
 /**
- * CS-3 "Importer dessins & textes" — scoped e2e acceptance suite.
+ * CS-3 project files, as the Studio 5A « Fichiers · Ce qui pèse » tab (redesign) — scoped e2e suite.
+ * The import is the « Importer des fichiers » modal: the chosen TYPE decides where a file attaches
+ * (planche / chapter / project), current versions and previous versions are two table groups, and row
+ * actions sit behind « Ouvrir » + « ⋯ ». (Search and the « Lier à une carte » grid action are not in
+ * the redesign — dropped with the CS-3 grid.)
  *
  * Real backend + seeded e2e DB (reuses the CS-12/CS-13 fixtures already seeded for CS-2/CS-12/CS-13:
  * qa_e2e_cs12_owner@test.com / password123, scénariste, and qa_e2e_cs13_stranger@test.com for the
@@ -20,6 +24,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import * as path from 'path';
+import { png } from './fixtures/png';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
@@ -29,6 +34,7 @@ const IMAGE_FIXTURE = path.join(__dirname, 'fixtures/avatar-50x50.jpg');
 const TXT_FIXTURE = path.join(__dirname, 'fixtures/cs3-notes.txt');
 const SCENARIO_TXT_FIXTURE = path.join(__dirname, 'fixtures/cs3-scenario-brief.txt');
 const DOCX_FIXTURE = path.join(__dirname, 'fixtures/cs3-scenario.docx');
+const API = 'http://localhost:3001';
 
 async function login(page: Page, email: string) {
   await page.goto('/connexion');
@@ -54,23 +60,31 @@ async function createProject(page: Page, title: string, opts?: { public?: boolea
   return page.url().split('/projet/')[1];
 }
 
+/** A current-version row of the Studio 5A table (kept on `data-asset-card`). */
 function assetCard(page: Page, filename: string) {
   return page.locator('[data-asset-card]').filter({ hasText: filename });
 }
 
 /**
- * R2-1: a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES the board
- * (no chip row at all), so the only affordance is its « Créer un chapitre » CTA. Wait for whichever
- * of the two renders before deciding — the board is fetched client-side, and checking too early used
- * to fall through to a chip that does not exist.
+ * Studio 5A — « ＋ Importer » opens « Importer des fichiers »; the TYPE decides the destination. A
+ * chapterless project (every /creer project here) only offers the project-scoped « Ressource », which
+ * is then the default; pass `kind` to pick another radio. Resolves once the modal closes (all landed).
  */
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
+async function importFiles(page: Page, files: Parameters<Page['setInputFiles']>[1], kind?: string, opts?: { keepOpen?: boolean }) {
+  await page.getByRole('button', { name: '＋ Importer' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+  await expect(dialog).toBeVisible();
+  if (kind) await dialog.getByRole('radio', { name: kind, exact: true }).check({ force: true });
+  await dialog.getByLabel('Fichiers à importer').setInputFiles(files);
+  await dialog.getByRole('button', { name: /^Importer \d+ fichiers?$/ }).click();
+  if (!opts?.keepOpen) await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+  return dialog;
+}
+
+/** Row actions live behind « ⋯ » (Studio 5A): Historique des versions / Supprimer. */
+async function rowAction(page: Page, filename: string, item: RegExp) {
+  await assetCard(page, filename).getByRole('button', { name: `Actions pour ${filename}` }).click();
+  await page.getByRole('menuitem', { name: item }).click();
 }
 
 test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
@@ -79,174 +93,121 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
   let slug = '';
   const title = `E2E CS3 Fichiers ${Date.now()}`;
 
-  test('CS3-E1: layout replica — tabs, drop zone (4 sources, 2 disabled), heading, empty state; import an image → grid card v1 "Dessin"', async ({ page }) => {
+  test('CS3-E1: 5A layout — eyebrow, « Ce qui pèse », Filtrer/Trier/Importer, table head, both groups; import an image → current row v1 « Ressource »', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     slug = await createProject(page, title);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    await expect(page.getByText('Importer dessins & textes')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Déposez vos fichiers puis liez-les aux cartes du tableau de production.')).toBeVisible();
-
-    // Filter tabs (proto: Tout / Dessins / Textes / Scénarios)
-    const tabGroup = page.getByRole('group', { name: 'Filtrer par type' });
-    for (const label of ['Tout', 'Dessins', 'Textes', 'Scénarios']) {
-      await expect(tabGroup.getByRole('button', { name: label })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Fichiers · Tout le projet')).toBeVisible(); // no chapter yet
+    await expect(page.getByRole('combobox', { name: 'Filtrer les fichiers' })).toHaveText(/Filtrer : tout/);
+    await expect(page.getByRole('combobox', { name: 'Trier les fichiers' })).toHaveText(/Trier : récent/);
+    for (const h of ['Fichier', 'Type', 'Planche', 'Déposé par', 'Quand', 'Poids', 'Action']) {
+      await expect(page.getByRole('columnheader', { name: h })).toBeAttached();
     }
-    await expect(tabGroup.getByRole('button', { name: 'Tout' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByText('Version courante 0 fichier')).toBeVisible();
+    await expect(page.getByText('Versions précédentes · 0 fichier')).toBeVisible();
+    await expect(page.getByText('Aucun fichier dans ce projet.')).toBeVisible();
+    await expect(page.getByText('Espace du projet')).toBeVisible();
+    await expect(page.getByText('Règles', { exact: true })).toBeVisible();
 
-    // Dashed drop zone + accepted-types hint + 4 source buttons (Tablette/Cloud disabled stubs, D7)
-    await expect(page.getByText('Glissez vos fichiers ici')).toBeVisible();
-    await expect(page.getByText('images (.png .jpg) · dessin (.psd .clip .kra .procreate …) · textes (.txt .docx) · scénarios')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Parcourir…' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Tablette' })).toBeDisabled();
-    await expect(page.getByRole('button', { name: 'Lien · URL' })).toBeEnabled();
-    await expect(page.getByRole('button', { name: 'Cloud' })).toBeDisabled();
+    // The import modal: drop zone + the 8-type grid; without a chapter only « Ressource » is open.
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await expect(dialog.getByText(/Glissez vos fichiers ici, ou/)).toBeVisible();
+    await expect(dialog.getByRole('radio')).toHaveCount(8);
+    await expect(dialog.getByRole('radio', { name: 'Ressource', exact: true })).toBeChecked();
+    await expect(dialog.getByRole('radio', { name: 'Encrage', exact: true })).toBeDisabled();
+    await expect(dialog.getByRole('radio', { name: 'Scénario', exact: true })).toBeDisabled();
+    await expect(dialog.getByText('Tout le projet')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(dialog).toHaveCount(0);
 
-    await expect(page.getByText('Importés récemment')).toBeVisible();
-    await expect(page.getByText('Aucun fichier importé')).toBeVisible();
-
-    // Upload an image via the hidden multi-file input (labelled, keyboard-reachable drop-zone target)
-    await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE);
-
+    await importFiles(page, IMAGE_FIXTURE);
     const card = assetCard(page, 'avatar-50x50.jpg');
     await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(card.getByText(/Dessin ·/)).toBeVisible();
-    await expect(card.getByText('v1')).toBeVisible();
-    await expect(card.getByRole('button', { name: /Aperçu de avatar-50x50\.jpg/ })).toBeEnabled();
-    await expect(card.getByRole('button', { name: /Lier avatar-50x50\.jpg à une carte/ })).toBeVisible();
+    await expect(card.getByText('Ressource', { exact: true })).toBeVisible();
+    await expect(card.getByText('v1', { exact: true })).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Ouvrir avatar-50x50.jpg' })).toBeEnabled();
+    await expect(page.getByText('Version courante 1 fichier')).toBeVisible();
   });
 
-  test('CS3-E2: import .txt → "Texte" chip; import a filename matching /scénario/ → "Scénario" chip; tabs filter by type', async ({ page }) => {
+  test('CS3-E2: import several files at once; « Filtrer » narrows by type (auto-applies)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    // NB: uses a .txt fixture whose filename matches the scenario regex, NOT the .docx fixture —
-    // see the top-of-file note and the isolated ".docx import" describe block: real .docx uploads
-    // currently 400 at POST /media/uploads for every project member, a confirmed backend bug, so this
-    // test keeps its (unrelated) coverage of the type-tabs/chips/scénario-derivation flow un-blocked.
-    await page.getByLabel('Importer des fichiers').setInputFiles([TXT_FIXTURE, SCENARIO_TXT_FIXTURE]);
+    await importFiles(page, [TXT_FIXTURE, SCENARIO_TXT_FIXTURE]);
+    await expect(assetCard(page, 'cs3-notes.txt')).toBeVisible({ timeout: 30_000 });
+    await expect(assetCard(page, 'cs3-scenario-brief.txt')).toBeVisible({ timeout: 30_000 });
 
-    const txtCard = assetCard(page, 'cs3-notes.txt');
-    const scenarioCard = assetCard(page, 'cs3-scenario-brief.txt');
-    await expect(txtCard).toBeVisible({ timeout: 30_000 });
-    await expect(scenarioCard).toBeVisible({ timeout: 30_000 });
-    await expect(txtCard.getByText(/Texte ·/)).toBeVisible();
-    await expect(scenarioCard.getByText(/Scénario ·/)).toBeVisible();
+    await page.getByRole('combobox', { name: 'Filtrer les fichiers' }).click();
+    await page.getByRole('option', { name: 'Filtrer : encrage' }).click();
+    await expect(page.getByText('Aucun fichier de ce type.')).toBeVisible({ timeout: 5_000 });
+    await expect(page.locator('[data-asset-card]')).toHaveCount(0);
 
-    const tabGroup = page.getByRole('group', { name: 'Filtrer par type' });
-    await tabGroup.getByRole('button', { name: 'Dessins' }).click();
-    await expect(tabGroup.getByRole('button', { name: 'Dessins' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible();
-    await expect(assetCard(page, 'cs3-notes.txt')).toHaveCount(0);
-    await expect(assetCard(page, 'cs3-scenario-brief.txt')).toHaveCount(0);
-
-    await tabGroup.getByRole('button', { name: 'Scénarios' }).click();
-    await expect(assetCard(page, 'cs3-scenario-brief.txt')).toBeVisible();
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toHaveCount(0);
-    await expect(assetCard(page, 'cs3-notes.txt')).toHaveCount(0);
-
-    await tabGroup.getByRole('button', { name: 'Tout' }).click();
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible();
-  });
-
-  test('CS3-E3: search + sort + card filter compose (AND); "Réinitialiser" clears all; no-match → "Aucun fichier ne correspond"', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}?tab=fichiers`);
-
-    // Debounced filename search, auto-applies (no Appliquer button).
-    await page.getByLabel('Rechercher un fichier').fill('scenario');
-    await expect(assetCard(page, 'cs3-scenario-brief.txt')).toBeVisible({ timeout: 5_000 });
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toHaveCount(0);
-    await expect(assetCard(page, 'cs3-notes.txt')).toHaveCount(0);
-
-    // No "Appliquer" button anywhere in the filter bar.
+    await page.getByRole('combobox', { name: 'Filtrer les fichiers' }).click();
+    await page.getByRole('option', { name: 'Filtrer : ressource' }).click();
+    await expect(page.locator('[data-asset-card]')).toHaveCount(3, { timeout: 5_000 });
     await expect(page.getByRole('button', { name: 'Appliquer' })).toHaveCount(0);
-
-    // No-match search.
-    await page.getByLabel('Rechercher un fichier').fill('zzz-nope-zzz');
-    await expect(page.getByText('Aucun fichier ne correspond')).toBeVisible({ timeout: 5_000 });
-
-    // Sort control — OnBrandSelect custom listbox (no native <select>).
-    await page.getByLabel('Rechercher un fichier').fill('');
-    await page.getByLabel('Trier les fichiers').click();
-    await page.getByRole('option', { name: 'Nom A–Z' }).click();
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible();
-
-    // "Réinitialiser" appears once a filter is active and clears search + tabs + sort + card filter.
-    await expect(page.getByRole('button', { name: 'Réinitialiser' })).toBeVisible();
-    await page.getByRole('button', { name: 'Réinitialiser' }).click();
-    await expect(page.getByRole('button', { name: 'Réinitialiser' })).toHaveCount(0);
-    await expect(page.getByLabel('Rechercher un fichier')).toHaveValue('');
   });
 
-  test('CS3-E4: re-importing the same filename appends a version (v1 → v2), not a new asset; version history shows both with author + date', async ({ page }) => {
+  test('CS3-E3: « Trier : nom » orders the current rows by filename', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}?tab=fichiers`);
+    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 10_000 });
+
+    await page.getByRole('combobox', { name: 'Trier les fichiers' }).click();
+    await page.getByRole('option', { name: 'Trier : nom' }).click();
+    await expect(page.locator('[data-asset-card]').first()).toContainText('avatar-50x50.jpg', { timeout: 5_000 });
+    await expect(page.locator('[data-asset-card]').last()).toContainText('cs3-scenario-brief.txt');
+  });
+
+  test('CS3-E4: re-importing the same filename appends a version (v1 → v2), not a new file; v1 moves to « Versions précédentes »; the history modal shows both with the author', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 10_000 }); // wait for the initial list fetch
+    await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 10_000 });
     const before = await page.locator('[data-asset-card]').count();
-    await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE); // re-import avatar-50x50.jpg
+    await importFiles(page, IMAGE_FIXTURE); // same filename → D10 re-import rule
     const card = assetCard(page, 'avatar-50x50.jpg');
     await expect(card.getByText('v2')).toBeVisible({ timeout: 30_000 });
-
-    // No second card was created — same total card count as before the re-import.
     await expect(page.locator('[data-asset-card]')).toHaveCount(before);
+    await expect(page.getByText('Versions précédentes · 1 fichier')).toBeVisible();
+    await expect(page.locator('[data-asset-version]').filter({ hasText: 'avatar-50x50.jpg' }).getByText('v1')).toBeVisible();
 
-    await card.getByText('v2').click(); // opens the version-history modal (Historique des versions de …)
+    await rowAction(page, 'avatar-50x50.jpg', /Historique des versions de avatar-50x50\.jpg/);
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('v1')).toBeVisible();
     await expect(dialog.getByText('v2')).toBeVisible();
-    await expect(dialog.getByText('E2E CS12_OWNER').first()).toBeVisible(); // author name on each version row
+    await expect(dialog.getByText('E2E CS12_OWNER').first()).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
   });
 
-  test('CS3-E4b: active-version switching (2026-07-14) — "Rendre active" on v1 repoints the card badge to v1 without creating v3', async ({ page }) => {
+  test('CS3-E4b: « Restaurer cette version » on v1 (Versions précédentes) makes v1 current again without creating v3', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
     const card = assetCard(page, 'avatar-50x50.jpg');
-    await expect(card.getByText('v2')).toBeVisible({ timeout: 10_000 }); // still v2/active from CS3-E4
+    await expect(card.getByText('v2')).toBeVisible({ timeout: 10_000 });
     const before = await page.locator('[data-asset-card]').count();
 
-    await card.getByText('v2').click();
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    const v2Row = dialog.locator('li').filter({ hasText: 'v2' });
-    const v1Row = dialog.locator('li').filter({ hasText: 'v1' });
-    await expect(v2Row.getByText('Version active')).toBeVisible();
-    await expect(v1Row.getByRole('button', { name: /Rendre active la version 1/ })).toBeVisible();
-    await expect(v2Row.getByRole('button', { name: /Rendre active/ })).toHaveCount(0);
+    await page.getByRole('button', { name: 'Actions pour avatar-50x50.jpg v1' }).click();
+    await page.getByRole('menuitem', { name: 'Restaurer la version 1 de avatar-50x50.jpg' }).click();
 
-    await v1Row.getByRole('button', { name: /Rendre active la version 1/ }).click();
-    await expect(v1Row.getByText('Version active')).toBeVisible({ timeout: 10_000 });
-    await expect(v2Row.getByRole('button', { name: /Rendre active la version 2/ })).toBeVisible();
-
-    // Close via the "Fermer" button, not Escape: the clicked "Rendre active" button unmounts on switch
-    // (replaced by the "Version active" badge), dropping focus to <body> — a keydown there never bubbles
-    // through the dialog's onKeyDown handler, so Escape silently no-ops until focus re-enters the dialog
-    // (a minor keyboard/focus-management gap, noted for the backlog; not exercised further here).
-    await dialog.getByRole('button', { name: 'Fermer' }).click();
-    await expect(dialog).not.toBeVisible();
-
-    // The Fichiers grid card badge follows the switch to v1 — no new version (v3) was created.
     await expect(card.getByText('v1')).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('[data-asset-card]')).toHaveCount(before);
-    await card.getByText('v1').click();
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText('v3')).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    // v2 is now the previous one — still two versions in all, no v3.
+    await expect(page.locator('[data-asset-version]').filter({ hasText: 'avatar-50x50.jpg' }).getByText('v2')).toBeVisible();
+    await expect(page.getByText('v3')).toHaveCount(0);
   });
 
-  test('CS3-E5: "Aperçu" opens an in-app preview overlay — image and .txt (no download required); Esc dismisses; "Télécharger" present', async ({ page }) => {
-    // NB: the .docx→HTML preview mode is exercised in the isolated ".docx import" describe block
-    // below — it currently can't even be uploaded (see that block), so it's not covered here.
+  test('CS3-E5: « Ouvrir » opens the in-app preview — image and .txt; Esc dismisses; « Télécharger » present', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    // Image preview.
-    await assetCard(page, 'avatar-50x50.jpg').getByRole('button', { name: /Aperçu de/ }).click();
+    await assetCard(page, 'avatar-50x50.jpg').getByRole('button', { name: 'Ouvrir avatar-50x50.jpg' }).click();
     let dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('img', { name: 'avatar-50x50.jpg' })).toBeVisible({ timeout: 10_000 });
@@ -254,8 +215,7 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).not.toBeVisible();
 
-    // .txt preview — inline text, no download needed.
-    await assetCard(page, 'cs3-notes.txt').getByRole('button', { name: /Aperçu de/ }).click();
+    await assetCard(page, 'cs3-notes.txt').getByRole('button', { name: 'Ouvrir cs3-notes.txt' }).click();
     dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Notes de production CS-3 e2e.')).toBeVisible({ timeout: 10_000 });
@@ -263,101 +223,76 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
     await expect(dialog).not.toBeVisible();
   });
 
-  test('CS3-E6: "＋ Lier à une carte" links an asset to a Tableau card; the scénario file tag surfaces on the kanban card; re-linking a scénario (multi-link type, 2026-07-14) ADDS a second card', async ({ page }) => {
-    // NB: cs3-scenario-brief.txt derives to type "scenario", which the 2026-07-14 multi-card-linking
-    // rule makes a MULTI-LINK type (add, not replace) — see cs3-multilink.spec.ts for the full
-    // add/per-card-unlink/delete-removes-all-links/picker-copy acceptance suite. This test only
-    // re-verifies the base CS-3 "link a file to a card" flow still works and reflects the new rule
-    // instead of the pre-2026-07-14 "one card max" assumption it used to encode.
+  test('CS3-E6: the type names the destination — an Encrage attaches to a planche (number shown), a wrong-ratio image is refused, « Remplacer la version courante » versions it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await ensureChapter(page);
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
-    await ensureChapter(page);
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 2', { exact: true })).toBeVisible({ timeout: 5_000 });
-
+    // A chapter + one planche, straight through the API (the Planches tab owns that UI).
+    const chapter = await (await page.request.post(`${API}/projects/${slug}/chapters`, { data: { title: 'La rencontre' } })).json();
+    expect((await page.request.post(`${API}/projects/${slug}/pages`, { data: { chapterId: chapter.id } })).ok()).toBe(true);
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await assetCard(page, 'cs3-scenario-brief.txt').getByRole('button', { name: /Lier cs3-scenario-brief\.txt à une carte/ }).click();
-    let dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: /Page 1/ }).click();
-    // Multi-linking QOL: the grid picker stays open after a pick; the row reflects the link
-    // (aria-pressed), and an explicit "Terminé" dismisses it.
-    await expect(dialog.getByRole('button', { name: /Page 1/ })).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
-    await dialog.getByRole('button', { name: 'Terminé' }).click();
-    await expect(dialog).not.toBeVisible({ timeout: 10_000 });
-    await expect(assetCard(page, 'cs3-scenario-brief.txt').getByText('Page 1')).toBeVisible();
+    await expect(page.getByText(/Fichiers · Chapitre/)).toBeVisible({ timeout: 10_000 });
 
-    // The link is a real data-level seam into CS-2: the Tableau card now carries the "scénario" file tag.
-    await page.goto(`/projet/${slug}`);
-    const page1Card = page.locator('div[draggable="true"]').filter({ hasText: 'Page 1' });
-    await expect(page1Card.getByText('scénario')).toBeVisible({ timeout: 10_000 });
+    // 50 × 50 is not a planche ratio → refused inline, nothing registered.
+    let dialog = await importFiles(page, IMAGE_FIXTURE, 'Encrage', { keepOpen: true });
+    await expect(dialog.getByRole('alert')).toContainText('Format refusé', { timeout: 30_000 });
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
 
-    // Linking to Page 2 ADDS a second link (scenario = multi-link type, A1/A4) — Page 1 KEEPS the tag.
-    await page.goto(`/projet/${slug}?tab=fichiers`);
-    await assetCard(page, 'cs3-scenario-brief.txt').getByRole('button', { name: /Lier cs3-scenario-brief\.txt à une carte/ }).click();
-    dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText('actuellement liée à')).toBeVisible();
-    await expect(dialog.getByText('Un scénario/une référence peut être liée à plusieurs cartes.')).toBeVisible();
-    await dialog.getByRole('button', { name: /Page 2/ }).click();
-    await expect(dialog.getByRole('button', { name: /Page 2/ })).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
-    await dialog.getByRole('button', { name: 'Terminé' }).click();
-    await expect(dialog).not.toBeVisible({ timeout: 10_000 });
-    await expect(assetCard(page, 'cs3-scenario-brief.txt').getByText('Liée à 2 cartes')).toBeVisible();
+    // A real B5 single page (1400 × 1900) lands on Planche 01.
+    await importFiles(page, { name: 'P01_encrage.png', mimeType: 'image/png', buffer: png(1400, 1900) }, 'Encrage');
+    const row = assetCard(page, 'P01_encrage.png');
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await expect(row.getByText('Encrage', { exact: true })).toBeVisible();
+    await expect(row.getByText('01', { exact: true })).toBeVisible();
 
-    await page.goto(`/projet/${slug}`);
-    const page1CardAfter = page.locator('div[draggable="true"]').filter({ hasText: 'Page 1' });
-    const page2CardAfter = page.locator('div[draggable="true"]').filter({ hasText: 'Page 2' });
-    await expect(page1CardAfter.getByText('scénario')).toBeVisible({ timeout: 10_000 });
-    await expect(page2CardAfter.getByText('scénario')).toBeVisible();
+    // Same destination + type again → « Remplacer la version courante (v1 → v2) », checked by default.
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await dialog.getByLabel('Fichiers à importer').setInputFiles({ name: 'P01_encrage_v2.png', mimeType: 'image/png', buffer: png(2800, 1900) });
+    await expect(dialog.getByText('(v1 → v2)')).toBeVisible({ timeout: 10_000 });
+    await expect(dialog.getByRole('checkbox', { name: /Remplacer la version courante/ })).toBeChecked();
+    await dialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+    await expect(row.getByText('v2')).toBeVisible({ timeout: 10_000 });
+    await expect(assetCard(page, 'P01_encrage_v2.png')).toHaveCount(0); // versioned, not a second file
 
-    // Filter-by-card composes: scoping the grid to EITHER card shows the (now dual-linked) file.
-    await page.goto(`/projet/${slug}?tab=fichiers`);
-    await page.getByLabel('Filtrer par carte').click();
-    await page.getByRole('option', { name: 'Page 2' }).click();
-    await expect(assetCard(page, 'cs3-scenario-brief.txt')).toBeVisible();
-    await expect(assetCard(page, 'avatar-50x50.jpg')).toHaveCount(0);
+    // A chapter type attaches to the chapter and shows on no planche.
+    await importFiles(page, DOCX_FIXTURE, 'Scénario');
+    const scenario = assetCard(page, 'cs3-scenario.docx');
+    await expect(scenario).toBeVisible({ timeout: 30_000 });
+    await expect(scenario.getByText('Scénario', { exact: true })).toBeVisible();
   });
 
-  test('CS3-E7: validation — oversize and unsupported-extension files are rejected inline before any network call, with "Réessayer"', async ({ page }) => {
+  test('CS3-E7: validation — oversize and unsupported files are rejected inline before any network call', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    const fileInput = page.getByLabel('Importer des fichiers');
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await dialog.getByRole('radio', { name: 'Ressource', exact: true }).check({ force: true });
+    const fileInput = dialog.getByLabel('Fichiers à importer');
+    await fileInput.setInputFiles({ name: 'trop-gros.png', mimeType: 'image/png', buffer: Buffer.alloc(11 * 1024 * 1024, 0x41) });
+    await expect(dialog.getByText(/Fichier trop volumineux/)).toBeVisible({ timeout: 5_000 });
+    await fileInput.setInputFiles({ name: 'malware.exe', mimeType: 'application/octet-stream', buffer: Buffer.from('MZ fake exe') });
+    await expect(dialog.getByText(/Format non pris en charge/)).toBeVisible({ timeout: 5_000 });
+    await dialog.getByRole('button', { name: 'Annuler' }).click();
 
-    await fileInput.setInputFiles({
-      name: 'trop-gros.png',
-      mimeType: 'image/png',
-      buffer: Buffer.alloc(11 * 1024 * 1024, 0x41),
-    });
-    await expect(page.getByText(/Fichier trop volumineux/)).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
-
-    await fileInput.setInputFiles({
-      name: 'malware.exe',
-      mimeType: 'application/octet-stream',
-      buffer: Buffer.from('MZ fake exe'),
-    });
-    await expect(page.getByText(/Format non pris en charge/)).toBeVisible({ timeout: 5_000 });
-
-    // Rejected files never reached the grid.
     await expect(assetCard(page, 'trop-gros.png')).toHaveCount(0);
     await expect(assetCard(page, 'malware.exe')).toHaveCount(0);
   });
 
-  test('CS3-E8: "Lien · URL" — SSRF-guarded import rejects a private-network URL with an inline French error', async ({ page }) => {
+  test('CS3-E8: « Supprimer » (⋯) opens a ConfirmDialog; cancel keeps the row, confirm deletes it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
+    await expect(assetCard(page, 'cs3-notes.txt')).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole('button', { name: 'Lien · URL' }).click();
-    await page.getByLabel('Adresse du fichier à importer').fill('http://169.254.169.254/latest/meta-data/');
-    await page.getByRole('button', { name: 'Importer', exact: true }).click();
-    await expect(page.getByRole('alert')).toBeVisible({ timeout: 10_000 });
+    await rowAction(page, 'cs3-notes.txt', /Supprimer cs3-notes\.txt/);
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm.getByText('Supprimer le fichier ?')).toBeVisible();
+    await confirm.getByRole('button', { name: 'Annuler' }).click();
+    await expect(assetCard(page, 'cs3-notes.txt')).toBeVisible();
+
+    await rowAction(page, 'cs3-notes.txt', /Supprimer cs3-notes\.txt/);
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Supprimer' }).click();
+    await expect(assetCard(page, 'cs3-notes.txt')).toHaveCount(0, { timeout: 10_000 });
   });
 });
 
@@ -370,17 +305,16 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
 // ASSET_ALLOWED_CONTENT_TYPES into the @IsIn union — see apps/api/src/media/dto/request-upload.dto.spec.ts
 // (was RED, now green) for the minimal repro/regression anchor. This e2e test now passes end to end.
 test.describe('CS-3 Fichiers — .docx import', () => {
-  test('CS3-DOCX: uploading a .docx registers a "Scénario" asset and its "Aperçu" renders the HTML derivative', async ({ page }) => {
+  test('CS3-DOCX: uploading a .docx registers it and « Ouvrir » renders the HTML derivative', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS3 Docx ${Date.now()}`);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    await page.getByLabel('Importer des fichiers').setInputFiles(DOCX_FIXTURE);
+    await importFiles(page, DOCX_FIXTURE); // chapterless → « Ressource »
     const docxCard = assetCard(page, 'cs3-scenario.docx');
     await expect(docxCard).toBeVisible({ timeout: 30_000 });
-    await expect(docxCard.getByText(/Scénario ·/)).toBeVisible();
 
-    await docxCard.getByRole('button', { name: /Aperçu de/ }).click();
+    await docxCard.getByRole('button', { name: 'Ouvrir cs3-scenario.docx' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     const processing = dialog.getByText('Conversion en cours…');
@@ -416,13 +350,13 @@ test.describe('CS-3 Fichiers — authorization (non-member)', () => {
     await expect(page.getByText('Projet introuvable')).toBeVisible({ timeout: 10_000 });
   });
 
-  test('CS3-E9b: non-member on a public project → Fichiers list 403s server-side, panel shows the fetch-error + "Réessayer" state (not the file grid)', async ({ page }) => {
+  test('CS3-E9b: non-member on a public project → Fichiers list 403s server-side, the table shows the fetch-error + « Réessayer » state, no « Importer »', async ({ page }) => {
     await login(page, STRANGER_EMAIL);
     await page.goto(`/projet/${publicSlug}?tab=fichiers`);
-    await expect(page.getByText('Importer dessins & textes')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('Impossible de charger les fichiers.')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: 'Réessayer' })).toBeVisible();
-    await expect(page.getByLabel('Importer des fichiers')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '＋ Importer' })).toHaveCount(0);
   });
 });
 
@@ -441,20 +375,24 @@ test.describe('CS-3 Fichiers — responsive sweep (375/768/1280)', () => {
     { width: 768, label: '768px' },
     { width: 1280, label: '1280px' },
   ]) {
-    test(`${label} — Fichiers panel + preview overlay: no horizontal overflow, grid reflows`, async ({ page }) => {
+    test(`${label} — Fichiers table + import modal + preview overlay: no horizontal overflow, rows reflow`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await login(page, OWNER_EMAIL);
       await page.goto(`/projet/${slug}?tab=fichiers`);
-      await expect(page.getByText('Importer dessins & textes')).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
 
-      await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE);
+      await page.getByRole('button', { name: '＋ Importer' }).click();
+      expect(await noHorizontalOverflow(page)).toBe(true);
+      await page.getByRole('dialog', { name: 'Importer des fichiers' }).getByRole('button', { name: 'Annuler' }).click();
+
+      await importFiles(page, IMAGE_FIXTURE);
       await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 30_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
       if (width === 375) {
         await page.screenshot({ path: `test-results/cs3-fichiers-${width}.png`, fullPage: true });
       }
 
-      await assetCard(page, 'avatar-50x50.jpg').getByRole('button', { name: /Aperçu de/ }).click();
+      await assetCard(page, 'avatar-50x50.jpg').getByRole('button', { name: 'Ouvrir avatar-50x50.jpg' }).click();
       const dialog = page.getByRole('dialog');
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole('img', { name: 'avatar-50x50.jpg' })).toBeVisible({ timeout: 10_000 });

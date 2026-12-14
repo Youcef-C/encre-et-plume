@@ -4,6 +4,8 @@
 // (returns IllustrationDetail). On-brand focus-trapped dialog. The fields (incl. the CS-13 F-10
 // image-replace slot) live in the shared IllustrationEditFields so this modal and the full
 // /illustration/:id/modifier page never diverge. This file owns only the dialog chrome + delete flow.
+// Redesign modal idiom (as drawn for « Gérer les collections »): ink border, Anton 15 header and a
+// --surface2 footer, each closed by a 2px ink rule; 12px intent buttons.
 import { useEffect, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { useRouter } from 'next/navigation';
@@ -15,6 +17,7 @@ import IllustrationEditFields, {
   initialEditValues,
   type IllustrationEditValues,
 } from './IllustrationEditFields';
+import './illustration.css';
 
 function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
   if (e.key !== 'Tab' || !dialogRef.current) return;
@@ -37,17 +40,8 @@ function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivEle
   }
 }
 
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '8px 0 0' };
+const footerBtn: React.CSSProperties = { fontSize: 12, padding: '9px 14px' };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: '8px 0 0' };
 
 export default function EditIllustrationForm({
   detail,
@@ -144,27 +138,26 @@ export default function EditIllustrationForm({
           maxWidth: '100%',
           maxHeight: 'calc(100dvh - 48px)',
           overflowY: 'auto',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
+          background: 'var(--surface)',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '15px 18px', borderBottom: '3px solid var(--ink)' }}>
-          <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '12px 15px', borderBottom: '2px solid var(--ink)' }}>
+          <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
             Modifier l’illustration
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
+            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
           >
-            <XIcon size={18} />
+            <XIcon size={14} />
           </button>
         </div>
 
-        <div style={{ padding: '16px 18px' }}>
+        <div style={{ padding: 15 }}>
           <IllustrationEditFields
             detail={detail}
             values={values}
@@ -175,13 +168,13 @@ export default function EditIllustrationForm({
           />
 
           {serverError && (
-            <p role="alert" style={{ ...errText, marginTop: 0 }}>
+            <p role="alert" style={{ ...errText, marginTop: 12 }}>
               {serverError}
             </p>
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px', borderTop: '3px solid var(--ink)', background: 'var(--paper)', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '12px 15px', borderTop: '2px solid var(--ink)', background: 'var(--surface2)', flexWrap: 'wrap' }}>
           <button
             type="button"
             onClick={() => {
@@ -189,21 +182,21 @@ export default function EditIllustrationForm({
               setConfirmingDelete(true);
             }}
             disabled={deleting || pending}
-            className="ep-btn-danger-outline"
-            style={{ ...footerBtn, borderColor: 'var(--danger)' }}
+            className="ep-btn-danger-outline ep-tap44"
+            style={footerBtn}
           >
             Supprimer l’illustration
           </button>
-          <div style={{ display: 'flex', gap: 10, marginLeft: 'auto' }}>
-            <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
+          <div style={{ display: 'flex', gap: 9, marginLeft: 'auto' }}>
+            <button type="button" onClick={onClose} className="ep-btn-secondary ep-tap44" style={footerBtn}>
               Annuler
             </button>
             <button
               type="button"
               onClick={() => void handleSubmit()}
               disabled={pending || deleting || uploadBusy}
-              className="ep-btn-primary"
-              style={{ ...footerBtn, opacity: pending || uploadBusy ? 0.6 : 1 }}
+              className="ep-btn-primary ep-tap44"
+              style={footerBtn}
             >
               {pending ? 'Enregistrement…' : 'Enregistrer'}
             </button>
@@ -223,12 +216,12 @@ export default function EditIllustrationForm({
             aria-modal="true"
             aria-label="Supprimer l'illustration"
             onClick={(e) => e.stopPropagation()}
-            style={{ width: 400, maxWidth: '100%', background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, boxShadow: '7px 7px 0 var(--shadow)', padding: 20 }}
+            style={{ width: 400, maxWidth: '100%', background: 'var(--surface)', border: '1px solid var(--ink)', borderRadius: 4, padding: 20 }}
           >
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20, fontWeight: 400, textTransform: 'uppercase', margin: '0 0 8px', lineHeight: 1.1 }}>
+            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 18, fontWeight: 400, textTransform: 'uppercase', margin: '0 0 8px', lineHeight: 1.1 }}>
               Supprimer l’illustration ?
             </h2>
-            <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 18px', lineHeight: 1.5 }}>
+            <p style={{ fontSize: 13, color: 'var(--muted)', margin: '0 0 18px', lineHeight: 1.5 }}>
               Cette action est définitive : « {detail.title} » sera retirée de la Galerie et de ses collections.
             </p>
             {deleteError && (
@@ -236,16 +229,16 @@ export default function EditIllustrationForm({
                 {deleteError}
               </p>
             )}
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
-              <button type="button" onClick={() => setConfirmingDelete(false)} disabled={deleting} className="ep-btn-secondary" style={footerBtn}>
+            <div style={{ display: 'flex', gap: 9, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+              <button type="button" onClick={() => setConfirmingDelete(false)} disabled={deleting} className="ep-btn-secondary ep-tap44" style={footerBtn}>
                 Annuler
               </button>
               <button
                 type="button"
                 onClick={() => void handleDelete()}
                 disabled={deleting}
-                className="ep-btn-danger"
-                style={{ ...footerBtn, opacity: deleting ? 0.6 : 1 }}
+                className="ep-btn-danger ep-tap44"
+                style={footerBtn}
               >
                 {deleting ? 'Suppression…' : 'Supprimer'}
               </button>

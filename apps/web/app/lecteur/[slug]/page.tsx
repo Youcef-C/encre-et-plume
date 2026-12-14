@@ -52,7 +52,7 @@ export default async function LecteurPage({ params }: Props) {
         />
       )}
       <Suspense
-        fallback={<div role="status" aria-label="Chargement du lecteur…" style={{ background: 'var(--ink)', minHeight: 'calc(100vh - 69px)' }} />}
+        fallback={<div role="status" aria-label="Chargement du lecteur…" style={{ background: 'var(--bar)', minHeight: 'calc(100vh - 60px)' }} />}
       >
         <Reader slug={slug} />
       </Suspense>

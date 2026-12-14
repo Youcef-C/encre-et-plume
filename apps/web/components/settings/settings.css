@@ -1,0 +1,397 @@
+/* P14 Paramètres — redesign (Plateforme - Ecrans #p14), mobile-first.
+   Desktop (≥1024px) is the 1280 frame: a 236px sticky section rail beside the stacked section cards.
+   Below that the rail becomes a horizontally scrolling strip pinned under the 60px site header. */
+.ep-set {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px 16px 24px;
+}
+.ep-set-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  padding-bottom: 14px;
+}
+.ep-set-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ── Section rail ───────────────────────────────────────────────────────── */
+.ep-set-aside {
+  position: sticky;
+  top: 60px;
+  z-index: 20;
+  /* A sticky strip: cards scroll underneath, so it paints the page paper around its card. */
+  background: var(--paper);
+  margin: 0 -16px;
+  padding: 6px 16px;
+}
+.ep-set-rail {
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ep-set-rail::-webkit-scrollbar {
+  display: none;
+}
+.ep-set-nav {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 2px;
+}
+.ep-set-navlink {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--muted);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ep-set-navlink:hover {
+  color: var(--ink);
+}
+.ep-set-navlink[aria-current='location'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.ep-set-navlink:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.ep-set-navlink--danger,
+.ep-set-navlink--danger:hover {
+  color: var(--red-text);
+}
+.ep-set-sep {
+  flex: 0 0 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 6px 4px;
+}
+
+/* ── Section cards ──────────────────────────────────────────────────────── */
+.ep-set-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.ep-set-card {
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  /* Anchor jumps land below the header + the sticky strip. */
+  scroll-margin-top: 136px;
+}
+.ep-set-card > summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 2px solid var(--ink);
+}
+.ep-set-card > summary::-webkit-details-marker {
+  display: none;
+}
+.ep-set-card > summary:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.ep-set-card:not([open]) > summary {
+  border-bottom-color: transparent;
+}
+.ep-set-card > summary h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 15px;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.ep-set-caret {
+  color: var(--muted2);
+  transition: transform 0.15s ease;
+}
+.ep-set-card:not([open]) .ep-set-caret {
+  transform: rotate(-90deg);
+}
+
+/* ── Rows: label + hint on the left, the control on the right, zebra bands ── */
+.ep-set-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  min-width: 0;
+}
+.ep-set-row:nth-child(even of .ep-set-row) {
+  background: var(--surface2);
+}
+.ep-set-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.ep-set-title {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+a.ep-set-title {
+  text-decoration: none;
+}
+a.ep-set-title:hover {
+  text-decoration: underline;
+}
+.ep-set-desc {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--muted2);
+  overflow-wrap: anywhere;
+}
+.ep-set-ctl {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  max-width: 100%;
+}
+/* « Toujours actifs » / « Toujours envoyé » — a fact in place of a control. */
+.ep-set-fact {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+/* A switch with its short channel caption (« Site » / « E-mail »). */
+.ep-set-chan {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+/* The form a row's button unfolds (e-mail, mot de passe, 2FA setup). */
+.ep-set-panel {
+  padding: 14px 16px 16px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.ep-set-panel form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 420px;
+}
+.ep-set-panel .ep-label {
+  margin-bottom: 5px;
+}
+/* Save / error notice strip at the top of a card. */
+.ep-set-note {
+  margin: 0;
+  padding: 9px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ep-set-note--error {
+  color: var(--red-text);
+  background: var(--red-soft);
+}
+.ep-set-skel {
+  height: 46px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface2);
+}
+
+/* ── Settings modals (sessions, 2FA off) — the P14 drawn modal ─────────── */
+.ep-set-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 61;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+}
+.ep-set-modal-head {
+  flex: none;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+}
+.ep-set-modal-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.ep-set-modal-x {
+  margin-left: auto;
+  display: flex;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--muted2);
+  cursor: pointer;
+}
+.ep-set-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 13px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.ep-set-modal-foot {
+  flex: none;
+  padding: 11px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface2);
+  display: flex;
+  gap: 7px;
+}
+.ep-set-modal-foot > button {
+  flex: 1;
+  font-size: 12px;
+  padding: 9px;
+  min-height: 40px;
+}
+/* The drawn « Déconnecter » text action on a session line (destructive → red). */
+.ep-set-textbtn {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--red-text);
+  cursor: pointer;
+}
+.ep-set-textbtn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.ep-set-textbtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ep-set-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(22, 19, 15, 0.65);
+}
+
+/* Touch widths: every control a ≥44px target. */
+@media (max-width: 1023px) {
+  .ep-set .ep-btn-compact,
+  .ep-set-modal .ep-btn-compact {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 768px) {
+  .ep-set {
+    padding: 26px 24px 24px;
+  }
+  .ep-set-aside {
+    margin: 0 -24px;
+    padding: 6px 24px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .ep-set-body {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 20px;
+  }
+  .ep-set-aside {
+    top: 76px;
+    flex: 0 0 236px;
+    margin: 0;
+    padding: 0;
+    background: none;
+  }
+  .ep-set-rail {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 10px;
+    overflow: visible;
+  }
+  .ep-set-nav {
+    flex-direction: column;
+  }
+  .ep-set-navlink {
+    min-height: 0;
+    white-space: normal;
+  }
+  .ep-set-sep {
+    flex-basis: auto;
+    height: 1px;
+    margin: 7px 0;
+  }
+  .ep-set-card {
+    scroll-margin-top: 76px;
+  }
+}

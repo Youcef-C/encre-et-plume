@@ -65,14 +65,16 @@ test.describe('Galerie illustration gallery', () => {
     await mockGalleryFeeds(page);
   });
 
-  test('renders header derived counts, chips, sort, 2 trending cards and the grid', async ({ page }) => {
+  test('renders header derived counts, chips, sort, the trending band and the grid', async ({ page }) => {
     await page.goto('/galerie');
     await expect(page.getByRole('heading', { name: 'Galerie' })).toBeVisible();
     await expect(page.getByText('14 illustrations · 7 artistes')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tout' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Trié par :')).toBeVisible();
+    await expect(page.getByText('Tri :')).toBeVisible();
+    // Redesign P6: ONE trending band (rank #1 only).
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toBeVisible();
     await expect(page.getByText('Pluie de Néons')).toBeVisible();
-    await expect(page.getByText('Onibi · Esprit du feu')).toBeVisible();
+    await expect(page.getByText('Onibi · Esprit du feu')).toHaveCount(0);
     await expect(page.getByText('Lames de Brume — Ch.2')).toBeVisible();
   });
 
@@ -88,12 +90,12 @@ test.describe('Galerie illustration gallery', () => {
   test('changing the sort updates the URL', async ({ page }) => {
     await page.goto('/galerie');
     // §8 — OnBrandSelect is a combobox listbox (no native <select>): open the trigger, click the option.
-    await page.getByLabel('Trié par :').click();
+    await page.getByLabel('Tri :').click();
     await page.getByRole('option', { name: 'Populaires' }).click();
     await expect(page).toHaveURL(/tri=populaires/);
   });
 
-  test('opening quick-preview (eye) shows the overlay with meta + "Voir" link; Esc closes it', async ({ page }) => {
+  test('clicking a tile opens the quick preview with meta + "Voir" link; Esc closes it', async ({ page }) => {
     await page.goto('/galerie');
     await page.getByRole('button', { name: /Aperçu rapide de Lames de Brume/ }).click();
     const dialog = page.getByRole('dialog');
@@ -104,12 +106,10 @@ test.describe('Galerie illustration gallery', () => {
     await expect(dialog).not.toBeVisible();
   });
 
-  // Round 2 (user note 2026-07-04): rank #1 was missing the preview affordance.
-  test('both trending cards (rank #1 and #2) carry the quick-preview eye button', async ({ page }) => {
+  // Redesign P6: the trending band's thumbnail opens the quick preview; its CTA opens the page.
+  test('the trending band thumbnail opens the quick preview; "Voir l\'illustration" links to it', async ({ page }) => {
     await page.goto('/galerie');
-    await expect(page.getByRole('button', { name: 'Aperçu rapide de Pluie de Néons' })).toBeVisible();
-    await expect(page.getByRole('button', { name: /Aperçu rapide de Onibi/ })).toBeVisible();
-
+    await expect(page.getByRole('link', { name: "Voir l'illustration" })).toHaveAttribute('href', '/illustration/i4');
     await page.getByRole('button', { name: 'Aperçu rapide de Pluie de Néons' }).click();
     await expect(page.getByRole('dialog')).toBeVisible();
   });
@@ -141,7 +141,7 @@ test.describe('Galerie illustration gallery', () => {
     await page.goto('/galerie');
     await expect(page.getByText('Lames de Brume — Ch.2')).toBeVisible();
 
-    await page.getByLabel('Titre, artiste…').fill('onibi');
+    await page.getByLabel('Titre, artiste, tag…').fill('onibi');
 
     await expect(page).toHaveURL(/q=onibi/, { timeout: 2000 });
     await expect(page.getByText('Lames de Brume — Ch.2')).not.toBeVisible();
@@ -149,27 +149,28 @@ test.describe('Galerie illustration gallery', () => {
 
   test('clearing the search box cleanly removes the q param', async ({ page }) => {
     await page.goto('/galerie?q=onibi');
-    await page.getByLabel('Titre, artiste…').fill('');
+    await page.getByLabel('Titre, artiste, tag…').fill('');
     await expect(page).not.toHaveURL(/q=/, { timeout: 2000 });
   });
 
-  // Round 2 — genre facet (F-20 vocabulary, GenreSuggestInput + GenreChip, multi-select).
-  test('adding a genre via the picker narrows the grid and updates the URL', async ({ page }) => {
+  // Genre facet (F-20 vocabulary) — redesign P6 "Genre ▾": an OnBrandMultiSelect (searchable).
+  test('adding a genre via the "Genre ▾" picker narrows the grid and updates the URL', async ({ page }) => {
     await page.goto('/galerie');
     await expect(page.getByText('Lames de Brume — Ch.2')).toBeVisible();
 
-    await page.getByRole('combobox', { name: 'Ajouter un genre' }).fill('Yōkai');
-    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: /^Genre/ }).click();
+    await page.getByLabel('Rechercher dans Genre').fill('Yōkai');
+    await page.getByRole('listbox', { name: 'Genre' }).getByText('Yōkai', { exact: true }).click();
 
     await expect(page).toHaveURL(/genre=yokai/);
     await expect(page.getByRole('button', { name: 'Retirer Yōkai' })).toBeVisible();
-    // "Onibi · Esprit du feu" also renders in the (unaffected, independent-feed) trending pair,
-    // whose card link carries an explicit role="img" override — so this grid-card link is unique.
+    // A filtered view hides the trending band, so this grid-card title link is unique.
     await expect(page.getByRole('link', { name: /Onibi · Esprit du feu/ })).toBeVisible();
   });
 
   test('removing a genre chip clears the facet', async ({ page }) => {
     await page.goto('/galerie?genre=yokai');
+    await page.getByRole('button', { name: /^Genre/ }).click();
     await page.getByRole('button', { name: 'Retirer Yōkai' }).click();
     await expect(page).not.toHaveURL(/genre=/);
   });
@@ -233,9 +234,9 @@ test.describe('Galerie — 18+ listing treatment (DR-10)', () => {
 
   // QA round-1 regression: Cover18Overlay's old height:'100%' wrapper stretched to the full
   // CSS-grid row-track height (align-items:stretch), pushing every card's title ~53px into the
-  // next row. This grid is `repeat(auto-fill, minmax(210px,1fr))` — a narrow viewport forces a
-  // small, predictable column count so 10 items guarantee 2+ rows (the earlier 1-row fixtures
-  // above never had a "next row" to spill into).
+  // next row. The P6 grid is 6/4/3/2 columns by width — a narrow viewport forces a small,
+  // predictable column count so 10 items guarantee 2+ rows (the earlier 1-row fixtures above
+  // never had a "next row" to spill into).
   test('QA round-1 regression: an 18+ card does not stretch its row, pushing row-1 titles into row-2 (>=2 rows)', async ({ page }) => {
     const gridItems = Array.from({ length: 10 }, (_, i) => ({
       id: `g${i + 1}`,
@@ -259,7 +260,7 @@ test.describe('Galerie — 18+ listing treatment (DR-10)', () => {
       route.fulfill({ status: 401, json: { statusCode: 401, message: 'Non authentifié', error: 'UNAUTHORIZED' } }),
     );
 
-    // Narrow viewport -> minmax(210px,1fr) auto-fill resolves to ~3 columns, guaranteeing >=2 rows.
+    // Narrow viewport -> the P6 grid reflows to 3 columns (561–768px), guaranteeing >=2 rows.
     await page.setViewportSize({ width: 700, height: 1400 });
     await page.goto('/galerie');
     await expect(page.getByRole('img', { name: 'Illustration 18+' })).toBeVisible();

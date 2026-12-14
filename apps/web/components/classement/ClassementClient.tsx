@@ -1,19 +1,26 @@
 'use client';
 
-// DR-7 — "Classement" all-time ranking page. Replica of prototype CLASSEMENT lines 1068-1092,
-// with the genre-filter chips replaced by CATEGORY tabs (user-requested 2026-07-05): Mangas,
-// Romans, Illustrations, Dessinateurs & Scénaristes each rank a different entity type via the
-// unified GET /ranking?category= endpoint. URL is the source of truth (?category=, "mangas" is
-// the default and needs no param); tabs are toggle buttons (single active), auto-apply on click.
+// DR-7 — "Classement" page. Replica of the redesign CLASSEMENT screen (Plateforme - Ecrans, p21):
+// ‹ Accueil · CLASSEMENT title + subtitle · category tabs + period pill · ranked list card · rail
+// (« Plus fortes hausses » dark card, « Comment ça se compte » card).
+// Category tabs (user-requested 2026-07-05): Mangas, Romans, Illustrations, Dessinateurs & Scénaristes
+// each rank a different entity type via GET /ranking?category=. URL is the source of truth
+// (?category=, "mangas" is the default and needs no param); tabs auto-apply on click.
+// Redesign deviations (see the report): the period is a static pill naming the real window (works
+// and illustrations rank on all-time likes → « Depuis toujours »; creators on the last 7 days →
+// « Cette semaine »), since the API takes no period; « Plus fortes hausses » shows the catalogue's
+// week-on-week trending growth (the API has no rank-change data); the subtitle and the « Comment ça
+// se compte » text describe the real scoring instead of the redesign's read-based copy.
 
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import type { RankingCategory, RankingEntry } from '@encre-et-plume/shared';
 import { isRankingCategory } from '@encre-et-plume/shared';
-import { CrownIcon } from '../icons';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import RankingList from './RankingList';
+import './classement.css';
+import Parts from '../Parts';
 
 const DEFAULT_CATEGORY: RankingCategory = 'mangas';
 
@@ -37,7 +44,7 @@ type ListState = 'loading' | 'ready' | 'empty' | 'error';
 
 function CategoryTabs({ active, onSelect }: { active: RankingCategory; onSelect: (category: RankingCategory) => void }) {
   return (
-    <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', marginBottom: 24, fontSize: 13, fontWeight: 700 }}>
+    <>
       {CATEGORY_TABS.map((tab) => {
         const isActive = tab.key === active;
         return (
@@ -48,11 +55,11 @@ function CategoryTabs({ active, onSelect }: { active: RankingCategory; onSelect:
             onClick={() => onSelect(tab.key)}
             className="ep-chip-toggle"
             style={{
-              background: isActive ? 'var(--accent)' : 'var(--card)',
-              color: isActive ? '#fff' : 'inherit',
-              border: '2px solid var(--ink)',
-              borderRadius: 6,
-              padding: '6px 14px',
+              background: isActive ? 'var(--red)' : 'var(--surface)',
+              color: isActive ? '#fff' : 'var(--ink)',
+              border: `1px solid ${isActive ? 'var(--red)' : 'var(--line)'}`,
+              borderRadius: 4,
+              padding: '8px 14px',
               cursor: 'pointer',
               fontWeight: 700,
               fontSize: 13,
@@ -63,28 +70,26 @@ function CategoryTabs({ active, onSelect }: { active: RankingCategory; onSelect:
           </button>
         );
       })}
-    </div>
+    </>
   );
 }
 
 function SkeletonList() {
   return (
-    <div
-      role="status"
-      aria-label="Chargement du classement…"
-      className="ep-skeleton-delayed"
-      style={{ background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, overflow: 'hidden', boxShadow: '6px 6px 0 var(--shadow)' }}
-    >
+    <div role="status" aria-label="Chargement du classement…" className="ep-skeleton-delayed ep-card" style={{ overflow: 'hidden' }}>
       {Array.from({ length: 8 }).map((_, i) => (
-        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 18px', borderBottom: '2px solid var(--border)' }}>
-          <div style={{ width: 40, height: 40, flex: 'none', borderRadius: 8, background: 'var(--tone)', opacity: 0.5 }} />
-          <div style={{ width: 52, height: 70, flex: 'none', borderRadius: 5, background: 'var(--tone)', opacity: 0.5 }} />
-          <div style={{ flex: 1, height: 17, borderRadius: 4, background: 'var(--tone)', opacity: 0.5 }} />
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '14px 18px', borderBottom: '1px solid var(--line)' }}>
+          <div style={{ width: 40, height: 40, flex: 'none', borderRadius: 4, background: 'var(--chip)', opacity: 0.6 }} />
+          <div style={{ width: 52, height: 70, flex: 'none', borderRadius: 4, background: 'var(--chip)', opacity: 0.6 }} />
+          <div style={{ flex: 1, height: 16, borderRadius: 4, background: 'var(--chip)', opacity: 0.6 }} />
         </div>
       ))}
     </div>
   );
 }
+
+/** Rail eyebrow (redesign p21): 10px, tracked, uppercase. */
+const railEyebrow = { fontSize: 10, letterSpacing: '.16em', textTransform: 'uppercase', fontWeight: 700 } as const;
 
 export default function ClassementClient() {
   const router = useRouter();
@@ -97,53 +102,93 @@ export default function ClassementClient() {
   const state: ListState =
     ranking.state === 'loading' ? 'loading' : ranking.state === 'error' ? 'error' : items.length === 0 ? 'empty' : 'ready';
 
+  // « Plus fortes hausses »: the catalogue's week-on-week trending growth (works) — only real rises.
+  // One failing feed never blanks the list — the card simply hides.
+  const trending = useFetchState(api.getCatalogTrending, []);
+  const risers = (trending.data ?? []).filter((w) => w.growthPct > 0);
+
   function selectCategory(category: RankingCategory) {
     router.push(category === DEFAULT_CATEGORY ? '/classement' : `/classement?category=${category}`);
   }
 
   return (
-    <div style={{ maxWidth: 920, margin: '0 auto', padding: '28px 28px 80px' }}>
-      <Link href="/" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)', textDecoration: 'none' }} className="ep-menu-item">
-        ‹ Accueil
-      </Link>
-      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 14, margin: '10px 0 4px', flexWrap: 'wrap' }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--accent)', letterSpacing: '.09em', textTransform: 'uppercase' }}>
-            <CrownIcon size={14} />
-            Tous les temps
-          </div>
-          <h1 style={{ fontSize: 42, textTransform: 'uppercase', margin: '3px 0 0' }}>Classement</h1>
+    <div className="ep-classement" style={{ maxWidth: 1280, margin: '0 auto' }}>
+      <div className="ep-classement-head" style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+        <Link href="/" style={{ fontSize: 13, fontWeight: 700, color: 'var(--muted2)', textDecoration: 'none', alignSelf: 'flex-start' }}>
+          ‹ Accueil
+        </Link>
+        <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 42, lineHeight: 0.94, textTransform: 'uppercase', margin: 0 }}>
+          Classement
+        </h1>
+        <p style={{ fontSize: 14, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
+          Les œuvres les plus populaires depuis toujours, tous genres confondus.
+        </p>
+      </div>
+
+      <div className="ep-classement-tabs" style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
+        <CategoryTabs active={active} onSelect={selectCategory} />
+        <div style={{ flex: '1 1 auto', minWidth: 12 }} />
+        <span
+          style={{
+            borderRadius: 4,
+            padding: '8px 14px',
+            border: '1px solid var(--ink)',
+            background: 'var(--surface)',
+            fontSize: 13,
+            fontWeight: 700,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {active === 'createurs' ? 'Cette semaine' : 'Depuis toujours'}
+        </span>
+      </div>
+
+      <div className="ep-classement-body">
+        <div aria-live="polite" style={{ flex: 1, minWidth: 0 }}>
+          {state === 'loading' && <SkeletonList />}
+          {state === 'error' && (
+            <div role="alert" className="ep-card" style={{ padding: '30px 18px', textAlign: 'center' }}>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 12px' }}>
+                Impossible de charger le classement. Veuillez réessayer.
+              </p>
+              <button type="button" onClick={ranking.retry} className="ep-btn-primary">
+                Réessayer
+              </button>
+            </div>
+          )}
+          {state === 'empty' && (
+            <div className="ep-card" style={{ padding: '30px 18px', textAlign: 'center' }}>
+              <p style={{ color: 'var(--muted)', fontSize: 14, margin: 0 }}>Aucune entrée dans ce classement pour l&apos;instant.</p>
+            </div>
+          )}
+          {state === 'ready' && (
+            <RankingList key={active} items={items} actionLabel={ACTION_LABELS[active]} creators={active === 'createurs'} />
+          )}
         </div>
-      </div>
-      <div style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, marginBottom: 20 }}>
-        Les œuvres les plus populaires depuis toujours, tous genres confondus.
-      </div>
 
-      <CategoryTabs active={active} onSelect={selectCategory} />
-
-      <div aria-live="polite">
-        {state === 'loading' && <SkeletonList />}
-        {state === 'error' && (
-          <div role="alert" style={{ padding: '30px 0', textAlign: 'center' }}>
-            <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
-              Impossible de charger le classement. Veuillez réessayer.
-            </p>
-            <button
-              type="button"
-              onClick={ranking.retry}
-              className="ep-btn-primary"
-              style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '8px 16px', cursor: 'pointer' }}
-            >
-              Réessayer
-            </button>
+        <aside className="ep-classement-rail" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+          {risers.length > 0 && (
+            <div style={{ background: 'var(--bar)', color: 'var(--bar-text)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 11 }}>
+              <div style={{ ...railEyebrow, color: 'var(--red-text)' }}>Plus fortes hausses</div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 12, lineHeight: 1.45 }}>
+                {risers.map((w) => (
+                  <Link key={w.id} href={`/oeuvre/${w.slug}`} className="ep-classement-tap" style={{ display: 'block', color: 'inherit', textDecoration: 'none' }}>
+                    <Parts items={[w.title, `＋${w.growthPct} %`]} />
+                    <br />
+                    <span style={{ opacity: 0.7 }}>{w.genre}</span>
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="ep-card" style={{ padding: 17, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ ...railEyebrow, color: 'var(--muted2)' }}>Comment ça se compte</div>
+            <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.55 }}>
+              Œuvres et illustrations sont classées par j&apos;aime, depuis toujours ; les créateurs, par les lectures et
+              j&apos;aime des sept derniers jours. Les soutiens ne pèsent pas dans le classement.
+            </div>
           </div>
-        )}
-        {state === 'empty' && (
-          <div style={{ background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, padding: '30px 0', textAlign: 'center', boxShadow: '6px 6px 0 var(--shadow)' }}>
-            <p style={{ color: 'var(--ink2)', fontSize: 15, margin: 0 }}>Aucune entrée dans ce classement pour l&apos;instant.</p>
-          </div>
-        )}
-        {state === 'ready' && <RankingList items={items} actionLabel={ACTION_LABELS[active]} />}
+        </aside>
       </div>
     </div>
   );

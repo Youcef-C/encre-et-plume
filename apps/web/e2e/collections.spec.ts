@@ -62,7 +62,7 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
   test('E1: publish an illustration, create a collection inline, land on the illustration detail with the collection chip', async ({ page }) => {
     await loginAsYuki(page);
     await page.goto('/creer?type=illustration');
-    await expect(page.getByRole('heading', { name: /Nouveau projet/i })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: /Publier une illustration/i })).toBeVisible({ timeout: 10_000 });
 
     await page.getByLabel('Titre', { exact: true }).fill(illustrationTitle);
     await page.locator('input[type="file"]').first().setInputFiles(IMAGE_FIXTURE);
@@ -95,7 +95,7 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
     await expect(page.getByRole('heading', { level: 1, name: collectionTitle })).toBeVisible({ timeout: 10_000 });
     // "Collection" also appears in the DÉTAILS sidebar ("Type: Collection") — .first() is the badge.
     await expect(page.getByText('Collection', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('1 illustration · collection')).toBeVisible();
+    await expect(page.getByText('1 illustration collection')).toBeVisible();
     await expect(page.getByRole('link', { name: illustrationTitle })).toBeVisible();
 
     const manageLink = page.getByRole('link', { name: 'Gérer la collection' });
@@ -115,12 +115,12 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
 
     // Add the seeded standalone illustration via the multi-select picker.
     await page.getByRole('button', { name: '＋ Ajouter des illustrations' }).click();
-    const picker = page.getByRole('dialog', { name: '＋ Ajouter des illustrations' });
+    const picker = page.getByRole('dialog', { name: 'Ajouter des illustrations' });
     await expect(picker).toBeVisible();
     await picker.getByRole('checkbox', { name: /planche 12/ }).check();
-    await picker.getByRole('button', { name: 'Ajouter (1)' }).click();
+    await picker.getByRole('button', { name: 'Ajouter', exact: true }).click();
     await expect(picker).toHaveCount(0, { timeout: 10_000 });
-    await expect(page.getByText('2 illustrations · collection')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('2 illustrations collection')).toBeVisible({ timeout: 10_000 });
 
     // Member rows are the manage view's own <li>s — scope every row-level action to them so
     // nothing collides with the Infos section's hashtag "Retirer #tag" chips.
@@ -135,11 +135,11 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
 
     // Promote an existing member as cover — no new membership row (count unchanged).
     await memberRows.first().getByRole('button', { name: 'Utiliser comme couverture' }).click();
-    await expect(page.getByText('2 illustrations · collection')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('2 illustrations collection')).toBeVisible({ timeout: 10_000 });
 
     // Remove a member — count drops back to 1.
     await memberRows.first().getByRole('button', { name: /^Retirer /, exact: false }).click();
-    await expect(page.getByText('1 illustration · collection')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('1 illustration collection')).toBeVisible({ timeout: 10_000 });
 
     // Delete flow — throwaway collection created purely for this assertion via the API (shares the
     // browser context's session cookie), so it doesn't disturb the fixture used by later tests.
@@ -161,11 +161,14 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
     await page.goto('/dr1-yuki-moreau');
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('tab', { name: 'Œuvres publiées' }).click();
-    // exact:true — a non-exact match also catches "Carnet d'encre · planche 12" (the standalone
-    // illustration listed just below, lowercase "encre").
-    await expect(page.getByText("Carnet d'Encre", { exact: true })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('3 illustrations · collection')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Illustrations', level: 3 })).toBeVisible();
+    // P8 redesign: the collection shows in the works list, the « Collections » row and the aside
+    // « Œuvres » card — scope to the list row. exact:true — a non-exact match also catches
+    // "Carnet d'encre · planche 12" (the standalone illustration, lowercase "encre").
+    const row = page.locator('li').filter({ hasText: 'Collection · 3 illustrations' });
+    await expect(row.getByText("Carnet d'Encre", { exact: true })).toBeVisible({ timeout: 10_000 });
+    await expect(row.getByRole('link', { name: "Ouvrir Carnet d'Encre" })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Collections', level: 2 })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Illustrations', level: 2 })).toBeVisible();
   });
 
   test('E5: responsive — the collection Œuvre page has no horizontal overflow at 375/768/1280', async ({ page }) => {
@@ -208,7 +211,7 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
     await expect(page).toHaveURL(/category=collections/);
     const seededCard = page.getByRole('link', { name: /Carnet d.Encre/ });
     await expect(seededCard).toBeVisible({ timeout: 10_000 });
-    await expect(seededCard.getByText('3 illustrations · collection')).toBeVisible();
+    await expect(seededCard.getByText('3 illustrations collection')).toBeVisible();
     await expect(seededCard.getByText('Yuki Moreau').first()).toBeVisible();
 
     // Create a fresh collection with a unique hashtag (via the publish-flow's inline creator —
@@ -229,7 +232,8 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
     // Wait for collections mode to actually settle in the URL before touching the tag facet —
     // firing the tag filter update too soon after the chip click raced the mode switch.
     await expect(page).toHaveURL(/category=collections/);
-    await page.getByLabel('#hashtag…').fill(uniqueHashtag);
+    // Redesign P6: hashtags are typed as `#tag` in the single "Titre, artiste, tag…" search box.
+    await page.getByLabel('Titre, artiste, tag…').fill(`#${uniqueHashtag}`);
     await page.keyboard.press('Enter');
     await expect(page.getByRole('link', { name: hashtagCollectionTitle })).toBeVisible({ timeout: 10_000 });
     await expect(seededCard).toHaveCount(0);
@@ -248,7 +252,7 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
 
     // Default (illustrations) mode hashtag search finds it.
     await page.goto('/galerie');
-    await page.getByLabel('#hashtag…').fill(uniqueHashtag);
+    await page.getByLabel('Titre, artiste, tag…').fill(`#${uniqueHashtag}`);
     await page.keyboard.press('Enter');
     await expect(page.getByText(hashtagIllustrationTitle)).toBeVisible({ timeout: 10_000 });
 
@@ -286,7 +290,7 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
 
     await page.goto(`/collection/${collId}/gerer`);
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('1 illustration · collection')).toBeVisible();
+    await expect(page.getByText('1 illustration collection')).toBeVisible();
 
     await page.setViewportSize({ width: 1280, height: 900 });
     // The Couverture section's only UploadControl — drive it via the hidden file input (the
@@ -297,7 +301,7 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
     const dropBox = page.getByText('Glissez une image ou cliquez pour choisir').locator('xpath=..');
     await page.locator('input[type="file"]').first().setInputFiles(IMAGE_FIXTURE);
 
-    await expect(page.getByText('2 illustrations · collection')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('2 illustrations collection')).toBeVisible({ timeout: 30_000 });
     await expect(page.getByText(/Couverture ·/)).toBeVisible({ timeout: 10_000 });
 
     // Drop box and side preview form one consistent frame (FE-10/FE-15: same fixed frame height).
@@ -332,9 +336,9 @@ test.describe('DR-12 E10-E13 — catalogue entry, owner edit, manage-view edit, 
     await expect(cta).toBeVisible({ timeout: 10_000 });
     await cta.click();
 
-    // CS-1 replaced the two-card dialog with the full "Nouveau projet" wizard page.
+    // CS-1 replaced the two-card dialog with the full "Créer un projet" wizard page (redesign P16).
     await expect(page).toHaveURL(/\/creer$/);
-    await expect(page.getByRole('heading', { name: /Nouveau projet/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Créer un projet/i })).toBeVisible();
     // The Type step forks: selecting "Illustration(s)" + Continuer enters the publish flow INLINE
     // (still on /creer, no navigation) — mirrors cs1-nouveau-projet.spec.ts E5.
     await page.getByRole('radiogroup', { name: /Type de projet/i }).getByRole('radio', { name: /Illustration/ }).click();

@@ -1,13 +1,14 @@
 'use client';
 
-// MC-8 — "Contacts & connexions" (route /contacts). No prototype frame exists for this screen
-// (plan §1 fidelity finding) — built from the story text with the visual language of the nearest
-// drawn analogs (TROUVER cards, CANDIDATURES REÇUES accept/refuse rows, INVITATIONS request rows):
-// manga-zine tokens, 3px ink borders, hard offset shadows, halftone-dot avatars. Three tabs
-// (Contacts / Demandes / Suggestions) over the live GET /contacts, /connections/requests and
-// /connections/suggestions endpoints, plus a debounced scoped people search (GET /people/search).
-// Presence is embedded server-side in GET /contacts (plan D4); "Message" ships disabled behind an
-// MC-9 seam (D5); the "⋯" menu offers "Voir le profil" + "Retirer le contact" (D7).
+// MC-8 — "Contacts & connexions" (route /contacts). Replica of the redesign P13 « CONTACTS »: the
+// eyebrow + Anton title with the « Chercher quelqu’un » field, a tab row ruled in ink (Contacts ·
+// Demandes · Envoyées · Suggestions, with count chips), the striped contact list on a surface card,
+// and the aside « Demandes reçues » + « Suggestions » panels. Four live feeds (GET /contacts,
+// /connections/requests incoming + outgoing, /connections/suggestions) and a debounced scoped people
+// search (GET /people/search) whose results replace the list while a query is live. The « ⋯ » menu is
+// the shared anchored OverflowMenu; « Retirer de mes contacts » confirms inline, without a modal.
+// Deviation: « Proposer une collab » (MC-3 Mode A) is not drawn — kept as a secondary button by the
+// search so the recipient-less invite flow stays reachable.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
@@ -22,116 +23,89 @@ import {
 import { useSession } from '../../lib/session';
 import { useMessaging } from '../../lib/messaging';
 import * as api from '../../lib/api';
+import { ROLE_LABEL } from '../../lib/calls';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
+import { usePersonalAction } from '../../lib/usePersonalAction';
 import { relativeTime } from '../../lib/notifications';
-import CountBadge from '../CountBadge';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
 import InviteModal from '../collab/InviteModal';
+import OverflowMenu, { MenuItem } from '../OverflowMenu';
+import { dotAvatar, asideCard, asideEyebrow } from '../oeuvre/Sidebar';
+import { SearchIcon } from '../icons';
+import './contacts.css';
+import Parts from '../Parts';
 
 type PanelState = 'loading' | 'ready' | 'error';
 type TabKey = 'contacts' | 'demandes' | 'envoyees' | 'suggestions';
 
-const ROLE_LABEL: Record<CreatorRole, string> = {
-  scenariste: 'Scénariste',
-  dessinateur: 'Dessinateur·rice',
-};
-
-const TABS: { key: TabKey; id: string }[] = [
-  { key: 'contacts', id: 'contacts' },
-  { key: 'demandes', id: 'demandes' },
-  { key: 'envoyees', id: 'envoyees' },
-  { key: 'suggestions', id: 'suggestions' },
+const TABS: { key: TabKey; label: string }[] = [
+  { key: 'contacts', label: 'Contacts' },
+  { key: 'demandes', label: 'Demandes' },
+  { key: 'envoyees', label: 'Envoyées' },
+  { key: 'suggestions', label: 'Suggestions' },
 ];
 
 const SEARCH_DEBOUNCE_MS = 300;
+/** The aside previews; the full lists live behind their tabs. */
+const ASIDE_MAX = 3;
 
-// ─── shared inline styles (manga-zine tokens, replicated from the analog screens) ───────────────
+// ─── shared bits ────────────────────────────────────────────────────────────────────────────────
 
-const rowBox: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 14,
-  background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 10,
-  padding: 14,
-  boxShadow: '4px 4px 0 var(--shadow)',
-  flexWrap: 'wrap',
-};
+const nameLink: React.CSSProperties = { fontSize: 14, fontWeight: 700, color: 'var(--ink)', textDecoration: 'none' };
+const meta: React.CSSProperties = { fontSize: 11, color: 'var(--muted2)' };
+// Compact sizes as drawn (11px / 7px 11px); colour comes from the .ep-btn-compact--* intent class.
+const rowBtn: React.CSSProperties = { fontSize: 11, padding: '7px 11px', whiteSpace: 'nowrap' };
+const asideBtn: React.CSSProperties = { flex: 1, fontSize: 11, padding: 7 };
+const separator = <div role="separator" style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />;
+const menuLink: React.CSSProperties = { display: 'block', padding: '8px 13px', fontSize: 13, color: 'var(--ink)', textDecoration: 'none' };
 
-const avatarStyle = (url: string | null): React.CSSProperties => ({
-  width: 48,
-  height: 48,
-  flex: 'none',
-  borderRadius: '50%',
-  border: '2px solid var(--ink)',
-  background: url
-    ? `center/cover url(${url})`
-    : 'var(--tone) radial-gradient(var(--ink) 1.4px, transparent 1.5px) 0 0 / 5px 5px',
-});
-
-const roleChip: React.CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  fontSize: 11,
-  fontWeight: 700,
-  border: '2px solid var(--accent)',
-  color: 'var(--accent)',
-  borderRadius: 5,
-  padding: '1px 8px',
-};
-
-// Layout-only base — colour comes from the .ep-btn-* class applied alongside at each call site.
-const actionBtn: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '7px 13px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  textDecoration: 'none',
-  display: 'inline-flex',
-  alignItems: 'center',
-};
-
-const retryBtn: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  padding: '8px 16px',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-function RoleChip({ role }: { role: CreatorRole | null }) {
-  if (!role) return null;
-  return <span style={roleChip}>{ROLE_LABEL[role]}</span>;
-}
-
-// Presence text — conveyed as words, never colour alone (FE-7). Green dot online, grey offline.
-function presenceLine(p: ContactItem['presence']): { text: string; online: boolean } {
-  if (p.online) return { text: 'en ligne', online: true };
-  if (p.lastSeen) return { text: `vu ${relativeTime(p.lastSeen)}`, online: false };
-  return { text: 'hors ligne', online: false };
-}
-
-function SkeletonRow() {
+function Avatar({ url, size = 38, online }: { url: string | null; size?: number; online?: boolean }) {
   return (
-    <li
-      aria-hidden="true"
-      className="ep-skeleton-delayed"
-      style={{ listStyle: 'none', height: 92, border: '3px solid var(--ink)', borderRadius: 10, background: 'var(--tone)', opacity: 0.5 }}
-    />
+    <span aria-hidden="true" style={{ position: 'relative', flex: 'none' }}>
+      <span style={{ ...dotAvatar(size, url), display: 'block' }} />
+      {online !== undefined && (
+        <span
+          style={{
+            position: 'absolute',
+            right: -1,
+            bottom: -1,
+            width: 11,
+            height: 11,
+            borderRadius: '50%',
+            border: '2px solid var(--surface)',
+            background: online ? 'var(--green)' : 'var(--muted2)',
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+function Who({ slug, name, children }: { slug: string; name: string; children?: React.ReactNode }) {
+  return (
+    <span className="ct-row-who" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <Link href={`/${slug}`} style={nameLink}>
+        {name}
+      </Link>
+      {children}
+    </span>
+  );
+}
+
+function RoleCell({ children }: { children: React.ReactNode }) {
+  if (!children) return null;
+  return (
+    <span className="ct-row-role" style={{ fontSize: 12, color: 'var(--muted2)', flex: 'none' }}>
+      {children}
+    </span>
   );
 }
 
 function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <div role="alert" style={{ padding: '20px 0' }}>
-      <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>{message}</p>
-      <button type="button" onClick={onRetry} className="ep-btn-primary" style={retryBtn}>
+    <div role="alert" style={{ padding: '20px 16px' }}>
+      <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 12px' }}>{message}</p>
+      <button type="button" onClick={onRetry} className="ep-btn-primary">
         Réessayer
       </button>
     </div>
@@ -140,182 +114,68 @@ function ErrorPanel({ message, onRetry }: { message: string; onRetry: () => void
 
 function EmptyPanel({ title, hint }: { title: string; hint?: string }) {
   return (
-    <div style={{ padding: '28px 0', color: 'var(--ink2)' }}>
-      <p style={{ fontSize: 16, fontWeight: 700, margin: 0, color: 'var(--ink)' }}>{title}</p>
-      {hint && <p style={{ fontSize: 14, margin: '6px 0 0' }}>{hint}</p>}
+    <div style={{ padding: '28px 16px', color: 'var(--muted)' }}>
+      <p style={{ fontSize: 15, fontWeight: 700, margin: 0, color: 'var(--ink)' }}>{title}</p>
+      {hint && <p style={{ fontSize: 13, margin: '6px 0 0' }}>{hint}</p>}
     </div>
   );
 }
 
 function LoadingList({ label, rows = 3 }: { label: string; rows?: number }) {
   return (
-    <ul role="status" aria-label={label} style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <ul role="status" aria-label={label} className="ct-list">
       {Array.from({ length: rows }).map((_, i) => (
-        <SkeletonRow key={i} />
+        <li key={i} aria-hidden="true" className="ct-row ep-skeleton-delayed" style={{ height: 64 }}>
+          <span style={{ ...dotAvatar(38, null), opacity: 0.5 }} />
+          <span style={{ flex: 1, height: 12, maxWidth: 180, borderRadius: 4, background: 'var(--chip)' }} />
+        </li>
       ))}
     </ul>
   );
 }
 
-// ─── Demandes row ────────────────────────────────────────────────────────────────────────────
-
-function RequestRow({
-  req,
-  onDecide,
-}: {
-  req: ConnectionRequestItem;
-  onDecide: (req: ConnectionRequestItem, status: 'accepted' | 'declined') => void;
-}) {
-  return (
-    <li style={rowBox}>
-      <span aria-hidden="true" style={avatarStyle(req.from.avatarUrl)} />
-      <div style={{ flex: 1, minWidth: 220 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Link href={`/${req.from.slug}`} style={{ fontWeight: 700, fontSize: 16, color: 'var(--ink)', textDecoration: 'none' }}>
-            {req.from.name}
-          </Link>
-          <RoleChip role={req.from.role} />
-        </div>
-        <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: 4 }}>{req.context}</div>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginLeft: 'auto' }}>
-        <button
-          type="button"
-          onClick={() => onDecide(req, 'accepted')}
-          aria-label={`Accepter la demande de ${req.from.name}`}
-          className="ep-btn-success"
-          style={actionBtn}
-        >
-          Accepter
-        </button>
-        <button
-          type="button"
-          onClick={() => onDecide(req, 'declined')}
-          aria-label={`Refuser la demande de ${req.from.name}`}
-          className="ep-btn-danger"
-          style={actionBtn}
-        >
-          Refuser
-        </button>
-      </div>
-    </li>
-  );
+// Presence as words, never colour alone (FE-7): « en ligne » / « hors ligne », then « Vu il y a 3 h ».
+function presence(p: ContactItem['presence']): { text: string; online: boolean; seen: string | null } {
+  if (p.online) return { text: 'en ligne', online: true, seen: null };
+  return { text: 'hors ligne', online: false, seen: p.lastSeen ? `Vu ${relativeTime(p.lastSeen)}` : null };
 }
 
-// ─── Envoyées row (outgoing pending request — withdrawable) ──────────────────────────────────
-// `req.from` is mapped server-side to the ADDRESSEE (the person we asked), so the copy reads from
-// the sender's side and the withdraw keys on `req.from.userId` (DELETE /connections/requests/sent/:id).
-
-function SentRequestRow({ req, onWithdraw }: { req: ConnectionRequestItem; onWithdraw: (req: ConnectionRequestItem) => void }) {
-  return (
-    <li style={rowBox}>
-      <span aria-hidden="true" style={avatarStyle(req.from.avatarUrl)} />
-      <div style={{ flex: 1, minWidth: 220 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Link href={`/${req.from.slug}`} style={{ fontWeight: 700, fontSize: 16, color: 'var(--ink)', textDecoration: 'none' }}>
-            {req.from.name}
-          </Link>
-          <RoleChip role={req.from.role} />
-        </div>
-        <div style={{ fontSize: 13, color: 'var(--ink2)', marginTop: 4 }}>Demande de connexion envoyée</div>
-      </div>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginLeft: 'auto' }}>
-        <span
-          style={{
-            fontSize: 12,
-            fontWeight: 700,
-            color: 'var(--ink2)',
-            border: '2px solid var(--ink2)',
-            borderRadius: 5,
-            padding: '4px 10px',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          ● En attente
-        </span>
-        <button
-          type="button"
-          onClick={() => onWithdraw(req)}
-          aria-label={`Retirer la demande envoyée à ${req.from.name}`}
-          className="ep-btn-secondary"
-          style={actionBtn}
-        >
-          Retirer
-        </button>
-      </div>
-    </li>
-  );
-}
-
-// ─── Contacts row ────────────────────────────────────────────────────────────────────────────
+// ─── Contacts row ───────────────────────────────────────────────────────────────────────────────
 
 function ContactRow({
   contact,
   onRemove,
   onBlock,
+  onReport,
 }: {
   contact: ContactItem;
   onRemove: (contact: ContactItem) => void;
   onBlock: (contact: ContactItem) => void;
+  onReport: () => void;
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [blockOpen, setBlockOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
   const { openDm } = useMessaging();
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    const h = (e: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenuOpen(false);
-    };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, [menuOpen]);
-
-  const { text: presenceText, online } = presenceLine(contact.presence);
-  const meta = [contact.city, contact.mutualProjects > 0 ? `${contact.mutualProjects} projet${contact.mutualProjects > 1 ? 's' : ''} en commun` : null]
-    .filter(Boolean)
-    .join(' · ');
+  const { text, online, seen } = presence(contact.presence);
+  const context = [contact.city, contact.mutualProjects > 0 && `${contact.mutualProjects} projet${contact.mutualProjects > 1 ? 's' : ''} en commun`].filter(Boolean);
 
   return (
-    <li style={rowBox}>
-      <span aria-hidden="true" style={{ ...avatarStyle(contact.avatarUrl), position: 'relative' }}>
-        <span
-          aria-hidden="true"
-          style={{
-            position: 'absolute',
-            right: -2,
-            bottom: -2,
-            width: 13,
-            height: 13,
-            borderRadius: '50%',
-            border: '2px solid var(--card)',
-            background: online ? '#1f8a5b' : 'var(--ink2)',
-          }}
-        />
-      </span>
+    <li className="ct-row">
+      <Avatar url={contact.avatarUrl} online={online} />
+      <Who slug={contact.slug} name={contact.name}>
+        <span style={{ fontSize: 12, color: online ? 'var(--green)' : 'var(--muted2)', fontWeight: online ? 700 : 400 }}>{text}</span>
+        {seen ? <span style={meta}>{seen}</span> : context.length > 0 && <Parts items={context} style={meta} />}
+      </Who>
+      <RoleCell>{contact.role && ROLE_LABEL[contact.role]}</RoleCell>
 
-      <div style={{ flex: 1, minWidth: 200 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Link href={`/${contact.slug}`} style={{ fontWeight: 700, fontSize: 16, color: 'var(--ink)', textDecoration: 'none' }}>
-            {contact.name}
-          </Link>
-          <RoleChip role={contact.role} />
-        </div>
-        <div style={{ fontSize: 12, color: online ? '#1f8a5b' : 'var(--ink2)', fontWeight: online ? 700 : 500, marginTop: 4 }}>
-          {presenceText}
-        </div>
-        {meta && <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 3 }}>{meta}</div>}
-      </div>
-
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginLeft: 'auto' }}>
+      <span className="ct-row-actions">
         {confirming ? (
-          <span role="group" aria-label={`Confirmer le retrait de ${contact.name}`} style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <button type="button" onClick={() => onRemove(contact)} className="ep-btn-danger" style={actionBtn}>
+          <span role="group" aria-label={`Confirmer le retrait de ${contact.name}`} style={{ display: 'flex', gap: 6 }}>
+            <button type="button" onClick={() => onRemove(contact)} className="ep-btn-compact ep-btn-compact--danger" style={rowBtn}>
               Confirmer
             </button>
-            <button type="button" onClick={() => setConfirming(false)} className="ep-btn-secondary" style={actionBtn}>
+            <button type="button" onClick={() => setConfirming(false)} className="ep-btn-compact ep-btn-compact--secondary" style={rowBtn}>
               Annuler
             </button>
           </span>
@@ -325,81 +185,66 @@ function ContactRow({
             <button
               type="button"
               aria-label={`Message à ${contact.name}`}
-              className="ep-btn-secondary"
-              style={actionBtn}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              style={rowBtn}
               onClick={() => void openDm(contact.userId)}
             >
               Message
             </button>
-            <div ref={menuRef} style={{ position: 'relative' }}>
-              <button
-                type="button"
-                aria-label={`Actions pour ${contact.name}`}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                onClick={() => setMenuOpen((o) => !o)}
-                className="ep-btn-secondary"
-                style={{ ...actionBtn, padding: '7px 12px', fontSize: 16, lineHeight: 1 }}
-              >
-                <span aria-hidden="true">⋯</span>
-              </button>
-              {menuOpen && (
-                <div
-                  role="menu"
-                  aria-label={`Actions pour ${contact.name}`}
-                  style={{
-                    position: 'absolute',
-                    top: 'calc(100% + 6px)',
-                    right: 0,
-                    zIndex: 20,
-                    width: 190,
-                    background: 'var(--card)',
-                    border: '3px solid var(--ink)',
-                    borderRadius: 8,
-                    boxShadow: '5px 5px 0 var(--shadow)',
-                    overflow: 'hidden',
-                  }}
-                >
-                  <Link
-                    href={`/${contact.slug}`}
-                    role="menuitem"
-                    className="ep-menu-item"
-                    onClick={() => setMenuOpen(false)}
-                    style={{ display: 'block', padding: '10px 13px', borderBottom: '1.5px solid var(--border)', fontSize: 14, fontWeight: 500, color: 'var(--ink)', textDecoration: 'none' }}
-                  >
+            <OverflowMenu
+              label={`Actions pour ${contact.name}`}
+              width={250}
+              triggerStyle={{ fontSize: 11, fontWeight: 700, minWidth: 32, minHeight: 32, padding: '0 10px' }}
+            >
+              {(close) => (
+                <>
+                  <Link href={`/${contact.slug}`} role="menuitem" className="ep-menu-item" onClick={close} style={menuLink}>
                     Voir le profil
                   </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ep-menu-item"
+                  <MenuItem
                     onClick={() => {
-                      setMenuOpen(false);
+                      close();
+                      void openDm(contact.userId);
+                    }}
+                  >
+                    Envoyer un message
+                  </MenuItem>
+                  {/* The profile opens on its « Œuvres publiées » tab. */}
+                  <Link href={`/${contact.slug}`} role="menuitem" className="ep-menu-item" onClick={close} style={menuLink}>
+                    Voir ses œuvres
+                  </Link>
+                  {separator}
+                  <MenuItem
+                    onClick={() => {
+                      close();
                       setConfirming(true);
                     }}
-                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 13px', borderTop: 'none', borderRight: 'none', borderLeft: 'none', borderBottom: '1.5px solid var(--border)', background: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--accent)', fontFamily: 'inherit' }}
                   >
-                    Retirer le contact
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="ep-menu-item"
-                    aria-label={`Bloquer ${contact.name}`}
+                    Retirer de mes contacts
+                  </MenuItem>
+                  <MenuItem
+                    ariaLabel={`Bloquer ${contact.name}`}
                     onClick={() => {
-                      setMenuOpen(false);
+                      close();
                       setBlockOpen(true);
                     }}
-                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '10px 13px', border: 'none', background: 'none', cursor: 'pointer', fontSize: 14, fontWeight: 500, color: 'var(--accent)', fontFamily: 'inherit' }}
                   >
                     Bloquer
-                  </button>
-                </div>
+                  </MenuItem>
+                  <MenuItem
+                    onClick={() => {
+                      close();
+                      onReport();
+                    }}
+                  >
+                    Signaler
+                  </MenuItem>
+                </>
               )}
-            </div>
+            </OverflowMenu>
           </>
         )}
-      </div>
+      </span>
       {blockOpen && (
         <BlockConfirmModal
           user={{ userId: contact.userId, name: contact.name }}
@@ -414,53 +259,114 @@ function ContactRow({
   );
 }
 
-// ─── Suggestion card ─────────────────────────────────────────────────────────────────────────
+// ─── Demandes / Envoyées / Suggestions / search rows ────────────────────────────────────────────
 
-function SuggestionCard({
-  item,
-  onConnect,
+function DecideButtons({
+  req,
+  onDecide,
+  style,
 }: {
-  item: MatchSuggestion;
-  onConnect: (item: MatchSuggestion) => void;
+  req: ConnectionRequestItem;
+  onDecide: (req: ConnectionRequestItem, status: 'accepted' | 'declined') => void;
+  style: React.CSSProperties;
 }) {
-  const roleLine = item.genre ? `${ROLE_LABEL[item.role]} · ${item.genre}` : ROLE_LABEL[item.role];
   return (
-    <li
-      style={{
-        listStyle: 'none',
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
-        boxShadow: '5px 5px 0 var(--shadow)',
-        padding: 14,
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 10,
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span aria-hidden="true" style={avatarStyle(item.avatarUrl)} />
-        <div style={{ minWidth: 0 }}>
-          <Link href={`/${item.slug}`} style={{ fontWeight: 700, fontSize: 15, color: 'var(--ink)', textDecoration: 'none' }}>
-            {item.name}
-          </Link>
-          <div style={{ fontSize: 12, color: 'var(--ink2)' }}>{roleLine}</div>
-        </div>
-      </div>
+    <>
       <button
         type="button"
-        onClick={() => onConnect(item)}
-        aria-label={`Se connecter avec ${item.name}`}
-        className="ep-btn-primary"
-        style={{ ...actionBtn, justifyContent: 'center' }}
+        onClick={() => onDecide(req, 'accepted')}
+        aria-label={`Accepter la demande de ${req.from.name}`}
+        className="ep-btn-compact ep-btn-compact--primary"
+        style={style}
       >
-        ＋ Se connecter
+        Accepter
       </button>
+      <button
+        type="button"
+        onClick={() => onDecide(req, 'declined')}
+        aria-label={`Refuser la demande de ${req.from.name}`}
+        className="ep-btn-compact ep-btn-compact--secondary"
+        style={style}
+      >
+        Refuser
+      </button>
+    </>
+  );
+}
+
+function RequestRow({ req, onDecide }: { req: ConnectionRequestItem; onDecide: (req: ConnectionRequestItem, status: 'accepted' | 'declined') => void }) {
+  return (
+    <li className="ct-row">
+      <Avatar url={req.from.avatarUrl} />
+      <Who slug={req.from.slug} name={req.from.name}>
+        {req.context && <span style={{ fontSize: 12, color: 'var(--muted)' }}>{req.context}</span>}
+      </Who>
+      <RoleCell>{req.from.role && ROLE_LABEL[req.from.role]}</RoleCell>
+      <span className="ct-row-actions">
+        <DecideButtons req={req} onDecide={onDecide} style={rowBtn} />
+      </span>
     </li>
   );
 }
 
-// ─── People-search result row (D12 CTA per connectionState) ────────────────────────────────────
+// `req.from` is mapped server-side to the ADDRESSEE (the person we asked), so the copy reads from the
+// sender's side and the withdraw keys on `req.from.userId` (DELETE /connections/requests/sent/:id).
+function SentRequestRow({ req, onWithdraw }: { req: ConnectionRequestItem; onWithdraw: (req: ConnectionRequestItem) => void }) {
+  return (
+    <li className="ct-row">
+      <Avatar url={req.from.avatarUrl} />
+      <Who slug={req.from.slug} name={req.from.name}>
+        <span style={{ fontSize: 12, color: 'var(--muted)' }}>Demande de connexion envoyée</span>
+      </Who>
+      <RoleCell>{req.from.role && ROLE_LABEL[req.from.role]}</RoleCell>
+      <span className="ct-row-actions">
+        <span style={{ fontSize: 10, fontWeight: 700, background: 'var(--chip)', borderRadius: 4, padding: '2px 7px', whiteSpace: 'nowrap' }}>
+          En attente
+        </span>
+        <button
+          type="button"
+          onClick={() => onWithdraw(req)}
+          aria-label={`Retirer la demande envoyée à ${req.from.name}`}
+          className="ep-btn-compact ep-btn-compact--secondary"
+          style={rowBtn}
+        >
+          Retirer
+        </button>
+      </span>
+    </li>
+  );
+}
+
+function ConnectButton({ name, onClick, style = rowBtn }: { name: string; onClick: () => void; style?: React.CSSProperties }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={`Se connecter avec ${name}`}
+      className="ep-btn-compact ep-btn-compact--secondary"
+      style={style}
+    >
+      Connecter
+    </button>
+  );
+}
+
+function SuggestionRow({ item, onConnect }: { item: MatchSuggestion; onConnect: (item: MatchSuggestion) => void }) {
+  return (
+    <li className="ct-row">
+      <Avatar url={item.avatarUrl} />
+      <Who slug={item.slug} name={item.name}>
+        <span style={meta}>{item.reason}</span>
+      </Who>
+      <RoleCell>
+        <Parts items={[ROLE_LABEL[item.role], item.genre]} />
+      </RoleCell>
+      <span className="ct-row-actions">
+        <ConnectButton name={item.name} onClick={() => onConnect(item)} />
+      </span>
+    </li>
+  );
+}
 
 function SearchResultRow({
   item,
@@ -474,48 +380,37 @@ function SearchResultRow({
   function cta(state: ConnectionState) {
     switch (state) {
       case 'none':
-        return (
-          <button type="button" onClick={() => onConnect(item)} aria-label={`Se connecter avec ${item.name}`} className="ep-btn-primary" style={actionBtn}>
-            ＋ Se connecter
-          </button>
-        );
+        return <ConnectButton name={item.name} onClick={() => onConnect(item)} />;
       case 'pending_out':
         return (
-          <button type="button" disabled aria-label={`Demande envoyée à ${item.name}`} className="ep-btn-secondary" style={{ ...actionBtn, opacity: 0.6, cursor: 'default' }}>
+          <button type="button" disabled aria-label={`Demande envoyée à ${item.name}`} className="ep-btn-compact ep-btn-compact--secondary" style={rowBtn}>
             Demande envoyée
           </button>
         );
       case 'pending_in':
         return (
-          <button type="button" onClick={onRespond} aria-label={`Répondre à la demande de ${item.name}`} className="ep-btn-secondary" style={actionBtn}>
+          <button type="button" onClick={onRespond} aria-label={`Répondre à la demande de ${item.name}`} className="ep-btn-compact ep-btn-compact--secondary" style={rowBtn}>
             Répondre
           </button>
         );
       case 'connected':
-        return <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>Déjà en contact</span>;
+        return <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted2)' }}>Déjà en contact</span>;
     }
   }
 
   return (
-    <li style={rowBox}>
-      <span aria-hidden="true" style={avatarStyle(item.avatarUrl)} />
-      <div style={{ flex: 1, minWidth: 200 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <Link href={`/${item.slug}`} style={{ fontWeight: 700, fontSize: 16, color: 'var(--ink)', textDecoration: 'none' }}>
-            {item.name}
-          </Link>
-          <RoleChip role={item.role} />
-        </div>
-        {item.location && <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 3 }}>{item.location}</div>}
-      </div>
-      <div style={{ marginLeft: 'auto' }}>{cta(item.connectionState)}</div>
+    <li className="ct-row">
+      <Avatar url={item.avatarUrl} />
+      <Who slug={item.slug} name={item.name}>
+        {item.location && <span style={meta}>{item.location}</span>}
+      </Who>
+      <RoleCell>{item.role && ROLE_LABEL[item.role]}</RoleCell>
+      <span className="ct-row-actions">{cta(item.connectionState)}</span>
     </li>
   );
 }
 
-// ─── Client ────────────────────────────────────────────────────────────────────────────────────
-
-const ulReset: React.CSSProperties = { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 16 };
+// ─── Client ─────────────────────────────────────────────────────────────────────────────────────
 
 // Stable empty arrays so `useOverride`'s base identity doesn't change every render.
 const NO_CONTACTS: ContactItem[] = [];
@@ -548,6 +443,8 @@ export default function ContactsClient() {
 
   const [actionError, setActionError] = useState('');
   const [announce, setAnnounce] = useState('');
+  // PUB-6 « Signaler » is not built yet: the app-wide personal-action stub (« Bientôt disponible »).
+  const report = usePersonalAction(account);
 
   // MC-3 Mode A — recipient-less "Proposer une collab" launches InviteModal in picker mode.
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -557,9 +454,7 @@ export default function ContactsClient() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [results, setResults] = useState<PeopleSearchItem[]>([]);
   const [searchState, setSearchState] = useState<PanelState>('ready');
-  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  // Debounce the search query.
   useEffect(() => {
     const t = setTimeout(() => setDebouncedQuery(query), SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(t);
@@ -632,7 +527,7 @@ export default function ContactsClient() {
   function removeContact(contact: ContactItem) {
     setActionError('');
     setContacts((prev) => prev.filter((c) => c.userId !== contact.userId));
-    setAnnounce(`${contact.name} retiré·e de vos contacts.`);
+    setAnnounce(`${contact.name} ne fait plus partie de vos contacts.`);
     api.removeContact(contact.userId).catch(() => {
       setContacts((prev) => (prev.some((c) => c.userId === contact.userId) ? prev : [...prev, contact]));
       setActionError('Retrait impossible. Veuillez réessayer.');
@@ -709,15 +604,13 @@ export default function ContactsClient() {
   if (!account) {
     return (
       <div style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 style={{ fontSize: 32, textTransform: 'uppercase', margin: '0 0 10px' }}>Contacts &amp; connexions</h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 20 }}>
+        <h1 className="ep-page-title" style={{ marginBottom: 10 }}>
+          Contacts &amp; connexions
+        </h1>
+        <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 20 }}>
           Connectez-vous pour retrouver vos contacts et vos demandes de connexion.
         </p>
-        <Link
-          href="/connexion?redirect=/contacts"
-          className="ep-btn-primary"
-          style={{ display: 'inline-block', fontSize: 14, fontWeight: 700, border: '2px solid var(--ink)', padding: '10px 20px', textDecoration: 'none' }}
-        >
+        <Link href="/connexion?redirect=/contacts" className="ep-btn-primary" style={{ display: 'inline-block', textDecoration: 'none' }}>
           Se connecter
         </Link>
       </div>
@@ -726,83 +619,57 @@ export default function ContactsClient() {
 
   const contactsCount = contacts.length;
   const demandesCount = requests.length;
+  // The aside never repeats the list its tab is already showing.
+  const asideRequests = tab !== 'demandes' && requestsState === 'ready' ? requests.slice(0, ASIDE_MAX) : [];
+  const asideSuggestions = tab !== 'suggestions' && suggestionsState === 'ready' ? suggestions.slice(0, ASIDE_MAX) : [];
 
   return (
-    <div style={{ maxWidth: 1000, margin: '0 auto', padding: '28px 28px 80px' }}>
-      {/* Live regions */}
+    <div className="ct-page">
       <div role="status" aria-live="polite" className="sr-only">
         {announce}
       </div>
 
-      <h1 style={{ fontSize: 40, textTransform: 'uppercase', margin: '0 0 6px' }}>Contacts &amp; connexions</h1>
-      <div style={{ fontSize: 15, color: 'var(--ink2)', fontWeight: 500, marginBottom: 18 }}>
-        Votre réseau : contacts, demandes de connexion et suggestions.
+      <div className="ct-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div className="ep-eyebrow">Compte › Contacts</div>
+          <h1 className="ep-page-title">Contacts &amp; connexions</h1>
+        </div>
+        <div style={{ flex: 1 }} />
+        <div className="ct-head-actions">
+          <button type="button" onClick={() => setInviteOpen(true)} className="ep-btn-compact ep-btn-compact--secondary" style={{ padding: '9px 12px', whiteSpace: 'nowrap' }}>
+            Proposer une collab
+          </button>
+          <label className="ct-search">
+            <SearchIcon size={13} />
+            <input
+              type="search"
+              aria-label="Rechercher des personnes"
+              placeholder="Chercher quelqu’un"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </label>
+        </div>
       </div>
 
-      {/* Actions row: Ajouter un contact + scoped people search */}
-      <div style={{ display: 'flex', gap: 10, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
-        <button
-          type="button"
-          onClick={() => searchInputRef.current?.focus()}
-          className="ep-btn-primary"
-          style={{ ...actionBtn, whiteSpace: 'nowrap' }}
-        >
-          ＋ Ajouter un contact
-        </button>
-        <button
-          type="button"
-          onClick={() => setInviteOpen(true)}
-          className="ep-btn-secondary"
-          style={{ ...actionBtn, whiteSpace: 'nowrap' }}
-        >
-          Proposer une collab
-        </button>
-        <input
-          ref={searchInputRef}
-          type="search"
-          aria-label="Rechercher des personnes"
-          placeholder="nom, rôle, genre, région…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          style={{
-            flex: 1,
-            minWidth: 200,
-            minHeight: 44,
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            padding: '9px 13px',
-            fontSize: 14,
-            fontFamily: 'inherit',
-            background: 'var(--card)',
-            color: 'var(--ink)',
-          }}
-        />
-      </div>
-
-      {/* Tabs */}
-      <div
-        role="tablist"
-        aria-label="Contacts et connexions"
-        style={{ display: 'flex', gap: 18, borderBottom: '2px solid var(--border)', marginBottom: 20, flexWrap: 'wrap', overflowX: 'auto' }}
-      >
+      <div role="tablist" aria-label="Contacts et connexions" className="ct-tabs">
         {TABS.map((t, i) => {
           const isActive = tab === t.key;
-          const label =
-            t.key === 'contacts'
-              ? `Contacts · ${contactsCount}`
-              : t.key === 'demandes'
-                ? 'Demandes'
-                : t.key === 'envoyees'
-                  ? 'Envoyées'
-                  : 'Suggestions';
+          const count = t.key === 'contacts' ? contactsCount : t.key === 'demandes' ? demandesCount : 0;
           return (
             <button
               key={t.key}
               role="tab"
-              id={`tab-${t.id}`}
+              id={`tab-${t.key}`}
               aria-selected={isActive}
-              aria-controls={`tabpanel-${t.id}`}
-              aria-label={t.key === 'demandes' ? (demandesCount > 0 ? `Demandes, ${demandesCount} en attente` : 'Demandes') : undefined}
+              aria-controls={`tabpanel-${t.key}`}
+              aria-label={
+                t.key === 'contacts'
+                  ? `Contacts, ${contactsCount}`
+                  : t.key === 'demandes' && demandesCount > 0
+                    ? `Demandes, ${demandesCount} en attente`
+                    : undefined
+              }
               tabIndex={isActive ? 0 : -1}
               ref={(el) => {
                 tabRefs.current[i] = el;
@@ -813,136 +680,202 @@ export default function ContactsClient() {
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 7,
                 background: 'none',
                 border: 'none',
-                borderBottom: isActive ? '3px solid var(--accent)' : '3px solid transparent',
-                marginBottom: -2,
-                padding: '0 0 10px',
-                fontFamily: 'var(--font-display)',
+                borderBottom: `3px solid ${isActive ? 'var(--red)' : 'transparent'}`,
+                padding: '9px 3px',
+                fontFamily: 'inherit',
                 fontSize: 15,
-                textTransform: 'uppercase',
-                color: isActive ? 'var(--ink)' : 'var(--ink2)',
+                fontWeight: 700,
+                color: isActive ? 'var(--ink)' : 'var(--muted)',
                 cursor: 'pointer',
                 whiteSpace: 'nowrap',
-                minHeight: 44,
               }}
             >
-              {label}
-              {t.key === 'demandes' && <CountBadge count={demandesCount} label={`${demandesCount} demandes en attente`} />}
+              {t.label}
+              {t.key === 'contacts' && (
+                <span aria-hidden="true" style={{ fontSize: 10, background: 'var(--ink)', color: 'var(--paper)', borderRadius: 4, padding: '1px 6px' }}>
+                  {count}
+                </span>
+              )}
+              {t.key === 'demandes' && count > 0 && (
+                <span aria-hidden="true" style={{ fontSize: 10, background: 'var(--red)', color: '#fff', borderRadius: 4, padding: '1px 6px' }}>
+                  {count}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
-      {actionError && (
-        <p role="alert" style={{ color: 'var(--accent)', fontWeight: 700, fontSize: 13, margin: '0 0 14px' }}>
-          {actionError}
+      {(actionError || report.notice) && (
+        <p role={actionError ? 'alert' : 'status'} style={{ color: actionError ? 'var(--red-text)' : 'var(--muted)', fontWeight: 700, fontSize: 13, margin: '14px 24px 0' }}>
+          {actionError || 'Bientôt disponible'}
         </p>
       )}
 
-      {/* Scoped search results replace the active panel while a query is live. */}
-      {searching ? (
-        <section aria-label="Résultats de recherche">
-          {searchState === 'loading' && <LoadingList label="Recherche en cours…" rows={2} />}
-          {searchState === 'error' && <ErrorPanel message="Recherche impossible." onRetry={() => setDebouncedQuery((q) => `${q} `.trim())} />}
-          {searchState === 'ready' &&
-            (results.length === 0 ? (
-              <EmptyPanel title="Aucune personne trouvée" hint="Essayez un autre nom, rôle, genre ou région." />
-            ) : (
-              <ul style={ulReset}>
-                {results.map((item) => (
-                  <SearchResultRow
-                    key={item.userId}
-                    item={item}
-                    onConnect={connectSearchResult}
-                    onRespond={() => {
-                      // Clear the query (and its debounced source) so `searching` flips off and
-                      // the Demandes tab actually becomes visible — otherwise the search panel
-                      // stays mounted over it and "Répondre" looks like a no-op.
-                      setQuery('');
-                      setDebouncedQuery('');
-                      setTab('demandes');
-                    }}
-                  />
+      <div className="ct-body">
+        <div className="ct-main">
+          {/* Scoped search results replace the active panel while a query is live. */}
+          {searching ? (
+            <section aria-label="Résultats de recherche">
+              {searchState === 'loading' && <LoadingList label="Recherche en cours…" rows={2} />}
+              {searchState === 'error' && <ErrorPanel message="Recherche impossible." onRetry={() => setDebouncedQuery((q) => `${q} `.trim())} />}
+              {searchState === 'ready' &&
+                (results.length === 0 ? (
+                  <EmptyPanel title="Aucune personne trouvée" hint="Essayez un autre nom, rôle, genre ou région." />
+                ) : (
+                  <ul className="ct-list">
+                    {results.map((item) => (
+                      <SearchResultRow
+                        key={item.userId}
+                        item={item}
+                        onConnect={connectSearchResult}
+                        onRespond={() => {
+                          // Clear the query (and its debounced source) so `searching` flips off and
+                          // the Demandes tab actually becomes visible — otherwise the search panel
+                          // stays mounted over it and "Répondre" looks like a no-op.
+                          setQuery('');
+                          setDebouncedQuery('');
+                          setTab('demandes');
+                        }}
+                      />
+                    ))}
+                  </ul>
                 ))}
-              </ul>
-            ))}
-        </section>
-      ) : (
-        <>
-          <div id="tabpanel-contacts" role="tabpanel" aria-labelledby="tab-contacts" hidden={tab !== 'contacts'}>
-            {tab === 'contacts' &&
-              (contactsState === 'loading' ? (
-                <LoadingList label="Chargement de vos contacts…" />
-              ) : contactsState === 'error' ? (
-                <ErrorPanel message="Impossible de charger vos contacts." onRetry={contactsFeed.retry} />
-              ) : contacts.length === 0 ? (
-                <EmptyPanel title="Aucun contact" hint="Ajoutez des personnes depuis la recherche ou les suggestions." />
-              ) : (
-                <ul style={ulReset}>
-                  {contacts.map((c) => (
-                    <ContactRow key={c.userId} contact={c} onRemove={removeContact} onBlock={blockContact} />
+            </section>
+          ) : (
+            <>
+              <div id="tabpanel-contacts" role="tabpanel" aria-labelledby="tab-contacts" hidden={tab !== 'contacts'}>
+                {tab === 'contacts' &&
+                  (contactsState === 'loading' ? (
+                    <LoadingList label="Chargement de vos contacts…" />
+                  ) : contactsState === 'error' ? (
+                    <ErrorPanel message="Impossible de charger vos contacts." onRetry={contactsFeed.retry} />
+                  ) : contacts.length === 0 ? (
+                    <EmptyPanel title="Aucun contact" hint="Ajoutez des personnes depuis la recherche ou les suggestions." />
+                  ) : (
+                    <>
+                      <ul className="ct-list">
+                        {contacts.map((c) => (
+                          <ContactRow key={c.userId} contact={c} onRemove={removeContact} onBlock={blockContact} onReport={report.trigger} />
+                        ))}
+                      </ul>
+                      <div style={{ padding: '13px 16px', fontSize: 12, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center' }}>
+                        {contactsCount} contact{contactsCount > 1 ? 's' : ''}
+                      </div>
+                    </>
                   ))}
-                </ul>
-              ))}
-          </div>
+              </div>
 
-          <div id="tabpanel-demandes" role="tabpanel" aria-labelledby="tab-demandes" hidden={tab !== 'demandes'}>
-            {tab === 'demandes' &&
-              (requestsState === 'loading' ? (
-                <LoadingList label="Chargement des demandes…" />
-              ) : requestsState === 'error' ? (
-                <ErrorPanel message="Impossible de charger les demandes." onRetry={requestsFeed.retry} />
-              ) : requests.length === 0 ? (
-                <EmptyPanel title="Aucune demande" hint="Les demandes de connexion reçues apparaîtront ici." />
-              ) : (
-                <ul style={ulReset}>
-                  {requests.map((r) => (
-                    <RequestRow key={r.id} req={r} onDecide={decideRequest} />
+              <div id="tabpanel-demandes" role="tabpanel" aria-labelledby="tab-demandes" hidden={tab !== 'demandes'}>
+                {tab === 'demandes' &&
+                  (requestsState === 'loading' ? (
+                    <LoadingList label="Chargement des demandes…" />
+                  ) : requestsState === 'error' ? (
+                    <ErrorPanel message="Impossible de charger les demandes." onRetry={requestsFeed.retry} />
+                  ) : requests.length === 0 ? (
+                    <EmptyPanel title="Aucune demande" hint="Les demandes de connexion reçues apparaîtront ici." />
+                  ) : (
+                    <ul className="ct-list">
+                      {requests.map((r) => (
+                        <RequestRow key={r.id} req={r} onDecide={decideRequest} />
+                      ))}
+                    </ul>
                   ))}
-                </ul>
-              ))}
-          </div>
+              </div>
 
-          <div id="tabpanel-envoyees" role="tabpanel" aria-labelledby="tab-envoyees" hidden={tab !== 'envoyees'}>
-            {tab === 'envoyees' &&
-              (sentState === 'loading' ? (
-                <LoadingList label="Chargement des demandes envoyées…" />
-              ) : sentState === 'error' ? (
-                <ErrorPanel message="Impossible de charger les demandes envoyées." onRetry={sentFeed.retry} />
-              ) : sentRequests.length === 0 ? (
-                <EmptyPanel title="Aucune demande envoyée" hint="Les demandes de connexion que vous envoyez apparaîtront ici en attendant une réponse." />
-              ) : (
-                <ul style={ulReset}>
-                  {sentRequests.map((r) => (
-                    <SentRequestRow key={r.id} req={r} onWithdraw={withdrawSentRequest} />
+              <div id="tabpanel-envoyees" role="tabpanel" aria-labelledby="tab-envoyees" hidden={tab !== 'envoyees'}>
+                {tab === 'envoyees' &&
+                  (sentState === 'loading' ? (
+                    <LoadingList label="Chargement des demandes envoyées…" />
+                  ) : sentState === 'error' ? (
+                    <ErrorPanel message="Impossible de charger les demandes envoyées." onRetry={sentFeed.retry} />
+                  ) : sentRequests.length === 0 ? (
+                    <EmptyPanel title="Aucune demande envoyée" hint="Les demandes de connexion que vous envoyez apparaîtront ici en attendant une réponse." />
+                  ) : (
+                    <ul className="ct-list">
+                      {sentRequests.map((r) => (
+                        <SentRequestRow key={r.id} req={r} onWithdraw={withdrawSentRequest} />
+                      ))}
+                    </ul>
                   ))}
-                </ul>
-              ))}
-          </div>
+              </div>
 
-          <div id="tabpanel-suggestions" role="tabpanel" aria-labelledby="tab-suggestions" hidden={tab !== 'suggestions'}>
-            {tab === 'suggestions' &&
-              (suggestionsState === 'loading' ? (
-                <LoadingList label="Chargement des suggestions…" />
-              ) : suggestionsState === 'error' ? (
-                <ErrorPanel message="Impossible de charger les suggestions." onRetry={suggestionsFeed.retry} />
-              ) : suggestions.length === 0 ? (
-                <EmptyPanel
-                  title="Aucune suggestion"
-                  hint={incompleteProfile ? 'Complétez votre profil pour recevoir des suggestions.' : 'Revenez bientôt pour de nouvelles suggestions.'}
-                />
-              ) : (
-                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 16 }}>
-                  {suggestions.map((s) => (
-                    <SuggestionCard key={s.userId} item={s} onConnect={connectSuggestion} />
+              <div id="tabpanel-suggestions" role="tabpanel" aria-labelledby="tab-suggestions" hidden={tab !== 'suggestions'}>
+                {tab === 'suggestions' &&
+                  (suggestionsState === 'loading' ? (
+                    <LoadingList label="Chargement des suggestions…" />
+                  ) : suggestionsState === 'error' ? (
+                    <ErrorPanel message="Impossible de charger les suggestions." onRetry={suggestionsFeed.retry} />
+                  ) : suggestions.length === 0 ? (
+                    <EmptyPanel
+                      title="Aucune suggestion"
+                      hint={incompleteProfile ? 'Complétez votre profil pour recevoir des suggestions.' : 'Revenez bientôt pour de nouvelles suggestions.'}
+                    />
+                  ) : (
+                    <ul className="ct-list">
+                      {suggestions.map((s) => (
+                        <SuggestionRow key={s.userId} item={s} onConnect={connectSuggestion} />
+                      ))}
+                    </ul>
                   ))}
-                </ul>
-              ))}
-          </div>
-        </>
-      )}
+              </div>
+            </>
+          )}
+        </div>
+
+        {(asideRequests.length > 0 || asideSuggestions.length > 0) && (
+          <aside className="ct-aside">
+            {asideRequests.length > 0 && (
+              <div style={{ ...asideCard, display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={asideEyebrow}>
+                  <Parts lead items={['Demandes reçues', demandesCount]} />
+                </div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 13, fontSize: 12 }}>
+                  {asideRequests.map((r) => (
+                    <div key={r.id} style={{ display: 'flex', flexDirection: 'column', gap: 7, borderBottom: '1px solid var(--line)', paddingBottom: 12 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        <Avatar url={r.from.avatarUrl} size={30} />
+                        <span style={{ minWidth: 0 }}>
+                          <Link href={`/${r.from.slug}`} style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--ink)', textDecoration: 'none' }}>
+                            {r.from.name}
+                          </Link>
+                          {r.from.role && <span style={meta}>{ROLE_LABEL[r.from.role]}</span>}
+                        </span>
+                      </div>
+                      {r.context && <span style={{ fontSize: 11, color: 'var(--muted)' }}>{r.context}</span>}
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <DecideButtons req={r} onDecide={decideRequest} style={asideBtn} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {asideSuggestions.length > 0 && (
+              <div style={{ ...asideCard, display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div style={asideEyebrow}>Suggestions</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, fontSize: 12 }}>
+                  {asideSuggestions.map((s) => (
+                    <div key={s.userId} style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      <Avatar url={s.avatarUrl} size={30} />
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <Link href={`/${s.slug}`} style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--ink)', textDecoration: 'none' }}>
+                          {s.name}
+                        </Link>
+                        <span style={meta}>{s.reason}</span>
+                      </span>
+                      <ConnectButton name={s.name} onClick={() => connectSuggestion(s)} style={{ fontSize: 11, padding: '6px 10px', flex: 'none' }} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
 
       {inviteOpen && <InviteModal onClose={() => setInviteOpen(false)} />}
     </div>

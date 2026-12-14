@@ -89,15 +89,14 @@ export interface PageSeo {
 }
 
 /**
- * D-11: the suffix is appended here rather than through a root `title.template`. The 23 pages that
- * already ship a static title spell " — Encre & Plume" out in full; adding a template would render
- * every one of them as "Découvrir — Encre & Plume — Encre & Plume".
+ * The brand suffix comes from the root layout's `title.template` (« X | Encre & Plume », owner
+ * 2026-12-14: no em dash anywhere, tab titles included) — pages give the bare title.
  */
 export function buildMetadata({ title, description, path, image, type = 'website', noindex }: PageSeo): Metadata {
   const url = siteUrl(path);
   const images = image ? [image] : undefined;
   return {
-    title: `${title} — ${SITE_NAME}`,
+    title,
     description,
     alternates: { canonical: url },
     openGraph: { title, description, url, siteName: SITE_NAME, locale: 'fr_FR', type, images },

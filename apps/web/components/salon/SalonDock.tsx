@@ -1,7 +1,9 @@
 'use client';
 
 // MC-11 — Community salon "Le Comptoir": a collapsible dock fixed bottom-left (the MC-9 Messages
-// widget stays bottom-right). Replica of the prototype's `SALON — DOCK COLLAPSABLE` section.
+// widget stays bottom-right). Replica of the redesign's Comptoir (P9 « Menus & modales »): replié, an
+// ink bar (red cup tile, « Le Comptoir », ● N en ligne) that turns red when a message arrives; ouvert,
+// the 400px card — ink bar with « Présents » + ▾, the surface2 feed, « Écrire au Comptoir… » + Envoyer.
 // Reuses the shared MC-9 socket (via useMessaging().socket) — no second WS connection.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -23,11 +25,12 @@ import { useInfiniteScroll } from '../../lib/useInfiniteScroll';
 import { useSession } from '../../lib/session';
 import { useMessaging } from '../../lib/messaging';
 import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
-import { ChatIcon } from '../icons';
+import { CaretDownIcon, CupIcon } from '../icons';
 import MessageActions from '../messaging/MessageActions';
 import MessageLikeToggle from '../messaging/MessageLikeToggle';
 import MessageQuote from '../messaging/MessageQuote';
 import SalonRoster from './SalonRoster';
+import '../messaging/messaging.css';
 
 // Optimistic / failed local send state layered on the DTO (same shape idea as MC-9).
 type FeedMessage = SalonMessageDto & { pending?: boolean; failed?: boolean; error?: string };
@@ -465,139 +468,148 @@ export default function SalonDock() {
   const connected = connectionState === 'connected';
   // "Connecté" = joined the Comptoir channel AND the realtime link is live — not merely logged in.
   const atComptoir = isMember && connected;
-  const ink = '#16130f';
-  const paper = '#f1ece1';
+  // On the red (unread) bar, the chips flip to the light bar text so they still read.
+  const lightChip: React.CSSProperties = {
+    fontSize: 11,
+    fontWeight: 700,
+    background: 'var(--bar-text)',
+    color: 'var(--red-text)',
+    borderRadius: 4,
+    padding: '2px 8px',
+    whiteSpace: 'nowrap',
+  };
 
   return (
-    // Flex cluster: the dock + the roster's user-icon trigger sit side by side, bottom-left. The trigger
-    // is 8px to the RIGHT of the dock (outside the thread) and follows the dock's width with no jump.
+    // The dock sits bottom-left (the MC-9 launcher keeps bottom-right). Collapsed it hugs its
+    // content; open it is the 400px salon card the redesign draws under P9.
     <div className="ep-salon-dock-cluster">
     <div
       className="ep-salon-dock"
       style={{
-        // Collapsed, the Comptoir hugs its content (just "Le Comptoir" + "N en ligne"); it
-        // expands to the full 400 panel when opened.
         width: expanded ? 400 : 'fit-content',
         maxWidth: '100%',
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 12,
-        boxShadow: '6px 6px 0 var(--shadow)',
+        background: 'var(--surface)',
+        color: 'var(--ink)',
+        border: '1px solid var(--ink)',
+        borderRadius: 4,
         overflow: 'hidden',
       }}
     >
-      <button
-        type="button"
-        onClick={toggle}
-        aria-expanded={expanded}
-        data-unread={hasUnread ? 'yes' : 'no'}
-        aria-label={`${SALON_NAME}, ${
-          hasUnread ? `${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}` : 'aucun message non lu'
-        }${mentionCollapsed ? ', vous avez été mentionné·e' : ''}`}
+      {/* The ink bar — near-black in both themes, red while a message waits. */}
+      <div
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 10,
-          width: '100%',
-          padding: '11px 13px',
-          background: hasUnread ? 'var(--accent)' : ink,
-          color: paper,
-          cursor: 'pointer',
-          border: 'none',
-          textAlign: 'left',
-          fontFamily: 'inherit',
-          minHeight: 44,
+          paddingRight: expanded ? 13 : 0,
+          background: hasUnread ? 'var(--red)' : 'var(--bar)',
+          color: 'var(--bar-text)',
         }}
       >
-        <span
-          aria-hidden="true"
+        <button
+          type="button"
+          onClick={toggle}
+          aria-expanded={expanded}
+          data-unread={hasUnread ? 'yes' : 'no'}
+          aria-label={`${SALON_NAME}, ${
+            hasUnread ? `${unread} message${unread > 1 ? 's' : ''} non lu${unread > 1 ? 's' : ''}` : 'aucun message non lu'
+          }${mentionCollapsed ? ', nouvelle mention' : ''}`}
           style={{
-            position: 'relative',
-            width: 32,
-            height: 32,
-            borderRadius: 8,
-            background: 'var(--accent)',
-            border: `2px solid ${paper}`,
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'center',
-            color: '#fff',
-            flex: 'none',
+            gap: 10,
+            flex: 1,
+            minWidth: 0,
+            padding: '11px 13px',
+            background: 'none',
+            color: 'inherit',
+            cursor: 'pointer',
+            border: 'none',
+            textAlign: 'left',
+            fontFamily: 'inherit',
+            minHeight: 44,
           }}
         >
-          <ChatIcon size={17} />
-          {hasUnread && (
-            <span
-              style={{
-                position: 'absolute',
-                top: -7,
-                right: -7,
-                minWidth: 18,
-                height: 18,
-                borderRadius: 9,
-                background: '#fff',
-                color: 'var(--accent)',
-                border: '2px solid var(--ink)',
-                fontSize: 10,
-                fontWeight: 700,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                padding: '0 3px',
-              }}
-            >
-              {unread}
-            </span>
-          )}
-        </span>
-        <span style={{ flex: 1, minWidth: 0 }}>
-          <b style={{ fontSize: 14, display: 'block' }}>{SALON_NAME}</b>
-          <span data-connected={atComptoir ? 'yes' : 'no'} style={{ fontSize: 11, color: '#cabfb2', display: 'block' }}>
-            {/* Green presence dot lights up when connected to the salon realtime; muted while reconnecting.
-                The "Connecté" state is shown by the dot colour alone — no text label. */}
-            <span style={{ color: atComptoir ? '#3ecf8e' : '#8a8178' }} aria-hidden="true">
-              ●
-            </span>{' '}
-            {onlineCount} en ligne
-          </span>
-        </span>
-        {mentionCollapsed && (
-          // Distinct from the generic unread count: you specifically were @-mentioned.
           <span
+            aria-hidden="true"
             style={{
-              fontSize: 11,
-              fontWeight: 700,
-              background: 'var(--accent)',
+              position: 'relative',
+              width: 30,
+              height: 30,
+              borderRadius: 4,
+              background: hasUnread ? 'var(--bar)' : 'var(--red)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               color: '#fff',
-              border: '2px solid #fff',
-              borderRadius: 5,
-              padding: '2px 8px',
-              whiteSpace: 'nowrap',
+              flex: 'none',
             }}
           >
-            @ Mention
+            <CupIcon size={16} />
+            {hasUnread && (
+              <span
+                style={{
+                  position: 'absolute',
+                  top: -6,
+                  right: -6,
+                  minWidth: 17,
+                  height: 17,
+                  borderRadius: 4,
+                  background: 'var(--bar-text)',
+                  color: 'var(--red-text)',
+                  fontSize: 10,
+                  fontWeight: 700,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '0 3px',
+                }}
+              >
+                {unread}
+              </span>
+            )}
           </span>
-        )}
-        {hasUnread && (
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              background: '#fff',
-              color: 'var(--accent)',
-              border: '2px solid var(--ink)',
-              borderRadius: 5,
-              padding: '2px 8px',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            {unread} nouveau·x
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <b style={{ fontSize: 14, display: 'block', whiteSpace: 'nowrap' }}>{SALON_NAME}</b>
+            {/* The joined+connected state is the dot colour alone — no « Connecté » word (MC-13). */}
+            <span
+              data-connected={atComptoir ? 'yes' : 'no'}
+              style={{ fontSize: 11, color: 'var(--bar-muted)', display: 'flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
+            >
+              <span
+                aria-hidden="true"
+                style={{ width: 7, height: 7, borderRadius: '50%', flex: 'none', background: atComptoir ? 'var(--green)' : 'var(--bar-muted)' }}
+              />
+              {onlineCount} en ligne
+            </span>
           </span>
+          {mentionCollapsed && (
+            // Distinct from the generic unread count: you specifically were @-mentioned.
+            <span style={lightChip}>@ Mention</span>
+          )}
+          {hasUnread && <span style={lightChip}>{unread} nouveau{unread > 1 ? 'x' : ''}</span>}
+        </button>
+
+        {expanded && (
+          <>
+            {/* MC-13 — « Présents »: the roster dropdown, only while the dock is unfolded. */}
+            <SalonRoster
+              blockedIds={blockedIds}
+              onBlocked={(userId) => {
+                setBlockedIds((prev) => new Set(prev).add(userId));
+                // Blocking a present member drops them from the roster count; re-sync the header count
+                // to the server (identical behavior to the roster) so header === roster stays true.
+                refetchOwnMembership();
+              }}
+              membershipVersion={membershipVersion}
+            />
+            {/* Pointer shortcut for the header toggle above (which keyboard users already have). */}
+            <span aria-hidden="true" onClick={toggle} style={{ color: 'var(--bar-muted)', cursor: 'pointer', display: 'inline-flex' }}>
+              <CaretDownIcon size={13} />
+            </span>
+          </>
         )}
-        <span aria-hidden="true" style={{ fontSize: 16, color: '#cabfb2' }}>
-          {expanded ? '▾' : '▴'}
-        </span>
-      </button>
+      </div>
 
       {expanded && (
         <div>
@@ -607,9 +619,9 @@ export default function SalonDock() {
               style={{
                 fontSize: 11,
                 fontWeight: 700,
-                color: 'var(--ink2)',
-                background: 'var(--paper)',
-                borderBottom: '2px solid var(--ink)',
+                color: 'var(--muted)',
+                background: 'var(--surface2)',
+                borderBottom: '1px solid var(--line)',
                 padding: '6px 13px',
                 textAlign: 'center',
               }}
@@ -634,11 +646,11 @@ export default function SalonDock() {
             style={{
               height: 280,
               overflow: 'auto',
-              padding: '13px 15px',
+              padding: 13,
               display: 'flex',
               flexDirection: 'column',
-              gap: 9,
-              background: 'var(--paper)',
+              gap: 10,
+              background: 'var(--surface2)',
             }}
           >
             {feedState === 'loading' &&
@@ -647,18 +659,18 @@ export default function SalonDock() {
                   key={i}
                   aria-hidden="true"
                   className="ep-skeleton-delayed"
-                  style={{ alignSelf: 'flex-start', width: '70%', height: 44, borderRadius: 10, background: 'var(--tone)', opacity: 0.5 }}
+                  style={{ alignSelf: 'flex-start', width: '70%', height: 40, borderRadius: 11, background: 'var(--chip)', opacity: 0.6 }}
                 />
               ))}
 
             {feedState === 'error' && (
-              <p role="alert" style={{ margin: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--accent)', textAlign: 'center' }}>
+              <p role="alert" style={{ margin: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--red-text)', textAlign: 'center' }}>
                 Impossible de charger les messages.
               </p>
             )}
 
             {feedState === 'ready' && visible.length === 0 && !cursor && (
-              <p style={{ margin: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>Soyez le premier à écrire.</p>
+              <p style={{ margin: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--muted2)' }}>Lancez la discussion.</p>
             )}
 
             {/* P-3 — the top of the room: older pages load on scroll, the button is the keyboard path. */}
@@ -671,14 +683,14 @@ export default function SalonDock() {
                   disabled={loadingOlder}
                   style={{
                     alignSelf: 'center',
-                    fontSize: 12,
+                    fontSize: 11,
                     fontWeight: 700,
-                    color: 'var(--accent)',
+                    color: 'var(--red-text)',
                     background: 'none',
                     border: 'none',
                     cursor: loadingOlder ? 'default' : 'pointer',
                     fontFamily: 'inherit',
-                    minHeight: 44,
+                    minHeight: 28,
                     flex: 'none',
                   }}
                 >
@@ -689,11 +701,8 @@ export default function SalonDock() {
 
             {feedState === 'ready' &&
               visible.map((m) => {
-                // R2-A / D-7 (user-approved, 2026-08-02): a DELIBERATE departure from the prototype,
-                // which draws every salon bubble identically (line 2975: flex-start, card fill,
-                // sender name above). Own messages now align RIGHT with the ink fill, like the MC-9
-                // widget and the CS-8 Discussion panel — the room was confusing to read otherwise.
-                // Do not "restore the prototype" here; MC-11's story notes record the same decision.
+                // R2-A / D-7 (user-approved, 2026-08-02): own messages align RIGHT with the ink fill,
+                // like the MC-9 widget — the redesign draws the room the same way (« Vous » above).
                 const mine = m.senderId === myId;
                 return (
                 <div
@@ -709,15 +718,13 @@ export default function SalonDock() {
                     flexDirection: 'column',
                     alignSelf: mine ? 'flex-end' : 'flex-start',
                     alignItems: mine ? 'flex-end' : 'flex-start',
-                    maxWidth: '92%',
-                    gap: 2,
+                    maxWidth: '88%',
+                    gap: 3,
                     opacity: m.pending ? 0.6 : 1,
                   }}
                 >
-                  {/* The side already says the message is mine — repeating my own name above it is noise. */}
-                  {!mine && (
-                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink2)', padding: '0 4px' }}>{m.senderName}</div>
-                  )}
+                  {/* « Vous » above my own bubbles (never my name: the side already says it is mine). */}
+                  <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--muted2)' }}>{mine ? 'Vous' : m.senderName}</div>
                   {/* MC-15: the quote this message answers. A deleted target reads « Message supprimé ». */}
                   {m.replyTo && (
                     <MessageQuote
@@ -728,7 +735,7 @@ export default function SalonDock() {
                   <div
                     style={{
                       display: 'flex',
-                      // Mirrored (D-6): the controls always sit on the side facing the middle of the
+                      // Mirrored (D-6): the « ⋯ » always sits on the side facing the middle of the
                       // thread, which is what makes the menu's placement point AWAY from its bubble.
                       flexDirection: mine ? 'row' : 'row-reverse',
                       alignItems: 'center',
@@ -737,60 +744,61 @@ export default function SalonDock() {
                     }}
                   >
                     {!m.pending && !m.failed && (
-                      <>
-                        {/* The salon room is public: Répondre and J'aime only. canEdit/canDelete are
-                            false BECAUSE the server refuses both here (403) — the omission is the UI
-                            agreeing with the gate, never the gate itself. */}
-                        <MessageActions
-                          authorName={mine ? 'moi' : m.senderName}
-                          canEdit={false}
-                          canDelete={false}
-                          onReply={() =>
-                            setReplyTo({
-                              id: m.id,
-                              senderId: m.senderId,
-                              senderName: m.senderName,
-                              excerpt: m.body.slice(0, MESSAGE_EXCERPT_MAX),
-                              deleted: false,
-                            })
-                          }
-                          placement={mine ? 'left' : 'right'}
-                        />
-                        <MessageLikeToggle
-                          messageId={m.id}
-                          liked={m.likedByMe}
-                          count={m.likeCount}
-                          authorName={mine ? 'moi' : m.senderName}
-                          onToggle={(next) => void toggleLike(m, next)}
-                        />
-                      </>
+                      // The salon room is public: Répondre, Copier and J'aime only. canEdit/canDelete
+                      // are false BECAUSE the server refuses both here (403) — the omission is the UI
+                      // agreeing with the gate, never the gate itself.
+                      <MessageActions
+                        authorName={mine ? 'moi' : m.senderName}
+                        canEdit={false}
+                        canDelete={false}
+                        copyText={m.body}
+                        onReply={() =>
+                          setReplyTo({
+                            id: m.id,
+                            senderId: m.senderId,
+                            senderName: m.senderName,
+                            excerpt: m.body.slice(0, MESSAGE_EXCERPT_MAX),
+                            deleted: false,
+                          })
+                        }
+                        placement={mine ? 'left' : 'right'}
+                      />
                     )}
                     <div
                       className={mentionIds.has(m.id) ? 'ep-mention-flash' : undefined}
                       style={{
                         minWidth: 0,
-                        fontSize: 14,
+                        fontSize: 13,
                         lineHeight: 1.45,
-                        border: '2px solid var(--ink)',
-                        borderRadius: mine ? '10px 10px 3px 10px' : '10px 10px 10px 3px',
-                        padding: '7px 11px',
-                        background: mine ? 'var(--ink)' : 'var(--card)',
-                        color: mine ? 'var(--paper)' : 'var(--ink)',
+                        padding: '9px 11px',
                         overflowWrap: 'anywhere',
+                        ...(mine
+                          ? { background: 'var(--ink)', color: 'var(--paper)', border: '1px solid var(--ink)', borderRadius: '11px 11px 3px 11px' }
+                          : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
                       }}
                     >
                       {m.body}
                     </div>
                   </div>
+                  {!m.pending && !m.failed && (
+                    <MessageLikeToggle
+                      messageId={m.id}
+                      liked={m.likedByMe}
+                      count={m.likeCount}
+                      authorName={mine ? 'moi' : m.senderName}
+                      onToggle={(next) => void toggleLike(m, next)}
+                    />
+                  )}
                   {m.failed && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 4px' }}>
-                      <span role="alert" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span role="alert" style={{ fontSize: 11, color: 'var(--red-text)', fontWeight: 700 }}>
                         {"Échec de l'envoi"}
                       </span>
                       <button
                         type="button"
                         onClick={() => retry(m)}
-                        style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'none', border: '2px solid var(--accent)', borderRadius: 5, padding: '2px 8px', cursor: 'pointer', fontFamily: 'inherit' }}
+                        className="ep-btn-compact ep-btn-compact--secondary"
+                        style={{ fontSize: 11, padding: '2px 8px', minHeight: 24 }}
                       >
                         Réessayer
                       </button>
@@ -807,25 +815,8 @@ export default function SalonDock() {
             <button
               type="button"
               onClick={scrollToNewest}
-              style={{
-                position: 'absolute',
-                left: '50%',
-                bottom: 12,
-                transform: 'translateX(-50%)',
-                zIndex: 1,
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: 'var(--accent)',
-                color: '#fff',
-                border: '2px solid var(--ink)',
-                borderRadius: 999,
-                padding: '9px 16px',
-                cursor: 'pointer',
-                boxShadow: '2px 2px 0 var(--shadow)',
-                whiteSpace: 'nowrap',
-                fontFamily: 'inherit',
-                minHeight: 40,
-              }}
+              className="ep-btn-compact ep-btn-compact--primary"
+              style={{ ...feedPill, border: 'none' }}
             >
               ↓ Nouvelle mention
             </button>
@@ -840,10 +831,10 @@ export default function SalonDock() {
                 margin: 0,
                 fontSize: 11,
                 fontWeight: 700,
-                color: 'var(--ink2)',
-                background: 'var(--card)',
-                border: '2px solid var(--ink)',
-                borderRadius: 8,
+                color: 'var(--muted)',
+                background: 'var(--surface)',
+                border: '1px solid var(--line)',
+                borderRadius: 4,
                 padding: '6px 9px',
                 textAlign: 'center',
               }}
@@ -851,50 +842,23 @@ export default function SalonDock() {
               Le message d’origine n’est pas chargé.
             </p>
           ) : !atBottom ? (
-            <button
-              type="button"
-              onClick={scrollToNewest}
-              style={{
-                position: 'absolute',
-                left: '50%',
-                bottom: 12,
-                transform: 'translateX(-50%)',
-                zIndex: 1,
-                fontSize: 12.5,
-                fontWeight: 700,
-                background: 'var(--card)',
-                color: 'var(--ink)',
-                border: '2px solid var(--ink)',
-                borderRadius: 999,
-                padding: '9px 16px',
-                cursor: 'pointer',
-                boxShadow: '2px 2px 0 var(--shadow)',
-                whiteSpace: 'nowrap',
-                fontFamily: 'inherit',
-                minHeight: 40,
-              }}
-            >
+            <button type="button" onClick={scrollToNewest} className="ep-btn-compact ep-btn-compact--secondary" style={feedPill}>
               ↓ Aller au plus récent
             </button>
           ) : null}
           </div>
 
           {!isMember ? (
-            <div style={{ padding: '14px 15px', borderTop: '3px solid var(--ink)', textAlign: 'center', background: 'var(--card)' }}>
-              <div style={{ fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5, marginBottom: 10 }}>
+            <div style={{ padding: '14px 13px', borderTop: '1px solid var(--line)', textAlign: 'center' }}>
+              <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, marginBottom: 10 }}>
                 Rejoignez <b style={{ color: 'var(--ink)' }}>Le Comptoir</b> pour discuter avec la communauté.
               </div>
-              <button
-                type="button"
-                onClick={join}
-                className="ep-btn-primary"
-                style={{ fontSize: 14, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 8, padding: '10px 22px', cursor: 'pointer', boxShadow: '3px 3px 0 var(--shadow)', fontFamily: 'inherit', minHeight: 44 }}
-              >
+              <button type="button" onClick={join} className="ep-btn-primary" style={{ minHeight: 40 }}>
                 ＋ Rejoindre le salon
               </button>
             </div>
           ) : (
-            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '11px 13px', borderTop: '3px solid var(--ink)', background: 'var(--card)' }}>
+            <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, padding: '10px 13px', borderTop: '1px solid var(--line)' }}>
               {/* MC-15: the message being answered, wrapping above the input rather than squeezing it. */}
               {replyTo && (
                 <MessageQuote reply={replyTo} variant="composer" onCancel={() => setReplyTo(null)} />
@@ -914,15 +878,14 @@ export default function SalonDock() {
                     margin: 0,
                     padding: 0,
                     listStyle: 'none',
-                    background: 'var(--card)',
-                    border: '3px solid var(--ink)',
-                    borderRadius: 10,
-                    boxShadow: '4px 4px 0 var(--shadow)',
+                    background: 'var(--surface)',
+                    border: '1px solid var(--ink)',
+                    borderRadius: 4,
                     zIndex: 2,
                   }}
                 >
                   {filteredMentions.length === 0 ? (
-                    <li style={{ fontSize: 13, color: 'var(--ink2)', padding: '8px 11px' }}>Personne d&apos;autre en ligne</li>
+                    <li style={{ fontSize: 13, color: 'var(--muted2)', padding: '8px 13px' }}>Personne d&apos;autre en ligne</li>
                   ) : (
                     filteredMentions.map((u, i) => (
                       <li
@@ -936,11 +899,11 @@ export default function SalonDock() {
                         }}
                         style={{
                           fontSize: 13,
-                          fontWeight: 700,
-                          padding: '8px 11px',
+                          padding: '8px 13px',
                           cursor: 'pointer',
-                          color: i === activeIdx ? '#fff' : 'var(--ink)',
-                          background: i === activeIdx ? 'var(--accent)' : 'transparent',
+                          color: 'var(--ink)',
+                          background: i === activeIdx ? 'var(--surface2)' : 'transparent',
+                          fontWeight: i === activeIdx ? 700 : 400,
                         }}
                       >
                         {u.name}
@@ -963,23 +926,25 @@ export default function SalonDock() {
                   updateMention(e.target.value, e.target.selectionStart ?? e.target.value.length);
                 }}
                 onKeyDown={onInputKeyDown}
-                placeholder="Votre message…"
-                style={{ flex: 1, minWidth: 0, border: '2px solid var(--ink)', borderRadius: 8, padding: '9px 12px', fontSize: 14, fontFamily: 'inherit', background: 'var(--card)', color: 'var(--ink)', boxSizing: 'border-box', outline: 'none' }}
+                placeholder="Écrire au Comptoir…"
+                className="ep-input"
+                style={{ flex: '1 1 150px', width: 'auto', minWidth: 20, padding: '7px 11px', fontSize: 12 }}
               />
               <button
                 type="button"
                 onClick={send}
-                className="ep-btn-primary"
-                style={{ fontSize: 14, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 8, padding: '9px 15px', cursor: 'pointer', boxShadow: '2px 2px 0 var(--shadow)', whiteSpace: 'nowrap', fontFamily: 'inherit', minHeight: 44 }}
+                className="ep-btn-compact ep-btn-compact--secondary msg-tap"
+                style={{ borderColor: 'var(--ink)', fontSize: 12, padding: '7px 13px', whiteSpace: 'nowrap' }}
               >
                 Envoyer
               </button>
+              {/* Not drawn by the redesign, but the only way out of the room (MC-13). */}
               <button
                 type="button"
                 onClick={leave}
                 title="Quitter le salon"
-                className="ep-salon-leave ep-btn-danger-outline"
-                style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 8, padding: '9px 12px', cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit', minHeight: 44 }}
+                className="ep-btn-danger-outline msg-tap"
+                style={{ fontSize: 12, padding: '7px 10px', whiteSpace: 'nowrap' }}
               >
                 Quitter
               </button>
@@ -988,21 +953,18 @@ export default function SalonDock() {
         </div>
       )}
     </div>
-
-      {/* MC-13 — Comptoir roster: a user-icon button to the right of the dock (outside the thread)
-          toggling the members list. Shown only when the dock is UNFOLDED (hidden while collapsed). */}
-      {expanded && (
-        <SalonRoster
-          blockedIds={blockedIds}
-          onBlocked={(userId) => {
-            setBlockedIds((prev) => new Set(prev).add(userId));
-            // Blocking a present member drops them from the roster count; re-sync the header count to the
-            // server (identical behavior to the roster) so header === roster stays true.
-            refetchOwnMembership();
-          }}
-          membershipVersion={membershipVersion}
-        />
-      )}
     </div>
   );
 }
+
+// The two floating feed pills (scroll-to-newest / new mention), centred over the feed's bottom.
+const feedPill: React.CSSProperties = {
+  position: 'absolute',
+  left: '50%',
+  bottom: 12,
+  transform: 'translateX(-50%)',
+  zIndex: 1,
+  borderRadius: 999,
+  padding: '7px 14px',
+  whiteSpace: 'nowrap',
+};

@@ -1,13 +1,13 @@
 import type { ComponentType, CSSProperties } from 'react';
 import type { NotifType, NotificationItem } from '@encre-et-plume/shared';
-import { CheckIcon, CircleDotIcon, FlagIcon, HeartIcon, MailIcon, PenIcon, UserIcon, WarningIcon, XIcon } from '../components/icons';
+import { CheckIcon, DiamondIcon, GearIcon, HeartIcon, MailIcon, PenIcon, UserIcon, WarningIcon } from '../components/icons';
 
 // French label composer per notification type (single source of truth on web)
 export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   message:          (n) => `${n} vous a envoyé un message`,
   application:      (n) => `${n} a postulé à votre projet`,
   report:           ()  => 'Nouveau signalement à traiter',
-  invitation:       (n) => `${n} vous a invité·e à collaborer`,
+  invitation:       (n) => `${n} vous invite à collaborer`,
   project_activity: (n) => `${n} a mis à jour le projet`,
   release:          ()  => 'Nouveau chapitre disponible',
   like:             (n) => `${n} a aimé votre planche`,
@@ -21,27 +21,28 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   // F-14: system notification (e.g. export ready)
   system:           ()  => 'Notification système',
   // MC-12: the group creator removed you from a group
-  group_removed:    (n) => `${n} vous a retiré·e d'un groupe`,
+  group_removed:    (n) => `Vous ne faites plus partie d'un groupe de ${n}`,
   // CS-2: mentioned via @name in a card comment (fallback when message override is absent)
-  mention:          (n) => `${n} vous a mentionné·e dans un commentaire`,
+  mention:          (n) => `${n} vous mentionne dans un commentaire`,
 };
 
-// Icon component per notification type (SVG icon set — no emojis in the UI)
+// Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
+// ✉ invitations/messages, ♥ reactions, ◆ candidatures + sorties, ✎ project work, ⚙ system.
 export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?: CSSProperties }>> = {
   message:          MailIcon,
   application:      PenIcon,
   report:           WarningIcon,
   invitation:       MailIcon,
   project_activity: PenIcon,
-  release:          FlagIcon,
+  release:          DiamondIcon,
   like:             HeartIcon,
   comment:          PenIcon,
-  application_accepted: CheckIcon,
-  application_rejected: XIcon,
+  application_accepted: DiamondIcon,
+  application_rejected: DiamondIcon,
   // MC-8: connection lifecycle
   connection_request:  UserIcon,
   connection_accepted: CheckIcon,
-  system:           CircleDotIcon,
+  system:           GearIcon,
   // MC-12: kicked from a group
   group_removed:    UserIcon,
   // CS-2: comment mention

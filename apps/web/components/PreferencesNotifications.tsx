@@ -1,8 +1,9 @@
 'use client';
 
-// F-15: "Préférences de notification" — 5-category × 2-channel matrix.
-// Mandatory categories (account, moderation) are shown locked ("Toujours envoyé").
-// Optimistic toggle: flip local state → PATCH → toast on success, revert on error.
+// F-15: "Préférences de notification" — one row per category, two channel switches each.
+// P14 redesign: a zebra row per category (label + a hint that spells out where it is delivered), the
+// controls on the right. Mandatory categories (account, moderation) read « Toujours envoyé ».
+// Optimistic toggle: flip local state → PATCH → status on success, revert on error.
 
 import { useEffect, useRef, useState } from 'react';
 import { NOTIFICATION_TYPES } from '@encre-et-plume/shared';
@@ -11,6 +12,14 @@ import { getNotificationPreferences, updateNotificationPreferences } from '../li
 import OnBrandSwitch from './form/OnBrandSwitch';
 
 type StatusMsg = { kind: 'success' | 'error'; text: string };
+
+/** The redesign's hint line, derived from the real channel pair. */
+function channelHint(inApp: boolean, email: boolean): string {
+  if (inApp && email) return 'Sur le site et par e-mail';
+  if (inApp) return 'Sur le site seulement';
+  if (email) return 'Par e-mail seulement';
+  return 'Aucune notification';
+}
 
 export default function PreferencesNotifications() {
   const [rows, setRows] = useState<NotificationPreferenceRow[] | null>(null);
@@ -60,27 +69,16 @@ export default function PreferencesNotifications() {
 
   if (loading) {
     return (
-      <div aria-busy="true" style={{ padding: '12px 0' }}>
+      <div aria-busy="true">
         {NOTIFICATION_TYPES.map((m) => (
-          <div
-            key={m.type}
-            className="ep-skeleton-delayed"
-            aria-hidden="true"
-            style={{
-              height: 64,
-              background: 'var(--tone)',
-              borderRadius: 6,
-              marginBottom: 12,
-              opacity: 0.5,
-            }}
-          />
+          <div key={m.type} className="ep-set-skel ep-skeleton-delayed" aria-hidden="true" />
         ))}
       </div>
     );
   }
 
   return (
-    <div>
+    <>
       {/* aria-live region for toast announcements */}
       <div
         aria-live="polite"
@@ -90,157 +88,62 @@ export default function PreferencesNotifications() {
         {status?.text}
       </div>
 
-      {/* Inline status / error notice */}
       {status && (
-        <div
+        <p
           role={status.kind === 'error' ? 'alert' : 'status'}
-          style={{
-            fontSize: 13,
-            fontWeight: 600,
-            color: status.kind === 'error' ? 'var(--accent)' : 'var(--ink)',
-            background: status.kind === 'error' ? 'var(--accent-soft)' : 'var(--paper)',
-            border: `1.5px solid ${status.kind === 'error' ? 'var(--accent)' : 'var(--border)'}`,
-            borderRadius: 6,
-            padding: '8px 12px',
-            marginBottom: 16,
-          }}
+          className={status.kind === 'error' ? 'ep-set-note ep-set-note--error' : 'ep-set-note'}
         >
           {status.text}
-        </div>
+        </p>
       )}
-
-      {/* Channel header row — only on larger screens (handled by column layout) */}
-      <div
-        aria-hidden="true"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1fr auto auto',
-          gap: '0 24px',
-          paddingBottom: 8,
-          borderBottom: '1.5px solid var(--border)',
-          marginBottom: 8,
-          fontSize: 11,
-          fontWeight: 700,
-          letterSpacing: '0.08em',
-          textTransform: 'uppercase',
-          color: 'var(--ink2)',
-        }}
-        className="ep-pref-header"
-      >
-        <span>Catégorie</span>
-        <span style={{ minWidth: 80, textAlign: 'center' }}>Dans l&apos;app</span>
-        <span style={{ minWidth: 80, textAlign: 'center' }}>E-mail</span>
-      </div>
 
       {NOTIFICATION_TYPES.map((meta) => {
         const row = rows?.find((r) => r.type === meta.type);
         const inApp = row?.inApp ?? meta.defaultInApp;
         const email = row?.email ?? meta.defaultEmail;
+        const current = row ?? { type: meta.type, group: meta.group, mandatory: false, inApp, email };
+        const titleId = `pref-${meta.type}-title`;
 
         return (
-          <fieldset
-            key={meta.type}
-            style={{
-              border: 'none',
-              padding: 0,
-              margin: '0 0 4px',
-              display: 'grid',
-              gridTemplateColumns: '1fr auto auto',
-              gap: '0 24px',
-              alignItems: 'center',
-              minHeight: 48,
-              borderBottom: '1px solid var(--tone)',
-            }}
-            className="ep-pref-row"
-          >
-            <legend
-              style={{
-                float: 'left',
-                fontSize: 14,
-                fontWeight: 600,
-                color: 'var(--ink)',
-                padding: '10px 0',
-                lineHeight: 1.3,
-              }}
-            >
-              {meta.group}
-            </legend>
-
-            {meta.mandatory ? (
-              <>
-                {/* Spacer to hold column alignment */}
-                <span style={{ minWidth: 80, textAlign: 'center' }} />
-                <span
-                  style={{
-                    minWidth: 80,
-                    textAlign: 'center',
-                    fontSize: 11,
-                    fontWeight: 700,
-                    letterSpacing: '0.06em',
-                    textTransform: 'uppercase',
-                    color: 'var(--ink2)',
-                    padding: '10px 0',
-                  }}
-                >
-                  Toujours envoyé
-                </span>
-              </>
-            ) : (
-              <>
-                {/* Dans l'app toggle */}
-                <Switch
-                  id={`${meta.type}-inapp`}
-                  label={`${meta.group} — Dans l'app`}
-                  checked={inApp}
-                  onToggle={() => void handleToggle(row ?? { type: meta.type, group: meta.group, mandatory: false, inApp, email }, 'in_app')}
-                />
-                {/* E-mail toggle */}
-                <Switch
-                  id={`${meta.type}-email`}
-                  label={`${meta.group} — E-mail`}
-                  checked={email}
-                  onToggle={() => void handleToggle(row ?? { type: meta.type, group: meta.group, mandatory: false, inApp, email }, 'email')}
-                />
-              </>
-            )}
-          </fieldset>
+          <div key={meta.type} role="group" aria-labelledby={titleId} className="ep-set-row">
+            <span className="ep-set-text">
+              <b id={titleId} className="ep-set-title">
+                {meta.group}
+              </b>
+              {!meta.mandatory && <span className="ep-set-desc">{channelHint(inApp, email)}</span>}
+            </span>
+            <span className="ep-set-ctl">
+              {meta.mandatory ? (
+                <span className="ep-set-fact">Toujours envoyé</span>
+              ) : (
+                <>
+                  {/* The caption names the channel on screen; the switch carries the full name. */}
+                  <span className="ep-set-chan">
+                    <span aria-hidden="true">Site</span>
+                    <OnBrandSwitch
+                      id={`${meta.type}-inapp`}
+                      label={`${meta.group}, dans l'app`}
+                      checked={inApp}
+                      onChange={() => void handleToggle(current, 'in_app')}
+                      hideLabel
+                    />
+                  </span>
+                  <span className="ep-set-chan">
+                    <span aria-hidden="true">E-mail</span>
+                    <OnBrandSwitch
+                      id={`${meta.type}-email`}
+                      label={`${meta.group}, e-mail`}
+                      checked={email}
+                      onChange={() => void handleToggle(current, 'email')}
+                      hideLabel
+                    />
+                  </span>
+                </>
+              )}
+            </span>
+          </div>
         );
       })}
-
-      <style>{`
-        @media (max-width: 480px) {
-          .ep-pref-header { display: none; }
-          .ep-pref-row {
-            grid-template-columns: 1fr;
-            gap: 8px;
-            padding: 8px 0;
-          }
-          .ep-pref-row legend { padding: 0; }
-          .ep-pref-switch-wrap { min-width: unset; justify-content: flex-start; gap: 8px; }
-        }
-      `}</style>
-    </div>
-  );
-}
-
-// ─── Switch sub-component ─────────────────────────────────────────────────────
-
-function Switch({ id, label, checked, onToggle }: { id: string; label: string; checked: boolean; onToggle: () => void }) {
-  return (
-    <div
-      style={{
-        minWidth: 80,
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 4,
-        padding: '6px 0',
-      }}
-      className="ep-pref-switch-wrap"
-    >
-      {/* The shared control (user, 2026-08-01): accent-red when on, compact track. The column
-          heading already names it on screen, so only the accessible name is carried here. */}
-      <OnBrandSwitch id={id} label={label} checked={checked} onChange={onToggle} hideLabel />
-    </div>
+    </>
   );
 }

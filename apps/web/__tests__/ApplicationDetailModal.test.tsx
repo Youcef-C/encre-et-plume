@@ -52,7 +52,7 @@ describe('ApplicationDetailModal (MC-6 view)', () => {
     const img = screen.getByRole('link', { name: /Voir l'échantillon 1/ });
     expect(img).toHaveAttribute('href', 'https://cdn/img.jpg');
     expect(img).toHaveAttribute('target', '_blank');
-    expect(screen.getByRole('link', { name: /Ouvrir le document 2/ })).toHaveTextContent(/PDF · 500,0 Ko/);
+    expect(screen.getByRole('link', { name: /Ouvrir le document 2/ })).toHaveTextContent(/PDF 500,0 Ko/);
   });
 
   it('shows a fallback when there is no message', async () => {

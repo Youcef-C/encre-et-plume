@@ -91,8 +91,8 @@ describe('RankingService', () => {
     const result = await service.getAllTime(undefined, RANKING_LIMIT);
 
     expect(result).toEqual([
-      { id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', is18plus: false },
-      { id: 'w2', slug: 'lames-de-brume', rank: 2, title: 'Lames de Brume', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', is18plus: false },
+      { id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', is18plus: false },
+      { id: 'w2', slug: 'lames-de-brume', rank: 2, title: 'Lames de Brume', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', is18plus: false },
     ]);
   });
 
@@ -154,7 +154,7 @@ describe('RankingService', () => {
       const result = await service.getByCategory('mangas', RANKING_LIMIT);
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { format: 'Manga' }, orderBy: RANKING_ORDER_BY, take: RANKING_LIMIT, include: WORK_META_INCLUDE });
-      expect(result).toEqual([{ rank: 1, id: 'w1', title: 'Néon Sutra', meta: 'Léa Bernard × Hugo Duval · 24 ch.', cover: null, href: '/oeuvre/neon-sutra', is18plus: false }]);
+      expect(result).toEqual([{ rank: 1, id: 'w1', title: 'Néon Sutra', meta: 'Léa Bernard × Hugo Duval, 24 ch.', cover: null, href: '/oeuvre/neon-sutra', is18plus: false }]);
     });
 
     it('romans: queries Work with format Roman', async () => {
@@ -175,7 +175,7 @@ describe('RankingService', () => {
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: RANKING_LIMIT,
       });
-      expect(result).toEqual([{ rank: 1, id: 'illus-1', title: 'Pluie de Néons', meta: 'Yuki Moreau · Couvertures · 12401 ♥', cover: 'https://cdn/illus.jpg', href: '/illustration/illus-1', is18plus: false }]);
+      expect(result).toEqual([{ rank: 1, id: 'illus-1', title: 'Pluie de Néons', meta: 'Yuki Moreau, Couvertures, 12401 ♥', cover: 'https://cdn/illus.jpg', href: '/illustration/illus-1', is18plus: false }]);
     });
 
     it('createurs: queries Profile with a creator role, ordered by trendingScore desc, id asc, and maps to RankingEntry', async () => {
@@ -189,7 +189,7 @@ describe('RankingService', () => {
         take: RANKING_LIMIT,
         include: { account: true },
       });
-      expect(result).toEqual([{ rank: 1, id: 'acc-1', title: 'Yuki Moreau', meta: 'Dessinateur·rice', cover: null, href: '/dr1-yuki-moreau', is18plus: false }]);
+      expect(result).toEqual([{ rank: 1, id: 'acc-1', title: 'Yuki Moreau', meta: 'Dessin', cover: null, href: '/dr1-yuki-moreau', is18plus: false }]);
     });
 
     it('createurs: excludes zero-trendingScore profiles via the where-filter (real DB won\'t return them)', async () => {

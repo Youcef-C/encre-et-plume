@@ -1,0 +1,17 @@
+/* P20 Collection (manage view + its modals) — page-specific responsive rules. */
+
+/* Dense modal/form buttons keep the redesign's 12px size on desktop, ≥44px tap targets on a phone. */
+@media (max-width: 560px) {
+  .ep-tap44 { min-height: 44px; }
+}
+
+/* « Ajouter des illustrations » picker grid: 4 columns as drawn, 3 on a phone. */
+.ep-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px;
+}
+@media (max-width: 400px) {
+  .ep-pick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.ep-pick-tile:hover .ep-pick-thumb { border-color: var(--ink) !important; }

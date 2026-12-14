@@ -343,7 +343,7 @@ test.describe('CS-2 card-modal — multi-member project (ASSIGNÉ À + @mention 
   test('MM-E2: the collaborator receives an assignment notification', async ({ page }) => {
     await login(page, COLLAB_EMAIL);
     await page.goto('/notifications');
-    await expect(page.getByText(`Vous avez été assigné·e à « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(`Nouvelle assignation : « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
   });
 
   test('MM-E3: unassigning the collaborator notifies them of the removal', async ({ page }) => {
@@ -359,7 +359,7 @@ test.describe('CS-2 card-modal — multi-member project (ASSIGNÉ À + @mention 
 
     await login(page, COLLAB_EMAIL);
     await page.goto('/notifications');
-    await expect(page.getByText(`Vous avez été retiré·e de « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(`Assignation retirée : « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
   });
 
   test('MM-E4: @name mention in a comment notifies the mentioned member', async ({ page }) => {
@@ -378,7 +378,7 @@ test.describe('CS-2 card-modal — multi-member project (ASSIGNÉ À + @mention 
 
     await login(page, COLLAB_EMAIL);
     await page.goto('/notifications');
-    await expect(page.getByText(`Vous avez été mentionné·e sur « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(`Nouvelle mention sur « ${cardTitle} »`)).toBeVisible({ timeout: 10_000 });
   });
 
   test('MM-E5: comment authz — a member can delete their own comment; a non-author member has no edit/delete; the owner can delete any comment', async ({ page, browser }) => {

@@ -1,8 +1,11 @@
 'use client';
 
-// MC-10 — shared "Bloquer {name} ?" confirmation modal, opened from the three block surfaces
-// (profile overflow, DM thread header, contact row). Focus-trapped dialog with the story's
+// MC-10 — shared "Bloquer {name} ?" confirmation modal, opened from the block surfaces (profile
+// overflow, DM thread header, contact row, Comptoir roster). Focus-trapped dialog with the story's
 // verbatim effects copy. Modal mechanics copied from InviteModal (the codebase's canonical modal).
+// Look: the redesign's small confirm (P13 « Menu ⋯ › Bloquer »): tracked Anton title + ✕, muted body,
+// surface2 footer with two equal buttons. The story's own effects copy is kept over the redesign's
+// wording (it states what the block actually does).
 import { useEffect, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import type { ApiError } from '@encre-et-plume/shared';
@@ -31,16 +34,7 @@ function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivEle
   }
 }
 
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+const footerBtn: React.CSSProperties = { flex: 1, fontSize: 12, padding: 9, minHeight: 40 };
 
 export default function BlockConfirmModal({
   user,
@@ -106,14 +100,15 @@ export default function BlockConfirmModal({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
         style={{
-          width: 440,
+          width: 340,
           maxWidth: '100%',
           maxHeight: 'calc(100dvh - 48px)',
           overflowY: 'auto',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
+          background: 'var(--surface)',
+          color: 'var(--ink)',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
+          outline: 'none',
         }}
       >
         <div
@@ -121,33 +116,30 @@ export default function BlockConfirmModal({
             display: 'flex',
             alignItems: 'center',
             gap: 11,
-            padding: '15px 18px',
-            borderBottom: '3px solid var(--ink)',
+            padding: '11px 14px',
+            borderBottom: '1px solid var(--line)',
           }}
         >
-          <div
-            id={titleId}
-            style={{ fontFamily: 'var(--font-display)', fontSize: 19, textTransform: 'uppercase', lineHeight: 1 }}
-          >
+          <div id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
             Bloquer {user.name} ?
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
+            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 0, minWidth: 28, minHeight: 28, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
           >
-            <XIcon size={18} />
+            <XIcon size={14} />
           </button>
         </div>
 
-        <div style={{ padding: '16px 18px' }}>
-          <p style={{ fontSize: 14, lineHeight: 1.55, margin: 0, color: 'var(--ink)' }}>
+        <div style={{ padding: '13px 14px' }}>
+          <p style={{ fontSize: 12, lineHeight: 1.55, margin: 0, color: 'var(--muted)' }}>
             Cette personne ne pourra plus vous envoyer de messages, d&apos;invitations ni de demandes de
             contact. Vous ne verrez plus ses commentaires.
           </p>
           {error && (
-            <p id={errorId} role="alert" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '12px 0 0' }}>
+            <p id={errorId} role="alert" style={{ fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: '12px 0 0' }}>
               {error}
             </p>
           )}
@@ -156,11 +148,10 @@ export default function BlockConfirmModal({
         <div
           style={{
             display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 10,
-            padding: '14px 18px',
-            borderTop: '3px solid var(--ink)',
-            background: 'var(--paper)',
+            gap: 7,
+            padding: '11px 14px',
+            borderTop: '1px solid var(--line)',
+            background: 'var(--surface2)',
           }}
         >
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
@@ -171,11 +162,8 @@ export default function BlockConfirmModal({
             onClick={() => void handleBlock()}
             disabled={pending}
             aria-describedby={error ? errorId : undefined}
-            className="ep-btn-primary"
-            style={{
-              ...footerBtn,
-              opacity: pending ? 0.6 : 1,
-            }}
+            className="ep-btn-danger"
+            style={footerBtn}
           >
             {pending ? 'Blocage…' : 'Bloquer'}
           </button>

@@ -67,7 +67,7 @@ describe('ContactClient', () => {
     const mailto = screen.getByRole('link', { name: /support@encre-et-plume\.fr/i });
     expect(mailto).toHaveAttribute('href', 'mailto:support@encre-et-plume.fr');
     expect(screen.getByText(/48 h ouvrées/i)).toBeInTheDocument();
-    expect(screen.getByText(/bouton « Signaler »/i)).toBeInTheDocument();
+    expect(screen.getByText(/bouton Signaler/i)).toBeInTheDocument();
   });
 
   it('renders the 4 French category labels in a labelled select', async () => {
@@ -128,8 +128,25 @@ describe('ContactClient', () => {
     renderContact(null);
     await pickSujet(user, 'Signaler un bug');
     const panel = await screen.findByTestId('bug-context');
-    expect(within(panel).getByText(/navigator|jsdom/i)).toBeInTheDocument();
-    expect(within(panel).getByText(/req-abc-123/)).toBeInTheDocument();
+    // P15 « Joint automatiquement » chips; each chip carries the full captured value as its tooltip.
+    expect(within(panel).getByText(/^Page : \//)).toBeInTheDocument();
+    expect(within(panel).getByText('Navigateur').closest('[title]')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/navigator|jsdom/i),
+    );
+    expect(within(panel).getByText('Identifiant').closest('[title]')).toHaveAttribute('title', 'req-abc-123');
+  });
+
+  it('the FAQ search and the topics filter the questions', async () => {
+    const user = userEvent.setup();
+    renderContact();
+    await user.type(screen.getByRole('searchbox', { name: 'Chercher dans l’aide' }), 'planches');
+    expect(screen.getByText('Quel format pour mes planches ?')).toBeInTheDocument();
+    expect(screen.queryByText('Comment quitter un projet ?')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tout afficher' }));
+    await user.click(screen.getByRole('button', { name: 'Voir les articles : Compte et sécurité' }));
+    expect(screen.getByText('Où gérer ma connexion, mes données et mes blocages ?')).toBeInTheDocument();
+    expect(screen.queryByText('Quel format pour mes planches ?')).not.toBeInTheDocument();
   });
 
   it('bug mode: "Retirer" drops that field from the submitted context', async () => {
@@ -180,7 +197,7 @@ describe('ContactClient', () => {
     resolve({ ok: true });
 
     expect(
-      await screen.findByText('Message envoyé — nous vous répondrons par e-mail.'),
+      await screen.findByText('Message envoyé. Nous vous répondrons par e-mail.'),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /nouveau message/i }));

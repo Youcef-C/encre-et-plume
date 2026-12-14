@@ -15,6 +15,10 @@ vi.mock('next/link', () => ({
 
 import CollectionCardsGrid from '../components/galerie/CollectionCardsGrid';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const cards: CollectionCard[] = [
   { id: 'w1', slug: 'carnet-d-encre', title: "Carnet d'Encre", cover: null, count: 3, artistName: 'Yuki Moreau', likeCount: 1200 },
   { id: 'w2', slug: 'nuits-blanches', title: 'Nuits Blanches', cover: 'https://cdn/x.jpg', count: 1, artistName: 'Léo Sato', likeCount: 4 },
@@ -27,9 +31,9 @@ describe('CollectionCardsGrid (DR-12 iter2 FE-8)', () => {
     const link = screen.getByRole('link', { name: /Carnet d'Encre/ });
     expect(link).toHaveAttribute('href', '/oeuvre/carnet-d-encre');
     expect(screen.getByText('Yuki Moreau')).toBeInTheDocument();
-    expect(screen.getByText('3 illustrations · collection')).toBeInTheDocument();
+    expect(screen.getByText(partsText(/^3 illustrations collection /))).toBeInTheDocument();
     // singular
-    expect(screen.getByText('1 illustration · collection')).toBeInTheDocument();
+    expect(screen.getByText(partsText(/^1 illustration collection /))).toBeInTheDocument();
   });
 
   it('shows each collection\'s ♥ like count (consistent with the Catalogue/Galerie cards)', () => {

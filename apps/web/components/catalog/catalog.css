@@ -1,0 +1,94 @@
+/* DR-2 Découvrir — redesign (Plateforme - Ecrans, p1) layout, mobile-first.
+   Desktop (>1000px) is the 1280 frame: 236px filter aside · flexible catalogue column · 250px rail.
+   At <=1000px the aside and the rail stack above / below the results and the checklists flow into
+   columns so the filters stay short. The cover grid is the redesign's 5 columns from 760px up
+   (desktop catalogue column and tablet), then 4 / 3 / 2 down to the phone. */
+.ep-decouvrir {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 16px;
+}
+.ep-decouvrir-sidebar,
+.ep-decouvrir-rail {
+  width: 100%;
+}
+.ep-decouvrir-head {
+  flex-wrap: wrap;
+}
+.ep-decouvrir-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+@media (min-width: 480px) {
+  .ep-decouvrir-grid { grid-template-columns: repeat(3, 1fr); }
+}
+@media (min-width: 640px) {
+  .ep-decouvrir-grid { grid-template-columns: repeat(4, 1fr); }
+}
+@media (min-width: 760px) {
+  .ep-decouvrir-grid { grid-template-columns: repeat(5, 1fr); }
+}
+.ep-decouvrir-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 7px 12px;
+}
+.ep-decouvrir-span {
+  grid-column: 1 / -1;
+}
+
+/* GenreSuggestInput is shared (profile tags) and paints its own inline look; inside the ÉTIQUETTES
+   group it takes the redesign field look instead (surface2 fill, 1px line, full width). */
+.ep-decouvrir-genre-field > div {
+  display: block !important;
+}
+.ep-decouvrir-genre-field input {
+  width: 100% !important;
+  box-sizing: border-box;
+  border: 1px solid var(--line) !important;
+  background: var(--surface2) !important;
+  padding: 9px 11px !important;
+  font-size: 12px !important;
+}
+.ep-decouvrir-genre-field input:focus {
+  border-color: var(--ink) !important;
+}
+
+.ep-decouvrir-cta {
+  display: inline-block;
+}
+
+@media (min-width: 1001px) {
+  .ep-decouvrir {
+    flex-direction: row;
+    align-items: flex-start;
+    padding: 24px;
+  }
+  .ep-decouvrir-sidebar {
+    width: 236px;
+  }
+  .ep-decouvrir-rail {
+    width: 250px;
+  }
+  .ep-decouvrir-options {
+    display: flex;
+    flex-direction: column;
+  }
+}
+
+/* Phone: every control reaches a 44px tap target. */
+@media (max-width: 560px) {
+  .ep-decouvrir button,
+  .ep-decouvrir-sidebar label,
+  .ep-decouvrir-genre-field input,
+  .ep-decouvrir-tap {
+    min-height: 44px;
+  }
+  .ep-decouvrir-cta {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}

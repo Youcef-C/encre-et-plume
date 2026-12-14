@@ -6,9 +6,16 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { chapterTotalPages } from './chapter-pagination';
+import { S3StorageService } from '../media/s3-storage.service';
 
 /** F-23 B10: one read per visitor per chapter per 30 minutes. */
 const READ_DEDUPE_S = 1800;
+
+/** Studio 5F — a published planche's private project-asset key is signed per open. The chapter is fetched
+ *  once and paginated client-side, so the URL must outlive a slow read.
+ *  ponytail: signed private keys; copy published planches to public CDN objects (cacheable, no expiry)
+ *  when reader traffic makes signing per open the bottleneck. */
+const READER_SIGNED_URL_TTL_S = 3600;
 
 /**
  * DR-4 reader "Lecteur". Public, no guard — mirrors WorksController (anonymous visitors read
@@ -22,6 +29,7 @@ export class ReaderService {
     private readonly ageGate: AgeGateService,
     private readonly redis: RedisService,
     private readonly analytics: AnalyticsService,
+    private readonly s3: S3StorageService,
   ) {}
 
   async getPages(
@@ -91,7 +99,15 @@ export class ReaderService {
     const planches = await this.prisma.planche.findMany({ where: { chapterId: chapter.id }, orderBy: { order: 'asc' } });
     // ponytail: `double` defaults false — richer spread-layout metadata is YAGNI until the studio
     // (CS-*) produces real double-page panels; a dedicated column can replace this later.
-    const pages: ReaderPageDto[] = planches.map((p, i) => ({ index: i + 1, image: p.image, caption: p.caption, double: false }));
+    const pages: ReaderPageDto[] = await Promise.all(
+      planches.map(async (p, i) => ({
+        index: i + 1,
+        // Only a Studio-published planche stores a private `asset/…` key; seeded/public images are URLs.
+        image: p.image?.startsWith('asset/') ? await this.s3.presignGet(p.image, READER_SIGNED_URL_TTL_S) : p.image,
+        caption: p.caption,
+        double: false,
+      })),
+    );
 
     // CS-6 — a chapter that opens on a cover must show page 1 ALONE, never paired into a spread.
     return {

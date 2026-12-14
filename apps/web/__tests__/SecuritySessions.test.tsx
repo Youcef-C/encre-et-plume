@@ -11,6 +11,10 @@ vi.mock('../lib/api', () => ({
 
 import * as api from '../lib/api';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const SESSIONS = [
   {
     id: 'jti-1',
@@ -38,54 +42,59 @@ describe('SecuritySessions', () => {
     vi.mocked(api.revokeOtherSessions).mockResolvedValue(undefined);
   });
 
+  /** P14: the row counts the devices; « Voir » opens the « Sessions actives » modal. */
+  async function openModal(user = userEvent.setup()) {
+    render(<SecuritySessions />);
+    await screen.findByText('2 appareils connectés');
+    await user.click(screen.getByRole('button', { name: 'Voir' }));
+    return { user, dialog: await screen.findByRole('dialog', { name: 'Sessions actives' }) };
+  }
+
   it('renders loading state initially', () => {
     vi.mocked(api.getSessions).mockReturnValue(new Promise(() => {}));
     render(<SecuritySessions />);
-    // Loading skeleton visible; no session rows yet
-    expect(screen.queryByText(/session actuelle/i)).not.toBeInTheDocument();
+    // No count yet, and « Voir » waits for the list
+    expect(screen.queryByText(/appareils? connectés?/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Voir' })).toBeDisabled();
   });
 
-  it('shows "Session actuelle" badge on the current session', async () => {
+  it('the row counts the connected devices', async () => {
     render(<SecuritySessions />);
-    expect(await screen.findByText('Session actuelle')).toBeInTheDocument();
+    expect(await screen.findByText('2 appareils connectés')).toBeInTheDocument();
   });
 
-  it('shows IP address as approximate location', async () => {
-    render(<SecuritySessions />);
-    expect(await screen.findByText('192.168.1.1')).toBeInTheDocument();
-    expect(screen.getByText('10.0.0.2')).toBeInTheDocument();
+  it('flags the current session as « cet appareil »', async () => {
+    const { dialog } = await openModal();
+    expect(within(dialog).getByText('cet appareil')).toBeInTheDocument();
   });
 
-  it('renders "Dernière activité" for each session', async () => {
-    render(<SecuritySessions />);
-    await screen.findByText('Session actuelle');
-    // relative time labels should appear
-    expect(screen.getAllByText(/dernière activité/i).length).toBeGreaterThan(0);
+  it('shows browser, OS and IP (approximate location) per session', async () => {
+    const { dialog } = await openModal();
+    expect(within(dialog).getByText(partsText('Chrome macOS 192.168.1.1'))).toBeInTheDocument();
+    expect(within(dialog).getByText(partsText('Firefox 10.0.0.2'))).toBeInTheDocument();
+  });
+
+  it('renders the last activity of the other sessions', async () => {
+    const { dialog } = await openModal();
+    expect(within(dialog).getByText(/il y a 1 h/i)).toBeInTheDocument();
   });
 
   it('"Déconnecter" is disabled on the current session row', async () => {
-    render(<SecuritySessions />);
-    await screen.findByText('Session actuelle');
-    const buttons = screen.getAllByRole('button', { name: /déconnecter/i });
+    const { dialog } = await openModal();
+    const buttons = within(dialog).getAllByRole('button', { name: /déconnecter la session/i });
     // The current session button should be disabled
     const disabledBtn = buttons.find((b) => (b as HTMLButtonElement).disabled);
     expect(disabledBtn).toBeTruthy();
   });
 
   it('calls revokeSession and refreshes the list on non-current revoke', async () => {
-    vi.mocked(api.getSessions).mockResolvedValue({ sessions: [SESSIONS[0]] });
-    vi.mocked(api.revokeSession).mockResolvedValue(undefined);
-
     // Return full list initially, then filtered list after revoke
     vi.mocked(api.getSessions)
       .mockResolvedValueOnce({ sessions: SESSIONS })
       .mockResolvedValueOnce({ sessions: [SESSIONS[0]] });
 
-    const user = userEvent.setup();
-    render(<SecuritySessions />);
-    await screen.findByText('Session actuelle');
-
-    const buttons = screen.getAllByRole('button', { name: /déconnecter/i });
+    const { user, dialog } = await openModal();
+    const buttons = within(dialog).getAllByRole('button', { name: /déconnecter la session/i });
     const activeBtn = buttons.find((b) => !(b as HTMLButtonElement).disabled)!;
     await user.click(activeBtn);
 
@@ -97,30 +106,27 @@ describe('SecuritySessions', () => {
     });
   });
 
-  it('shows confirm dialog for "Déconnecter toutes les autres sessions"', async () => {
-    const user = userEvent.setup();
-    render(<SecuritySessions />);
-    await screen.findByText('Session actuelle');
-
-    await user.click(screen.getByRole('button', { name: /déconnecter toutes les autres/i }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-  });
-
-  it('calls revokeOtherSessions on confirm', async () => {
+  it('« Tout déconnecter » calls revokeOtherSessions and reloads the list', async () => {
     vi.mocked(api.getSessions)
       .mockResolvedValueOnce({ sessions: SESSIONS })
       .mockResolvedValueOnce({ sessions: [SESSIONS[0]] });
 
-    const user = userEvent.setup();
-    render(<SecuritySessions />);
-    await screen.findByText('Session actuelle');
-
-    await user.click(screen.getByRole('button', { name: /déconnecter toutes les autres/i }));
-    await screen.findByRole('dialog');
-    await user.click(screen.getByRole('button', { name: /confirmer/i }));
+    const { user, dialog } = await openModal();
+    await user.click(within(dialog).getByRole('button', { name: 'Tout déconnecter' }));
 
     await waitFor(() => {
       expect(vi.mocked(api.revokeOtherSessions)).toHaveBeenCalled();
     });
+    expect(await screen.findByText('1 appareil connecté')).toBeInTheDocument();
+    // Only the current session is left: nothing more to sign out
+    expect(within(dialog).getByRole('button', { name: 'Tout déconnecter' })).toBeDisabled();
+  });
+
+  it('« Fermer » closes the modal', async () => {
+    const { user, dialog } = await openModal();
+    // The header ✕ and the footer button are both named « Fermer »; click the footer one.
+    const closers = within(dialog).getAllByRole('button', { name: 'Fermer' });
+    await user.click(closers[closers.length - 1]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

@@ -1,31 +1,56 @@
 'use client';
 
-// DR-1 — "À LA UNE" hero carousel. Replica of prototype ACCUEIL lines 389-407.
-// DR-9 FE4: "＋ Ma liste" is re-pointed from the nav-only stub to the real per-slide save toggle.
+// 4A — « À la une » hero. Replica of the redesign Accueil hero (Studio - Directions, #4a): dark left
+// half (red eyebrow « Chapitre N · publié … », Anton title, synopsis, meta line, « Lire maintenant »
+// · « Reprendre au ch. N » · « ＋ Ma liste ») and the cover on the right with the owner's credits bar
+// laid over its bottom edge — one card, split 50 / 50, fixed height (owner: switching slides never
+// resizes it). The redesign draws one slide; several featured works keep the carousel: dots are the
+// only control (owner: no arrows; ←/→ on a focused dot moves slides), 6 s auto-advance paused on
+// hover / reduced motion.
+// Data: FeaturedWork lists the slides; the active slide's synopsis, genre/themes, chapter count,
+// team (credits) and latest chapter (eyebrow) come from GET /works/:slug (+ its last chapters page),
+// fetched once per slide. « Reprendre » reads the viewer's reading history (passed in by the page).
+// The redesign's « N lecteur·rices » is omitted: the API has no reader count.
+// DR-9: « ＋ Ma liste » is the real per-slide save toggle.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { FeaturedWork, ReactionStateResponse } from '@encre-et-plume/shared';
+import {
+  WORK_CHAPTER_PAGE_SIZE,
+  type FeaturedWork,
+  type ReactionStateResponse,
+  type ReadingHistoryEntry,
+  type WorkChapterDto,
+  type WorkDetail,
+} from '@encre-et-plume/shared';
 import { useSession } from '../lib/session';
 import { useAgeCleared } from '../lib/ageGate';
 import { useReaction } from '../lib/useReaction';
+import { publishedLabel } from '../lib/home';
+import { creditLabel } from '../lib/credits';
 import * as api from '../lib/api';
-import { ChevronLeftIcon, ChevronRightIcon } from './icons';
+import { CheckIcon } from './icons';
+import { dotAvatar } from './oeuvre/Sidebar';
 import Cover18Overlay from './age/Cover18Overlay';
+import Parts from './Parts';
 
 const AUTO_ADVANCE_MS = 6000;
 
-function coverStyle(cover: string | null): React.CSSProperties {
-  if (cover) return { backgroundImage: `url(${cover})`, backgroundSize: 'cover', backgroundPosition: 'center' };
-  // Halftone placeholder — same pattern as the rest of the design system.
-  return {
-    backgroundColor: 'var(--accent)',
-    backgroundImage:
-      'radial-gradient(rgba(22,19,15,.5) 1.6px,transparent 1.7px), linear-gradient(125deg, var(--ink) 42%, var(--accent) 42%)',
-    backgroundSize: 'var(--dot) var(--dot), cover',
-  };
+type Detail = { work: WorkDetail; latest: WorkChapterDto | null } | null;
+
+async function loadDetail(slug: string): Promise<Detail> {
+  try {
+    const work = await api.getWork(slug);
+    // Chapters list ascending: the latest one is the last row of the last page.
+    const page = Math.max(1, Math.ceil(work.chapterCount / WORK_CHAPTER_PAGE_SIZE));
+    const chapters = work.chapterCount > 0 ? await api.getWorkChapters(slug, page).catch(() => null) : null;
+    const items = chapters?.items ?? [];
+    return { work, latest: items[items.length - 1] ?? null };
+  } catch {
+    return null;
+  }
 }
 
-export default function HeroCarousel({ slides }: { slides: FeaturedWork[] }) {
+export default function HeroCarousel({ slides, history = [] }: { slides: FeaturedWork[]; history?: ReadingHistoryEntry[] }) {
   const [active, setActive] = useState(0);
   const [hovered, setHovered] = useState(false);
   const { account } = useSession();
@@ -34,7 +59,15 @@ export default function HeroCarousel({ slides }: { slides: FeaturedWork[] }) {
 
   const count = slides.length;
   const next = () => setActive((i) => (i + 1) % count);
-  const prev = () => setActive((i) => (i - 1 + count) % count);
+  const dotRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  /** ←/→ on a focused dot: move the slide and keep focus on its dot. */
+  const onDotKey = (e: React.KeyboardEvent, i: number) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const to = (i + (e.key === 'ArrowRight' ? 1 : -1) + count) % count;
+    setActive(to);
+    dotRefs.current[to]?.focus();
+  };
 
   useEffect(() => {
     if (count <= 1) return;
@@ -68,9 +101,20 @@ export default function HeroCarousel({ slides }: { slides: FeaturedWork[] }) {
   // Hook order must stay stable across renders — compute `slide` before the early return and
   // fall back to an empty targetId when the carousel has no slides yet.
   const slide = slides[active];
+  const slug = slide?.slug;
+
+  // One detail fetch per slide, kept for the carousel's lifetime (auto-advance never refetches).
+  const [details, setDetails] = useState<Record<string, Detail>>({});
+  const requested = useRef(new Set<string>());
+  useEffect(() => {
+    if (!slug || requested.current.has(slug)) return;
+    requested.current.add(slug);
+    void loadDetail(slug).then((d) => setDetails((m) => ({ ...m, [slug]: d })));
+  }, [slug]);
+
   const save = useReaction({
     targetType: 'work',
-    targetId: slide?.slug ?? '',
+    targetId: slug ?? '',
     kind: 'save',
     account,
     initialActive: slide ? (reactionState[slide.slug]?.saved ?? false) : false,
@@ -78,149 +122,109 @@ export default function HeroCarousel({ slides }: { slides: FeaturedWork[] }) {
   });
   if (count === 0 || !slide) return null;
 
+  const detail = details[slide.slug] ?? null;
+  const work = detail?.work ?? null;
+  const resume = history.find((e) => e.workSlug === slide.slug) ?? null;
+  const meta = work
+    ? [work.genre, ...work.themes.slice(0, 1), <><b>{work.chapterCount}</b> chapitre{work.chapterCount > 1 ? 's' : ''}</>]
+    : [slide.meta];
+
   return (
-    <div
+    <section
+      aria-roledescription={count > 1 ? 'carrousel' : undefined}
+      aria-label="À la une"
+      className="acc-hero"
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      style={{
-        position: 'relative',
-        height: 'clamp(300px, 40vw, 400px)',
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
-        overflow: 'hidden',
-        boxShadow: '9px 9px 0 var(--accent)',
-        background: '#16130f',
-      }}
     >
-      <div style={{ position: 'absolute', inset: 0, ...coverStyle(slide.cover) }} />
-      <Cover18Overlay is18plus={slide.is18plus} cleared={cleared} label="Œuvre 18+" />
-      <span
-        style={{
-          position: 'absolute',
-          top: 22,
-          left: 24,
-          fontFamily: 'var(--font-display)',
-          fontSize: 15,
-          letterSpacing: '.16em',
-          background: 'var(--card)',
-          color: 'var(--ink)',
-          padding: '6px 15px',
-          border: '3px solid var(--ink)',
-          transform: 'rotate(-2deg)',
-        }}
-      >
-        À LA UNE
-      </span>
-
-      {count > 1 && (
-        <>
-          <button
-            type="button"
-            onClick={prev}
-            aria-label="Diapositive précédente"
-            style={arrowStyle('left')}
-          >
-            <ChevronLeftIcon size={20} />
-          </button>
-          <button
-            type="button"
-            onClick={next}
-            aria-label="Diapositive suivante"
-            style={arrowStyle('right')}
-          >
-            <ChevronRightIcon size={20} />
-          </button>
-          <div style={{ position: 'absolute', top: 26, right: 24, display: 'flex', gap: 7, zIndex: 3 }}>
-            {slides.map((s, i) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setActive(i)}
-                aria-label={`Aller à la diapositive ${i + 1}`}
-                aria-current={i === active}
-                style={{
-                  width: 11,
-                  height: 11,
-                  borderRadius: '50%',
-                  border: '2px solid var(--ink)',
-                  background: i === active ? 'var(--accent)' : 'var(--card)',
-                  cursor: 'pointer',
-                  padding: 0,
-                }}
-              />
-            ))}
+      <div className="acc-hero-text">
+        {detail?.latest && (
+          <div className="acc-hero-eyebrow">
+            <Parts items={[`Chapitre ${detail.latest.number}`, publishedLabel(detail.latest.publishedAt)]} />
           </div>
-        </>
-      )}
-
-      <div
-        style={{
-          position: 'absolute',
-          left: 24,
-          bottom: 24,
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 10,
-          padding: '20px 24px',
-          maxWidth: 540,
-          boxShadow: '6px 6px 0 var(--shadow)',
-        }}
-      >
-        <div
-          data-testid="hero-slide-title"
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 'clamp(30px, 5vw, 52px)',
-            lineHeight: 0.92,
-            textTransform: 'uppercase',
-          }}
-        >
+        )}
+        <h2 data-testid="hero-slide-title" className="acc-hero-title">
           {slide.title}
+        </h2>
+        {work?.synopsis && <p className="acc-hero-synopsis">{work.synopsis}</p>}
+        <div className="acc-hero-meta">
+          <Parts peers items={meta} />
         </div>
-        <div style={{ fontSize: 13, color: 'var(--ink2)', margin: '9px 0 16px', fontWeight: 500 }}>
-          {slide.meta}
-        </div>
-        <div style={{ display: 'flex', gap: 11, flexWrap: 'wrap' }}>
-          <Link href={`/oeuvre/${slide.slug}`} className="ep-btn-primary">
+        <div className="acc-hero-actions">
+          <Link
+            href={`/oeuvre/${slide.slug}`}
+            className="ep-btn-primary"
+            style={{ fontSize: 14, padding: '13px 26px', textDecoration: 'none', whiteSpace: 'nowrap' }}
+          >
             Lire maintenant
           </Link>
+          {resume && (
+            <Link href={`/lecteur/${slide.slug}?chapitre=${resume.chapterNumber}&page=${resume.page}`} className="acc-ghost">
+              Reprendre au ch. {resume.chapterNumber}
+            </Link>
+          )}
           <button
             type="button"
             onClick={save.toggle}
-            className="ep-btn-secondary"
+            className="acc-ghost"
+            style={{ padding: '13px 18px' }}
             aria-pressed={save.active}
             aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
             title={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
           >
-            ＋ Ma liste
+            {save.active ? (
+              <>
+                <CheckIcon size={13} /> Dans ma liste
+              </>
+            ) : (
+              '＋ Ma liste'
+            )}
           </button>
         </div>
+
       </div>
+
+      <div className="acc-hero-cover">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {slide.cover && <img src={slide.cover} alt="" />}
+        <Cover18Overlay is18plus={slide.is18plus} cleared={cleared} label="Œuvre 18+" />
+        {work && work.team.length > 0 && (
+          <div className="acc-hero-credits">
+            {work.team.map((m) => (
+              <Link key={m.id} href={`/${m.slug}`}>
+                <span aria-hidden="true" style={dotAvatar(22, m.avatar)} />
+                <b>{m.name}</b>
+                <span style={{ color: 'var(--bar-dim)' }}>{creditLabel(m.role)}</span>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {count > 1 && (
+        <div className="acc-hero-nav" role="group" aria-label="Diapositives">
+          {slides.map((s, i) => (
+            <button
+              key={s.id}
+              ref={(el) => {
+                dotRefs.current[i] = el;
+              }}
+              type="button"
+              onClick={() => setActive(i)}
+              onKeyDown={(e) => onDotKey(e, i)}
+              aria-label={`Diapositive ${i + 1} sur ${count}`}
+              aria-current={i === active}
+              className="acc-hero-dot"
+            >
+              <span />
+            </button>
+          ))}
+        </div>
+      )}
 
       <div aria-live="polite" role="status" className="sr-only">
         {slide.title}
       </div>
-    </div>
+    </section>
   );
-}
-
-function arrowStyle(side: 'left' | 'right'): React.CSSProperties {
-  return {
-    position: 'absolute',
-    top: '50%',
-    [side]: 18,
-    transform: 'translateY(-50%)',
-    width: 42,
-    height: 42,
-    borderRadius: '50%',
-    border: '3px solid var(--ink)',
-    background: 'var(--card)',
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    cursor: 'pointer',
-    boxShadow: '3px 3px 0 var(--shadow)',
-    zIndex: 3,
-    padding: 0,
-  };
 }

@@ -1,0 +1,172 @@
+/* Studio chrome — redesign « Studio - Directions »: the dark bar (52px) + the tab row (46px). */
+.ep-studio {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+}
+.ep-studio-bar {
+  height: 52px;
+  background: var(--bar);
+  color: var(--bar-text);
+  /* Dark scope: grey / red text and the <Parts> lead swap to bar-safe values (globals.css contrast scopes). */
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 0 20px;
+  flex-shrink: 0;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+}
+.ep-studio-drop {
+  width: 16px;
+  height: 16px;
+  background: var(--red);
+  border-radius: 50% 50% 50% 3px;
+  flex: 0 0 auto;
+}
+.ep-studio-back {
+  font-size: 12px;
+  font-weight: 700;
+  color: #bfbfbf;
+  text-decoration: none;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+.ep-studio-back:hover { color: var(--bar-text); }
+.ep-studio-title {
+  font-family: var(--font-display);
+  font-size: 15px;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+/* Outlined control on the dark bar (chapter picker, Tout le tome, Exporter, Retour au site). */
+.ep-studio-ctl {
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  color: var(--bar-text);
+  background: transparent;
+  border: 1px solid var(--bar-line);
+  border-radius: var(--radius);
+  padding: 5px 10px;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ep-studio-ctl--quiet { color: #bfbfbf; font-weight: 400; }
+.ep-studio-ctl--tall { padding: 7px 13px; }
+.ep-studio-ctl:hover { border-color: var(--bar-muted); color: var(--bar-text); }
+.ep-studio-ctl[aria-current='page'] { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+.ep-studio-ctl:disabled,
+.ep-studio-ctl[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.ep-studio-sep { width: 1px; height: 24px; background: var(--bar-line); flex: 0 0 auto; }
+.ep-studio-members { display: flex; flex: 0 0 auto; }
+.ep-studio-member {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #3a3a3c;
+  border: 2px solid var(--red);
+  object-fit: cover;
+}
+.ep-studio-member + .ep-studio-member { margin-left: -8px; }
+
+.ep-studio-tabs {
+  height: 46px;
+  background: var(--surface);
+  border-bottom: 2px solid var(--ink);
+  display: flex;
+  align-items: stretch;
+  padding: 0 22px;
+  font-size: 13px;
+  font-weight: 700;
+  flex-shrink: 0;
+  color: var(--ink);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ep-studio-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 15px;
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  border-bottom: 3px solid transparent;
+}
+.ep-studio-tab:hover { color: var(--ink); }
+.ep-studio-tab[aria-current='page'] { color: var(--ink); border-bottom-color: var(--red); }
+.ep-studio-tabs-summary {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  font-weight: 500;
+  color: var(--muted2);
+  font-size: 12px;
+  white-space: nowrap;
+  padding-left: 16px;
+}
+
+/* ≤1024: the bar keeps the essentials; the rest scrolls horizontally rather than overflowing. */
+@media (max-width: 1024px) {
+  .ep-studio-bar { gap: 8px; padding: 0 12px; overflow-x: auto; scrollbar-width: none; }
+  .ep-studio-members, .ep-studio-sep { display: none; }
+  .ep-studio-tabs { padding: 0 8px; }
+  .ep-studio-tabs-summary { display: none; }
+}
+@media (max-width: 600px) {
+  .ep-studio-hide-sm { display: none !important; }
+  .ep-studio-tab { padding: 0 11px; }
+}
+
+/* ── Resizable panels (Resizable.tsx) — a thin line with a wide hit area, sitting on the panel's edge.
+   The panel carrying it needs `position: relative`. Ink on hover, drag and keyboard focus. */
+.ep-splitter {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  outline: none;
+}
+.ep-splitter::after {
+  content: '';
+  position: absolute;
+  background: transparent;
+  transition: background 0.12s;
+}
+.ep-splitter--vertical { top: 0; bottom: 0; width: 9px; cursor: col-resize; }
+.ep-splitter--vertical.ep-splitter--end { right: -5px; }
+.ep-splitter--vertical.ep-splitter--start { left: -5px; }
+.ep-splitter--vertical::after { top: 0; bottom: 0; left: 4px; width: 1px; }
+.ep-splitter--horizontal { left: 0; right: 0; height: 9px; cursor: row-resize; }
+.ep-splitter--horizontal.ep-splitter--end { bottom: -5px; }
+.ep-splitter--horizontal.ep-splitter--start { top: -5px; }
+.ep-splitter--horizontal::after { left: 0; right: 0; top: 4px; height: 1px; }
+.ep-splitter:hover::after,
+.ep-splitter.is-active::after,
+.ep-splitter:focus-visible::after {
+  background: var(--ink);
+}
+.ep-splitter--vertical:hover::after,
+.ep-splitter--vertical.is-active::after,
+.ep-splitter--vertical:focus-visible::after { left: 3px; width: 3px; }
+.ep-splitter--horizontal:hover::after,
+.ep-splitter--horizontal.is-active::after,
+.ep-splitter--horizontal:focus-visible::after { top: 3px; height: 3px; }
+/* While dragging, keep the resize cursor and stop text selection everywhere. */
+body:has(.ep-splitter.is-active) { cursor: col-resize; user-select: none; }
+body:has(.ep-splitter--horizontal.is-active) { cursor: row-resize; }

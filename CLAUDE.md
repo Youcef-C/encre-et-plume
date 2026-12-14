@@ -56,7 +56,7 @@ The monorepo **root config is already provided** (`package.json`, `pnpm-workspac
 the root config. Use the latest stack majors (Next.js 15, NestJS 11, Prisma 6) on Node 24.
 
 ## The backlog (`user-stories/`)
-110 stories across 8 epics, indexed by `user-stories/README.md`. Each story is `As a … I want … so that …`
+111 stories across 8 epics, indexed by `user-stories/README.md`. Each story is `As a … I want … so that …`
 with separate **Frontend** and **Backend** acceptance criteria, **Dependencies** as `[[ID]]` cross-refs,
 and a **Fidelity** flag (`Explicit` = drawn in the design; `Inferred` = intended but not fully drawn —
 treat its criteria conservatively and confirm open questions). IDs: `F-` foundation, `DR-` discovery &
@@ -84,15 +84,25 @@ then it stops and reports. Agents hand off through files in `.claude/pipeline/<I
   (`pnpm --filter <pkg> test -- <pattern>`) while iterating; the full `pnpm test` still gates commits.
 - **Ponytail laziness** — the simplest solution that works: reuse existing code, prefer the platform/
   stdlib, no speculative abstractions. Smallest correct diff wins.
-- **Language** — UI copy stays in **French** (verbatim from the stories, e.g. "Lire maintenant",
-  "Trouver un·e partenaire"); code, identifiers, comments, and commits are in **English**.
+- **Language** — UI copy stays in **French** (from the stories, e.g. "Lire maintenant",
+  "Trouver des partenaires"); code, identifiers, comments, and commits are in **English**.
+  **Inclusive writing without the point médian** (user rule 2026-12-14): never « un·e », « dessinateur·rice »,
+  « connecté·e »… Use gender-neutral French first (crafts « Scénario » / « Dessin » as role labels,
+  « personne », « membre », « artiste », « responsable », « le lectorat »), a doublet (« un ou une ») only
+  when no neutral wording reads naturally, never masculine-only. Stored keys (e.g. `'dessinateur·rice'` in
+  Profile.seekingTargetRole) are data, not copy — they stay; display them through their label maps.
+  **No em dashes** « — » in anything the product shows (copy, aria, server messages, notifications,
+  emails, seed content) — use punctuation or `<Parts>`; tab titles come from the root `title.template`
+  « X | Encre & Plume ». En dashes stay only inside number ranges (« 03–04 »).
 - **Authz** — role gating per story `F-2` (utilisateur / editor[verified] / maintainer / admin); enforce
   server-side, never trust client role claims. Editor access requires the admin-set verified flag (`AD-3`).
-- **Design system** — manga-zine identity: Anton (display) + Zen Kaku Gothic New (body), ink `#16130f` /
-  paper `#f1ece1` / accent red `#e8261c`, halftone textures, bold borders, hard offset shadows. Reuse
-  tokens/components in `apps/web`; don't reinvent them. Accessibility basics are required, not optional.
-  Page wrappers must NOT paint their own `background` — let the `body` halftone paper show through (the
-  auth/error pages regressed on this); only cards/panels carry a surface fill (`--card`).
+- **Design system** — the **redesign** identity (user, 2026-12-13; replaces the halftone/offset-shadow
+  manga-zine look): Anton (display) + Zen Kaku Gothic New (body), ink `#16130f`, grey paper `#ececec`,
+  white `--surface` cards, red `#e8261c` reserved for states and the main CTA, **4px radius everywhere**,
+  flat (no hard offset shadows, no halftone body), 1px `--line` borders, a 2px ink rule under headers and
+  table heads, and a light + dark token set. Reuse tokens/components in `apps/web`; don't reinvent them.
+  Accessibility basics are required, not optional. Page wrappers must NOT paint their own `background` —
+  let the `body` (`--paper`) show through; only cards/panels carry a surface fill (`--surface`).
 - **Button colors** (user rule — the fixed scheme): every button uses ONE shared intent class from
   `apps/web/app/globals.css`; **never hand-style a button's colors inline** (no ad-hoc `background:
   var(--accent)` / `#c0392b` on a `<button>`, no local `footerBtn`/`actionBtn` color helpers).
@@ -112,7 +122,14 @@ then it stops and reports. Agents hand off through files in `.claude/pipeline/<I
   that file when a new icon is needed. **Check/cross marks are pictograms, not typography** (user rule
   2026-07-26): `✓ ✔ ✅ ✕ ✖ ❌ ✗` must never be rendered as text — use the `icons.tsx` check/cross icons,
   including inside status labels ("✓ Accepté") and permission tables. Only true typography stays literal:
-  arrows `→`, `＋`, `◆`/`·` separators, `‹ ›` chevrons.
+  arrows `→`, `＋`, `◆`, `‹ ›` chevrons.
+- **No « · » separators** (user rule 2026-12-13 — overrides the redesign, which draws them everywhere).
+  Parts of a line are told apart by hierarchy, never a dot: `apps/web/components/Parts.tsx` renders
+  each part in its own span — the lead keeps the line's colour in bold, the rest drop to `--muted2`
+  (`<Parts items={['Toi', 'scénario']} />`); counts use `peers` with the numbers in `<b>`
+  (`13 planches  5 validées`). Visible string-only props use French punctuation instead (comma, colon,
+  parentheses); aria-label/title/alt join with « , ». The inclusive point médian is gone too (see
+  Language).
 - **On-brand form controls** (user rule): never render bare native checkboxes/selects — use the shared
   `apps/web/components/form/OnBrandCheckbox.tsx` / `OnBrandSelect.tsx` / `OnBrandMultiSelect.tsx`.
   `OnBrandSelect` is a **custom popover listbox** (not a styled native `<select>`) — no native select
@@ -131,30 +148,36 @@ then it stops and reports. Agents hand off through files in `.claude/pipeline/<I
   are the reference implementations — reuse them rather than hand-rolling a fourth popover. **Never**
   "fix" a clipped menu by adding `overflow: visible` to an ancestor: that breaks the ancestor's own
   scrolling and the next parent clips it anyway.
-- **Prototype REPLICA (not approximation)** — the UI must be a faithful **replica** of the interactive
-  prototype, the single source of truth: **`Manga creator collaboration platform/Encre et Plume - Prototype.dc.html`**.
-  Do NOT invent layouts, nav items, controls, icons, or copy — reproduce what the prototype draws.
-  - **Induced deviations are allowed:** when a requirement forces a control the prototype doesn't draw
-    (e.g. a filter needs multi-select but the proto shows a solo select, or a related page needs a better
-    input such as a normalized city/region autocomplete), the plan MAY deviate from the prototype — keep
-    the design-system look (OnBrand* components, tokens), stay minimal, and record the deviation + reason
-    in `plan.md` / the dev notes so QA and the reviewer grade against the deviation, not the raw prototype.
-  - **Finding the right section:** the prototype is one HTML file where every screen is delimited by a
-    banner comment `<!-- ============ NAME ============ -->` and carries `data-screen="<key>"` /
-    `data-page="<key>"`; sub-components inside a screen use inner `<!-- comment -->` markers, and the global
-    header is the **`<!-- ============ TOP NAV ============ -->`** section. To build/verify a screen: grep the
-    file for its banner (e.g. `PROFIL`, `GALERIE`, `ŒUVRE`, `CLASSEMENT`, `MESSAGES`) or its `data-screen`
-    key, read that whole section, and replicate it: same structure/DOM order, same components, the exact
-    inline-style values (padding, borders `3px solid var(--ink)`, `border-radius`, hard offset shadows like
-    `5px 5px 0 var(--shadow)`, halftone dot avatars `radial-gradient(var(--ink) 1.4px,transparent 1.5px)`),
-    the same tokens, the same icons/glyphs, and **verbatim French copy**. Hover states come from the
-    prototype's `style-hover="…"` attributes (e.g. nav links fill `background:var(--accent);color:#fff`).
+- **Redesign REPLICA (not approximation)** — the UI must be a faithful **replica** of the redesign, the
+  single source of truth (user, 2026-12-13): **`Manga creator collaboration platform/Redesign/Plateforme - Ecrans.dc.html`**
+  (26 platform screens) and **`Manga creator collaboration platform/Redesign/Studio - Directions.dc.html`**
+  (15 Studio screens — a **rework** of the Studio, not a reskin: the kanban is replaced by the chemin de
+  fer / Relais / Atelier / table de montage model). Do NOT invent layouts, nav items, controls, icons, or
+  copy — reproduce what the redesign draws. The old `Encre et Plume - Prototype.dc.html` is only a fallback
+  for screens the redesign does not cover (espace rédaction, admin), drawn with the new tokens. Progress
+  and the screen → route map live in `.claude/pipeline/REDESIGN/plan.md`.
+  - **Induced deviations are allowed:** when a requirement forces a control the redesign doesn't draw
+    (e.g. a filter needs multi-select but the design shows a solo select, or a related page needs a better
+    input such as a normalized city/region autocomplete), the plan MAY deviate — keep the design-system
+    look (OnBrand* components, tokens), stay minimal, and record the deviation + reason in `plan.md` / the
+    dev notes so QA and the reviewer grade against the deviation, not the raw design.
+  - **Finding the right section:** each redesign file delimits every screen with a banner comment
+    `<!-- ══════════ NAME ══════════ -->` and a `<div id="p1">` (platform) / `<div id="3a">` (studio)
+    wrapper. Each screen is drawn twice, `data-variant="clair"` and `data-variant="sombre"`, and the menus,
+    popovers and modals its buttons open are drawn **under** the screen in the same frame. The global
+    header is the first bar of each platform frame; the Studio has its own dark bar + tab row instead. To
+    build/verify a screen: grep its banner (e.g. `PROFIL`, `GALERIE`, `ŒUVRE`, `CLASSEMENT`, `MESSAGES`),
+    read that whole section, and replicate it: same structure/DOM order, the exact inline-style values
+    (padding, `1px solid var(--line)` borders, `border-radius:4px`, the hatch cover placeholder
+    `repeating-linear-gradient(45deg,var(--hatch) 0 2px,transparent 2px 7px)`, halftone dot avatars
+    `radial-gradient(var(--ink) 1.4px,transparent 1.5px)`), the same tokens, and **verbatim French copy**.
+    Glyphs the redesign writes as text (`✕`, `▾`, `⌕`, `✓`) map to `icons.tsx` icons per the emoji rule.
   - Keep the real wiring (auth, routes, session, live data) but the **markup + styling must match the
-    prototype section**. Translate the prototype's `{{ handlers }}` to real behavior; don't change its look.
-  - `Explicit` screens must be a visual replica of their section. `Inferred` screens (no drawn frame) still
-    use the same tokens/components and the nearest analogous prototype patterns. Lean on `frontend-design`.
-- **Responsive** — every screen must work on mobile, tablet, and desktop. The prototype defines the
-  **desktop** replica; you must also adapt it down gracefully (the prototype itself is desktop-only — don't
+    redesign section**. Don't change its look.
+  - Screens with a drawn frame must be a visual replica of their section. Screens without one still use
+    the same tokens/components and the nearest analogous redesign patterns. Lean on `frontend-design`.
+- **Responsive** — every screen must work on mobile, tablet, and desktop. The redesign defines the
+  **desktop** replica (1280px frames); you must also adapt it down gracefully (the redesign itself is desktop-only — don't
   expect mobile markup in it). Targets ~**375px** (mobile), ~**768px** (tablet), ~**1280px+** (desktop):
   no horizontal overflow, fluid/wrapping layouts, multi-column grids reflow to fewer columns, the primary
   nav collapses into a menu/hamburger on narrow widths, tap targets ≥ ~44px, modals/overlays usable on

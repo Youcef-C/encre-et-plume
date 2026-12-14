@@ -13,6 +13,7 @@ describe('PagesController', () => {
     getDetail: jest.Mock;
     acknowledgeHandoff: jest.Mock;
     deleteHandoff: jest.Mock;
+    nudge: jest.Mock;
   };
 
   beforeEach(async () => {
@@ -23,6 +24,7 @@ describe('PagesController', () => {
       getDetail: jest.fn().mockResolvedValue({ id: 'page-1' }),
       acknowledgeHandoff: jest.fn().mockResolvedValue({ id: 'page-1' }),
       deleteHandoff: jest.fn().mockResolvedValue({ id: 'page-1' }),
+      nudge: jest.fn().mockResolvedValue(undefined),
     };
     const module: TestingModule = await Test.createTestingModule({
       controllers: [PagesController],
@@ -68,5 +70,12 @@ describe('PagesController', () => {
   it('DELETE :id/handoff → deleteHandoff(accountId, id)', async () => {
     await controller.removeHandoff({ accountId: 'acc-me' } as never, 'page-1');
     expect(pages.deleteHandoff).toHaveBeenCalledWith('acc-me', 'page-1');
+  });
+
+  // Studio 2C « Relancer » — 204, no body.
+  it('POST :id/nudge → nudge(accountId, id), answered 204', async () => {
+    await controller.nudge({ accountId: 'acc-me' } as never, 'page-1');
+    expect(pages.nudge).toHaveBeenCalledWith('acc-me', 'page-1');
+    expect(Reflect.getMetadata('__httpCode__', PagesController.prototype.nudge)).toBe(204);
   });
 });

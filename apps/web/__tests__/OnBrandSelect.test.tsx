@@ -16,7 +16,7 @@ describe('OnBrandSelect', () => {
     const trigger = screen.getByRole('combobox', { name: 'Trier' });
     expect(trigger).toHaveAttribute('aria-haspopup', 'listbox');
     expect(trigger.style.fontWeight).toBe('700');
-    expect(trigger.style.border).toBe('2px solid var(--ink)');
+    expect(trigger.style.border).toBe('1px solid var(--line)');
     expect(trigger).toHaveTextContent('A'); // shows the current value's label
   });
 
@@ -109,8 +109,8 @@ describe('OnBrandSelect', () => {
       return (
         <div data-testid="clip" style={{ overflow: 'hidden', width: 100 }}>
           <OnBrandSelect aria-label="Statut" value="a" onChange={() => {}}>
-            <option value="a">Chef·fe de groupe</option>
-            <option value="b">Co-chef·fe</option>
+            <option value="a">Responsable de groupe</option>
+            <option value="b">Co-responsable</option>
           </OnBrandSelect>
         </div>
       );
@@ -153,13 +153,13 @@ describe('OnBrandSelect', () => {
       render(
         <div style={{ overflow: 'hidden' }}>
           <OnBrandSelect aria-label="Statut" value="a" onChange={onChange}>
-            <option value="a">Chef·fe de groupe</option>
-            <option value="b">Co-chef·fe</option>
+            <option value="a">Responsable de groupe</option>
+            <option value="b">Co-responsable</option>
           </OnBrandSelect>
         </div>,
       );
       await user.click(screen.getByRole('combobox', { name: 'Statut' }));
-      await user.click(screen.getByRole('option', { name: 'Co-chef·fe' }));
+      await user.click(screen.getByRole('option', { name: 'Co-responsable' }));
       expect(onChange).toHaveBeenCalledWith({ target: { value: 'b' } });
     });
 
@@ -189,7 +189,7 @@ describe('OnBrandSelect', () => {
           value=""
           onChange={() => {}}
         >
-          <option value="">—</option>
+          <option value="">Aucun</option>
           <option value="FR">France</option>
           <option value="DE">Allemagne</option>
           <option value="JP">Japon</option>
@@ -214,7 +214,7 @@ describe('OnBrandSelect', () => {
       const onChange = vi.fn();
       render(
         <OnBrandSelect aria-label="Pays" searchable searchPlaceholder="Rechercher un pays" value="" onChange={onChange}>
-          <option value="">—</option>
+          <option value="">Aucun</option>
           <option value="FR">France</option>
           <option value="DE">Allemagne</option>
           <option value="JP">Japon</option>

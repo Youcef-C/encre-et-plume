@@ -3,6 +3,9 @@
 // DR-10 — Paramètres "Contenu 18+" section: shows the current isAdult status derived from the
 // account's birthdate, lets the viewer set/update that birthdate (PATCH /accounts/me/birthdate),
 // and revoke the remembered "Ne plus me demander" clearance on this device (lib/ageGate.ts).
+// P14 redesign rows: « Afficher le contenu 18+ » (the status), the birthdate, « Redemander mon âge »
+// (the device clearance reset). The drawn « Flouter les couvertures sensibles » switch has no backing
+// preference and is not rendered.
 import { useEffect, useRef, useState } from 'react';
 import { isPlausibleBirthdate } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
@@ -71,25 +74,43 @@ export default function AdultContentSettings() {
     account.isAdult === true
       ? 'Vous avez accès au contenu réservé aux adultes (18+).'
       : account.isAdult === false
-        ? 'Accès restreint : votre profil indique que vous êtes mineur·e.'
+        ? 'Accès restreint : votre profil indique que vous êtes une personne mineure.'
         : 'Date de naissance non renseignée.';
 
   return (
-    <div>
-      <p role="status" style={{ fontSize: 14, fontWeight: 700, margin: '0 0 18px', color: 'var(--ink)' }}>
-        {statusText}
-      </p>
+    <>
+      <div className="ep-set-row">
+        <span className="ep-set-text">
+          <b className="ep-set-title">Afficher le contenu 18+</b>
+          <span role="status" className="ep-set-desc">
+            {statusText}
+          </span>
+        </span>
+      </div>
 
       <form
         onSubmit={(e) => void handleSubmit(e)}
         noValidate
         aria-label="Accès au contenu 18+"
-        style={{ marginBottom: 24, paddingBottom: 24, borderBottom: '1.5px solid var(--border)' }}
+        className="ep-set-row"
       >
-        <div style={{ marginBottom: 14 }}>
-          <label htmlFor="adult-content-birthdate" className="ep-label">
+        <span className="ep-set-text">
+          <label htmlFor="adult-content-birthdate" className="ep-set-title">
             Date de naissance
           </label>
+          {error ? (
+            <span id="adult-content-birthdate-error" className="ep-set-desc" role="alert" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+              {error}
+            </span>
+          ) : (
+            saved && (
+              <span role="status" className="ep-set-desc" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+                Date de naissance mise à jour.
+              </span>
+            )
+          )}
+        </span>
+        <span className="ep-set-ctl">
           <input
             id="adult-content-birthdate"
             name="birthdate"
@@ -100,51 +121,47 @@ export default function AdultContentSettings() {
             aria-invalid={!!error}
             aria-describedby={error ? 'adult-content-birthdate-error' : undefined}
             className="ep-input"
+            style={{ width: 'auto', fontSize: 12, padding: '6px 10px' }}
           />
-          {error && (
-            <span id="adult-content-birthdate-error" className="ep-error" role="alert">
-              {error}
-            </span>
-          )}
-        </div>
-        {saved && (
-          <p role="status" style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 12px' }}>
-            Date de naissance mise à jour.
-          </p>
-        )}
-        <button
-          type="submit"
-          className="ep-btn-primary"
-          disabled={saving || !birthdate}
-          style={{ fontSize: 14, padding: '10px 18px' }}
-        >
-          {saving ? 'Enregistrement…' : account.isAdult === null ? 'Définir' : 'Mettre à jour'}
-        </button>
+          <button
+            type="submit"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            disabled={saving || !birthdate}
+          >
+            {saving ? 'Enregistrement…' : account.isAdult === null ? 'Définir' : 'Mettre à jour'}
+          </button>
+        </span>
       </form>
 
       {account.isAdult === true && (
-        <div>
-          <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '0 0 14px', lineHeight: 1.55 }}>
-            Si vous avez coché « Ne plus me demander » lors d&apos;un précédent accès à du contenu
-            18+, cette confirmation est mémorisée sur cet appareil. Réinitialisez-la pour qu&apos;elle
-            vous soit de nouveau demandée.
-          </p>
-          <button
-            type="button"
-            onClick={handleRevoke}
-            disabled={!cleared}
-            className="ep-btn-secondary"
-            style={{ fontSize: 14, padding: '10px 18px' }}
-          >
-            Réactiver la confirmation 18+ sur cet appareil
-          </button>
-          {revoked && (
-            <p role="status" style={{ fontSize: 14, color: 'var(--ink2)', margin: '12px 0 0' }}>
-              Confirmation réinitialisée sur cet appareil.
-            </p>
-          )}
+        <div className="ep-set-row">
+          <span className="ep-set-text">
+            <b className="ep-set-title">Redemander mon âge</b>
+            {revoked ? (
+              <span role="status" className="ep-set-desc" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+                Confirmation réinitialisée sur cet appareil.
+              </span>
+            ) : (
+              <span className="ep-set-desc">
+                Si vous avez coché « Ne plus me demander » lors d&apos;un précédent accès à du contenu
+                18+, cette confirmation est mémorisée sur cet appareil. Réinitialisez-la pour qu&apos;elle
+                vous soit de nouveau demandée.
+              </span>
+            )}
+          </span>
+          <span className="ep-set-ctl">
+            <button
+              type="button"
+              onClick={handleRevoke}
+              disabled={!cleared}
+              aria-label="Réactiver la confirmation 18+ sur cet appareil"
+              className="ep-btn-compact ep-btn-compact--secondary"
+            >
+              Réactiver
+            </button>
+          </span>
         </div>
       )}
-    </div>
+    </>
   );
 }

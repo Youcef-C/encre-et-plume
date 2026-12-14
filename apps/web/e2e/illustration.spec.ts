@@ -60,7 +60,7 @@ const detail = {
   license: '© Tous droits réservés',
   likeCount: 3400,
   publishedAt: '2026-06-12T00:00:00.000Z',
-  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'Dessinateur·rice', city: 'Lyon', avatar: null },
+  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'Dessin', city: 'Lyon', avatar: null },
 };
 
 const more = [
@@ -97,15 +97,15 @@ test.describe('Illustration detail', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume — Ch.2' })).toBeVisible();
   });
 
-  test('renders title/byline/Détails/more-grid; "‹ Galerie" returns to /galerie (FE-1)', async ({ page }) => {
+  test('renders title/byline/Détails/more-grid; "‹ Retour à la galerie" returns to /galerie (FE-1)', async ({ page }) => {
     await page.goto(`/illustration/${ID}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume — Ch.2' })).toBeVisible();
     await expect(page.getByText('Yuki Moreau').first()).toBeVisible();
     await expect(page.getByText('Détails')).toBeVisible();
     await expect(page.getByText('2480 × 3508')).toBeVisible();
-    await expect(page.getByText('Plus de cet·te artiste')).toBeVisible();
+    await expect(page.getByText('Ses autres illustrations')).toBeVisible();
     await expect(page.getByRole('link', { name: /Étude d.encre #7/ })).toBeVisible();
-    await page.getByRole('link', { name: '‹ Galerie' }).click();
+    await page.getByRole('link', { name: '‹ Retour à la galerie' }).click();
     await expect(page).toHaveURL('/galerie');
   });
 
@@ -134,7 +134,7 @@ test.describe('Illustration detail', () => {
     await expect(page.getByRole('heading', { level: 1, name: 'Page introuvable' })).toBeVisible();
   });
 
-  test('DR-9: signed-in J\'aime/Enregistrer toggle aria-pressed and the like count', async ({ page }) => {
+  test('DR-9: signed-in J\'aime/Ma liste toggle aria-pressed and the like count', async ({ page }) => {
     await page.route(`${API}/auth/me`, (route) =>
       route.fulfill({
         json: {
@@ -153,13 +153,14 @@ test.describe('Illustration detail', () => {
     await likeBtn.click();
     const likedBtn = page.getByRole('button', { name: 'Retirer le j\'aime' });
     await expect(likedBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(likedBtn).toContainText('3,4k');
+    // Redesign P19: the count lives in the byline ("♥ 3,4k"), not on the action button.
+    await expect(page.getByLabel("3,4k j'aime")).toBeVisible();
 
     const saveBtn = page.getByRole('button', { name: 'Ajouter à ma liste' });
     await saveBtn.click();
     const savedBtn = page.getByRole('button', { name: 'Retirer de ma liste' });
     await expect(savedBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(savedBtn).toContainText('Enregistré');
+    await expect(savedBtn).toContainText('Ma liste');
   });
 
   test('responsive: no horizontal overflow at 375 / 768 / 1280', async ({ page }) => {
@@ -208,7 +209,7 @@ test.describe('Illustration detail — 18+ age gate (DR-10)', () => {
     const dialog = page.getByRole('dialog', { name: /contenu réservé aux adultes/i });
     const backdrop = page.getByTestId('age-gate-backdrop');
     await expect(backdrop).toHaveCSS('position', 'fixed');
-    await expect(backdrop).toHaveCSS('top', '69px');
+    await expect(backdrop).toHaveCSS('top', '60px');
     await expect(page.locator('body')).toHaveCSS('overflow', 'hidden');
   });
 

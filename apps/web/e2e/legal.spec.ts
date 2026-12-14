@@ -76,7 +76,7 @@ test('FE-1: CGU checkbox label links to /cgu and /confidentialite', async ({ pag
   await page.goto('/inscription');
   // Scope to the signup form to avoid footer link ambiguity
   const form = page.getByRole('form', { name: /formulaire d'inscription/i });
-  const cguLink = form.getByRole('link', { name: /conditions générales d'utilisation/i });
+  const cguLink = form.getByRole('link', { name: /^cgu$/i });
   const privLink = form.getByRole('link', { name: /politique de confidentialité/i });
   await expect(cguLink).toHaveAttribute('href', '/cgu');
   await expect(privLink).toHaveAttribute('href', '/confidentialite');
@@ -87,9 +87,9 @@ test('FE-1/FE-6: checking CGU checkbox enables submit; signup succeeds → /veri
 }) => {
   const email = uniqueEmail();
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('F13 CGU User');
+  await page.getByLabel(/nom affiché/i).fill('F13 CGU User');
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email));
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email));
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -110,7 +110,7 @@ test('FE-1/FE-6: inline CGU error shown when form submitted with unchecked check
   page,
 }) => {
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Inline Error Test');
+  await page.getByLabel(/nom affiché/i).fill('Inline Error Test');
   await page.getByLabel(/e-mail/i).fill('inline-test@test.com');
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
@@ -147,7 +147,7 @@ test('FE-4/FE-2: footer CGU link → /cgu renders content and version', async ({
   // Legal page renders the document h1 + the version badge. The version string is owned by
   // prisma/legal-content.js (LEGAL_VERSION), so assert its shape, not a hardcoded value.
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ — /);
+  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ \d{2}\/\d{2}\/\d{4}$/);
 });
 
 test('FE-4/FE-2: footer "Politique de confidentialité" → /confidentialite renders content', async ({
@@ -157,7 +157,7 @@ test('FE-4/FE-2: footer "Politique de confidentialité" → /confidentialite ren
   await page.getByRole('link', { name: /politique de confidentialité/i }).click();
   await expect(page).toHaveURL('/confidentialite', { timeout: 8_000 });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ — /);
+  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ \d{2}\/\d{2}\/\d{4}$/);
 });
 
 test('FE-4/FE-2: footer "Mentions légales" → /mentions-legales renders content', async ({
@@ -167,7 +167,7 @@ test('FE-4/FE-2: footer "Mentions légales" → /mentions-legales renders conten
   await page.getByRole('link', { name: /mentions légales/i }).click();
   await expect(page).toHaveURL('/mentions-legales', { timeout: 8_000 });
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
-  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ — /);
+  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ \d{2}\/\d{2}\/\d{4}$/);
 });
 
 test('footer "Charte de la communauté" → /charte renders the real charte text', async ({ page }) => {
@@ -177,10 +177,10 @@ test('footer "Charte de la communauté" → /charte renders the real charte text
   await expect(
     page.getByRole('heading', { level: 1, name: /charte de la communauté/i }),
   ).toBeVisible();
-  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ — /);
+  await expect(page.locator('.ep-legal-version')).toHaveText(/^Version \S+ \d{2}\/\d{2}\/\d{4}$/);
   // The charte links back to the CGU it is an integral part of.
   await expect(
-    page.locator('.ep-legal-content a[href="/cgu"]').first(),
+    page.locator('.ep-legal-doc a[href="/cgu"]').first(),
   ).toBeVisible();
 });
 

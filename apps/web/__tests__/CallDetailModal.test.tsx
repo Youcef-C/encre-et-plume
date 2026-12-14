@@ -25,7 +25,7 @@ import CallDetailModal from '../components/appels/CallDetailModal';
 
 const base: CallDetail = {
   id: 'call-1',
-  heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+  heading: 'CHERCHE DESSIN',
   title: '« Lames de Brume »',
   tags: ['Seinen', 'Thriller'],
   authorName: 'Camille R.',
@@ -48,6 +48,7 @@ const base: CallDetail = {
   remainingSeats: 1,
   createdAt: '2026-07-01T00:00:00.000Z',
   samples: [],
+  sampleMediaIds: [],
   documents: [],
   team: [],
   genres: ['seinen'],
@@ -83,14 +84,14 @@ describe('CallDetailModal', () => {
     expect(screen.getByText('Un thriller urbain mélancolique, sur plusieurs tomes.')).toBeInTheDocument();
     expect(screen.getByText('Camille R.')).toBeInTheDocument();
     expect(screen.getByText(/Publié le/)).toBeInTheDocument();
-    expect(screen.getByText('3 candidatures')).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === 'SPAN' && el.textContent === '3 candidatures')).toBeInTheDocument();
   });
 
   it('lists per-role seats vs accepted in the Postes section', async () => {
     open({ seats: { dessinateur: 2, scenariste: 1 }, acceptedByRole: { dessinateur: 1 } });
     await screen.findByText('Postes');
-    expect(screen.getByText('Dessinateur·rice : 1/2')).toBeInTheDocument();
-    expect(screen.getByText('Scénariste : 0/1')).toBeInTheDocument();
+    expect(screen.getByText('Dessin : 1/2')).toBeInTheDocument();
+    expect(screen.getByText('Scénario : 0/1')).toBeInTheDocument();
   });
 
   it('renders the sample gallery with alt text and omits it when empty', async () => {
@@ -116,7 +117,7 @@ describe('CallDetailModal', () => {
     });
     await screen.findByText('ÉQUIPE');
     expect(screen.getByText('Léa Dubois')).toBeInTheDocument();
-    expect(screen.getByText('Scénariste')).toBeInTheDocument();
+    expect(screen.getByText('Scénario')).toBeInTheDocument();
     const profil = screen.getAllByRole('link', { name: 'Profil' });
     expect(profil[0]).toHaveAttribute('href', '/lea-dubois');
     expect(profil[1]).toHaveAttribute('href', '/yuki-m');
@@ -135,12 +136,12 @@ describe('CallDetailModal', () => {
         { mediaId: '', url: 'https://cdn/doc2.pdf', size: 512_000 },
       ],
     });
-    const link1 = await screen.findByRole('link', { name: /Document 1 \(PDF · 2,3 Mo\)/ });
+    const link1 = await screen.findByRole('link', { name: /Document 1 PDF 2,3 Mo/ });
     expect(link1).toHaveAttribute('href', 'https://cdn/doc1.pdf');
     // Security §7: documents download instead of rendering, with a safe rel.
     expect(link1).toHaveAttribute('download');
     expect(link1).toHaveAttribute('rel', expect.stringContaining('noopener'));
-    expect(screen.getByRole('link', { name: /Document 2 \(PDF · 500,0 Ko\)/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Document 2 PDF 500,0 Ko/ })).toBeInTheDocument();
   });
 
   it('shows an error state with a working retry', async () => {
@@ -163,7 +164,7 @@ describe('CallDetailModal', () => {
     open({ viewerHasRole: false });
     const btn = await screen.findByRole('button', { name: 'Candidater' });
     expect(btn).toBeDisabled();
-    const hint = screen.getByText('Cet appel recherche un·e dessinateur·rice.');
+    const hint = screen.getByText('Cet appel recherche une personne au dessin.');
     expect(btn).toHaveAttribute('aria-describedby', hint.id);
   });
 
@@ -357,9 +358,11 @@ describe('CallDetailModal', () => {
       expect(await screen.findByText('Candidature envoyée')).toHaveStyle({ color: 'var(--ink)' });
     });
 
-    it('renders section headings in ink (AA fix)', async () => {
+    // Redesign: the section labels are the 10px tracked uppercase labels, kept at --muted (AA) rather
+    // than the drawn --muted2.
+    it('renders section labels in --muted, not the washed --muted2 (AA fix)', async () => {
       open();
-      expect(await screen.findByText('Description')).toHaveStyle({ color: 'var(--ink)' });
+      expect(await screen.findByText('Le projet')).toHaveStyle({ color: 'var(--muted)' });
     });
   });
 });

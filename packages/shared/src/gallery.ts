@@ -130,7 +130,7 @@ export interface IllustrationArtist {
   id: string | null; // Account id, null when the fixture has no linked Account
   name: string; // always present (denormalized artistName)
   slug: string | null; // Account.profileSlug -> /:slug (F-3), null -> plain text
-  role: string; // French role label, e.g. "Dessinateur·rice" (default when unlinked)
+  role: string; // French role label, e.g. "Dessin" (default when unlinked)
   city: string | null; // Account/Profile city, else null
   avatar: string | null; // null -> CSS halftone placeholder
 }

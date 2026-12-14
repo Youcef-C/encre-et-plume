@@ -24,6 +24,7 @@ function renderBar(direction: ReadingDirection, extra?: Partial<React.ComponentP
       onPrev={vi.fn()}
       onNext={vi.fn()}
       onSetPage={vi.fn()}
+      workSlug="lames-de-brume"
       favorites={favorites}
       signedIn={false}
       chapters={chapters}

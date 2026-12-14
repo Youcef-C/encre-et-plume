@@ -19,6 +19,10 @@ vi.mock('next/link', () => ({
 import * as api from '../lib/api';
 import SuggestionsAside from '../components/trouver/SuggestionsAside';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const getMatchSuggestions = api.getMatchSuggestions as ReturnType<typeof vi.fn>;
 
 function suggestion(overrides: Partial<MatchSuggestion> = {}): MatchSuggestion {
@@ -48,17 +52,17 @@ describe('SuggestionsAside', () => {
   it('labels the aside with the panel title and shows the title + subtitle lockup', async () => {
     render(<SuggestionsAside onProposer={vi.fn()} />);
     const aside = await screen.findByRole('complementary', {
-      name: 'Suggestions — par affinité de style & genre',
+      name: 'Suggestions par affinité de style & genre',
     });
     expect(aside).toBeInTheDocument();
     expect(screen.getByText('Suggestions')).toBeInTheDocument();
-    expect(screen.getByText('par affinité de style & genre')).toBeInTheDocument();
+    expect(screen.getByText("D'après vos genres et votre rythme")).toBeInTheDocument();
   });
 
   it('renders a card with name, "role · genre" line, reason, and the % score announced with "affinité"', async () => {
     render(<SuggestionsAside onProposer={vi.fn()} />);
     expect(await screen.findByText('Léa B.')).toBeInTheDocument();
-    expect(screen.getByText('Scénariste · Seinen')).toBeInTheDocument();
+    expect(screen.getByText(partsText('Scénario Seinen'))).toBeInTheDocument();
     expect(screen.getByText('même genre · rythme compatible')).toBeInTheDocument();
     expect(screen.getByText('94%')).toBeInTheDocument();
     // sr-only "affinité" prefix so screen readers announce "affinité 94%" (exact match skips the subtitle)
@@ -70,7 +74,7 @@ describe('SuggestionsAside', () => {
       res([suggestion({ genre: null, reason: 'style proche de vos refs' })]),
     );
     render(<SuggestionsAside onProposer={vi.fn()} />);
-    expect(await screen.findByText('Scénariste')).toBeInTheDocument();
+    expect(await screen.findByText('Scénario')).toBeInTheDocument();
     // no "role · genre" separator rendered when genre is null
     expect(screen.queryByText(/·/)).not.toBeInTheDocument();
   });

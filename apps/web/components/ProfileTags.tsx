@@ -4,43 +4,27 @@ import { useState } from 'react';
 import { updateMyProfile } from '../lib/api';
 import GenreSuggestInput from './GenreSuggestInput';
 import GenreChip from './GenreChip';
-import { CheckIcon } from './icons';
 
 // F-3 — Selectable tag cloud (Genres & affinités).
-// Visitor: read-only filled chips. Owner: add via vocabulary picker, remove via ✕.
+// Visitor: read-only chips (P8 redesign: flat grey chips). Owner: add via vocabulary picker, remove via ✕.
 // F-20 — ＋ Ajouter is vocabulary-restricted (GenreSuggestInput), no free text.
-// F-20 round 1b — dropped toggle/deselect semantics per user UX refinement:
-// every chip is always filled accent red; removed via a small ✕ (GenreChip),
-// identical to the "Recherche active" seeking picker (ProfilePageClient).
-type Props = { tags: string[]; isOwner: boolean };
+// F-20 round 1b — dropped toggle/deselect semantics per user UX refinement: removed via a small ✕
+// (GenreChip), identical to the "Recherche active" seeking picker (ProfilePageClient).
+// Persists on each add/remove; `onChange` lets the page mirror the list (header chips, completeness).
+type Props = { tags: string[]; isOwner: boolean; onChange?: (tags: string[]) => void };
 
-export default function ProfileTags({ tags: initialTags, isOwner }: Props) {
+export default function ProfileTags({ tags: initialTags, isOwner, onChange }: Props) {
   const [tags, setTags] = useState<string[]>(initialTags);
   const [addingTag, setAddingTag] = useState(false);
 
-  // Visitor: static filled chips
+  // Visitor: static chips
   if (!isOwner) {
     if (tags.length === 0) return null;
     return (
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <div className="pp-aside-chips">
         {tags.map((tag) => (
-          <span
-            key={tag}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              background: 'var(--accent)',
-              color: '#fff',
-              border: '2px solid var(--ink)',
-              borderRadius: 5,
-              padding: '4px 12px',
-              fontSize: 13,
-              fontWeight: 700,
-            }}
-          >
+          <span key={tag} className="pp-aside-chip">
             {tag}
-            <CheckIcon size={13} />
           </span>
         ))}
       </div>
@@ -49,6 +33,7 @@ export default function ProfileTags({ tags: initialTags, isOwner }: Props) {
 
   async function persist(next: string[]) {
     setTags(next);
+    onChange?.(next);
     await updateMyProfile({ tags: next }).catch(() => {});
   }
 
@@ -66,7 +51,7 @@ export default function ProfileTags({ tags: initialTags, isOwner }: Props) {
 
   // Owner: removable chips + add control
   return (
-    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
       {tags.map((tag) => (
         <GenreChip key={tag} label={tag} onRemove={() => void handleRemoveTag(tag)} />
       ))}
@@ -83,17 +68,8 @@ export default function ProfileTags({ tags: initialTags, isOwner }: Props) {
         <button
           type="button"
           onClick={() => setAddingTag(true)}
-          style={{
-            background: 'var(--card)',
-            color: 'var(--ink)',
-            border: '2px dashed var(--border)',
-            borderRadius: 5,
-            padding: '4px 12px',
-            fontSize: 13,
-            fontWeight: 700,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
+          className="ep-btn-compact ep-btn-compact--ghost"
+          style={{ borderStyle: 'dashed' }}
         >
           &#xFF0B; Ajouter
         </button>

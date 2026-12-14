@@ -182,11 +182,11 @@ describe('SalonDock', () => {
     expect(
       await screen.findByText(/Rejoignez/),
     ).toHaveTextContent('Rejoignez Le Comptoir pour discuter avec la communauté.');
-    expect(screen.queryByPlaceholderText('Votre message…')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Écrire au Comptoir…')).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole('button', { name: '＋ Rejoindre le salon' }));
     await waitFor(() => expect(api.joinSalon).toHaveBeenCalled());
-    expect(await screen.findByPlaceholderText('Votre message…')).toBeInTheDocument();
+    expect(await screen.findByPlaceholderText('Écrire au Comptoir…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Envoyer' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Quitter/ })).toBeInTheDocument();
   });
@@ -198,13 +198,13 @@ describe('SalonDock', () => {
     await userEvent.click(await screen.findByRole('button', { name: /Quitter/ }));
     await waitFor(() => expect(api.leaveSalon).toHaveBeenCalled());
     expect(await screen.findByText(/Rejoignez/)).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Votre message…')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Écrire au Comptoir…')).not.toBeInTheDocument();
   });
 
   it('shows the empty-feed line when there is no history', async () => {
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    expect(await screen.findByText('Soyez le premier à écrire.')).toBeInTheDocument();
+    expect(await screen.findByText('Lancez la discussion.')).toBeInTheDocument();
   });
 
   it('renders history messages with sender names above bubbles', async () => {
@@ -223,12 +223,12 @@ describe('SalonDock', () => {
     renderDock();
     const header = await screen.findByRole('button', { name: /^Le Comptoir/ });
     await fire(WS_EVENTS.salonMessage, { message: msg({ id: 'in1' }) });
-    expect(await screen.findByText('1 nouveau·x')).toBeInTheDocument();
+    expect(await screen.findByText('1 nouveau')).toBeInTheDocument();
     expect(header).toHaveAttribute('data-unread', 'yes');
 
     await userEvent.click(header);
     await waitFor(() => expect(api.markSalonRead).toHaveBeenCalled());
-    expect(screen.queryByText('1 nouveau·x')).not.toBeInTheDocument();
+    expect(screen.queryByText('1 nouveau')).not.toBeInTheDocument();
   });
 
   it('updates the online count from ANOTHER user membership join/leave (WS, not self)', async () => {
@@ -293,14 +293,15 @@ describe('SalonDock', () => {
     const dialog = await screen.findByRole('dialog', { name: /Bloquer Léa B\./ });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Bloquer' }));
 
-    // Invariant: dock header AND roster header both settle at 2 (N−1) — two elements, both "2 en ligne".
-    await waitFor(() => expect(screen.getByText(/2 en ligne dans Le Comptoir/)).toBeInTheDocument());
-    await waitFor(() => expect(screen.getAllByText(/2 en ligne/)).toHaveLength(2));
+    // Invariant: dock header (« 2 en ligne ») AND roster header (« 2 au comptoir ») both settle at 2 (N−1).
+    await waitFor(() => expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/2 en ligne/)).toBeInTheDocument());
     expect(screen.queryByText(/3 en ligne/)).not.toBeInTheDocument();
 
     // A later member:left for the already-blocked user must NOT decrement either count again.
     await fire(WS_EVENTS.salonMemberLeft, { userId: 'u-lea' });
-    expect(screen.getAllByText(/2 en ligne/)).toHaveLength(2);
+    expect(screen.getByText(/2 en ligne/)).toBeInTheDocument();
+    expect(screen.getByText(/2 au comptoir/)).toBeInTheDocument();
   });
 
   it('own Quitter refetches the summary and drops the header count', async () => {
@@ -339,7 +340,7 @@ describe('SalonDock', () => {
     // A blocked sender's realtime message must not bump unread either.
     await userEvent.click(header); // collapse
     await fire(WS_EVENTS.salonMessage, { message: msg({ id: 'in-b', senderId: 'u-block', body: 'x' }) });
-    expect(screen.queryByText(/nouveau·x/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^\d+ nouveaux?$/)).not.toBeInTheDocument();
   });
 
   it('opens the @-mention list of online users and inserts the chosen name', async () => {
@@ -352,7 +353,7 @@ describe('SalonDock', () => {
     });
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    const input = await screen.findByPlaceholderText('Votre message…');
+    const input = await screen.findByPlaceholderText('Écrire au Comptoir…');
     await userEvent.type(input, '@');
     await waitFor(() => expect(api.getSalonOnline).toHaveBeenCalled());
     const listbox = await screen.findByRole('listbox');
@@ -368,7 +369,7 @@ describe('SalonDock', () => {
     vi.mocked(api.sendSalonMessage).mockReturnValue(new Promise((r) => { resolveSend = r; }));
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    const input = await screen.findByPlaceholderText('Votre message…');
+    const input = await screen.findByPlaceholderText('Écrire au Comptoir…');
     await userEvent.type(input, 'unique-echo-body{Enter}');
     await waitFor(() => expect(api.sendSalonMessage).toHaveBeenCalledWith('unique-echo-body', undefined));
     // The socket echo of my own message arrives BEFORE the POST response resolves — must not
@@ -387,7 +388,7 @@ describe('SalonDock', () => {
     vi.mocked(api.sendSalonMessage).mockRejectedValueOnce({ message: 'Échec' });
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    const input = await screen.findByPlaceholderText('Votre message…');
+    const input = await screen.findByPlaceholderText('Écrire au Comptoir…');
     await userEvent.type(input, 'coucou{Enter}');
     await waitFor(() => expect(api.sendSalonMessage).toHaveBeenCalledWith('coucou', undefined));
     const retry = await screen.findByRole('button', { name: 'Réessayer' });
@@ -402,7 +403,7 @@ describe('SalonDock', () => {
     vi.mocked(api.getSalon).mockResolvedValue(summary({ isMember: true }));
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    await screen.findByText('Soyez le premier à écrire.');
+    await screen.findByText('Lancez la discussion.');
     await fire(WS_EVENTS.salonMessage, {
       message: msg({ id: 'men1', senderId: 'u-yuki', senderName: 'Yuki', body: 'hey @Camille R. ça va ?' }),
     });
@@ -414,7 +415,7 @@ describe('SalonDock', () => {
     vi.mocked(api.getSalon).mockResolvedValue(summary({ isMember: true }));
     renderDock();
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
-    await screen.findByText('Soyez le premier à écrire.');
+    await screen.findByText('Lancez la discussion.');
     // my own message that literally @-mentions me → not a mention of me
     await fire(WS_EVENTS.salonMessage, {
       message: msg({ id: 'mine', senderId: 'me-1', senderName: 'Camille R.', body: '@Camille R. note' }),
@@ -453,7 +454,7 @@ describe('SalonDock', () => {
       message: msg({ id: 'men3', senderId: 'u-yuki', body: 'coucou @Camille R.' }),
     });
     expect(await screen.findByText('@ Mention')).toBeInTheDocument();
-    expect(header).toHaveAccessibleName(/mentionné/i);
+    expect(header).toHaveAccessibleName(/nouvelle mention/i);
     await userEvent.click(header);
     await waitFor(() => expect(screen.queryByText('@ Mention')).not.toBeInTheDocument());
   });
@@ -504,14 +505,15 @@ describe('SalonDock — MC-15 actions', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^Le Comptoir/ }));
   }
 
-  it('the menu offers Répondre and NOTHING else — no Modifier, no Supprimer', async () => {
+  it('the menu offers Répondre en citant + Copier le texte and NOTHING else — no Modifier, no Supprimer', async () => {
     await openDockWith([msg({ id: 'm-1', senderId: 'me-1', senderName: 'Camille R.', body: 'Coucou' })]);
     await userEvent.click(await screen.findByRole('button', { name: /^Actions du message/ }));
     const menu = screen.getByRole('menu');
-    expect(within(menu).getByRole('menuitem', { name: 'Répondre' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Répondre en citant' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Copier le texte' })).toBeInTheDocument();
     expect(within(menu).queryByRole('menuitem', { name: 'Modifier' })).toBeNull();
-    expect(within(menu).queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
-    expect(within(menu).getAllByRole('menuitem')).toHaveLength(1);
+    expect(within(menu).queryByRole('menuitem', { name: /^Supprimer/ })).toBeNull();
+    expect(within(menu).getAllByRole('menuitem')).toHaveLength(2);
   });
 
   it('Répondre shows the quote in the composer and the send carries replyToId', async () => {
@@ -521,10 +523,10 @@ describe('SalonDock — MC-15 actions', () => {
     );
 
     await userEvent.click(await screen.findByRole('button', { name: /^Actions du message/ }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre en citant' }));
     expect(screen.getByText(/Réponse à/)).toBeInTheDocument();
 
-    await userEvent.type(screen.getByPlaceholderText('Votre message…'), 'Moi !{Enter}');
+    await userEvent.type(screen.getByPlaceholderText('Écrire au Comptoir…'), 'Moi !{Enter}');
     await waitFor(() => expect(api.sendSalonMessage).toHaveBeenCalledWith('Moi !', 'm-1'));
   });
 
@@ -604,12 +606,12 @@ describe('SalonDock — MC-15 actions', () => {
       expect(within(row('m-mine')).queryByText('Camille R.')).toBeNull();
     });
 
-    it("R2-A1: someone else's bubble stays LEFT with the card fill and its sender label", async () => {
+    it("R2-A1: someone else's bubble stays LEFT with the surface fill and its sender label", async () => {
       await openDockWith([mine(), theirs()]);
       const bubble = await screen.findByText('Salut');
       expect(row('m-theirs')).toHaveAttribute('data-mine', 'false');
       expect(row('m-theirs').style.alignSelf).toBe('flex-start');
-      expect(bubble.style.background).toBe('var(--card)');
+      expect(bubble.style.background).toBe('var(--surface)');
       expect(within(row('m-theirs')).getByText('Yuki Moreau')).toBeInTheDocument();
     });
 
@@ -626,10 +628,10 @@ describe('SalonDock — MC-15 actions', () => {
       await screen.findByText('Coucou');
       const trigger = within(row('m-mine')).getByRole('button', { name: /^Actions du message/ });
       trigger.getBoundingClientRect = () =>
-        ({ top: 300, bottom: 344, left: 240, right: 274, width: 34, height: 44 }) as DOMRect;
+        ({ top: 300, bottom: 344, left: 300, right: 334, width: 34, height: 44 }) as DOMRect;
       await userEvent.click(trigger);
-      // Glued to the trigger's LEFT edge (240 - 150 - 6), never over the bubble it acts on.
-      expect(screen.getByRole('menu').style.left).toBe('84px');
+      // Glued to the trigger's LEFT edge (300 - 254 - 6), never over the bubble it acts on.
+      expect(screen.getByRole('menu').style.left).toBe('40px');
     });
   });
 });

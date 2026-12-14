@@ -39,10 +39,11 @@ test.describe('CS-1 Nouveau projet — signed in (e2e-cs12-owner)', () => {
   test('CS1-E1: /projets → "＋ Nouveau projet" opens the wizard replica (Manga pre-selected)', async ({ page }) => {
     await loginAsOwner(page);
     await page.goto('/projets');
-    await page.getByRole('button', { name: '＋ Nouveau projet' }).click();
+    // Studio 3A: the « ＋ Nouveau projet » row under the projects table is a link to /creer.
+    await page.getByRole('link', { name: '＋ Nouveau projet' }).click();
     await expect(page).toHaveURL(/\/creer$/);
 
-    await expect(page.getByRole('heading', { name: /Nouveau projet/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Créer un projet/i })).toBeVisible();
     // Three step dots.
     for (const label of ['Type', 'Détails', 'Soutien']) {
       await expect(page.getByRole('button', { name: new RegExp(`Étape .*${label}`) })).toBeVisible();
@@ -61,7 +62,7 @@ test.describe('CS-1 Nouveau projet — signed in (e2e-cs12-owner)', () => {
 
     await page.getByRole('button', { name: /Continuer/ }).click(); // step 1 → 2
     await page.getByLabel('Titre du projet').fill(title);
-    await page.getByLabel('Synopsis').fill('Un récit d’encre et de pluie.');
+    await page.getByLabel('Résumé').fill('Un récit d’encre et de pluie.');
     await page.getByRole('button', { name: 'One Shot' }).click();
     await page.getByRole('combobox', { name: 'Ajouter un genre' }).fill('Seinen');
     await page.getByRole('combobox', { name: 'Ajouter un genre' }).press('Enter');
@@ -76,7 +77,7 @@ test.describe('CS-1 Nouveau projet — signed in (e2e-cs12-owner)', () => {
     await page.getByRole('button', { name: '＋ Ajouter un palier' }).click();
     await page.getByLabel('Nom du palier 1').fill('Mécène');
     await page.getByLabel('Prix mensuel du palier 1 (€)').fill('5');
-    await page.getByRole('checkbox', { name: /Autoriser les dons uniques/ }).check();
+    await page.getByRole('checkbox', { name: /Accepter les soutiens ponctuels/ }).check();
 
     await page.getByRole('button', { name: 'Créer le projet' }).click();
     // CS-2: creating a project opens its workspace (/projet/{slug}); its title shows in the header.

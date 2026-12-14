@@ -1,111 +1,168 @@
 'use client';
 
-// DR-12 FE-6 — profile "Œuvres publiées" grouping. The creator's collections surface as a grouped
-// section of cards (→ the collection Œuvre); their standalone (uncollected) illustrations stay
-// ungrouped below (→ the illustration detail). Manga/roman works listing stays out of scope (F-3).
+// DR-12 / P8 — the profile's published works, drawn as the redesign's « Œuvres publiées » tab: a
+// list card of the works, an « Illustrations » grid and a « Collections » row (each with « Tout
+// voir » → its own tab). The data is the DR-12 payload — the creator's collections (→ the
+// collection Œuvre) and standalone illustrations (→ the illustration). Manga/roman series are not
+// listed per creator by the API yet, so the list card holds the collections only.
 import Link from 'next/link';
-import type { ApiError, CollectionSummary, GalleryIllustrationCard } from '@encre-et-plume/shared';
-import { collectionMetaLine } from '@encre-et-plume/shared';
-import { getProfileCollections } from '../lib/api';
+import type { ApiError, ProfileCollectionsResponse } from '@encre-et-plume/shared';
 import { apiErrorMessage } from '../lib/apiError';
-import { useFetchState } from '../lib/useFetchState';
+import type { FetchResult } from '../lib/useFetchState';
 import { coverStyle } from '../lib/cover';
-import { formatLikeCount } from '../lib/home';
-import { HeartIcon } from './icons';
+import type { ProfileTab } from './ProfileTabs';
+import Parts from './Parts';
 
-type State = 'loading' | 'ready' | 'error';
+type View = 'all' | 'illustrations' | 'collections';
 
-const sectionTitle: React.CSSProperties = {
-  fontFamily: 'var(--font-display)',
-  fontSize: 18,
-  textTransform: 'uppercase',
-  margin: '0 0 14px',
-};
+// The overview shows two rows of illustrations and one row of collections; « Tout voir » has the rest.
+const OVERVIEW_ILLUSTRATIONS = 12;
+const OVERVIEW_COLLECTIONS = 4;
 
-export default function ProfileWorks({ slug }: { slug: string }) {
-  const feed = useFetchState(() => getProfileCollections(slug), [slug]);
-  const state: State = feed.state;
-  const error = feed.error as ApiError | null;
-  const collections: CollectionSummary[] = feed.data?.collections ?? [];
-  const illustrations: GalleryIllustrationCard[] = feed.data?.illustrations ?? [];
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-  if (state === 'loading') {
+export default function ProfileWorks({
+  feed,
+  view = 'all',
+  ownerName,
+  onShowTab,
+}: {
+  feed: FetchResult<ProfileCollectionsResponse>;
+  view?: View;
+  ownerName: string;
+  onShowTab?: (tab: ProfileTab) => void;
+}) {
+  if (feed.state === 'loading') {
     return (
       <div role="status" aria-label="Chargement des œuvres…" className="ep-skeleton-delayed">
-        <div aria-hidden="true" style={{ height: 120, background: 'var(--tone)', opacity: 0.4, borderRadius: 8 }} />
+        <div aria-hidden="true" className="pp-list" style={{ height: 120, background: 'var(--chip)', opacity: 0.5 }} />
       </div>
     );
   }
 
-  if (state === 'error') {
+  if (feed.state === 'error') {
     return (
-      <div role="alert" style={{ textAlign: 'center', padding: '20px 0' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>{apiErrorMessage(error, 'Impossible de charger les œuvres.')}</p>
-        <button
-          type="button"
-          onClick={feed.retry}
-          className="ep-btn-primary"
-          style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 6, padding: '8px 16px', cursor: 'pointer' }}
-        >
+      <div role="alert" className="pp-card" style={{ alignItems: 'center', textAlign: 'center' }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: 0 }}>
+          {apiErrorMessage(feed.error as ApiError | null, 'Impossible de charger les œuvres.')}
+        </p>
+        <button type="button" onClick={feed.retry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>
     );
   }
 
+  const collections = feed.data?.collections ?? [];
+  const illustrations = feed.data?.illustrations ?? [];
+
+  const illustrationGrid = (items: typeof illustrations) => (
+    <ul className="pp-ill-grid">
+      {items.map((ill) => (
+        <li key={ill.id}>
+          <Link href={`/illustration/${ill.id}`} className="pp-ill">
+            <span aria-hidden="true" className="pp-ill-thumb" style={coverStyle(ill.id, ill.thumbnail)} />
+            <b>{ill.title}</b>
+            <span>{ill.categoryLabel}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+
+  const collectionRow = (items: typeof collections) => (
+    <ul className="pp-col-row">
+      {items.map((c) => (
+        <li key={c.id}>
+          <Link href={`/oeuvre/${c.slug}`} className="pp-col">
+            <span aria-hidden="true" className="pp-col-cover" style={coverStyle(c.id, c.cover)} />
+            <span className="pp-col-body">
+              <b>{c.title}</b>
+              <span>{ownerName}</span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+
+  if (view === 'illustrations') {
+    return illustrations.length > 0 ? (
+      illustrationGrid(illustrations)
+    ) : (
+      <p className="pp-empty">Aucune illustration publiée pour l&apos;instant.</p>
+    );
+  }
+
+  if (view === 'collections') {
+    return collections.length > 0 ? (
+      collectionRow(collections)
+    ) : (
+      <p className="pp-empty">Aucune collection pour l&apos;instant.</p>
+    );
+  }
+
   if (collections.length === 0 && illustrations.length === 0) {
-    return <p style={{ color: 'var(--ink2)', fontSize: 14 }}>Aucune œuvre publiée pour l&apos;instant.</p>;
+    return <p className="pp-empty">Aucune œuvre publiée pour l&apos;instant.</p>;
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+    <>
       {collections.length > 0 && (
-        <section>
-          <h3 style={sectionTitle}>Collections</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 16 }}>
+        <div className="pp-list">
+          {/* « Dernière sortie … » (right of the head) needs a publish date the payload doesn't carry. */}
+          <p className="pp-list-head">{plural(collections.length, 'œuvre publiée', 'œuvres publiées')}</p>
+          <ul>
             {collections.map((c) => (
-              <Link key={c.id} href={`/oeuvre/${c.slug}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-                <div
-                  role="img"
-                  aria-label={c.title}
-                  style={{ height: 200, border: '3px solid var(--ink)', borderRadius: 8, overflow: 'hidden', boxShadow: '4px 4px 0 var(--shadow)', ...coverStyle(c.id, c.cover) }}
-                />
-                <b style={{ fontSize: 14, display: 'block', marginTop: 9 }}>{c.title}</b>
-                <span style={{ fontSize: 12, color: 'var(--ink2)' }}>
-                  {collectionMetaLine(c.count)}
+              <li key={c.id} className="pp-list-row">
+                <span aria-hidden="true" className="pp-list-thumb" style={coverStyle(c.id, c.cover)} />
+                <span className="pp-list-text">
+                  <b>{c.title}</b>
+                  <Parts lead items={['Collection', plural(c.count, 'illustration', 'illustrations')]} />
                 </span>
-              </Link>
+                <Link
+                  href={`/oeuvre/${c.slug}`}
+                  aria-label={`Ouvrir ${c.title}`}
+                  className="ep-btn-compact ep-btn-compact--secondary"
+                  style={{ fontSize: 11, padding: '7px 12px', minHeight: 0, textDecoration: 'none', whiteSpace: 'nowrap' }}
+                >
+                  Ouvrir
+                </Link>
+              </li>
             ))}
-          </div>
-        </section>
+          </ul>
+        </div>
       )}
 
       {illustrations.length > 0 && (
-        <section>
-          <h3 style={sectionTitle}>Illustrations</h3>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 16 }}>
-            {illustrations.map((ill) => (
-              <Link key={ill.id} href={`/illustration/${ill.id}`} style={{ color: 'inherit', textDecoration: 'none' }}>
-                <div
-                  role="img"
-                  aria-label={ill.title}
-                  style={{ height: 200, border: '3px solid var(--ink)', borderRadius: 8, overflow: 'hidden', boxShadow: '4px 4px 0 var(--shadow)', ...coverStyle(ill.id, ill.thumbnail) }}
-                />
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 9 }}>
-                  <b style={{ fontSize: 14 }}>{ill.title}</b>
-                  <span
-                    aria-label={`${formatLikeCount(ill.likeCount)} j'aime`}
-                    style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 12, color: 'var(--ink2)' }}
-                  >
-                    <HeartIcon size={11} style={{ color: 'var(--accent)' }} />
-                    {formatLikeCount(ill.likeCount)}
-                  </span>
-                </div>
-              </Link>
-            ))}
+        <section className="pp-sec" aria-labelledby="pp-ill-title">
+          <div className="pp-sec-head">
+            <h2 id="pp-ill-title" className="pp-sec-title">Illustrations</h2>
+            <span className="pp-sec-count">{plural(illustrations.length, 'publiée', 'publiées')}</span>
+            {onShowTab && (
+              <button type="button" className="pp-more" onClick={() => onShowTab('Illustrations')}>
+                Tout voir
+              </button>
+            )}
           </div>
+          {illustrationGrid(illustrations.slice(0, OVERVIEW_ILLUSTRATIONS))}
         </section>
       )}
-    </div>
+
+      {collections.length > 0 && (
+        <section className="pp-sec" aria-labelledby="pp-col-title">
+          <div className="pp-sec-head">
+            <h2 id="pp-col-title" className="pp-sec-title">Collections</h2>
+            <span className="pp-sec-count">{plural(collections.length, 'publique', 'publiques')}</span>
+            {onShowTab && (
+              <button type="button" className="pp-more" onClick={() => onShowTab('Collections')}>
+                Tout voir
+              </button>
+            )}
+          </div>
+          {collectionRow(collections.slice(0, OVERVIEW_COLLECTIONS))}
+        </section>
+      )}
+    </>
   );
 }

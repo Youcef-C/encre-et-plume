@@ -32,7 +32,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   return buildMetadata({
     title: work.title,
-    description: seoDescription(work.synopsis, `${work.title} — ${work.genre} à lire sur Encre & Plume.`),
+    description: seoDescription(work.synopsis, `${work.title} (${work.genre}) à lire sur Encre & Plume.`),
     path,
     image: work.cover,
     type: 'article',

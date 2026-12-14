@@ -9,7 +9,7 @@
 import type { MessageReplyRef } from '@encre-et-plume/shared';
 import { XIcon } from '../icons';
 
-const RAIL = '3px solid var(--accent)';
+const RAIL = '3px solid var(--red)';
 
 export default function MessageQuote({
   reply,
@@ -31,8 +31,9 @@ export default function MessageQuote({
     width: '100%',
     textAlign: 'left',
     borderLeft: RAIL,
-    background: 'var(--paper)',
-    borderRadius: '4px 8px 8px 4px',
+    background: 'var(--surface2)',
+    color: 'var(--ink)',
+    borderRadius: 4,
     padding: '5px 9px',
     marginBottom: composer ? 0 : 5,
     fontFamily: 'inherit',
@@ -42,15 +43,15 @@ export default function MessageQuote({
 
   const body = reply.deleted ? (
     // Never colour-only: the state is the word itself.
-    <span style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--ink2)' }}>Message supprimé</span>
+    <span style={{ fontSize: 12, fontStyle: 'italic', color: 'var(--muted)' }}>Message supprimé</span>
   ) : (
     <>
-      <b style={{ display: 'block', fontSize: 11, color: 'var(--accent)' }}>{reply.senderName}</b>
+      <b style={{ display: 'block', fontSize: 11, color: 'var(--red-text)' }}>{reply.senderName}</b>
       <span
         style={{
           display: 'block',
           fontSize: 12,
-          color: 'var(--ink2)',
+          color: 'var(--muted)',
           overflow: 'hidden',
           textOverflow: 'ellipsis',
           whiteSpace: 'nowrap',
@@ -74,7 +75,7 @@ export default function MessageQuote({
         }}
       >
         <span style={{ ...frame, flex: 1 }}>
-          <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--ink2)' }}>
+          <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
             Réponse à {reply.deleted ? 'un message supprimé' : reply.senderName}
           </span>
           {!reply.deleted && (
@@ -82,7 +83,7 @@ export default function MessageQuote({
               style={{
                 display: 'block',
                 fontSize: 12,
-                color: 'var(--ink2)',
+                color: 'var(--muted)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -97,15 +98,16 @@ export default function MessageQuote({
             type="button"
             onClick={onCancel}
             aria-label="Annuler la réponse"
+            className="msg-tap"
             style={{
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              minWidth: 44,
-              minHeight: 44,
+              minWidth: 32,
+              minHeight: 32,
               border: 'none',
               background: 'none',
-              color: 'var(--ink2)',
+              color: 'var(--muted)',
               cursor: 'pointer',
               flex: 'none',
             }}
@@ -124,7 +126,7 @@ export default function MessageQuote({
         type="button"
         onClick={onJump}
         aria-label={`Aller au message de ${reply.senderName}`}
-        style={{ ...frame, border: 'none', borderLeft: RAIL, cursor: 'pointer', minHeight: 44 }}
+        style={{ ...frame, border: 'none', borderLeft: RAIL, cursor: 'pointer' }}
       >
         {body}
       </button>

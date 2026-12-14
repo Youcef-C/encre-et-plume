@@ -19,7 +19,7 @@ import MessageEditor from '../components/messaging/MessageEditor';
 const TRIGGER = /^Actions du message/;
 
 describe('MessageActions — the one "…" entry point (F1)', () => {
-  it('offers Répondre, Modifier and Supprimer on my own message', async () => {
+  it('offers Répondre en citant, Modifier and Supprimer pour tout le monde on my own message', async () => {
     render(
       <MessageActions
         authorName="Yuki"
@@ -31,9 +31,9 @@ describe('MessageActions — the one "…" entry point (F1)', () => {
       />,
     );
     await userEvent.click(screen.getByRole('button', { name: TRIGGER }));
-    expect(screen.getByRole('menuitem', { name: 'Répondre' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Répondre en citant' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Modifier' })).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: 'Supprimer' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Supprimer pour tout le monde' })).toBeInTheDocument();
   });
 
   it("names its message's author, so a screen reader knows which bubble it acts on (F8)", () => {
@@ -48,9 +48,9 @@ describe('MessageActions — the one "…" entry point (F1)', () => {
   it('SALON shape: canEdit=false + canDelete=false leaves Répondre alone', async () => {
     render(<MessageActions authorName="Yuki" canEdit={false} canDelete={false} onReply={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: TRIGGER }));
-    expect(screen.getByRole('menuitem', { name: 'Répondre' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Répondre en citant' })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Modifier' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Supprimer' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Supprimer pour tout le monde' })).toBeNull();
   });
 
   it("someone else's message in a DM: Répondre only, no Modifier/Supprimer", async () => {
@@ -74,7 +74,7 @@ describe('MessageActions — the one "…" entry point (F1)', () => {
     const onReply = vi.fn();
     render(<MessageActions authorName="Yuki" canEdit={false} canDelete={false} onReply={onReply} />);
     await userEvent.click(screen.getByRole('button', { name: TRIGGER }));
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Répondre en citant' }));
     expect(onReply).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
   });

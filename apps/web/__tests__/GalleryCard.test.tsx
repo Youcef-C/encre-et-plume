@@ -1,4 +1,4 @@
-// DR-5 FE-9 — gallery card. Replica of prototype GALERIE grid cards (lines 632-645).
+// DR-5 FE-9 — gallery card. Redesign P6: tile (opens the quick preview) + title link + artist.
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { GalleryIllustrationCard } from '@encre-et-plume/shared';
@@ -24,16 +24,11 @@ const cardNoSlug: GalleryIllustrationCard = {
 };
 
 describe('GalleryCard (DR-5 FE-9)', () => {
-  it('renders title, artist and formatted hearts', () => {
+  it('renders title and artist (the redesign card carries no like count)', () => {
     render(<GalleryCard illustration={card} onQuickPreview={() => {}} />);
     expect(screen.getByText('Lames de Brume — Ch.2')).toBeInTheDocument();
     expect(screen.getByText(/Yuki Moreau/)).toBeInTheDocument();
-    expect(screen.getByText(/3,4k/)).toBeInTheDocument();
-  });
-
-  it('hearts count has an accessible label', () => {
-    render(<GalleryCard illustration={card} onQuickPreview={() => {}} />);
-    expect(screen.getByLabelText("3,4k j'aime")).toBeInTheDocument();
+    expect(screen.queryByText(/3,4k/)).not.toBeInTheDocument();
   });
 
   it('tile image has alt text equal to the title', () => {
@@ -60,7 +55,7 @@ describe('GalleryCard (DR-5 FE-9)', () => {
     expect(screen.getByText(/Hugo Da Silva/)).toBeInTheDocument();
   });
 
-  it('the eye "Aperçu rapide" button opens the quick preview without navigating', () => {
+  it('clicking the tile ("Aperçu rapide" button) opens the quick preview without navigating', () => {
     const onQuickPreview = vi.fn();
     render(<GalleryCard illustration={card} onQuickPreview={onQuickPreview} />);
     fireEvent.click(screen.getByRole('button', { name: 'Aperçu rapide de Lames de Brume — Ch.2' }));
@@ -79,10 +74,10 @@ describe('GalleryCard (DR-5 FE-9)', () => {
     expect(screen.queryByLabelText('Illustration 18+')).not.toBeInTheDocument();
   });
 
-  // QA round-1 regression: the 18+ overlay must never change the cover box's own declared
-  // height, or its title/meta siblings shift into the next grid row.
-  it('QA round-1 regression: the cover box keeps its exact 230px height when is18plus (no stretch)', () => {
+  // QA round-1 regression: the 18+ overlay must sit INSIDE the cover box (never wrap it), or it can
+  // stretch to the grid row and push the title/meta siblings into the next row.
+  it('QA round-1 regression: the 18+ overlay lives inside the cover box (no wrapper)', () => {
     render(<GalleryCard illustration={{ ...card, is18plus: true }} onQuickPreview={() => {}} />);
-    expect(screen.getByTestId('gallery-cover')).toHaveStyle({ height: '230px' });
+    expect(screen.getByTestId('gallery-cover')).toContainElement(screen.getByLabelText('Illustration 18+'));
   });
 });

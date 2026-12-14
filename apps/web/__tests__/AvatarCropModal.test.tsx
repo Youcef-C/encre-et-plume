@@ -72,7 +72,7 @@ describe('AvatarCropModal — basic render', () => {
     expect(screen.getByRole('dialog', { name: /recadrer/i })).toBeInTheDocument();
   });
 
-  it('renders Rogner and Annuler buttons', () => {
+  it('renders Recadrer and Annuler buttons', () => {
     render(
       <AvatarCropModal
         imageSrc="blob:test"
@@ -81,7 +81,7 @@ describe('AvatarCropModal — basic render', () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /Rogner/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Recadrer$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Annuler/i })).toBeInTheDocument();
   });
 
@@ -97,7 +97,7 @@ describe('AvatarCropModal — basic render', () => {
     expect(screen.getByRole('slider', { name: /zoom/i })).toBeInTheDocument();
   });
 
-  it('Rogner button is disabled before crop area is set', () => {
+  it('Recadrer button is disabled before crop area is set', () => {
     render(
       <AvatarCropModal
         imageSrc="blob:test"
@@ -106,7 +106,7 @@ describe('AvatarCropModal — basic render', () => {
         onCancel={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: /Rogner/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^Recadrer$/i })).toBeDisabled();
   });
 });
 
@@ -126,7 +126,7 @@ describe('AvatarCropModal — interactions', () => {
     expect(onCancel).toHaveBeenCalledOnce();
   });
 
-  it('Rogner calls onConfirm with a Blob after crop area is set', async () => {
+  it('Recadrer calls onConfirm with a Blob after crop area is set', async () => {
     const onConfirm = vi.fn();
     const user = userEvent.setup();
     render(
@@ -142,12 +142,12 @@ describe('AvatarCropModal — interactions', () => {
     fireEvent.click(screen.getByTestId('mock-cropper'));
     capturedOnCropComplete?.(fakeArea, fakeArea);
 
-    // Now Rogner should be enabled
+    // Now Recadrer should be enabled
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Rogner/i })).not.toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Recadrer$/i })).not.toBeDisabled();
     });
 
-    await user.click(screen.getByRole('button', { name: /Rogner/i }));
+    await user.click(screen.getByRole('button', { name: /^Recadrer$/i }));
 
     await waitFor(() => {
       expect(onConfirm).toHaveBeenCalledWith(

@@ -1,5 +1,6 @@
 // CS-5 — Review & corrections. Shared contract between apps/api and apps/web.
 // One unified `Correction` entity with a polymorphic anchor (scenario text-range | dessin region).
+import type { AssetKind } from './assets.js';
 
 export type CorrectionType = 'scenario' | 'dessin';
 export type CorrectionStatus = 'a_corriger' | 'en_cours' | 'corrige';
@@ -93,6 +94,8 @@ export interface ReviewFileItem {
   type: string;
   surface: 'scenario' | 'dessin';
   currentVersion: number;
+  /** Studio 1D — the Atelier groups the planche's files by kind; null on pre-rework files. */
+  kind?: AssetKind | null;
 }
 export interface ReviewPayload {
   pageId: string;

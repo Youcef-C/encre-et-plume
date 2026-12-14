@@ -1,16 +1,15 @@
 // DR-12 iter2 (FE-8) — Galerie "Collections" view: browse collection œuvres as cards. Each card is a
-// single focusable <Link> to the collection Œuvre page. Same auto-fill grid + loading/empty/error
-// grammar as GalleryGrid (Inferred screen — reuses the DR-5 gallery card patterns/tokens).
+// single focusable <Link> to the collection Œuvre page. The redesign draws no frame for this view: it
+// reuses the P6 grid (same columns/gap as the illustrations) and the redesign's collection-card idiom
+// (3:4 hatched cover closed by a 2px ink rule, as in P19's Collections box).
 import Link from 'next/link';
 import type { CollectionCard } from '@encre-et-plume/shared';
-import { collectionMetaLine } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
 import { HeartIcon } from '../icons';
+import Parts from '../Parts';
 
 export type CollectionCardsGridState = 'loading' | 'empty' | 'error' | 'ready';
-
-const GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 16 } as const;
 
 export default function CollectionCardsGrid({
   state,
@@ -23,9 +22,9 @@ export default function CollectionCardsGrid({
 }) {
   if (state === 'loading') {
     return (
-      <div role="status" aria-label="Chargement des collections…" className="ep-skeleton-delayed" style={GRID_STYLE}>
+      <div role="status" aria-label="Chargement des collections…" className="ep-skeleton-delayed ep-gal-grid">
         {Array.from({ length: 8 }).map((_, i) => (
-          <div key={i} style={{ height: 240, border: '3px solid var(--tone)', background: 'var(--tone)', borderRadius: 8, opacity: 0.5 }} />
+          <div key={i} style={{ aspectRatio: '3 / 4', background: 'var(--chip)', borderRadius: 4, opacity: 0.5 }} />
         ))}
       </div>
     );
@@ -34,15 +33,10 @@ export default function CollectionCardsGrid({
   if (state === 'error') {
     return (
       <div role="alert" style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
           Impossible de charger les collections. Veuillez réessayer.
         </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="ep-btn-primary"
-          style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '8px 16px', cursor: 'pointer' }}
-        >
+        <button type="button" onClick={onRetry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>
@@ -52,47 +46,42 @@ export default function CollectionCardsGrid({
   if (state === 'empty' || items.length === 0) {
     return (
       <div style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Aucune collection</p>
+        <p style={{ color: 'var(--muted)', fontSize: 14 }}>Aucune collection</p>
       </div>
     );
   }
 
   return (
-    <div style={GRID_STYLE} className="ep-gallery-grid">
+    <div className="ep-gal-grid">
       {items.map((c) => (
         <Link
           key={c.id}
           href={`/oeuvre/${c.slug}`}
-          className="ep-gallery-card"
-          style={{
-            display: 'block',
-            border: '3px solid var(--ink)',
-            borderRadius: 8,
-            boxShadow: '5px 5px 0 var(--shadow)',
-            background: 'var(--card)',
-            color: 'var(--ink)',
-            textDecoration: 'none',
-            overflow: 'hidden',
-          }}
+          className="ep-gal-tile"
+          style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0, color: 'var(--ink)', textDecoration: 'none' }}
         >
           <span
             aria-hidden="true"
-            style={{ display: 'block', width: '100%', aspectRatio: '3 / 4', borderBottom: '3px solid var(--ink)', ...coverStyle(c.id, c.cover) }}
+            className="ep-gal-cover"
+            style={{ display: 'block', aspectRatio: '3 / 4', border: '1px solid var(--line)', borderBottom: '2px solid var(--ink)', borderRadius: 4, ...coverStyle(c.id, c.cover) }}
           />
-          <span style={{ display: 'block', padding: '10px 12px' }}>
-            <b style={{ display: 'block', fontSize: 15, lineHeight: 1.2, marginBottom: 4 }}>{c.title}</b>
-            <span style={{ display: 'block', fontSize: 13, color: 'var(--ink2)', fontWeight: 500, marginBottom: 4 }}>{c.artistName}</span>
-            <span style={{ display: 'block', fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
-              <span>{collectionMetaLine(c.count)}</span> ·{' '}
-              <span
+          <b style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{c.title}</b>
+          <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{c.artistName}</span>
+          <Parts
+            lead
+            style={{ fontSize: 11, color: 'var(--muted2)', fontWeight: 700 }}
+            items={[
+              `${c.count} illustration${c.count === 1 ? '' : 's'}`,
+              'collection',
+              <span key="likes"
                 aria-label={`${formatLikeCount(c.likeCount)} j'aime`}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}
               >
-                <HeartIcon size={11} style={{ color: 'var(--accent)' }} />
+                <HeartIcon size={10} style={{ color: 'var(--red-text)' }} />
                 {formatLikeCount(c.likeCount)}
-              </span>
-            </span>
-          </span>
+              </span>,
+            ]}
+          />
         </Link>
       ))}
     </div>

@@ -1,6 +1,6 @@
 # Charte de la communauté Encre & Plume
 
-*Version [VERSION_CHARTE] — en vigueur au [DATE_ENTREE_EN_VIGUEUR]*
+*Version [VERSION_CHARTE], en vigueur au [DATE_ENTREE_EN_VIGUEUR]*
 
 Cette Charte fait partie intégrante des [Conditions générales d'utilisation](./cgu.md). Elle a la même force obligatoire. Elle décrit **ce qui est attendu, ce qui est interdit, et ce qui arrive en cas de manquement**.
 
@@ -10,10 +10,10 @@ Elle est rédigée pour être lue : si un point vous paraît ambigu, écrivez à
 
 ## 1. L'esprit du lieu
 
-Encre & Plume existe pour faire progresser des auteur·rices vers un niveau professionnel. Cela suppose deux choses qui vont ensemble :
+Encre & Plume existe pour faire progresser des artistes vers un niveau professionnel. Cela suppose deux choses qui vont ensemble :
 
-- **une critique franche est bienvenue** — un retour exigeant sur une planche est un service rendu, pas une agression ;
-- **elle porte sur l'œuvre, jamais sur la personne.** « Ce cadrage ne fonctionne pas parce que… » est un retour. « Tu es nul·le » n'en est pas un.
+- **une critique franche est bienvenue** : un retour exigeant sur une planche est un service rendu, pas une agression ;
+- **elle porte sur l'œuvre, jamais sur la personne.** « Ce cadrage ne fonctionne pas parce que… » est un retour. « Tu n'as aucun talent » n'en est pas un.
 
 Un espace où l'on n'ose plus critiquer et un espace où l'on se fait démolir échouent tous les deux à préparer au monde réel.
 
@@ -34,7 +34,7 @@ Un espace où l'on n'ose plus critiquer et un espace où l'on se fait démolir �
 | Haine et discrimination | Propos ou contenus attaquant une personne ou un groupe à raison de l'origine, du sexe, de l'orientation sexuelle, de l'identité de genre, du handicap, de la religion ou de toute autre caractéristique protégée |
 | Menaces et incitation à la violence | Y compris sous forme humoristique ou allusive |
 | Divulgation de données personnelles d'autrui | Adresse, téléphone, employeur, identité civile derrière un pseudonyme (« doxxing ») |
-| Usurpation d'identité | Se faire passer pour une autre personne, un·e auteur·rice connu·e, un éditeur ou un membre de l'équipe |
+| Usurpation d'identité | Se faire passer pour une autre personne, une ou un artiste connu, une maison d'édition ou un membre de l'équipe |
 | Sollicitation abusive | Démarchage répété, spam, mise en avant artificielle |
 | Manipulation des interactions | Comptes multiples, échanges de « j'aime », gonflement artificiel des statistiques |
 | Contournement d'une sanction | Créer un nouveau compte après une suspension ou une résiliation |
@@ -79,13 +79,13 @@ Le fan-art fait partie de la culture manga et **n'est pas interdit sur Encre & P
 
 Les Œuvres de type manga doivent donc respecter les **spécifications techniques de publication** ([URL_SPECIFICATIONS_TECHNIQUES]) : format et dimensions de planche, rapport hauteur/largeur, résolution et mode colorimétrique, fond perdu et zones de sécurité, traitement des doubles pages, ordre et numérotation des planches, désignation de la couverture, formats de fichiers acceptés.
 
-Une planche non conforme peut être refusée ou signalée comme non conforme. **Ce n'est pas un jugement artistique** : c'est le même refus qu'opposerait un imprimeur. Vous êtes invité·e à régulariser, et l'équipe vous indique précisément ce qui ne va pas.
+Une planche non conforme peut être refusée ou signalée comme non conforme. **Ce n'est pas un jugement artistique** : c'est le même refus qu'opposerait un imprimeur. Nous vous invitons à régulariser, et l'équipe vous indique précisément ce qui ne va pas.
 
 ## 6. Travailler en équipe
 
 - Les engagements pris envers un groupe (délais, périmètre, rôle) doivent être tenus, ou renégociés ouvertement.
 - **Créditer est obligatoire.** Une personne ayant contribué reste créditée sur ce qu'elle a fait, même après avoir quitté le projet ou en avoir été exclue. Retirer un crédit n'est pas possible sur la plateforme.
-- Les décisions qui touchent une autre personne — modifier sa part, la rétrograder, l'exclure — obéissent aux règles de l'article 10 des CGU. Elles produisent effet pour l'avenir et ne réécrivent pas le passé.
+- Les décisions qui touchent une autre personne (modifier sa part, la rétrograder, l'exclure) obéissent aux règles de l'article 10 des CGU. Elles produisent effet pour l'avenir et ne réécrivent pas le passé.
 - Les conflits internes à une équipe relèvent d'abord de l'équipe. L'équipe de modération n'arbitre pas un désaccord créatif ; elle intervient si un comportement enfreint la présente Charte.
 
 ## 7. Signaler
@@ -125,4 +125,4 @@ Toute modification est annoncée [DELAI_PREAVIS_MODIFICATION] avant son entrée 
 
 ---
 
-**Avertissement** — Ce document est un modèle rédigé à titre informatif, sur la base du droit français et européen en vigueur au [DATE_MISE_A_JOUR]. Il ne constitue pas une consultation juridique et n'engage pas la responsabilité de son rédacteur. Avant toute mise en ligne, faites-le relire par un avocat ou une organisation professionnelle compétente.
+**Avertissement** : ce document est un modèle rédigé à titre informatif, sur la base du droit français et européen en vigueur au [DATE_MISE_A_JOUR]. Il ne constitue pas une consultation juridique et n'engage pas la responsabilité de son rédacteur. Avant toute mise en ligne, faites-le relire par un avocat ou une organisation professionnelle compétente.

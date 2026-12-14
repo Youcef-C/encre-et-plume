@@ -1,5 +1,5 @@
-// DR-5 Round 2 regression — both trending feature cards must carry the "Aperçu rapide" quick-
-// preview affordance (user note 2026-07-04: rank #1 was missing it, only rank #2 had it).
+// DR-5 — trending band (redesign P6): ONE dark band for the rank-1 item; its thumbnail opens the
+// "Aperçu rapide" quick preview, its CTA links to the illustration.
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { GalleryFeatureCard } from '@encre-et-plume/shared';
@@ -32,18 +32,20 @@ const items: GalleryFeatureCard[] = [
   },
 ];
 
-describe('TrendingFeature (DR-5 Round 2 — both cards get the eye button)', () => {
-  it('renders a quick-preview eye button on the rank-1 card', () => {
+describe('TrendingFeature (redesign P6 band)', () => {
+  it('renders the rank-1 item only, with its quick-preview thumbnail and "Voir l\'illustration" link', () => {
     render(<TrendingFeature items={items} onQuickPreview={() => {}} />);
     expect(screen.getByRole('button', { name: 'Aperçu rapide de Pluie de Néons' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: "Voir l'illustration" })).toHaveAttribute('href', '/illustration/i1');
+    expect(screen.queryByText('Onibi · Esprit du feu')).not.toBeInTheDocument();
   });
 
-  it('renders a quick-preview eye button on the rank-2 card', () => {
-    render(<TrendingFeature items={items} onQuickPreview={() => {}} />);
-    expect(screen.getByRole('button', { name: 'Aperçu rapide de Onibi · Esprit du feu' })).toBeInTheDocument();
+  it('renders nothing without trending items', () => {
+    const { container } = render(<TrendingFeature items={[]} onQuickPreview={() => {}} />);
+    expect(container).toBeEmptyDOMElement();
   });
 
-  it('clicking the rank-1 eye button opens its preview without navigating', () => {
+  it('clicking the thumbnail opens its preview without navigating', () => {
     const onQuickPreview = vi.fn();
     render(<TrendingFeature items={items} onQuickPreview={onQuickPreview} />);
     fireEvent.click(screen.getByRole('button', { name: 'Aperçu rapide de Pluie de Néons' }));
@@ -62,8 +64,9 @@ describe('TrendingFeature (DR-5 Round 2 — both cards get the eye button)', () 
     expect(screen.queryByLabelText('Illustration 18+')).not.toBeInTheDocument();
   });
 
-  it('QA round-1 regression: the cover box keeps its exact 360px height when is18plus (no stretch)', () => {
+  it('QA round-1 regression: the cover box keeps its exact 76px height and holds the 18+ overlay', () => {
     render(<TrendingFeature items={[{ ...items[0]!, is18plus: true }]} onQuickPreview={() => {}} />);
-    expect(screen.getByTestId('trending-feature-cover')).toHaveStyle({ height: '360px' });
+    expect(screen.getByTestId('trending-feature-cover')).toHaveStyle({ height: '76px' });
+    expect(screen.getByTestId('trending-feature-cover')).toContainElement(screen.getByLabelText('Illustration 18+'));
   });
 });

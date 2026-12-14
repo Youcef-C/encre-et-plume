@@ -169,7 +169,7 @@ describe('ManageCollectionClient (DR-12 V4)', () => {
       id: 'ill-1', title: 'Aube', description: null, category: 'personnages', categoryLabel: 'Personnages',
       genres: [], hashtags: [], image: null, dimensionsLabel: null, tools: null, license: null, likeCount: 3,
       publishedAt: '2026-01-01T00:00:00.000Z',
-      artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessinateur·rice', city: null, avatar: null },
+      artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessin', city: null, avatar: null },
       is18plus: false, collections: [],
     };
     (api.getIllustration as ReturnType<typeof vi.fn>).mockResolvedValue(fullIllus);

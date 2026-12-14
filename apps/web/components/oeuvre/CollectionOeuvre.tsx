@@ -1,10 +1,12 @@
 'use client';
 
-// DR-12 FE-3 — Œuvre "Collection" variant (format === 'Illustration(s)'). Reuses the DR-3 ŒUVRE
-// layout but with no chapters/planches branch: the type badge reads "Collection" (substitution of
-// the raw 'Illustration(s)' format), the meta is Work.meta ("N illustrations · collection"), the
-// primary CTA is "Voir la galerie" → the Galerie filtered to this collection, and the main section
-// is the member grid. Owner (∈ team) sees "Gérer la collection".
+// DR-12 FE-3 — Œuvre "Collection" variant (format === 'Illustration(s)'). No drawn frame: reuses the
+// redesign P2 hero band + body/aside (oeuvre.css, WorkHero credits) but with no chapters/planches
+// branch: the type badge reads "Collection" (substitution of the raw 'Illustration(s)' format), the
+// meta is Work.meta ("N illustrations · collection"), the primary CTA is "Voir la galerie" → the
+// Galerie filtered to this collection, and the main section is the member grid. Owner (∈ team) sees
+// "Gérer la collection".
+import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { resolveGenreId, type WorkDetail, type AccountSummary, type ReactionViewerState } from '@encre-et-plume/shared';
@@ -14,40 +16,14 @@ import { formatLikeCount } from '../../lib/home';
 import { useReaction } from '../../lib/useReaction';
 import * as api from '../../lib/api';
 import { CheckIcon, HeartIcon, PlusIcon } from '../icons';
-import { TeamSidebar, FundingGoals } from './Sidebar';
+import { isMatureContent } from '../../lib/mature';
+import { FundingGoals, asideCard, asideEyebrow } from './Sidebar';
 import ShareReportBox from './ShareReportBox';
 import CollectionGrid from './CollectionGrid';
-
-const badgeStyle: React.CSSProperties = {
-  background: 'var(--card)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '2px 9px',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-};
-
-const sidebarCard: React.CSSProperties = {
-  border: '3px solid var(--ink)',
-  borderRadius: 10,
-  boxShadow: '5px 5px 0 var(--shadow)',
-  background: 'var(--card)',
-};
-
-const actionBase: React.CSSProperties = {
-  border: '3px solid var(--ink)',
-  borderRadius: 6,
-  padding: '12px 18px',
-  fontSize: 15,
-  fontWeight: 700,
-  boxShadow: '3px 3px 0 var(--shadow)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 7,
-  fontFamily: 'inherit',
-  textDecoration: 'none',
-};
+import { CreditsRow, heroBadge } from './WorkHero';
+import { sectionTitle } from './SynopsisBlock';
+import './oeuvre.css';
+import Parts from '../Parts';
 
 export default function CollectionOeuvre({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
   const items = work.collectionItems ?? [];
@@ -79,141 +55,122 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
   const save = useReaction({ targetType: 'work', targetId: work.slug, kind: 'save', account, initialActive: reactionState.saved, initialCount: work.favoriteCount });
 
   return (
-    <div>
-      <Link href="/galerie" style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-        ‹ Galerie
-      </Link>
+    <>
+      <section className="ep-oeuvre-hero">
+        <div className="ep-oeuvre-hero-back">
+          <BackButton fallbackHref="/galerie" fallbackLabel="Retour à la galerie" />
+        </div>
+        <div className="ep-oeuvre-hero-inner">
+          <div
+            className="ep-oeuvre-cover"
+            style={{ aspectRatio: '3 / 4', border: '1px solid var(--line)', borderRadius: 4, overflow: 'hidden', position: 'relative', ...coverStyle(work.id, work.cover) }}
+          >
+          </div>
 
-      <div style={{ display: 'flex', gap: 26, marginTop: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <div
-          aria-hidden="true"
-          style={{
-            width: 240,
-            height: 330,
-            flex: 'none',
-            border: '3px solid var(--ink)',
-            borderRadius: 10,
-            boxShadow: '7px 7px 0 var(--shadow)',
-            overflow: 'hidden',
-            ...coverStyle(work.id, work.cover),
-          }}
-        />
+          <div className="ep-oeuvre-hero-info" style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+              <span style={{ ...heroBadge, border: '1px solid var(--red)', background: 'var(--red)', color: '#fff' }}>Collection</span>
+              {genreId ? (
+                <Link
+                  href={`/decouvrir?${filtersToQuery({ ...EMPTY_FILTERS, genre: [genreId] })}`}
+                  aria-label={`Filtrer par ${work.genre}`}
+                  className="ep-tag-chip"
+                  style={heroBadge}
+                >
+                  {work.genre}
+                </Link>
+              ) : (
+                <span style={heroBadge}>{work.genre}</span>
+              )}
+            </div>
 
-        <div style={{ flex: 1, minWidth: 280 }}>
-          <div style={{ display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap', fontSize: 11, fontWeight: 700 }}>
-            {genreId ? (
-              <Link
-                href={`/decouvrir?${filtersToQuery({ ...EMPTY_FILTERS, genre: [genreId] })}`}
-                aria-label={`Filtrer par ${work.genre}`}
-                className="ep-tag-chip"
-                style={{ ...badgeStyle, color: 'var(--ink)', textDecoration: 'none' }}
+            <h1 className="ep-oeuvre-title" style={{ fontFamily: 'var(--font-display)', lineHeight: 0.92, textTransform: 'uppercase', margin: 0 }}>
+              {work.title}
+            </h1>
+            <CreditsRow team={work.team} />
+            <div style={{ fontSize: 13, color: 'var(--bar-soft)' }}>{work.meta}</div>
+            {work.synopsis && (
+              <p style={{ fontSize: 14, lineHeight: 1.65, color: 'var(--bar-soft)', margin: 0, maxWidth: 640 }}>{work.synopsis}</p>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginTop: 4 }}>
+              <Link href={`/galerie?collection=${work.id}`} className="ep-btn-primary" style={{ padding: '12px 22px', textDecoration: 'none' }}>
+                Voir la galerie
+              </Link>
+              <button
+                type="button"
+                onClick={like.toggle}
+                aria-pressed={like.active}
+                aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
+                className="ep-like-btn ep-oeuvre-ghost"
+                style={{ minHeight: 44 }}
               >
-                {work.genre}
-              </Link>
-            ) : (
-              <span style={badgeStyle}>{work.genre}</span>
-            )}
-            <span style={{ ...badgeStyle, background: 'var(--accent)', color: '#fff' }}>Collection</span>
-          </div>
+                <HeartIcon size={16} filled={like.active} style={{ color: like.active ? 'var(--red)' : undefined }} />
+                <b>{formatLikeCount(like.count)}</b> j&apos;aime
+              </button>
+              <button
+                type="button"
+                onClick={save.toggle}
+                aria-pressed={save.active}
+                aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
+                className="ep-oeuvre-ghost"
+              >
+                {save.active ? <CheckIcon key="check" size={13} className="ep-icon-pop" /> : <PlusIcon key="plus" size={13} className="ep-icon-pop" />}
+                {save.active ? 'Dans ma liste' : 'Ma liste'}
+              </button>
+              {isOwner && (
+                <Link href={`/collection/${work.id}/gerer`} className="ep-oeuvre-ghost">
+                  Gérer la collection
+                </Link>
+              )}
+            </div>
 
-          <h1 style={{ fontSize: 48, textTransform: 'uppercase', margin: 0, lineHeight: 0.95 }}>{work.title}</h1>
-          <div style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, margin: '8px 0 14px' }}>{work.meta}</div>
-
-          {work.synopsis && (
-            <p style={{ fontSize: 15, lineHeight: 1.7, color: 'var(--ink)', margin: '0 0 16px', maxWidth: 640 }}>{work.synopsis}</p>
-          )}
-
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <Link href={`/galerie?collection=${work.id}`} className="ep-btn-primary" style={actionBase}>
-              Voir la galerie
-            </Link>
-            <button
-              type="button"
-              onClick={like.toggle}
-              aria-pressed={like.active}
-              aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
-              className="ep-like-btn"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                minHeight: 44,
-                padding: '10px 16px',
-                border: '3px solid var(--ink)',
-                borderRadius: 8,
-                boxShadow: '3px 3px 0 var(--shadow)',
-                cursor: 'pointer',
-                font: 'inherit',
-                fontWeight: 700,
-                background: like.active ? 'var(--accent)' : 'var(--card)',
-                color: like.active ? '#fff' : 'var(--ink)',
-              }}
-            >
-              <HeartIcon size={20} style={{ fill: like.active ? 'currentColor' : 'none' }} />
-              <b>{formatLikeCount(like.count)}</b>
-              <span style={{ fontWeight: 600 }}>j&apos;aime</span>
-            </button>
-            <button
-              type="button"
-              onClick={save.toggle}
-              aria-pressed={save.active}
-              aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
-              style={{ ...actionBase, cursor: 'pointer', background: save.active ? 'var(--accent)' : 'var(--card)', color: save.active ? '#fff' : 'var(--ink)' }}
-            >
-              {save.active ? <CheckIcon key="check" size={14} className="ep-icon-pop" /> : <PlusIcon key="plus" size={14} className="ep-icon-pop" />}{' '}
-              {save.active ? 'Dans ma liste' : 'Ma liste'}
-            </button>
-            {isOwner && (
-              <Link href={`/collection/${work.id}/gerer`} className="ep-btn-dark" style={{ ...actionBase, boxShadow: '3px 3px 0 var(--accent)' }}>
-                Gérer la collection
-              </Link>
+            {(like.error || save.error) && (
+              <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
+                Une erreur est survenue, réessayez.
+              </p>
             )}
           </div>
-
-          {(like.error || save.error) && (
-            <p role="alert" style={{ marginTop: 8, fontSize: 12, color: 'var(--accent)', fontWeight: 700 }}>
-              Une erreur est survenue, réessayez.
-            </p>
-          )}
         </div>
-      </div>
+      </section>
 
-      <div className="ep-oeuvre-columns" style={{ display: 'flex', gap: 26, marginTop: 30, alignItems: 'flex-start', flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 300 }}>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-            <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, textTransform: 'uppercase', margin: 0 }}>Illustrations</h2>
-            {count > 0 && (
-              <span style={{ fontSize: 13, color: 'var(--ink2)', fontWeight: 500 }}>{count} · tous disponibles</span>
-            )}
+      <div className="ep-oeuvre-body">
+        <div className="ep-oeuvre-main">
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+              <h2 style={sectionTitle}>Illustrations</h2>
+              {count > 0 && <Parts lead items={[count, 'tous disponibles']} style={{ fontSize: 12, color: 'var(--muted2)' }} />}
+            </div>
+            <CollectionGrid items={items} />
           </div>
-          <CollectionGrid items={items} />
         </div>
 
-        <aside className="ep-oeuvre-aside" style={{ width: 288, flex: 'none' }}>
-          <ShareReportBox account={account} />
-          <TeamSidebar team={work.team} account={account} />
-          <div style={{ ...sidebarCard, padding: 16, marginBottom: 18 }}>
-            <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.06em', color: 'var(--ink2)', marginBottom: 10 }}>DÉTAILS</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+        <aside className="ep-oeuvre-side">
+          <div style={asideCard}>
+            <div style={{ ...asideEyebrow, marginBottom: 11 }}>Détails</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12, color: 'var(--muted)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--ink2)' }}>Type</span>
-                <b>Collection</b>
+                <span>Type</span>
+                <b style={{ color: 'var(--ink)' }}>Collection</b>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--ink2)' }}>Illustrations</span>
-                <b>{count}</b>
+                <span>Illustrations</span>
+                <b style={{ color: 'var(--ink)' }}>{count}</b>
               </div>
               {work.themes.length > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
-                  <span style={{ color: 'var(--ink2)' }}>Genres</span>
-                  <b style={{ textAlign: 'right' }}>{[work.genre, ...work.themes].join(' · ')}</b>
+                  <span>Genres</span>
+                  <b style={{ color: 'var(--ink)', textAlign: 'right' }}>
+                    <Parts peers items={[work.genre, ...work.themes]} />
+                  </b>
                 </div>
               )}
             </div>
           </div>
+          <ShareReportBox account={account} mature={isMatureContent(work.genre, work.hashtags)} />
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>
-    </div>
+    </>
   );
 }

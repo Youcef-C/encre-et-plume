@@ -37,22 +37,24 @@ const q = (o: Partial<ParsedMyProjectsQuery> = {}): ParsedMyProjectsQuery => ({
   status: 'tous',
   type: 'tous',
   page: 1,
+  sort: 'creation',
+  archived: false,
   ...o,
 });
 
 describe('toProjectSummary', () => {
-  it('composes meta as "kind · genre · status"', () => {
+  it('composes meta as "kind, genre, status"', () => {
     expect(toProjectSummary(PROJECT())).toEqual({
       id: 'proj-1',
       title: 'Lames de Brume',
-      meta: 'Manga · Seinen · en cours',
+      meta: 'Manga, Seinen, en cours',
       cover: null,
       slug: 'lames-de-brume',
     });
   });
 
   it('omits a null genre from the meta line', () => {
-    expect(toProjectSummary(PROJECT({ genre: null })).meta).toBe('Manga · en cours');
+    expect(toProjectSummary(PROJECT({ genre: null })).meta).toBe('Manga, en cours');
   });
 });
 
@@ -62,6 +64,9 @@ describe('ProjectsService', () => {
     project: { findMany: jest.Mock };
     account: { findUnique: jest.Mock };
     illustration: { findMany: jest.Mock };
+    page: { groupBy: jest.Mock };
+    pageAssignee: { findMany: jest.Mock };
+    chapter: { findMany: jest.Mock };
   };
   let collections: { getMine: jest.Mock };
 
@@ -77,6 +82,10 @@ describe('ProjectsService', () => {
       project: { findMany: jest.fn().mockResolvedValue(projects) },
       account: { findUnique: jest.fn().mockResolvedValue(OWNER) },
       illustration: { findMany: jest.fn().mockResolvedValue(illus) },
+      // Studio 3A stats — empty by default; the 3A tests below override them.
+      page: { groupBy: jest.fn().mockResolvedValue([]) },
+      pageAssignee: { findMany: jest.fn().mockResolvedValue([]) },
+      chapter: { findMany: jest.fn().mockResolvedValue([]) },
     };
     collections = { getMine: jest.fn().mockResolvedValue(mine) };
     const s = stubs();
@@ -96,7 +105,7 @@ describe('ProjectsService', () => {
   it('legacy: no-arg call returns the caller\'s projects as bare summaries, no collections/summary', async () => {
     const res = await service.getMine('acc-me');
     expect(prisma.project.findMany).toHaveBeenCalledWith({
-      where: { ownerId: 'acc-me' },
+      where: { ownerId: 'acc-me', archivedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     expect(collections.getMine).not.toHaveBeenCalled();
@@ -105,7 +114,7 @@ describe('ProjectsService', () => {
         {
           id: 'proj-1',
           title: 'Lames de Brume',
-          meta: 'Manga · Seinen · en cours',
+          meta: 'Manga, Seinen, en cours',
           cover: null,
           // Additive fields so the CS-2 workspace switcher lists all owner manga/roman projects.
           slug: 'lames-de-brume',
@@ -124,7 +133,7 @@ describe('ProjectsService', () => {
     expect(res.items[0]).toEqual({
       id: 'proj-1',
       title: 'Lames de Brume',
-      meta: 'Manga · Seinen · en cours',
+      meta: 'Manga, Seinen, en cours',
       cover: null,
       slug: 'lames-de-brume',
       kind: 'project',
@@ -327,9 +336,127 @@ describe('ProjectsService', () => {
     await service.getMine('acc-me', q());
     expect(prisma.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { OR: [{ ownerId: 'acc-me' }, { work: { creators: { some: { accountId: 'acc-me' } } } }] },
+        where: { archivedAt: null, OR: [{ ownerId: 'acc-me' }, { work: { creators: { some: { accountId: 'acc-me', retiredAt: null } } } }] },
       }),
     );
+  });
+
+  // ── Studio 3A « Ce que tu produis » ─────────────────────────────────────────
+  describe('Studio 3A', () => {
+    const WORK = (o: Record<string, unknown> = {}) => ({
+      format: 'Manga',
+      publishedAt: new Date('2024-01-01'),
+      creators: [
+        { accountId: 'acc-me', groupRole: 'leader', permissions: [] },
+        { accountId: 'acc-yuki', groupRole: 'member', permissions: ['corrections'] },
+      ],
+      ...o,
+    });
+
+    it('archived:true lists ONLY archived projects, and no collections / illustrations (they cannot be archived)', async () => {
+      build([PROJECT({ archivedAt: new Date('2024-06-01'), work: WORK() })], [{ id: 'c1', slug: 's', title: 'C', cover: null, count: 1 }]);
+      const res = await service.getMine('acc-me', q({ archived: true }));
+      expect(prisma.project.findMany.mock.calls[0][0].where.archivedAt).toEqual({ not: null });
+      expect(collections.getMine).not.toHaveBeenCalled();
+      expect(prisma.illustration.findMany).not.toHaveBeenCalled();
+      expect(res.items.map((i) => i.id)).toEqual(['proj-1']);
+      expect(res.items[0].archivedAt).toBe('2024-06-01T00:00:00.000Z');
+    });
+
+    it('a project row carries counts, « chez toi », members, chapter, publication and the viewer gates', async () => {
+      build([PROJECT({ workId: 'work-1', work: WORK() })]);
+      prisma.page.groupBy.mockResolvedValue([
+        { projectId: 'proj-1', chapterId: 'ch-1', stage: 'valide', _count: { _all: 20 } },
+        { projectId: 'proj-1', chapterId: 'ch-2', stage: 'valide', _count: { _all: 10 } },
+        { projectId: 'proj-1', chapterId: 'ch-2', stage: 'encrage', _count: { _all: 32 } },
+      ]);
+      // Holder = FIRST assignee: pg1 + pg2 held by me; pg3 held by Yuki (I am only second).
+      prisma.pageAssignee.findMany.mockResolvedValue([
+        { pageId: 'pg1', userId: 'acc-me', page: { projectId: 'proj-1' } },
+        { pageId: 'pg3', userId: 'acc-yuki', page: { projectId: 'proj-1' } },
+        { pageId: 'pg2', userId: 'acc-me', page: { projectId: 'proj-1' } },
+        { pageId: 'pg3', userId: 'acc-me', page: { projectId: 'proj-1' } },
+        { pageId: 'pg1', userId: 'acc-yuki', page: { projectId: 'proj-1' } },
+      ]);
+      // Ch. 3 has no card yet, but Ch. 2 is the FIRST chapter still in production (Studio defaultChapter).
+      prisma.chapter.findMany.mockResolvedValue([
+        { id: 'ch-1', workId: 'work-1', number: 1, title: 'Le départ', status: 'published', publishAt: new Date('2024-02-01') },
+        { id: 'ch-2', workId: 'work-1', number: 2, title: 'La rencontre', status: 'draft', publishAt: new Date('2024-02-01') },
+        { id: 'ch-3', workId: 'work-1', number: 3, title: null, status: 'draft', publishAt: new Date('2024-02-01') },
+      ]);
+      const res = await service.getMine('acc-me', q());
+      expect(res.items[0]).toMatchObject({
+        pageCount: 62,
+        validatedCount: 30,
+        heldByMe: 2,
+        memberCount: 2,
+        currentChapter: { number: 2, title: 'La rencontre' },
+        publishedChapter: 1,
+        readyToPublish: false,
+        online: true,
+        archivedAt: null,
+        canManage: true,
+        canWrite: true,
+      });
+      // « chez toi » only counts cards still in flight, and only for the page of rows shown.
+      const where = prisma.pageAssignee.findMany.mock.calls[0][0].where;
+      expect(where.page).toMatchObject({ projectId: { in: ['proj-1'] }, stage: { not: 'valide' } });
+    });
+
+    it('readyToPublish when every card is validated and the latest chapter is not online; an unpublished Work is never online', async () => {
+      build([PROJECT({ workId: 'work-1', work: WORK({ publishedAt: null }) })]);
+      prisma.page.groupBy.mockResolvedValue([{ projectId: 'proj-1', chapterId: 'ch-5', stage: 'valide', _count: { _all: 88 } }]);
+      prisma.chapter.findMany.mockResolvedValue([
+        { id: 'ch-5', workId: 'work-1', number: 5, title: 'Fin', status: 'published', publishAt: new Date('2024-02-01') },
+      ]);
+      const res = await service.getMine('acc-me', q());
+      expect(res.items[0]).toMatchObject({ readyToPublish: true, publishedChapter: null, online: false });
+    });
+
+    it('a plain member without « Écriture » can neither rename nor archive', async () => {
+      build([PROJECT({ ownerId: 'acc-owner', work: WORK({ creators: [{ accountId: 'acc-me', groupRole: 'member', permissions: ['corrections'] }] }) })]);
+      const res = await service.getMine('acc-me', q());
+      expect(res.items[0]).toMatchObject({ canManage: false, canWrite: false, memberCount: 2 });
+    });
+
+    it("type=studio lists projects and collections but no standalone illustration (and skips that query)", async () => {
+      const illu = [{ id: 'i1', title: 'Solo', image: null, createdAt: new Date('2024-05-01') }];
+      build([PROJECT({ work: WORK() })], [{ id: 'c1', slug: 's', title: 'C', cover: null, count: 1 }], illu);
+      const res = await service.getMine('acc-me', q({ type: 'studio' }));
+      expect(res.items.map((i) => i.kind).sort()).toEqual(['collection', 'project']);
+      expect(prisma.illustration.findMany).not.toHaveBeenCalled();
+    });
+
+    it('collection rows read as complete and online, renamable, never archivable', async () => {
+      build([], [{ id: 'c1', slug: 's', title: 'Carnet', cover: null, count: 24 }]);
+      const res = await service.getMine('acc-me', q());
+      expect(res.items[0]).toMatchObject({
+        kind: 'collection',
+        pageCount: 24,
+        validatedCount: 24,
+        heldByMe: 0,
+        online: true,
+        canManage: false,
+        canWrite: true,
+      });
+    });
+
+    it('sort=activite puts the project with the latest card change first; sort=titre is alphabetical', async () => {
+      const projects = [
+        PROJECT({ id: 'p-old', title: 'Zéro', createdAt: new Date('2024-01-01'), work: WORK() }),
+        PROJECT({ id: 'p-new', title: 'Alpha', createdAt: new Date('2024-05-01'), work: WORK() }),
+      ];
+      build(projects);
+      prisma.page.groupBy.mockImplementation((args: { _max?: unknown }) =>
+        Promise.resolve(args._max ? [{ projectId: 'p-old', _max: { updatedAt: new Date('2024-09-01') } }] : []),
+      );
+      let res = await service.getMine('acc-me', q({ sort: 'activite' }));
+      expect(res.items.map((i) => i.id)).toEqual(['p-old', 'p-new']);
+
+      build(projects);
+      res = await service.getMine('acc-me', q({ sort: 'titre' }));
+      expect(res.items.map((i) => i.id)).toEqual(['p-new', 'p-old']);
+    });
   });
 
   // ── CS-12 bugfix: member projects appear, ownership indicator ─────────────
@@ -767,6 +894,31 @@ describe('ProjectsService workspace (CS-2)', () => {
       await expect(service.getWorkspace('stranger', 'lames-de-brume')).rejects.toThrow(NotFoundException);
     });
 
+    // « A membership change affects the FUTURE »: a removed member's row is RETIRED, not deleted. They
+    // keep their credit (5C « Crédits affichés ») but are out of the team and out of the workspace.
+    describe('a retired creator (removed / left)', () => {
+      const withRetiredYuki = () => {
+        const ws = WORKSPACE() as { work: { creators: Record<string, unknown>[] } };
+        ws.work.creators[1].retiredAt = new Date('2026-12-10T10:00:00.000Z');
+        return ws;
+      };
+
+      it('keeps their credit but leaves the team', async () => {
+        build(withRetiredYuki());
+        const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+        expect(res.members.map((m) => m.accountId)).toEqual(['acc-me']);
+        expect(res.credits?.map((m) => [m.accountId, m.role])).toEqual([
+          ['acc-me', 'scenariste'],
+          ['acc-yuki', 'dessinateur'],
+        ]);
+      });
+
+      it('is no longer a member: a private workspace 404s for them', async () => {
+        build(withRetiredYuki());
+        await expect(service.getWorkspace('acc-yuki', 'lames-de-brume')).rejects.toThrow(NotFoundException);
+      });
+    });
+
     it('a non-member on an INVITATION project gets 404', async () => {
       build(WORKSPACE({ visibility: 'invitation' }));
       await expect(service.getWorkspace('stranger', 'lames-de-brume')).rejects.toThrow(NotFoundException);
@@ -916,6 +1068,172 @@ describe('ProjectsService workspace (CS-2)', () => {
         withRoster();
         const res = await service.getWorkspace('acc-co', 'lames-de-brume');
         expect(res.viewer.canManage).toBe(true);
+      });
+
+      // Studio 3A — Archiver / Restaurer is a lifecycle change: leadership only (owner ∪ leader ∪ co-leader).
+      describe('setArchived', () => {
+        it.each([
+          ['the owner', 'acc-me'],
+          ['a co-leader', 'acc-co'],
+        ])('lets %s archive, then restore', async (_who, accountId) => {
+          withRoster();
+          const res = await service.setArchived(accountId, 'lames-de-brume', true);
+          expect(res.archivedAt).toEqual(expect.any(String));
+          expect(prisma.project.update).toHaveBeenCalledWith({
+            where: { id: 'proj-1' },
+            data: expect.objectContaining({ archivedAt: expect.any(Date) }),
+          });
+          await expect(service.setArchived(accountId, 'lames-de-brume', false)).resolves.toEqual({ archivedAt: null });
+          expect(prisma.project.update).toHaveBeenLastCalledWith({
+            where: { id: 'proj-1' },
+            data: expect.objectContaining({ archivedAt: null }),
+          });
+        });
+
+        // « Archivés · hors ligne » — archiving unpublishes the work (every public listing filters on
+        // Work.publishedAt) and parks the date; restoring republishes it with the SAME date.
+        it('archiving takes a published work offline and restoring puts back the same date', async () => {
+          const published = new Date('2024-05-01T10:00:00.000Z');
+          build(WORKSPACE({ work: { ...WORKSPACE().work, publishedAt: published } }));
+          await service.setArchived('acc-me', 'lames-de-brume', true);
+          expect(prisma.project.update).toHaveBeenCalledWith({
+            where: { id: 'proj-1' },
+            data: { archivedAt: expect.any(Date), archivedPublishedAt: published },
+          });
+          expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { publishedAt: null } });
+
+          build(WORKSPACE({ archivedAt: new Date('2024-06-01'), archivedPublishedAt: published, work: { ...WORKSPACE().work, publishedAt: null } }));
+          await service.setArchived('acc-me', 'lames-de-brume', false);
+          expect(prisma.project.update).toHaveBeenCalledWith({ where: { id: 'proj-1' }, data: { archivedAt: null, archivedPublishedAt: null } });
+          expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { publishedAt: published } });
+        });
+
+        it('archiving a never-published work writes no publication date', async () => {
+          build(WORKSPACE({ work: { ...WORKSPACE().work, publishedAt: null } }));
+          await service.setArchived('acc-me', 'lames-de-brume', true);
+          expect(prisma.work.update).not.toHaveBeenCalled();
+        });
+
+        it('keeps the original date when archiving an already archived project', async () => {
+          build(WORKSPACE({ archivedAt: new Date('2024-04-01') }));
+          const res = await service.setArchived('acc-me', 'lames-de-brume', true);
+          expect(res.archivedAt).toBe('2024-04-01T00:00:00.000Z');
+        });
+
+        it('refuses a member, even one holding « Écriture » (403), and writes nothing', async () => {
+          withRoster();
+          await expect(service.setArchived('acc-writer', 'lames-de-brume', true)).rejects.toThrow(ForbiddenException);
+          expect(prisma.project.update).not.toHaveBeenCalled();
+        });
+
+        it('404 for a non-member of a private project (no leak)', async () => {
+          await expect(service.setArchived('stranger', 'lames-de-brume', true)).rejects.toThrow(NotFoundException);
+        });
+      });
+    });
+  });
+
+  // ── Studio 5C « La fiche publique » ─────────────────────────────────────────
+  describe('Studio 5C fiche publique', () => {
+    it('getWorkspace carries the 5C fields, the credit role, and the 5E chapter fields from the same read', async () => {
+      build(
+        WORKSPACE({
+          altTitle: 'Tide',
+          rhythm: 'Un chapitre par mois',
+          warnings: ['Violence'],
+          work: {
+            ...WORKSPACE().work,
+            genre: 'Seinen',
+            audienceRating: '16+',
+            language: 'Français',
+            readCount: 9800,
+            favoriteCount: 1240,
+            chapters: [
+              { id: 'ch-0', number: 0, title: 'Prologue', status: 'published', targetPages: 2, resume: 'Un quai.', coverImage: 'https://cdn/ch0.webp', warnings: ['Noyade'], tags: ['port'], endNote: 'Merci.', publishAt: new Date('2026-09-30T00:00:00Z'), hasCover: false },
+            ],
+          },
+        }),
+      );
+      const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+      expect(res).toMatchObject({
+        altTitle: 'Tide',
+        rhythm: 'Un chapitre par mois',
+        warnings: ['Violence'],
+        genre: 'Seinen',
+        audienceRating: '16+',
+        language: 'Français',
+        readCount: 9800,
+        favoriteCount: 1240,
+      });
+      expect(res.members.map((m) => m.role)).toEqual(['scenariste', 'dessinateur']);
+      expect(res.chapters[0]).toMatchObject({
+        resume: 'Un quai.',
+        coverImage: 'https://cdn/ch0.webp',
+        warnings: ['Noyade'],
+        tags: ['port'],
+        endNote: 'Merci.',
+        publishAt: '2026-09-30T00:00:00.000Z',
+        hasCover: false, // Studio 1E — the « Couverture » toggle in the table de montage
+      });
+      expect(prisma.project.findUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it('writes altTitle / rhythm / warnings to the Project (blank altTitle → null)', async () => {
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', {
+        altTitle: '  ',
+        rhythm: 'Un chapitre par mois',
+        warnings: ['Violence', 'Addictions', 'Violence'],
+      });
+      expect(prisma.project.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { altTitle: null, rhythm: 'Un chapitre par mois', warnings: ['Violence', 'Addictions'] } }),
+      );
+      expect(res).toMatchObject({ altTitle: null, rhythm: 'Un chapitre par mois', warnings: ['Violence', 'Addictions'] });
+    });
+
+    it('rejects a warning or a rhythm outside the closed vocabularies (400) and writes nothing', async () => {
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { warnings: ['Gore'] })).rejects.toThrow(BadRequestException);
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { rhythm: 'Quand on peut' })).rejects.toThrow(BadRequestException);
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    });
+
+    it('writes genre (F-20 id → fr label) through to Work AND Project, audience + language to the Work', async () => {
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { genre: 'seinen', audienceRating: '16+', language: 'English' });
+      expect(prisma.work.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { genre: 'Seinen', audienceRating: '16+', language: 'English' } }),
+      );
+      expect(prisma.project.update).toHaveBeenCalledWith(expect.objectContaining({ data: { genre: 'Seinen' } }));
+      expect(res).toMatchObject({ genre: 'Seinen', audienceRating: '16+', language: 'English' });
+    });
+
+    it('rejects an unknown genre id, audience rating or language (400)', async () => {
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { genre: 'nope' })).rejects.toThrow(BadRequestException);
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { audienceRating: '21+' })).rejects.toThrow(BadRequestException);
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { language: 'Klingon' })).rejects.toThrow(BadRequestException);
+    });
+
+    describe('visibility — leadership only', () => {
+      const ROSTER = [
+        { accountId: 'acc-me', groupRole: 'leader', permissions: [], role: 'scenariste', order: 0, account: { id: 'acc-me', displayName: 'Moi', avatar: null, profile: null } },
+        { accountId: 'acc-writer', groupRole: 'member', permissions: ['ecriture'], role: 'dessinateur', order: 1, account: { id: 'acc-writer', displayName: 'W', avatar: null, profile: null } },
+        { accountId: 'acc-co', groupRole: 'coleader', permissions: [], role: 'dessinateur', order: 2, account: { id: 'acc-co', displayName: 'C', avatar: null, profile: null } },
+      ];
+      const withRoster = () => build(WORKSPACE({ work: { ...WORKSPACE().work, creators: ROSTER } }));
+
+      it('lets a co-leader change it', async () => {
+        withRoster();
+        const res = await service.updateInfo('acc-co', 'lames-de-brume', { visibility: 'public' });
+        expect(prisma.project.update).toHaveBeenCalledWith(expect.objectContaining({ data: { visibility: 'public' } }));
+        expect(res.visibility).toBe('public');
+      });
+
+      it('refuses a member holding « Écriture » (403) and writes nothing', async () => {
+        withRoster();
+        await expect(service.updateInfo('acc-writer', 'lames-de-brume', { visibility: 'public' })).rejects.toThrow(ForbiddenException);
+        expect(prisma.project.update).not.toHaveBeenCalled();
+      });
+
+      it('rejects an unknown value (400)', async () => {
+        await expect(service.updateInfo('acc-me', 'lames-de-brume', { visibility: 'secret' as never })).rejects.toThrow(BadRequestException);
       });
     });
   });

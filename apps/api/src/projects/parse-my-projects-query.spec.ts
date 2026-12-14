@@ -3,7 +3,15 @@ import { parseMyProjectsQuery } from './parse-my-projects-query';
 
 describe('parseMyProjectsQuery', () => {
   it('defaults to the legacy picker scope with status/type "tous" and page 1', () => {
-    expect(parseMyProjectsQuery({})).toEqual({ scope: 'projects', q: undefined, status: 'tous', type: 'tous', page: 1 });
+    expect(parseMyProjectsQuery({})).toEqual({
+      scope: 'projects',
+      q: undefined,
+      status: 'tous',
+      type: 'tous',
+      page: 1,
+      sort: 'activite',
+      archived: false,
+    });
   });
 
   it('accepts each known type filter', () => {
@@ -50,5 +58,19 @@ describe('parseMyProjectsQuery', () => {
     expect(parseMyProjectsQuery({ page: '0' }).page).toBe(1);
     expect(parseMyProjectsQuery({ page: '-5' }).page).toBe(1);
     expect(parseMyProjectsQuery({ page: 'abc' }).page).toBe(1);
+  });
+
+  // Studio 3A — « Trier : activité ▾ » + the « Archivés » list.
+  it('accepts each known sort, defaults to activite, rejects an unknown one with 400', () => {
+    for (const s of ['activite', 'titre', 'creation']) expect(parseMyProjectsQuery({ sort: s }).sort).toBe(s);
+    expect(parseMyProjectsQuery({}).sort).toBe('activite');
+    expect(() => parseMyProjectsQuery({ sort: 'random' })).toThrow(BadRequestException);
+  });
+
+  it('archived is true only for "1" / "true"', () => {
+    expect(parseMyProjectsQuery({ archived: '1' }).archived).toBe(true);
+    expect(parseMyProjectsQuery({ archived: 'true' }).archived).toBe(true);
+    expect(parseMyProjectsQuery({ archived: '0' }).archived).toBe(false);
+    expect(parseMyProjectsQuery({}).archived).toBe(false);
   });
 });

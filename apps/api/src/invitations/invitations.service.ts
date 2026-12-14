@@ -15,6 +15,7 @@ import type {
   InvitationStatus,
   InvitationUserRef,
 } from '@encre-et-plume/shared';
+import { DEFAULT_MEMBER_PERMISSIONS } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConnectionsService } from '../connections/connections.service';
@@ -120,7 +121,7 @@ export class InvitationsService {
     const requested = dto.toUsers ?? (dto.toUser ? [dto.toUser] : []);
     const recipients = [...new Set(requested)];
     if (recipients.length === 0) {
-      throw new BadRequestException('Sélectionnez au moins un·e destinataire.');
+      throw new BadRequestException('Sélectionnez au moins une personne destinataire.');
     }
 
     // Request-level: the project gate is checked ONCE before the loop (message capped by the DTO).
@@ -130,7 +131,7 @@ export class InvitationsService {
     if (dto.projectId) {
       const project = await this.prisma.project.findFirst({
         where: { id: dto.projectId },
-        select: { ownerId: true, work: { select: { creators: { select: { accountId: true, groupRole: true } } } } },
+        select: { ownerId: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true, groupRole: true } } } } },
       });
       if (!project || !canManageProject(project, fromUserId)) {
         throw new ForbiddenException('Ce projet ne vous appartient pas.');
@@ -276,7 +277,20 @@ export class InvitationsService {
     const workId = project.workId;
 
     const existing = await this.prisma.workCreator.findFirst({ where: { workId, accountId } });
-    if (existing) return; // already a member — idempotent
+    if (existing && !existing.retiredAt) return; // already a member — idempotent
+
+    if (existing) {
+      // A former member re-joins: their row was RETIRED, never deleted (the credit stays). Reactivate it
+      // as a fresh plain member — the same defaults a new row gets; the credited craft is kept.
+      await this.prisma.$transaction(async (tx) => {
+        await tx.workCreator.update({
+          where: { id: existing.id },
+          data: { retiredAt: null, groupRole: 'member', permissions: [...DEFAULT_MEMBER_PERMISSIONS], sharePct: 0 },
+        });
+        await setProjectConversationMember(tx as never, projectId, accountId, 'add');
+      });
+      return;
+    }
 
     const order = await this.prisma.workCreator.count({ where: { workId } });
     const role = creatorRoles?.find((r) => r === 'scenariste' || r === 'dessinateur') ?? 'scenariste';

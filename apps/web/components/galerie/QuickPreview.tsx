@@ -1,9 +1,11 @@
 'use client';
 
-// DR-5 FE-10 — quick-preview overlay ("👁 Aperçu rapide" -> larger image + minimal meta + a path
-// into DR-6). role="dialog" aria-modal, Esc + backdrop-click + close-button all dismiss, focus
-// moves in on open and returns to the triggering eye button on close (handled by the caller,
-// GalerieClient, which remembers the trigger element — same pattern as Paywall's Esc handling).
+// DR-5 FE-10 — quick-preview overlay. Redesign P6 « Aperçu rapide »: a 420px surface panel with an
+// ink border, a header row (Anton 11 tracked "Aperçu rapide" + close), a 210px image, the Anton title
+// and a meta row "par <artist> ♥ N · <catégorie> … Voir l'illustration →". role="dialog" aria-modal;
+// Esc + backdrop-click + close-button all dismiss; focus moves in on open and returns to the trigger
+// on close (handled by the caller, GalerieClient). The like count uses the red token (the redesign's
+// gold has no token).
 import { useEffect, useRef } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import Link from 'next/link';
@@ -12,7 +14,7 @@ import { formatLikeCount } from '../../lib/home';
 import { coverStyle } from '../../lib/cover';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
-import { XIcon } from '../icons';
+import { HeartIcon, XIcon } from '../icons';
 import Cover18Overlay from '../age/Cover18Overlay';
 
 export type QuickPreviewState = 'loading' | 'error' | 'ready';
@@ -49,7 +51,7 @@ export default function QuickPreview({
         position: 'fixed',
         inset: 0,
         zIndex: 50,
-        background: 'rgba(22,19,15,.7)',
+        background: 'rgba(22,19,15,.6)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -67,55 +69,60 @@ export default function QuickPreview({
         tabIndex={-1}
         style={{
           position: 'relative',
-          background: 'var(--card)',
+          background: 'var(--surface)',
           color: 'var(--ink)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '6px 6px 0 var(--shadow)',
-          maxWidth: 480,
-          width: '100%',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
+          width: 420,
+          maxWidth: '100%',
           maxHeight: '90dvh',
           display: 'flex',
           flexDirection: 'column',
+          overflow: 'hidden',
         }}
       >
-        {/* Round 2 fix: taken fully out of flow (position:absolute, anchored to the dialog panel
-            itself, not the scrollable content below) — a `float` disturbed the content's layout
-            and shifted around depending on state. Same family of fix as ProfilePageClient's
-            AvatarLightbox close button. */}
+        <div style={{ flex: 'none', padding: '11px 48px 11px 14px', borderBottom: '1px solid var(--line)' }}>
+          <span style={{ fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
+            Aperçu rapide
+          </span>
+        </div>
+        {/* Out of flow (absolute, anchored to the panel) so it never shifts the content — the
+            Round 2 fix; it sits in the header row's right end like the redesign's ✕. */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Fermer"
           style={{
             position: 'absolute',
-            top: 10,
-            right: 10,
-            zIndex: 1,
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            background: 'var(--card)',
+            top: 0,
+            right: 0,
+            width: 44,
+            height: 40,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: 'none',
+            background: 'none',
+            color: 'var(--muted2)',
             cursor: 'pointer',
-            padding: 6,
-            boxShadow: '2px 2px 0 var(--shadow)',
+            padding: 0,
           }}
         >
-          <XIcon size={16} />
+          <XIcon size={14} />
         </button>
 
-        <div style={{ padding: 18, overflowY: 'auto' }}>
-          {/* DR-14 F16: was a bare "Chargement…" line; now the same tone-block skeleton the sibling
-              grids draw, so a transient failure that keeps waiting still looks like a loading card. */}
+        <div style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 11 }}>
+          {/* DR-14 F16: a skeleton, so a transient failure that keeps waiting still looks like a card. */}
           {state === 'loading' && (
-            <div role="status" aria-label="Chargement de l'aperçu…" className="ep-skeleton-delayed">
-              <div style={{ height: 320, border: '3px solid var(--tone)', background: 'var(--tone)', borderRadius: 10, opacity: 0.5 }} />
-              <div style={{ height: 22, width: '60%', background: 'var(--tone)', borderRadius: 6, opacity: 0.5, marginTop: 14 }} />
-              <div style={{ height: 14, width: '40%', background: 'var(--tone)', borderRadius: 6, opacity: 0.5, marginTop: 8 }} />
+            <div role="status" aria-label="Chargement de l'aperçu…" className="ep-skeleton-delayed" style={{ display: 'flex', flexDirection: 'column', gap: 11 }}>
+              <div style={{ height: 210, background: 'var(--chip)', borderRadius: 4, opacity: 0.5 }} />
+              <div style={{ height: 22, width: '60%', background: 'var(--chip)', borderRadius: 4, opacity: 0.5 }} />
+              <div style={{ height: 14, width: '40%', background: 'var(--chip)', borderRadius: 4, opacity: 0.5 }} />
             </div>
           )}
 
           {state === 'error' && (
-            <p role="alert" style={{ padding: '20px 0', textAlign: 'center', color: 'var(--accent)' }}>
+            <p role="alert" style={{ padding: '20px 0', margin: 0, textAlign: 'center', fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>
               Impossible de charger cet aperçu.
             </p>
           )}
@@ -128,27 +135,33 @@ export default function QuickPreview({
                 aria-label={preview.title}
                 style={{
                   position: 'relative',
-                  height: 320,
-                  border: '3px solid var(--ink)',
-                  borderRadius: 10,
+                  height: 210,
+                  flex: 'none',
+                  border: '1px solid var(--line)',
+                  borderRadius: 4,
                   overflow: 'hidden',
                   ...coverStyle(id, preview.image),
                 }}
               >
                 <Cover18Overlay is18plus={preview.is18plus} cleared={cleared} label="Illustration 18+" />
               </div>
-              <div style={{ fontFamily: 'var(--font-display)', fontSize: 26, textTransform: 'uppercase', marginTop: 14, lineHeight: 1 }}>
+              <div style={{ fontFamily: 'var(--font-display)', fontSize: 24, lineHeight: 1, textTransform: 'uppercase' }}>
                 {preview.title}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 8, fontSize: 13 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, flexWrap: 'wrap' }}>
                 <span>
                   par <b>{preview.artistName}</b>
                 </span>
-                <span style={{ color: '#e8b21c' }}>♥ {formatLikeCount(preview.likeCount)}</span>
-                <span style={{ opacity: 0.8 }}>· {preview.categoryLabel}</span>
+                <span
+                  aria-label={`${formatLikeCount(preview.likeCount)} j'aime`}
+                  style={{ color: 'var(--red-text)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                >
+                  <HeartIcon size={12} /> {formatLikeCount(preview.likeCount)}
+                </span>
+                <span style={{ color: 'var(--muted2)' }}>{preview.categoryLabel}</span>
                 <Link
                   href={`/illustration/${preview.id}`}
-                  style={{ marginLeft: 'auto', fontWeight: 700, color: 'var(--accent)', textDecoration: 'none' }}
+                  style={{ marginLeft: 'auto', fontWeight: 700, color: 'var(--red-text)', textDecoration: 'none' }}
                 >
                   Voir l&apos;illustration →
                 </Link>

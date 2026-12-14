@@ -38,9 +38,9 @@ async function signUpAndVerify(
   displayName: string,
 ): Promise<void> {
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill(displayName);
+  await page.getByLabel(/nom affiché/i).fill(displayName);
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email));
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email));
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -55,8 +55,7 @@ async function signUpAndVerify(
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   // POST_VERIFICATION_REDIRECT is now '/onboarding'; skip the wizard to reach /
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
-  // Skip through onboarding (2-step reader path: Passer × 2 → submits empty → /)
-  await page.getByRole('button', { name: /passer/i }).click();
+  // Skip the onboarding (redesign P24: « Passer » in the bar skips the whole flow → submits empty → /)
   await page.getByRole('button', { name: /passer/i }).click();
   await expect(page).toHaveURL('/', { timeout: 10_000 });
 }
@@ -79,9 +78,9 @@ function uniqueUsername(email: string): string {
 test('FE-1: /inscription shows displayName + email + username + password + confirm + birthdate fields', async ({ page }) => {
   await page.goto('/inscription');
 
-  await expect(page.getByLabel(/nom d'affichage/i)).toBeVisible();
+  await expect(page.getByLabel(/nom affiché/i)).toBeVisible();
   await expect(page.getByLabel(/e-mail/i)).toBeVisible();
-  await expect(page.getByLabel(/nom d'utilisateur/i)).toBeVisible();
+  await expect(page.getByLabel(/identifiant/i)).toBeVisible();
   await expect(page.getByLabel(/^mot de passe$/i)).toBeVisible();
   await expect(page.getByLabel(/confirmer le mot de passe/i)).toBeVisible();
   // DR-10: required "Date de naissance" field
@@ -118,7 +117,7 @@ test('FE-4a: /inscription shows French required errors on empty submit', async (
 test('FE-4b: /inscription shows "E-mail invalide" for bad email format', async ({ page }) => {
   await page.goto('/inscription');
 
-  await page.getByLabel(/nom d'affichage/i).fill('Yuki');
+  await page.getByLabel(/nom affiché/i).fill('Yuki');
   await page.getByLabel(/e-mail/i).fill('not-an-email');
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
@@ -146,9 +145,9 @@ test('FE-5a: /inscription shows "Cet e-mail est déjà utilisé" on duplicate em
 
   // First signup — lands on /verifier-email/envoye (no session in blocking model)
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Yuki Moreau');
+  await page.getByLabel(/nom affiché/i).fill('Yuki Moreau');
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email));
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email));
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -160,9 +159,9 @@ test('FE-5a: /inscription shows "Cet e-mail est déjà utilisé" on duplicate em
 
   // Second signup with the same email — account already created; this should 409
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Copie Moreau');
+  await page.getByLabel(/nom affiché/i).fill('Copie Moreau');
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email) + '-2');
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email) + '-2');
   await page.getByLabel(/^mot de passe$/i).fill('password456');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password456');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -181,9 +180,9 @@ test('FE-5b + FE-6: sign up → lands on /verifier-email/envoye, header shows "S
   const email = uniqueEmail();
 
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Test User');
+  await page.getByLabel(/nom affiché/i).fill('Test User');
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email));
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email));
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -282,15 +281,16 @@ test('FE-7: /inscription form is keyboard-submittable', async ({ page }) => {
 
   await page.goto('/inscription');
 
-  // Tab through displayName → email → username → password → confirm → birthdate → CGU checkbox → submit
-  await page.getByLabel(/nom d'affichage/i).focus();
+  // Tab through displayName → username → email → password → confirm → birthdate → CGU checkbox → submit
+  // (redesign P23 order: Nom affiché · Identifiant · E-mail …)
+  await page.getByLabel(/nom affiché/i).focus();
   await page.keyboard.type('Keyboard User');
-  await page.keyboard.press('Tab');
-  await page.keyboard.type(email);
   await page.keyboard.press('Tab'); // username — append a unique suffix to the suggestion (re-run safety)
   await page.keyboard.press('End');
   // Short suffix: suggestion + suffix must stay within the 30-char username limit.
   await page.keyboard.type(`-${Math.random().toString(36).slice(2, 6)}`);
+  await page.keyboard.press('Tab');
+  await page.keyboard.type(email);
   await page.keyboard.press('Tab');
   await page.keyboard.type('password123');
   await page.keyboard.press('Tab');
@@ -301,19 +301,19 @@ test('FE-7: /inscription form is keyboard-submittable', async ({ page }) => {
   // (focus stays on the control) before a second Tab actually exits it — two presses are needed.
   await page.keyboard.press('Tab');
   // F-13: Tab to CGU checkbox, Space to check; the label contains three links
-  // (CGU + Charte de la communauté + Politique de confidentialité) before the submit.
+  // (CGU + charte + politique de confidentialité) before the submit.
   await page.keyboard.press('Tab'); // move to CGU checkbox
   await page.keyboard.press('Space'); // check the CGU checkbox
-  await page.keyboard.press('Tab'); // link: Conditions générales d'utilisation
-  await page.keyboard.press('Tab'); // link: Charte de la communauté (integral part of the CGU)
-  await page.keyboard.press('Tab'); // link: Politique de confidentialité
+  await page.keyboard.press('Tab'); // link: CGU
+  await page.keyboard.press('Tab'); // link: charte (integral part of the CGU)
+  await page.keyboard.press('Tab'); // link: politique de confidentialité
   await page.keyboard.press('Tab'); // submit button
   await page.keyboard.press('Enter');
 
   // Blocking model: successful signup lands on the link-sent page
   await expect(page).toHaveURL(/\/verifier-email\/envoye/, { timeout: 10_000 });
   // Confirm the link-sent page copy is shown
-  await expect(page.getByText(/Un lien de confirmation vous a été envoyé à/i)).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByText(/Nous avons envoyé un lien à/i)).toBeVisible({ timeout: 6_000 });
 });
 
 // ---------------------------------------------------------------------------
@@ -327,7 +327,7 @@ test('FE-5 loading state: submit button shows "Création…" while submitting', 
   });
 
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Slow User');
+  await page.getByLabel(/nom affiché/i).fill('Slow User');
   await page.getByLabel(/e-mail/i).fill(uniqueEmail());
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');

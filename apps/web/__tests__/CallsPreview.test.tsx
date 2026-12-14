@@ -34,17 +34,18 @@ const calls: CallPreview[] = [
 ];
 
 describe('CallsPreview', () => {
-  it('renders the heading and the "Voir tous les appels" link to /appels', () => {
+  it('renders the heading and the "Tout voir" link to /appels', () => {
     render(<CallsPreview calls={calls} />);
     expect(screen.getByRole('heading', { name: 'Appels à projets' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Voir tous les appels →' })).toHaveAttribute('href', '/appels');
+    expect(screen.getByRole('link', { name: 'Tout voir' })).toHaveAttribute('href', '/appels');
   });
 
   it('shows the call heading, title, and close-date meta', () => {
     render(<CallsPreview calls={calls} />);
     expect(screen.getByText('SCÉNARISTE CHERCHE DESSINATEUR·RICE')).toBeInTheDocument();
-    expect(screen.getByText('« Lames de Brume »')).toBeInTheDocument();
-    expect(screen.getByText('Clôture 12 j')).toBeInTheDocument();
+    // The title deep-links to that call's detail on the board.
+    expect(screen.getByRole('link', { name: '« Lames de Brume »' })).toHaveAttribute('href', '/appels?call=call-1');
+    expect(screen.getByText('Clôture dans 12 j')).toBeInTheDocument();
   });
 
   it('falls back to the application count when no close date is set', () => {
@@ -52,10 +53,11 @@ describe('CallsPreview', () => {
     expect(screen.getByText('5 candidatures')).toBeInTheDocument();
   });
 
-  it('keeps the heading and link but hides the grid when there are no calls', () => {
+  it('keeps the heading and link and shows an empty line when there are no calls', () => {
     render(<CallsPreview calls={[]} />);
     expect(screen.getByRole('heading', { name: 'Appels à projets' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Voir tous les appels →' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tout voir' })).toBeInTheDocument();
+    expect(screen.getByText('Aucun appel ouvert pour le moment.')).toBeInTheDocument();
     expect(screen.queryByText('« Lames de Brume »')).not.toBeInTheDocument();
   });
 });

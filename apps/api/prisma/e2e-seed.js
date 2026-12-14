@@ -360,7 +360,7 @@ async function main() {
     // `Project.workId` is NOT NULL, so the Work half is seeded first (upsert-by-slug: re-runnable).
     const invWork = await prisma.work.upsert({
       where: { slug: 'e2e-inv-project-a' },
-      create: { slug: 'e2e-inv-project-a', title: 'Onibi — arc 2', genre: 'Seinen' },
+      create: { slug: 'e2e-inv-project-a', title: 'Onibi, arc 2', genre: 'Seinen' },
       update: {},
     });
     // Seed-coherence pass: every project's owner is a real WorkCreator, so the œuvre/creator block
@@ -370,7 +370,7 @@ async function main() {
       create: { workId: invWork.id, accountId: fromA, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
       update: { groupRole: 'leader' },
     });
-    const projData = { ownerId: fromA, title: 'Onibi — arc 2', kind: 'Manga', genre: 'Seinen', status: 'en cours', workId: invWork.id };
+    const projData = { ownerId: fromA, title: 'Onibi, arc 2', kind: 'Manga', genre: 'Seinen', status: 'en cours', workId: invWork.id };
     const proj = await prisma.project.upsert({
       where: { id: FID['e2e-inv-project-a'] },
       update: projData,
@@ -381,7 +381,7 @@ async function main() {
     await prisma.invitation.createMany({
       data: [
         { fromUserId: fromA, toUserId: inbox, projectId: proj.id, status: 'pending', createdAt: D('2026-07-08T09:00:00.000Z'),
-          message: "J'ai adoré ton trait — ton encrage collerait parfaitement à l'ambiance pluvieuse du tome 2. J'imagine un récit en quatre arcs, beaucoup de scènes nocturnes, un chapitre par mois." },
+          message: "J'ai adoré ton trait, ton encrage collerait parfaitement à l'ambiance pluvieuse du tome 2. J'imagine un récit en quatre arcs, beaucoup de scènes nocturnes, un chapitre par mois." },
         { fromUserId: fromB, toUserId: inbox, projectId: null, status: 'accepted', createdAt: D('2026-07-06T09:00:00.000Z'), respondedAt: D('2026-07-07T09:00:00.000Z'),
           message: 'On lance le projet ensemble.' },
         { fromUserId: fromB, toUserId: inbox, projectId: null, status: 'declined', createdAt: D('2026-07-04T09:00:00.000Z'), respondedAt: D('2026-07-05T09:00:00.000Z'),

@@ -84,16 +84,16 @@ const WORKS = [
   // round-2: themes includes 'Gore' (genres.json id 'gore', mature:true) — gives the PUBLIC
   // "Mature" facet a fixture via genre-OR-themes matching (Onibi's genre 'Fantastique' isn't mature).
   { slug: 'onibi', title: 'Onibi', genre: 'Fantastique', likeCount: 2600, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Horreur', 'Gore'], format: 'One-shot', language: 'Français', audienceRating: '16+', complete: false, chapterCount: 1, ratingAvg: 4.0, publishedAt: inDays(-10), synopsis: 'Un feu-follet hante les ruines d’un sanctuaire abandonné ; la seule survivante de l’incendie qui l’a créé revient l’affronter, une nuit, pour de bon.', hashtags: ['horreur', 'gore', 'oneshot'] },
-  { slug: 'vertige', title: 'Vertige', genre: 'Shōnen', likeCount: 2200, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Aventure'], format: 'Manga', language: 'Français', audienceRating: 'Tous publics', complete: false, chapterCount: 12, ratingAvg: 3.6, publishedAt: inDays(-5), synopsis: 'Un jeune grimpeur découvre qu’une cité entière est bâtie à la verticale d’une falaise sans fond — et que personne n’en est jamais redescendu vivant.', hashtags: ['shonen', 'aventure'] },
+  { slug: 'vertige', title: 'Vertige', genre: 'Shōnen', likeCount: 2200, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Aventure'], format: 'Manga', language: 'Français', audienceRating: 'Tous publics', complete: false, chapterCount: 12, ratingAvg: 3.6, publishedAt: inDays(-5), synopsis: 'Un jeune grimpeur découvre qu’une cité entière est bâtie à la verticale d’une falaise sans fond, et que personne n’en est jamais redescendu vivant.', hashtags: ['shonen', 'aventure'] },
   // round-2: language 'English' (was 'Traduit', removed from the vocabulary) — gives the LANGUE
   // "English" facet a fixture.
   { slug: 'encre-blanche', title: 'Encre Blanche', genre: 'Josei', likeCount: 1800, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Romance'], format: 'Manga', language: 'English', audienceRating: 'Tous publics', complete: false, chapterCount: 8, ratingAvg: 4.3, publishedAt: inDays(-20), synopsis: 'Une restauratrice de livres anciens et un calligraphe itinérant échangent des lettres qu’aucun des deux n’ose signer de son vrai nom.', hashtags: ['josei', 'romance'] },
   // DR-2: new Roman card (prototype "FORMAT" facet — Manga/One-shot/Roman). DR-3: gets proseExcerpt
   // (the prototype's "Extrait · Chapitre 1" paragraph, verbatim) to exercise the roman-only branch.
-  { slug: 'dr2-le-murmure-des-cendres', title: 'Le Murmure des Cendres', genre: 'Fantastique', likeCount: 1200, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Aventure'], format: 'Roman', language: 'Français', audienceRating: 'Tous publics', complete: true, chapterCount: 8, ratingAvg: 4.8, publishedAt: inDays(-2), synopsis: 'Dans les cendres d’une bibliothèque incendiée, une archiviste entend les voix de ceux qui y sont morts — et l’une d’elles réclame vengeance.', hashtags: ['roman', 'fantastique'], proseExcerpt: "La pluie n'avait pas cessé depuis trois jours. Elwen poussa la porte de l'archive, et l'odeur du papier humide la prit à la gorge — une odeur qu'elle connaissait par cœur, et qui pourtant, ce matin-là, lui sembla mentir. « Vous cherchez un souvenir précis ? » murmura le gardien, sans lever les yeux…" },
+  { slug: 'dr2-le-murmure-des-cendres', title: 'Le Murmure des Cendres', genre: 'Fantastique', likeCount: 1200, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Aventure'], format: 'Roman', language: 'Français', audienceRating: 'Tous publics', complete: true, chapterCount: 8, ratingAvg: 4.8, publishedAt: inDays(-2), synopsis: 'Dans les cendres d’une bibliothèque incendiée, une archiviste entend les voix de ceux qui y sont morts, et l’une d’elles réclame vengeance.', hashtags: ['roman', 'fantastique'], proseExcerpt: "La pluie n'avait pas cessé depuis trois jours. Elwen poussa la porte de l'archive, et l'odeur du papier humide la prit à la gorge, une odeur qu'elle connaissait par cœur, et qui pourtant, ce matin-là, lui sembla mentir. « Vous cherchez un souvenir précis ? » murmura le gardien, sans lever les yeux…" },
   // DR-7: second Roman-format work — so the Classement "Romans" category tab has more than one
   // entry to order (the prototype-user-requested category tab, not just DR-2's format facet fixture).
-  { slug: 'dr7-les-heures-de-verre', title: 'Les Heures de Verre', genre: 'Josei', likeCount: 900, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Romance'], format: 'Roman', language: 'Français', audienceRating: 'Tous publics', complete: false, chapterCount: 6, ratingAvg: 4.1, publishedAt: inDays(-6), synopsis: 'Une horlogère répare le temps des autres et n’a jamais osé remonter le sien — jusqu’à ce qu’un client lui rapporte une montre qui s’arrête toujours à la même heure.', hashtags: ['roman', 'romance'] },
+  { slug: 'dr7-les-heures-de-verre', title: 'Les Heures de Verre', genre: 'Josei', likeCount: 900, weeklyLikeDelta: 0, priorWeekLikeDelta: 0, featuredRank: null, themes: ['Romance'], format: 'Roman', language: 'Français', audienceRating: 'Tous publics', complete: false, chapterCount: 6, ratingAvg: 4.1, publishedAt: inDays(-6), synopsis: 'Une horlogère répare le temps des autres et n’a jamais osé remonter le sien, jusqu’à ce qu’un client lui rapporte une montre qui s’arrête toujours à la même heure.', hashtags: ['roman', 'romance'] },
 ];
 
 // DR-3: creative team (WorkCreator) for EVERY seeded work so the "Équipe créative" box appears on
@@ -122,14 +122,14 @@ const WORK_CREATORS = [
 
 // DR-4: roman showcase prose, verbatim from the prototype (lines 802-814), split into paragraphs.
 const ROMAN_CHAPTER_1_PARAGRAPHS = [
-  "La pluie n'avait pas cessé depuis trois jours. Elwen poussa la porte de l'archive, et l'odeur du papier humide la prit à la gorge — une odeur qu'elle connaissait par cœur, et qui pourtant, ce matin-là, lui sembla mentir.",
+  "La pluie n'avait pas cessé depuis trois jours. Elwen poussa la porte de l'archive, et l'odeur du papier humide la prit à la gorge, une odeur qu'elle connaissait par cœur, et qui pourtant, ce matin-là, lui sembla mentir.",
   "Les rayonnages montaient si haut qu'ils se perdaient dans la pénombre, et entre eux couraient des échelles de laiton patinées par des générations de mains anxieuses. On venait ici quand on n'avait plus rien d'autre à vendre que sa propre mémoire.",
   '« Vous cherchez un souvenir précis ? » murmura le gardien, sans lever les yeux des registres. Sa voix avait la texture du cuir usé, et ses doigts, tachés d\'encre noire, tournaient les pages avec une lenteur délibérée.',
-  "Elwen hésita. Le souvenir qu'elle venait vendre n'était pas le sien — et c'était précisément pour cela qu'elle avait choisi cette archive, la plus discrète de la basse-ville, celle où l'on ne posait jamais de questions.",
+  "Elwen hésita. Le souvenir qu'elle venait vendre n'était pas le sien, et c'était précisément pour cela qu'elle avait choisi cette archive, la plus discrète de la basse-ville, celle où l'on ne posait jamais de questions.",
   "Elle déposa sur le comptoir une fiole de verre dépoli, à l'intérieur de laquelle une brume pâle tournait paresseusement, comme une chose vivante qui aurait préféré dormir.",
   '« Ce n\'est pas un souvenir ordinaire », dit-il enfin. « Il a été manipulé. Recousu. Quelqu\'un y a ajouté quelque chose qui n\'y était pas. »',
   "Un frisson glacé descendit le long de l'échine d'Elwen. Elle avait passé des semaines à préparer cette transaction, à effacer ses traces, à répéter chaque geste. Et voilà qu'un vieil homme aux doigts noircis lisait dans le verre ce qu'elle croyait avoir si bien caché.",
-  '« Combien ? » demanda-t-elle, d\'une voix qu\'elle voulut ferme. Le gardien reposa la fiole, croisa enfin son regard, et sourit — un sourire qui ne contenait aucune chaleur.',
+  '« Combien ? » demanda-t-elle, d\'une voix qu\'elle voulut ferme. Le gardien reposa la fiole, croisa enfin son regard, et sourit. Un sourire qui ne contenait aucune chaleur.',
   '« Je ne l\'achèterai pas », répondit-il. « Mais je vous propose un marché bien plus intéressant. Dites-moi de qui est ce souvenir, et je vous dirai pourquoi on a essayé de l\'effacer de votre propre tête. »',
   "Elle ignorait encore que, ce jour-là, c'était sa propre mémoire qui allait lui être volée.",
 ];
@@ -280,7 +280,7 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur · clôture 30 j', ctaLabel: 'Participer', href: '/concours', active: true },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
@@ -305,7 +305,7 @@ const SCHEDULED_CHAPTERS = [
 // Labels verbatim from prototype lines 413/415/417 (type tag rendered separately by the FE
 // via ANNOUNCEMENT_LABEL — see packages/shared/src/home.ts + apps/web/lib/home.ts).
 const ANNOUNCEMENTS = [
-  { type: 'concours', label: '« Prix du jeune mangaka 2026 » — clôture dans 30 j', href: '/concours', order: 0 },
+  { type: 'concours', label: '« Prix du jeune mangaka 2026 », clôture dans 30 j', href: '/concours', order: 0 },
   { type: 'a_chaud', label: "« Néon Sutra » dépasse les 8k j'aime", href: '/actualites', order: 1 },
   { type: 'evenement', label: '« Lames de Brume » Ch.2 vendredi', href: '/actualites', order: 2 },
 ];
@@ -335,35 +335,35 @@ const ILLUSTRATIONS = [
   // DR-9: likeCount includes the pre-active REACTIONS seed below (dr1-camille-roux already likes
   // this piece) — 12401, not 12400, so the counter isn't off-by-one on first toggle.
   { id: FID['dr5-illus-1'], title: 'Pluie de Néons', artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'couvertures', genres: ['Shōnen', 'Aventure'], likeCount: 12401, weeklyLikeDelta: 900, publishAt: inDays(-8),
-    description: "Encrage traditionnel rehaussé de trames numériques. Réalisée pour explorer l'ambiance pluvieuse et les reflets néon de la série — pinceau G, trames 60 lpi et quelques heures de patience.",
-    hashtags: ['encre', 'noir', 'néon', 'pluie'], width: 2480, height: 3508, tools: 'Encre · CSP', license: '© Tous droits réservés' },
-  { id: FID['dr5-illus-2'], title: 'Onibi · Esprit du feu', artistName: 'Inès Khelifi', category: 'personnages', genres: ['Yōkai', 'Fantastique'], likeCount: 9700, weeklyLikeDelta: 700, publishAt: inDays(-15),
-    description: "Étude de personnage pour un esprit du feu inspiré du folklore japonais — la palette chaude tranche volontairement avec le reste de la série.",
+    description: "Encrage traditionnel rehaussé de trames numériques. Réalisée pour explorer l'ambiance pluvieuse et les reflets néon de la série : pinceau G, trames 60 lpi et quelques heures de patience.",
+    hashtags: ['encre', 'noir', 'néon', 'pluie'], width: 2480, height: 3508, tools: 'Encre, CSP', license: '© Tous droits réservés' },
+  { id: FID['dr5-illus-2'], title: 'Onibi, esprit du feu', artistName: 'Inès Khelifi', category: 'personnages', genres: ['Yōkai', 'Fantastique'], likeCount: 9700, weeklyLikeDelta: 700, publishAt: inDays(-15),
+    description: "Étude de personnage pour un esprit du feu inspiré du folklore japonais. La palette chaude tranche volontairement avec le reste de la série.",
     hashtags: ['yokai', 'feu', 'personnage'], width: 2000, height: 2800, tools: 'Procreate', license: '© Tous droits réservés' },
-  { id: FID['dr5-illus-3'], title: 'Lames de Brume — Ch.2', artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'process', genres: ['Seinen'], likeCount: 3400, weeklyLikeDelta: 320, publishAt: inDays(-30),
-    description: 'Planche de production du chapitre 2 — crayonné et encrage côte à côte pour montrer le processus complet.',
-    hashtags: ['process', 'encrage', 'lamesdebrume'], width: 2100, height: 2970, tools: 'Encre · CSP', license: '© Tous droits réservés' },
+  { id: FID['dr5-illus-3'], title: 'Lames de Brume, Ch.2', artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'process', genres: ['Seinen'], likeCount: 3400, weeklyLikeDelta: 320, publishAt: inDays(-30),
+    description: 'Planche de production du chapitre 2 : crayonné et encrage côte à côte pour montrer le processus complet.',
+    hashtags: ['process', 'encrage', 'lamesdebrume'], width: 2100, height: 2970, tools: 'Encre, CSP', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-4'], title: 'Sanctuaire oublié', artistName: 'Hugo Da Silva', category: 'decors', genres: ['Fantastique', 'Horreur'], likeCount: 2100, weeklyLikeDelta: 180, publishAt: inDays(-45),
-    description: 'Décor de sanctuaire abandonné, envahi par la végétation — étude de lumière et de perspective.',
+    description: 'Décor de sanctuaire abandonné, envahi par la végétation. Étude de lumière et de perspective.',
     hashtags: ['decor', 'sanctuaire', 'ambiance'], width: 3000, height: 2000, tools: 'Photoshop', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-5'], title: 'Rin, sous la pluie', artistName: 'Mira K.', category: 'personnages', genres: ['Drame'], likeCount: 5900, weeklyLikeDelta: 480, publishAt: inDays(-3),
     description: 'Portrait de Rin sous la pluie, un moment de calme avant la tempête.',
     hashtags: ['portrait', 'pluie', 'rin'], width: 2200, height: 3100, tools: 'Procreate', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-6'], title: "Étude d'encre #7", artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'process', genres: [], likeCount: 1300, weeklyLikeDelta: 90, publishAt: inDays(-60),
     description: null, hashtags: [], width: null, height: null, tools: null, license: null },
-  { id: FID['dr5-illus-7'], title: 'Couverture · Néon Sutra', artistName: 'Léa B.', category: 'couvertures', genres: ['Shōnen'], likeCount: 8100, weeklyLikeDelta: 610, publishAt: inDays(-1),
-    description: "Couverture pour le tome 1 de Néon Sutra — jeu de contraste entre l'ombre du héros et les néons de la ville.",
-    hashtags: ['couverture', 'neonsutra', 'ville'], width: 2480, height: 3508, tools: 'Encre · Photoshop', license: '© Tous droits réservés' },
+  { id: FID['dr5-illus-7'], title: 'Couverture : Néon Sutra', artistName: 'Léa B.', category: 'couvertures', genres: ['Shōnen'], likeCount: 8100, weeklyLikeDelta: 610, publishAt: inDays(-1),
+    description: "Couverture pour le tome 1 de Néon Sutra : jeu de contraste entre l'ombre du héros et les néons de la ville.",
+    hashtags: ['couverture', 'neonsutra', 'ville'], width: 2480, height: 3508, tools: 'Encre, Photoshop', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-8'], title: "Masque de l'oni", artistName: 'Inès Khelifi', category: 'personnages', genres: ['Yōkai'], likeCount: 4600, weeklyLikeDelta: 380, publishAt: inDays(-20),
     description: "Étude de masque d'oni traditionnel, revisité avec une palette plus sombre.",
     hashtags: ['oni', 'masque', 'yokai'], width: 2000, height: 2600, tools: 'Procreate', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-9'], title: 'Ruelles de Kowloon', artistName: 'Hugo Da Silva', category: 'decors', genres: ['Cyberpunk'], likeCount: 2800, weeklyLikeDelta: 220, publishAt: inDays(-25),
-    description: 'Décor inspiré de la Cité close de Kowloon — enchevêtrement de câbles, enseignes et linge suspendu.',
+    description: 'Décor inspiré de la Cité close de Kowloon : enchevêtrement de câbles, enseignes et linge suspendu.',
     hashtags: ['decor', 'cyberpunk', 'kowloon'], width: 3200, height: 2100, tools: 'Photoshop', license: '© Tous droits réservés' },
-  { id: FID['dr5-illus-10'], title: 'Fan-art · Le Dernier Ronin', artistName: 'Sasha N.', category: 'fanart', genres: ['Seinen'], likeCount: 6200, weeklyLikeDelta: 520, publishAt: inDays(-5),
-    description: 'Fan-art réalisé en hommage à la série Le Dernier Ronin.', hashtags: ['fanart', 'ronin'], width: 2100, height: 2970, tools: 'Clip Studio Paint', license: '© Tous droits réservés — fan-art non commercial' },
-  { id: FID['dr5-illus-11'], title: "Carnet d'encre · planche 12", artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'process', genres: [], likeCount: 980, weeklyLikeDelta: 60, publishAt: inDays(-70),
-    description: 'Extrait du carnet de croquis — planche 12, étude de mouvement.',
+  { id: FID['dr5-illus-10'], title: 'Fan-art : Le Dernier Ronin', artistName: 'Sasha N.', category: 'fanart', genres: ['Seinen'], likeCount: 6200, weeklyLikeDelta: 520, publishAt: inDays(-5),
+    description: 'Fan-art réalisé en hommage à la série Le Dernier Ronin.', hashtags: ['fanart', 'ronin'], width: 2100, height: 2970, tools: 'Clip Studio Paint', license: '© Tous droits réservés (fan-art non commercial)' },
+  { id: FID['dr5-illus-11'], title: "Carnet d'encre, planche 12", artistName: 'Yuki Moreau', artistAccountSlug: 'dr1-yuki-moreau', category: 'process', genres: [], likeCount: 980, weeklyLikeDelta: 60, publishAt: inDays(-70),
+    description: 'Extrait du carnet de croquis : planche 12, étude de mouvement.',
     hashtags: ['carnet', 'croquis', 'process'], width: 1800, height: 2400, tools: 'Encre', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-12'], title: "Spectre d'avril", artistName: 'Camille D.', category: 'personnages', genres: ['Fantastique', 'Horreur'], likeCount: 3000, weeklyLikeDelta: 260, publishAt: inDays(-35),
     description: "Illustration d'un spectre errant, ambiance printanière inquiétante.",
@@ -372,13 +372,13 @@ const ILLUSTRATIONS = [
     description: 'Geisha steampunk, rouages et kimono traditionnel réinventés.',
     hashtags: ['steampunk', 'geisha'], width: 2200, height: 3100, tools: 'Photoshop', license: '© Tous droits réservés' },
   { id: FID['dr5-illus-14'], title: 'Forêt de bambous', artistName: 'Léa B.', category: 'decors', genres: ['Aventure'], likeCount: 1900, weeklyLikeDelta: 150, publishAt: inDays(-50),
-    description: 'Décor de forêt de bambous baignée de lumière — étude de perspective et de profondeur.',
+    description: 'Décor de forêt de bambous baignée de lumière. Étude de perspective et de profondeur.',
     hashtags: ['decor', 'bambous', 'foret'], width: 3000, height: 2000, tools: 'Photoshop', license: '© Tous droits réservés' },
   // DR-10: genres includes 'Érotique' (genres.json id 'erotica', plus18:true) — gives the
   // illustration 18+ hard-gate (hasPlus18Genre) a fixture, distinct from Onibi/Gore above (mature
   // but NOT plus18 — never blurred, only warning-tagged).
   { id: FID['dr10-illus-plus18'], title: 'Nuit close', artistName: 'Camille D.', category: 'personnages', genres: ['Érotique'], likeCount: 640, weeklyLikeDelta: 40, publishAt: inDays(-12),
-    description: 'Illustration réservée aux adultes (18+) — fixture DR-10 pour le hard-gate illustration.',
+    description: 'Illustration réservée aux adultes (18+). Fixture DR-10 pour le hard-gate illustration.',
     hashtags: ['mature'], width: 2000, height: 2800, tools: 'Procreate', license: '© Tous droits réservés' },
 ];
 
@@ -392,7 +392,7 @@ const CREATORS = [
   { email: 'camille.roux@seed.encre-et-plume.local', displayName: 'Camille Roux', slug: 'dr1-camille-roux', role: 'scenariste', birthdate: new Date('1994-09-03'), country: 'FR', region: 'Auvergne-Rhône-Alpes', availability: 'ouvert', tags: ['Seinen', 'Ambiances urbaines'], seekingProjectLength: 'projet long', seekingTargetRole: 'dessinateur·rice' },
 ];
 
-// MC-1 "Trouver un·e partenaire" directory fixtures. Each seeds an Account+Profile (creator role) +
+// MC-1 "Trouver des partenaires" directory fixtures. Each seeds an Account+Profile (creator role) +
 // 2 PortfolioItems. Tags mix F-20 genre labels (→ genreTags) and free style words (→ styleTags).
 // Region/availability/genre variety gives every filter a discriminating fixture (plan B6).
 const PARTNERS = [
@@ -427,7 +427,7 @@ const PROJECT_CALLS = [
   {
     title: 'One-shot fantastique', authorRole: 'dessinateur', seekingRoles: ['scenariste'], authorName: 'Théo M.',
     genres: ['supernatural'], format: 'one_shot', tags: ['Fantastique', 'One-shot'],
-    description: "J'ai le character design et l'univers d'un monde de brume. Il me manque l'histoire — cherche un·e scénariste pour un one-shot de 40 pages.",
+    description: "J'ai le character design et l'univers d'un monde de brume. Il me manque l'histoire, je cherche une personne au scénario pour un one-shot de 40 pages.",
     closesAt: null, applicationCount: 5, status: 'open', createdAt: inMinutes(1),
   },
   {
@@ -440,7 +440,7 @@ const PROJECT_CALLS = [
     // Closed call → renders "Clôturé", no "Candidater".
     title: 'Recueil horrifique', authorRole: 'dessinateur', seekingRoles: ['scenariste'], authorName: 'Marta L.',
     genres: ['horror'], format: 'one_shot', tags: ['Horreur', 'One-shot'],
-    description: 'Anthologie de courtes histoires d’épouvante — appel clos, merci à toutes et tous.',
+    description: 'Anthologie de courtes histoires d’épouvante. Appel clos, merci à toutes et tous.',
     closesAt: inDays(-3), applicationCount: 9, status: 'closed', createdAt: inMinutes(3),
   },
   {
@@ -449,7 +449,7 @@ const PROJECT_CALLS = [
     // deterministically surfaces this one; trouver.spec.ts MC1-E9 asserts on it explicitly.
     title: 'Seinen urbain', authorRole: 'scenariste', seekingRoles: ['dessinateur'], authorName: 'Camille Roux', authorSlug: 'dr1-camille-roux',
     genres: ['seinen'], scope: '~90 planches', tags: ['Seinen', '~90 planches'],
-    description: 'Récit choral dans un Lyon nocturne. Scénario prêt, je cherche un·e dessinateur·rice pour un partenariat au long cours.',
+    description: 'Récit choral dans un Lyon nocturne. Scénario prêt, je cherche une personne au dessin pour un partenariat au long cours.',
     closesAt: inDays(30), applicationCount: 0, status: 'open', createdAt: inMinutes(4),
   },
   // MC-6 "Mes candidatures": three calls the dedicated MC6_APPLICANT_ACCOUNT has applied to (one
@@ -463,19 +463,19 @@ const PROJECT_CALLS = [
   {
     id: FID['mc6-call-fantastique'], title: 'Récit fantastique', authorRole: 'dessinateur', seekingRoles: ['scenariste'], authorName: 'Théo M.',
     genres: ['supernatural'], format: 'one_shot', tags: ['Fantastique', 'One-shot'],
-    description: "Univers de brume et de spectres, character design prêt — cherche un·e scénariste pour lui donner une histoire.",
+    description: "Univers de brume et de spectres, character design prêt. Je cherche une personne au scénario pour lui donner une histoire.",
     closesAt: inDays(15), applicationCount: 1, status: 'open', createdAt: inMinutes(-1),
   },
   {
     id: FID['mc6-call-comedie'], title: 'Comédie douce-amère', authorRole: 'dessinateur', seekingRoles: ['scenariste'], authorName: 'Maya L.',
     genres: ['josei', 'romance'], tags: ['Josei', 'Romance'],
-    description: 'Série courte feel-good, trait rond et chaleureux — je cherche une plume pour porter les dialogues.',
+    description: 'Série courte feel-good, trait rond et chaleureux. Je cherche une plume pour porter les dialogues.',
     closesAt: inDays(22), applicationCount: 1, status: 'open', createdAt: inMinutes(-2),
   },
   {
     id: FID['mc6-call-aventure'], title: 'Aventure onirique', authorRole: 'dessinateur', seekingRoles: ['scenariste'], authorName: 'Sora K.',
     genres: ['adventure'], tags: ['Aventure'],
-    description: 'Un voyage initiatique à travers des mondes flottants — décors posés, il me manque le récit.',
+    description: 'Un voyage initiatique à travers des mondes flottants. Décors posés, il me manque le récit.',
     closesAt: inDays(28), applicationCount: 1, status: 'open', createdAt: inMinutes(-3),
   },
   // MC-7 "Mes appels à projets": one call OWNED by the login-tested MC7_OWNER_ACCOUNT with 3 received
@@ -486,7 +486,7 @@ const PROJECT_CALLS = [
   {
     id: FID['mc7-call-nocturne'], title: 'Polar nocturne', authorSlug: 'mc7-appels-fixture', authorName: 'Testeur Appels (MC-7)',
     authorRole: 'dessinateur', seekingRoles: ['scenariste'], genres: ['action'], tags: ['Action'],
-    description: 'Un polar urbain sous la pluie — décors et personnages posés, il me manque la plume.',
+    description: 'Un polar urbain sous la pluie. Décors et personnages posés, il me manque la plume.',
     closesAt: inDays(25), applicationCount: 3, status: 'open', createdAt: inMinutes(-4),
   },
   // MC-7 round 3: a SECOND call owned by MC7_OWNER_ACCOUNT, older than nocturne (so nocturne stays
@@ -498,7 +498,7 @@ const PROJECT_CALLS = [
   {
     id: FID['mc7-call-brouillon'], title: "Brouillon d'été", authorSlug: 'mc7-appels-fixture', authorName: 'Testeur Appels (MC-7)',
     authorRole: 'dessinateur', seekingRoles: ['scenariste'], genres: ['action'], tags: ['Action'],
-    description: 'Idée encore en chantier — un carnet de voyage estival, il me manque la plume pour le texte.',
+    description: 'Idée encore en chantier : un carnet de voyage estival, il me manque la plume pour le texte.',
     closesAt: inDays(20), applicationCount: 1, status: 'open', createdAt: inMinutes(-10),
   },
 ];
@@ -585,7 +585,7 @@ const MC7_OWNER_ACCOUNT = {
 // the newest-first row order is assertable.
 const MC7_RECEIVED = [
   { callId: FID['mc7-call-nocturne'], applicantSlug: 'mc1-lea-b', status: 'pending', createdAt: inDays(-1),
-    message: "Vos ambiances nocturnes collent à mon écriture — 6 chapitres d'un polar lyonnais déjà maquettés." },
+    message: "Vos ambiances nocturnes collent à mon écriture : 6 chapitres d'un polar lyonnais déjà maquettés." },
   { callId: FID['mc7-call-nocturne'], applicantSlug: 'mc1-noe-p', status: 'pending', createdAt: inDays(-3), message: '' },
   { callId: FID['mc7-call-nocturne'], applicantSlug: 'mc1-diego-s', status: 'rejected', createdAt: inDays(-6),
     message: "Un pitch SF à tiroirs, si le polar peut glisser vers l'anticipation." },
@@ -978,9 +978,9 @@ async function main() {
     await prisma.invitation.deleteMany({ where: { toUserId: camille.id } });
     const RECEIVED_INVITATIONS = [
       { fromSlug: 'dr1-yuki-moreau', projectId: FID['mc3-proj-lames-de-brume'], status: 'pending', createdAt: inDays(0),
-        message: "J'ai adoré ton encrage sur Onibi — ton trait collerait parfaitement à l'ambiance pluvieuse du tome 2. J'imagine un récit en quatre arcs, beaucoup de scènes nocturnes, un chapitre par mois. Dis-moi ce que tu en penses !" },
+        message: "J'ai adoré ton encrage sur Onibi, ton trait collerait parfaitement à l'ambiance pluvieuse du tome 2. J'imagine un récit en quatre arcs, beaucoup de scènes nocturnes, un chapitre par mois. Dis-moi ce que tu en penses !" },
       { fromSlug: 'mc1-ines-k', projectId: null, status: 'pending', createdAt: inDays(-1),
-        message: "J'ai l'univers et les décors, mais il me manque une vraie histoire. Tu serais partant·e ? J'ai déjà une vingtaine de planches de recherches et un bestiaire complet." },
+        message: "J'ai l'univers et les décors, mais il me manque une vraie histoire. Ça te tenterait ? J'ai déjà une vingtaine de planches de recherches et un bestiaire complet." },
       { fromSlug: 'mc1-theo-m', projectId: FID['mc3-proj-spectres-avril'], status: 'pending', createdAt: inDays(-2),
         message: 'Une idée de one-shot fantastique, on en parle ?' },
       // Was « Carnet d'encre » — a retired fixture (a collection, never a Project). An invitation is a
@@ -1273,7 +1273,7 @@ async function main() {
         themes: [],
         audienceRating: 'Tous publics',
         publishedAt: inDays(-30),
-        synopsis: "Un carnet d'encre — recueil de recherches, planches et études réunies en une seule collection.",
+        synopsis: "Un carnet d'encre : recueil de recherches, planches et études réunies en une seule collection.",
       };
       const collection = await prisma.work.upsert({
         where: { slug: 'carnet-d-encre' },
@@ -1318,7 +1318,11 @@ async function main() {
   }
 }
 
+// Studio demo (owner, 2026-12-13) — its own project, rebuilt each run; see seed-studio-demo.js.
+const { seedStudioDemo } = require('./seed-studio-demo');
+
 main()
+  .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;

@@ -56,7 +56,7 @@ const profile = {
   displayName: 'Yuki Moreau',
   avatar: 'https://cdn.test/a.jpg',
   coverImage: null,
-  roleLine: 'Dessinateur·rice · Lyon',
+  roleLine: 'Dessin, Lyon',
   specialty: null,
   city: 'Lyon',
   bio: 'Encre dense et trames serrées.',
@@ -77,7 +77,7 @@ const illustration = {
   license: null,
   likeCount: 0,
   publishedAt: '2026-03-14T00:00:00.000Z',
-  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'yuki-moreau', role: 'Dessinateur·rice', city: null, avatar: null },
+  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'yuki-moreau', role: 'Dessin', city: null, avatar: null },
   is18plus: false,
   collections: [],
 } as unknown as IllustrationDetail;
@@ -110,7 +110,7 @@ describe('buildMetadata', () => {
   it('emits an absolute canonical, Open Graph and a Twitter card', () => {
     const m = buildMetadata({ title: 'T', description: 'D', path: '/oeuvre/x', image: 'https://cdn/i.jpg' });
 
-    expect(m.title).toBe('T — Encre & Plume'); // the suffix is appended here, not by a root template
+    expect(m.title).toBe('T'); // the « | Encre & Plume » suffix comes from the root layout's title.template
     expect(m.alternates?.canonical).toBe(`${SITE_URL}/oeuvre/x`);
     expect(m.openGraph?.url).toBe(`${SITE_URL}/oeuvre/x`);
     expect(m.openGraph).toMatchObject({ title: 'T', description: 'D', siteName: 'Encre & Plume', locale: 'fr_FR' });
@@ -161,7 +161,7 @@ describe('generateMetadata on the content routes', () => {
 
     const m = await workMeta(params({ slug: 'lames-de-brume' }));
 
-    expect(m.title).toBe('Lames de Brume — Encre & Plume');
+    expect(m.title).toBe('Lames de Brume');
     expect(m.description).toBe('Deux âmes liées par la brume et le sabre.');
     expect(String(m.description).length).toBeLessThanOrEqual(160);
     expect(m.alternates?.canonical).toBe(`${SITE_URL}/oeuvre/lames-de-brume`);
@@ -215,7 +215,7 @@ describe('generateMetadata on the content routes', () => {
 
     const m = await profileMeta(params({ slug: 'yuki-moreau' }));
 
-    expect(m.title).toBe('Yuki Moreau — Encre & Plume');
+    expect(m.title).toBe('Yuki Moreau');
     expect(m.description).toBe('Encre dense et trames serrées.');
     expect(m.alternates?.canonical).toBe(`${SITE_URL}/yuki-moreau`);
   });
@@ -238,7 +238,7 @@ describe('generateMetadata on the content routes', () => {
 
     const m = await illustrationMeta({ params: Promise.resolve({ id: 'ill-1' }) });
 
-    expect(m.title).toBe('Onibi — Encre & Plume');
+    expect(m.title).toBe('Onibi');
     expect(m.description).toBe('Un feu-follet dans les ruines.');
     expect(m.alternates?.canonical).toBe(`${SITE_URL}/illustration/ill-1`);
   });

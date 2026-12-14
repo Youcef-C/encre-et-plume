@@ -20,7 +20,7 @@ import {
 
 type Props = { params: Promise<{ slug: string }> };
 
-const DEFAULT_DESCRIPTION = 'Profil créateur·rice sur Encre & Plume.';
+const DEFAULT_DESCRIPTION = 'Profil d’artiste sur Encre & Plume.';
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
@@ -34,7 +34,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     description: seoDescription(
       profile.bio,
       profile.roleLine
-        ? `${profile.displayName} — ${profile.roleLine} sur Encre & Plume.`
+        ? `${profile.displayName}, ${profile.roleLine} sur Encre & Plume.`
         : `Le profil de ${profile.displayName} sur Encre & Plume.`,
     ),
     path,

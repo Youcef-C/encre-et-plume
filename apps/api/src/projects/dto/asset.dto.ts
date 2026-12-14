@@ -1,13 +1,14 @@
-import { IsIn, IsInt, IsOptional, IsString, IsUrl, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUrl, MaxLength, Min } from 'class-validator';
 import type {
   AddAssetVersionRequest,
+  AssetKind,
   AssetType,
   CreateAssetFromUrlRequest,
   CreateAssetRequest,
   LinkAssetRequest,
   SetActiveVersionRequest,
 } from '@encre-et-plume/shared';
-import { ASSET_TYPES } from '@encre-et-plume/shared';
+import { ASSET_KINDS, ASSET_TYPES } from '@encre-et-plume/shared';
 
 // Shape validation only — membership, media ownership, type derivation and versioning live in AssetsService.
 
@@ -27,6 +28,23 @@ export class CreateAssetDto implements CreateAssetRequest {
   @IsOptional()
   @IsIn(ASSET_TYPES)
   type?: AssetType;
+
+  // Studio 5A — the destination; ownership of the chapter/planche is checked in AssetsService.
+  @IsOptional()
+  @IsIn(ASSET_KINDS)
+  kind?: AssetKind;
+
+  @IsOptional()
+  @IsString()
+  chapterId?: string;
+
+  @IsOptional()
+  @IsString()
+  pageId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyGroup?: boolean;
 }
 
 export class CreateAssetFromUrlDto implements CreateAssetFromUrlRequest {
@@ -52,6 +70,10 @@ export class AddAssetVersionDto implements AddAssetVersionRequest {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyGroup?: boolean;
 }
 
 export class SetActiveVersionDto implements SetActiveVersionRequest {

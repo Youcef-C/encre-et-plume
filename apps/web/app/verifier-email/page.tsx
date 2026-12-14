@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import VerifierEmailClient from './VerifierEmailClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Vérification e-mail — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Vérification e-mail', robots: { index: false, follow: false } };
 
 export default function VerifierEmailPage() {
   return (
@@ -14,7 +14,7 @@ export default function VerifierEmailPage() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            color: 'var(--ink2)',
+            color: 'var(--muted)',
           }}
         >
           Vérification en cours…

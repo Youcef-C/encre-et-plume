@@ -1,13 +1,16 @@
 'use client';
 
-// MC-9 — floating chat widget. Faithful replica of the prototype FLOATING CHAT MODULE section
-// (.dc.html lines 2987–3036): FAB launcher with unread badge, panel with a dark header, conversation
-// list (group chip / typing / preview rows), thread view (own/other bubbles, attachment tiles, typing
-// line, "Lu"), and the composer. Deviations D2 (search field), D5 (MailIcon vs ✉) per plan. The
-// prototype's minimize ▁ (ex-D1) is intentionally dropped — MC-9 amendment (2026-07-10): "Fermer" (X)
-// already collapses to the FAB. On-brand: SVG icons, tokens, no emojis. State + realtime in lib/messaging.tsx.
+// MC-9 — floating chat widget. Replica of the redesign P7 « MESSAGES »: a 352px panel floating over
+// the current page (ink-bar header « Messages » + count, red « Nouveau », ✕), the search field and the
+// Conversations / Demandes / Contacts tabs, conversation rows (halftone avatar — ringed for a group —,
+// « GROUPE » chip, unread dot, preview, time), and the thread drawn under it (surface2 header with
+// presence, day pills, bubbles with the ♥ chip + time / « Lu », « … écrit… », the composer with
+// attachment chips, and the « Accepter cette demande pour répondre. » bar for an incoming request).
+// Deviation: the launcher (not drawn) stays the round red button bottom-right, and the open panel sits
+// above it rather than over it, so the launcher keeps toggling. State + realtime in lib/messaging.tsx.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
 import type {
   ContactItem,
   ConversationItem,
@@ -36,7 +39,10 @@ import {
   deleteMessage,
 } from '../../lib/api';
 import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
+import { usePersonalAction } from '../../lib/usePersonalAction';
+import { isCreatePath, isStudioPath } from '../../lib/studio';
 import { MailIcon, XIcon, ChevronLeftIcon, PlusIcon, GearIcon } from '../icons';
+import { dotAvatar } from '../oeuvre/Sidebar';
 import NewConversationModal from './NewConversationModal';
 import GroupMembersPanel from './GroupMembersPanel';
 import MessageActions from './MessageActions';
@@ -46,6 +52,8 @@ import MessageQuote from './MessageQuote';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
+import './messaging.css';
+import Parts from '../Parts';
 
 // Attachments accept the F-10 `attachment` allowlist (raster images ∪ PDF/TXT); the server re-validates.
 const ATTACHMENT_ACCEPT = [...UPLOAD_ALLOWED_CONTENT_TYPES, ...DOCUMENT_ALLOWED_CONTENT_TYPES].join(',');
@@ -75,26 +83,54 @@ async function uploadAttachment(file: File): Promise<string> {
 
 // ─── shared bits ────────────────────────────────────────────────────────────────
 
-const singleDisc = (url: string | null): React.CSSProperties => ({
-  width: 34,
-  height: 34,
-  flex: 'none',
-  borderRadius: '50%',
-  border: '2px solid var(--ink)',
-  display: 'block',
-  background: url ? `center/cover url(${url})` : 'var(--tone)',
+const DAY = 86_400_000;
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+/** Row / bubble stamp: « 09:14 » today, « hier », « lun. » this week, else « 28 août ». */
+function when(iso: string): string {
+  const d = new Date(iso);
+  const today = startOfDay(new Date());
+  const t = d.getTime();
+  if (t >= today) return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  if (t >= today - DAY) return 'hier';
+  if (t >= today - 6 * DAY) return d.toLocaleDateString('fr-FR', { weekday: 'short' });
+  return d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+}
+
+/** Day pill above the first message of each day. */
+function dayLabel(iso: string): string {
+  const t = startOfDay(new Date(iso));
+  const today = startOfDay(new Date());
+  if (t === today) return 'Aujourd’hui';
+  if (t === today - DAY) return 'Hier';
+  return new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+}
+
+/** Halftone disc (or the real avatar); a group gets the 2px ink ring the redesign draws. */
+function avatar(size: number, url: string | null, group = false): React.CSSProperties {
+  return { ...dotAvatar(size, url), display: 'block', ...(group ? { border: '2px solid var(--ink)', boxSizing: 'border-box' } : null) };
+}
+
+const presenceText = (online: boolean): React.CSSProperties => ({
+  fontSize: 11,
+  color: online ? 'var(--green)' : 'var(--muted2)',
+  fontWeight: online ? 700 : 400,
 });
 
-// Two overlapped halftone circles = the "group chip" (prototype group row).
-function GroupChip({ size = 34 }: { size?: number }) {
-  const dot = Math.round(size * 0.68);
-  return (
-    <span aria-hidden="true" style={{ position: 'relative', width: size, height: size, flex: 'none' }}>
-      <span style={{ position: 'absolute', top: 0, left: 0, width: dot, height: dot, borderRadius: '50%', border: '2px solid var(--ink)', background: 'var(--tone)' }} />
-      <span style={{ position: 'absolute', bottom: 0, right: 0, width: dot, height: dot, borderRadius: '50%', border: '2px solid var(--ink)', background: 'var(--tone)' }} />
-    </span>
-  );
-}
+// A quiet header control (‹, ⚙, ⋯): muted glyph, no fill.
+const quietBtn: React.CSSProperties = {
+  cursor: 'pointer',
+  border: 'none',
+  background: 'none',
+  color: 'var(--muted2)',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: 0,
+  minWidth: 28,
+  minHeight: 32,
+  flex: 'none',
+};
 
 function otherParticipants(conv: ConversationItem, myId: string | null): ConversationParticipantDto[] {
   return conv.participants.filter((p) => p.userId !== myId);
@@ -107,72 +143,73 @@ function ConversationRow({
   isTyping,
   onOpen,
   myId,
+  myName,
 }: {
   conv: ConversationItem;
   isTyping: boolean;
   onOpen: () => void;
   myId: string | null;
+  myName: string | null;
 }) {
   const others = otherParticipants(conv, myId);
-  const avatarUrl = conv.type === 'dm' ? others[0]?.avatarUrl ?? null : null;
-  const preview = conv.lastMessage
-    ? conv.type === 'group'
-      ? `${conv.lastMessage.senderName} : ${conv.lastMessage.body}`
-      : conv.lastMessage.body
+  const isGroup = conv.type === 'group';
+  const avatarUrl = isGroup ? null : others[0]?.avatarUrl ?? null;
+  const last = conv.lastMessage;
+  const preview = last
+    ? isGroup
+      ? `${last.senderName} : ${last.body}`
+      : last.senderName === myName
+        ? `Vous : ${last.body}`
+        : last.body
     : 'Démarrez la conversation';
+  const unread = conv.unreadCount > 0;
 
   return (
     <button
       type="button"
       onClick={onOpen}
+      className="msg-row"
       style={{
         display: 'flex',
-        gap: 9,
+        alignItems: 'center',
+        gap: 10,
         width: '100%',
         textAlign: 'left',
-        padding: '11px 13px',
-        borderBottom: '2px solid var(--border)',
-        background: conv.unreadCount > 0 ? 'var(--paper)' : 'var(--card)',
+        padding: '10px 13px',
         border: 'none',
-        borderBottomWidth: 2,
-        borderBottomStyle: 'solid',
-        borderBottomColor: 'var(--border)',
+        borderBottom: '1px solid var(--line)',
+        background: unread ? 'var(--surface2)' : 'var(--surface)',
+        color: 'var(--ink)',
         cursor: 'pointer',
         fontFamily: 'inherit',
-        alignItems: 'center',
         minHeight: 44,
       }}
     >
-      {conv.type === 'group' ? <GroupChip /> : <span aria-hidden="true" style={singleDisc(avatarUrl)} />}
-      <span style={{ flex: 1, minWidth: 0 }}>
-        <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-          <b style={{ fontSize: 13, color: 'var(--ink)' }}>{conv.name}</b>
-          {conv.unreadCount > 0 && (
+      <span aria-hidden="true" style={avatar(30, avatarUrl, isGroup)} />
+      <span style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <b style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{conv.name}</b>
+          {isGroup && (
+            <span style={{ fontSize: 9, fontWeight: 700, background: 'var(--chip)', borderRadius: 4, padding: '1px 5px', flex: 'none' }}>
+              GROUPE
+            </span>
+          )}
+          {unread && (
             <span
               aria-label={`${conv.unreadCount} non lu`}
-              style={{ marginLeft: 'auto', width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', flex: 'none' }}
+              style={{ marginLeft: 'auto', width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', flex: 'none' }}
             />
           )}
         </span>
         {isTyping ? (
-          <span style={{ display: 'block', fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
-            en train d&apos;écrire…
-          </span>
+          <span style={{ fontSize: 11, color: 'var(--red-text)', fontWeight: 700 }}>en train d&apos;écrire…</span>
         ) : (
-          <span
-            style={{
-              display: 'block',
-              fontSize: 11,
-              color: 'var(--ink2)',
-              whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-            }}
-          >
+          <span style={{ fontSize: 11, color: 'var(--muted2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {preview}
           </span>
         )}
       </span>
+      <span style={{ fontSize: 10, color: 'var(--muted2)', flex: 'none' }}>{when(conv.lastMessageAt)}</span>
     </button>
   );
 }
@@ -196,11 +233,11 @@ function AttachmentTile({ mediaId, name, kind }: { mediaId: string; name: string
       <span style={{ display: 'block' }}>
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt={name} style={{ width: 140, height: 92, objectFit: 'cover', border: '2px solid var(--ink)', borderRadius: 8, display: 'block' }} />
+          <img src={url} alt={name} style={{ width: 140, height: 92, objectFit: 'cover', border: '1px solid var(--line)', borderRadius: 4, display: 'block' }} />
         ) : (
-          <span style={{ display: 'block', width: 140, height: 92, border: '2px solid var(--ink)', borderRadius: 8, background: 'var(--tone)' }} />
+          <span className="ep-hatch" style={{ display: 'block', width: 140, height: 92, border: '1px solid var(--line)', borderRadius: 4, backgroundImage: 'var(--hatch-fill)' }} />
         )}
-        <span style={{ display: 'block', fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>{name}</span>
+        <span style={{ display: 'block', fontSize: 11, color: 'var(--muted)', fontWeight: 700, marginTop: 3 }}>{name}</span>
       </span>
     );
   }
@@ -209,7 +246,7 @@ function AttachmentTile({ mediaId, name, kind }: { mediaId: string; name: string
       href={url ?? undefined}
       target="_blank"
       rel="noreferrer"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, color: 'var(--ink)', border: '2px solid var(--ink)', borderRadius: 8, padding: '7px 11px', textDecoration: 'none', background: 'var(--paper)' }}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11, fontWeight: 700, color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: 4, padding: '5px 9px', textDecoration: 'none', background: 'var(--surface)' }}
     >
       {name}
     </a>
@@ -253,6 +290,8 @@ function ChatThread({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [jumpMiss, setJumpMiss] = useState(false);
   const toggleLike = useLikeToggle(patchMessage);
+  // PUB-6 « Signaler ce message » is not built yet: the app-wide personal-action stub.
+  const report = usePersonalAction(account);
 
   // MC-9 delta: DM request lifecycle. A `requested` DM shows the sender its "Demande envoyée" pill
   // (composer stays open — opening messages allowed) and the recipient an Accepter/Refuser bar
@@ -340,7 +379,7 @@ function ChatThread({
 
   const subtitle =
     conv.type === 'group'
-      ? `${conv.participants.map((p) => p.name.split(' ')[0]).join(' · ')} · ${conv.participants.length} membres`
+      ? <Parts items={[<Parts key="names" peers items={conv.participants.map((p) => p.name.split(' ')[0])} />, `${conv.participants.length} membres`]} />
       : presenceOnline
         ? 'en ligne'
         : 'hors ligne';
@@ -353,14 +392,9 @@ function ChatThread({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'min(460px, 60dvh)' }}>
       {/* Thread header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '10px 13px', borderBottom: '2px solid var(--border)', background: 'var(--paper)' }}>
-        <button
-          type="button"
-          onClick={closeThread}
-          aria-label="Retour aux conversations"
-          style={{ cursor: 'pointer', border: 'none', background: 'none', color: 'var(--ink2)', display: 'inline-flex', padding: 4 }}
-        >
-          <ChevronLeftIcon size={20} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '10px 13px', borderBottom: '1px solid var(--line)', background: 'var(--surface2)' }}>
+        <button type="button" onClick={closeThread} aria-label="Retour aux conversations" className="msg-tap" style={quietBtn}>
+          <ChevronLeftIcon size={16} />
         </button>
         {/* MC-12: a DM header links avatar + name to the other party's public profile. */}
         {dmOther ? (
@@ -369,47 +403,36 @@ function ChatThread({
             aria-label={`Voir le profil de ${conv.name}`}
             style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, textDecoration: 'none', color: 'inherit' }}
           >
-            <span aria-hidden="true" style={{ ...singleDisc(dmOther.avatarUrl), width: 32, height: 32 }} />
+            <span aria-hidden="true" style={avatar(32, dmOther.avatarUrl)} />
             <span style={{ flex: 1, minWidth: 0 }}>
               <b style={{ display: 'block', fontSize: 13, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.name}</b>
-              <span style={{ display: 'block', fontSize: 11, color: presenceOnline ? '#1f8a5b' : 'var(--ink2)', fontWeight: presenceOnline ? 700 : 400 }}>
-                {subtitle}
-              </span>
+              <span style={presenceText(presenceOnline)}>{subtitle}</span>
             </span>
           </Link>
         ) : (
           <>
-            {conv.type === 'group' ? <GroupChip size={32} /> : <span aria-hidden="true" style={{ ...singleDisc(others[0]?.avatarUrl ?? null), width: 32, height: 32 }} />}
+            <span aria-hidden="true" style={avatar(32, others[0]?.avatarUrl ?? null, conv.type === 'group')} />
             <div style={{ flex: 1, minWidth: 0 }}>
-              <b style={{ fontSize: 13, color: 'var(--ink)' }}>{conv.name}</b>
-              <div style={{ fontSize: 11, color: 'var(--ink2)' }}>{subtitle}</div>
+              <b style={{ display: 'block', fontSize: 13, color: 'var(--ink)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.name}</b>
+              <div style={{ fontSize: 11, color: 'var(--muted2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{subtitle}</div>
             </div>
           </>
         )}
-        {/* MC-12: standalone-group management affordance (project-linked groups excluded). Compact
-           black icon button (settings) instead of a wide text button. */}
+        {/* MC-12: standalone-group management (project-linked groups excluded). */}
         {isStandaloneGroup && (
-          <button
-            type="button"
-            onClick={() => setShowMembers(true)}
-            aria-label="Gérer le groupe"
-            title="Gérer le groupe"
-            className="ep-btn-dark"
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, minHeight: 44, border: '2px solid var(--ink)', cursor: 'pointer', fontFamily: 'inherit', flex: 'none' }}
-          >
-            <GearIcon size={18} />
+          <button type="button" onClick={() => setShowMembers(true)} aria-label="Gérer le groupe" title="Gérer le groupe" className="msg-tap" style={quietBtn}>
+            <GearIcon size={16} />
           </button>
         )}
         {/* MC-10 — block / unblock the other party (DM only). */}
         {dmOther && (
           <OverflowMenu
             label={`Plus d'actions sur la conversation avec ${conv.name}`}
-            triggerStyle={{ minWidth: 36, minHeight: 36, padding: '4px 10px', background: 'none', border: 'none', color: 'var(--ink2)' }}
+            triggerStyle={{ ...quietBtn, fontSize: 13 }}
           >
             {(close) =>
               isBlocked ? (
                 <MenuItem
-                  accent
                   ariaLabel={`Débloquer ${conv.name}`}
                   onClick={() => {
                     close();
@@ -420,7 +443,6 @@ function ChatThread({
                 </MenuItem>
               ) : (
                 <MenuItem
-                  accent
                   onClick={() => {
                     close();
                     setBlockOpen(true);
@@ -453,7 +475,7 @@ function ChatThread({
         role="log"
         aria-live="polite"
         aria-label="Messages"
-        style={{ flex: 1, overflow: 'auto', padding: 14, background: 'var(--card)', display: 'flex', flexDirection: 'column', gap: 10 }}
+        style={{ flex: 1, overflow: 'auto', padding: 14, background: 'var(--surface)', display: 'flex', flexDirection: 'column', gap: 10 }}
       >
         {messagesState === 'loading' &&
           [0, 1, 2].map((i) => (
@@ -461,18 +483,18 @@ function ChatThread({
               key={i}
               aria-hidden="true"
               className="ep-skeleton-delayed"
-              style={{ alignSelf: i % 2 ? 'flex-end' : 'flex-start', width: '60%', height: 34, borderRadius: 11, background: 'var(--tone)', opacity: 0.5 }}
+              style={{ alignSelf: i % 2 ? 'flex-end' : 'flex-start', width: '60%', height: 34, borderRadius: 11, background: 'var(--chip)', opacity: 0.6 }}
             />
           ))}
 
         {messagesState === 'error' && (
-          <p role="alert" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, textAlign: 'center' }}>
+          <p role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, textAlign: 'center' }}>
             Impossible de charger la conversation.
           </p>
         )}
 
         {messagesState === 'ready' && activeMessages.length === 0 && (
-          <p style={{ margin: 'auto', fontSize: 14, fontWeight: 700, color: 'var(--ink2)' }}>Démarrez la conversation</p>
+          <p style={{ margin: 'auto', fontSize: 13, fontWeight: 700, color: 'var(--muted2)' }}>Démarrez la conversation</p>
         )}
 
         {messagesState === 'ready' && activeMessages.length > 0 && (
@@ -481,44 +503,47 @@ function ChatThread({
               <button
                 type="button"
                 onClick={loadOlderMessages}
-                style={{ alignSelf: 'center', fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}
+                style={{ alignSelf: 'center', fontSize: 11, fontWeight: 700, color: 'var(--red-text)', background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', minHeight: 28 }}
               >
                 Charger les messages précédents
               </button>
             )}
-            <div style={{ alignSelf: 'center', fontSize: 10, fontWeight: 700, color: 'var(--ink2)', background: 'var(--card)', border: '2px solid var(--border)', borderRadius: 999, padding: '2px 10px' }}>
-              Aujourd&apos;hui
-            </div>
-            {activeMessages.map((m) => (
-              <MessageBubble
-                key={m.id}
-                message={m}
-                mine={m.senderId === myId}
-                conv={conv}
-                editing={editingId === m.id}
-                onRetry={() => retryMessage(m)}
-                onReply={(authorName) =>
-                  setReplyTo({
-                    id: m.id,
-                    senderId: m.senderId,
-                    senderName: authorName,
-                    excerpt: (m.body || m.attachments[0]?.name || '').slice(0, MESSAGE_EXCERPT_MAX),
-                    deleted: false,
-                  })
-                }
-                onEdit={() => setEditingId(m.id)}
-                onEditCancel={() => setEditingId(null)}
-                onEditSave={(text) => saveEdit(m.id, text)}
-                onDelete={() => setConfirmDeleteId(m.id)}
-                onLike={(next) => void toggleLike(m, next)}
-                onJump={() => m.replyTo && setJumpMiss(!jumpToMessage(scrollRef.current, m.replyTo.id))}
-              />
-            ))}
-            {allRead && (
-              <div style={{ alignSelf: 'flex-end', fontSize: 11, color: 'var(--ink2)' }}>Lu</div>
-            )}
+            {activeMessages.map((m, i) => {
+              const day = dayLabel(m.createdAt);
+              const newDay = i === 0 || dayLabel(activeMessages[i - 1].createdAt) !== day;
+              const mine = m.senderId === myId;
+              return (
+                <MessageBubbleGroup key={m.id} day={newDay ? day : null}>
+                  <MessageBubble
+                    message={m}
+                    mine={mine}
+                    conv={conv}
+                    editing={editingId === m.id}
+                    read={allRead && m.id === myLastMessage?.id}
+                    onRetry={() => retryMessage(m)}
+                    onReply={(authorName) =>
+                      setReplyTo({
+                        id: m.id,
+                        senderId: m.senderId,
+                        senderName: authorName,
+                        excerpt: (m.body || m.attachments[0]?.name || '').slice(0, MESSAGE_EXCERPT_MAX),
+                        deleted: false,
+                      })
+                    }
+                    onEdit={() => setEditingId(m.id)}
+                    onEditCancel={() => setEditingId(null)}
+                    onEditSave={(text) => saveEdit(m.id, text)}
+                    onDelete={() => setConfirmDeleteId(m.id)}
+                    onLike={(next) => void toggleLike(m, next)}
+                    onJump={() => m.replyTo && setJumpMiss(!jumpToMessage(scrollRef.current, m.replyTo.id))}
+                    onReport={mine ? undefined : report.trigger}
+                    onBlock={dmOther && !mine && !isBlocked ? () => setBlockOpen(true) : undefined}
+                  />
+                </MessageBubbleGroup>
+              );
+            })}
             {typing[conv.id] && (
-              <div style={{ alignSelf: 'flex-start', fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>
+              <div style={{ alignSelf: 'flex-start', fontSize: 11, color: 'var(--red-text)', fontWeight: 700 }}>
                 {conv.type === 'dm' ? `${conv.name} écrit…` : 'Quelqu’un écrit…'}
               </div>
             )}
@@ -527,24 +552,11 @@ function ChatThread({
       </div>
 
       {showRequestBar ? (
-        <RequestActionBar
-          onRespond={(action) => respondToRequest(conv.id, action)}
-          onDeclined={closeThread}
-        />
+        <RequestActionBar onRespond={(action) => respondToRequest(conv.id, action)} onDeclined={closeThread} />
       ) : (
         <>
           {isRequest && amRequester && (
-            <div
-              style={{
-                fontSize: 12,
-                fontWeight: 700,
-                color: 'var(--ink2)',
-                background: 'var(--paper)',
-                borderTop: '2px solid var(--border)',
-                padding: '8px 13px',
-                textAlign: 'center',
-              }}
-            >
+            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface2)', borderTop: '1px solid var(--line)', padding: '8px 13px', textAlign: 'center' }}>
               Demande envoyée
             </div>
           )}
@@ -558,9 +570,9 @@ function ChatThread({
         </>
       )}
 
-      {jumpMiss && (
-        <p role="status" style={{ margin: 0, padding: '6px 13px', fontSize: 11, fontWeight: 700, color: 'var(--ink2)' }}>
-          Le message d’origine n’est pas chargé.
+      {(jumpMiss || report.notice) && (
+        <p role="status" style={{ margin: 0, padding: '6px 13px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
+          {report.notice ? 'Bientôt disponible' : 'Le message d’origine n’est pas chargé.'}
         </p>
       )}
 
@@ -575,6 +587,20 @@ function ChatThread({
         />
       )}
     </div>
+  );
+}
+
+/** A message, preceded by its day pill when it opens a new day. */
+function MessageBubbleGroup({ day, children }: { day: string | null; children: React.ReactNode }) {
+  return (
+    <>
+      {day && (
+        <div style={{ alignSelf: 'center', fontSize: 10, fontWeight: 700, color: 'var(--muted2)', border: '1px solid var(--line)', borderRadius: 999, padding: '2px 10px' }}>
+          {day}
+        </div>
+      )}
+      {children}
+    </>
   );
 }
 
@@ -604,54 +630,20 @@ function RequestActionBar({
     }
   }
 
+  const btn: React.CSSProperties = { flex: 1, fontSize: 12, padding: 9 };
   return (
-    <div style={{ borderTop: '2px solid var(--border)', padding: '10px 13px', background: 'var(--paper)' }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', marginBottom: 8 }}>
-        Demande de message
-      </div>
+    <div style={{ borderTop: '1px solid var(--line)', padding: '10px 13px', background: 'var(--surface2)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>Accepter cette demande pour répondre.</div>
       {error && (
-        <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', margin: '0 0 8px' }}>
+        <p role="alert" style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)', margin: 0 }}>
           Action impossible. Réessayez.
         </p>
       )}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button
-          type="button"
-          onClick={() => void respond('accept')}
-          disabled={busy}
-          className="ep-btn-primary"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            borderRadius: 8,
-            padding: '8px 14px',
-            cursor: busy ? 'not-allowed' : 'pointer',
-            opacity: busy ? 0.55 : 1,
-            boxShadow: '2px 2px 0 var(--shadow)',
-            fontFamily: 'inherit',
-            minHeight: 44,
-          }}
-        >
+      <div style={{ display: 'flex', gap: 7 }}>
+        <button type="button" onClick={() => void respond('accept')} disabled={busy} className="ep-btn-primary msg-tap" style={btn}>
           Accepter
         </button>
-        <button
-          type="button"
-          onClick={() => void respond('decline')}
-          disabled={busy}
-          className="ep-btn-secondary"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            borderRadius: 8,
-            padding: '8px 14px',
-            cursor: busy ? 'not-allowed' : 'pointer',
-            opacity: busy ? 0.55 : 1,
-            fontFamily: 'inherit',
-            minHeight: 44,
-          }}
-        >
+        <button type="button" onClick={() => void respond('decline')} disabled={busy} className="ep-btn-secondary msg-tap" style={btn}>
           Refuser
         </button>
       </div>
@@ -664,6 +656,7 @@ function MessageBubble({
   mine,
   conv,
   editing,
+  read,
   onRetry,
   onReply,
   onEdit,
@@ -672,11 +665,15 @@ function MessageBubble({
   onDelete,
   onLike,
   onJump,
+  onReport,
+  onBlock,
 }: {
   message: ThreadMessage;
   mine: boolean;
   conv: ConversationItem;
   editing: boolean;
+  /** My last message, read by everyone else → « Lu » takes the time's place. */
+  read: boolean;
   onRetry: () => void;
   onReply: (senderName: string) => void;
   onEdit: () => void;
@@ -685,7 +682,10 @@ function MessageBubble({
   onDelete: () => void;
   onLike: (next?: boolean) => void;
   onJump: () => void;
+  onReport?: () => void;
+  onBlock?: () => void;
 }) {
+  const [likersOpen, setLikersOpen] = useState(false);
   const participantName =
     conv.participants.find((p) => p.userId === message.senderId)?.name ?? conv.name;
   const senderName = conv.type === 'group' && !mine ? participantName : '';
@@ -693,8 +693,6 @@ function MessageBubble({
   const authorName = mine ? 'moi' : participantName;
   const settled = !message.pending && !message.failed;
 
-  // ponytail: PUB-6 seam — "⚑ Signaler ce message" (report a DM message, targetType 'message') lands
-  // with PUB-6; no report modal / reports endpoint exists yet (MC-10 plan §8 D1). No UI this round.
   return (
     <div
       className="ep-msg-row"
@@ -705,12 +703,12 @@ function MessageBubble({
       }}
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
-        maxWidth: '92%',
+        maxWidth: '88%',
         opacity: message.pending ? 0.6 : 1,
         display: 'flex',
-        // Mirrored so the controls always sit on the side facing the middle of the thread.
+        // Mirrored so the « ⋯ » always sits on the side facing the middle of the thread.
         flexDirection: mine ? 'row' : 'row-reverse',
-        alignItems: 'center',
+        alignItems: 'flex-start',
         gap: 2,
       }}
     >
@@ -722,66 +720,71 @@ function MessageBubble({
           onReply={() => onReply(authorName)}
           onEdit={onEdit}
           onDelete={onDelete}
+          copyText={message.body}
+          likeCount={message.likeCount}
+          onShowLikes={() => setLikersOpen(true)}
+          onReport={onReport}
+          onBlock={onBlock && (() => onBlock())}
+          blockName={participantName}
           placement={mine ? 'left' : 'right'}
         />
       )}
-      {settled && (
-        <MessageLikeToggle
-          messageId={message.id}
-          liked={message.likedByMe}
-          count={message.likeCount}
-          authorName={authorName}
-          onToggle={(next) => onLike(next)}
-        />
-      )}
-      <div style={{ minWidth: 0, flex: 1 }}>
-      {senderName && (
-        <div style={{ fontSize: 10, color: 'var(--ink2)', fontWeight: 700, margin: '0 0 3px 4px' }}>{senderName}</div>
-      )}
-      {message.replyTo && <MessageQuote reply={message.replyTo} onJump={onJump} />}
-      {message.attachments.map((a) => (
-        <div key={a.mediaId} style={{ marginBottom: message.body ? 6 : 0 }}>
-          <AttachmentTile mediaId={a.mediaId} name={a.name} kind={a.kind} />
-        </div>
-      ))}
-      {editing ? (
-        <MessageEditor
-          initialValue={message.body}
-          hasAttachment={message.attachments.length > 0}
-          onSave={onEditSave}
-          onCancel={onEditCancel}
-        />
-      ) : (
-        message.body && (
-          <div
-            style={
-              mine
-                ? { background: 'var(--ink)', color: 'var(--paper)', border: '2px solid var(--ink)', borderRadius: '11px 11px 3px 11px', padding: '8px 11px', fontSize: 13, overflowWrap: 'anywhere' }
-                : { background: 'var(--card)', color: 'var(--ink)', border: '2px solid var(--ink)', borderRadius: '11px 11px 11px 3px', padding: '8px 11px', fontSize: 13, overflowWrap: 'anywhere' }
-            }
-          >
-            {message.body}
+      <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 3, alignItems: mine ? 'flex-end' : 'flex-start' }}>
+        {senderName && <div style={{ fontSize: 10, color: 'var(--muted2)', fontWeight: 700 }}>{senderName}</div>}
+        {message.replyTo && <MessageQuote reply={message.replyTo} onJump={onJump} />}
+        {message.attachments.map((a) => (
+          <div key={a.mediaId}>
+            <AttachmentTile mediaId={a.mediaId} name={a.name} kind={a.kind} />
           </div>
-        )
-      )}
-      {/* MC-15: « modifié » is text, read out — never a colour or a tooltip. */}
-      {message.editedAt && (
-        <div style={{ fontSize: 10, color: 'var(--ink2)', marginTop: 2, textAlign: mine ? 'right' : 'left' }}>
-          modifié
-        </div>
-      )}
-      {message.failed && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3, justifyContent: 'flex-end' }}>
-          <span role="alert" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700 }}>{message.error ?? "Échec de l'envoi"}</span>
-          <button
-            type="button"
-            onClick={onRetry}
-            style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'none', border: '2px solid var(--accent)', borderRadius: 5, padding: '2px 8px', cursor: 'pointer', fontFamily: 'inherit' }}
-          >
-            Réessayer
-          </button>
-        </div>
-      )}
+        ))}
+        {editing ? (
+          <MessageEditor
+            initialValue={message.body}
+            hasAttachment={message.attachments.length > 0}
+            onSave={onEditSave}
+            onCancel={onEditCancel}
+          />
+        ) : (
+          message.body && (
+            <div
+              style={{
+                fontSize: 13,
+                lineHeight: 1.45,
+                padding: '9px 11px',
+                overflowWrap: 'anywhere',
+                ...(mine
+                  ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
+                  : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
+              }}
+            >
+              {message.body}
+            </div>
+          )
+        )}
+        {/* MC-15: « modifié » is text, read out — never a colour or a tooltip. */}
+        {message.editedAt && <div style={{ fontSize: 10, color: 'var(--muted2)' }}>modifié</div>}
+        {settled && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <MessageLikeToggle
+              messageId={message.id}
+              liked={message.likedByMe}
+              count={message.likeCount}
+              authorName={authorName}
+              onToggle={(next) => onLike(next)}
+              likersOpen={likersOpen}
+              onLikersOpenChange={setLikersOpen}
+            />
+            <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{read ? 'Lu' : when(message.createdAt)}</span>
+          </span>
+        )}
+        {message.failed && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span role="alert" style={{ fontSize: 11, color: 'var(--red-text)', fontWeight: 700 }}>{message.error ?? "Échec de l'envoi"}</span>
+            <button type="button" onClick={onRetry} className="ep-btn-compact ep-btn-compact--secondary" style={{ fontSize: 11, padding: '2px 8px', minHeight: 24 }}>
+              Réessayer
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -867,53 +870,47 @@ function Composer({
         e.preventDefault();
         submit();
       }}
-      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '10px 12px', borderTop: '2px solid var(--border)' }}
+      style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '10px 12px', borderTop: '1px solid var(--line)' }}
     >
       {/* MC-15: the quoted message, above the input, with a way out of the reply. */}
       {replyTo && <MessageQuote reply={replyTo} variant="composer" onCancel={onCancelReply} />}
 
-      {pending.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, width: '100%' }}>
-          {pending.map((a) => (
-            <span
-              key={a.id}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                maxWidth: '100%',
-                fontSize: 12,
-                fontWeight: 700,
-                color: a.status === 'error' ? 'var(--accent)' : 'var(--ink)',
-                border: `2px solid ${a.status === 'error' ? 'var(--accent)' : 'var(--ink)'}`,
-                borderRadius: 8,
-                padding: '4px 8px',
-                background: 'var(--paper)',
-              }}
-            >
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 150 }}>{a.name}</span>
-              {a.status === 'uploading' && (
-                <span aria-hidden="true" style={{ fontSize: 11, color: 'var(--ink2)' }}>…</span>
-              )}
-              <button
-                type="button"
-                onClick={() => removeChip(a.id)}
-                aria-label={`Retirer ${a.name}`}
-                style={{ border: 'none', background: 'none', color: 'inherit', cursor: 'pointer', display: 'inline-flex', padding: 0, minWidth: 24, minHeight: 24, alignItems: 'center', justifyContent: 'center' }}
-              >
-                <XIcon size={12} />
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
+      {/* Attachment chips, inline before the field as drawn. */}
+      {pending.map((a) => (
+        <span
+          key={a.id}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            maxWidth: '100%',
+            fontSize: 11,
+            fontWeight: 700,
+            color: a.status === 'error' ? 'var(--red-text)' : 'var(--ink)',
+            border: `1px solid ${a.status === 'error' ? 'var(--red)' : 'var(--line)'}`,
+            borderRadius: 4,
+            padding: '5px 9px',
+          }}
+        >
+          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 130 }}>{a.name}</span>
+          {a.status === 'uploading' && <span aria-hidden="true" style={{ color: 'var(--muted2)' }}>…</span>}
+          <button
+            type="button"
+            onClick={() => removeChip(a.id)}
+            aria-label={`Retirer ${a.name}`}
+            style={{ border: 'none', background: 'none', color: 'var(--muted2)', cursor: 'pointer', display: 'inline-flex', padding: 0, minWidth: 16, minHeight: 16, alignItems: 'center', justifyContent: 'center' }}
+          >
+            <XIcon size={11} />
+          </button>
+        </span>
+      ))}
       {uploading && (
-        <span role="status" style={{ width: '100%', fontSize: 11, fontWeight: 700, color: 'var(--ink2)' }}>
+        <span role="status" style={{ width: '100%', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
           Téléversement…
         </span>
       )}
       {hasError && (
-        <span role="alert" style={{ width: '100%', fontSize: 11, fontWeight: 700, color: 'var(--accent)' }}>
+        <span role="alert" style={{ width: '100%', fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>
           Échec de l&apos;envoi de la pièce jointe
         </span>
       )}
@@ -928,13 +925,8 @@ function Composer({
         tabIndex={-1}
         aria-hidden="true"
       />
-      <button
-        type="button"
-        aria-label="Joindre un fichier"
-        onClick={() => fileInputRef.current?.click()}
-        style={{ border: 'none', background: 'none', color: 'var(--ink2)', cursor: 'pointer', display: 'inline-flex', padding: 4 }}
-      >
-        <PlusIcon size={18} />
+      <button type="button" aria-label="Joindre un fichier" onClick={() => fileInputRef.current?.click()} className="msg-tap" style={quietBtn}>
+        <PlusIcon size={16} />
       </button>
       <input
         value={value}
@@ -948,13 +940,14 @@ function Composer({
         onBlur={stopTyping}
         aria-label="Écrire un message"
         placeholder="Répondre…"
-        style={{ flex: 1, fontSize: 13, color: 'var(--ink)', background: 'var(--paper)', border: '2px solid var(--ink)', borderRadius: 8, padding: '7px 11px', fontFamily: 'inherit', outline: 'none', minWidth: 0 }}
+        className="ep-input"
+        style={{ flex: 1, width: 'auto', minWidth: 20, padding: '7px 11px', fontSize: 12 }}
       />
       <button
         type="submit"
         disabled={uploading}
-        className="ep-btn-primary"
-        style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 8, padding: '7px 13px', cursor: uploading ? 'not-allowed' : 'pointer', opacity: uploading ? 0.55 : 1, boxShadow: '2px 2px 0 var(--shadow)', fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+        className="ep-btn-compact ep-btn-compact--secondary msg-tap"
+        style={{ borderColor: 'var(--ink)', fontSize: 12, padding: '7px 13px', whiteSpace: 'nowrap', flex: 'none' }}
       >
         Envoyer
       </button>
@@ -968,10 +961,10 @@ function Composer({
  * The viewer's contacts, LISTED — the tab opens on the list, not on a search box. Each row carries
  * the same "Message" affordance the /contacts page rows use, so the two surfaces stay one idiom.
  * Filtering is the panel's own search field (passed down as `filter`), which keeps the search
- * secondary to the listing; reaching someone who is NOT a contact is the header's
- * "＋ Conversation" button. Starting the DM goes through openDm() → POST /conversations
- * { participantId }, so dmPolicy (F-19) and the block rules (MC-10) are applied server-side and a
- * refusal comes back as the server's French message shown here.
+ * secondary to the listing; reaching someone who is NOT a contact is the header's « Nouveau »
+ * button. Starting the DM goes through openDm() → POST /conversations { participantId }, so dmPolicy
+ * (F-19) and the block rules (MC-10) are applied server-side and a refusal comes back as the
+ * server's French message shown here.
  */
 function ContactsTab({
   filter,
@@ -1004,28 +997,13 @@ function ContactsTab({
   const q = filter.trim().toLowerCase();
   const shown = q ? contacts.filter((c) => c.name.toLowerCase().includes(q)) : contacts;
 
-  if (state === 'loading') {
-    return (
-      <div>
-        {[0, 1, 2].map((i) => (
-          <div key={i} aria-hidden="true" className="ep-skeleton-delayed" style={{ height: 58, borderBottom: '2px solid var(--border)', background: 'var(--tone)', opacity: 0.4 }} />
-        ))}
-      </div>
-    );
-  }
+  if (state === 'loading') return <SkeletonRows />;
 
   if (state === 'error') {
     return (
       <div role="alert" style={{ padding: 16, textAlign: 'center' }}>
-        <p style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '0 0 10px' }}>
-          Impossible de charger vos contacts.
-        </p>
-        <button
-          type="button"
-          onClick={() => setReloadKey((k) => k + 1)}
-          className="ep-btn-primary"
-          style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '7px 14px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit' }}
-        >
+        <p style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger vos contacts.</p>
+        <button type="button" onClick={() => setReloadKey((k) => k + 1)} className="ep-btn-primary msg-tap">
           Réessayer
         </button>
       </div>
@@ -1035,52 +1013,41 @@ function ContactsTab({
   return (
     <>
       {error && (
-        <p role="alert" style={{ margin: 0, padding: '10px 13px', fontSize: 12, fontWeight: 700, color: 'var(--accent)', lineHeight: 1.5, borderBottom: '2px solid var(--border)' }}>
+        <p role="alert" style={{ margin: 0, padding: '10px 13px', fontSize: 12, fontWeight: 700, color: 'var(--red-text)', lineHeight: 1.5, borderBottom: '1px solid var(--line)' }}>
           {error}
         </p>
       )}
       {shown.length === 0 ? (
-        <p style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--ink2)', lineHeight: 1.5 }}>
-          {q
-            ? 'Aucun contact trouvé.'
-            : 'Aucun contact pour l’instant — utilisez « ＋ Conversation » pour écrire à quelqu’un.'}
+        <p style={{ padding: 20, margin: 0, textAlign: 'center', fontSize: 12, color: 'var(--muted2)', lineHeight: 1.5 }}>
+          {q ? 'Aucun contact trouvé.' : 'Aucun contact pour l’instant. Utilisez « Nouveau » pour écrire à quelqu’un.'}
         </p>
       ) : (
         <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
           {shown.map((c) => {
             const online = c.presence.online;
             return (
-              <li
-                key={c.userId}
-                style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 13px', borderBottom: '2px solid var(--border)', minHeight: 44 }}
-              >
+              <li key={c.userId} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 13px', borderBottom: '1px solid var(--line)' }}>
                 <Link
                   href={`/${c.slug}`}
                   aria-label={`Voir le profil de ${c.name}`}
-                  style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, textDecoration: 'none', color: 'var(--ink)' }}
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, textDecoration: 'none', color: 'var(--ink)' }}
                 >
-                  <span aria-hidden="true" style={{ ...singleDisc(c.avatarUrl), position: 'relative' }}>
-                    <span
-                      aria-hidden="true"
-                      style={{ position: 'absolute', right: -1, bottom: -1, width: 11, height: 11, borderRadius: '50%', border: '2px solid var(--card)', background: online ? '#1f8a5b' : 'var(--ink2)' }}
-                    />
+                  <span aria-hidden="true" style={{ position: 'relative', flex: 'none' }}>
+                    <span style={avatar(30, c.avatarUrl)} />
+                    <span style={{ position: 'absolute', right: -1, bottom: -1, width: 10, height: 10, borderRadius: '50%', border: '2px solid var(--surface)', background: online ? 'var(--green)' : 'var(--muted2)' }} />
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {c.name}
-                    </b>
+                    <b style={{ display: 'block', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.name}</b>
                     {/* Status as words, never colour alone. */}
-                    <span style={{ display: 'block', fontSize: 11, color: online ? '#1f8a5b' : 'var(--ink2)', fontWeight: online ? 700 : 400 }}>
-                      {online ? 'en ligne' : 'hors ligne'}
-                    </span>
+                    <span style={presenceText(online)}>{online ? 'en ligne' : 'hors ligne'}</span>
                   </span>
                 </Link>
                 <button
                   type="button"
                   onClick={() => void onPick(c.userId)}
                   aria-label={`Message à ${c.name}`}
-                  className="ep-btn-secondary"
-                  style={{ fontSize: 12, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 6, padding: '8px 12px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap', flex: 'none' }}
+                  className="ep-btn-compact ep-btn-compact--secondary"
+                  style={{ fontSize: 11, padding: '7px 11px', minHeight: 44, whiteSpace: 'nowrap', flex: 'none' }}
                 >
                   Message
                 </button>
@@ -1093,11 +1060,38 @@ function ContactsTab({
   );
 }
 
-// ─── the widget (FAB + panel) ────────────────────────────────────────────────────
+function SkeletonRows() {
+  return (
+    <div>
+      {[0, 1, 2].map((i) => (
+        <div key={i} aria-hidden="true" className="ep-skeleton-delayed" style={{ display: 'flex', alignItems: 'center', gap: 10, height: 51, padding: '0 13px', borderBottom: '1px solid var(--line)' }}>
+          <span style={{ ...avatar(30, null), opacity: 0.5 }} />
+          <span style={{ flex: 1, maxWidth: 160, height: 10, borderRadius: 4, background: 'var(--chip)' }} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// ─── the widget (launcher + panel) ───────────────────────────────────────────────
+
+const TAB_LABEL = { conversations: 'Conversations', requests: 'Demandes', contacts: 'Contacts' } as const;
+
+// Launcher bottom offset: inside the Studio every screen ends in a dark bar / panel footer reaching
+// the bottom-right corner, so the launcher (and the panel anchored above it) lifts clear of it.
+const LAUNCHER_BOTTOM = 24;
+const LAUNCHER_BOTTOM_STUDIO = 76;
+const LAUNCHER_SIZE = 58;
 
 export default function MessagingWidget() {
   const { account } = useSession();
   const myId = account?.id ?? null;
+  // Inside the Studio every screen has controls in the bottom-right corner (« À toi », « ＋ Version »,
+  // « Passer la main »), so there is no floating launcher there: the Studio bar's « Messages » control
+  // toggles the widget, and the panel hangs under the bar instead of above the launcher.
+  const pathname = usePathname();
+  const inStudio = isStudioPath(pathname) || isCreatePath(pathname);
+  const launcherBottom = inStudio ? LAUNCHER_BOTTOM_STUDIO : LAUNCHER_BOTTOM;
   const {
     totalUnread,
     conversations,
@@ -1107,6 +1101,7 @@ export default function MessagingWidget() {
     requestsCount,
     panelState,
     activeConversationId,
+    messagesState,
     typing,
     openWidget,
     closeWidget,
@@ -1114,15 +1109,19 @@ export default function MessagingWidget() {
     openDm,
     reloadConversations,
     addConversation,
+    sendMessage,
   } = useMessaging();
 
   const [query, setQuery] = useState('');
   // MC-9 delta + 2026-07-26 amendment: three-tab filter — "Conversations" (open threads + own
   // outgoing requests), "Demandes" (incoming pending DM requests, with its own count badge) and
-  // "Contacts" (the user's contacts + reachable-user search, to start a 1:1 from here).
+  // "Contacts" (the user's contacts, to start a 1:1 from here).
   const [tab, setTab] = useState<'conversations' | 'requests' | 'contacts'>('conversations');
   const [dmError, setDmError] = useState<string | null>(null);
-  const [groupOpen, setGroupOpen] = useState(false);
+  const [newOpen, setNewOpen] = useState(false);
+  // « Premier message » typed in « Nouvelle conversation »: sent once the new thread has loaded, so
+  // the thread's first fetch can never overwrite the optimistic bubble.
+  const [firstMessage, setFirstMessage] = useState<string | null>(null);
   // MC-10 round 2 (F10) — the viewer's block set (kind='block'), for DM-header reflection.
   const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
   const fabRef = useRef<HTMLButtonElement>(null);
@@ -1151,6 +1150,14 @@ export default function MessagingWidget() {
   useEffect(() => {
     if (open) panelRef.current?.focus();
   }, [open, activeConversationId]);
+
+  // ponytail: sends to the thread that opens next — the open follows the modal's submit at once.
+  useEffect(() => {
+    if (firstMessage && activeConversationId && messagesState === 'ready') {
+      void sendMessage(activeConversationId, firstMessage);
+      setFirstMessage(null);
+    }
+  }, [firstMessage, activeConversationId, messagesState, sendMessage]);
 
   // A request opened from the Demandes tab lives in `requests`, not `conversations`, until accepted.
   const activeConv = useMemo(
@@ -1186,46 +1193,49 @@ export default function MessagingWidget() {
           aria-label="Messages"
           tabIndex={-1}
           onKeyDown={(e) => {
-            if (e.key === 'Escape') {
-              closeWidget();
-              fabRef.current?.focus();
-            }
+            if (e.key !== 'Escape') return;
+            // A layer inside the panel (a message menu, « Aimé par », a confirm modal) takes its own
+            // Escape first — closing the whole widget under it would lose the thread.
+            const panel = panelRef.current;
+            const inLayer = (e.target as HTMLElement).closest('[role="menu"], [role="dialog"]') !== panel;
+            if (inLayer || panel?.querySelector('[role="menu"], [role="dialog"]')) return;
+            closeWidget();
+            fabRef.current?.focus();
           }}
           style={{
             position: 'fixed',
-            right: 26,
-            bottom: 96,
+            right: inStudio ? 16 : 24,
+            ...(inStudio ? { top: 60 } : { bottom: launcherBottom + LAUNCHER_SIZE + 14 }),
             zIndex: 40,
-            width: 320,
+            width: 352,
             maxWidth: 'calc(100vw - 20px)',
-            background: 'var(--card)',
-            border: '3px solid var(--ink)',
-            borderRadius: 12,
-            boxShadow: '6px 6px 0 var(--shadow)',
+            background: 'var(--surface)',
+            color: 'var(--ink)',
+            border: '1px solid var(--ink)',
+            borderRadius: 4,
+            boxShadow: '0 14px 40px rgba(20,20,20,.3)',
             overflow: 'hidden',
             outline: 'none',
           }}
           className="ep-chat-panel"
         >
-          {/* Dark header */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', background: '#16130f', color: '#f1ece1' }}>
+          {/* Ink bar header — near-black in both themes. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '12px 14px', background: 'var(--bar)', color: 'var(--bar-text)' }}>
             <span style={{ fontFamily: 'var(--font-display)', fontSize: 17, textTransform: 'uppercase', letterSpacing: '.03em' }}>Messages</span>
             {totalUnread > 0 && (
-              <span style={{ fontSize: 11, fontWeight: 700, background: 'var(--accent)', borderRadius: 5, padding: '0 7px' }}>{totalUnread}</span>
+              <span style={{ fontSize: 11, fontWeight: 700, background: 'var(--red)', color: '#fff', borderRadius: 4, padding: '1px 7px' }}>{totalUnread}</span>
             )}
             <div style={{ flex: 1 }} />
-            {/* Follow-up 5b: ONE general start-a-conversation trigger (was "＋ Groupe"). The modal
-               decides DM vs group from how many people are picked, so the 320px header keeps a
-               single affordance. Primary accent-red, matching the other primary actions. */}
+            {/* ONE start-a-conversation trigger: the modal decides DM vs group from how many people
+               are picked. */}
             <button
               type="button"
-              onClick={() => setGroupOpen(true)}
-              style={{ fontSize: 12, fontWeight: 700, color: '#fff', cursor: 'pointer', background: 'var(--accent)', border: 'none', borderRadius: 6, padding: '4px 9px', minHeight: 30, fontFamily: 'inherit', whiteSpace: 'nowrap' }}
+              onClick={() => setNewOpen(true)}
+              className="ep-btn-compact ep-btn-compact--primary"
+              style={{ fontSize: 12, padding: '5px 10px', minHeight: 28, whiteSpace: 'nowrap' }}
             >
-              ＋ Conversation
+              Nouveau
             </button>
-            {/* MC-9 amendment: the minimize "Réduire" (▁) button is removed — "Fermer" (X) already
-               collapses the widget to the FAB. */}
             <button
               type="button"
               onClick={() => {
@@ -1233,15 +1243,15 @@ export default function MessagingWidget() {
                 fabRef.current?.focus();
               }}
               aria-label="Fermer"
-              style={{ color: '#cabfb2', cursor: 'pointer', background: 'none', border: 'none', display: 'inline-flex', padding: 2 }}
+              className="msg-tap"
+              style={{ ...quietBtn, color: 'var(--bar-muted)', minWidth: 24, minHeight: 28 }}
             >
-              <XIcon size={15} />
+              <XIcon size={13} />
             </button>
           </div>
 
-          {/* Reconnecting banner */}
           {connectionState === 'reconnecting' && (
-            <div role="status" style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink2)', background: 'var(--paper)', borderBottom: '2px solid var(--border)', padding: '6px 13px', textAlign: 'center' }}>
+            <div role="status" style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted)', background: 'var(--surface2)', borderBottom: '1px solid var(--line)', padding: '6px 13px', textAlign: 'center' }}>
               Reconnexion…
             </div>
           )}
@@ -1261,75 +1271,60 @@ export default function MessagingWidget() {
             />
           ) : (
             <>
-              {/* Search field (D2) — the panel's one filter: conversations on the first two tabs,
-                 the contact list on the Contacts tab (item 6: search stays available, but the tab's
-                 content is the list). */}
-              <div style={{ padding: '9px 11px', borderBottom: '2px solid var(--border)' }}>
+              {/* The panel's one search field filters the active tab; then the three tabs. */}
+              <div style={{ padding: '10px 13px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 9 }}>
                 <input
                   type="search"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   aria-label={tab === 'contacts' ? 'Rechercher un contact' : 'Rechercher une conversation'}
                   placeholder="Rechercher…"
-                  style={{ width: '100%', fontSize: 13, color: 'var(--ink)', background: 'var(--paper)', border: '2px solid var(--ink)', borderRadius: 8, padding: '7px 11px', fontFamily: 'inherit', outline: 'none', boxSizing: 'border-box' }}
+                  className="ep-input"
+                  style={{ padding: '8px 11px', fontSize: 12 }}
                 />
-              </div>
-
-              {/* Three-tab filter: Conversations / Demandes (n) / Contacts */}
-              <div
-                role="tablist"
-                aria-label="Filtrer les messages"
-                style={{ display: 'flex', gap: 6, padding: '8px 11px', borderBottom: '2px solid var(--border)' }}
-              >
-                {(['conversations', 'requests', 'contacts'] as const).map((t) => {
-                  const active = tab === t;
-                  const isReq = t === 'requests';
-                  const label =
-                    t === 'contacts'
-                      ? 'Contacts'
-                      : isReq
-                        ? requestsCount > 0
-                          ? `Demandes (${requestsCount})`
-                          : 'Demandes'
-                        : 'Conversations';
-                  return (
-                    <button
-                      key={t}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      aria-label={
-                        isReq && requestsCount > 0
-                          ? `Demandes, ${requestsCount} en attente`
-                          : undefined
-                      }
-                      onClick={() => {
-                        setTab(t);
-                        setDmError(null);
-                        setQuery(''); // the one search field filters the ACTIVE tab — don't carry a query over
-                      }}
-                      style={{
-                        flex: '1 1 0',
-                        minWidth: 0,
-                        minHeight: 36,
-                        padding: '0 4px',
-                        // 3 tabs in a 320px panel: shave a half-point so "Conversations" never clips.
-                        fontSize: 11.5,
-                        whiteSpace: 'nowrap',
-                        fontWeight: 700,
-                        fontFamily: 'inherit',
-                        cursor: 'pointer',
-                        borderRadius: 8,
-                        border: '2px solid var(--ink)',
-                        background: active ? 'var(--ink)' : 'var(--card)',
-                        color: active ? 'var(--paper)' : 'var(--ink)',
-                        boxShadow: active ? '2px 2px 0 var(--shadow)' : 'none',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+                <div role="tablist" aria-label="Filtrer les messages" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(['conversations', 'requests', 'contacts'] as const).map((t) => {
+                    const active = tab === t;
+                    const isReq = t === 'requests';
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        aria-label={isReq && requestsCount > 0 ? `Demandes, ${requestsCount} en attente` : undefined}
+                        onClick={() => {
+                          setTab(t);
+                          setDmError(null);
+                          setQuery(''); // the one search field filters the ACTIVE tab — don't carry a query over
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          minHeight: 36,
+                          padding: '0 11px',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          fontFamily: 'inherit',
+                          whiteSpace: 'nowrap',
+                          cursor: 'pointer',
+                          borderRadius: 4,
+                          border: `1px solid ${active ? 'var(--ink)' : 'var(--line)'}`,
+                          background: active ? 'var(--ink)' : 'var(--surface)',
+                          color: active ? 'var(--paper)' : 'var(--ink)',
+                        }}
+                      >
+                        {TAB_LABEL[t]}
+                        {isReq && requestsCount > 0 && (
+                          <span aria-hidden="true" style={{ background: 'var(--red)', color: '#fff', fontSize: 9, padding: '1px 5px', borderRadius: 4 }}>
+                            {requestsCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* One branch for the whole body (review N4): the Contacts tab owns its own states. */}
@@ -1349,22 +1344,19 @@ export default function MessagingWidget() {
                   />
                 ) : (
                   <>
-                    {conversationsState === 'loading' &&
-                      [0, 1, 2].map((i) => (
-                        <div key={i} aria-hidden="true" className="ep-skeleton-delayed" style={{ height: 58, borderBottom: '2px solid var(--border)', background: 'var(--tone)', opacity: 0.4 }} />
-                      ))}
+                    {conversationsState === 'loading' && <SkeletonRows />}
 
                     {conversationsState === 'error' && (
                       <div role="alert" style={{ padding: 16, textAlign: 'center' }}>
-                        <p style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger vos messages.</p>
-                        <button type="button" onClick={reloadConversations} className="ep-btn-primary" style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '7px 14px', cursor: 'pointer', fontFamily: 'inherit' }}>
+                        <p style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger vos messages.</p>
+                        <button type="button" onClick={reloadConversations} className="ep-btn-primary msg-tap">
                           Réessayer
                         </button>
                       </div>
                     )}
 
                     {conversationsState === 'ready' && filtered.length === 0 && (
-                      <p style={{ padding: 20, textAlign: 'center', fontSize: 13, color: 'var(--ink2)' }}>
+                      <p style={{ padding: 20, margin: 0, textAlign: 'center', fontSize: 12, color: 'var(--muted2)' }}>
                         {tab === 'requests'
                           ? 'Aucune demande'
                           : query.trim()
@@ -1373,16 +1365,23 @@ export default function MessagingWidget() {
                       </p>
                     )}
 
-                    {conversationsState === 'ready' &&
-                      filtered.map((c) => (
-                        <ConversationRow
-                          key={c.id}
-                          conv={c}
-                          myId={myId}
-                          isTyping={Boolean(typing[c.id])}
-                          onOpen={() => openConversation(c.id)}
-                        />
-                      ))}
+                    {conversationsState === 'ready' && filtered.length > 0 && (
+                      <>
+                        {filtered.map((c) => (
+                          <ConversationRow
+                            key={c.id}
+                            conv={c}
+                            myId={myId}
+                            myName={account.displayName}
+                            isTyping={Boolean(typing[c.id])}
+                            onOpen={() => openConversation(c.id)}
+                          />
+                        ))}
+                        <div style={{ padding: '11px 13px', fontSize: 11, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center' }}>
+                          {tab === 'requests' ? 'Aucune autre demande' : 'Aucune autre conversation'}
+                        </div>
+                      </>
+                    )}
                   </>
                 )}
               </div>
@@ -1391,47 +1390,48 @@ export default function MessagingWidget() {
         </div>
       )}
 
-      {/* FAB launcher */}
+      {/* Launcher (not drawn by the redesign): the round red button, bottom-right on every page but the
+          Studio (its bar carries a « Messages » control instead). */}
+      {!inStudio && (
       <button
         ref={fabRef}
         type="button"
         onClick={open ? closeWidget : openWidget}
         aria-label={badgeLabel}
         aria-expanded={open}
+        className="ep-btn-primary"
         style={{
           position: 'fixed',
-          right: 26,
-          bottom: 26,
+          right: 24,
+          bottom: launcherBottom,
           zIndex: 40,
-          width: 58,
-          height: 58,
+          width: LAUNCHER_SIZE,
+          height: LAUNCHER_SIZE,
+          padding: 0,
           borderRadius: '50%',
-          background: 'var(--accent)',
-          border: '3px solid var(--ink)',
-          boxShadow: '4px 4px 0 var(--shadow)',
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          cursor: 'pointer',
-          color: '#fff',
         }}
       >
         <MailIcon size={24} />
         {totalUnread > 0 && (
           <span
             aria-hidden="true"
-            style={{ position: 'absolute', top: -5, right: -5, minWidth: 21, height: 21, borderRadius: 11, background: 'var(--ink)', color: 'var(--paper)', border: '2px solid #fff', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 4px' }}
+            style={{ position: 'absolute', top: -4, right: -4, minWidth: 20, height: 20, borderRadius: 4, background: 'var(--ink)', color: 'var(--paper)', fontSize: 11, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px' }}
           >
             {totalUnread}
           </span>
         )}
       </button>
+      )}
 
-      {groupOpen && (
+      {newOpen && (
         <NewConversationModal
-          onClose={() => setGroupOpen(false)}
+          onClose={() => setNewOpen(false)}
+          onFirstMessage={setFirstMessage}
           onCreated={(conv) => {
-            setGroupOpen(false);
+            setNewOpen(false);
             addConversation(conv);
             openConversation(conv.id);
           }}

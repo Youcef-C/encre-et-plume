@@ -1,8 +1,12 @@
 'use client';
 
-// DR-4 FE-3 — left "Chapitres" aside with lock state. Replica of LECTEUR lines 767-778.
+// DR-4 FE-3 — left « Chapitres » aside. Replica of the redesign P3: header with « Réduire », rows
+// (hatched thumb + « Ch. N · Titre », the current one red) and a footer note on the chapters reserved
+// to supporters. A locked row still opens the paywall.
 import type { WorkChapterDto } from '@encre-et-plume/shared';
-import { CollapseLeftIcon, CollapseRightIcon } from '../icons';
+import { coverStyle } from '../../lib/cover';
+import { CollapseRightIcon, StarIcon } from '../icons';
+import Parts from '../Parts';
 
 type Props = {
   chapters: WorkChapterDto[];
@@ -13,61 +17,57 @@ type Props = {
   onOpenPaywall: (chapter: WorkChapterDto) => void;
 };
 
-const asideStyle: React.CSSProperties = {
-  width: 184,
-  flex: 'none',
-  background: '#221d18',
-  border: '3px solid #4a4239',
-  borderRadius: 8,
-  padding: 13,
-  color: '#cabfb2',
-};
+export const asideHead: React.CSSProperties = { padding: '14px 16px 11px', display: 'flex', alignItems: 'center', gap: 8 };
+export const asideTitle: React.CSSProperties = { fontFamily: 'var(--font-display)', fontSize: 15, textTransform: 'uppercase', color: 'var(--bar-text)' };
 
-// Extracted so the "Plein écran" immersive bottom bar's compact chapter-switch popover
-// (ImmersiveBar) can reuse the exact same rows/lock semantics without duplicating them.
+export function chapterLabel(chapter: WorkChapterDto): string {
+  return `Ch. ${chapter.number}${chapter.title ? `, ${chapter.title}` : ''}`;
+}
+
+// Extracted so the « Plein écran » bar's chapter-switch popover (ImmersiveBar) reuses the exact
+// same rows/lock semantics without duplicating them.
 export function ChapterRows({
   chapters,
   currentChapterNumber,
   onLoadChapter,
   onOpenPaywall,
 }: Pick<Props, 'chapters' | 'currentChapterNumber' | 'onLoadChapter' | 'onOpenPaywall'>) {
-  function handleClick(chapter: WorkChapterDto) {
-    if (chapter.locked) onOpenPaywall(chapter);
-    else onLoadChapter(chapter);
-  }
-
   return (
     <>
       {chapters.map((chapter) => {
         const active = chapter.number === currentChapterNumber;
-        const label = chapter.locked ? `${chapter.number} · — verrouillé ★` : `${chapter.number} · ${chapter.title ?? '—'}`;
+        const label = chapterLabel(chapter);
         return (
           <button
             key={chapter.id}
             type="button"
-            onClick={() => handleClick(chapter)}
+            onClick={() => (chapter.locked ? onOpenPaywall(chapter) : onLoadChapter(chapter))}
             aria-current={active ? 'true' : undefined}
-            style={{
-              textAlign: 'left',
-              padding: '6px 8px',
-              borderRadius: 5,
-              minHeight: 32,
-              border: 'none',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-              fontSize: 13,
-              fontWeight: active ? 700 : 500,
-              background: active ? 'var(--accent)' : 'transparent',
-              color: active ? '#fff' : '#cabfb2',
-              opacity: chapter.locked ? 0.5 : 1,
-            }}
+            aria-label={chapter.locked ? `${label}, réservé aux soutiens` : undefined}
+            className="ep-rd-chap"
+            style={{ opacity: chapter.locked ? 0.55 : 1 }}
           >
-            {label}
+            <span
+              aria-hidden="true"
+              style={{ width: 20, height: 26, flex: '0 0 auto', border: '1px solid var(--line)', borderRadius: 4, ...coverStyle(chapter.id, null) }}
+            />
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <Parts items={[`Ch. ${chapter.number}`, chapter.title]} />
+            </span>
+            {chapter.locked && <StarIcon size={11} style={{ marginLeft: 'auto', color: 'var(--red-text)' }} />}
           </button>
         );
       })}
     </>
   );
+}
+
+/** « Ch. 13 réservé aux soutiens. » — the redesign's footer note, from the real lock flags. */
+function lockedNote(chapters: WorkChapterDto[]): string | null {
+  const locked = chapters.filter((c) => c.locked).map((c) => c.number);
+  if (locked.length === 0) return null;
+  if (locked.length === 1) return `Ch. ${locked[0]} réservé aux soutiens.`;
+  return `Ch. ${locked[0]} à ${locked[locked.length - 1]} réservés aux soutiens.`;
 }
 
 export default function ChapterAside({
@@ -80,10 +80,10 @@ export default function ChapterAside({
 }: Props) {
   if (collapsed) {
     return (
-      <aside className="ep-reader-aside" style={{ ...asideStyle, width: 48 }}>
+      <aside className="ep-reader-aside ep-rd-aside ep-rd-aside--left" style={{ width: 48, flex: 'none', padding: '14px 0' }}>
         <button
           type="button"
-          className="ep-aside-rail-btn"
+          className="ep-aside-rail-btn ep-rd-tap"
           onClick={onToggleCollapsed}
           aria-label="Développer"
           title="Développer"
@@ -96,12 +96,12 @@ export default function ChapterAside({
             width: '100%',
             background: 'none',
             border: 'none',
-            color: '#cabfb2',
+            color: 'var(--bar-text)',
             fontFamily: 'inherit',
           }}
         >
-          <CollapseRightIcon size={16} style={{ color: '#fff' }} />
-          <span className="ep-aside-rail-label" style={{ writingMode: 'vertical-rl', fontFamily: 'var(--font-display)', fontSize: 14, textTransform: 'uppercase', letterSpacing: '.08em' }}>
+          <CollapseRightIcon size={16} />
+          <span className="ep-aside-rail-label" style={{ ...asideTitle, writingMode: 'vertical-rl', fontSize: 14, letterSpacing: '.08em' }}>
             Chapitres
           </span>
         </button>
@@ -109,35 +109,22 @@ export default function ChapterAside({
     );
   }
 
+  const note = lockedNote(chapters);
   return (
-    <aside data-side="left" className="ep-reader-aside" style={asideStyle}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', color: '#fff' }}>Chapitres</div>
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-label="Réduire"
-          title="Réduire"
-          style={{
-            marginLeft: 'auto',
-            cursor: 'pointer',
-            width: 28,
-            height: 28,
-            border: '2px solid #4a4239',
-            borderRadius: 5,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#cabfb2',
-            background: 'none',
-          }}
-        >
-          <CollapseLeftIcon size={14} />
+    <aside data-side="left" className="ep-reader-aside ep-rd-aside ep-rd-aside--left" style={{ width: 216, flex: 'none' }}>
+      <div style={asideHead}>
+        <span style={asideTitle}>Chapitres</span>
+        <button type="button" onClick={onToggleCollapsed} className="ep-rd-reduce ep-rd-tap">
+          Réduire
         </button>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13, fontWeight: 500 }}>
+      <div style={{ padding: '0 16px 14px', display: 'flex', flexDirection: 'column', gap: 7 }}>
         <ChapterRows chapters={chapters} currentChapterNumber={currentChapterNumber} onLoadChapter={onLoadChapter} onOpenPaywall={onOpenPaywall} />
       </div>
+      <div style={{ flex: 1 }} />
+      {note && (
+        <div style={{ padding: '13px 16px', borderTop: '1px solid var(--rd-line)', fontSize: 11, color: 'var(--bar-muted)', lineHeight: 1.45 }}>{note}</div>
+      )}
     </aside>
   );
 }

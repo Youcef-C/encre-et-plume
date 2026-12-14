@@ -45,13 +45,12 @@ const CALLS_DEFAULT_LIMIT = 2;
 const CALLS_MAX_LIMIT = 6;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-// The "X CHERCHE Y" line uses two label sets: the author position ("DESSINATEUR" — no ·RICE),
-// the sought position ("DESSINATEUR·RICE"). Verbatim from the story/prototype eyebrows.
-const AUTHOR_LABEL: Record<string, string> = { scenariste: 'SCÉNARISTE', dessinateur: 'DESSINATEUR' };
-const SOUGHT_LABEL: Record<string, string> = { scenariste: 'SCÉNARISTE', dessinateur: 'DESSINATEUR·RICE' };
+// The card eyebrow names the sought CRAFT, as the redesign draws it (« CHERCHE DESSIN ») — never a
+// gendered job title (owner 2026-12-14: no inclusive « · », neutral wording first).
+const SOUGHT_LABEL: Record<string, string> = { scenariste: 'SCÉNARIO', dessinateur: 'DESSIN' };
 
 // MC-4X req6: the 403 role-gate message lists the sought role(s) in lower-case natural French.
-const SOUGHT_LABEL_LC: Record<string, string> = { scenariste: 'un·e scénariste', dessinateur: 'un·e dessinateur·rice' };
+const SOUGHT_LABEL_LC: Record<string, string> = { scenariste: 'au scénario', dessinateur: 'au dessin' };
 
 const GENRE_FR = new Map(GENRES.map((g) => [g.id, g.fr]));
 
@@ -108,9 +107,9 @@ function roleGateMessage(seekingRoles: string[]): string {
   const labels = seekingRoles.map((r) => SOUGHT_LABEL_LC[r] ?? r).join(' ou ');
   const tail =
     seekingRoles.length > 1
-      ? 'aucun de ces rôles ne fait partie de vos rôles de création.'
-      : 'ce rôle ne fait pas partie de vos rôles de création.';
-  return `Cet appel recherche ${labels} — ${tail}`;
+      ? 'Aucun de ces rôles ne fait partie de vos rôles de création.'
+      : 'Ce rôle ne fait pas partie de vos rôles de création.';
+  return `Cet appel recherche une personne ${labels}. ${tail}`;
 }
 
 /** direction from the call's stored authorRole — shared with MC-6 "Mes candidatures". */
@@ -151,12 +150,10 @@ function derivedStatus(row: Pick<CallRow, 'status' | 'closesAt'>): CallStatus {
   return 'open';
 }
 
-// MC-4X §8: composes the eyebrow from BOTH author roles + sought roles, e.g.
-// "SCÉNARISTE & DESSINATEUR CHERCHE DESSINATEUR·RICE & SCÉNARISTE".
-function heading(authorRoles: string[], seekingRoles: string[]): string {
-  const a = authorRoles.map((r) => AUTHOR_LABEL[r] ?? r.toUpperCase()).join(' & ');
-  const s = seekingRoles.map((r) => SOUGHT_LABEL[r] ?? r.toUpperCase()).join(' & ');
-  return `${a} CHERCHE ${s}`;
+// The card eyebrow, as the redesign draws it: « CHERCHE DESSIN », « CHERCHE DESSIN ET SCÉNARIO ».
+// The author's own craft is on the author line below it.
+function heading(_authorRoles: string[], seekingRoles: string[]): string {
+  return `CHERCHE ${seekingRoles.map((r) => SOUGHT_LABEL[r] ?? r.toUpperCase()).join(' ET ')}`;
 }
 
 /** MC-4X §8: seats remaining = per-role (sought − accepted) floored at 0, summed. */
@@ -511,6 +508,8 @@ export class CallsService {
       data['closesAt'] = newClosesAt;
     }
 
+    if (dto.coverMediaId !== undefined) await this.setCover(id, dto.coverMediaId);
+
     const updated = (await this.prisma.projectCall.update({ where: { id }, data })) as unknown as CallRow;
 
     if (newClosesAt) {
@@ -531,6 +530,33 @@ export class CallsService {
       this.loadAuthorAvatars([updated]),
     ]);
     return this.mapCard(updated, viewerId, assetMedia, viewerRoles, null, acceptedByRole, authorAvatars);
+  }
+
+  /**
+   * Owner 2026-12-14 — the card shows the call's FIRST visual (min position); choosing a cover moves
+   * that visual ahead of every asset. Only a ready call_sample already attached to this call qualifies.
+   */
+  private async setCover(callId: string, mediaId: string): Promise<void> {
+    const assets = (await this.prisma.projectCallAsset.findMany({
+      where: { callId },
+      select: { mediaId: true, position: true },
+    })) as { mediaId: string; position: number }[];
+    const target = assets.find((a) => a.mediaId === mediaId);
+    const media = target
+      ? ((await this.prisma.media.findUnique({ where: { id: mediaId }, select: { kind: true, status: true } })) as {
+          kind: string;
+          status: string;
+        } | null)
+      : null;
+    if (!target || media?.kind !== 'call_sample' || media.status !== 'ready') {
+      throw new BadRequestException('Ce visuel ne fait pas partie de l’appel.');
+    }
+    const first = Math.min(...assets.map((a) => a.position));
+    if (target.position === first && assets.filter((a) => a.position === first).length === 1) return;
+    await this.prisma.projectCallAsset.update({
+      where: { callId_mediaId: { callId, mediaId } },
+      data: { position: first - 1 },
+    });
   }
 
   // ── MC-7 round 3: owner delete (DELETE /calls/:id) ───────────────────────────
@@ -728,9 +754,9 @@ export class CallsService {
     ]);
     const assets = assetMedia.get(id) ?? [];
 
-    const samples = assets
-      .filter((a) => a.kind === 'call_sample' && a.variants?.web)
-      .map((a) => a.variants!.web as string);
+    const sampleAssets = assets.filter((a) => a.kind === 'call_sample' && a.variants?.web);
+    const samples = sampleAssets.map((a) => a.variants!.web as string);
+    const sampleMediaIds = sampleAssets.map((a) => a.mediaId);
     const documents: CallDocument[] = assets
       .filter((a) => a.kind === 'call_document' && a.variants?.orig)
       .map((a) => ({ mediaId: '', url: a.variants!.orig as string, size: a.size ?? 0 }));
@@ -740,6 +766,7 @@ export class CallsService {
       ...card,
       createdAt: row.createdAt.toISOString(),
       samples,
+      sampleMediaIds,
       documents,
       team,
       // MC-7 F5: raw values for the owner edit-form pre-fill (already loaded — no extra query).

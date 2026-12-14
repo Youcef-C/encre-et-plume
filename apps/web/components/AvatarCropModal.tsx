@@ -3,6 +3,7 @@
 import { useState, useCallback } from 'react';
 import Cropper from 'react-easy-crop';
 import type { Area } from 'react-easy-crop';
+import { XIcon } from './icons';
 
 interface Props {
   imageSrc: string;
@@ -53,8 +54,8 @@ export async function getCroppedImg(imageSrc: string, croppedAreaPixels: Area): 
 }
 
 /**
- * Full-screen crop modal — 1:1 square aspect, pan+zoom, no distortion.
- * Used by UploadControl when kind==='avatar'.
+ * P10 « Recadrer l'avatar » — 1:1 square crop shown as a round mask (the avatar is displayed round
+ * everywhere), pan + zoom, no distortion. Used by UploadControl when kind==='avatar'.
  */
 export default function AvatarCropModal({ imageSrc, onConfirm, onCancel }: Props) {
   const [crop, setCrop] = useState({ x: 0, y: 0 });
@@ -81,6 +82,7 @@ export default function AvatarCropModal({ imageSrc, onConfirm, onCancel }: Props
   return (
     /* Backdrop */
     <div
+      onKeyDown={(e) => e.key === 'Escape' && !processing && onCancel()}
       style={{
         position: 'fixed',
         inset: 0,
@@ -92,56 +94,62 @@ export default function AvatarCropModal({ imageSrc, onConfirm, onCancel }: Props
         padding: '16px',
       }}
     >
-      {/* Dialog panel — centered, max 480px wide, not full-screen */}
       <div
         role="dialog"
-        aria-label="Recadrer la photo de profil"
+        aria-labelledby="avatar-crop-title"
         aria-modal="true"
         style={{
           width: '100%',
-          maxWidth: 480,
-          background: 'var(--paper)',
-          border: '3px solid var(--ink)',
-          borderRadius: 10,
-          boxShadow: '5px 5px 0 var(--shadow)',
+          maxWidth: 320,
+          background: 'var(--surface)',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
         }}
       >
-        {/* Crop area — fixed height so the panel stays compact */}
-        <div style={{ position: 'relative', height: 300, background: '#111' }}>
-          <Cropper
-            image={imageSrc}
-            crop={crop}
-            zoom={zoom}
-            aspect={1}
-            onCropChange={setCrop}
-            onZoomChange={setZoom}
-            onCropComplete={onCropComplete}
-          />
+        <div style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center' }}>
+          <h2
+            id="avatar-crop-title"
+            style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase', margin: 0 }}
+          >
+            Recadrer l&apos;avatar
+          </h2>
+          <button
+            type="button"
+            aria-label="Fermer"
+            onClick={onCancel}
+            disabled={processing}
+            style={{ marginLeft: 'auto', display: 'flex', padding: 4, border: 0, background: 'none', color: 'var(--muted2)', cursor: 'pointer' }}
+          >
+            <XIcon size={14} />
+          </button>
         </div>
 
-        {/* Controls */}
-        <div
-          style={{
-            borderTop: '2px solid var(--ink)',
-            padding: '12px 14px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 10,
-          }}
-        >
-          <label
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              fontFamily: 'var(--font-body)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 4,
-            }}
-          >
+        <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+          {/* Crop area — the square crop is masked round, the outside dimmed to the panel grey. */}
+          <div style={{ position: 'relative', height: 200, background: 'var(--surface2)', borderRadius: 4, overflow: 'hidden' }}>
+            <Cropper
+              image={imageSrc}
+              crop={crop}
+              zoom={zoom}
+              aspect={1}
+              cropShape="round"
+              showGrid={false}
+              onCropChange={setCrop}
+              onZoomChange={setZoom}
+              onCropComplete={onCropComplete}
+              style={{
+                cropAreaStyle: {
+                  border: '2px solid var(--red)',
+                  color: 'color-mix(in srgb, var(--surface2) 75%, transparent)',
+                },
+              }}
+            />
+          </div>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 11, color: 'var(--muted2)' }}>
             Zoom
             <input
               type="range"
@@ -150,31 +158,34 @@ export default function AvatarCropModal({ imageSrc, onConfirm, onCancel }: Props
               step={0.01}
               value={zoom}
               onChange={(e) => setZoom(Number(e.target.value))}
-              style={{ width: '100%' }}
+              style={{ flex: 1, accentColor: 'var(--ink)' }}
               aria-label="Zoom de la photo"
             />
           </label>
+          <p style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45, margin: 0 }}>
+            L&apos;image est recadrée en carré, puis affichée en rond partout dans le site.
+          </p>
+        </div>
 
-          <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-            <button
-              type="button"
-              onClick={onCancel}
-              disabled={processing}
-              className="ep-btn-secondary"
-              style={{ fontSize: 13, padding: '7px 14px' }}
-            >
-              Annuler
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleConfirm()}
-              disabled={!croppedAreaPixels || processing}
-              className="ep-btn-primary"
-              style={{ fontSize: 13, padding: '7px 16px' }}
-            >
-              {processing ? 'Préparation…' : 'Rogner'}
-            </button>
-          </div>
+        <div style={{ padding: '11px 14px', borderTop: '1px solid var(--line)', background: 'var(--surface2)', display: 'flex', gap: 7 }}>
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={processing}
+            className="ep-btn-secondary"
+            style={{ flex: 1, fontSize: 12, padding: 9, minHeight: 40 }}
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleConfirm()}
+            disabled={!croppedAreaPixels || processing}
+            className="ep-btn-primary"
+            style={{ flex: 1, fontSize: 12, padding: 9, minHeight: 40 }}
+          >
+            {processing ? 'Préparation…' : 'Recadrer'}
+          </button>
         </div>
       </div>
     </div>

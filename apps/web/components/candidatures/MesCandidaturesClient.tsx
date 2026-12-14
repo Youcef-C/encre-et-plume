@@ -1,45 +1,60 @@
 'use client';
 
-// MC-6 — "Mes candidatures" (route /mes-candidatures). Replica of prototype MES CANDIDATURES
-// (.dc.html lines 2152–2179): back link + title + tagline, a status-chip filter row, and full-width
-// application rows (thumb · title/meta/date · status badge · "Voir l'appel"). Owner extension: a
-// "Retirer" action on pending rows with an inline on-brand confirm (no browser confirm()).
-import { useMemo, useState } from 'react';
+// MC-6 — "Mes candidatures" (route /mes-candidatures). Replica of redesign P11 (Plateforme -
+// Ecrans.dc.html, MES CANDIDATURES): eyebrow + title + « ‹ Retour aux appels », the status chips,
+// the list panel (hatch thumb · title / « owner · cherche … » / « Envoyée le … » · badge · actions,
+// « N candidatures sur M » foot) and the « Vos chiffres » aside. « Retirer » opens the drawn confirm
+// dialog; « Modifier » reopens the pre-filled ApplyCallModal. Kept beyond the drawing (real features,
+// recorded deviations): « Voir » (read-only detail) and « Voir l'appel » on every row, « Retirer » on
+// accepted rows (MC-6 amendment). « Ouvrir le projet » is not drawn: a row carries no project link.
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import {
-  GENRES,
-  type ApplicationSample,
-  type CallCard,
-  type CallDirection,
-  type CreatorRole,
-  type MyApplicationRow,
-  type MyApplicationsResponse,
-  type MyApplicationsStatusFilter,
+import type {
+  ApplicationSample,
+  CallCard,
+  CallDirection,
+  CreatorRole,
+  MyApplicationRow,
+  MyApplicationsResponse,
+  MyApplicationsStatusFilter,
 } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
 import { useMessaging } from '../../lib/messaging';
+import { useScrollLock } from '../../lib/useScrollLock';
 import * as api from '../../lib/api';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
 import { useInfiniteScroll } from '../../lib/useInfiniteScroll';
 import StatusBadge from './StatusBadge';
-import ApplicationDetailModal from './ApplicationDetailModal';
+import ApplicationDetailModal, { quoted } from './ApplicationDetailModal';
 import ApplyCallModal from '../appels/ApplyCallModal';
+import {
+  ModalHeader,
+  bodyStyle,
+  errText,
+  focusTrap,
+  footerBtn,
+  footerStyle,
+  overlayStyle,
+  panelStyle,
+} from '../appels/modalShell';
+import './candidatures.css';
+import Parts from '../Parts';
 
 type Screen = 'loading' | 'ready' | 'empty' | 'error';
 
-// Direction labels — sentence-case, verbatim from the prototype rows (2161/2167). The board's
-// server `heading` is uppercase; these are the "Mes candidatures" variant.
+// The edit modal's header line — the board's direction wording, sentence-case.
 const DIRECTION_LABEL: Record<CallDirection, string> = {
-  writerSeeksIllustrator: 'Scénariste cherche dessinateur·rice',
-  illustratorSeeksWriter: 'Dessinateur cherche scénariste',
+  writerSeeksIllustrator: 'Scénario cherche dessin',
+  illustratorSeeksWriter: 'Dessin cherche scénario',
 };
 
-const GENRE_FR = new Map(GENRES.map((g) => [g.id, g.fr]));
-
-// Lowercase for the inline "En tant que …" sentence (dual-role applicants only; null otherwise).
-const APPLIED_AS_LABEL: Record<CreatorRole, string> = {
-  scenariste: 'scénariste',
-  dessinateur: 'dessinateur·rice',
+// « Théo Lambert · cherche dessin »: what the call sought from this applicant — the applied-as role
+// when known (it disambiguates a multi-role call), else the call's direction.
+const SEEKS: Record<CreatorRole, string> = { dessinateur: 'dessin', scenariste: 'scénario' };
+const DIRECTION_SEEKS: Record<CallDirection, CreatorRole> = {
+  writerSeeksIllustrator: 'dessinateur',
+  illustratorSeeksWriter: 'scenariste',
 };
 
 const CHIPS: { key: MyApplicationsStatusFilter; label: string }[] = [
@@ -51,51 +66,20 @@ const CHIPS: { key: MyApplicationsStatusFilter; label: string }[] = [
 
 const dateFmt = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
 
-const chipBase: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '8px 12px',
-  minHeight: 44,
-  display: 'inline-flex',
-  alignItems: 'center',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+const STALE_MS = 30 * 86_400_000;
+const isStale = (a: MyApplicationRow) => Date.now() - new Date(a.createdAt).getTime() > STALE_MS;
 
-function chipStyle(active: boolean): React.CSSProperties {
-  return active
-    ? { ...chipBase, background: 'var(--accent)', color: '#fff' }
-    : { ...chipBase, background: 'var(--card)', color: 'var(--ink)' };
-}
-
-// Halftone-dot placeholder for a call with no cover (all seeded rows) — mirrors the board card.
-const placeholderThumb: React.CSSProperties = {
-  width: 60,
-  height: 80,
-  flex: 'none',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  backgroundColor: 'var(--accent)',
-  backgroundImage:
-    'radial-gradient(rgba(22,19,15,.5) 1.4px,transparent 1.5px),linear-gradient(150deg,var(--ink) 42%,var(--accent) 42%)',
-  backgroundSize: 'var(--dot) var(--dot),cover',
-};
-
-// Layout-only; color/border idiom via .ep-btn-secondary (or -primary) at each call site.
-const actionBtn: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  padding: '7px 13px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
+// Row action — the redesign's 11px line-outlined button; color via .ep-btn-compact--<intent>.
+const rowBtn: React.CSSProperties = {
+  fontSize: 11,
+  padding: '7px 11px',
+  whiteSpace: 'nowrap',
   textDecoration: 'none',
   display: 'inline-flex',
   alignItems: 'center',
 };
+
+const thumbStyle: React.CSSProperties = { width: 48, height: 64, flex: 'none', objectFit: 'cover' };
 
 // MC-6 amendment: a MyApplicationRow lacks the call's seekingRoles/seats — build the minimal CallCard the
 // reused ApplyCallModal reads (header title/heading + owner) for edit mode. appliedAs is immutable there.
@@ -126,13 +110,78 @@ function toEditCall(app: MyApplicationRow): CallCard {
   };
 }
 
+// Redesign P11 « Retirer ma candidature » dialog (the shared P5 dialog shell).
+function WithdrawDialog({
+  callTitle,
+  busy,
+  error,
+  onConfirm,
+  onCancel,
+}: {
+  callTitle: string;
+  busy: boolean;
+  error: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  useScrollLock();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const titleId = 'withdraw-application-title';
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
+
+  return createPortal(
+    <div onClick={onCancel} style={overlayStyle}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            onCancel();
+            return;
+          }
+          focusTrap(e, dialogRef);
+        }}
+        style={panelStyle(300)}
+      >
+        <ModalHeader id={titleId} title="Retirer ma candidature" onClose={onCancel} />
+        <div style={bodyStyle}>
+          <p style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)', margin: 0 }}>
+            Votre message et vos échantillons seront supprimés de l&apos;appel {quoted(callTitle)}. Vous pourrez recandidater
+            tant que l&apos;appel est ouvert.
+          </p>
+          {error && (
+            <p role="alert" style={errText}>
+              Retrait impossible.
+            </p>
+          )}
+        </div>
+        <div style={footerStyle}>
+          <button type="button" onClick={onCancel} disabled={busy} className="ep-btn-secondary cand-tap" style={footerBtn}>
+            Annuler
+          </button>
+          <button type="button" onClick={onConfirm} disabled={busy} className="ep-btn-danger cand-tap" style={footerBtn}>
+            Retirer
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function ApplicationRow({
   app,
   onWithdrawn,
   onEdited,
 }: {
   app: MyApplicationRow;
-  onWithdrawn: (id: string) => void;
+  onWithdrawn: (app: MyApplicationRow) => void;
   // MC-6 amendment: after an edit save, refresh the list (message/samples may have changed).
   onEdited: () => void;
 }) {
@@ -157,129 +206,128 @@ function ApplicationRow({
     }
   }
 
-  const genreLabel = app.callGenres.length ? GENRE_FR.get(app.callGenres[0]) ?? app.callGenres[0] : null;
-  const meta = [DIRECTION_LABEL[app.callDirection], genreLabel, app.ownerName].filter(Boolean).join(' · ');
-  // MC-4X: the applicant's own first image sample feeds the row thumb; the call cover is the fallback.
-  const thumbUrl = app.samples.find((s) => s.kind === 'image')?.url ?? app.callSampleUrl;
-
   async function confirmWithdraw() {
     setBusy(true);
     setError(false);
     try {
       await api.withdrawApplication(app.id);
-      onWithdrawn(app.id);
+      onWithdrawn(app);
     } catch {
       setError(true);
       setBusy(false);
     }
   }
 
+  const n = app.samples.length;
+  // MC-4X: the applicant's own first image sample feeds the row thumb; the call cover is the fallback.
+  const thumbUrl = app.samples.find((s) => s.kind === 'image')?.url ?? app.callSampleUrl;
+
   return (
     <li
       id={`candidature-${app.id}`}
-      className="ep-candidature-row"
+      className="ep-candidature-row cand-row"
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 16,
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
-        padding: 14,
-        boxShadow: '4px 4px 0 var(--shadow)',
+        gap: 14,
+        padding: '14px 16px',
+        borderBottom: '1px solid var(--line)',
         ...(app.status === 'rejected' ? { opacity: 0.72 } : {}),
       }}
     >
       {thumbUrl ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={thumbUrl}
-          alt=""
-          width={60}
-          height={80}
-          style={{ width: 60, height: 80, flex: 'none', objectFit: 'cover', border: '2px solid var(--ink)', borderRadius: 5 }}
-        />
+        <img src={thumbUrl} alt="" width={48} height={64} className="ep-hatch" style={thumbStyle} />
       ) : (
-        <div aria-hidden="true" style={placeholderThumb} />
+        <span aria-hidden="true" className="ep-hatch" style={thumbStyle} />
       )}
 
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <b style={{ fontSize: 16 }}>{app.callTitle}</b>
-        <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 3 }}>{meta}</div>
-        <div style={{ fontSize: 11, color: 'var(--ink2)', marginTop: 5 }}>
-          Candidaté le {dateFmt.format(new Date(app.createdAt))}
-        </div>
-        {app.appliedAs && (
-          <div style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, marginTop: 4 }}>
-            En tant que {APPLIED_AS_LABEL[app.appliedAs]}
-          </div>
-        )}
-      </div>
+      <span className="cand-row-text" style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <b style={{ fontSize: 14 }}>{app.callTitle}</b>
+        <Parts
+          lead
+          items={[app.ownerName, `cherche ${SEEKS[app.appliedAs ?? DIRECTION_SEEKS[app.callDirection]]}`]}
+          style={{ fontSize: 12, color: 'var(--muted2)' }}
+        />
+        <Parts
+          items={[`Envoyée le ${dateFmt.format(new Date(app.createdAt))}`, n > 0 && `${n} échantillon${n > 1 ? 's' : ''}`]}
+          style={{ fontSize: 11, color: 'var(--muted2)' }}
+        />
+      </span>
 
       <StatusBadge status={app.status} />
 
-      {/* Actions. MC-9: accepted rows also expose the "Message" CTA.
-          MC-6 amendment: "Retirer" (withdraw) is available on pending AND accepted rows — withdrawing an
-          accepted application frees the call seat server-side. Rejected rows have nothing to withdraw. */}
-      <div className="ep-candidature-actions" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        {app.status !== 'rejected' &&
-          (confirming ? (
-            <span role="group" aria-label="Confirmer le retrait de la candidature" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <button type="button" onClick={confirmWithdraw} disabled={busy} className="ep-btn-primary" style={actionBtn}>
-                Confirmer le retrait
-              </button>
-              <button type="button" onClick={() => setConfirming(false)} disabled={busy} className="ep-btn-secondary" style={actionBtn}>
-                Annuler
-              </button>
-              {error && (
-                <span role="alert" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>
-                  Retrait impossible.
-                </span>
-              )}
-            </span>
-          ) : (
-            <button type="button" onClick={() => setConfirming(true)} className="ep-btn-secondary" style={actionBtn}>
-              Retirer
-            </button>
-          ))}
-        {app.status === 'accepted' && app.ownerId && (
-          <button
-            type="button"
-            onClick={() => void openDm(app.ownerId as string)}
-            aria-label={`Message à ${app.ownerName}`}
-            className="ep-btn-primary"
-            style={{ ...actionBtn, boxShadow: '2px 2px 0 var(--shadow)' }}
-          >
-            Message
-          </button>
-        )}
-
-        {/* MC-6 amendment: "Voir" (detail, all statuses) + "Modifier" (pending only). */}
-        <button type="button" onClick={() => setDetailOpen(true)} className="ep-btn-secondary" style={actionBtn}>
-          Voir
-        </button>
+      {/* Drawn per status: pending → Modifier · Retirer; accepted → Contacter (MC-9, needs the owner
+          id); rejected → Voir l'appel. Withdraw also stays on accepted rows (frees the seat). */}
+      <span className="ep-candidature-actions cand-row-actions" style={{ display: 'flex', gap: 6, flex: 'none', flexWrap: 'wrap' }}>
         {app.status === 'pending' && (
           <button
             type="button"
             onClick={() => void openEdit()}
             disabled={editState === 'loading'}
             aria-label={`Modifier ma candidature pour « ${app.callTitle} »`}
-            className="ep-btn-secondary"
-            style={{ ...actionBtn, opacity: editState === 'loading' ? 0.6 : 1 }}
+            className="ep-btn-compact ep-btn-compact--secondary cand-tap"
+            style={rowBtn}
           >
             {editState === 'loading' ? 'Ouverture…' : 'Modifier'}
           </button>
         )}
-
-        <Link href={`/appels?call=${app.callId}`} aria-label={`Voir l'appel « ${app.callTitle} »`} className="ep-btn-secondary" style={actionBtn}>
+        {app.status === 'accepted' && app.ownerId && (
+          <button
+            type="button"
+            onClick={() => void openDm(app.ownerId as string)}
+            aria-label={`Contacter ${app.ownerName}`}
+            className="ep-btn-compact ep-btn-compact--secondary cand-tap"
+            style={rowBtn}
+          >
+            Contacter
+          </button>
+        )}
+        {app.status !== 'rejected' && (
+          <button
+            type="button"
+            onClick={() => {
+              setError(false);
+              setConfirming(true);
+            }}
+            className="ep-btn-compact ep-btn-compact--secondary cand-tap"
+            style={rowBtn}
+          >
+            Retirer
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setDetailOpen(true)}
+          className="ep-btn-compact ep-btn-compact--secondary cand-tap"
+          style={rowBtn}
+        >
+          Voir
+        </button>
+        <Link
+          href={`/appels?call=${app.callId}`}
+          aria-label={`Voir l'appel « ${app.callTitle} »`}
+          className="ep-btn-compact ep-btn-compact--secondary cand-tap"
+          style={rowBtn}
+        >
           Voir l&apos;appel
         </Link>
-      </div>
+      </span>
 
       {editState === 'error' && (
-        <span role="alert" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 600 }}>
+        <span role="alert" style={{ ...errText, margin: 0 }}>
           Ouverture impossible.
         </span>
+      )}
+
+      {confirming && (
+        <WithdrawDialog
+          callTitle={app.callTitle}
+          busy={busy}
+          error={error}
+          onConfirm={() => void confirmWithdraw()}
+          onCancel={() => setConfirming(false)}
+        />
       )}
 
       {detailOpen && (
@@ -301,15 +349,7 @@ function ApplicationRow({
   );
 }
 
-function SkeletonRow() {
-  return (
-    <li
-      aria-hidden="true"
-      className="ep-skeleton-delayed"
-      style={{ listStyle: 'none', height: 108, border: '3px solid var(--ink)', borderRadius: 10, background: 'var(--tone)', opacity: 0.5 }}
-    />
-  );
-}
+type Counts = { sent: number; pending: number; accepted: number; stale: number };
 
 export default function MesCandidaturesClient() {
   const { account, loading: sessionLoading } = useSession();
@@ -322,11 +362,25 @@ export default function MesCandidaturesClient() {
   );
   const [data, setData] = useOverride<MyApplicationsResponse | null>(feed.data);
   const items: MyApplicationRow[] = data?.items ?? [];
-  const totalAll = data?.totalAll ?? 0;
   const total = data?.total ?? 0;
   const page = data?.page ?? 1;
   const screen: Screen =
     feed.state === 'loading' ? 'loading' : feed.state === 'error' ? 'error' : items.length === 0 ? 'empty' : 'ready';
+
+  // « Vos chiffres » — independent of the active chip: the list endpoint's per-status totals (its
+  // `totalAll` is the unfiltered count). ponytail: « sans réponse depuis 30 j » is counted on the
+  // first pending page (20 rows) — exact until someone has more than 20 pending applications.
+  const countsFeed = useFetchState<Counts | null>(
+    () =>
+      account
+        ? Promise.all([
+            api.getMyApplications({ status: 'pending', page: 1 }),
+            api.getMyApplications({ status: 'accepted', page: 1 }),
+          ]).then(([p, a]) => ({ sent: p.totalAll, pending: p.total, accepted: a.total, stale: p.items.filter(isStale).length }))
+        : Promise.resolve(null),
+    [account],
+  );
+  const [counts, setCounts] = useOverride<Counts | null>(countsFeed.data);
 
   async function loadMore() {
     const res = await api.getMyApplications({ status: filter, page: page + 1 });
@@ -337,27 +391,28 @@ export default function MesCandidaturesClient() {
   const sentinelRef = useInfiniteScroll(loadMore, hasMore);
 
   // Owner extension: after a successful withdraw, drop the row and adjust the counts locally.
-  function handleWithdrawn(id: string) {
+  function handleWithdrawn(app: MyApplicationRow) {
     setData((prev) =>
       prev
         ? {
             ...prev,
-            items: prev.items.filter((a) => a.id !== id),
+            items: prev.items.filter((a) => a.id !== app.id),
             total: Math.max(0, prev.total - 1),
             totalAll: Math.max(0, prev.totalAll - 1),
           }
         : prev,
     );
+    setCounts((c) =>
+      c
+        ? {
+            sent: Math.max(0, c.sent - 1),
+            pending: c.pending - (app.status === 'pending' ? 1 : 0),
+            accepted: c.accepted - (app.status === 'accepted' ? 1 : 0),
+            stale: c.stale - (app.status === 'pending' && isStale(app) ? 1 : 0),
+          }
+        : c,
+    );
   }
-
-  const backLink = useMemo(
-    () => (
-      <Link href="/appels" className="ep-back-link" style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)', textDecoration: 'none' }}>
-        ‹ Appels
-      </Link>
-    ),
-    [],
-  );
 
   if (sessionLoading) {
     return <div aria-busy="true" style={{ minHeight: 300 }} />;
@@ -366,20 +421,14 @@ export default function MesCandidaturesClient() {
   if (!account) {
     return (
       <div style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 style={{ fontSize: 32, textTransform: 'uppercase', margin: '0 0 10px' }}>Mes candidatures</h1>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 20 }}>
-          Connectez-vous pour retrouver vos candidatures.
-        </p>
+        <h1 className="ep-page-title" style={{ marginBottom: 10 }}>
+          Mes candidatures
+        </h1>
+        <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>Connectez-vous pour retrouver vos candidatures.</p>
         <Link
           href="/connexion?redirect=/mes-candidatures"
           className="ep-btn-primary"
-          style={{
-            display: 'inline-block',
-            fontSize: 14,
-            border: '2px solid var(--ink)',
-            padding: '10px 20px',
-            textDecoration: 'none',
-          }}
+          style={{ display: 'inline-block', fontSize: 13, padding: '10px 20px', textDecoration: 'none' }}
         >
           Se connecter
         </Link>
@@ -388,18 +437,24 @@ export default function MesCandidaturesClient() {
   }
 
   return (
-    <div style={{ maxWidth: 1000, margin: '0 auto', padding: '28px 28px 80px' }}>
-      {/* Header (prototype 2155–2156) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 13, marginBottom: 6, flexWrap: 'wrap' }}>
-        {backLink}
-        <h1 style={{ fontSize: 38, textTransform: 'uppercase', margin: 0 }}>Mes candidatures</h1>
-      </div>
-      <div style={{ fontSize: 15, color: 'var(--ink2)', fontWeight: 500, marginBottom: 20 }}>
-        Les appels à projets auxquels vous avez postulé.
+    <div className="cand-page">
+      <div className="cand-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div className="ep-eyebrow">Appels à projets › Mes candidatures</div>
+          <h1 className="ep-page-title">Mes candidatures</h1>
+        </div>
+        <div style={{ flex: 1 }} />
+        <Link
+          href="/appels"
+          className="ep-btn-secondary cand-tap"
+          style={{ fontSize: 12, padding: '9px 13px', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', whiteSpace: 'nowrap' }}
+        >
+          ‹ Retour aux appels
+        </Link>
       </div>
 
-      {/* Status chips (prototype 2157) — auto-apply, no "Appliquer". */}
-      <div role="group" aria-label="Filtrer par statut" style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+      {/* Status chips — auto-apply, no "Appliquer". */}
+      <div role="group" aria-label="Filtrer par statut" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
         {CHIPS.map(({ key, label }) => {
           const active = filter === key;
           return (
@@ -408,90 +463,115 @@ export default function MesCandidaturesClient() {
               type="button"
               aria-pressed={active}
               onClick={() => setFilter(key)}
-              style={chipStyle(active)}
+              className={`${active ? 'ep-btn-primary' : 'ep-btn-secondary'} cand-tap`}
+              style={{ fontSize: 12, padding: '7px 12px' }}
             >
-              {key === 'all' ? `Toutes · ${totalAll}` : label}
+              {label}
             </button>
           );
         })}
       </div>
 
-      {screen === 'loading' && (
-        <ul
-          role="status"
-          aria-label="Chargement de vos candidatures…"
-          style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 20 }}
+      <div className="cand-body">
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            background: 'var(--surface)',
+            borderRadius: 4,
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
         >
-          {Array.from({ length: 3 }).map((_, i) => (
-            <SkeletonRow key={i} />
-          ))}
-        </ul>
-      )}
+          {screen === 'loading' && (
+            <ul role="status" aria-label="Chargement de vos candidatures…" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {Array.from({ length: 3 }).map((_, i) => (
+                <li
+                  key={i}
+                  aria-hidden="true"
+                  className="ep-skeleton-delayed"
+                  style={{ height: 92, borderBottom: '1px solid var(--line)', background: 'var(--chip)', opacity: 0.5 }}
+                />
+              ))}
+            </ul>
+          )}
 
-      {screen === 'error' && (
-        <div role="alert" style={{ padding: '20px 0' }}>
-          <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
-            Impossible de charger vos candidatures.
-          </p>
-          <button
-            type="button"
-            onClick={feed.retry}
-            className="ep-btn-primary"
-            style={{
-              fontSize: 13,
-              border: '2px solid var(--ink)',
-              padding: '8px 16px',
-              fontFamily: 'inherit',
-            }}
-          >
-            Réessayer
-          </button>
-        </div>
-      )}
-
-      {screen === 'empty' && (
-        <p style={{ color: 'var(--ink2)', fontSize: 15, padding: '20px 0' }}>
-          Vous n&rsquo;avez pas encore candidaté.{' '}
-          <Link href="/appels" style={{ color: 'var(--accent)', fontWeight: 700 }}>
-            Appels à projets
-          </Link>
-        </p>
-      )}
-
-      {screen === 'ready' && (
-        <>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 20 }}>
-            {items.map((app) => (
-              <ApplicationRow
-                key={app.id}
-                app={app}
-                onWithdrawn={handleWithdrawn}
-                onEdited={feed.retry}
-              />
-            ))}
-          </ul>
-          {total > items.length && (
-            <div style={{ textAlign: 'center', marginTop: 24 }}>
-              {/* Auto-load sentinel — fires loadMore on scroll; the button stays as a fallback. */}
-              <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
-              <button
-                type="button"
-                onClick={loadMore}
-                className="ep-btn-secondary"
-                style={{
-                  fontSize: 13,
-                  border: '2px solid var(--ink)',
-                  padding: '10px 20px',
-                  boxShadow: '2px 2px 0 var(--shadow)',
-                  fontFamily: 'inherit',
-                }}
-              >
-                Charger plus
+          {screen === 'error' && (
+            <div role="alert" style={{ padding: 16 }}>
+              <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '0 0 12px' }}>
+                Impossible de charger vos candidatures.
+              </p>
+              <button type="button" onClick={feed.retry} className="ep-btn-primary" style={{ fontSize: 12, padding: '9px 14px' }}>
+                Réessayer
               </button>
             </div>
           )}
-        </>
-      )}
+
+          {screen === 'empty' && (
+            <p style={{ color: 'var(--muted)', fontSize: 14, padding: 16, margin: 0 }}>
+              Vous n&rsquo;avez pas encore candidaté.{' '}
+              <Link href="/appels" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+                Appels à projets
+              </Link>
+            </p>
+          )}
+
+          {screen === 'ready' && (
+            <>
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+                {items.map((app) => (
+                  <ApplicationRow key={app.id} app={app} onWithdrawn={handleWithdrawn} onEdited={feed.retry} />
+                ))}
+              </ul>
+              <div style={{ padding: '13px 16px', fontSize: 12, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center' }}>
+                {items.length} candidature{items.length > 1 ? 's' : ''} sur {total}
+                {hasMore && (
+                  <>
+                    {/* Auto-load sentinel — fires loadMore on scroll; the button stays as a fallback. */}
+                    <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
+                    <button
+                      type="button"
+                      onClick={loadMore}
+                      className="ep-btn-secondary cand-tap"
+                      style={{ fontSize: 12, padding: '9px 14px', marginTop: 10 }}
+                    >
+                      Charger plus
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+
+        <aside
+          className="cand-aside"
+          aria-label="Vos chiffres"
+          style={{ background: 'var(--surface)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ fontSize: 10, letterSpacing: '.16em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700 }}>
+            Vos chiffres
+          </div>
+          {counts && (
+            <dl style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12, color: 'var(--muted)', margin: 0 }}>
+              {(
+                [
+                  ['Envoyées', counts.sent, 'var(--ink)'],
+                  ['En attente', counts.pending, 'var(--red)'],
+                  ['Acceptées', counts.accepted, 'var(--ink)'],
+                  ['Sans réponse depuis 30 j', counts.stale, 'var(--ink)'],
+                ] as const
+              ).map(([label, value, color]) => (
+                <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+                  <dt>{label}</dt>
+                  <dd style={{ margin: 0, fontWeight: 700, color }}>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+        </aside>
+      </div>
     </div>
   );
 }

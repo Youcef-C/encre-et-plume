@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { WorkCreatorDto, FundingGoalDto } from '@encre-et-plume/shared';
+import type { FundingGoalDto } from '@encre-et-plume/shared';
 
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
@@ -11,62 +11,59 @@ vi.mock('next/link', () => ({
   ),
 }));
 
-import { TeamSidebar, DetailsSidebar, SupportCard, FundingGoals } from '../components/oeuvre/Sidebar';
-
-const team: WorkCreatorDto[] = [
-  { id: 'c1', name: 'Camille Roux', slug: 'camille-roux', role: 'scenariste', city: 'Lyon', avatar: null },
-  { id: 'c2', name: 'Yuki Moreau', slug: 'yuki-moreau', role: 'dessinateur', city: null, avatar: null },
-];
+import { DetailsSidebar, SupportCard, FundingGoals } from '../components/oeuvre/Sidebar';
+import ShareReportBox from '../components/oeuvre/ShareReportBox';
 
 const goals: FundingGoalDto[] = [
   { id: 'g1', title: 'Impression papier', currentCents: 45000, targetCents: 60000, pct: 75 },
 ];
 
-describe('TeamSidebar (DR-3 FE-7)', () => {
-  beforeEach(() => vi.clearAllMocks());
-
-  it('renders each member with role, city, and links to their profile', () => {
-    render(<TeamSidebar team={team} account={null} />);
-    expect(screen.getByText('Camille Roux')).toBeInTheDocument();
-    expect(screen.getByText(/Scénariste.*Lyon/)).toBeInTheDocument();
-    expect(screen.getByText('Yuki Moreau').closest('a')).toHaveAttribute('href', '/yuki-moreau');
-  });
-
-  it('omits the city when null', () => {
-    render(<TeamSidebar team={team} account={null} />);
-    expect(screen.queryByText(/Dessinateur.*·.*null/)).not.toBeInTheDocument();
-  });
-
-  it('anonymous clicking "Suivre" redirects to /connexion', async () => {
-    const user = userEvent.setup();
-    render(<TeamSidebar team={team} account={null} />);
-    await user.click(screen.getAllByRole('button', { name: 'Suivre' })[0]!);
-    expect(push).toHaveBeenCalledWith('/connexion');
-  });
-});
+// The creative team moved from an aside card to the hero credits (WorkHero.test.tsx).
 
 describe('DetailsSidebar (DR-3 FE-7)', () => {
-  it('renders type, status, chapter count, public, and release year', () => {
-    render(<DetailsSidebar format="Manga" complete chapterCount={12} audienceRating="16+" publishedAt="2024-03-14T00:00:00.000Z" />);
+  it('renders the type and the « Depuis » month + year (the rows the API carries)', () => {
+    render(<DetailsSidebar format="Manga" publishedAt="2024-03-14T00:00:00.000Z" />);
+    expect(screen.getByText('Détails')).toBeInTheDocument();
     expect(screen.getByText('Manga')).toBeInTheDocument();
-    expect(screen.getByText('Terminé')).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
-    expect(screen.getByText('16+')).toBeInTheDocument();
-    expect(screen.getByText('2024')).toBeInTheDocument();
+    expect(screen.getByText('Mars 2024')).toBeInTheDocument();
   });
 
-  it('shows "En cours" when not complete', () => {
-    render(<DetailsSidebar format="Manga" complete={false} chapterCount={3} audienceRating="12+" publishedAt={null} />);
-    expect(screen.getByText('En cours')).toBeInTheDocument();
+  it('omits « Depuis » when the work has no publish date', () => {
+    render(<DetailsSidebar format="Roman" publishedAt={null} />);
+    expect(screen.getByText('Roman')).toBeInTheDocument();
+    expect(screen.queryByText('Depuis')).not.toBeInTheDocument();
   });
 });
 
 describe('SupportCard (DR-3 FE-7)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('renders the « Soutenir l\'œuvre » card with the « #soutenir » anchor the paywall links to', () => {
+    const { container } = render(<SupportCard account={null} />);
+    expect(screen.getByText("Soutenir l'œuvre")).toBeInTheDocument();
+    expect(container.querySelector('#soutenir')).toBeInTheDocument();
+  });
+
   it('anonymous clicking Soutenir redirects to /connexion', async () => {
     const user = userEvent.setup();
     render(<SupportCard account={null} />);
-    await user.click(screen.getByText(/Soutenir · à partir de 3/));
+    await user.click(screen.getByRole('button', { name: '3 € / mois' }));
     expect(push).toHaveBeenCalledWith('/connexion');
+  });
+});
+
+describe('ShareReportBox — « Avertissements » (DR-3 / DR-10)', () => {
+  it('shows the « Contenu mature » warning when the work is mature (never blurred)', () => {
+    render(<ShareReportBox account={null} mature />);
+    expect(screen.getByText('Avertissements')).toBeInTheDocument();
+    expect(screen.getByText('Contenu mature')).toBeInTheDocument();
+  });
+
+  it('shows no warning for all-ages content, only Partager / Signaler', () => {
+    render(<ShareReportBox account={null} />);
+    expect(screen.queryByText('Contenu mature')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Partager' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Signaler' })).toBeInTheDocument();
   });
 });
 

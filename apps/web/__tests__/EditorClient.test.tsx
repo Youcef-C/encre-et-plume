@@ -91,6 +91,14 @@ vi.mock('@tiptap/react', () => ({
   Node: { create: () => ({}) },
 }));
 
+// Studio 2B — the editor reads the Studio's one workspace fetch for the rail and the planche bar.
+// Null by default (a bare editor); the planche-bar test injects a workspace.
+const studioHolder = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('../components/studio/StudioProject', () => ({
+  useMaybeStudioProject: () => studioHolder.current,
+  useStudioProject: () => studioHolder.current,
+}));
+
 vi.mock('../lib/session', () => ({
   useSession: () => ({ account: { id: 'me', displayName: 'Moi', role: 'utilisateur' }, loading: false }),
 }));
@@ -115,11 +123,19 @@ vi.mock('../lib/api', async (importOriginal) => {
     getReview: vi.fn(),
     createCorrection: vi.fn(),
     updateCorrection: vi.fn(),
+    getRelay: vi.fn(),
+    updatePage: vi.fn(),
+    autosaveChapterScenario: vi.fn(),
+    addChapterScenarioComment: vi.fn(),
   };
 });
 
 import * as api from '../lib/api';
-import EditorClient from '../components/editeur/EditorClient';
+import EditorClient, { EditorLoaded } from '../components/editeur/EditorClient';
+
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
 
 function makeDoc(over: Partial<EditorDocumentResponse> = {}): EditorDocumentResponse {
   return {
@@ -146,11 +162,48 @@ function makeDoc(over: Partial<EditorDocumentResponse> = {}): EditorDocumentResp
 async function renderEditor(doc: EditorDocumentResponse) {
   (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(doc);
   render(<EditorClient slug="lames" pageId="pg1" />);
-  await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
-  // The title commits before the provider's passive effect necessarily flushes, so wait for the
+  await waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
+  // The document bar commits before the provider's passive effect necessarily flushes, so wait for the
   // provider itself: every test below drives `getProvider()`, which must be THIS render's instance.
   await waitFor(() => expect(providerHolder.current).toBeTruthy());
 }
+
+// Owner 2026-12-13 — switching planches must not flash the skeleton or jump the toolbar/cases: the current
+// editor stays on screen while the next one loads and syncs off-screen, then it moves into place.
+describe('EditorClient planche switch (double buffer)', () => {
+  it('keeps the current planche until the next one has synced, never showing the skeleton', async () => {
+    providerHolder.current = null as unknown as MockProvider;
+    providerHolder.instances = [];
+    const getDoc = api.getEditorDocument as ReturnType<typeof vi.fn>;
+    getDoc.mockReset();
+    getDoc.mockResolvedValueOnce(makeDoc({ pageId: 'pg1' }));
+    const view = render(<EditorClient slug="lames" pageId="pg1" />);
+    await waitFor(() => expect(providerHolder.instances).toHaveLength(1));
+    const first = providerHolder.instances[0];
+    act(() => first.handlers.onSync!({ canWrite: true } as never));
+
+    let resolveNext!: (d: EditorDocumentResponse) => void;
+    getDoc.mockReturnValueOnce(new Promise((r) => (resolveNext = r)));
+    view.rerender(<EditorClient slug="lames" pageId="pg2" />);
+    // Loading the next document: the current editor stays, marked busy — no skeleton.
+    expect(screen.queryByLabelText('Chargement de l’éditeur…')).toBeNull();
+    expect(document.querySelector('[aria-busy="true"]')).not.toBeNull();
+
+    await act(async () => resolveNext(makeDoc({ pageId: 'pg2', pageTitle: 'Page 6' })));
+    // The next editor is built off-screen (hidden buffer) while it syncs; the current one still shows.
+    await waitFor(() => expect(providerHolder.instances).toHaveLength(2));
+    expect(document.querySelector('.ep-ed-buffer')).not.toBeNull();
+    expect(first.destroyed).toBe(false);
+
+    const second = providerHolder.instances[1];
+    act(() => second.handlers.onSync!({ canWrite: true } as never));
+    // Synced and painted → it takes the place of the old one, which is torn down.
+    await waitFor(() => expect(document.querySelector('.ep-ed-buffer')).toBeNull());
+    expect(first.destroyed).toBe(true);
+    expect(second.destroyed).toBe(false);
+    expect(document.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+});
 
 describe('EditorClient (Éditeur shell)', () => {
   beforeEach(() => {
@@ -162,6 +215,7 @@ describe('EditorClient (Éditeur shell)', () => {
     // full-suite load. Null here + the `renderEditor` wait below makes the race fail loudly instead.
     providerHolder.current = null as unknown as MockProvider;
     providerHolder.instances.length = 0;
+    studioHolder.current = null;
     liveTextsHolder.map = new Map();
     for (const k of Object.keys(editorHandlers)) delete editorHandlers[k];
     for (const k of Object.keys(editorListeners)) delete editorListeners[k];
@@ -169,14 +223,29 @@ describe('EditorClient (Éditeur shell)', () => {
     (api.getAssetVersions as ReturnType<typeof vi.fn>).mockResolvedValue([]);
   });
 
-  it('renders the header replica: back link, title, "Ch. X — Page Y" switcher, Partager', async () => {
+  // Studio 2B — the Studio bar + tab row come from the route layout; the editor draws the document bar.
+  it('renders the 2B document bar: Scénario chapitre N ↔ Cases planche NN, rail links, no own header', async () => {
     await renderEditor(makeDoc());
-    expect(screen.getByRole('link', { name: '‹ Projet' })).toHaveAttribute('href', '/projet/lames');
-    // Item 12 — the switcher shows the chapter number AND the page title.
-    expect(screen.getByRole('button', { name: /Ch\. 2 — Page 5/ })).toBeInTheDocument();
-    // Item 15 — the "Planche N / total" counter is gone.
-    expect(screen.queryByText('Planche 5 / 40')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Partager' })).toBeInTheDocument();
+    const doc = screen.getByRole('group', { name: 'Document' });
+    expect(within(doc).getByRole('link', { name: 'Scénario chapitre 2' })).toHaveAttribute('href', '/projet/lames?tab=scenario&ch=2');
+    expect(within(doc).getByText('planche 05').closest('.ep-ed-switch-item')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Ouvrir la prose' })).toHaveAttribute('href', '/projet/lames?tab=scenario&ch=2');
+    expect(screen.getByRole('link', { name: '‹ Retour aux planches' })).toHaveAttribute('href', '/projet/lames?ch=2');
+    // Both side columns are resizable (owner 2026-12-13).
+    expect(screen.getByRole('separator', { name: 'Redimensionner la colonne du chapitre' })).toHaveAttribute('aria-valuenow', '150');
+    expect(screen.getByRole('separator', { name: 'Redimensionner le panneau des commentaires' })).toHaveAttribute('aria-valuenow', '262');
+    // The old header (project title, page switcher, Partager) is gone — the Studio bar carries those.
+    expect(screen.queryByText('Lames de Brume')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Partager' })).not.toBeInTheDocument();
+    // « Copier le lien » moved into the ⋯ menu.
+    await userEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Copier le lien' })).toBeInTheDocument();
+  });
+
+  it('counts « N cases » + « N mots » live from the document', async () => {
+    await renderEditor(makeDoc());
+    // fakeEditor: one case, text « sous la pluie ».
+    expect([...document.querySelectorAll('.ep-ed-count')].map((el) => el.textContent)).toContain('1 case 3 mots');
   });
 
   // Round-3 isolation regression: `beforeEach` must clear the holder's `current`, not just
@@ -193,7 +262,7 @@ describe('EditorClient (Éditeur shell)', () => {
     act(() => getProvider().handlers.onStatus!('connected'));
     await waitFor(() => expect(screen.queryByText('Connexion…')).not.toBeInTheDocument());
     act(() => getProvider().handlers.onStatus!('reconnecting'));
-    expect(screen.getByText('Reconnexion en cours — lecture seule')).toBeInTheDocument();
+    expect(screen.getByText('Reconnexion en cours, lecture seule')).toBeInTheDocument();
     expect(fakeEditor.setEditable).toHaveBeenCalledWith(false);
   });
 
@@ -204,7 +273,7 @@ describe('EditorClient (Éditeur shell)', () => {
     act(() => getProvider().handlers.onStatus!('connected'));
     act(() => getProvider().handlers.onSync!({ canWrite: false } as never));
     expect(
-      await screen.findByText("Lecture seule — vous n'avez pas la permission d'écriture."),
+      await screen.findByText("Lecture seule : vous n'avez pas la permission d'écriture."),
     ).toBeInTheDocument();
     expect(fakeEditor.setEditable).toHaveBeenCalledWith(false);
   });
@@ -214,7 +283,7 @@ describe('EditorClient (Éditeur shell)', () => {
     act(() => getProvider().handlers.onStatus!('connected'));
     act(() => getProvider().handlers.onSync!({ canWrite: true } as never));
     await waitFor(() =>
-      expect(screen.queryByText("Lecture seule — vous n'avez pas la permission d'écriture.")).not.toBeInTheDocument(),
+      expect(screen.queryByText("Lecture seule : vous n'avez pas la permission d'écriture.")).not.toBeInTheDocument(),
     );
     expect(fakeEditor.setEditable).toHaveBeenLastCalledWith(true);
   });
@@ -336,7 +405,7 @@ describe('EditorClient (Éditeur shell)', () => {
   it('rejects an empty comment', async () => {
     await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 } }));
     // Commenting lives ONLY in the sidebar composer (the toolbar "＋ Commentaire" was removed in b8e1e9e).
-    await userEvent.click(screen.getByRole('button', { name: '＋ Commentaire' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Commenter' }));
     expect(await screen.findByText('Le commentaire ne peut pas être vide')).toBeInTheDocument();
     expect(api.addCaseComment).not.toHaveBeenCalled();
   });
@@ -402,7 +471,8 @@ describe('EditorClient (Éditeur shell)', () => {
     const status = await screen.findByText('Enregistré');
     expect(status.tagName).toBe('SPAN');
     expect(status.closest('button')).toBeNull();
-    expect(status.getAttribute('role')).toBe('status');
+    // 2B — « ● Enregistré » + « il y a 12 s »: the label sits inside the status region with its dot.
+    expect(status.closest('[role="status"]')).not.toBeNull();
   });
 
   it('CS-21 F3/A2: typing then going idle ~5 s compacts once, with the unchanged payload', async () => {
@@ -413,7 +483,7 @@ describe('EditorClient (Éditeur shell)', () => {
       );
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       act(() => editorHandlers['update']?.());
       expect(api.autosaveEditorDocument).not.toHaveBeenCalled(); // not before the idle window
@@ -438,7 +508,7 @@ describe('EditorClient (Éditeur shell)', () => {
       (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc());
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       act(() => editorHandlers['update']?.());
       await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
@@ -458,7 +528,7 @@ describe('EditorClient (Éditeur shell)', () => {
       (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc());
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       act(() => editorHandlers['update']?.());
       Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
@@ -480,7 +550,7 @@ describe('EditorClient (Éditeur shell)', () => {
       (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc());
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
       const view = render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       act(() => editorHandlers['update']?.());
       await act(async () => { view.unmount(); await Promise.resolve(); });
@@ -508,7 +578,7 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByText('Enregistré')).toBeInTheDocument();
     act(() => getProvider().handlers.onStatus!('reconnecting'));
     expect(
-      screen.getByText('Hors ligne — les modifications reprendront à la reconnexion'),
+      screen.getByText('Hors ligne : les modifications reprendront à la reconnexion'),
     ).toBeInTheDocument();
   });
 
@@ -518,7 +588,7 @@ describe('EditorClient (Éditeur shell)', () => {
       (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc());
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('500'));
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       act(() => editorHandlers['update']?.());
       await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -546,7 +616,7 @@ describe('EditorClient (Éditeur shell)', () => {
         .mockResolvedValueOnce({ savedAt: 'now', materialized: null })
         .mockRejectedValueOnce(new Error('500'));
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await vi.waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await vi.waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
 
       for (let i = 0; i < 3; i += 1) {
         act(() => editorHandlers['update']?.());
@@ -562,7 +632,7 @@ describe('EditorClient (Éditeur shell)', () => {
 
   // Item 1 (iter 5) — compare two scenario versions side by side in a modal (A4 sheets), sourced from
   // api.getReview → fromHtml/toHtml (server-sanitized).
-  it('Item1: "Comparer" opens the side-by-side compare modal fed by getReview', async () => {
+  it('Item1: ⋯ › « Comparer les versions » opens the side-by-side compare modal fed by getReview', async () => {
     (api.getAssetVersions as ReturnType<typeof vi.fn>).mockResolvedValue([
       { version: 1, mediaId: 'm1', size: 10, note: null, authorId: 'me', authorName: 'Moi', createdAt: '2026-07-10', thumbnailUrl: null, active: false },
       { version: 2, mediaId: 'm2', size: 12, note: null, authorId: 'me', authorName: 'Moi', createdAt: '2026-07-11', thumbnailUrl: null, active: true },
@@ -571,7 +641,8 @@ describe('EditorClient (Éditeur shell)', () => {
       selected: { fromHtml: '<p>Contenu v1</p>', toHtml: '<p>Contenu v2</p>' },
     });
     await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 2 } }));
-    await userEvent.click(await screen.findByRole('button', { name: /Comparer/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Comparer les versions' }));
     expect(await screen.findByRole('dialog', { name: /Comparer les versions/i })).toBeInTheDocument();
     // C8 (iter 6) — "Contenu v1" vs "Contenu v2" is a changed line: the differing word is wrapped
     // as <del>/<ins>, so query those rather than the (now split) full line text.
@@ -604,31 +675,28 @@ describe('EditorClient (Éditeur shell)', () => {
         <EditorClient slug="lames" pageId="pg1" />
       </React.StrictMode>,
     );
-    await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
     await waitFor(() => expect(providerHolder.instances.length).toBeGreaterThanOrEqual(2));
     const live = providerHolder.instances[providerHolder.instances.length - 1];
     expect(live.destroyed).toBe(false); // the finally-active provider survives
     expect(providerHolder.instances.some((p) => p.destroyed)).toBe(true); // an earlier one was torn down
   });
 
-  // ── Prose-only editor (batch 2026-07-14): the Manga/Prose toggle, template picker and "Ajouter une
-  //    case" affordance are removed; the editor is always a single prose document. ──
+  // ── Studio 2B: a planche is edited as CASES (« CASE N » blocks + « ＋ Ajouter une case »); the
+  //    continuous prose is the chapter mode. Still no template picker. ──
 
-  it('is prose-only: no template selector and no "Ajouter une case" button', async () => {
+  it('cases mode: « ＋ Ajouter une case » in the toolbar, case chrome on, no template selector', async () => {
     (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc());
     const { container } = render(<EditorClient slug="lames" pageId="pg1" />);
-    await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
     act(() => getProvider().handlers.onStatus!('connected'));
 
-    // The manga UX is gone entirely.
     expect(screen.queryByRole('group', { name: 'Modèle du document' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Manga' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Ajouter une case/ })).not.toBeInTheDocument();
-
-    // The canvas is unconditionally prose (no toggled ep-mode-prose class).
-    const canvas = container.querySelector('.ep-planche-canvas')!;
-    expect(canvas).toBeInTheDocument();
-    expect(canvas.className).not.toContain('ep-mode-prose');
+    const toolbar = screen.getByRole('toolbar', { name: 'Mise en forme' });
+    for (const name of ['Annuler', 'Rétablir', 'Style ▾', 'Gras', 'Italique', 'Souligné', 'Liste numérotée', 'Liste à puces', '＋ Ajouter une case', 'Rechercher']) {
+      expect(within(toolbar).getByRole('button', { name })).toBeInTheDocument();
+    }
+    expect(container.querySelector('.ep-ed--cases .ep-planche-canvas')).toBeInTheDocument();
   });
 
   it('keeps the comments-only sidebar + composer (regression item 16/28)', async () => {
@@ -638,9 +706,9 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.queryByText('En ligne')).not.toBeInTheDocument();
     expect(screen.getByText('Commentaires')).toBeInTheDocument();
 
-    // The sticky composer (textarea + submit) is present and usable even though prose has no visible cases.
-    expect(screen.getByPlaceholderText('Votre commentaire…')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '＋ Commentaire' })).toBeInTheDocument();
+    // The composer (textarea + Commenter / Corriger) is pinned at the panel bottom.
+    expect(screen.getByPlaceholderText('Sélectionnez un passage à corriger…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Commenter' })).toBeInTheDocument();
   });
 
   // ── CS-15 — "· modifié" indicator, author-only delete, live removal ──
@@ -661,7 +729,7 @@ describe('EditorClient (Éditeur shell)', () => {
     ...over,
   });
 
-  it('CS-15: shows "· modifié" + the current text only when the anchored text differs from the quote', async () => {
+  it('CS-15: shows "modifié" + the current text only when the anchored text differs from the quote', async () => {
     liveTextsHolder.map = new Map([
       ['changed', 'bonsoir la lune'], // differs from its quote → modifié
       ['same', 'bonjour le monde'], // identical → no marker
@@ -679,10 +747,10 @@ describe('EditorClient (Éditeur shell)', () => {
       }),
     );
 
-    // Two "· modifié" markers (changed + deleted), and only the changed one prints a "maintenant :" line.
+    // Two "modifié" markers (changed + deleted), and only the changed one prints a "maintenant :" line.
     // The indicator derives from resolveCommentTexts via an async state update after the editor mounts,
     // so await it (a bare getAllByText races the render under full-suite load).
-    await waitFor(() => expect(screen.getAllByText('· modifié')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('modifié')).toHaveLength(2));
     expect(screen.getByText(/maintenant :/)).toHaveTextContent('maintenant : « bonsoir la lune »');
     // The unchanged comment keeps its quote and no marker; case-level comment shows neither quote nor marker.
     expect(screen.getByText('« bonjour le monde »')).toBeInTheDocument();
@@ -752,8 +820,8 @@ describe('EditorClient (Éditeur shell)', () => {
     ...over,
   });
 
-  // Fb-2 — a tagged correction comment shows a «Correction» chip + status; a plain comment doesn't.
-  it('Fb-2: renders a «Correction» tag + status on a correction comment, none on a plain comment', async () => {
+  // Fb-2 / 2B — a tagged correction comment shows the « Correction » tag + Résoudre; a plain one doesn't.
+  it('Fb-2: renders a «Correction» tag + Résoudre on a correction comment, none on a plain comment', async () => {
     await renderEditor(
       makeDoc({
         asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 },
@@ -763,9 +831,12 @@ describe('EditorClient (Éditeur shell)', () => {
         ],
       }),
     );
-    expect(screen.getByText(/Correction · À corriger/)).toBeInTheDocument();
-    // Only the tagged one carries the chip.
-    expect(screen.getAllByText(/Correction ·/)).toHaveLength(1);
+    expect(screen.getByText('Correction', { selector: '.ep-ed-tag span' })).toBeInTheDocument();
+    // Only the tagged one carries the tag and « Résoudre »; both can be answered.
+    expect(screen.getAllByRole('button', { name: 'Résoudre' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Répondre' })).toHaveLength(2);
+    // The red count badge = what is still to handle (both here).
+    expect(screen.getByLabelText('2 à traiter')).toHaveTextContent('2');
   });
 
   // FR15 (r4) — REVERT: no per-version filter combobox; comments render as ONE plain list regardless of
@@ -784,7 +855,7 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByText('Legacy plain')).toBeInTheDocument();
     expect(screen.getByText('Note v1')).toBeInTheDocument();
     expect(screen.getByText('Note v2')).toBeInTheDocument();
-    // The version-filter combobox is gone (reverted) — no comment-list filter anywhere.
+    // The version-filter combobox stays gone (reverted); 2B's filter is by kind, not by version.
     expect(screen.queryByRole('combobox', { name: /Filtrer les commentaires par version/ })).not.toBeInTheDocument();
   });
 
@@ -798,7 +869,7 @@ describe('EditorClient (Éditeur shell)', () => {
     await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 2 } }));
     await userEvent.click(screen.getByRole('combobox', { name: 'Version affichée' }));
     await userEvent.click(screen.getByRole('option', { name: 'v1' }));
-    expect(await screen.findByText('Lecture seule — v1')).toBeInTheDocument();
+    expect(await screen.findByText(partsText('Lecture seule v1'))).toBeInTheDocument();
     expect(screen.getByText('Ancienne version')).toBeInTheDocument();
   });
 
@@ -822,24 +893,34 @@ describe('EditorClient (Éditeur shell)', () => {
     });
   });
 
-  // Feedback 2026-09-01 — the review screen is dessin-only, so the editor's link to it renders only
-  // when a dessin/page file is linked, and says specifically what it opens.
-  it('shows « Corrections dessin » only when a dessin file is linked to the card', async () => {
+  // 2B — the Corrections filter narrows the list by kind.
+  it('the « Corrections » filter keeps only correction comments', async () => {
+    await renderEditor(
+      makeDoc({
+        asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 },
+        comments: [
+          mkComment({ id: 'corr', text: 'Trop chargé', quote: null, anchorFrom: null, anchorTo: null, correction: mkCorrection() }),
+          mkComment({ id: 'plain', text: 'Juste un mot', quote: null, anchorFrom: null, anchorTo: null }),
+        ],
+      }),
+    );
+    await userEvent.click(screen.getByRole('combobox', { name: 'Filtrer les commentaires' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Corrections' }));
+    expect(screen.getByText('Trop chargé')).toBeInTheDocument();
+    expect(screen.queryByText('Juste un mot')).not.toBeInTheDocument();
+  });
+
+  // 2B — the planche bar (and its Atelier link) needs the Studio workspace; the old in-editor
+  // « Corrections dessin » link is gone.
+  it('has no « Corrections dessin » link (the Atelier link lives in the planche bar)', async () => {
     await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, hasDessin: true }));
-    expect(screen.getByRole('link', { name: /Corrections dessin/ })).toHaveAttribute('href', '/projet/lames/revision/pg1');
-    expect(screen.queryByText(/Révision · corrections/)).not.toBeInTheDocument();
-  });
-
-  it('hides the review link entirely when no dessin file is linked', async () => {
-    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, hasDessin: false }));
     expect(screen.queryByRole('link', { name: /Corrections dessin/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Révision · corrections/)).not.toBeInTheDocument();
   });
 
-  // FR14 (feedback round 2, 2026-09-01) — the author sets a correction-comment status through the
-  // on-brand status DROPDOWN; persists via PATCH /corrections/:id.
-  it('FR14: the author sets a correction-comment status from the editor panel', async () => {
-    (api.updateCorrection as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'x1', status: 'en_cours' });
+  // FR14 / 2B — the author resolves a correction-comment with « Résoudre »; persists via PATCH /corrections/:id
+  // and the card flips to « Résolu par … ».
+  it('FR14: the author resolves a correction-comment from the editor panel', async () => {
+    (api.updateCorrection as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'x1', status: 'corrige', resolvedById: 'me' });
     await renderEditor(
       makeDoc({
         asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 },
@@ -848,17 +929,15 @@ describe('EditorClient (Éditeur shell)', () => {
         ],
       }),
     );
-    const select = screen.getByRole('combobox', { name: /Statut de la correction/i });
-    expect(select.textContent).toContain('À corriger');
-    await userEvent.click(select);
-    await userEvent.click(screen.getByRole('option', { name: 'En cours' }));
-    await waitFor(() => expect(api.updateCorrection).toHaveBeenCalledWith('x1', { status: 'en_cours' }));
-    // The chip reflects the server response.
-    await waitFor(() => expect(screen.getByText(/Correction · En cours/)).toBeInTheDocument());
+    await userEvent.click(screen.getByRole('button', { name: 'Résoudre' }));
+    await waitFor(() => expect(api.updateCorrection).toHaveBeenCalledWith('x1', { status: 'corrige' }));
+    // The card reflects the server response.
+    expect(await screen.findByText('Résolu par Moi')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Résoudre' })).not.toBeInTheDocument();
   });
 
   // FR14 — the assignee (not the author) also sees the control (gated on correction.assigneeId).
-  it('FR14: the assignee sees the status control even when not the author', async () => {
+  it('FR14: the assignee can resolve even when not the author', async () => {
     await renderEditor(
       makeDoc({
         asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 },
@@ -867,7 +946,7 @@ describe('EditorClient (Éditeur shell)', () => {
         ],
       }),
     );
-    expect(screen.getByRole('combobox', { name: /Statut de la correction/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Résoudre' })).toBeEnabled();
   });
 
   // Feedback round 2 (2026-09-01) — a correction-comment can be (re)assigned after creation.
@@ -882,13 +961,13 @@ describe('EditorClient (Éditeur shell)', () => {
       }),
     );
     const picker = screen.getByRole('combobox', { name: 'Assignée à' });
-    expect(picker.textContent).toContain('Non assignée');
+    expect(picker.textContent).toContain('personne');
     await userEvent.click(picker);
     await userEvent.click(screen.getByRole('option', { name: 'Yuki' }));
     await waitFor(() => expect(api.updateCorrection).toHaveBeenCalledWith('x1', { assigneeId: 'yuki' }));
   });
 
-  it('FR14: a member who is neither author nor assignee sees no status control', async () => {
+  it('FR14: a member who is neither author nor assignee cannot resolve or reassign', async () => {
     await renderEditor(
       makeDoc({
         asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 },
@@ -897,7 +976,8 @@ describe('EditorClient (Éditeur shell)', () => {
         ],
       }),
     );
-    expect(screen.queryByRole('combobox', { name: /Statut de la correction/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Résoudre' })).toBeDisabled();
+    expect(screen.queryByRole('combobox', { name: 'Assignée à' })).not.toBeInTheDocument();
   });
 
   // FR14 — a failed status change toasts and leaves the chip unchanged (no optimistic flip).
@@ -911,10 +991,9 @@ describe('EditorClient (Éditeur shell)', () => {
         ],
       }),
     );
-    await userEvent.click(screen.getByRole('combobox', { name: /Statut de la correction/i }));
-    await userEvent.click(screen.getByRole('option', { name: 'Corrigé' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Résoudre' }));
     expect(await screen.findByText('Changement de statut refusé.')).toBeInTheDocument();
-    expect(screen.getByText(/Correction · À corriger/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Résoudre' })).toBeInTheDocument();
   });
 
   // Fb-6 — an identical snapshot the server no-ops reports "Aucune modification depuis la v{n}".
@@ -937,7 +1016,7 @@ describe('EditorClient (Éditeur shell)', () => {
     await waitFor(() => expect(api.getAssetVersions).toHaveBeenCalledWith('a1'));
     await userEvent.click(screen.getByRole('combobox', { name: 'Version affichée' }));
     await userEvent.click(screen.getByRole('option', { name: 'v1' }));
-    expect(await screen.findByText('Lecture seule — v1')).toBeInTheDocument();
+    expect(await screen.findByText(partsText('Lecture seule v1'))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Revenir à la version actuelle' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Restaurer dans le brouillon' })).toBeInTheDocument();
     expect(api.getReview).toHaveBeenCalledWith('pg1', { file: 'a1', from: 1, to: 1 });
@@ -954,7 +1033,7 @@ describe('EditorClient (Éditeur shell)', () => {
       (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc({ asset: null, documentId: null }));
       (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
       render(<EditorClient slug="lames" pageId="pg1" />);
-      await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
       // CS-21 — the idle tick, not a button, is what would fire the request.
       act(() => editorHandlers['update']?.());
       await act(async () => { await new Promise((r) => setTimeout(r, 5200)); });
@@ -982,25 +1061,123 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(api.snapshotEditorVersion).toHaveBeenCalledWith('pg1', expect.any(Object), 'a1');
   });
 
-  // FR7 / QA F1 — after a same-session materialization, "Demander une correction" is no longer blocked
+  // FR7 / QA F1 — after a same-session materialization, « Corriger » is no longer blocked
   // on a missing documentId (its disabled reason shifts from "Enregistrez d'abord" to "Sélectionnez…").
-  it('FR7: captures the materialized documentId (via the compaction tick) so "Demander une correction" works without reload', async () => {
+  it('FR7: captures the materialized documentId (via the compaction tick) so « Corriger » works without reload', async () => {
     (api.getEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue(makeDoc({ asset: null, documentId: null }));
     (api.autosaveEditorDocument as ReturnType<typeof vi.fn>).mockResolvedValue({
       savedAt: 'now',
       materialized: { assetId: 'a1', filename: 'scenario.html', documentId: 'doc-1' },
     });
     render(<EditorClient slug="lames" pageId="pg1" />);
-    await waitFor(() => expect(screen.getByText('Lames de Brume')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('group', { name: 'Document' })).toBeInTheDocument());
     // Blank card: no composer yet.
-    expect(screen.queryByRole('button', { name: 'Demander une correction' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Corriger' })).not.toBeInTheDocument();
     // CS-21 — the idle compaction tick materializes the document (no button, no Ctrl+S).
     act(() => editorHandlers['update']?.());
     await waitFor(() => expect(api.autosaveEditorDocument).toHaveBeenCalledTimes(1), { timeout: 8000 });
-    const btn = await screen.findByRole('button', { name: 'Demander une correction' });
+    const btn = await screen.findByRole('button', { name: 'Corriger' });
     // documentId is now set → the disabled reason is the missing selection, not the missing document.
     expect(btn).toHaveAttribute('title', 'Sélectionnez un passage à corriger');
   }, 12000);
+
+  // ── Studio 2B — the dark planche bar (needs the Studio workspace) ──
+  it('2B planche bar: stage, holder « depuis », blocking corrections, Atelier link, Passer la main', async () => {
+    const page = (id: string, position: number, over: Record<string, unknown> = {}) => ({
+      id, chapterId: 'c2', title: id, stage: 'scenario', kind: 'simple', position, fileTags: [], linkedFileIds: [], linkedFiles: [],
+      dueDate: null, labels: [], assignees: [], checklistDone: 0, checklistTotal: 0, commentCount: 0, openCorrectionCount: 0,
+      openCorrectionTypes: [], createdById: null, handoff: null, scenarioUnsaved: false, ...over,
+    });
+    const reload = vi.fn();
+    studioHolder.current = {
+      workspace: {
+        pages: [page('a', 0), page('b', 1), page('c', 2), page('d', 3), page('pg1', 4, { stage: 'encrage', openCorrectionCount: 1, assignees: [{ accountId: 'yuki', displayName: 'Yuki Moreau', avatar: null }] })],
+        members: [{ accountId: 'me', displayName: 'Moi', avatar: null, roles: [] }, { accountId: 'yuki', displayName: 'Yuki Moreau', avatar: null, roles: [] }],
+        viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
+      },
+      chapter: { id: 'c2', number: 2 },
+      setChapterId: vi.fn(),
+      reload,
+    };
+    (api.getRelay as ReturnType<typeof vi.fn>).mockResolvedValue({ events: [], nextCursor: null, heldSince: { pg1: new Date(Date.now() - 2 * 86_400_000 - 60_000).toISOString() } });
+    (api.updatePage as ReturnType<typeof vi.fn>).mockResolvedValue({});
+    await renderEditor(makeDoc());
+
+    expect(screen.getByText('Planche 05')).toBeInTheDocument();
+    expect(screen.getByText('Encrage').closest('.ep-ed-bar-chip')).toHaveTextContent('Étape Encrage');
+    expect(await screen.findByText(/depuis 2 j/)).toHaveTextContent('La main est à Yuki depuis 2 j');
+    expect(screen.getByText('1 correction bloque la validation')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Voir les corrections' })).toHaveAttribute('href', '/projet/lames/revision/pg1');
+    // The rail lists the chapter's planches, the current one marked.
+    expect(screen.getByRole('link', { name: 'Planche 05, cases' })).toHaveAttribute('aria-current', 'page');
+
+    await userEvent.click(screen.getByRole('button', { name: /Passer la main/ }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Moi/ }));
+    await waitFor(() => expect(api.updatePage).toHaveBeenCalledWith('pg1', { assigneeIds: ['me'] }));
+    expect(reload).toHaveBeenCalled();
+  });
+
+  // ── Studio 2B « Scénario · chapitre N » — the same editor bound to the chapter's continuous scenario ──
+  it('chapter mode: prose (no case button), chapter-keyed saves + comments, « Corriger » needs a planche', async () => {
+    (api.autosaveChapterScenario as ReturnType<typeof vi.fn>).mockResolvedValue({ savedAt: 'now', materialized: null });
+    (api.addChapterScenarioComment as ReturnType<typeof vi.fn>).mockResolvedValue(mkComment({ id: 'cc', text: 'Plus de pluie ?' }));
+    const { container } = render(
+      <EditorLoaded
+        slug="lames"
+        target={{ kind: 'chapter', chapterId: 'c2' }}
+        initial={{ ...makeDoc({ asset: { id: 'a-ch', filename: 'scenario-chapitre-2.html', currentVersion: 1 }, documentId: 'doc-ch' }) }}
+        account={{ id: 'me', displayName: 'Moi', role: 'utilisateur' }}
+      />,
+    );
+    await waitFor(() => expect(providerHolder.current).toBeTruthy());
+    const doc = screen.getByRole('group', { name: 'Document' });
+    expect(within(doc).getByText('chapitre 2').closest('.ep-ed-switch-item')).toHaveAttribute('aria-current', 'page');
+    expect(container.querySelector('.ep-ed--chapter')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '＋ Ajouter une case' })).not.toBeInTheDocument();
+    expect(screen.getByText('Le scénario complet du chapitre, 3 mots.')).toBeInTheDocument();
+
+    // A comment goes to the chapter route; « Corriger » stays off (a correction is filed on a planche).
+    await userEvent.type(screen.getByLabelText('Ajouter un commentaire'), 'Plus de pluie ?');
+    await userEvent.click(screen.getByRole('button', { name: 'Commenter' }));
+    expect(api.addChapterScenarioComment).toHaveBeenCalledWith('c2', 1, { text: 'Plus de pluie ?' });
+    expect(screen.getByRole('button', { name: 'Corriger' })).toBeDisabled();
+
+    // The idle compaction targets the chapter document, never a page route.
+    act(() => editorHandlers['update']?.());
+    await waitFor(() => expect(api.autosaveChapterScenario).toHaveBeenCalledWith('c2', expect.objectContaining({ html: expect.any(String) })), { timeout: 8000 });
+    expect(api.autosaveEditorDocument).not.toHaveBeenCalled();
+  }, 12000);
+
+  // Owner 2026-12-13 — the comment list and the composer share the panel's height: the bar on the
+  // composer's top edge sizes the writing area (Arrow up grows it), remembered per screen.
+  it('the composer has a height splitter; the novel manuscript keeps its own panel sizes', async () => {
+    localStorage.clear();
+    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 } }));
+    const bar = screen.getByRole('separator', { name: 'Redimensionner la zone de commentaire' });
+    expect(bar).toHaveAttribute('aria-orientation', 'horizontal');
+    fireEvent.keyDown(bar, { key: 'ArrowUp' });
+    expect(bar).toHaveAttribute('aria-valuenow', '72');
+    expect(localStorage.getItem('ep-studio-size:editeur-composer')).toBe('72');
+  });
+
+  it('a novel chapter sizes its rail and comments panel under its own keys', async () => {
+    localStorage.clear();
+    render(
+      <EditorLoaded
+        slug="onze"
+        target={{ kind: 'chapter', chapterId: 'c4' }}
+        initial={{ ...makeDoc({ asset: { id: 'a-ch', filename: 'chapitre-4.html', currentVersion: 1 }, documentId: 'doc-ch' }) }}
+        account={{ id: 'me', displayName: 'Moi', role: 'utilisateur' }}
+        novel={{ chapterNumber: 4, chapterTitle: 'Le fond du bassin', rail: <nav>rail</nav>, bar: () => null, onInsertIllustration: () => {} }}
+      />,
+    );
+    await waitFor(() => expect(providerHolder.current).toBeTruthy());
+    const rail = screen.getByRole('separator', { name: 'Redimensionner la liste des chapitres' });
+    expect(rail).toHaveAttribute('aria-valuenow', '212');
+    fireEvent.keyDown(rail, { key: 'ArrowRight' });
+    expect(localStorage.getItem('ep-studio-size:novel-left')).toBe('228');
+    expect(screen.getByRole('separator', { name: 'Redimensionner le panneau des commentaires' })).toHaveAttribute('aria-valuenow', '268');
+  });
 
   // ── CS-22 — the composer ships the durable relative anchors alongside the absolute pair ──
   describe('CS-22 durable anchors on create', () => {
@@ -1016,7 +1193,7 @@ describe('EditorClient (Éditeur shell)', () => {
       expect(encodeAnchor).toHaveBeenCalledWith(fakeEditor.state, 4, 12);
       await userEvent.type(screen.getByLabelText('Commenter la sélection'), 'À revoir');
       (api.addCaseComment as ReturnType<typeof vi.fn>).mockResolvedValue(mkComment());
-      await userEvent.click(screen.getByRole('button', { name: '＋ Commentaire' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Commenter' }));
       expect(api.addCaseComment).toHaveBeenCalledWith(
         'pg1',
         1,
@@ -1031,7 +1208,7 @@ describe('EditorClient (Éditeur shell)', () => {
       selectRange();
       await userEvent.type(screen.getByLabelText('Commenter la sélection'), 'À revoir');
       (api.addCaseComment as ReturnType<typeof vi.fn>).mockResolvedValue(mkComment());
-      await userEvent.click(screen.getByRole('button', { name: '＋ Commentaire' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Commenter' }));
       expect(api.addCaseComment).toHaveBeenCalledWith('pg1', 1, { text: 'À revoir', anchorFrom: 4, anchorTo: 12, quote: 'sous la pluie' }, undefined);
     });
 
@@ -1040,7 +1217,7 @@ describe('EditorClient (Éditeur shell)', () => {
       selectRange();
       await userEvent.type(screen.getByLabelText('Commenter la sélection'), 'Reformuler');
       (api.createCorrection as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'corr-1' });
-      await userEvent.click(screen.getByRole('button', { name: 'Demander une correction' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Corriger' }));
       expect(api.createCorrection).toHaveBeenCalledWith(
         'pg1',
         expect.objectContaining({

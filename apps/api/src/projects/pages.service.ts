@@ -1,27 +1,38 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
   AssetType,
   CreatePageRequest,
   PageDetailResponse,
   PageStage,
+  RelayEventItem,
+  RelayJournalResponse,
+  RelayKind,
   UpdatePageRequest,
   UpdatePageStageRequest,
   WorkspacePage,
 } from '@encre-et-plume/shared';
-import { PAGE_FILE_TAGS, PAGE_STAGES } from '@encre-et-plume/shared';
+import { PAGE_FILE_TAGS, PAGE_KINDS, PAGE_STAGES, RELAY_PAGE_SIZE } from '@encre-et-plume/shared';
+import { holderChange, recordRelay } from './relay';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_SELECT, assertCanWrite, canManageProject } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject } from './members.service';
 import { OPEN_CORRECTION_STATUS, countOpenCorrections, openTypesAgainstCurrent, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
 
 const STAGES = new Set<string>(PAGE_STAGES);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** 2C « Relancer » — one nudge per planche per hour. */
+const NUDGE_COOLDOWN_MS = 60 * 60 * 1000;
 const FILE_TAGS = new Set<string>(PAGE_FILE_TAGS);
 
 /** Shared Prisma include feeding every enriched WorkspacePage (board list, create, update, stage). */
+/** « La main » is the FIRST assignee (Studio rework D3), so "first" must be deterministic: earliest
+ *  assignment, then account id for rows written together. */
+const ASSIGNEE_ORDER = [{ assignedAt: 'asc' as const }, { userId: 'asc' as const }];
+
 export const WORKSPACE_PAGE_INCLUDE = {
   labels: { include: { label: true } },
-  assignees: { include: { user: { select: { id: true, displayName: true, avatar: true } } } },
+  assignees: { orderBy: ASSIGNEE_ORDER, include: { user: { select: { id: true, displayName: true, avatar: true } } } },
   checklistItems: { select: { done: true } },
   // CS-3 assets linked to this card → derived linkedFiles (badge/chips/sections). Via the 2026-07-14
   // AssetPageLink join (indexed on pageId); no N+1.
@@ -31,6 +42,7 @@ export const WORKSPACE_PAGE_INCLUDE = {
         select: {
           id: true,
           type: true,
+          kind: true,
           filename: true,
           currentVersion: true,
           // CS-20 D-5 — the handoff OFFER's signal: an editor draft newer than the head version means
@@ -56,6 +68,7 @@ type PageRow = {
   chapterId: string;
   title: string;
   stage: PageStage;
+  kind?: string;
   position?: number;
   fileTags: string[];
   linkedFileIds: string[];
@@ -68,6 +81,7 @@ type PageRow = {
     asset: {
       id: string;
       type: AssetType;
+      kind?: string | null;
       filename: string;
       currentVersion: number;
       scenarioDoc?: { updatedAt: Date; versionedAt?: Date | null } | null;
@@ -104,10 +118,11 @@ export function toWorkspacePage(p: PageRow): WorkspacePage {
     chapterId: p.chapterId,
     title: p.title,
     stage: p.stage,
+    kind: (p.kind ?? 'simple') as WorkspacePage['kind'],
     position: p.position ?? 0,
     fileTags: p.fileTags as WorkspacePage['fileTags'],
     linkedFileIds: p.linkedFileIds,
-    linkedFiles: (p.assetLinks ?? []).map(({ asset: a }) => ({ assetId: a.id, type: a.type, filename: a.filename, version: a.currentVersion })),
+    linkedFiles: (p.assetLinks ?? []).map(({ asset: a }) => ({ assetId: a.id, type: a.type, kind: a.kind ?? null, filename: a.filename, version: a.currentVersion })),
     dueDate: toDateOnly(p.dueDate),
     labels: (p.labels ?? []).map((l) => ({ id: l.label.id, name: l.label.name, color: l.label.color })),
     assignees: (p.assignees ?? []).map((a) => ({ accountId: a.user.id, displayName: a.user.displayName, avatar: a.user.avatar })),
@@ -211,6 +226,9 @@ export class PagesService {
     if (body.fileTags && body.fileTags.some((t) => !FILE_TAGS.has(t))) {
       throw new BadRequestException('Type de fichier invalide');
     }
+    if (body.kind !== undefined && !(PAGE_KINDS as readonly string[]).includes(body.kind)) {
+      throw new BadRequestException('Type de page invalide');
+    }
     // R2-5 — moving a card between chapters reuses THIS route (no parallel "move" endpoint). The
     // target must belong to the same work/project, and clearing the chapter is refused outright:
     // under R2-1d a chapterless card is not a representable state (the column is NOT NULL).
@@ -221,6 +239,7 @@ export class PagesService {
     if (body.title !== undefined) data.title = body.title;
     if (body.chapterId !== undefined) data.chapterId = body.chapterId;
     if (body.fileTags !== undefined) data.fileTags = body.fileTags;
+    if (body.kind !== undefined) data.kind = body.kind;
     if (body.description !== undefined) data.description = body.description;
     if (body.dueDate !== undefined) data.dueDate = this.parseDueDate(body.dueDate);
 
@@ -251,6 +270,11 @@ export class PagesService {
         await tx.pageAssignee.deleteMany({ where: { pageId } });
         if (body.assigneeIds.length > 0) {
           await tx.pageAssignee.createMany({ data: body.assigneeIds.map((userId) => ({ pageId, userId })) });
+        }
+        // 2C — a change of holder (« la main ») lands in the relay journal, in the same transaction.
+        const change = holderChange(accountId, page.assignees.map((a) => a.userId), body.assigneeIds);
+        if (change) {
+          await recordRelay(tx, { projectId: page.projectId, pageId, chapterId: destChapterId, actorId: accountId, ...change });
         }
       }
       // Slot order of the DESTINATION chapter, this card removed — where it is about to be spliced
@@ -296,9 +320,9 @@ export class PagesService {
     const page = await this.prisma.page.findUnique({
       where: { id: pageId },
       include: {
-        project: { select: { ownerId: true, visibility: true, work: { select: { creators: { select: { accountId: true } } } } } },
+        project: { select: { ownerId: true, visibility: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
         labels: { include: { label: true } },
-        assignees: { include: { user: { select: { id: true, displayName: true, avatar: true } } } },
+        assignees: { orderBy: ASSIGNEE_ORDER, include: { user: { select: { id: true, displayName: true, avatar: true } } } },
         checklistItems: { orderBy: { order: 'asc' } },
         comments: {
           orderBy: { createdAt: 'asc' },
@@ -403,7 +427,14 @@ export class PagesService {
       }
     }
 
-    const updated = await this.prisma.page.update({ where: { id: pageId }, data, include: WORKSPACE_PAGE_INCLUDE });
+    const updated = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.page.update({ where: { id: pageId }, data, include: WORKSPACE_PAGE_INCLUDE });
+      // 2C — every real stage move is a relay event (a no-op move to the same stage is not).
+      if (stage !== page.stage) {
+        await recordRelay(tx, { projectId: page.projectId, pageId, chapterId: page.chapterId, actorId: accountId, kind: 'stage', stage });
+      }
+      return row;
+    });
 
     // F-5 side effect (best-effort — never fails the request): notify the OTHER members that a page
     // moved into Corrections. Full correction-note flow is CS-5; this is just the required notification.
@@ -427,6 +458,83 @@ export class PagesService {
       }
     }
     return toWorkspacePage(updated as PageRow);
+  }
+
+  /**
+   * 2C « Journal du relais » — newest first, RELAY_PAGE_SIZE per page (cursor = the last event id),
+   * members only. Names ride the same read (relation select, batched — no per-event lookup).
+   * `heldSince` (« DEPUIS ») is each planche's latest handoff/take: one GROUP BY, no per-page query.
+   */
+  async listRelay(accountId: string, slug: string, opts: { chapterId?: string; cursor?: string }): Promise<RelayJournalResponse> {
+    // Both land in a uuid column: a malformed value is a 400 here, not a Postgres cast error (500).
+    if (opts.chapterId && !UUID_RE.test(opts.chapterId)) throw new BadRequestException('Chapitre invalide');
+    if (opts.cursor && !UUID_RE.test(opts.cursor)) throw new BadRequestException('Curseur invalide');
+    const project = await this.resolveMemberProject(accountId, slug);
+    const where = { projectId: project.id, ...(opts.chapterId ? { chapterId: opts.chapterId } : {}) };
+
+    const [rows, held] = await Promise.all([
+      this.prisma.relayEvent.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: RELAY_PAGE_SIZE + 1,
+        ...(opts.cursor ? { cursor: { id: opts.cursor }, skip: 1 } : {}),
+        include: { actor: { select: { displayName: true } }, to: { select: { displayName: true } } },
+      }),
+      this.prisma.relayEvent.groupBy({
+        by: ['pageId'],
+        where: { ...where, kind: { in: ['handoff', 'take'] }, pageId: { not: null } },
+        _max: { createdAt: true },
+      }),
+    ]);
+
+    const page = rows.slice(0, RELAY_PAGE_SIZE);
+    const events: RelayEventItem[] = page.map((r) => ({
+      id: r.id,
+      kind: r.kind as RelayKind,
+      pageId: r.pageId,
+      chapterId: r.chapterId,
+      actorId: r.actorId,
+      actorName: r.actor?.displayName ?? null,
+      toId: r.toId,
+      toName: r.to?.displayName ?? null,
+      stage: (r.stage as PageStage | null) ?? null,
+      note: r.note,
+      createdAt: r.createdAt.toISOString(),
+    }));
+    const heldSince: Record<string, string> = {};
+    for (const h of held) if (h.pageId && h._max.createdAt) heldSince[h.pageId] = h._max.createdAt.toISOString();
+    return { events, nextCursor: rows.length > RELAY_PAGE_SIZE ? page[page.length - 1]!.id : null, heldSince };
+  }
+
+  /**
+   * 2C « Relancer » — an F-5 reminder to the planche's holder (« la main » = first assignee), journaled
+   * as a `nudge`. Members only (a nudge writes nothing on the planche). 409 when nobody else holds it;
+   * 429 when the same planche was nudged in the last hour.
+   * ponytail: check-then-insert, so two simultaneous nudges can both pass — harmless (two reminders);
+   * a unique (pageId, hour bucket) would close it if it ever matters.
+   */
+  async nudge(accountId: string, pageId: string): Promise<void> {
+    const page = await this.loadMemberPage(accountId, pageId);
+    const holderId = page.assignees[0]?.userId;
+    if (!holderId || holderId === accountId) throw new ConflictException('Personne d’autre n’a la main sur cette planche.');
+    const recent = await this.prisma.relayEvent.findFirst({
+      where: { pageId, kind: 'nudge', createdAt: { gte: new Date(Date.now() - NUDGE_COOLDOWN_MS) } },
+      select: { id: true },
+    });
+    if (recent) throw new HttpException('Cette planche a déjà été relancée il y a moins d’une heure.', HttpStatus.TOO_MANY_REQUESTS);
+
+    await recordRelay(this.prisma, { projectId: page.projectId, pageId, chapterId: page.chapterId, actorId: accountId, toId: holderId, kind: 'nudge' });
+    try {
+      await this.notifications.create({
+        recipientId: holderId,
+        type: 'project_activity',
+        refId: page.projectId,
+        sourceUserId: accountId,
+        message: `On vous relance sur « ${page.title} »`,
+      });
+    } catch (e) {
+      this.logger.error(`2C nudge notify failed for ${holderId}: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -476,8 +584,8 @@ export class PagesService {
       include: {
         // CS-10: the group columns ride along so the write resolver can gate. One shared select
         // constant — the whole B-2/B-4 bug class started as a select that omitted these.
-        project: { include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } } },
-        assignees: { select: { userId: true } },
+        project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
+        assignees: { orderBy: ASSIGNEE_ORDER, select: { userId: true } },
         // CS-20: the card's scenario assets (for the handoff stamp) and the pinned asset's head (for
         // the acknowledge) ride along on the resolver's ONE read. Deliberately not two extra queries
         // on the stage path: `PATCH /pages/:id/stage` is answered optimistically by the board, and a
@@ -518,13 +626,19 @@ export class PagesService {
 
   /** WRITE resolver for the by-slug card routes (createPage): membership AND « Écriture ». */
   private async resolveWritableProject(accountId: string, slug: string) {
+    const project = await this.resolveMemberProject(accountId, slug);
+    assertCanWrite(project, accountId);
+    return project;
+  }
+
+  /** READ resolver for the by-slug routes (the relay journal): 404 unknown, 403 non-member. */
+  private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
       where: { slug },
-      include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } },
+      include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');
     if (!isMemberOf(project, accountId)) throw new ForbiddenException('Réservé aux membres du projet');
-    assertCanWrite(project, accountId);
     return project;
   }
 
@@ -570,8 +684,8 @@ export class PagesService {
         this.logger.error(`CS-2 assignee notify failed for ${recipientId}: ${(e as Error).message}`);
       }
     };
-    for (const id of diff.added) await send(id, `Vous avez été assigné·e à « ${title} »`);
-    for (const id of diff.removed) await send(id, `Vous avez été retiré·e de « ${title} »`);
+    for (const id of diff.added) await send(id, `Nouvelle assignation : « ${title} »`);
+    for (const id of diff.removed) await send(id, `Assignation retirée : « ${title} »`);
   }
 
   private assertStage(stage: string): PageStage {

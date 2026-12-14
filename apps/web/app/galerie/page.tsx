@@ -4,7 +4,7 @@
 import { Suspense } from 'react';
 import GalerieClient from '../../components/galerie/GalerieClient';
 
-export const metadata = { title: 'Galerie — Encre & Plume' };
+export const metadata = { title: 'Galerie' };
 
 export default function GaleriePage() {
   return (

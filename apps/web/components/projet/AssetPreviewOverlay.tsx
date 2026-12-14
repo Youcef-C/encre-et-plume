@@ -76,7 +76,7 @@ export default function AssetPreviewOverlay({ assetId, filename, version, correc
             <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>v{version}</div>
           </div>
           {correctionsHref && (
-            <Link href={correctionsHref} className="ep-btn-secondary" style={dlLink} aria-label={`Corrections — ${filename}`}>
+            <Link href={correctionsHref} className="ep-btn-secondary" style={dlLink} aria-label={`Corrections, ${filename}`}>
               <WarningIcon size={15} /> Corrections
             </Link>
           )}
@@ -107,7 +107,7 @@ export default function AssetPreviewOverlay({ assetId, filename, version, correc
             <img
               src={preview.url}
               alt={filename}
-              style={{ margin: 'auto', maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', border: '3px solid var(--ink)' }}
+              style={{ margin: 'auto', maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', border: '1px solid var(--line)' }}
             />
           ) : preview.mode === 'pdf' ? (
             <div style={pdfWrap}>
@@ -118,11 +118,11 @@ export default function AssetPreviewOverlay({ assetId, filename, version, correc
               <iframe
                 src={preview.url}
                 title={filename}
-                style={{ flex: 1, width: '100%', minHeight: 0, border: '3px solid var(--ink)', background: '#fff' }}
+                style={{ flex: 1, width: '100%', minHeight: 0, border: '1px solid var(--line)', background: '#fff' }}
               />
               <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '10px 0 0', textAlign: 'center' }}>
                 Le PDF ne s’affiche pas ?{' '}
-                <a href={preview.url} target="_blank" rel="noreferrer" style={{ color: 'var(--accent)', fontWeight: 700 }}>
+                <a href={preview.url} target="_blank" rel="noreferrer" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
                   Ouvrir dans un nouvel onglet →
                 </a>
               </p>
@@ -171,9 +171,9 @@ const panel: React.CSSProperties = {
   width: 'min(920px, 100%)',
   height: 'min(88vh, 100%)',
   background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 12,
-  boxShadow: '7px 7px 0 var(--shadow)',
+  border: '1px solid var(--line)',
+  borderRadius: 4,
+  boxShadow: 'none',
   display: 'flex',
   flexDirection: 'column',
   overflow: 'hidden',
@@ -185,7 +185,7 @@ const header: React.CSSProperties = {
   alignItems: 'center',
   gap: 12,
   padding: '12px 16px',
-  borderBottom: '3px solid var(--ink)',
+  borderBottom: '1px solid var(--line)',
 };
 
 const body: React.CSSProperties = {
@@ -221,8 +221,8 @@ const textDoc: React.CSSProperties = {
   maxWidth: 720,
   margin: '0 auto',
   background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '18px 20px',
   fontSize: 14,
   lineHeight: 1.7,
@@ -237,8 +237,8 @@ const htmlDoc: React.CSSProperties = {
   maxWidth: 760,
   margin: '0 auto',
   background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '24px 28px',
   fontSize: 15,
   lineHeight: 1.75,
@@ -251,8 +251,8 @@ const dlLink: React.CSSProperties = {
   gap: 6,
   fontSize: 13,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '7px 12px',
   textDecoration: 'none',
   minHeight: 40,
@@ -275,8 +275,8 @@ const closeBtn: React.CSSProperties = {
 const retryBtn: React.CSSProperties = {
   fontSize: 13,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '8px 16px',
   cursor: 'pointer',
   fontFamily: 'inherit',

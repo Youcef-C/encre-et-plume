@@ -1,173 +1,67 @@
 'use client';
 
-// DR-2 FE-4 — "Filtrer" sidebar. Replica of prototype DÉCOUVRIR lines 498-553.
+// DR-2 FE-4 — "Filtrer" sidebar. Replica of the redesign DÉCOUVRIR aside (Plateforme - Ecrans, p1):
+// search field, GENRE / STATUT / PUBLIC checklists, ÉTIQUETTES genre field, « Tout effacer ».
 //
-// Round 2 (2026-07-03, user-revised — overrides the prototype's drawn facets, see plan.md §8
-// R2-4): controlled, immediate-apply sidebar (no more draft + "Appliquer les filtres" button).
-// Every interaction calls `onChange(next)` directly; `onReset()` resets to EMPTY_FILTERS.
-// TRIER moved to a native <select> at the very top; search auto-applies debounced; GENRE is now
-// a full-vocabulary searchbar-to-add-tags picker (GenreSuggestInput + GenreChip, same as the
-// profile page); THÈMES is gone; LANGUE drops "Traduit".
-// Round 2b: PUBLIC reverted to multi-select — "Tous public" clears both, "Mature"/"+18" toggle
-// independently (both selectable at once), matching FORMAT/LANGUE's OR-within semantics.
-import { useEffect, useRef, useState } from 'react';
+// Controlled, immediate-apply (round 2): every interaction calls `onChange(next)`; `onReset()` resets
+// to EMPTY_FILTERS. Search auto-applies debounced.
+// Redesign deviations (recorded in the report): no per-option counts (the API returns none); STATUT
+// has no « En pause » (no such status); PUBLIC keeps the real facets (Tout public / Mature / 18+, not
+// 12+ / 16+); FORMAT, LONGUEUR and LANGUE stay as extra groups in the same checklist style; the sort
+// moved to the « Trier » menu in the catalogue header. Single-select facets (statut, longueur) are
+// exclusive checkboxes: ticking one replaces the other, ticking the checked one clears it.
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   catalogGenreLabel,
   CATALOG_FORMATS,
   CATALOG_LANGUAGES,
-  CATALOG_STATUTS,
   CATALOG_LONGUEURS,
-  CATALOG_TRIS,
   CATALOG_PUBLICS,
   resolveGenreId,
   type CatalogQuery,
+  type CatalogStatut,
 } from '@encre-et-plume/shared';
-import { STATUT_LABELS, LONGUEUR_LABELS, TRI_LABELS, PUBLIC_LABELS, PUBLIC_ALL_LABEL } from '../../lib/catalog';
-import { SearchIcon, CheckIcon, CircleIcon, CircleDotIcon } from '../icons';
+import { STATUT_LABELS, LONGUEUR_LABELS, PUBLIC_LABELS, PUBLIC_ALL_LABEL } from '../../lib/catalog';
 import GenreSuggestInput from '../GenreSuggestInput';
 import GenreChip from '../GenreChip';
-import OnBrandSelect from '../form/OnBrandSelect';
+import OnBrandCheckbox from '../form/OnBrandCheckbox';
 
 const SEARCH_DEBOUNCE_MS = 350;
+
+/** The GENRE checklist the redesign draws; every other vocabulary genre goes through ÉTIQUETTES. */
+const LISTED_GENRES = ['seinen', 'shonen', 'josei', 'slice-of-life'] as const;
+/** Redesign order: « En cours » first. */
+const STATUT_ORDER: CatalogStatut[] = ['en-cours', 'complete'];
 
 function toggle<T>(list: T[], value: T): T[] {
   return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
 }
 
-function ChipToggle({ label, selected, small, onClick }: { label: string; selected: boolean; small?: boolean; onClick: () => void }) {
+function Group({ title, last, children }: { title: string; last?: boolean; children: ReactNode }) {
   return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className="ep-chip-toggle"
+    <div
+      role="group"
+      aria-label={title}
       style={{
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 4,
-        fontSize: small ? 12 : 13,
-        fontWeight: selected ? 700 : 500,
-        background: selected ? 'var(--accent)' : 'var(--card)',
-        color: selected ? '#fff' : 'var(--ink)',
-        border: '2px solid var(--ink)',
-        borderRadius: 5,
-        padding: selected ? '3px 11px 3px 8px' : '3px 11px',
-        cursor: 'pointer',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        borderBottom: last ? undefined : '1px solid var(--line)',
+        paddingBottom: last ? undefined : 14,
       }}
     >
-      {selected && <CheckIcon size={12} />}
-      {label}
-    </button>
-  );
-}
-
-function ChipGroup<T extends string>({
-  title,
-  hint,
-  options,
-  labels,
-  values,
-  onChange,
-  small,
-}: {
-  title: string;
-  hint?: string;
-  options: readonly T[];
-  labels: (v: T) => string;
-  values: T[];
-  onChange: (next: T[]) => void;
-  small?: boolean;
-}) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.05em', marginBottom: 9 }}>
-        {title.toUpperCase()}
-        {hint && <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}> · {hint}</span>}
+      <div className="ep-label" style={{ marginBottom: 0 }}>
+        {title}
       </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-        {options.map((opt) => (
-          <ChipToggle
-            key={opt}
-            label={labels(opt)}
-            selected={values.includes(opt)}
-            small={small}
-            onClick={() => onChange(toggle(values, opt))}
-          />
-        ))}
+      <div className="ep-decouvrir-options" style={{ fontSize: 12 }}>
+        {children}
       </div>
     </div>
   );
 }
 
-/** PUBLIC group: "Tous public" clears the whole array; the other options toggle independently
- * (multi-select, round 2b) — not a generic ChipGroup because of that leading clear-all chip. */
-function PublicChipGroup<T extends string>({
-  options,
-  labels,
-  values,
-  onChange,
-}: {
-  options: readonly T[];
-  labels: (v: T) => string;
-  values: T[];
-  onChange: (next: T[]) => void;
-}) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.05em', marginBottom: 9 }}>
-        PUBLIC
-      </div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-        <ChipToggle label={PUBLIC_ALL_LABEL} selected={values.length === 0} onClick={() => onChange([])} />
-        {options.map((opt) => (
-          <ChipToggle key={opt} label={labels(opt)} selected={values.includes(opt)} onClick={() => onChange(toggle(values, opt))} />
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function RadioGroup<T extends string>({
-  legend,
-  name,
-  options,
-  labels,
-  value,
-  onChange,
-}: {
-  legend: string;
-  name: string;
-  options: readonly T[];
-  labels: (v: T) => string;
-  value: T | undefined;
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div style={{ marginBottom: 18 }}>
-      <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.05em', marginBottom: 9 }}>
-        {legend.toUpperCase()}
-      </div>
-      <div role="radiogroup" aria-label={legend} style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 14, fontWeight: 500 }}>
-        {options.map((opt) => {
-          const checked = value === opt;
-          return (
-            <label key={opt} style={{ display: 'flex', alignItems: 'center', gap: 7, cursor: 'pointer' }}>
-              <input
-                type="radio"
-                name={name}
-                value={opt}
-                checked={checked}
-                onChange={() => onChange(opt)}
-                style={{ position: 'absolute', width: 1, height: 1, opacity: 0 }}
-              />
-              {checked ? <CircleDotIcon size={16} style={{ color: 'var(--accent)' }} /> : <CircleIcon size={16} style={{ color: 'var(--ink2)' }} />}
-              <span style={{ color: checked ? 'var(--accent)' : 'var(--ink2)', fontWeight: checked ? 700 : 500 }}>{labels(opt)}</span>
-            </label>
-          );
-        })}
-      </div>
-    </div>
-  );
+function Check({ label, checked, onToggle }: { label: string; checked: boolean; onToggle: () => void }) {
+  return <OnBrandCheckbox label={label} checked={checked} onChange={onToggle} style={{ width: '100%' }} />;
 }
 
 export default function FilterSidebar({
@@ -183,7 +77,7 @@ export default function FilterSidebar({
   const filtersRef = useRef(filters);
   filtersRef.current = filters;
 
-  // Resync local search text when filters.q changes externally (back/forward nav, Réinitialiser).
+  // Resync local search text when filters.q changes externally (back/forward nav, Tout effacer).
   useEffect(() => {
     setSearchText(filters.q ?? '');
   }, [filters.q]);
@@ -212,135 +106,138 @@ export default function FilterSidebar({
     apply({ genre: filters.genre.filter((g) => g !== id) });
   }
 
+  const tagGenres = filters.genre.filter((id) => !(LISTED_GENRES as readonly string[]).includes(id));
+
   return (
     <aside
-      className="ep-catalog-sidebar"
+      className="ep-decouvrir-sidebar"
       style={{
-        width: 212,
-        flex: 'none',
-        position: 'sticky',
-        top: 88,
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 10,
-        boxShadow: '5px 5px 0 var(--shadow)',
-        padding: 16,
+        flexShrink: 0,
+        background: 'var(--surface)',
+        borderRadius: 4,
+        padding: 18,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 14,
       }}
     >
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 22, textTransform: 'uppercase' }}>Filtrer</div>
-        <button
-          type="button"
-          onClick={onReset}
-          style={{ fontSize: 11, fontWeight: 700, color: 'var(--accent)', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-        >
-          Réinitialiser
-        </button>
-      </div>
+      <div style={{ fontFamily: 'var(--font-display)', fontSize: 20, textTransform: 'uppercase' }}>Filtrer</div>
+      <input
+        className="ep-input"
+        aria-label="Titre, auteur…"
+        placeholder="Titre, auteur…"
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        style={{ fontSize: 12 }}
+      />
 
-      <div style={{ marginBottom: 16 }}>
-        <label htmlFor="catalog-tri" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.05em', display: 'block', marginBottom: 9 }}>
-          Trier
-        </label>
-        <OnBrandSelect
-          id="catalog-tri"
-          aria-label="Trier"
-          value={filters.tri}
-          onChange={(e) => apply({ tri: e.target.value as CatalogQuery['tri'] })}
-        >
-          {CATALOG_TRIS.map((tri) => (
-            <option key={tri} value={tri}>
-              {TRI_LABELS[tri]}
-            </option>
+      <div className="ep-decouvrir-groups" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <Group title="Genre">
+          {LISTED_GENRES.map((id) => (
+            <Check
+              key={id}
+              label={catalogGenreLabel(id)}
+              checked={filters.genre.includes(id)}
+              onToggle={() => apply({ genre: toggle(filters.genre, id) })}
+            />
           ))}
-        </OnBrandSelect>
+        </Group>
+
+        <Group title="Statut">
+          {STATUT_ORDER.map((statut) => (
+            <Check
+              key={statut}
+              label={STATUT_LABELS[statut]}
+              checked={filters.statut === statut}
+              onToggle={() => apply({ statut: filters.statut === statut ? undefined : statut })}
+            />
+          ))}
+        </Group>
+
+        <Group title="Public">
+          {/* "Tout public" = nothing selected; ticking it clears the PUBLIC facet (round 2b). */}
+          <Check label={PUBLIC_ALL_LABEL} checked={filters.public.length === 0} onToggle={() => apply({ public: [] })} />
+          {CATALOG_PUBLICS.map((pub) => (
+            <Check
+              key={pub}
+              label={PUBLIC_LABELS[pub]}
+              checked={filters.public.includes(pub)}
+              onToggle={() => apply({ public: toggle(filters.public, pub) })}
+            />
+          ))}
+        </Group>
+
+        <Group title="Format">
+          {CATALOG_FORMATS.map((format) => (
+            <Check
+              key={format}
+              label={format}
+              checked={filters.format.includes(format)}
+              onToggle={() => apply({ format: toggle(filters.format, format) })}
+            />
+          ))}
+        </Group>
+
+        <Group title="Longueur">
+          {CATALOG_LONGUEURS.map((longueur) => (
+            <Check
+              key={longueur}
+              label={LONGUEUR_LABELS[longueur]}
+              checked={filters.longueur === longueur}
+              onToggle={() => apply({ longueur: filters.longueur === longueur ? undefined : longueur })}
+            />
+          ))}
+        </Group>
+
+        <Group title="Langue">
+          {CATALOG_LANGUAGES.map((langue) => (
+            <Check
+              key={langue}
+              label={langue}
+              checked={filters.langue.includes(langue)}
+              onToggle={() => apply({ langue: toggle(filters.langue, langue) })}
+            />
+          ))}
+        </Group>
+
+        <Group title="Étiquettes" last>
+          {tagGenres.length > 0 && (
+            <div className="ep-decouvrir-span" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {tagGenres.map((id) => (
+                <GenreChip key={id} label={catalogGenreLabel(id)} onRemove={() => removeGenre(id)} />
+              ))}
+            </div>
+          )}
+          <div className="ep-decouvrir-span ep-decouvrir-genre-field">
+            <GenreSuggestInput
+              ariaLabel="Ajouter un genre"
+              placeholder="Genre…"
+              autoFocus={false}
+              onCancel={() => {}}
+              onAdd={addGenre}
+              onRemoveLast={() => tagGenres.length > 0 && removeGenre(tagGenres[tagGenres.length - 1])}
+            />
+          </div>
+        </Group>
       </div>
 
-      <div
+      <button
+        type="button"
+        onClick={onReset}
         style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 7,
-          fontSize: 13,
-          color: 'var(--ink2)',
-          background: 'var(--paper)',
-          border: '2px solid var(--ink)',
-          borderRadius: 6,
-          padding: '7px 11px',
-          marginBottom: 16,
-          fontWeight: 500,
+          textAlign: 'center',
+          fontSize: 12,
+          fontWeight: 700,
+          color: 'var(--muted)',
+          padding: 8,
+          background: 'none',
+          border: 'none',
+          cursor: 'pointer',
+          fontFamily: 'inherit',
         }}
       >
-        <SearchIcon size={14} />
-        <input
-          aria-label="Titre, auteur…"
-          placeholder="Titre, auteur…"
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          style={{ border: 'none', background: 'none', outline: 'none', width: '100%', fontSize: 13, color: 'inherit', font: 'inherit' }}
-        />
-      </div>
-
-      <div style={{ marginBottom: 18 }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', letterSpacing: '.05em', marginBottom: 9 }}>
-          GENRE <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>· plusieurs</span>
-        </div>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-          {filters.genre.map((id) => (
-            <GenreChip key={id} label={catalogGenreLabel(id)} onRemove={() => removeGenre(id)} />
-          ))}
-          <GenreSuggestInput
-            ariaLabel="Ajouter un genre"
-            placeholder="Genre…"
-            onCancel={() => {}}
-            onAdd={addGenre}
-            onRemoveLast={() => filters.genre.length > 0 && removeGenre(filters.genre[filters.genre.length - 1])}
-          />
-        </div>
-      </div>
-
-      <RadioGroup
-        legend="Statut"
-        name="statut"
-        options={CATALOG_STATUTS}
-        labels={(v) => STATUT_LABELS[v]}
-        value={filters.statut}
-        onChange={(statut) => apply({ statut })}
-      />
-
-      <ChipGroup
-        title="Format"
-        hint="plusieurs"
-        options={CATALOG_FORMATS}
-        labels={(v) => v}
-        values={filters.format}
-        onChange={(format) => apply({ format })}
-      />
-
-      <PublicChipGroup
-        options={CATALOG_PUBLICS}
-        labels={(v) => PUBLIC_LABELS[v]}
-        values={filters.public}
-        onChange={(pub) => apply({ public: pub })}
-      />
-
-      <RadioGroup
-        legend="Longueur"
-        name="longueur"
-        options={CATALOG_LONGUEURS}
-        labels={(v) => LONGUEUR_LABELS[v]}
-        value={filters.longueur}
-        onChange={(longueur) => apply({ longueur })}
-      />
-
-      <ChipGroup
-        title="Langue"
-        hint="plusieurs"
-        options={CATALOG_LANGUAGES}
-        labels={(v) => v}
-        values={filters.langue}
-        onChange={(langue) => apply({ langue })}
-      />
+        Tout effacer
+      </button>
     </aside>
   );
 }

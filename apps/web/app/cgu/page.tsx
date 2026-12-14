@@ -8,14 +8,14 @@ import { getLegalDocument } from '../../lib/api';
 import LegalPage from '../../components/LegalPage';
 
 export const metadata: Metadata = {
-  title: "Conditions générales d'utilisation — Encre & Plume",
+  title: "Conditions générales d'utilisation",
 };
 
 export default async function CguPage() {
   try {
     const doc = await getLegalDocument('cgu');
-    return <LegalPage doc={doc} />;
+    return <LegalPage kind="cgu" doc={doc} />;
   } catch {
-    return <LegalPage error="Contenu indisponible pour le moment." />;
+    return <LegalPage kind="cgu" error="Contenu indisponible pour le moment." />;
   }
 }

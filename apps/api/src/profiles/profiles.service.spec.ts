@@ -206,7 +206,7 @@ describe('ProfilesService', () => {
 
       expect(res.seeking.active).toBe(true);
       expect(res.seeking.text).toBe(
-        'Cherche actuellement un·e scénariste — Seinen / Thriller, projet long',
+        'Cherche actuellement une personne au scénario : Seinen / Thriller, projet long',
       );
     });
 
@@ -218,6 +218,16 @@ describe('ProfilesService', () => {
 
       expect(res.seeking.active).toBe(false);
       expect(res.seeking.text).toBeNull();
+    });
+
+    it('words the dessin banner neutrally and drops it for a legacy unlabelled value', async () => {
+      const dessin = { ...BASE_PROFILE, seekingActive: true, seekingTargetRole: 'dessinateur·rice' };
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, profile: dessin });
+      expect((await service.getBySlug('yuki-moreau')).seeking.text).toBe('Cherche actuellement une personne au dessin');
+
+      const legacy = { ...BASE_PROFILE, seekingActive: true, seekingTargetRole: 'dessinateur' };
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, profile: legacy });
+      expect((await service.getBySlug('yuki-moreau')).seeking.text).toBeNull();
     });
 
     it('returns legacy free-text tags stored before the vocabulary rule verbatim (BE3, no read-path migration)', async () => {
@@ -473,7 +483,7 @@ describe('ProfilesService', () => {
 
       expect(res.seeking.active).toBe(true);
       expect(res.seeking.targetRole).toBe('scénariste');
-      expect(res.seeking.text).toBe('Cherche actuellement un·e scénariste — Seinen, court');
+      expect(res.seeking.text).toBe('Cherche actuellement une personne au scénario : Seinen, court');
     });
   });
 
