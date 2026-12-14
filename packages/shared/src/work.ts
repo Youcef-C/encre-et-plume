@@ -3,6 +3,7 @@
 // Dates are ISO 8601 strings; all counters are plain integers formatted client-side.
 
 import type { CollectionItemDto } from './collections.js';
+import type { ContentModeration } from './moderation.js';
 import { WORK_FORMAT_ILLUSTRATIONS } from './collections.js';
 
 export const WORK_CHAPTER_PAGE_SIZE = 10;
@@ -94,6 +95,8 @@ export interface WorkDetail {
   reviews: WorkReviewDto[]; // read-only preview list (PUB-3 owns write)
   // DR-12: ordered member illustrations when format === 'Illustration(s)' (a collection); null otherwise.
   collectionItems: CollectionItemDto[] | null;
+  /** AD-4: set while revoked (only its creators and the staff are then served the work); absent or null when visible. */
+  moderation?: ContentModeration | null;
 }
 
 export interface WorkChapterDto {

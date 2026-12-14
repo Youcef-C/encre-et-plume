@@ -14,6 +14,7 @@ import {
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import type { TalentsQueryDto } from './dto/talents-query.dto';
+import { publicContentSql } from '../moderation/visibility';
 
 interface Row {
   id: string; slug: string; name: string; avatar: string | null; city: string | null;
@@ -88,7 +89,7 @@ export class TalentsService {
                array_agg(DISTINCT k."genre") AS genres
         FROM "WorkCreator" wc
         JOIN "Work" k ON k."id" = wc."workId"
-        WHERE wc."retiredAt" IS NULL AND k."publishedAt" IS NOT NULL AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}
+        WHERE wc."retiredAt" IS NULL AND ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}
         GROUP BY wc."accountId"
       ), f AS (
         SELECT "creatorId" AS id,

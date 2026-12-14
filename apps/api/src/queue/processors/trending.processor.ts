@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { BUFFER_KEY } from '../../analytics/analytics.service';
 import type { BufferedEvent } from '../../analytics/analytics.service';
+import { PUBLIC_LIST_CACHES } from '../../moderation/visibility';
 
 const DAY_MS = 864e5;
 /** B5 starting formula: `reads7d + 3 × likes7d`. */
@@ -14,13 +15,7 @@ const LIKE_WEIGHT = 3;
 /** F-23 B8: one round-trip per minute. Ceiling: raise the cron rate before raising this. */
 const FLUSH_BATCH = 1000;
 /** The 60s read caches whose payloads are ordered by the columns this job rewrites (D-2). */
-const CACHE_PREFIXES = [
-  'home:*',
-  'catalog:list:*',
-  'gallery:list:*',
-  'collections:list:*',
-  'ranking:*',
-] as const;
+const CACHE_PREFIXES = PUBLIC_LIST_CACHES;
 
 /**
  * DR-13: nightly recompute of the denormalized trending columns

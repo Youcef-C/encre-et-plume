@@ -2,6 +2,7 @@ import { HomeService } from './home.service';
 import { WORK_META_INCLUDE } from '../works/work-meta';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'work-1',
@@ -49,7 +50,7 @@ describe('HomeService', () => {
       const result = await service.getFeatured();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { featuredRank: { not: null } },
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -76,6 +77,7 @@ describe('HomeService', () => {
       const result = await service.getTrendingThisWeek();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });
@@ -109,6 +111,7 @@ describe('HomeService', () => {
       const result = await service.getRankingAllTime();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT },
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: 8,
         include: WORK_META_INCLUDE,
@@ -135,7 +138,7 @@ describe('HomeService', () => {
       const result = await service.getScheduledReleases();
 
       expect(prisma.chapter.findMany).toHaveBeenCalledWith({
-        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) } },
+        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) }, work: PUBLIC_CONTENT },
         orderBy: { publishAt: 'asc' },
         take: 4,
         include: { work: true },

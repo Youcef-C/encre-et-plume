@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { SHARE_TARGET_TYPES, type ShareCard, type ShareMeta, type ShareTargetType } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const webOrigin = () => (process.env['WEB_ORIGIN'] ?? 'http://localhost:3000').split(',')[0]!.trim();
 const NOT_FOUND = 'Contenu introuvable.';
@@ -24,19 +25,19 @@ export async function resolveShare(prisma: PrismaService, targetType: string, id
   const origin = webOrigin();
   switch (targetType as ShareTargetType) {
     case 'work': {
-      const w = await prisma.work.findFirst({ where: { id, publishedAt: { not: null } }, select: { slug: true, title: true, synopsis: true, coverImage: true } });
+      const w = await prisma.work.findFirst({ where: { id, ...PUBLIC_CONTENT }, select: { slug: true, title: true, synopsis: true, coverImage: true } });
       if (!w) throw new NotFoundException(NOT_FOUND);
       return { url: `${origin}/oeuvre/${w.slug}`, title: w.title, description: trim(w.synopsis), imageUrl: w.coverImage };
     }
     case 'illustration': {
-      const i = await prisma.illustration.findFirst({ where: { id, publishedAt: { not: null } }, select: { title: true, description: true, image: true, artistName: true } });
+      const i = await prisma.illustration.findFirst({ where: { id, ...PUBLIC_CONTENT }, select: { title: true, description: true, image: true, artistName: true } });
       if (!i) throw new NotFoundException(NOT_FOUND);
       return { url: `${origin}/illustration/${id}`, title: i.title, description: trim(i.description) || `Illustration de ${i.artistName}`, imageUrl: i.image };
     }
     case 'chapter': {
       // Premium chapters share their public teaser: the work's synopsis, never the chapter body.
       const c = await prisma.chapter.findFirst({
-        where: { id, status: 'published', work: { publishedAt: { not: null } } },
+        where: { id, status: 'published', work: PUBLIC_CONTENT },
         select: { number: true, title: true, coverImage: true, work: { select: { slug: true, title: true, synopsis: true, coverImage: true } } },
       });
       if (!c) throw new NotFoundException(NOT_FOUND);

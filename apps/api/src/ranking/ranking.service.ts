@@ -12,6 +12,7 @@ import {
   toRankingEntryFromIllustration,
   toRankingEntryFromProfile,
 } from './ranking.util';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService; DR-9 invalidates on like events.
 
@@ -67,13 +68,13 @@ export class RankingService {
   }
 
   private async rankWorksByFormat(format: string, limit: number): Promise<RankingEntry[]> {
-    const works = await this.prisma.work.findMany({ where: { format }, orderBy: RANKING_ORDER_BY, take: limit, include: WORK_META_INCLUDE });
+    const works = await this.prisma.work.findMany({ where: { format, ...PUBLIC_CONTENT }, orderBy: RANKING_ORDER_BY, take: limit, include: WORK_META_INCLUDE });
     return works.map(toRankingEntryFromWork);
   }
 
   private async rankIllustrations(limit: number): Promise<RankingEntry[]> {
     const rows = await this.prisma.illustration.findMany({
-      where: { publishedAt: { not: null } },
+      where: { ...PUBLIC_CONTENT },
       orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
       take: limit,
     });

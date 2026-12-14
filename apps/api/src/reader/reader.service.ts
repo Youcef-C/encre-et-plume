@@ -8,6 +8,7 @@ import { AnalyticsService } from '../analytics/analytics.service';
 import { assertChapterUnlocked } from './chapter-access';
 import { chapterTotalPages } from './chapter-pagination';
 import { S3StorageService } from '../media/s3-storage.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** F-23 B10: one read per visitor per chapter per 30 minutes. */
 const READ_DEDUPE_S = 1800;
@@ -39,7 +40,7 @@ export class ReaderService {
     accountId?: string,
     client?: { ip?: string; userAgent?: string; identityDegraded?: boolean },
   ): Promise<ChapterPagesResponse> {
-    const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+    const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
     if (!work) throw new NotFoundException('Chapitre introuvable');
 
     const chapter = await this.prisma.chapter.findFirst({

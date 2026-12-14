@@ -4,6 +4,7 @@ import { CATALOG_PAGE_SIZE, catalogGenreLabel, GENRES, isWork18Plus } from '@enc
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { growthPercent } from '../home/home.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
@@ -46,6 +47,7 @@ export class CatalogService {
   /** GET /catalog/trending — top-3 "En vogue cette semaine" (same ordering as HomeService, take 3). */
   async getTrending(): Promise<TrendingWork[]> {
     const works = await this.prisma.work.findMany({
+      where: { ...PUBLIC_CONTENT },
       orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
       take: 3,
     });
@@ -83,6 +85,7 @@ export class CatalogService {
   /** GET /catalog/editor-pick — "SÉLECTION ÉDITEUR" items, curated (read-only in DR-2). */
   async getEditorPicks(): Promise<EditorPickItem[]> {
     const picks = await this.prisma.editorPick.findMany({
+      where: { work: PUBLIC_CONTENT },
       orderBy: { order: 'asc' },
       include: { work: true },
     });
@@ -102,7 +105,7 @@ export class CatalogService {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildWhere(query: CatalogQuery): Record<string, any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: Record<string, any> = { publishedAt: { not: null } };
+  const where: Record<string, any> = { ...PUBLIC_CONTENT };
   // Prisma allows only one top-level `OR` — genre-OR-themes, public=mature, and `q` each need their
   // OWN OR-group, so they're collected here and combined via a top-level `AND` (OR-within/AND-across
   // still holds: each entry is itself an OR, and the array as a whole is AND-ed by Prisma).

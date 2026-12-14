@@ -4,6 +4,7 @@ import type { PrismaService } from '../prisma/prisma.service';
 import type { BlocksService } from '../blocks/blocks.service';
 import type { AgeGateService } from '../age-gate/age-gate.service';
 import type { NotificationsService } from '../notifications/notifications.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const FUTURE = new Date(Date.now() + 86_400_000);
 const PAST = new Date(Date.now() - 86_400_000);
@@ -76,7 +77,7 @@ describe('ContestsService.enter', () => {
     prisma.work.findFirst.mockResolvedValue(null);
     await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(NotFoundException);
     expect(prisma.work.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ id: 'w1', publishedAt: { not: null }, creators: { some: { accountId: 'a', retiredAt: null } } }) }),
+      expect.objectContaining({ where: expect.objectContaining({ id: 'w1', ...PUBLIC_CONTENT, creators: { some: { accountId: 'a', retiredAt: null } } }) }),
     );
   });
 
@@ -85,7 +86,7 @@ describe('ContestsService.enter', () => {
     prisma.illustration.findFirst.mockResolvedValue(null);
     await expect(service.enter('a', 'c1', { illustrationId: 'i1' })).rejects.toThrow(NotFoundException);
     expect(prisma.illustration.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'i1', artistId: 'a', publishedAt: { not: null } } }),
+      expect.objectContaining({ where: { id: 'i1', artistId: 'a', ...PUBLIC_CONTENT } }),
     );
   });
 

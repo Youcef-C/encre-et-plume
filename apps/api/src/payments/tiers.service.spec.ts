@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { MAX_SUPPORT_TIERS } from '@encre-et-plume/shared';
 import { TiersService } from './tiers.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK = { slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-owner' } };
 
@@ -95,7 +96,7 @@ describe('TiersService', () => {
     it('visibility gates: published works only, the 18+ age gate, a blocked pair gets the same 404', async () => {
       const { prisma, service, ageGate, blocks } = makeDeps();
       await service.list('acc-fan', 'project', 'work-1');
-      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'work-1', publishedAt: { not: null } } }));
+      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'work-1', ...PUBLIC_CONTENT } }));
       expect(ageGate.assertMayView18Plus).not.toHaveBeenCalled();
 
       prisma.work.findFirst.mockResolvedValueOnce({ ...WORK, audienceRating: '18+' });

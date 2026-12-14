@@ -1,6 +1,7 @@
 import { PrismaService } from '../prisma/prisma.service';
 import { CreatorsSearchProvider } from './search.providers';
 import { IllustrationsSearchProvider, WorksSearchProvider } from './search.providers';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const CTX = { accountId: 'acc-viewer', limit: 8 };
 
@@ -22,7 +23,7 @@ describe('WorksSearchProvider', () => {
     await provider.search('brume', CTX);
 
     const arg = findMany.mock.calls[0][0];
-    expect(arg.where.publishedAt).toEqual({ not: null });
+    expect(arg.where).toMatchObject(PUBLIC_CONTENT);
     expect(arg.where.OR).toEqual([
       { title: { contains: 'brume', mode: 'insensitive' } },
       { creators: { some: { account: { displayName: { contains: 'brume', mode: 'insensitive' } } } } },
@@ -43,7 +44,7 @@ describe('WorksSearchProvider', () => {
   it('never leaks an unpublished work', async () => {
     const { provider, findMany } = make();
     await provider.search('brume', CTX);
-    expect(findMany.mock.calls[0][0].where.publishedAt).toEqual({ not: null });
+    expect(findMany.mock.calls[0][0].where).toMatchObject(PUBLIC_CONTENT);
   });
 });
 
@@ -68,7 +69,7 @@ describe('IllustrationsSearchProvider', () => {
     await provider.search('néons', CTX);
 
     const arg = findMany.mock.calls[0][0];
-    expect(arg.where.publishedAt).toEqual({ not: null });
+    expect(arg.where).toMatchObject(PUBLIC_CONTENT);
     expect(arg.where.OR).toEqual([
       { title: { contains: 'néons', mode: 'insensitive' } },
       { artistName: { contains: 'néons', mode: 'insensitive' } },

@@ -1,6 +1,7 @@
 import type { RankingEntry, RankingRow } from '@encre-et-plume/shared';
 import { galleryCategoryLabel, hasPlus18Genre, isWork18Plus } from '@encre-et-plume/shared';
 import { workMeta, type WorkMetaRow } from '../works/work-meta';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** A ranked work carries its creators + chapterCount so the meta line can be DERIVED (see work-meta.ts). */
 type RankedWork = WorkMetaRow & { id: string; slug: string; title: string; coverImage: string | null; audienceRating: string };
@@ -17,8 +18,8 @@ export function rankingScore(w: { likeCount: number }): number {
 }
 
 /** "Tout" = no genre filter (empty/undefined genre → {}). */
-export function rankingWhere(genre?: string): { genre?: string } {
-  return genre && genre.trim() ? { genre } : {};
+export function rankingWhere(genre?: string): typeof PUBLIC_CONTENT & { genre?: string } {
+  return genre && genre.trim() ? { ...PUBLIC_CONTENT, genre } : { ...PUBLIC_CONTENT };
 }
 
 export function toRankingRow(w: RankedWork, index: number): RankingRow {

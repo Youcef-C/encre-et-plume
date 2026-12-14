@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { ShareService, loadShareCards } from './share.service';
 import type { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const work = { id: 'w1', slug: 'kuro', title: 'Kuro', synopsis: 'Une histoire.', coverImage: '/c.jpg', publishedAt: new Date() };
 
@@ -22,7 +23,7 @@ describe('ShareService.getShare', () => {
   it('only looks up published work', async () => {
     const { prisma, service } = build();
     await service.getShare('work', 'w1');
-    expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'w1', publishedAt: { not: null } } }));
+    expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'w1', ...PUBLIC_CONTENT } }));
   });
 
   it('shares an illustration by its page', async () => {
@@ -50,9 +51,9 @@ describe('ShareService.getShare', () => {
     const { prisma, service } = build({ illustration: { id: 'i1', title: 'N', description: null, image: null, artistName: 'T' }, chapter: { number: 1, title: null, coverImage: null, work } });
     await service.getShare('illustration', 'i1');
     await service.getShare('chapter', 'c1');
-    expect(prisma.illustration.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'i1', publishedAt: { not: null } } }));
+    expect(prisma.illustration.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'i1', ...PUBLIC_CONTENT } }));
     expect(prisma.chapter.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'c1', status: 'published', work: { publishedAt: { not: null } } } }),
+      expect.objectContaining({ where: { id: 'c1', status: 'published', work: { ...PUBLIC_CONTENT } } }),
     );
   });
 

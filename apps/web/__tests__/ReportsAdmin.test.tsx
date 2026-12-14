@@ -145,9 +145,20 @@ describe('ReportsAdmin (AD-2)', () => {
       return user;
     };
 
-    it('offers no content action on a work report', async () => {
-      await open(DETAIL);
+    it('offers no content action on a profile report', async () => {
+      await open({ ...DETAIL, targetType: 'profile', targetStatus: null });
       expect(screen.queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
+    });
+
+    it('AD-4: a work can be revoked (the note is the motif sent to the creators), never deleted', async () => {
+      api.actOnReport.mockResolvedValue({ ...DETAIL, status: 'resolved', targetStatus: 'hidden' });
+      const user = await open({ ...DETAIL, targetStatus: 'visible' });
+      expect(screen.queryByRole('button', { name: 'Supprimer le contenu' })).not.toBeInTheDocument();
+      expect(screen.getByText(/cette note est envoyée aux personnes créditées comme motif/)).toBeInTheDocument();
+      await user.type(screen.getByLabelText('Note interne'), 'Plagiat avéré');
+      await user.click(screen.getByRole('button', { name: 'Masquer le contenu' }));
+      expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'hide', note: 'Plagiat avéré' });
+      expect(await screen.findByRole('button', { name: 'Rétablir le contenu' })).toBeInTheDocument();
     });
 
     it('hides the content with a note, closing the report in one call', async () => {

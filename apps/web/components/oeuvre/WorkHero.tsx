@@ -8,7 +8,7 @@
 import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSummary, type ReactionViewerState, type CreatorRole } from '@encre-et-plume/shared';
+import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSummary, type ReactionViewerState, type CreatorRole, type ContentModeration } from '@encre-et-plume/shared';
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
@@ -27,6 +27,7 @@ import InviteModal from '../collab/InviteModal';
 import SupportChooser from '../soutien/SupportChooser';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
+import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
 import './oeuvre.css';
 
 // The redesign's lowercase credit roles (« Théo Lambert scénario »).
@@ -64,8 +65,21 @@ export const heroBadge: React.CSSProperties = {
 const menuHint: React.CSSProperties = { marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)' };
 const menuRule = <div style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />;
 
-export default function WorkHero({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
+export default function WorkHero({
+  work,
+  account,
+  onModerationChange,
+}: {
+  work: WorkDetail;
+  account: AccountSummary | null;
+  /** AD-4: a revoke or restore from the moderation bar; the page owns the state. */
+  onModerationChange?: (moderation: ContentModeration | null) => void;
+}) {
   const { trigger, notice } = usePersonalAction(account);
+  // AD-4: a revoked work reaches only its creators and the staff: read-only, with the notice.
+  const revoked = work.moderation ?? null;
+  const staff = isModerationStaff(account);
+  const moderation = useContentModeration('work', (m) => onModerationChange?.(m));
   const report = useReport(account);
   const resume = useResumePosition(work.slug, account);
 
@@ -171,6 +185,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             <button
               type="button"
               onClick={like.toggle}
+              disabled={!!revoked} // AD-4: read-only while revoked (the API refuses reactions on it anyway)
               aria-pressed={like.active}
               aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
               className="ep-like-btn"
@@ -182,7 +197,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                 padding: 0,
                 border: 'none',
                 background: 'none',
-                cursor: 'pointer',
+                cursor: revoked ? 'default' : 'pointer',
                 font: 'inherit',
                 color: 'inherit',
               }}
@@ -198,62 +213,64 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
-            <Link
-              href={resume ? `/lecteur/${work.slug}?chapitre=${resume.chapterNumber}&page=${resume.page}` : `/lecteur/${work.slug}`}
-              aria-label={
-                resume
-                  ? `Reprendre la lecture : chapitre ${resume.chapterNumber}, page ${resume.page} sur ${resume.totalPages}`
-                  : undefined
-              }
-              className="ep-btn-primary"
-              style={{ padding: '12px 22px', textDecoration: 'none', whiteSpace: 'nowrap' }}
-            >
-              {resume ? `Reprendre au ch. ${resume.chapterNumber}` : 'Lire'}
-            </Link>
-            <button
-              type="button"
-              onClick={save.toggle}
-              aria-pressed={save.active}
-              aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
-              className="ep-oeuvre-ghost"
-            >
-              {save.active ? (
-                <CheckIcon key="check" size={13} className="ep-icon-pop" />
-              ) : (
-                <PlusIcon key="plus" size={13} className="ep-icon-pop" />
-              )}
-              {save.active ? 'Dans ma liste' : 'Ma liste'}
-            </button>
-            {/* MR-1: the drawn « Soutenir » chooser; sign-in is asked for there, before any payment. */}
-            <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
-              Soutenir
-            </button>
-            <OverflowMenu
-              label="Plus d'actions sur l'œuvre"
-              width={246}
-              triggerStyle={{ background: 'transparent', color: 'var(--bar-soft)', border: '1px solid var(--bar-line)', padding: '12px 14px', minHeight: 44, fontSize: 13, fontWeight: 700 }}
-            >
-              {(close) => (
-                <>
-                  <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
-                  <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
-                  {menuRule}
-                  <MenuItem onClick={() => { close(); trigger(); }}>
-                    <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                      Suivre les sorties<span style={menuHint}>notification</span>
-                    </span>
-                  </MenuItem>
-                  <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
-                  {menuRule}
-                  <MenuItem onClick={() => { close(); report.open({ type: 'work', id: work.id }); }}>Signaler l&apos;œuvre</MenuItem>
-                  <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
-                  {menuRule}
-                  <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
-                </>
-              )}
-            </OverflowMenu>
-          </div>
+          {!revoked && (
+            <div style={{ display: 'flex', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
+              <Link
+                href={resume ? `/lecteur/${work.slug}?chapitre=${resume.chapterNumber}&page=${resume.page}` : `/lecteur/${work.slug}`}
+                aria-label={
+                  resume
+                    ? `Reprendre la lecture : chapitre ${resume.chapterNumber}, page ${resume.page} sur ${resume.totalPages}`
+                    : undefined
+                }
+                className="ep-btn-primary"
+                style={{ padding: '12px 22px', textDecoration: 'none', whiteSpace: 'nowrap' }}
+              >
+                {resume ? `Reprendre au ch. ${resume.chapterNumber}` : 'Lire'}
+              </Link>
+              <button
+                type="button"
+                onClick={save.toggle}
+                aria-pressed={save.active}
+                aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
+                className="ep-oeuvre-ghost"
+              >
+                {save.active ? (
+                  <CheckIcon key="check" size={13} className="ep-icon-pop" />
+                ) : (
+                  <PlusIcon key="plus" size={13} className="ep-icon-pop" />
+                )}
+                {save.active ? 'Dans ma liste' : 'Ma liste'}
+              </button>
+              {/* MR-1: the drawn « Soutenir » chooser; sign-in is asked for there, before any payment. */}
+              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+                Soutenir
+              </button>
+              <OverflowMenu
+                label="Plus d'actions sur l'œuvre"
+                width={246}
+                triggerStyle={{ background: 'transparent', color: 'var(--bar-soft)', border: '1px solid var(--bar-line)', padding: '12px 14px', minHeight: 44, fontSize: 13, fontWeight: 700 }}
+              >
+                {(close) => (
+                  <>
+                    <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
+                    <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
+                    {menuRule}
+                    <MenuItem onClick={() => { close(); trigger(); }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                        Suivre les sorties<span style={menuHint}>notification</span>
+                      </span>
+                    </MenuItem>
+                    <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
+                    {menuRule}
+                    <MenuItem onClick={() => { close(); report.open({ type: 'work', id: work.id }); }}>Signaler l&apos;œuvre</MenuItem>
+                    <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
+                    {menuRule}
+                    <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
+                  </>
+                )}
+              </OverflowMenu>
+            </div>
+          )}
 
           {notice && (
             <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--bar-soft)', fontWeight: 700 }}>
@@ -267,7 +284,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
             </p>
           )}
 
-          {account?.role === 'admin' && (
+          {staff && (
             <div
               style={{
                 display: 'flex',
@@ -295,11 +312,13 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               >
                 <ShieldIcon size={12} /> MODÉRATION
               </span>
-              <span style={{ fontSize: 12, color: 'var(--bar-muted)' }}>Visible par les admins uniquement</span>
+              <span style={{ fontSize: 12, color: 'var(--bar-muted)' }}>Visible par la modération uniquement</span>
               <span style={{ marginLeft: 'auto', display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-                <Link href="/admin" className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
-                  <FlagIcon size={12} /> Révoquer l&apos;œuvre
-                </Link>
+                {!revoked && (
+                  <button type="button" onClick={() => moderation.revoke(work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
+                    <FlagIcon size={12} /> Révoquer l&apos;œuvre
+                  </button>
+                )}
                 <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
                   <BanIcon size={12} /> Bannir l&apos;artiste
                 </button>
@@ -308,6 +327,15 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                 </Link>
               </span>
             </div>
+          )}
+
+          {revoked && (
+            <RevokedBanner
+              type="work"
+              moderation={revoked}
+              onRestore={staff ? () => moderation.restore(work.id) : undefined}
+              busy={moderation.busyId === work.id}
+            />
           )}
         </div>
 
@@ -340,6 +368,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
         />
       )}
       {report.element}
+      {moderation.element}
     </section>
   );
 }

@@ -3,6 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { isWork18Plus, type SupportScope } from '@encre-et-plume/shared';
 import type { AgeGateService } from '../age-gate/age-gate.service';
 import type { BlocksService } from '../blocks/blocks.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** PrismaService and a transaction client both fit. */
 type ScopeDb = Pick<Prisma.TransactionClient, 'work' | 'account'>;
@@ -28,7 +29,7 @@ export interface SupportTarget {
 export async function resolveSupportScope(db: ScopeDb, scope: SupportScope | string, scopeId: string): Promise<SupportTarget | null> {
   if (scope === 'project') {
     const work = await db.work.findFirst({
-      where: { id: scopeId, publishedAt: { not: null } },
+      where: { id: scopeId, ...PUBLIC_CONTENT }, // AD-4: a revoked work takes no new support
       select: { slug: true, title: true, audienceRating: true, project: { select: { ownerId: true } } },
     });
     return (

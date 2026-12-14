@@ -2,6 +2,7 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { PLUS18_GENRE_LABELS } from '@encre-et-plume/shared';
 import { ReportsService } from './reports.service';
 import type { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 function makePrisma() {
   return {
@@ -48,7 +49,7 @@ describe('ReportsService.create', () => {
     await build(p).create('acc-a', { targetType: 'illustration', targetId: 'i1', reason: 'spam' });
     await build(p).create('acc-a', { targetType: 'profile', targetId: 'p1', reason: 'usurpation' });
     expect(p.illustration.findFirst).toHaveBeenCalledWith({
-      where: { id: 'i1', publishedAt: { not: null } },
+      where: { id: 'i1', ...PUBLIC_CONTENT },
       select: { id: true, title: true, artistName: true },
     });
     expect(p.account.findFirst).toHaveBeenCalledWith({ where: { id: 'p1', deletedAt: null }, select: { id: true, displayName: true, profileSlug: true } });
@@ -119,7 +120,7 @@ describe('ReportsService.create', () => {
     const p = makePrisma();
     await build(p).create('acc-a', dto);
     expect(p.work.findFirst).toHaveBeenCalledWith({
-      where: { id: 'w1', publishedAt: { not: null } },
+      where: { id: 'w1', ...PUBLIC_CONTENT },
       select: expect.objectContaining({ id: true, title: true, slug: true }),
     });
   });

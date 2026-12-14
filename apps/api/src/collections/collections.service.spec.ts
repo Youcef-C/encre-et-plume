@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // A collection Work owned by acc1, format Illustration(s).
 const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
@@ -16,6 +17,7 @@ const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
   format: 'Illustration(s)',
   meta: '2 illustrations · collection',
   publishedAt: new Date('2026-06-01'),
+  moderationStatus: 'visible',
   synopsis: 'Un carnet.',
   contestId: null,
   soutien: null,
@@ -25,9 +27,9 @@ const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
   ...o,
 });
 
-const ITEM = (id: string, order: number, publishedAt: Date | null = new Date('2026-06-01')) => ({
+const ITEM = (id: string, order: number, publishedAt: Date | null = new Date('2026-06-01'), moderationStatus = 'visible') => ({
   order,
-  illustration: { id, title: `Illu ${id}`, image: null, likeCount: 10, category: 'personnages', genres: [], publishedAt },
+  illustration: { id, title: `Illu ${id}`, image: null, likeCount: 10, category: 'personnages', genres: [], publishedAt, moderationStatus },
 });
 
 describe('CollectionsService', () => {
@@ -49,7 +51,7 @@ describe('CollectionsService', () => {
         update: jest.fn().mockResolvedValue(WORK_ROW()),
         delete: jest.fn().mockResolvedValue(WORK_ROW()),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn() },
+      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
       fundingGoal: { create: jest.fn(), deleteMany: jest.fn() },
       illustration: {
         findUnique: jest.fn().mockResolvedValue({ id: 'illuX', artistId: 'acc1', image: 'http://img/x.webp' }),
@@ -202,6 +204,20 @@ describe('CollectionsService', () => {
       expect(owner?.count).toBe(2);
     });
 
+    it('AD-4: a revoked member is hidden like a private one; a revoked collection only reaches its owner', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ collectionItems: [ITEM('a', 0), ITEM('r', 1, new Date(), 'hidden')] }));
+      expect((await service.getById('w1', undefined))?.items.map((i: { id: string }) => i.id)).toEqual(['a']);
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'someone')).toBeNull();
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'acc1')).not.toBeNull();
+      // A retired creator keeps the credit, not the access (current creators only).
+      prisma.workCreator.findMany.mockResolvedValue([]);
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'acc1')).toBeNull();
+      expect(prisma.workCreator.findMany).toHaveBeenCalledWith({ where: { workId: 'w1', retiredAt: null }, select: { accountId: true } });
+    });
+
     it('returns null for a non-collection format (controller 404s)', async () => {
       prisma.work.findFirst.mockResolvedValue(null);
       expect(await service.getById('w1', undefined)).toBeNull();
@@ -331,7 +347,7 @@ describe('CollectionsService', () => {
 
       const args = prisma.work.findMany.mock.calls[0][0];
       expect(args.where.format).toBe('Illustration(s)');
-      expect(args.where.publishedAt).toEqual({ not: null });
+      expect(args.where).toMatchObject(PUBLIC_CONTENT);
       expect(args.orderBy).toEqual({ publishedAt: 'desc' });
       expect(args.take).toBe(12); // GALLERY_PAGE_SIZE
       expect(args.skip).toBe(0);
