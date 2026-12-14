@@ -19,6 +19,7 @@ import { QueueService } from '../queue/queue.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -30,7 +31,6 @@ export interface ContestActor {
   organizerId: string | null;
 }
 
-export const CONTEST_RESULTS_JOB = 'contest-results';
 const COMMENT_MAX = 2000;
 const isOpen = (c: { active: boolean; endsAt: Date | null }) => c.active && (!c.endsAt || c.endsAt > new Date());
 const bad = (m: string) => new BadRequestException(m);
@@ -284,7 +284,7 @@ export class ContestOrganizerService {
     // After the commit, so the worker always sees published results. If this enqueue is lost (Redis down, crash),
     // `resultsAnnouncedAt` stays null and the nightly maintenance sweep re-enqueues it: the fan-out is never lost.
     try {
-      await this.queue.enqueue('notifications-fanout', CONTEST_RESULTS_JOB, { contestId: id }, { idempotencyKey: `contest-results-${id}` });
+      await this.queue.enqueue('notifications-fanout', CONTEST_RESULTS_JOB, { contestId: id }, { idempotencyKey: contestResultsJobId(id) });
     } catch {
       this.logger.warn(`Results fan-out enqueue failed for contest ${id}; the sweep will retry`);
     }

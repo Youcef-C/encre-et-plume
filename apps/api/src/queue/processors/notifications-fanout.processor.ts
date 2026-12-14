@@ -43,6 +43,7 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
 
   /** One entrant's results notice: skipped when that exact notice already exists (the job may be re-added by a later sweep window). */
   private async contestResult(d: NotificationsFanoutJob): Promise<void> {
+    // Rare cross-bucket race (check-then-create, two overlapping sweep buckets): bounded, at worst one duplicate in-app notice.
     const exists = await this.prisma.notification.findFirst({
       where: { recipientId: d.recipientId, type: d.type, refId: d.refId ?? null, message: d.message ?? null },
       select: { id: true },
