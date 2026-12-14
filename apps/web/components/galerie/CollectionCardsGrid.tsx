@@ -73,7 +73,7 @@ export default function CollectionCardsGrid({
             items={[
               `${c.count} illustration${c.count === 1 ? '' : 's'}`,
               'collection',
-              <span
+              <span key="likes"
                 aria-label={`${formatLikeCount(c.likeCount)} j'aime`}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}
               >

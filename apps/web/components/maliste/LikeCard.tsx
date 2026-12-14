@@ -32,7 +32,7 @@ export default function LikeCard({ item, onRemove }: { item: LikedWorkDto; onRem
         <div className="ep-ml-cover" role="img" aria-label={item.title} style={coverStyle(item.slug, item.cover)} />
         <b style={{ fontSize: 12 }}>{item.title}</b>
         <span style={{ fontSize: 10, color: 'var(--muted2)' }}>
-          <Parts lead items={[item.genre, <LikeCount count={item.likeCount} />]} />
+          <Parts lead items={[item.genre, <LikeCount key="likes" count={item.likeCount} />]} />
         </span>
       </Link>
       <RemoveTag label="Retirer le j'aime" onClick={() => onRemove(item.slug)} />

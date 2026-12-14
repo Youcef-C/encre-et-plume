@@ -46,7 +46,7 @@ export default function CatalogRail({
                   style={{ color: 'var(--muted2)' }}
                   items={[
                     item.genre,
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                    <span key="growth" style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                       <ArrowUpIcon size={10} /> {item.growthPct}%
                     </span>,
                   ]}

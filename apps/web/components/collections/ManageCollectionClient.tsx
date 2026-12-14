@@ -373,7 +373,7 @@ export default function ManageCollectionClient({ id }: { id: string }) {
         {/* Soutien (thin config) */}
         <fieldset style={{ border: 'none', borderTop: '1px solid var(--line)', padding: '14px 0 0', margin: '0 0 14px' }}>
           <legend style={{ fontSize: 13, fontWeight: 700, padding: '0 8px 0 0' }}>
-            <Parts items={['Soutien', <span style={{ color: 'var(--red-text)' }}>optionnel</span>]} />
+            <Parts items={['Soutien', <span key="opt" style={{ color: 'var(--red-text)' }}>optionnel</span>]} />
           </legend>
           <span style={label}>Paliers d’abonnement</span>
           {tiers.map((t, i) => (
