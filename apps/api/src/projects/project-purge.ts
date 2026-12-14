@@ -60,9 +60,8 @@ export async function deleteSoleProjects(
     where: { ownerId: accountId, slug: { not: null }, work: { creators: { every: { accountId } } } },
     select: { id: true, slug: true, workId: true },
   });
-  if (projects.length === 0) return 0;
   const earned = new Set(
-    (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: projects.map((p) => p.workId) } }, select: { scopeId: true } })).map((e) => e.scopeId),
+    projects.length === 0 ? [] : (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: projects.map((p) => p.workId) } }, select: { scopeId: true } })).map((e) => e.scopeId),
   );
   let purged = 0;
   for (const p of projects) {
@@ -77,9 +76,9 @@ export async function deleteSoleProjects(
     // CS-8: the project chat is not part of the CS-16 purge (no relation). Alone in it, its messages are the
     // person's own: it goes too, and its attachments, now unreferenced, fall to the personal media step.
     await prisma.conversation.deleteMany({ where: { projectId: p.id, participants: { every: { accountId } } } });
-    await dropDraftWork(prisma, media, p.workId, accountId);
     purged += 1;
   }
+  await dropDraftWorks(prisma, media, accountId);
   return purged;
 }
 
@@ -88,42 +87,65 @@ export async function deleteSoleProjects(
  * the erased person alone created and that was NEVER published has no record to keep: its draft chapters,
  * its planches and the private files those planches show were owned by the tombstone and reachable by
  * nobody. Never published = no `publishedAt`, every chapter still a never-announced draft, no reader
- * progress; the project delete already refused a parked publication and the caller already skipped any
- * earning. Anything else is left exactly as the CS-16 purge left it (a published Work is never touched).
- * The Work row goes too (with the erased person's credit on it: a never-public credit attributes nothing)
- * unless something else still references it (a favorite, a review, a pick...): the delete is then rolled
- * back whole and the row, with its credit, stays. Blobs go after the commit, best effort, only the erased
- * person's own files.
+ * progress, no earning, no project left (a live or soft-deleted project still owns it). Candidates are
+ * selected from the erased person's Works directly, not from the purged project, so a crash between the
+ * project hard-delete and this step is redone by the retried erasure. A published Work is never touched.
+ * The Work row goes too (with the erased person's credit on it and the group history nobody can read any
+ * more: a never-public credit attributes nothing) unless something else still references it (a favorite, a
+ * review, a pick...): the delete is then rolled back whole and the row, credit and history stay. Blobs go
+ * after the commit, best effort, only the erased person's own files that no other Work, project or
+ * illustration still displays (a cover or planche file can be reused: resolveCoverMedia, createAsset).
+ * ponytail: one page of 500 candidates; a person with more never-published Works retries on the next run.
  */
-async function dropDraftWork(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, workId: string, accountId: string): Promise<void> {
-  const work = await prisma.work.findUnique({
-    where: { id: workId },
-    select: {
-      publishedAt: true,
-      coverImage: true,
-      creators: { select: { accountId: true } },
-      chapters: { select: { status: true, announcedAt: true, coverImage: true } },
-    },
+async function dropDraftWorks(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, accountId: string): Promise<void> {
+  const works = await prisma.work.findMany({
+    where: { publishedAt: null, project: null, creators: { some: { accountId }, every: { accountId } } },
+    take: 500,
+    orderBy: { id: 'asc' },
+    select: { id: true, coverImage: true, chapters: { select: { status: true, announcedAt: true, coverImage: true } } },
   });
-  if (!work || work.publishedAt || work.creators.some((c) => c.accountId !== accountId)) return;
-  if (work.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) return;
-  if ((await prisma.readingProgress.count({ where: { workId } })) > 0) return;
+  if (works.length === 0) return;
+  const earned = new Set(
+    (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: works.map((w) => w.id) } }, select: { scopeId: true } })).map((e) => e.scopeId),
+  );
+  for (const w of works) {
+    if (earned.has(w.id) || w.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) continue;
+    if ((await prisma.readingProgress.count({ where: { workId: w.id } })) > 0) continue;
+    await dropDraftWork(prisma, media, w, accountId);
+  }
+}
 
+async function dropDraftWork(
+  prisma: PrismaService,
+  media: Pick<MediaService, 'deleteMediaById'>,
+  work: { id: string; coverImage: string | null; chapters: { coverImage: string | null }[] },
+  accountId: string,
+): Promise<void> {
+  const workId = work.id;
   const shown = (await prisma.planche.findMany({ where: { workId }, select: { image: true } })).map((p) => p.image);
   const keys = [...shown, work.coverImage, ...work.chapters.map((c) => c.coverImage)].filter((k): k is string => !!k);
   const owned = keys.length
     ? await prisma.$queryRaw<{ id: string }[]>`
-        SELECT id FROM "Media" WHERE "ownerId" = ${accountId}::uuid
-          AND ("bucketKey" = ANY(${keys}) OR variants->>'web' = ANY(${keys}) OR variants->>'orig' = ANY(${keys}))`
+        SELECT m.id FROM "Media" m WHERE m."ownerId" = ${accountId}::uuid
+          AND (m."bucketKey" = ANY(${keys}) OR m.variants->>'web' = ANY(${keys}) OR m.variants->>'orig' = ANY(${keys}))
+          AND NOT EXISTS (SELECT 1 FROM "Planche" p WHERE p."workId" <> ${workId}::uuid AND p.image IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Work" w WHERE w.id <> ${workId}::uuid AND w."coverImage" IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Chapter" c WHERE c."workId" <> ${workId}::uuid AND c."coverImage" IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Project" pr WHERE pr.cover IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Illustration" i WHERE i.image IN (m."bucketKey", m.variants->>'web', m.variants->>'orig'))
+          AND NOT EXISTS (SELECT 1 FROM "Asset" a WHERE a."mediaId" = m.id)
+          AND NOT EXISTS (SELECT 1 FROM "AssetVersion" v WHERE v."mediaId" = m.id)`
     : [];
 
   await prisma.$transaction([
     prisma.planche.deleteMany({ where: { workId } }),
     prisma.chapter.deleteMany({ where: { workId } }),
   ]);
-  await prisma.$transaction([prisma.workCreator.deleteMany({ where: { workId } }), prisma.work.delete({ where: { id: workId } })]).catch((e: { code?: string }) => {
-    if (e.code !== 'P2003') throw e; // referenced elsewhere: the Work (and its credit) stays
-  });
+  await prisma
+    .$transaction([prisma.groupEvent.deleteMany({ where: { workId } }), prisma.workCreator.deleteMany({ where: { workId } }), prisma.work.delete({ where: { id: workId } })])
+    .catch((e: { code?: string }) => {
+      if (e.code !== 'P2003') throw e; // referenced elsewhere: the Work (credit and history with it) stays
+    });
   for (const m of owned) await media.deleteMediaById(m.id).catch((e: Error) => logger.error(`erasure: blob ${m.id} of work ${workId} not deleted: ${e.message}`));
 }
 

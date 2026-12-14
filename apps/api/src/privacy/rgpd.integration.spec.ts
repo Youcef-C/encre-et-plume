@@ -197,7 +197,17 @@ beforeAll(async () => {
   // P3's Work was never published: a draft chapter whose planche still shows the private file (a past publish kept it).
   const p3Chapter = await prisma.chapter.create({ data: { workId: p3.w.id, number: 1, status: 'draft' } });
   await prisma.planche.create({ data: { workId: p3.w.id, chapterId: p3Chapter.id, image: p3File.bucketKey } });
-  Object.assign(ids, { p3Chapter: p3Chapter.id });
+  // Its own cover (goes) and a cover file reused by a kept Work (survives): a draft Work never takes a shared file with it.
+  const cover = (k: string) => prisma.media.create({ data: { ownerId: me.id, kind: 'asset', bucketKey: `asset/${me.id}/${tag}-${k}.png`, contentType: 'image/png', size: 10, status: 'ready', visibility: 'public' } });
+  const [ownCover, sharedCover] = await Promise.all([cover('own-cover'), cover('shared-cover')]);
+  await prisma.work.update({ where: { id: p3.w.id }, data: { coverImage: ownCover.bucketKey } });
+  await prisma.chapter.update({ where: { id: p3Chapter.id }, data: { coverImage: sharedCover.bucketKey } });
+  await prisma.work.update({ where: { id: p4.w.id }, data: { coverImage: sharedCover.bucketKey } });
+  // P6: never published but referenced elsewhere (a favorite): the Work and its credit stay, the drafts go.
+  const p6 = await soleWork('p6');
+  const p6Chapter = await prisma.chapter.create({ data: { workId: p6.w.id, number: 1, status: 'draft' } });
+  await prisma.favorite.create({ data: { accountId: other.id, workId: p6.w.id } });
+  Object.assign(ids, { p3Chapter: p3Chapter.id, ownCover: ownCover.id, sharedCover: sharedCover.id, w6: p6.w.id, p6: p6.pr.id, p6Chapter: p6Chapter.id });
   const p4Chapter = await prisma.chapter.create({ data: { workId: p4.w.id, number: 1, status: 'published' } });
   const p5Split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: p5.w.id, version: 1, shares: [{ accountId: me.id, pct: 100 }] } });
   const p5Earning = await prisma.earning.create({ data: { kind: 'donation', scope: 'project', scopeId: p5.w.id, amountCents: 300, earnedAt: new Date(), providerRef: `rgpd_p5_${tag}`, splitId: p5Split.id } });
@@ -231,13 +241,13 @@ beforeAll(async () => {
 afterAll(async () => {
   if (dbAvailable && ids.me) {
     const accounts = [ids.me, ids.other, ids.staff];
-    const works = [ids.work, ids.work2, ids.w3, ids.w4, ids.w5];
+    const works = [ids.work, ids.work2, ids.w3, ids.w4, ids.w5, ids.w6];
     await prisma.conversation.deleteMany({ where: { id: { in: [ids.dm, ids.salon, ids.chat, ids.p3Chat] } } }); // participants, messages, likes cascade
     await prisma.projectCall.deleteMany({ where: { id: { in: [ids.openCall, ids.doneCall] } } }); // applications cascade
     await prisma.earning.deleteMany({ where: { id: ids.p5Earning } });
     await prisma.revenueSplit.deleteMany({ where: { id: ids.p5Split } });
-    await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5] } } }); // versions cascade
-    await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5] } } });
+    await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } }); // versions cascade
+    await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } });
     await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
     // the deleted Work's history lost both keys (SetNull): sweep this run's orphan
     await prisma.groupEvent.deleteMany({ where: { workId: null, projectId: null, kind: 'project_deleted', createdAt: { gte: startedAt } } });
@@ -536,6 +546,18 @@ describe('F-14 follow-up fix round 1 (real Postgres)', () => {
     expect(await prisma.planche.count({ where: { workId: ids.w3 } })).toBe(0);
     // a Work that was published is never touched
     expect(await prisma.work.findUnique({ where: { id: ids.w4 } })).not.toBeNull();
+    // covers: its own went, the one a kept Work still shows survived
+    expect(await prisma.media.findUnique({ where: { id: ids.ownCover } })).toBeNull();
+    expect(await prisma.media.findUnique({ where: { id: ids.sharedCover } })).not.toBeNull();
+  });
+
+  it('a never-published Work something else references keeps its row and credit (P2003 rolled back whole), the drafts go', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.project.findUnique({ where: { id: ids.p6 } })).toBeNull();
+    expect(await prisma.work.findUnique({ where: { id: ids.w6 } })).not.toBeNull();
+    expect(await prisma.workCreator.count({ where: { workId: ids.w6 } })).toBe(1);
+    expect(await prisma.chapter.findUnique({ where: { id: ids.p6Chapter } })).toBeNull();
+    expect(await prisma.groupEvent.count({ where: { workId: ids.w6, kind: 'project_deleted' } })).toBe(1); // the history stays with the Work
     for (const id of [ids.p4, ids.p5, ids.project]) {
       expect(await prisma.project.findUniqueOrThrow({ where: { id } })).toMatchObject({ deletedAt: null });
     }

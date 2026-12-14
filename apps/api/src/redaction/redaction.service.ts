@@ -12,7 +12,7 @@ export class RedactionService {
 
   async overview(now = new Date()): Promise<RedactionOverview> {
     const [reportsQueued, worksPublic, worksNewThisWeek, worksRevoked] = await Promise.all([
-      this.prisma.report.count({ where: { status: 'queued' } }),
+      this.prisma.report.count({ where: { status: { in: ['queued', 'reviewing'] } } }),
       this.prisma.work.count({ where: PUBLIC_CONTENT }),
       this.prisma.work.count({ where: { ...PUBLIC_CONTENT, publishedAt: { gte: new Date(now.getTime() - WEEK_MS) } } }),
       this.prisma.work.count({ where: { publishedAt: { not: null }, moderationStatus: { not: 'visible' } } }),

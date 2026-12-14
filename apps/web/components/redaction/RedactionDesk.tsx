@@ -50,7 +50,7 @@ export default function RedactionDesk() {
         </div>
       ) : state === 'loading' || !o ? (
         <div role="status" aria-busy="true" aria-label="Chargement de l’espace rédaction" className="ep-skeleton-delayed" style={grid}>
-          {[1, 2, 3, 4].map((i) => (
+          {[1, 2, 3].map((i) => (
             <div key={i} aria-hidden="true" className="ep-card" style={{ height: 88, background: 'var(--surface2)', opacity: 0.5 + i * 0.08 }} />
           ))}
         </div>

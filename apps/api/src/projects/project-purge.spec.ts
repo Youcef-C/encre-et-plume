@@ -108,9 +108,11 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
       projectCall: { deleteMany: jest.fn().mockResolvedValue({}) },
       page: { deleteMany: jest.fn().mockResolvedValue({}) },
       work: {
-        findUnique: jest.fn().mockResolvedValue({ publishedAt: null, coverImage: null, creators: [{ accountId: 'acc' }], chapters: [{ status: 'draft', announcedAt: null, coverImage: null }] }),
+        findUnique: jest.fn().mockResolvedValue({ publishedAt: null, chapters: [] }), // purgeOne's online check
+        findMany: jest.fn().mockResolvedValue([{ id: 'w1', coverImage: null, chapters: [{ status: 'draft', announcedAt: null, coverImage: null }] }]),
         delete: jest.fn().mockResolvedValue({}),
       },
+      groupEvent: { deleteMany: jest.fn().mockResolvedValue({}) },
       readingProgress: { count: jest.fn().mockResolvedValue(0) },
       chapter: { deleteMany: jest.fn().mockResolvedValue({}) },
       workCreator: { deleteMany: jest.fn().mockResolvedValue({}) },
@@ -118,8 +120,6 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
       conversation: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
       $transaction: jest.fn((arg: unknown) => (typeof arg === 'function' ? (arg as (tx: unknown) => unknown)(prisma) : Promise.all(arg as unknown[]))),
     };
-    // 1st read: purgeOne's online check (no published chapter); 2nd: the draft Work check
-    prisma.work.findUnique.mockResolvedValueOnce({ publishedAt: null, chapters: [] });
     prisma.planche.findMany.mockResolvedValueOnce([]); // purgeOne: nothing shown yet; then the Work's planches
     media = { deleteMediaById: jest.fn().mockResolvedValue(undefined) };
     deletion = { remove: jest.fn().mockResolvedValue({ deletedAt: '', purgeAt: '' }) };
@@ -170,6 +170,7 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
 
   it('no candidate, no query for earnings', async () => {
     prisma.project.findMany.mockResolvedValue([]);
+    prisma.work.findMany.mockResolvedValue([]);
     expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(0);
     expect(prisma.earning.findMany).not.toHaveBeenCalled();
   });
@@ -185,15 +186,31 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
       expect(media.deleteMediaById).toHaveBeenCalledWith('m1');
     });
 
+    it('the history of the deleted Work goes in the same transaction as the Work and its credit', async () => {
+      await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
+      expect(prisma.groupEvent.deleteMany).toHaveBeenCalledWith({ where: { workId: 'w1' } });
+    });
+
+    it('candidates are the erased person\'s own never-published Works with no project left (retry-safe)', async () => {
+      prisma.project.findMany.mockResolvedValue([]); // a crash after the hard delete: no project to start from
+      await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
+      expect(prisma.work.findMany.mock.calls[0][0].where).toEqual({ publishedAt: null, project: null, creators: { some: { accountId: 'acc' }, every: { accountId: 'acc' } } });
+      expect(prisma.work.delete).toHaveBeenCalledWith({ where: { id: 'w1' } });
+    });
+
     it.each([
-      ['a published date', { publishedAt: new Date(), chapters: [] }],
-      ['a published chapter', { chapters: [{ status: 'published', announcedAt: null, coverImage: null }] }],
-      ['an announced chapter', { chapters: [{ status: 'draft', announcedAt: new Date(), coverImage: null }] }],
-      ['another creator', { creators: [{ accountId: 'acc' }, { accountId: 'other' }] }],
-    ])('never touches a Work with %s', async (_n, over) => {
-      prisma.work.findUnique.mockReset().mockResolvedValueOnce({ publishedAt: null, chapters: [] }).mockResolvedValue({ publishedAt: null, coverImage: null, creators: [{ accountId: 'acc' }], chapters: [], ...over });
+      ['a published chapter', [{ id: 'w1', coverImage: null, chapters: [{ status: 'published', announcedAt: null, coverImage: null }] }]],
+      ['an announced chapter', [{ id: 'w1', coverImage: null, chapters: [{ status: 'draft', announcedAt: new Date(), coverImage: null }] }]],
+    ])('never touches a Work with %s', async (_n, rows) => {
+      prisma.work.findMany.mockResolvedValue(rows);
       await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
       expect(prisma.chapter.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.work.delete).not.toHaveBeenCalled();
+    });
+
+    it('a Work that earned stays', async () => {
+      prisma.earning.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ scopeId: 'w1' }]);
+      await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
       expect(prisma.work.delete).not.toHaveBeenCalled();
     });
 

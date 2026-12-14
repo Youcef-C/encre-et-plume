@@ -191,11 +191,6 @@ export const getQueueHealth = (): Promise<QueueHealthResponse> =>
 // ─── Platform stats (AD-7, admin only) ───────────────────────────────────────
 import type { AdminStats } from '@encre-et-plume/shared';
 
-import type { RedactionOverview } from '@encre-et-plume/shared';
-
-// PE-7: the editorial desk (maintainer only).
-export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
-
 export const getAdminStats = (): Promise<AdminStats> => request<AdminStats>('/admin/stats');
 
 // ─── Admin users (AD-1) ───────────────────────────────────────────────────────
@@ -1809,3 +1804,9 @@ export const commentContestEntry = (id: string, entryId: string, b: CommentEntry
 export const rankContestEntries = (id: string, b: RankingRequest) =>
   request<void>(`/editeur/contests/${id}/ranking`, { method: 'PUT', body: JSON.stringify(b) });
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
+
+// ─── Editorial desk (PE-7) ────────────────────────────────────────────────────
+import type { RedactionOverview } from '@encre-et-plume/shared';
+
+// Maintainer only.
+export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');
