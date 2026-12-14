@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AdminReportDetail, AdminReportsResponse } from '@encre-et-plume/shared';
 import ReportsAdmin from '../components/admin/ReportsAdmin';
@@ -118,6 +118,7 @@ describe('ReportsAdmin (AD-2)', () => {
     expect(btn).toHaveAttribute('aria-disabled', 'true');
     expect(btn).toHaveFocus();
     done({ ...DETAIL, status: 'dismissed' });
+    await waitFor(() => expect(screen.queryByText('Enregistrement en cours')).not.toBeInTheDocument());
   });
 
   it('steps back a page when the current one comes back empty', async () => {
