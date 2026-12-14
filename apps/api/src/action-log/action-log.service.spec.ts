@@ -6,6 +6,7 @@ function make() {
     userActionLog: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
     account: { findUnique: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
     work: { findMany: jest.fn().mockResolvedValue([]) },
+    article: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return { prisma, svc: new ActionLogService(prisma as never) };
 }
@@ -27,6 +28,16 @@ describe('ActionLogService.record (best-effort seam)', () => {
     const { svc, prisma } = make();
     prisma.userActionLog.create.mockRejectedValue(new Error('db down'));
     await expect(svc.record({ actorId: 'u1', action: 'logout' })).resolves.toBeUndefined();
+  });
+
+  it('logs only the error code or class, never its message (it can quote the row: ids, ip)', async () => {
+    const { svc, prisma } = make();
+    const warn = jest.spyOn(svc['logger'], 'warn').mockImplementation(() => undefined);
+    prisma.userActionLog.create.mockRejectedValue(Object.assign(new Error('value 203.0.113.9 for u1 violates'), { code: 'P2003' }));
+    await svc.record({ actorId: 'u1', action: 'login', ip: '203.0.113.9' });
+    prisma.userActionLog.create.mockRejectedValue(new TypeError('u1 boom'));
+    await svc.record({ actorId: 'u1', action: 'login' });
+    expect(warn.mock.calls.map((c) => c[0])).toEqual(["action log 'login' not recorded: P2003", "action log 'login' not recorded: TypeError"]);
   });
 });
 
@@ -63,9 +74,19 @@ describe('ActionLogService.page', () => {
     prisma.work.findMany.mockResolvedValue([{ id: 'w1', slug: 'lames-de-brume' }]);
     const { items } = await svc.page('u1', {}, true);
     expect(items.map((i) => i.targetHref)).toEqual(['/lea-martin', null, '/oeuvre/lames-de-brume', '/illustration/i1', '/concours/c1', '/contrats', '/sanctions', null]);
+    expect(prisma.article.findMany).not.toHaveBeenCalled(); // no article on the page: no query
     expect(prisma.account.findMany).toHaveBeenCalledTimes(1);
     expect(prisma.work.findMany).toHaveBeenCalledTimes(1);
     expect(items[0]).toEqual(expect.objectContaining({ createdAt: '2026-12-14T10:00:00.000Z', metadata: { oldRole: 'utilisateur', newRole: 'maintainer' }, ip: '203.0.113.9' }));
+  });
+
+  it('an article links to its public page only while it is published (one query)', async () => {
+    const { svc, prisma } = make();
+    prisma.userActionLog.findMany.mockResolvedValue([row({ id: 'a', action: 'article_action', targetType: 'article', targetId: 'ar1' }), row({ id: 'b', action: 'article_action', targetType: 'article', targetId: 'ar2' })]);
+    prisma.article.findMany.mockResolvedValue([{ id: 'ar1' }]);
+    const { items } = await svc.page('u1', {}, true);
+    expect(items.map((i) => i.targetHref)).toEqual(['/actualites/ar1', null]);
+    expect(prisma.article.findMany).toHaveBeenCalledWith({ where: { id: { in: ['ar1', 'ar2'] }, status: 'published' }, select: { id: true } });
   });
 
   it('the « Mes sanctions » link is for the owner only, not the staff view', async () => {
@@ -76,14 +97,25 @@ describe('ActionLogService.page', () => {
 });
 
 describe('ActionLogService.forStaff / people', () => {
+  const staffPrisma = (viewerRole: string, person: unknown = { id: 'u1', displayName: 'Léa Martin', deletedAt: null }) => {
+    const m = make();
+    m.prisma.account.findUnique.mockImplementation(({ where }: { where: { id: string } }) => Promise.resolve(where.id === 'staff' ? { role: viewerRole } : person));
+    return m;
+  };
+
   it('names the person; an unknown or erased account answers 404', async () => {
-    const { svc, prisma } = make();
-    prisma.account.findUnique.mockResolvedValue({ id: 'u1', displayName: 'Léa Martin', deletedAt: null });
-    expect((await svc.forStaff('u1', {})).person).toEqual({ id: 'u1', displayName: 'Léa Martin' });
-    prisma.account.findUnique.mockResolvedValue(null);
-    await expect(svc.forStaff('nope', {})).rejects.toThrow(NotFoundException);
-    prisma.account.findUnique.mockResolvedValue({ id: 'u1', displayName: 'Compte supprimé', deletedAt: new Date() });
-    await expect(svc.forStaff('u1', {})).rejects.toThrow(NotFoundException);
+    expect((await staffPrisma('admin').svc.forStaff('staff', 'u1', {})).person).toEqual({ id: 'u1', displayName: 'Léa Martin' });
+    await expect(staffPrisma('admin', null).svc.forStaff('staff', 'nope', {})).rejects.toThrow(NotFoundException);
+    await expect(staffPrisma('admin', { id: 'u1', displayName: 'Compte supprimé', deletedAt: new Date() }).svc.forStaff('staff', 'u1', {})).rejects.toThrow(NotFoundException);
+  });
+
+  it('an admin sees the ip and browser; a maintainer never does (the role is read from the database)', async () => {
+    const a = staffPrisma('admin');
+    a.prisma.userActionLog.findMany.mockResolvedValue([row()]);
+    expect((await a.svc.forStaff('staff', 'u1', {})).items[0]).toEqual(expect.objectContaining({ ip: '203.0.113.9', userAgent: 'Firefox' }));
+    const m = staffPrisma('maintainer');
+    m.prisma.userActionLog.findMany.mockResolvedValue([row()]);
+    expect((await m.svc.forStaff('staff', 'u1', {})).items[0]).toEqual(expect.objectContaining({ ip: null, userAgent: null }));
   });
 
   it('the picker searches live accounts by name, bounded, never selecting the e-mail', async () => {

@@ -2,8 +2,9 @@ import type { UserRole } from './auth.js';
 
 // AD-10: the user action log. One row per action, actor-based (an admin's role change on someone lands in the
 // admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
-// Two writers: the API's ActionLogService.record() (session events, best-effort) and Postgres triggers that
-// mirror every existing audit record in the same transaction (migration 20261216400000_ad10_user_action_log).
+// Two writers: the API's ActionLogService.record() (session events, subscription changes; best-effort) and
+// Postgres triggers that mirror every existing audit record in the same transaction (migrations
+// 20261216400000_ad10_user_action_log and 20261219000000_ad10_action_log_late_tables).
 export const ACTION_TYPES = [
   'signup',
   'login',
@@ -23,6 +24,10 @@ export const ACTION_TYPES = [
   'contest_action', // PE-6/AD-9 ContestEntryAudit
   'group_change', // CS-10/16 GroupEvent
   'contract_status', // PE-4 ContractEvent
+  'article_action', // AD-8 ArticleEvent
+  'subscription_cancel', // MR-4, recorded by the endpoint
+  'subscription_change',
+  'subscription_resume',
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -45,6 +50,10 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   contest_action: 'Décision de concours',
   group_change: 'Changement dans un groupe',
   contract_status: 'Contrat mis à jour',
+  article_action: "Gestion d'un article",
+  subscription_cancel: 'Soutien résilié',
+  subscription_change: 'Palier de soutien modifié',
+  subscription_resume: 'Soutien réactivé',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {
@@ -57,38 +66,62 @@ export const ACTION_TARGET_LABEL: Record<string, string> = {
   sanction: 'Sanction',
   contest: 'Concours',
   contract: 'Contrat',
+  article: 'Article',
 };
 
-/** The sub-actions the mirrored audit records carry in `metadata.action` / `metadata.kind`. */
-export const ACTION_DETAIL_LABEL: Record<string, string> = {
-  // ReportAction.action
-  claim: 'Prise en charge',
-  dismiss: 'Rejet',
-  resolve: 'Marqué comme traité',
-  remove: 'Contenu supprimé',
-  restore: 'Contenu rétabli',
-  ban: 'Bannissement',
-  warn: 'Avertissement',
-  suspend: 'Suspension',
-  // ModerationAction.action (hide is shared with the report decision)
-  hide: 'Contenu masqué',
-  unhide: 'Contenu rétabli',
-  delete: 'Contenu supprimé',
-  // ContestEntryAudit.action
-  accept: 'Participation acceptée',
-  reject: 'Participation refusée',
-  score: 'Notes attribuées',
-  comment: 'Commentaire du jury',
-  ranking: 'Classement enregistré',
-  results: 'Résultats publiés',
-  // GroupEvent.kind
-  removed: 'Membre retiré',
-  left: 'Départ du groupe',
-  role_changed: 'Rôle dans le groupe modifié',
-  leader_changed: 'Responsabilité modifiée',
-  share_changed: 'Part modifiée',
-  project_deleted: 'Projet supprimé',
-  project_restored: 'Projet restauré',
+/**
+ * The sub-action a mirrored audit record carries (`metadata.action`, or `metadata.kind` for a group change), per
+ * action type: the same code means different things in different sources (`reject`, `delete`, `publish`...).
+ */
+export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, string>>> = {
+  report_action: {
+    claim: 'Prise en charge',
+    dismiss: 'Rejet',
+    resolve: 'Marqué comme traité',
+    hide: 'Contenu masqué',
+    remove: 'Contenu supprimé',
+    restore: 'Contenu rétabli',
+    ban: 'Bannissement',
+    warn: 'Avertissement',
+    suspend: 'Suspension',
+  },
+  moderation: { hide: 'Contenu masqué', unhide: 'Contenu rétabli', delete: 'Contenu supprimé' },
+  contest_action: {
+    create: 'Concours créé',
+    update: 'Concours modifié',
+    publish: 'Concours publié',
+    close: 'Participations closes',
+    voting: 'Vote ouvert',
+    'add-entry': 'Participation ajoutée',
+    accept: 'Participation acceptée',
+    reject: 'Participation refusée',
+    score: 'Notes attribuées',
+    comment: 'Commentaire du jury',
+    ranking: 'Classement enregistré',
+    results: 'Résultats publiés',
+    'reviewer-add': 'Membre du jury ajouté',
+    'reviewer-remove': 'Membre du jury retiré',
+  },
+  group_change: {
+    removed: 'Membre retiré',
+    left: 'Départ du groupe',
+    role_changed: 'Rôle dans le groupe modifié',
+    leader_changed: 'Responsabilité modifiée',
+    share_changed: 'Part modifiée',
+    project_deleted: 'Projet supprimé',
+    project_restored: 'Projet restauré',
+  },
+  article_action: {
+    create: 'Article créé',
+    update: 'Article modifié',
+    submit: 'Soumis à relecture',
+    publish: 'Article publié',
+    schedule: 'Publication programmée',
+    approve: 'Article approuvé',
+    reject: 'Article refusé',
+    unpublish: 'Article dépublié',
+    delete: 'Article supprimé',
+  },
 };
 
 export const ACTION_LOG_PAGE_SIZE = 20;

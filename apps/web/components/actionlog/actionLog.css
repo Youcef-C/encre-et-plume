@@ -1,25 +1,23 @@
-/* AD-10: the action log table (« Mon activité » and the staff « Journal d'activité »). Desktop: a flat
-   table under the 2px ink rule. Under 640px each row becomes a card: the header row is hidden visually
-   (screen readers keep it) and every cell shows its column name from data-label. No horizontal scroll. */
+/* AD-10: the action log table (« Mon activité » and the staff « Journal d'activité »). A real table at every
+   width (its parts never switch to block or grid display: that strips the table semantics in some browsers). Under 640px it
+   reflows: fixed columns, tighter cells, long values wrap. No horizontal scroll. */
 .ep-alog { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ep-alog caption { text-align: left; padding: 12px 12px 4px; font-weight: 700; font-size: 15px; }
 .ep-alog th,
-.ep-alog td { padding: 10px 12px; text-align: left; vertical-align: top; }
+.ep-alog td { padding: 10px 12px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
 .ep-alog thead tr { border-bottom: 2px solid var(--ink); }
 .ep-alog tbody tr { border-bottom: 1px solid var(--line); }
 .ep-alog tbody tr:last-child { border-bottom: 0; }
-.ep-alog td { overflow-wrap: anywhere; }
 .ep-alog summary { cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; }
 .ep-alog-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
 .ep-alog-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; }
 
 @media (max-width: 640px) {
-  .ep-alog thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .ep-alog,
-  .ep-alog tbody,
-  .ep-alog tr,
-  .ep-alog td { display: block; width: 100%; }
-  .ep-alog tbody tr { padding: 8px 0; }
-  .ep-alog td { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 8px; padding: 4px 12px; }
-  .ep-alog td::before { content: attr(data-label); font-weight: 700; color: var(--muted2); }
+  .ep-alog { table-layout: fixed; font-size: 12px; }
+  .ep-alog th,
+  .ep-alog td { padding: 8px 6px; }
+  .ep-alog th:nth-child(1) { width: 27%; }
+  .ep-alog th:nth-child(2) { width: 29%; }
+  .ep-alog th:nth-child(3) { width: 18%; }
   .ep-alog-filters > * { flex: 1 1 100%; }
 }

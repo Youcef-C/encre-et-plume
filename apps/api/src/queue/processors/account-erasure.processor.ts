@@ -78,6 +78,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ Event (accountId, nullable) — updateMany accountId=null (anonymize) (F-23)
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
     // ✓ UserActionLog (AD-10, actorId) — KEPT, actorId + ip + userAgent nulled (step 8)
+    // ✓ ArticleEvent (AD-8, actorId) — KEPT, actorId nulled (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
@@ -190,6 +191,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
       //   Rows where it is only the target (an admin's decision about it) are the admin's record: untouched.
       await p.userActionLog.updateMany({ where: { actorId: accountId }, data: { actorId: null, ip: null, userAgent: null } });
+      // AD-8: the article trail it acted in, same rule (its title snapshot is the article's, not personal data).
+      await p.articleEvent.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       await p.editorVerificationRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
 
       // Follow (PUB-4), both directions → DELETE. A personal relation with no remaining purpose; follower

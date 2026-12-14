@@ -7,6 +7,9 @@ import { RoleSimulationProvider } from '../lib/role';
 import MonActiviteClient from '../components/actionlog/MonActiviteClient';
 import { ActionLogPicker, PersonActionLog } from '../components/admin/ActionLogAdmin';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
+import { actionDetail } from '../components/actionlog/ActionLogTable';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const api = vi.hoisted(() => ({ getMyActionLog: vi.fn(), getUserActionLog: vi.fn(), getActionLogPeople: vi.fn() }));
 vi.mock('../lib/api', () => api);
@@ -77,6 +80,19 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
   });
 
+  it('the detail line is read per action type (the same code means different things in different sources)', () => {
+    expect(actionDetail(item({ action: 'article_action', metadata: { action: 'reject' } }))).toBe('Article refusé');
+    expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reject' } }))).toBe('Participation refusée');
+    expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reviewer-add', accountId: 'p1' } }))).toBe('Membre du jury ajouté');
+    expect(actionDetail(item({ action: 'moderation', metadata: { action: 'delete' } }))).toBe('Contenu supprimé');
+    expect(actionDetail(item({ action: 'subscription_cancel' }))).toBeNull();
+  });
+
+  it('the table keeps its table semantics on every width (never display: block on table parts)', () => {
+    const css = readFileSync(join(__dirname, '../components/actionlog/actionLog.css'), 'utf8');
+    expect(css).not.toMatch(/display:\s*(block|grid)\b/);
+  });
+
   it('signed out: a prompt to sign in, no request', () => {
     as(<MonActiviteClient />, 'utilisateur', false);
     expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/connexion?redirect=%2Fmon-activite');
@@ -98,6 +114,13 @@ describe('Journal d’activité (AD-10, staff view)', () => {
     expect(await screen.findByRole('link', { name: /Hugo Meyer/ })).toHaveAttribute('href', '/admin/journal/u9');
     expect(api.getActionLogPeople).toHaveBeenCalledTimes(1);
     expect(api.getActionLogPeople).toHaveBeenCalledWith('Hu');
+  });
+
+  it('an unknown or erased person is said so, not « impossible de charger »', async () => {
+    api.getUserActionLog.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
+    as(<PersonActionLog id="u404" />, 'admin');
+    expect(await screen.findByText("Ce compte n'existe pas ou a été supprimé.")).toBeInTheDocument();
+    expect(screen.queryByText('Impossible de charger le journal.')).not.toBeInTheDocument();
   });
 
   it("a person's log names them and reads their id", async () => {

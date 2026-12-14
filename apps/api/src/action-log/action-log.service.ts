@@ -33,9 +33,10 @@ export const clientOf = (req: { ip?: string; headers: Record<string, string | st
 
 /**
  * AD-10. `record()` is the seam for actions that have no audit record of their own (session events, profile and
- * preference edits). Every audit record (role change, report decision, moderation, sanction, appeal, editor
- * verification, contest decision, group change, contract status) is mirrored by a Postgres trigger instead, in
- * its own transaction (migration 20261216400000_ad10_user_action_log): callers never write those twice.
+ * preference edits, MR-4 subscription changes). Every audit record (role change, report decision, moderation,
+ * sanction, appeal, editor verification, contest decision, group change, contract status, article action) is
+ * mirrored by a Postgres trigger instead, in its own transaction (migrations 20261216400000 and 20261219000000):
+ * callers never write those twice.
  */
 @Injectable()
 export class ActionLogService {
@@ -58,7 +59,9 @@ export class ActionLogService {
         },
       });
     } catch (err) {
-      this.logger.warn(`action log '${e.action}' not recorded: ${(err as Error).message}`); // no ids, no PII
+      // The code or class only: a driver message can quote the row (ids, the ip).
+      const kind = (err as { code?: string }).code ?? (err as Error)?.constructor?.name ?? 'Error';
+      this.logger.warn(`action log '${e.action}' not recorded: ${kind}`);
     }
   }
 
@@ -96,11 +99,19 @@ export class ActionLogService {
     };
   }
 
-  /** GET /admin/users/:id/action-log. An unknown or erased account (its rows lost their actor) is a 404. */
-  async forStaff(personId: string, q: ActionLogQuery): Promise<ActionLogPage> {
-    const person = await this.prisma.account.findUnique({ where: { id: personId }, select: { id: true, displayName: true, deletedAt: true } });
+  /**
+   * GET /admin/users/:id/action-log. An unknown or erased account (its rows lost their actor) is a 404.
+   * Only an admin sees the ip and browser of someone else's sessions; a maintainer never does (role read fresh).
+   */
+  async forStaff(viewerId: string, personId: string, q: ActionLogQuery): Promise<ActionLogPage> {
+    const [viewer, person] = await Promise.all([
+      this.prisma.account.findUnique({ where: { id: viewerId }, select: { role: true } }),
+      this.prisma.account.findUnique({ where: { id: personId }, select: { id: true, displayName: true, deletedAt: true } }),
+    ]);
     if (!person || person.deletedAt) throw new NotFoundException('Compte introuvable.');
-    return { ...(await this.page(personId, q, false)), person: { id: person.id, displayName: person.displayName } };
+    const log = await this.page(personId, q, false);
+    const items = viewer?.role === 'admin' ? log.items : log.items.map((i) => ({ ...i, ip: null, userAgent: null }));
+    return { ...log, items, person: { id: person.id, displayName: person.displayName } };
   }
 
   /** The staff picker: live accounts by name. Never the e-mail (a maintainer does not see one). */
@@ -116,14 +127,16 @@ export class ActionLogService {
     return { items: rows.map((a) => ({ id: a.id, displayName: a.displayName, slug: a.profileSlug, role: a.role as UserRole })) };
   }
 
-  /** A page for each target that has one: one query for profiles, one for works (no N+1); the rest are static. */
+  /** A page for each target that has one: one query per kind (profiles, works, articles; no N+1); the rest are static. */
   private async targetHrefs(rows: { targetType: string | null; targetId: string | null }[], own: boolean) {
     const idsOf = (type: string) => [...new Set(rows.filter((r) => r.targetType === type && r.targetId).map((r) => r.targetId!))];
-    const [accountIds, workIds] = [idsOf('account'), idsOf('work')];
-    const [accounts, works] = await Promise.all([
+    const [accountIds, workIds, articleIds] = [idsOf('account'), idsOf('work'), idsOf('article')];
+    const [accounts, works, articles] = await Promise.all([
       accountIds.length ? this.prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, profileSlug: true, deletedAt: true } }) : [],
       workIds.length ? this.prisma.work.findMany({ where: { id: { in: workIds } }, select: { id: true, slug: true } }) : [],
+      articleIds.length ? this.prisma.article.findMany({ where: { id: { in: articleIds }, status: 'published' }, select: { id: true } }) : [],
     ]);
+    const published = new Set(articles.map((a) => a.id)); // a draft, refused or deleted article has no public page
     // An erased profile has no page; the target pages apply their own visibility gates.
     const profile = new Map(accounts.filter((a) => !a.deletedAt).map((a) => [a.id, `/${a.profileSlug}`]));
     const work = new Map(works.map((w) => [w.id, `/oeuvre/${w.slug}`]));
@@ -140,6 +153,8 @@ export class ActionLogService {
           return `/concours/${r.targetId}`;
         case 'contract':
           return '/contrats';
+        case 'article':
+          return published.has(r.targetId) ? `/actualites/${r.targetId}` : null;
         case 'sanction':
           return own ? '/sanctions' : null;
         default:

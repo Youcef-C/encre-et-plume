@@ -73,6 +73,7 @@ function makePrisma() {
     appeal: makeTxModel('appeal'),
     roleChangeAudit: makeTxModel('roleChangeAudit'),
     userActionLog: makeTxModel('userActionLog'), // AD-10
+    articleEvent: makeTxModel('articleEvent'), // AD-8 staff trail
     editorVerificationRequest: makeTxModel('editorVerificationRequest'),
     follow: makeTxModel('follow'),
     releaseFollow: makeTxModel('releaseFollow'),
@@ -433,6 +434,8 @@ describe('AccountErasureProcessor', () => {
     await run();
     expect(prisma._tx.userActionLog!.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null, ip: null, userAgent: null } });
     expect(prisma._tx.userActionLog!.deleteMany).not.toHaveBeenCalled();
+    // The AD-8 article trail it acted in follows the same rule (its mirrored log row already loses the actor).
+    expect(prisma._tx.articleEvent!.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
   });
 
   it('PUB-4 / DR-15 / PE-3: follows, release follows and shortlist rows deleted in both directions', async () => {

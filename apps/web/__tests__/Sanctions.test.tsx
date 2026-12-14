@@ -223,6 +223,12 @@ describe('staff: users console (AD-13)', () => {
     await waitFor(() => expect(api.liftSanction).toHaveBeenCalledWith('s1', 'Erreur de modération'));
   });
 
+  it("AD-10: each row links to the person's action log", async () => {
+    api.getAdminUsers.mockResolvedValue(users);
+    as(<UsersAdmin />, 'admin');
+    expect(await screen.findByRole('link', { name: "Journal d'activité de Hugo Meyer" })).toHaveAttribute('href', '/admin/journal/u9');
+  });
+
   it('the history « Voir plus » shows a visible error when the next page fails', async () => {
     const user = userEvent.setup();
     api.getAdminUsers.mockResolvedValue(users);

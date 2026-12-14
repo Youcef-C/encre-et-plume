@@ -1281,7 +1281,7 @@ model Article {
 
 // AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
 // outlives a deleted article (the title is snapshotted).
-model ArticleEvent {
+model ArticleEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id           String   @id @default(uuid(7)) @db.Uuid
   articleId    String   @db.Uuid
   articleTitle String
@@ -2240,11 +2240,14 @@ model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep i
 
 // ── AD-10: the user action log (actor-based, append-only: no update or delete path in the API) ───
 // Two writers: ActionLogService.record() for session events (signup, login, logout, profile and
-// preference edits; best-effort) and Postgres triggers that mirror every audit record above
-// (RoleChangeAudit, ReportAction, ModerationAction, Sanction, Appeal, ContestEntryAudit, GroupEvent,
-// ContractEvent, EditorVerificationRequest) in the SAME transaction: no code path can skip it.
-// The triggers are in migration 20261216400000_ad10_user_action_log. `metadata` never copies free
-// text (notes, motifs): the source record keeps it. F-14 erasure nulls actorId, ip and userAgent.
+// preference edits) and MR-4 subscription changes (best-effort), and Postgres triggers that mirror
+// every audit record (RoleChangeAudit, ReportAction, ModerationAction except a ban's hides, Sanction,
+// Appeal, ContestEntryAudit, GroupEvent, ContractEvent, EditorVerificationRequest, ArticleEvent) in
+// the SAME transaction: no code path can skip it. Triggers: migrations 20261216400000 (tables that
+// exist by then) and 20261219000000 (later tables; a trigger migration must sort after its table).
+// `metadata` never copies free text (notes, motifs): the source record keeps it. F-14 erasure nulls
+// actorId, ip and userAgent; the nightly sweep nulls ip and userAgent after 12 months (partial index
+// on createdAt, in the migration: schema.prisma cannot express it).
 model UserActionLog {
   id         String   @id @default(uuid(7)) @db.Uuid
   actorId    String?  @db.Uuid

@@ -22,6 +22,7 @@ function makePrisma() {
     scenarioUpdate: tokenModel(),
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ ydocState: null }), update: jest.fn().mockResolvedValue({}) },
     event: tokenModel(), // F-23 B14
+    userActionLog: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), deleteMany: jest.fn() }, // AD-10 retention
     project: tokenModel(), // CS-16 purge scan
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
     article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
@@ -224,6 +225,22 @@ describe('MaintenanceProcessor (F-25)', () => {
 
     expect(prisma.event.findMany.mock.calls.length).toBe(SWEEP_RUN_CAP / SWEEP_PAGE);
   });
+  // ── AD-10 · action log: ip and browser kept 12 months (GDPR 5(1)(e)), the row itself kept ──
+
+  it('AD-10 · nulls the ip and user agent of action-log rows older than 12 months, never deletes the rows', async () => {
+    prisma.userActionLog.findMany.mockResolvedValueOnce(rows(2));
+    prisma.userActionLog.updateMany.mockResolvedValueOnce({ count: 2 });
+    await processor.process({}, {} as Job);
+    const arg = prisma.userActionLog.findMany.mock.calls[0][0] as { where: { createdAt: { lt: Date }; OR: unknown }; take: number };
+    expect(arg.where.OR).toEqual([{ ip: { not: null } }, { userAgent: { not: null } }]); // the partial index's predicate
+    expect(arg.take).toBe(SWEEP_PAGE);
+    const age = Date.now() - arg.where.createdAt.lt.getTime();
+    expect(age).toBeGreaterThanOrEqual(365 * DAY - 2 * DAY); // 12 calendar months
+    expect(age).toBeLessThanOrEqual(366 * DAY + 5000);
+    expect(prisma.userActionLog.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['id-0', 'id-1'] } }, data: { ip: null, userAgent: null } });
+    expect(prisma.userActionLog.deleteMany).not.toHaveBeenCalled();
+  });
+
   // ── CS-21 · scenario-compaction (B2/A6) ─────────────────────────────────────
 
   const compactionJob = { name: 'scenario-compaction' } as Job;

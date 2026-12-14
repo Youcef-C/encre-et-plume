@@ -27,9 +27,9 @@ describe('ActionLogController', () => {
     expect(svc.page).toHaveBeenCalledWith('me', { page: 2, limit: 10, action: 'login', from: undefined, to: undefined }, true);
   });
 
-  it('GET /admin/users/:id/action-log reads the given person', async () => {
-    await ctl.person('11111111-1111-4111-8111-111111111111', { from: '2026-12-01T00:00:00.000Z' });
-    expect(svc.forStaff).toHaveBeenCalledWith('11111111-1111-4111-8111-111111111111', { page: undefined, limit: undefined, action: undefined, from: '2026-12-01T00:00:00.000Z', to: undefined });
+  it('GET /admin/users/:id/action-log reads the given person, as the session viewer (whose role decides the ip)', async () => {
+    await ctl.person({ accountId: 'staff-1' } as AuthRequest, '11111111-1111-4111-8111-111111111111', { from: '2026-12-01T00:00:00.000Z' });
+    expect(svc.forStaff).toHaveBeenCalledWith('staff-1', '11111111-1111-4111-8111-111111111111', { page: undefined, limit: undefined, action: undefined, from: '2026-12-01T00:00:00.000Z', to: undefined });
   });
 
   it('validates the query: bounded page and limit, a known action, ISO dates', async () => {

@@ -80,7 +80,7 @@ test("a maintainer finds a person and reads their log in the console's « Journa
 });
 
 for (const width of [375, 768]) {
-  test(`the log stacks into cards without horizontal overflow at ${width}px`, async ({ page }) => {
+  test(`the log table reflows without horizontal overflow at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await as(page, 'utilisateur');
     await page.route(`${API}/me/action-log**`, (route) => route.fulfill({ json: { items: [row({ userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1' })], page: 1, pageSize: 20, total: 1 } }));

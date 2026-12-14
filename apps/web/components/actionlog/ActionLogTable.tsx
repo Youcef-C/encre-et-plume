@@ -1,8 +1,8 @@
 'use client';
 
 // AD-10: the action log table shared by « Mon activité » (own log) and the staff « Journal d'activité ».
-// Not drawn in the redesign: the admin console's flat card + table idiom (UsersAdmin), stacked into
-// cards under 640px (actionLog.css). Filters auto-apply; newest first; one page at a time.
+// Not drawn in the redesign: the admin console's flat card + table idiom (UsersAdmin), a real table at every
+// width (it reflows under 640px, actionLog.css). Filters auto-apply; newest first; one page at a time.
 import { useState } from 'react';
 import Link from 'next/link';
 import {
@@ -37,9 +37,10 @@ export function actionDetail(i: UserActionLogItem): string | null {
     case 'report_action':
     case 'moderation':
     case 'contest_action':
-      return label(ACTION_DETAIL_LABEL, m['action']);
+    case 'article_action':
+      return label(ACTION_DETAIL_LABEL[i.action] ?? {}, m['action']);
     case 'group_change':
-      return label(ACTION_DETAIL_LABEL, m['kind']);
+      return label(ACTION_DETAIL_LABEL.group_change ?? {}, m['kind']);
     case 'sanction_issued':
     case 'sanction_lifted':
       return label(SANCTION_LEVEL_LABEL, m['level']);
@@ -65,7 +66,8 @@ export default function ActionLogTable({ load, caption, showCaption = false }: {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const q: ActionLogQuery = { page, ...(action ? { action } : {}), ...(from ? { from: dayStart(from) } : {}), ...(to ? { to: dayEnd(to) } : {}) };
-  const { state, data, retry } = useFetchState(() => load(q), [page, action, from, to]);
+  const { state, data, error, retry } = useFetchState(() => load(q), [page, action, from, to]);
+  const notFound = (error as { statusCode?: number } | null)?.statusCode === 404; // staff view: an unknown or erased account
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
   const name = caption(data);
 
@@ -98,7 +100,11 @@ export default function ActionLogTable({ load, caption, showCaption = false }: {
         </label>
       </div>
 
-      {state === 'error' ? (
+      {state === 'error' && notFound ? (
+        <div className="ep-card" role="alert" style={{ padding: 17 }}>
+          <p style={{ fontWeight: 700, margin: 0 }}>Ce compte n&apos;existe pas ou a été supprimé.</p>
+        </div>
+      ) : state === 'error' ? (
         <div className="ep-card" role="alert" style={{ padding: 17 }}>
           <p style={{ color: 'var(--red-text)', fontWeight: 700, margin: '0 0 10px' }}>Impossible de charger le journal.</p>
           <button type="button" className="ep-btn-secondary" onClick={retry} style={{ minHeight: 44, padding: '0 16px' }}>
@@ -118,7 +124,7 @@ export default function ActionLogTable({ load, caption, showCaption = false }: {
       ) : (
         <div className="ep-card">
           <table className="ep-alog" aria-label={showCaption ? undefined : name}>
-            {showCaption && <caption style={{ textAlign: 'left', padding: '12px 12px 4px', fontWeight: 700, fontSize: 15 }}>{name}</caption>}
+            {showCaption && <caption>{name}</caption>}
             <thead>
               <tr>
                 <th scope="col">Date</th>

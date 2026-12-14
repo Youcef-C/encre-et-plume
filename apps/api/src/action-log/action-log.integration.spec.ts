@@ -39,6 +39,8 @@ afterAll(async () => {
     await prisma.contractEvent.deleteMany({ where: { actorId: { in: people } } });
     await prisma.contractProposal.deleteMany({ where: { editorId: { in: people } } });
     await prisma.contest.deleteMany({ where: { title: `Concours ${tag}` } });
+    await prisma.articleEvent.deleteMany({ where: { articleTitle: `Article ${tag}` } });
+    await prisma.article.deleteMany({ where: { title: `Article ${tag}` } });
     await prisma.groupEvent.deleteMany({ where: { actorId: { in: people } } });
     await prisma.editorVerificationRequest.deleteMany({ where: { accountId: { in: people } } });
     await prisma.appeal.deleteMany({ where: { userId: { in: people } } });
@@ -110,6 +112,26 @@ describe('UserActionLog triggers (real Postgres)', () => {
       expect.objectContaining({ targetType: 'account', targetId: ids.editor, metadata: { status: 'approved' } }),
     );
     expect((await logOf(ids.member)).find((r) => r.action === 'group_change')).toEqual(expect.objectContaining({ targetType: 'work', targetId: null, metadata: { kind: 'left' } }));
+  });
+
+  maybe('a ban hide is not mirrored row by row (the ban row records it); a jury change carries the juror', async () => {
+    const ban = await prisma.sanction.create({ data: { userId: ids.member, type: 'ban', reason: 'Spam', actorId: ids.staff } });
+    await prisma.moderationAction.create({ data: { targetType: 'comment', targetId: randomUUID(), action: 'hide', actorId: ids.staff, actorWasStaff: true, sanctionId: ban.id } });
+    const staff = await logOf(ids.staff);
+    expect(staff.filter((r) => r.action === 'moderation' && r.createdAt >= ban.createdAt)).toHaveLength(0);
+    expect(staff.find((r) => r.action === 'sanction_issued' && (r.metadata as { level?: string })?.level === 'ban')).toBeDefined();
+
+    const contest = await prisma.contest.create({ data: { category: 'CONCOURS', title: `Concours ${tag}`, subtitle: 'Doté par un éditeur', ctaLabel: 'Participer', href: '/concours' } });
+    await prisma.contestEntryAudit.create({ data: { contestId: contest.id, actorId: ids.editor, action: 'reviewer-add', detail: { accountId: ids.member } } });
+    expect((await logOf(ids.editor)).find((r) => r.targetId === contest.id && r.createdAt >= contest.createdAt && (r.metadata as { action?: string }).action === 'reviewer-add')?.metadata).toEqual({ action: 'reviewer-add', accountId: ids.member });
+  });
+
+  maybe('AD-8: an article action is mirrored (an edit included); the scheduler (no actor) is nobody\'s action', async () => {
+    const article = await prisma.article.create({ data: { title: `Article ${tag}`, category: 'evenement', excerpt: 'Salon', body: 'Texte' } });
+    await prisma.articleEvent.create({ data: { articleId: article.id, articleTitle: article.title, actorId: ids.staff, action: 'update', detail: { fields: ['title'] } } });
+    await prisma.articleEvent.create({ data: { articleId: article.id, articleTitle: article.title, actorId: null, action: 'publish', detail: { scheduled: true } } });
+    const rows = await prisma.userActionLog.findMany({ where: { targetId: article.id } });
+    expect(rows.map((r) => [r.actorId, r.action, r.targetType, r.metadata])).toEqual([[ids.staff, 'article_action', 'article', { action: 'update' }]]);
   });
 
   maybe('same transaction: a rolled-back audit leaves no log row', async () => {

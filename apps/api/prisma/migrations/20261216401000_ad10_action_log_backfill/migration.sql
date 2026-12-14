@@ -1,6 +1,8 @@
 -- AD-10: the audit records written before the triggers existed, once, so the log has no gap in the past either.
 -- Same mapping as the triggers (20261216400000_ad10_user_action_log); rows without an actor are skipped.
 -- Only what is older than the triggers (the finish of that migration): anything later already has its row.
+-- A ban's content hides (ModerationAction.sanctionId set) are not mirrored: the ban's sanction_issued row records it.
+-- The tables created after 20261216 are backfilled by 20261219000000_ad10_action_log_late_tables.
 INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
 SELECT ep_uuid_v7(), "changedBy", 'role_change', 'account', "userId", jsonb_build_object('oldRole', "oldRole", 'newRole', "newRole"), "createdAt"
 FROM "RoleChangeAudit" WHERE "changedBy" IS NOT NULL AND "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
@@ -11,7 +13,7 @@ FROM "ReportAction" WHERE "actorId" IS NOT NULL AND "createdAt" < (SELECT finish
 
 INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
 SELECT ep_uuid_v7(), "actorId", 'moderation', "targetType", "targetId", jsonb_build_object('action', "action"), "createdAt"
-FROM "ModerationAction" WHERE "actorId" IS NOT NULL AND "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
+FROM "ModerationAction" WHERE "actorId" IS NOT NULL AND "sanctionId" IS NULL AND "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
 
 INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
 SELECT ep_uuid_v7(), "actorId", 'sanction_issued', 'account', "userId", jsonb_build_object('level', "type"), "createdAt"
@@ -34,21 +36,5 @@ SELECT ep_uuid_v7(), "decidedById", 'appeal_decided', 'account', "userId", jsonb
 FROM "Appeal" WHERE "decidedById" IS NOT NULL AND "status" <> 'pending' AND COALESCE("decidedAt", "createdAt") < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
 
 INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
-SELECT ep_uuid_v7(), "accountId", 'editor_verification_requested', NULL, NULL, NULL, "createdAt"
-FROM "EditorVerificationRequest" WHERE "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
-
-INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
-SELECT ep_uuid_v7(), "decidedById", 'editor_verification_decided', 'account', "accountId", jsonb_build_object('status', "status"), COALESCE("decidedAt", "createdAt")
-FROM "EditorVerificationRequest" WHERE "decidedById" IS NOT NULL AND "status" <> 'pending' AND COALESCE("decidedAt", "createdAt") < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
-
-INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
-SELECT ep_uuid_v7(), "actorId", 'contest_action', 'contest', "contestId", jsonb_build_object('action', "action"), "createdAt"
-FROM "ContestEntryAudit" WHERE "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
-
-INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
 SELECT ep_uuid_v7(), "actorId", 'group_change', 'work', "workId", jsonb_build_object('kind', "kind"), "createdAt"
 FROM "GroupEvent" WHERE "actorId" IS NOT NULL AND "createdAt" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');
-
-INSERT INTO "UserActionLog" ("id", "actorId", "action", "targetType", "targetId", "metadata", "createdAt")
-SELECT ep_uuid_v7(), "actorId", 'contract_status', 'contract', "contractId", jsonb_build_object('status', "status"), "at"
-FROM "ContractEvent" WHERE "at" < (SELECT finished_at AT TIME ZONE 'UTC' FROM "_prisma_migrations" WHERE migration_name = '20261216400000_ad10_user_action_log');

@@ -1,4 +1,7 @@
 -- AD-10: the user action log, actor-based and append-only.
+-- RULE: a trigger migration must sort AFTER the migration that creates its table (`migrate deploy` replays in
+-- name order on a fresh database). The tables created later (EditorVerificationRequest, ContestEntryAudit,
+-- ContractEvent, ArticleEvent) get their triggers in 20261219000000_ad10_action_log_late_tables.
 CREATE TABLE "UserActionLog" (
     "id" UUID NOT NULL,
     "actorId" UUID,
@@ -96,31 +99,6 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER "Appeal_action_log_update" AFTER UPDATE OF "status" ON "Appeal" FOR EACH ROW EXECUTE FUNCTION ep_log_appeal_update();
 
--- AD-3: an editor verification requested by the person; decided by an admin.
-CREATE FUNCTION ep_log_editor_verification_insert() RETURNS trigger AS $$
-BEGIN
-  PERFORM ep_log_action(NEW."accountId", 'editor_verification_requested', NULL, NULL, NULL, NEW."createdAt");
-  RETURN NULL;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER "EditorVerificationRequest_action_log_insert" AFTER INSERT ON "EditorVerificationRequest" FOR EACH ROW EXECUTE FUNCTION ep_log_editor_verification_insert();
-
-CREATE FUNCTION ep_log_editor_verification_update() RETURNS trigger AS $$
-BEGIN
-  IF OLD."status" = 'pending' AND NEW."status" <> 'pending' THEN
-    PERFORM ep_log_action(NEW."decidedById", 'editor_verification_decided', 'account', NEW."accountId", jsonb_build_object('status', NEW."status"), COALESCE(NEW."decidedAt", CURRENT_TIMESTAMP)::timestamp(3));
-  END IF;
-  RETURN NULL;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER "EditorVerificationRequest_action_log_update" AFTER UPDATE OF "status" ON "EditorVerificationRequest" FOR EACH ROW EXECUTE FUNCTION ep_log_editor_verification_update();
-
--- PE-6/AD-9: an organizer or jury decision on a contest (accept, reject, score, comment, ranking, results).
-CREATE FUNCTION ep_log_contest_entry_audit() RETURNS trigger AS $$
-BEGIN
-  PERFORM ep_log_action(NEW."actorId", 'contest_action', 'contest', NEW."contestId", jsonb_build_object('action', NEW."action"), NEW."createdAt");
-  RETURN NULL;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER "ContestEntryAudit_action_log" AFTER INSERT ON "ContestEntryAudit" FOR EACH ROW EXECUTE FUNCTION ep_log_contest_entry_audit();
-
 -- CS-10/16: a group change (removal, departure, role, leadership, share, project delete / restore), on the work.
 CREATE FUNCTION ep_log_group_event() RETURNS trigger AS $$
 BEGIN
@@ -128,11 +106,3 @@ BEGIN
   RETURN NULL;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER "GroupEvent_action_log" AFTER INSERT ON "GroupEvent" FOR EACH ROW EXECUTE FUNCTION ep_log_group_event();
-
--- PE-4: a contract status entered by a party.
-CREATE FUNCTION ep_log_contract_event() RETURNS trigger AS $$
-BEGIN
-  PERFORM ep_log_action(NEW."actorId", 'contract_status', 'contract', NEW."contractId", jsonb_build_object('status', NEW."status"), NEW."at");
-  RETURN NULL;
-END $$ LANGUAGE plpgsql;
-CREATE TRIGGER "ContractEvent_action_log" AFTER INSERT ON "ContractEvent" FOR EACH ROW EXECUTE FUNCTION ep_log_contract_event();

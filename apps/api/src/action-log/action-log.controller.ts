@@ -20,8 +20,8 @@ export class ActionLogController {
 
   @Get('admin/users/:id/action-log')
   @Roles('admin', 'maintainer')
-  person(@Param('id', ParseUUIDPipe) id: string, @Query() q: ActionLogQueryDto): Promise<ActionLogPage> {
-    return this.log.forStaff(id, toQuery(q));
+  person(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Query() q: ActionLogQueryDto): Promise<ActionLogPage> {
+    return this.log.forStaff(req.accountId, id, toQuery(q));
   }
 
   @Get('admin/action-log/people')
