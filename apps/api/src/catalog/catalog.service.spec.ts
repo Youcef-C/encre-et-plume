@@ -3,6 +3,7 @@ import { CATALOG_PAGE_SIZE, GENRES } from '@encre-et-plume/shared';
 import { CatalogService } from './catalog.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const MATURE_FR = GENRES.filter((g) => g.mature).map((g) => g.fr);
 
@@ -68,7 +69,7 @@ describe('CatalogService', () => {
     await service.findWorks(EMPTY_QUERY);
 
     const where = prisma.work.findMany.mock.calls[0][0].where;
-    expect(where.publishedAt).toEqual({ not: null });
+    expect(where).toMatchObject(PUBLIC_CONTENT);
   });
 
   it('genre facet: maps ids to fr labels, matches a work via genre OR themes (round-2 rule)', async () => {
@@ -139,7 +140,7 @@ describe('CatalogService', () => {
     await service.findWorks({ ...EMPTY_QUERY, genre: ['seinen'], format: ['Manga'], public: ['mature'], q: 'brume' });
 
     const where = prisma.work.findMany.mock.calls[0][0].where;
-    expect(where.publishedAt).toEqual({ not: null });
+    expect(where).toMatchObject(PUBLIC_CONTENT);
     expect(where.format).toEqual({ in: ['Manga'] });
     expect(where.AND).toEqual([
       { OR: [{ genre: { in: ['Seinen'] } }, { themes: { hasSome: ['Seinen'] } }] },
@@ -263,6 +264,7 @@ describe('CatalogService', () => {
       const result = await service.getTrending();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 3,
       });
@@ -329,6 +331,7 @@ describe('CatalogService', () => {
       const result = await service.getEditorPicks();
 
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
+        where: { work: PUBLIC_CONTENT },
         orderBy: { order: 'asc' },
         include: { work: true },
       });

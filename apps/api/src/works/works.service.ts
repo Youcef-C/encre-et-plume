@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { CollectionItemDto, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
+import type { CollectionItemDto, ContentModeration, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
 import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT, mayViewHidden, revokeNotices } from '../moderation/visibility';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService/CatalogService's cached().
 
@@ -21,6 +22,8 @@ export class WorksService {
 
   async getWork(slug: string): Promise<WorkDetail | null> {
     return this.cached(`work:${slug}`, async () => {
+      // AD-4: not PUBLIC_CONTENT on purpose: a revoked work keeps reaching its creators and the staff (with the
+      // notice); the controller answers the public 404 through mayViewHidden. The payload is viewer-agnostic.
       const work = await this.prisma.work.findFirst({
         where: { slug, publishedAt: { not: null } },
         include: {
@@ -35,7 +38,7 @@ export class WorksService {
           // DR-12: ordered member illustrations — mapped only for Illustration(s) (collection) works.
           // BE-9: the œuvre page is public — exclude private (unpublished) members.
           collectionItems: {
-            where: { illustration: { publishedAt: { not: null } } },
+            where: { illustration: PUBLIC_CONTENT },
             orderBy: { order: 'asc' },
             include: { illustration: true },
           },
@@ -55,13 +58,14 @@ export class WorksService {
         _avg: { storyRating: true, artRating: true },
         _count: { _all: true },
       });
-      return mapWorkDetail(work, chapterCount, stats);
+      const moderation = work.moderationStatus === 'hidden' ? ((await revokeNotices(this.prisma, 'work', [work.id])).get(work.id) ?? null) : null;
+      return mapWorkDetail(work, chapterCount, stats, moderation);
     });
   }
 
   async getChapters(slug: string, page: number): Promise<WorkChaptersResponse | null> {
     return this.cached(`work:${slug}:chapters:${page}`, async () => {
-      const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+      const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
       if (!work) return null;
 
       const where = { workId: work.id, status: 'published' as const, publishAt: { lte: new Date() } };
@@ -92,7 +96,7 @@ export class WorksService {
 
   async getPlanches(slug: string): Promise<PlancheDto[] | null> {
     return this.cached(`work:${slug}:planches`, async () => {
-      const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+      const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
       if (!work) return null;
 
       // DR-4: chapterId:null excludes reader pages (Planche rows scoped to a Chapter) — this
@@ -105,10 +109,15 @@ export class WorksService {
   /** H2: lightweight lookup so the controller can gate 18+ content on public listing routes. */
   async getAudienceRating(slug: string): Promise<string | null> {
     const work = await this.prisma.work.findFirst({
-      where: { slug, publishedAt: { not: null } },
+      where: { slug, ...PUBLIC_CONTENT },
       select: { audienceRating: true },
     });
     return work?.audienceRating ?? null;
+  }
+
+  /** AD-4: a revoked work reaches its current creators and the staff only. */
+  mayViewHidden(viewerId: string | undefined, workId: string): Promise<boolean> {
+    return mayViewHidden(this.prisma, viewerId, 'work', workId);
   }
 
   /** Fail-open Redis cache: any read/write error falls through to `fn` — never errors the request. */
@@ -168,6 +177,7 @@ interface WorkRow {
   complete: boolean;
   audienceRating: string;
   publishedAt: Date | null;
+  moderationStatus: string;
   synopsis: string | null;
   themes: string[];
   hashtags: string[];
@@ -198,7 +208,7 @@ interface ChapterRow {
   _count: { pages: number };
 }
 
-function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats): WorkDetail {
+function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, moderation: ContentModeration | null): WorkDetail {
   const team = work.creators.map(mapCreator);
   const fundingGoals = work.fundingGoals.map(mapFundingGoal);
   const reviews = work.reviews.map(mapReview);
@@ -237,6 +247,7 @@ function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats):
     // DR-12: member grid for a collection; null for every other format.
     // ponytail: unpaginated member grid, bounded by one artist's uploads; paginate past ~100.
     collectionItems: work.format === WORK_FORMAT_ILLUSTRATIONS ? (work.collectionItems ?? []).map(mapCollectionItem) : null,
+    moderation,
   };
 }
 

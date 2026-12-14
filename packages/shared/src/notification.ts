@@ -18,7 +18,8 @@ export type NotifType =
   | 'mention' // CS-2: mentioned via @name in a card comment
   | 'contest' // PUB-7: contest entry received
   | 'review' // PUB-3: a new review on your work
-  | 'editor_verification'; // AD-3: decision on your editor-account verification
+  | 'editor_verification' // AD-3: decision on your editor-account verification
+  | 'moderation'; // AD-4: your work or illustration was revoked or restored
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

@@ -49,6 +49,7 @@ enum NotifType {
   contest // PUB-7: your contest entry was received
   review // PUB-3: a new review on your work
   editor_verification // AD-3: decision on your editor-account verification
+  moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -645,6 +646,9 @@ model Work {
   // called from every chapter create/delete; never hand-set it.
   ratingAvg      Float        @default(0) // ponytail: denormalized; PUB-3 reviews own it
   publishedAt    DateTime? // null = not in catalog; non-null = published + recency sort key
+  // AD-4: hidden = revoked by the editorial staff, out of every public read (moderation/visibility.ts);
+  // reversible, the row, its credits and its earnings stay. Who, when and the motif live in ModerationAction.
+  moderationStatus ContentVisibility @default(visible)
   editorPicks    EditorPick[]
 
   // ── DR-3: work page "Œuvre" columns ──────────────────────────────────────
@@ -1181,6 +1185,7 @@ model Illustration {
   likeCount       Int       @default(0) // ponytail: denormalized; DR-9 owns the increment
   weeklyLikeDelta Int       @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
   publishedAt     DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
+  moderationStatus ContentVisibility @default(visible) // AD-4: same rule as Work.moderationStatus
   createdAt       DateTime  @default(now())
   // CS-1 (induced): a standalone illustration is also contest-linkable + supportable.
   contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
@@ -1744,11 +1749,13 @@ model ReportAction {
 }
 
 // ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
+// AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
 model ModerationAction {
   id         String   @id @default(uuid(7)) @db.Uuid
-  targetType String // comment | review
+  targetType String // comment | review | work | illustration
   targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
   action     String // hide | unhide | delete
+  note       String? // AD-4: the motif of a work or illustration revoke, sent to its creators
   actorWasStaff Boolean @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
   actorId    String?  @db.Uuid
   actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
@@ -1759,6 +1766,12 @@ model ModerationAction {
   @@index([targetType, targetId, createdAt])
   @@index([actorId])
   @@index([reportId])
+}
+
+// ── AD-4: moderation visibility of a work or an illustration ─────────────────────────────
+enum ContentVisibility {
+  visible
+  hidden
 }
 
 // ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────

@@ -1,10 +1,12 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { applyModeration, canRestoreItem, moderate, moderationViewer, staffLockedIds } from './moderation';
 
 type History = { targetId: string; action: string; actorWasStaff: boolean }[];
 const mkTx = (count = 1, role: string | null = 'maintainer', history: History = []) => ({
   comment: { updateMany: jest.fn().mockResolvedValue({ count }) },
   review: { updateMany: jest.fn().mockResolvedValue({ count }) },
+  work: { updateMany: jest.fn().mockResolvedValue({ count }) },
+  illustration: { updateMany: jest.fn().mockResolvedValue({ count }) },
   account: { findUnique: jest.fn().mockResolvedValue(role && { role }) },
   moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue(history) }, // newest first
 });
@@ -16,12 +18,12 @@ describe('applyModeration', () => {
     ['delete', ['visible', 'hidden'], 'deleted'],
   ] as const)('%s moves %j to %s in one conditional update and writes the audit row with the role at action time', async (action, from, to) => {
     const tx = mkTx();
-    expect(await applyModeration(tx as never, 'comment', 'c1', action, 'staff', 'rep1')).toBe(to);
+    expect(await applyModeration(tx as never, 'comment', 'c1', action, 'staff', { reportId: 'rep1' })).toBe(to);
     expect(tx.comment.updateMany).toHaveBeenCalledWith({
       where: { id: 'c1', status: { in: from } },
       data: expect.objectContaining({ status: to, moderatedById: 'staff', moderatedAt: expect.any(Date) }),
     });
-    expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action, actorId: 'staff', actorWasStaff: true, reportId: 'rep1' } });
+    expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action, actorId: 'staff', actorWasStaff: true, reportId: 'rep1', note: null } });
   });
 
   it('records an owner as not staff, and works on reviews', async () => {
@@ -29,6 +31,22 @@ describe('applyModeration', () => {
     await applyModeration(tx as never, 'review', 'r1', 'hide', 'owner');
     expect(tx.review.updateMany).toHaveBeenCalled();
     expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: 'review', actorWasStaff: false, reportId: null });
+  });
+
+  it.each(['work', 'illustration'] as const)('AD-4: revokes and restores a %s through its moderation status, the motif on the audit row', async (kind) => {
+    const tx = mkTx();
+    expect(await applyModeration(tx as never, kind, 'x1', 'hide', 'staff', { note: 'Plagiat' })).toBe('hidden');
+    expect(tx[kind].updateMany).toHaveBeenCalledWith({ where: { id: 'x1', moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+    expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: kind, targetId: 'x1', action: 'hide', note: 'Plagiat', actorWasStaff: true });
+    expect(await applyModeration(tx as never, kind, 'x1', 'unhide', 'staff')).toBe('visible');
+    expect(tx[kind].updateMany).toHaveBeenLastCalledWith({ where: { id: 'x1', moderationStatus: 'hidden' }, data: { moderationStatus: 'visible' } });
+  });
+
+  it('AD-4: a work or an illustration is never deleted (credits and earnings stay)', async () => {
+    const tx = mkTx();
+    await expect(applyModeration(tx as never, 'work', 'w1', 'delete', 'staff')).rejects.toThrow(BadRequestException);
+    expect(tx.work.updateMany).not.toHaveBeenCalled();
+    expect(tx.moderationAction.create).not.toHaveBeenCalled();
   });
 
   it('409s and writes no audit row when the state is incompatible', async () => {

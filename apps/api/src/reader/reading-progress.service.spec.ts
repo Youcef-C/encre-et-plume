@@ -1,6 +1,7 @@
 import { NotFoundException } from '@nestjs/common';
 import { ReadingProgressService } from './reading-progress.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 describe('ReadingProgressService', () => {
   let service: ReadingProgressService;
@@ -26,6 +27,12 @@ describe('ReadingProgressService', () => {
       NotFoundException,
     );
     expect(prisma.readingProgress.upsert).not.toHaveBeenCalled();
+  });
+
+  it('AD-4: only a public work records progress', async () => {
+    prisma.work.findFirst.mockResolvedValue(null);
+    await expect(service.save('acc-1', { workSlug: 'revoquee', chapterNumber: 1, page: 1 })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.work.findFirst.mock.calls.at(-1)[0].where).toEqual({ slug: 'revoquee', ...PUBLIC_CONTENT });
   });
 
   it('upserts on [accountId, chapterId] with the given page', async () => {

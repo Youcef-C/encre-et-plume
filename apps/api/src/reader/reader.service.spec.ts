@@ -6,6 +6,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
 import { S3StorageService } from '../media/s3-storage.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'w1',
@@ -65,6 +66,7 @@ describe('ReaderService', () => {
 
     await expect(service.getPages('inconnu', 1)).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.work.update).not.toHaveBeenCalled();
+    expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ slug: 'inconnu', ...PUBLIC_CONTENT }); // AD-4: a revoked work is not readable
   });
 
   it('throws 404 when the chapter number is missing', async () => {

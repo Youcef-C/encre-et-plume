@@ -2,6 +2,7 @@ import { hasPlus18Genre, isWork18Plus, type CommentTargetType } from '@encre-et-
 import type { PrismaService } from '../prisma/prisma.service';
 import type { AgeGateService } from '../age-gate/age-gate.service';
 import { assertChapterUnlocked } from '../reader/chapter-access';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** What PUB-2 and PUB-6 need to know about the thing a comment hangs on. */
 export interface CommentTarget {
@@ -41,14 +42,14 @@ export async function findCommentTarget(
   const creators = { where: { retiredAt: null }, select: { accountId: true } };
   if (type === 'work') {
     const w = await prisma.work.findFirst({
-      where: { id, publishedAt: { not: null } },
+      where: { id, ...PUBLIC_CONTENT },
       select: { title: true, slug: true, audienceRating: true, creators },
     });
     return w && { title: w.title, path: `/oeuvre/${w.slug}`, ownerIds: w.creators.map((c) => c.accountId), allowComments: true, is18plus: isWork18Plus(w.audienceRating), premium: false };
   }
   if (type === 'chapter') {
     const c = await prisma.chapter.findFirst({
-      where: { id, status: 'published', publishAt: { lte: new Date() }, work: { publishedAt: { not: null } } },
+      where: { id, status: 'published', publishAt: { lte: new Date() }, work: PUBLIC_CONTENT },
       select: { number: true, title: true, allowComments: true, premium: true, work: { select: { title: true, slug: true, audienceRating: true, creators } } },
     });
     return (
@@ -63,7 +64,7 @@ export async function findCommentTarget(
     );
   }
   const i = await prisma.illustration.findFirst({
-    where: { id, publishedAt: { not: null } },
+    where: { id, ...PUBLIC_CONTENT },
     select: { title: true, artistId: true, genres: true },
   });
   return i && { title: i.title, path: `/illustration/${id}`, ownerIds: i.artistId ? [i.artistId] : [], allowComments: true, is18plus: hasPlus18Genre(i.genres), premium: false };

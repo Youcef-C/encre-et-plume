@@ -2,6 +2,7 @@ import { Controller, Get, Query } from '@nestjs/common';
 import type { SitemapIndexResponse } from '@encre-et-plume/shared';
 import { AUDIENCE_RATING_18PLUS, PLUS18_GENRE_LABELS, SITEMAP_PAGE_SIZE } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /**
  * F-24 BE-1 — the sitemap's enumeration source. Public, no guard: a crawler has no session, and
@@ -28,7 +29,7 @@ export class SitemapController {
 
     const [works, profiles, illustrations] = await Promise.all([
       this.prisma.work.findMany({
-        where: { publishedAt: { not: null }, audienceRating: { not: AUDIENCE_RATING_18PLUS } },
+        where: { ...PUBLIC_CONTENT, audienceRating: { not: AUDIENCE_RATING_18PLUS } },
         select: { slug: true, publishedAt: true },
         ...paging,
       }),
@@ -39,7 +40,7 @@ export class SitemapController {
         ...paging,
       }),
       this.prisma.illustration.findMany({
-        where: { publishedAt: { not: null }, NOT: { genres: { hasSome: PLUS18_GENRE_LABELS } } },
+        where: { ...PUBLIC_CONTENT, NOT: { genres: { hasSome: PLUS18_GENRE_LABELS } } },
         select: { id: true, publishedAt: true },
         ...paging,
       }),

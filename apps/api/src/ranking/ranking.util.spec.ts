@@ -8,6 +8,7 @@ import {
   RANKING_LIMIT,
   RANKING_ORDER_BY,
 } from './ranking.util';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // A ranked row now carries its creators + chapterCount, because the meta line is DERIVED from them
 // (the stored `Work.meta` column is gone — it named the wrong author on 7 of 9 seeded works).
@@ -32,15 +33,15 @@ describe('ranking.util', () => {
 
   describe('rankingWhere', () => {
     it('returns a genre-equality where clause when genre is given', () => {
-      expect(rankingWhere('Seinen')).toEqual({ genre: 'Seinen' });
+      expect(rankingWhere('Seinen')).toEqual({ ...PUBLIC_CONTENT, genre: 'Seinen' });
     });
 
     it('returns an empty where clause for an empty string genre', () => {
-      expect(rankingWhere('')).toEqual({});
+      expect(rankingWhere('')).toEqual({ ...PUBLIC_CONTENT });
     });
 
     it('returns an empty where clause for undefined genre', () => {
-      expect(rankingWhere(undefined)).toEqual({});
+      expect(rankingWhere(undefined)).toEqual({ ...PUBLIC_CONTENT });
     });
   });
 

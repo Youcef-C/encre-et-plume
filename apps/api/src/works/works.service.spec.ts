@@ -2,6 +2,7 @@ import { WORK_CHAPTER_PAGE_SIZE } from '@encre-et-plume/shared';
 import { WorksService } from './works.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'w1',
@@ -58,6 +59,7 @@ describe('WorksService', () => {
     chapter: { findMany: jest.Mock; count: jest.Mock };
     planche: { findMany: jest.Mock; count: jest.Mock };
     review: { aggregate: jest.Mock };
+    moderationAction: { findMany: jest.Mock };
   };
   let redis: { get: jest.Mock; set: jest.Mock };
 
@@ -67,6 +69,7 @@ describe('WorksService', () => {
       chapter: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       planche: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       review: { aggregate: jest.fn().mockResolvedValue({ _avg: { storyRating: null, artRating: null }, _count: { _all: 0 } }) },
+      moderationAction: { findMany: jest.fn().mockResolvedValue([]) },
     };
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
     service = new WorksService(prisma as unknown as PrismaService, redis as unknown as RedisService);
@@ -79,7 +82,26 @@ describe('WorksService', () => {
       const result = await service.getWork('inconnu');
 
       expect(result).toBeNull();
+      // AD-4: the page read keeps revoked works (their creators and the staff still open it); the controller gates.
       expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ slug: 'inconnu', publishedAt: { not: null } });
+    });
+
+    it('AD-4: a visible work carries no notice; a revoked one carries its latest revoke from the history', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      expect((await service.getWork('lames-de-brume'))?.moderation).toBeNull();
+      expect(prisma.moderationAction.findMany).not.toHaveBeenCalled();
+
+      const at = new Date('2026-12-10T10:00:00Z');
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      prisma.moderationAction.findMany.mockResolvedValue([{ targetId: WORK_ROW().id, note: 'Plagiat', createdAt: at }]);
+      expect((await service.getWork('lames-de-brume'))?.moderation).toEqual({ motif: 'Plagiat', at: at.toISOString() });
+    });
+
+    it('AD-4: the chapter and planche lists of a revoked work are public reads (PUBLIC_CONTENT)', async () => {
+      await service.getChapters('lames-de-brume', 1);
+      await service.getPlanches('lames-de-brume');
+      expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ slug: 'lames-de-brume', ...PUBLIC_CONTENT });
+      expect(prisma.work.findFirst.mock.calls[1][0].where).toEqual({ slug: 'lames-de-brume', ...PUBLIC_CONTENT });
     });
 
     it('maps a published work: stats, synopsis, hashtags, no team/funding/reviews', async () => {
@@ -273,7 +295,7 @@ describe('WorksService', () => {
       await service.getWork('carnet-d-encre');
 
       const include = prisma.work.findFirst.mock.calls[0][0].include;
-      expect(include.collectionItems.where).toEqual({ illustration: { publishedAt: { not: null } } });
+      expect(include.collectionItems.where).toEqual({ illustration: { ...PUBLIC_CONTENT } });
     });
 
     it('DR-12: a non-collection (Manga) work has collectionItems null', async () => {
@@ -431,7 +453,7 @@ describe('WorksService', () => {
       const result = await service.getAudienceRating('le-dernier-ronin');
 
       expect(prisma.work.findFirst.mock.calls[0][0]).toEqual({
-        where: { slug: 'le-dernier-ronin', publishedAt: { not: null } },
+        where: { slug: 'le-dernier-ronin', ...PUBLIC_CONTENT },
         select: { audienceRating: true },
       });
       expect(result).toBe('18+');

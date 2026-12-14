@@ -14,6 +14,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
+import { ContentModerationService } from '../moderation/content-moderation.service';
 
 const PAGE_SIZE = 20;
 
@@ -22,15 +23,19 @@ const PAGE_SIZE = 20;
  * update (a stale second click gets a 409) plus an append-only ReportAction row (who, what, when).
  * AD-5 adds hide / remove / restore on comment and review targets: the content change (and its
  * ModerationAction audit row) shares the transaction with the report decision. Ban side effects stay with AD-6.
+ * AD-4 adds work and illustration targets: hide = revoke (the note is the motif sent to the creators),
+ * restore = restore; remove is refused by applyModeration (a work is never deleted).
  */
 const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 'hide', remove: 'delete', restore: 'unhide' };
-const moderableKind = (t: string): ModerationKind | null => (t === 'comment' || t === 'review' ? t : null);
+const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
+const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
 
 @Injectable()
 export class ReportsAdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly contentModeration: ContentModerationService,
   ) {}
 
   async list(filter: AdminReportFilter, page: number): Promise<AdminReportsResponse> {
@@ -65,7 +70,13 @@ export class ReportsAdminService {
     if (!r) throw new NotFoundException('Signalement introuvable.');
     const kind = moderableKind(r.targetType);
     const find = { where: { id: r.targetId }, select: { status: true } };
-    const target = kind === 'comment' ? await this.prisma.comment.findUnique(find) : kind === 'review' ? await this.prisma.review.findUnique(find) : null;
+    const byStatus = { where: { id: r.targetId }, select: { moderationStatus: true } };
+    const target =
+      kind === 'comment' ? await this.prisma.comment.findUnique(find)
+      : kind === 'review' ? await this.prisma.review.findUnique(find)
+      : kind === 'work' ? await this.prisma.work.findUnique(byStatus).then((w) => w && { status: w.moderationStatus })
+      : kind === 'illustration' ? await this.prisma.illustration.findUnique(byStatus).then((i) => i && { status: i.moderationStatus })
+      : null;
     return {
       ...toItem(r),
       targetId: r.targetId,
@@ -98,7 +109,7 @@ export class ReportsAdminService {
       const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
       if (!r) throw new NotFoundException('Signalement introuvable.');
       kind = moderableKind(r.targetType);
-      if (!kind) throw new BadRequestException('Cette action ne concerne que les commentaires et les avis.');
+      if (!kind) throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
       targetId = r.targetId;
     }
     const closes = dto.action !== 'claim' && dto.action !== 'restore';
@@ -120,7 +131,7 @@ export class ReportsAdminService {
                 : { status: 'reviewing' },
             });
       if (res.count) {
-        if (content && kind) await applyModeration(tx, kind, targetId, content, actorId, id);
+        if (content && kind) await applyModeration(tx, kind, targetId, content, actorId, { reportId: id, note });
         await tx.reportAction.create({ data: { reportId: id, actorId, action: dto.action, note } });
       }
       return res;
@@ -130,6 +141,7 @@ export class ReportsAdminService {
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
+    if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s (fail-open in del).
       const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } });

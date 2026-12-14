@@ -1,5 +1,6 @@
 import { ListService } from './list.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WATCHLIST_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   createdAt: new Date('2026-07-01T10:00:00Z'),
@@ -112,7 +113,7 @@ describe('ListService', () => {
       await service.getList('acc-1');
 
       expect(prisma.watchlistItem.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { accountId: 'acc-1' }, orderBy: { createdAt: 'desc' } }),
+        expect.objectContaining({ where: { accountId: 'acc-1', work: PUBLIC_CONTENT }, orderBy: { createdAt: 'desc' } }),
       );
     });
 
@@ -144,7 +145,7 @@ describe('ListService', () => {
       await service.getLikes('acc-1');
 
       expect(prisma.favorite.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { accountId: 'acc-1' }, orderBy: { createdAt: 'desc' } }),
+        expect.objectContaining({ where: { accountId: 'acc-1', work: PUBLIC_CONTENT }, orderBy: { createdAt: 'desc' } }),
       );
     });
 
@@ -201,7 +202,7 @@ describe('ListService', () => {
       await service.getLikedIllustrations('acc-1');
 
       expect(prisma.illustration.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: expect.objectContaining({ publishedAt: { not: null } }) }),
+        expect.objectContaining({ where: expect.objectContaining({ ...PUBLIC_CONTENT }) }),
       );
     });
 

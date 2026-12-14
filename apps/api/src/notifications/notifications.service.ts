@@ -36,6 +36,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   mention: 'autres',
   contest: 'autres', // PUB-7
   editor_verification: 'autres', // AD-3
+  moderation: 'autres', // AD-4: your work or illustration was revoked or restored
 };
 
 /**

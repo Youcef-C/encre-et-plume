@@ -26,6 +26,8 @@ export class WorksController {
   async getWork(@Param('slug') slug: string, @Req() req: AuthRequest): Promise<WorkDetail> {
     let work = await this.worksService.getWork(slug);
     if (!work) throw new NotFoundException('Œuvre introuvable');
+    // AD-4: a revoked work answers the public like an unknown slug; its creators and the staff get it with the notice.
+    if (work.moderation && !(await this.worksService.mayViewHidden(req.accountId, work.id))) throw new NotFoundException('Œuvre introuvable');
     // Gate check runs AFTER the (Redis-cached, viewer-agnostic) read — per-viewer state is never cached.
     if (isWork18Plus(work.audienceRating)) {
       await this.ageGate.assertMayView18Plus(req.accountId, req.identityDegraded);

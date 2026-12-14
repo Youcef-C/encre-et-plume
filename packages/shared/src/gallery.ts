@@ -87,6 +87,7 @@ export interface GalleryPreview {
 // DR-6: illustration detail screen ("/illustration/:id"). Additive — nothing above changes.
 
 import type { CollectionChip, SoutienGoalInput, SoutienTier } from './collections.js';
+import type { ContentModeration } from './moderation.js';
 
 /** DR-12: minimal publish endpoint (POST /illustrations) — the interim CS-3 stand-in. */
 export interface PublishIllustrationRequest {
@@ -155,4 +156,6 @@ export interface IllustrationDetail {
   is18plus: boolean;
   /** DR-12: collections this illustration belongs to (chips -> /oeuvre/:slug). */
   collections: CollectionChip[];
+  /** AD-4: set while revoked (then only its artist and the staff are served the illustration). */
+  moderation: ContentModeration | null;
 }

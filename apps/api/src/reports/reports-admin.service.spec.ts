@@ -26,6 +26,8 @@ function make() {
     reportAction: { create: jest.fn().mockResolvedValue({}) },
     comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
     review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', work: { slug: 'neon-sutra' } }) },
+    work: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'visible' }) },
+    illustration: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ moderationStatus: 'hidden' }) },
     moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }) },
   };
@@ -42,10 +44,13 @@ function make() {
     },
     comment: tx.comment,
     review: tx.review,
+    work: tx.work,
+    illustration: tx.illustration,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const redis = { del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
-  return { tx, prisma, redis, svc: new ReportsAdminService(prisma as never, redis as never) };
+  const content = { afterChange: jest.fn().mockResolvedValue(undefined) };
+  return { tx, prisma, redis, content, svc: new ReportsAdminService(prisma as never, redis as never, content as never) };
 }
 
 describe('ReportsAdminService', () => {
@@ -108,7 +113,7 @@ describe('ReportsAdminService', () => {
       await svc.act('r1', 'staff1', { action: 'hide', note: 'Insultes' });
       expect(tx.report.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'resolved', resolutionAction: 'hide', resolutionNote: 'Insultes' });
       expect(tx.comment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'hidden', moderatedById: 'staff1' }) }));
-      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'staff1', actorWasStaff: true, reportId: 'r1' } });
+      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'staff1', actorWasStaff: true, reportId: 'r1', note: 'Insultes' } });
       expect(tx.reportAction.create).toHaveBeenCalledWith({ data: { reportId: 'r1', actorId: 'staff1', action: 'hide', note: 'Insultes' } });
     });
 
@@ -133,11 +138,11 @@ describe('ReportsAdminService', () => {
       expect(redis.del).not.toHaveBeenCalled();
     });
 
-    it('requires a note, and only applies to comments and reviews', async () => {
+    it('requires a note, and only applies to moderable content (not a profile)', async () => {
       const { svc, tx, prisma } = make();
       prisma.report.findUnique.mockResolvedValue(comment());
       await expect(svc.act('r1', 's', { action: 'hide' })).rejects.toThrow(BadRequestException);
-      prisma.report.findUnique.mockResolvedValue(row());
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'profile' }));
       await expect(svc.act('r1', 's', { action: 'hide', note: 'x' })).rejects.toThrow(BadRequestException);
       expect(tx.report.updateMany).not.toHaveBeenCalled();
     });
@@ -163,8 +168,53 @@ describe('ReportsAdminService', () => {
       prisma.report.findUnique.mockResolvedValue(comment());
       prisma.comment.findUnique.mockResolvedValue({ status: 'hidden' });
       expect((await svc.detail('r1')).targetStatus).toBe('hidden');
-      prisma.report.findUnique.mockResolvedValue(row());
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'profile' }));
       expect((await svc.detail('r1')).targetStatus).toBeNull();
+    });
+  });
+
+  describe('work and illustration revocation from a report (AD-4)', () => {
+    it('hide revokes the work in the report transaction, the note as motif, then caches + creators', async () => {
+      const { svc, tx, prisma, content } = make();
+      prisma.report.findUnique.mockResolvedValue(row());
+      await svc.act('r1', 'staff1', { action: 'hide', note: 'Plagiat avéré' });
+      expect(tx.report.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'resolved', resolutionAction: 'hide' });
+      expect(tx.work.updateMany).toHaveBeenCalledWith({ where: { id: 'w1', moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'work', targetId: 'w1', action: 'hide', actorId: 'staff1', actorWasStaff: true, reportId: 'r1', note: 'Plagiat avéré' } });
+      expect(content.afterChange).toHaveBeenCalledWith('work', 'w1', true, 'Plagiat avéré');
+    });
+
+    it('restore brings an illustration back, report left as it is', async () => {
+      const { svc, tx, prisma, content } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'illustration', targetId: 'i1', status: 'resolved' }));
+      await svc.act('r1', 'staff1', { action: 'restore' });
+      expect(tx.report.updateMany).not.toHaveBeenCalled();
+      expect(tx.illustration.updateMany).toHaveBeenCalledWith({ where: { id: 'i1', moderationStatus: 'hidden' }, data: { moderationStatus: 'visible' } });
+      expect(content.afterChange).toHaveBeenCalledWith('illustration', 'i1', false, null);
+    });
+
+    it('remove never applies to a work: 400, no audit, no side effect', async () => {
+      const { svc, tx, prisma, content } = make();
+      prisma.report.findUnique.mockResolvedValue(row());
+      await expect(svc.act('r1', 'staff1', { action: 'remove', note: 'x' })).rejects.toThrow(BadRequestException);
+      expect(tx.moderationAction.create).not.toHaveBeenCalled();
+      expect(tx.reportAction.create).not.toHaveBeenCalled();
+      expect(content.afterChange).not.toHaveBeenCalled();
+    });
+
+    it('a comment decision runs no work or illustration side effect', async () => {
+      const { svc, prisma, content } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'comment', targetId: 'c1' }));
+      await svc.act('r1', 'staff1', { action: 'hide', note: 'x' });
+      expect(content.afterChange).not.toHaveBeenCalled();
+    });
+
+    it('the detail carries the moderation state of a work or an illustration', async () => {
+      const { svc, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(row());
+      expect((await svc.detail('r1')).targetStatus).toBe('visible');
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'illustration', targetId: 'i1' }));
+      expect((await svc.detail('r1')).targetStatus).toBe('hidden');
     });
   });
 });

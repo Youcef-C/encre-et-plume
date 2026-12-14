@@ -44,6 +44,7 @@ export const NOTIF_TYPE_TO_PREF: Partial<Record<NotifType, NotificationPrefType>
   application: 'applications',
   like:        'reactions',
   report:      'moderation',
+  moderation:  'moderation', // AD-4: mandatory, a revoke is never silent
   system:      'account',
   // ponytail: invitation/project_activity/release/comment have no emitter today — register when they land.
 };
