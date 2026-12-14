@@ -5,6 +5,11 @@ import { QueueService } from '../queue/queue.service';
 import { AnalyticsController } from './analytics.controller';
 import { AnalyticsService } from './analytics.service';
 import { RedisService } from '../redis/redis.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { SessionGuard } from '../auth/guards/session.guard';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { AdminStatsController } from './admin-stats.controller';
+import { AdminStatsService } from './admin-stats.service';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 
 /**
@@ -19,8 +24,8 @@ import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
   imports: [
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
   ],
-  controllers: [AnalyticsController],
-  providers: [AnalyticsService, RedisService, OptionalSessionGuard],
+  controllers: [AnalyticsController, AdminStatsController],
+  providers: [AnalyticsService, AdminStatsService, RedisService, OptionalSessionGuard, SessionGuard, RolesGuard, PrismaService],
   exports: [AnalyticsService], // ReaderModule + AuthModule emit `read` / `signup` through it
 })
 export class AnalyticsModule implements OnModuleInit {
