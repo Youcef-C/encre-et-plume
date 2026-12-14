@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { ListItemDto, LikedWorkDto, LikedIllustrationDto } from '@encre-et-plume/shared';
 import { galleryCategoryLabel } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 type WatchlistRow = {
   createdAt: Date;
@@ -54,7 +55,7 @@ export class ListService {
 
   async getList(accountId: string): Promise<ListItemDto[]> {
     const rows = (await this.prisma.watchlistItem.findMany({
-      where: { accountId },
+      where: { accountId, work: PUBLIC_CONTENT },
       orderBy: { createdAt: 'desc' },
       include: { work: { select: { id: true, slug: true, title: true, coverImage: true, chapterCount: true, format: true } } },
       take: LIST_CAP,
@@ -99,7 +100,7 @@ export class ListService {
 
   async getLikes(accountId: string): Promise<LikedWorkDto[]> {
     const rows = (await this.prisma.favorite.findMany({
-      where: { accountId },
+      where: { accountId, work: PUBLIC_CONTENT },
       orderBy: { createdAt: 'desc' },
       include: { work: { select: { slug: true, title: true, coverImage: true, genre: true, likeCount: true, format: true } } },
       take: LIST_CAP,
@@ -142,7 +143,7 @@ export class ListService {
     if (reactions.length === 0) return [];
 
     const illustrations = (await this.prisma.illustration.findMany({
-      where: { id: { in: reactions.map((r) => r.targetId) }, publishedAt: { not: null } },
+      where: { id: { in: reactions.map((r) => r.targetId) }, ...PUBLIC_CONTENT },
       select: { id: true, title: true, artistName: true, category: true, image: true, likeCount: true },
     })) as unknown as IllustrationRow[];
     const byId = new Map(illustrations.map((i) => [i.id, i]));

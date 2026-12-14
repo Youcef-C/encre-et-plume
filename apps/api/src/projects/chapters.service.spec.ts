@@ -641,9 +641,10 @@ describe('ChaptersService · Studio 5F publish', () => {
   beforeEach(() => {
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
     prisma = {
-      project: { findFirst: jest.fn().mockResolvedValue(PROJECT({ archivedAt: null })) },
+      project: { findFirst: jest.fn().mockResolvedValue(PROJECT({ archivedAt: null })), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       chapter: {
         findUnique: jest.fn().mockResolvedValue(READY()),
+        findFirst: jest.fn().mockResolvedValue(null),
         update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ ...READY(), ...data })),
         count: jest.fn().mockResolvedValue(3),
       },
@@ -710,7 +711,7 @@ describe('ChaptersService · Studio 5F publish', () => {
 
     prisma.chapter.update.mockClear();
     const at = new Date(Date.now() + 3_600_000);
-    const res2 = await service.publish('acc-me', 'ch-1', BODY({ publishAt: at.toISOString(), notifyFollowers: true }));
+    const res2 = await service.publish('acc-me', 'ch-1', BODY({ publishAt: at.toISOString(), notifyFollowers: true, cadence: 'Un chapitre par semaine' }));
     expect(prisma.chapter.update.mock.calls[0][0].data).toMatchObject({ status: 'scheduled', publishAt: at });
     expect(res2).toMatchObject({ status: 'scheduled', publishAt: at.toISOString() });
     const [queueName, , payload, opts] = queue.enqueue.mock.calls[0];
@@ -718,6 +719,17 @@ describe('ChaptersService · Studio 5F publish', () => {
     expect(payload).toEqual({ chapterId: 'ch-1', publishAt: at.toISOString(), notifyFollowers: true });
     expect(opts.delayMs).toBeGreaterThan(3_500_000);
     expect(opts.idempotencyKey).toBe(`chapter-release-ch-1-${at.getTime()}`);
+  });
+
+  it('CS-9: scheduling a series needs a rhythm (400), an unknown one is refused, a given one is saved on the project', async () => {
+    const at = new Date(Date.now() + 3_600_000).toISOString();
+    await expect(service.publish('acc-me', 'ch-1', BODY({ publishAt: at }))).rejects.toThrow('Choisissez un rythme');
+    await expect(service.publish('acc-me', 'ch-1', BODY({ publishAt: at, cadence: 'Tous les jours' }))).rejects.toThrow('rythme choisi est inconnu');
+    expect(prisma.chapter.update).not.toHaveBeenCalled();
+    // « maintenant » never needs one
+    await expect(service.publish('acc-me', 'ch-1', BODY())).resolves.toMatchObject({ status: 'published' });
+    await service.publish('acc-me', 'ch-1', BODY({ publishAt: at, cadence: 'Irrégulier' }));
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { workId: 'work-1' }, data: { rhythm: 'Irrégulier' } });
   });
 
   it('publishing now with « Prévenir les abonnés » enqueues the follower fan-out off the request path', async () => {

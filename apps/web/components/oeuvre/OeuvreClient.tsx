@@ -10,7 +10,7 @@ import { useRouter } from 'next/navigation';
 import { isWork18Plus, WORK_FORMAT_ILLUSTRATIONS, type ApiError, type WorkDetail, type WorkChaptersResponse, type PlancheDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
-import { useFetchState } from '../../lib/useFetchState';
+import { useFetchState, useOverride } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
 import AgeGate from '../age/AgeGate';
@@ -37,7 +37,8 @@ export default function OeuvreClient({ slug, initialWork = null }: { slug: strin
   // DR-14: the shared hook owns the loop — a transient failure keeps the skeleton above and retries,
   // so only a terminal 4xx still reaches 'notfound' / 'age-refused' / 'error' (DR-3, DR-10 intact).
   const workFeed = useFetchState(() => api.getWork(slug), [slug], initialWork);
-  const work: WorkDetail | null = workFeed.data;
+  // AD-4: a revoke or restore from the moderation bar updates the page in place.
+  const [work, setWork] = useOverride<WorkDetail | null>(workFeed.data);
   const error = workFeed.error as ApiError | null;
   const state: State =
     workFeed.state === 'loading'
@@ -52,7 +53,8 @@ export default function OeuvreClient({ slug, initialWork = null }: { slug: strin
 
   // DR-12: a collection (format 'Illustration(s)') has no chapters/planches — skip those fetches once
   // the format is known. `work` is null on the first render (guard returns), so nothing fires early.
-  const skipSubFeeds = !work || work.format === WORK_FORMAT_ILLUSTRATIONS;
+  // AD-4: a revoked work serves no public list (chapters, planches): its creators and the staff see the page read-only.
+  const skipSubFeeds = !work || work.format === WORK_FORMAT_ILLUSTRATIONS || !!work.moderation;
   const chaptersFeed = useFetchState(
     () => (skipSubFeeds ? Promise.resolve(null) : api.getWorkChapters(slug, 1)),
     [slug, skipSubFeeds],
@@ -148,20 +150,20 @@ export default function OeuvreClient({ slug, initialWork = null }: { slug: strin
 
   const content = (
     <>
-      <WorkHero work={work} account={account} />
+      <WorkHero work={work} account={account} onModerationChange={(moderation) => setWork((w) => w && { ...w, moderation })} />
 
       <div className="ep-oeuvre-body">
         <div className="ep-oeuvre-main">
           <SynopsisBlock work={work} />
           {chapters && <ChapterList slug={slug} initialData={chapters} />}
           <PlancheGrid planches={planches} />
-          <ReviewsSection work={work} account={account} />
+          {!work.moderation && <ReviewsSection work={work} account={account} />}
         </div>
 
         <aside className="ep-oeuvre-side">
           <SupportCard work={work} />
           <DetailsSidebar format={work.format} publishedAt={work.publishedAt} />
-          <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />
+          {!work.moderation && <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />}
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>

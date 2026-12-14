@@ -3,6 +3,7 @@ import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { assertMayAccessTarget, findCommentTarget, parentNotDeleted } from '../comments/comment-target';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /**
  * PUB-6 « Signaler ». One report model for every reportable target; AD-2 builds the moderation queue
@@ -51,14 +52,14 @@ export class ReportsService {
     switch (type) {
       case 'work': {
         const w = await this.prisma.work.findFirst({
-          where: { id, publishedAt: { not: null } },
+          where: { id, ...PUBLIC_CONTENT },
           select: { id: true, title: true, slug: true, creators: { orderBy: { order: 'asc' }, take: 2, select: { account: { select: { displayName: true } } } } },
         });
         return w && { targetTitle: w.title, targetPath: `/oeuvre/${w.slug}`, targetOwnerName: w.creators?.map((c) => c.account.displayName).join(', ') || null };
       }
       case 'illustration': {
         const i = await this.prisma.illustration.findFirst({
-          where: { id, publishedAt: { not: null } },
+          where: { id, ...PUBLIC_CONTENT },
           select: { id: true, title: true, artistName: true },
         });
         return i && { targetTitle: i.title, targetPath: `/illustration/${i.id}`, targetOwnerName: i.artistName };

@@ -73,6 +73,9 @@ export interface EditorDocumentResponse {
   /** Feedback round 2 (2026-09-01) — the project members, so a correction-comment can be (re)assigned
    *  from the editor (« Assignée à » picker on the comment card). */
   members: { accountId: string; displayName: string }[];
+  /** CS-19 — false when the viewer lacks « Fusion »: their version is a proposal, so the editor says
+   *  « Proposer une nouvelle version ». Optional for older fixtures (absent = today's wording). */
+  canMerge?: boolean;
 }
 
 /** Studio 2B — the chapter's CONTINUOUS scenario (GET /chapters/:id/scenario): one document for the

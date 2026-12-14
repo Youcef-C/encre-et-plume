@@ -24,6 +24,7 @@ import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import Parts from '../Parts';
+import Spinner from '../Spinner';
 import Toast from '../Toast';
 import { REPORTS_CHANGED } from './reportsEvents';
 
@@ -199,7 +200,9 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
 
   const open = report && (report.status === 'queued' || report.status === 'reviewing');
   // AD-5: a reported comment or review can be hidden, deleted or brought back from here, whatever the report's status.
+  // AD-4: a work or an illustration is revoked (« Masquer ») or restored the same way, never deleted.
   const content = report?.targetStatus ?? null;
+  const published = report?.targetType === 'work' || report?.targetType === 'illustration';
 
   const run = async (action: ReportAction) => {
     if (busy) return;
@@ -324,6 +327,11 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                       Indiquez le motif de la décision dans la note.
                     </p>
                   )}
+                  {published && content === 'visible' && (
+                    <p style={{ color: 'var(--muted)', fontSize: 13, margin: '4px 0 0' }}>
+                      Si vous masquez ce contenu, cette note est envoyée aux personnes créditées comme motif.
+                    </p>
+                  )}
                 </div>
               )}
             </>
@@ -345,15 +353,17 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
               <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('hide')} style={{ minHeight: 44, padding: '0 16px' }}>
                 Masquer le contenu
               </button>
-              <button
-                type="button"
-                className="ep-btn-danger-outline"
-                aria-disabled={busy}
-                onClick={() => (note.trim() ? setConfirmRemove(true) : setNeedNote(true))}
-                style={{ minHeight: 44, padding: '0 16px' }}
-              >
-                Supprimer le contenu
-              </button>
+              {!published && (
+                <button
+                  type="button"
+                  className="ep-btn-danger-outline"
+                  aria-disabled={busy}
+                  onClick={() => (note.trim() ? setConfirmRemove(true) : setNeedNote(true))}
+                  style={{ minHeight: 44, padding: '0 16px' }}
+                >
+                  Supprimer le contenu
+                </button>
+              )}
             </>
           )}
           {open && (
@@ -390,16 +400,6 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
         />
       )}
     </>
-  );
-}
-
-function Spinner() {
-  return (
-    <span
-      aria-hidden="true"
-      className="ep-spinner"
-      style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid var(--line)', borderTopColor: 'var(--ink)', animation: 'ep-spin .8s linear infinite', display: 'inline-block' }}
-    />
   );
 }
 

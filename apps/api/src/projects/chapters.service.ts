@@ -20,13 +20,11 @@ import type {
 } from '@encre-et-plume/shared';
 import {
   CONTENT_WARNINGS,
+  PROJECT_RHYTHMS,
   DEFAULT_TARGET_PAGES,
   PAGE_STAGES,
-  canPublishChapter,
   chapterProgressPct,
-  chapterPublishBlockers,
   normalizeHashtags,
-  plancheArt,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { syncWorkChapterCount } from '../works/chapter-count';
@@ -35,8 +33,8 @@ import { isMemberOf, resolveCoverMedia } from './projects.service';
 import { MediaService } from '../media/media.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
 import { QueueService } from '../queue/queue.service';
-import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
-import { CHAPTER_RELEASE_JOB, type ChapterReleaseJob } from './chapter-release';
+import { CHAPTER_RELEASE_JOB, scheduleNextRelease, syncNextRelease, type ChapterReleaseJob } from './chapter-release';
+import { commitChapterPublish } from './chapter-publish';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -93,24 +91,6 @@ const PROJECT_GATE_INCLUDE = { work: { include: { creators: GROUP_GATE_CREATORS 
 /** Studio 5F — CS-10 « Publier un chapitre » is the group's leadership (redesign 5D: Fondation only). */
 const PUBLISH_FORBIDDEN = 'Seule la direction du groupe peut publier un chapitre.';
 const RELEASE_OPTIONS = ['premium', 'allowComments', 'allowOffline', 'readingVersion'] as const;
-
-/** What the publish gate reads per board page: stage, files (for `plancheArt`) and the open
- *  corrections on the current version — the same against-current rule the board card counts. */
-const PUBLISH_PAGE_SELECT = {
-  id: true,
-  title: true,
-  stage: true,
-  assetLinks: { select: { asset: { select: { kind: true, type: true, filename: true, mediaId: true } } } },
-  corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true, asset: { select: { currentVersion: true } } } },
-} as const;
-
-type PublishPageRow = {
-  id: string;
-  title: string;
-  stage: string;
-  assetLinks: { asset: { kind: string | null; type: string; filename: string; mediaId: string } }[];
-  corrections: OpenCorrectionRow[];
-};
 
 const CHAPTER_SELECT = {
   id: true,
@@ -386,58 +366,30 @@ export class ChaptersService {
     const live = asked.getTime() <= now.getTime();
     const publishAt = live ? now : asked;
 
-    const pages = (await this.prisma.page.findMany({
-      where: { chapterId },
-      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
-      select: PUBLISH_PAGE_SELECT,
-    })) as unknown as PublishPageRow[];
-    const checked = pages.map((p) => {
-      const art = plancheArt(p.assetLinks.map((l) => l.asset));
-      return { page: p, art, stage: p.stage, openCorrectionCount: tallyAgainstCurrent(p.corrections), hasArt: art !== null };
-    });
-    const blockers = chapterPublishBlockers({ pages: checked, coverImage: chapter.coverImage, resume: chapter.resume });
-    if (!canPublishChapter(blockers, body.readingVersion, pages.length)) {
-      throw new ConflictException({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.', blockers });
+    // CS-9: « Rythme » is required to schedule a series (a work with several chapters); an explicit
+    // `cadence` sets the project's rhythm in the same transaction.
+    if (body.cadence !== undefined && !(PROJECT_RHYTHMS as readonly string[]).includes(body.cadence)) {
+      throw new BadRequestException('Le rythme choisi est inconnu.');
+    }
+    const rhythm = body.cadence ?? (project as unknown as { rhythm?: string | null }).rhythm ?? null;
+    if (!live && !rhythm && (await this.prisma.chapter.count({ where: { workId: chapter.workId } })) > 1) {
+      throw new BadRequestException('Choisissez un rythme pour programmer une série de chapitres.');
     }
 
-    // The reader keeps the media KEY (private asset → signed at read time by DR-4, public → its URL).
-    const media = (await this.prisma.media.findMany({
-      where: { id: { in: checked.map((c) => c.art!.mediaId) } },
-      select: { id: true, bucketKey: true, variants: true },
-    })) as unknown as { id: string; bucketKey: string; variants: Record<string, string> | null }[];
-    const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
-
-    await this.prisma.$transaction(async (tx) => {
-      // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its
-      // offline check and our commit; once that delete has committed the row no longer matches.
-      const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
-      if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
-      await tx.planche.deleteMany({ where: { chapterId } });
-      await tx.planche.createMany({
-        data: checked.map((c, i) => ({
-          workId: chapter.workId,
-          chapterId,
-          image: imageOf.get(c.art!.mediaId) ?? null,
-          caption: c.page.title,
-          order: i,
-        })),
-      });
-      await tx.chapter.update({
-        where: { id: chapterId },
-        data: {
-          status: live ? 'published' : 'scheduled',
-          publishAt,
-          premium: Boolean(body.premium),
-          allowComments: Boolean(body.allowComments),
-          allowOffline: Boolean(body.allowOffline),
-          readingVersion: Boolean(body.readingVersion),
-        },
-      });
-      await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
-      // CS-14: a one-shot is Terminé as soon as it is online.
-      await tx.work.updateMany({ where: { id: chapter.workId, format: 'One-shot', complete: false }, data: { complete: true } });
-    });
+    const result = await commitChapterPublish(this.prisma, chapter, body, publishAt, now, live, body.cadence);
+    if ('blockers' in result) {
+      throw new ConflictException({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.', blockers: result.blockers });
+    }
     if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
+    await syncNextRelease(this.prisma, chapter.workId);
+    // CS-9: the rhythm proposes the next slot; the next chapter goes out only if it passes the same gate.
+    if (live) {
+      try {
+        await scheduleNextRelease(this.prisma, this.queue, chapter.workId, now);
+      } catch (e) {
+        this.logger.error(`next release scheduling failed for ${chapter.workId}: ${(e as Error).message}`);
+      }
+    }
 
     // A live chapter needs a job only to tell its followers; a scheduled one always needs its release.
     if (!live || body.notifyFollowers) {
@@ -454,7 +406,7 @@ export class ChaptersService {
       }
     }
 
-    return { status: live ? 'published' : 'scheduled', publishAt: publishAt.toISOString(), planches: checked.length };
+    return { status: live ? 'published' : 'scheduled', publishAt: publishAt.toISOString(), planches: result.planches };
   }
 
   // ── DELETE /chapters/:id ───────────────────────────────────────────────────

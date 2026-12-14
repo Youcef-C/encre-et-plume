@@ -5,6 +5,7 @@ import { resolveGenre, normalizeGenres } from '@encre-et-plume/shared';
 import { ProfilesService } from './profiles.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -172,11 +173,12 @@ describe('ProfilesService', () => {
       const workWhere = prisma.work.findMany.mock.calls[0][0].where;
       expect(workWhere.format).toBe('Illustration(s)');
       expect(workWhere.creators).toEqual({ some: { accountId: 'acc-1' } });
+      expect(workWhere).toMatchObject(PUBLIC_CONTENT); // AD-4: a revoked collection leaves the public profile
       expect(res.collections).toEqual([{ id: 'w1', slug: 'carnet-d-encre', title: "Carnet d'Encre", cover: null, count: 3 }]);
 
       // standalone = published illustrations with no collection membership
       const illuWhere = prisma.illustration.findMany.mock.calls[0][0].where;
-      expect(illuWhere).toEqual({ artistId: 'acc-1', publishedAt: { not: null }, collections: { none: {} } });
+      expect(illuWhere).toEqual({ artistId: 'acc-1', ...PUBLIC_CONTENT, collections: { none: {} } });
       expect(res.illustrations.map((c) => c.id)).toEqual(['i9']);
     });
 

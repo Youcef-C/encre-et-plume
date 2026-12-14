@@ -56,6 +56,9 @@ export interface CorrectionDto {
   resolvedByName: string | null;
   verifiedAt: string | null; // ISO
   createdAt: string; // ISO
+  /** CS-19 — CS-5's « addressed » (resolvedInVersion > filedAgainstVersion) AND that version is integrated: a
+   *  fix still waiting for « Fusion », or rejected, addresses nothing. Optional for older fixtures. */
+  addressed?: boolean;
 }
 
 export type CreateCorrectionRequest =

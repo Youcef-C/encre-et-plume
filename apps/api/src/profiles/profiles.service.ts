@@ -16,6 +16,7 @@ import { BlocksService } from '../blocks/blocks.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { FollowsService } from '../follows/follows.service';
 import type { UpdateProfileDto } from './dto/update-profile.dto';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 type AccountRow = {
   id: string;
@@ -164,12 +165,12 @@ export class ProfilesService {
 
     const [works, illustrations] = await Promise.all([
       this.prisma.work.findMany({
-        where: { format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null }, creators: { some: { accountId: account.id } } },
+        where: { format: WORK_FORMAT_ILLUSTRATIONS, ...PUBLIC_CONTENT, creators: { some: { accountId: account.id } } },
         orderBy: { createdAt: 'desc' },
         include: { _count: { select: { collectionItems: true } } },
       }),
       this.prisma.illustration.findMany({
-        where: { artistId: account.id, publishedAt: { not: null }, collections: { none: {} } },
+        where: { artistId: account.id, ...PUBLIC_CONTENT, collections: { none: {} } },
         orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
         include: { artist: true },
       }),

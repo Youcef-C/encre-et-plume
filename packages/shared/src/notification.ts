@@ -21,7 +21,8 @@ export type NotifType =
   | 'review' // PUB-3: a new review on your work
   | 'editor_verification' // AD-3: decision on your editor-account verification
   | 'contract' // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
-  | 'contract_reply'; // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
+  | 'contract_reply' // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
+  | 'moderation'; // AD-4: your work or illustration was revoked or restored
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

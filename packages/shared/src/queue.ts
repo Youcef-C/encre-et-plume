@@ -36,6 +36,8 @@ export interface NotificationsFanoutJob {
   type: NotifType;
   refId?: string | null;
   sourceUserId?: string | null;
+  /** Per-notification copy override. */
+  message?: string | null;
   /** Caller-supplied idempotency key (also passed as EnqueueOptions.idempotencyKey). */
   idempotencyKey?: string;
 }

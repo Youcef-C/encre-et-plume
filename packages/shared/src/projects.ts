@@ -382,7 +382,15 @@ export interface ProjectWorkspaceResponse {
   reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
-  viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean; isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */ };
+  viewer: {
+    isMember: boolean;
+    isOwner: boolean;
+    canWrite: boolean;
+    canManage: boolean;
+    isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */;
+    /** CS-19 — the viewer holds « Fusion »: integrates / rejects proposed versions, picks the active one. */
+    canMerge?: boolean;
+  };
   // ── Studio 5C « La fiche publique » (the server always sends these; optional for old fixtures) ──
   altTitle?: string | null;
   rhythm?: string | null; // a PROJECT_RHYTHMS label
@@ -409,6 +417,22 @@ export const PROJECT_RHYTHMS = [
   'Un chapitre par mois',
   'Irrégulier',
 ] as const;
+/** Days (or one month) between two releases, by rhythm label. « Irrégulier » has no slot. */
+const RHYTHM_STEP: Record<string, { days?: number; months?: number }> = {
+  'Un chapitre par semaine': { days: 7 },
+  'Un chapitre toutes les deux semaines': { days: 14 },
+  'Un chapitre par mois': { months: 1 },
+};
+
+/** CS-9: the next release slot after `from` for a project's announced rhythm; null for « Irrégulier » or none. */
+export function nextReleaseSlot(from: Date, rhythm: string | null | undefined): Date | null {
+  const step = rhythm ? RHYTHM_STEP[rhythm] : undefined;
+  if (!step) return null;
+  const d = new Date(from);
+  if (step.days) d.setDate(d.getDate() + step.days);
+  if (step.months) d.setMonth(d.getMonth() + step.months);
+  return d;
+}
 /** Studio 5C/5E « Avertissements de contenu » — closed vocabulary; a chapter can only ADD to the work's. */
 export const CONTENT_WARNINGS = ['Violence', 'Sexualité', 'Addictions', 'Automutilation', 'Noyade', 'Langage cru'] as const;
 

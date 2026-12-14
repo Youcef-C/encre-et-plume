@@ -122,7 +122,14 @@ export function CorrectionCard({
       {resolved ? (
         <>
           <div className="ep-atelier-resolved">
-            <Parts items={[`Résolu par ${firstName(c.resolvedByName ?? c.authorName)}`, c.resolvedInVersion != null && `v${c.resolvedInVersion}`]} />
+            <Parts
+              items={[
+                `Résolu par ${firstName(c.resolvedByName ?? c.authorName)}`,
+                c.resolvedInVersion != null && `v${c.resolvedInVersion}`,
+                // CS-19 — resolved in a version a responsable has not integrated (yet): not addressed.
+                c.addressed === false && c.resolvedInVersion != null && c.resolvedInVersion > c.filedAgainstVersion && 'pas encore intégrée',
+              ]}
+            />
           </div>
           {(awaitingCheck || isAuthor) && (
             <div className="ep-atelier-card-actions">

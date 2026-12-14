@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { MAX_FUNDING_GOALS } from '@encre-et-plume/shared';
 import { GoalsService } from './goals.service';
 import { currentMonthlyCents, goalDto } from './goals';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK = { slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-owner' } };
 const row = (id: string, order: number, extra: Record<string, unknown> = {}) => ({ id, workId: 'work-1', accountId: null, title: `Objectif ${id}`, description: '', targetCents: 30000, order, ...extra });
@@ -71,7 +72,7 @@ describe('GoalsService.list', () => {
     const { service, prisma, ageGate, blocks } = makeDeps();
     prisma.work.findFirst.mockResolvedValue(null);
     await expect(service.list(undefined, 'project', 'x')).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject({ publishedAt: { not: null } });
+    expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject(PUBLIC_CONTENT); // AD-4: never a revoked work
     prisma.account.findFirst.mockResolvedValue(null);
     await expect(service.list(undefined, 'profile', 'x')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.account.findFirst.mock.calls[0][0].where).toMatchObject({ deletedAt: null });

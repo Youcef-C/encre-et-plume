@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type {
   CollectionChip,
+  ContentModeration,
   GalleryCategoryKey,
   GalleryFeatureCard,
   GalleryIllustrationCard,
@@ -27,6 +28,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { CollectionsService } from '../collections/collections.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT, mayViewHidden, revokeNotices } from '../moderation/visibility';
 
 const CACHE_TTL_S = 60; // ponytail: fail-open Redis cache, same TTL/pattern as CatalogService.
 const DEFAULT_LICENSE = '© Tous droits réservés';
@@ -75,7 +77,7 @@ export class GalleryService {
 
   /** Global, unfiltered counts feeding the header "N illustrations · N artistes" summary. */
   async getSummary(): Promise<GallerySummary> {
-    const where = { publishedAt: { not: null } };
+    const where = { ...PUBLIC_CONTENT };
     const [illustrationCount, artists] = await Promise.all([
       this.prisma.illustration.count({ where }),
       this.prisma.illustration.findMany({ where, select: { artistName: true }, distinct: ['artistName'] }),
@@ -86,7 +88,7 @@ export class GalleryService {
   /** GET /illustrations/trending — top-2 "Tendances cette semaine" (rolling-7d weeklyLikeDelta). */
   async getTrending(): Promise<GalleryFeatureCard[]> {
     const rows = await this.prisma.illustration.findMany({
-      where: { publishedAt: { not: null } },
+      where: { ...PUBLIC_CONTENT },
       orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
       take: 2,
       include: { artist: true },
@@ -97,7 +99,7 @@ export class GalleryService {
   /** GET /illustrations/:id/preview — quick-preview payload. Throws 404 if missing/unpublished. */
   async getPreview(id: string): Promise<GalleryPreview> {
     const row = await this.prisma.illustration.findFirst({
-      where: { id, publishedAt: { not: null } },
+      where: { id, ...PUBLIC_CONTENT },
       include: { artist: true },
     });
     if (!row) throw new NotFoundException(`Illustration ${id} not found`);
@@ -125,12 +127,15 @@ export class GalleryService {
       include: {
         artist: { include: { profile: true } },
         // DR-12: collection chips on the detail page (-> /oeuvre/:slug).
-        collections: { include: { work: { select: { id: true, slug: true, title: true, coverImage: true } } } },
+        collections: { where: { work: PUBLIC_CONTENT }, include: { work: { select: { id: true, slug: true, title: true, coverImage: true } } } },
       },
     });
     if (!row) return null;
     if (row.publishedAt === null && row.artistId !== viewerId) return null;
-    return mapToDetail(row);
+    // AD-4: a revoked illustration answers the public like an unknown id; its artist and the staff get it with the notice.
+    if (row.moderationStatus === 'hidden' && !(await mayViewHidden(this.prisma, viewerId, 'illustration', id))) return null;
+    const moderation = row.moderationStatus === 'hidden' ? ((await revokeNotices(this.prisma, 'illustration', [id])).get(id) ?? null) : null;
+    return mapToDetail(row, moderation);
   }
 
   /**
@@ -285,13 +290,13 @@ export class GalleryService {
   /** GET /illustrations/:id/more — "Plus de cet·te artiste", grouped by the stable `artistName`. */
   async getMoreByArtist(id: string): Promise<GalleryIllustrationCard[]> {
     const source = await this.prisma.illustration.findFirst({
-      where: { id, publishedAt: { not: null } },
+      where: { id, ...PUBLIC_CONTENT },
       select: { artistName: true },
     });
     if (!source) return [];
 
     const rows = await this.prisma.illustration.findMany({
-      where: { artistName: source.artistName, publishedAt: { not: null }, id: { not: id } },
+      where: { artistName: source.artistName, ...PUBLIC_CONTENT, id: { not: id } },
       orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
       take: MORE_BY_ARTIST_LIMIT,
       include: { artist: true },
@@ -312,7 +317,7 @@ export class GalleryService {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildWhere(query: GalleryQuery): Record<string, any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: Record<string, any> = { publishedAt: { not: null } };
+  const where: Record<string, any> = { ...PUBLIC_CONTENT };
   if (query.category) where['category'] = query.category;
   // Round 2: genre[] facet, OR-within a single hasSome (Illustration has no scalar genre column
   // to OR against, unlike Work — genres is its only genre-bearing field, so no AND-nesting needed).
@@ -380,11 +385,12 @@ interface IllustrationDetailRow extends IllustrationRow {
   tools: string | null;
   license: string | null;
   publishedAt: Date | null;
+  moderationStatus: string;
   artist?: { id: string; profileSlug: string; avatar: string | null; profile?: { creatorRoles: string[]; city: string | null } | null } | null;
   collections?: { work: { id: string; slug: string; title: string; coverImage: string | null } }[];
 }
 
-function mapToDetail(row: IllustrationDetailRow): IllustrationDetail {
+function mapToDetail(row: IllustrationDetailRow, moderation: ContentModeration | null): IllustrationDetail {
   return {
     id: row.id,
     title: row.title,
@@ -403,6 +409,7 @@ function mapToDetail(row: IllustrationDetailRow): IllustrationDetail {
     is18plus: hasPlus18Genre(row.genres),
     // DR-12: collections the illustration belongs to (-> /oeuvre/:slug), with cover for the sidebar box.
     collections: (row.collections ?? []).map((c): CollectionChip => ({ id: c.work.id, slug: c.work.slug, title: c.work.title, cover: c.work.coverImage ?? null })),
+    moderation,
   };
 }
 

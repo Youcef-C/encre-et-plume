@@ -1540,6 +1540,22 @@ async function seedReports() {
   }
 }
 
+// AD-4: one revoked illustration so the « Contenus » console's « Masqué » filter and the revoked banner have a
+// real case (the AD-2 report above already makes a work « Signalé »). Reversible; idempotent through its audit row.
+async function seedModeration() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  const id = FID['dr5-illus-12']; // « Spectre d'avril »
+  if (!admin || (await prisma.moderationAction.findFirst({ where: { targetType: 'illustration', targetId: id }, select: { id: true } }))) return;
+  const { count } = await prisma.illustration.updateMany({ where: { id, moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+  if (!count) return;
+  await prisma.moderationAction.create({
+    data: {
+      targetType: 'illustration', targetId: id, action: 'hide', actorId: admin.id, actorWasStaff: true,
+      note: "Reprise non créditée d'une illustration publiée ailleurs. Elle sera rétablie dès réception de l'autorisation de l'artiste d'origine.",
+    },
+  });
+}
+
 // AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
 // and one already approved, idempotent (a request per account is only created when it has none).
 async function seedEditorAccounts() {
@@ -1636,6 +1652,7 @@ main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
+  .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');

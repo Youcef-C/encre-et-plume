@@ -52,6 +52,7 @@ enum NotifType {
   editor_verification // AD-3: decision on your editor-account verification
   contract // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
   contract_reply // PE-4: the talent answered your contract proposal
+  moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -655,6 +656,9 @@ model Work {
   // called from every chapter create/delete; never hand-set it.
   ratingAvg      Float        @default(0) // ponytail: denormalized; PUB-3 reviews own it
   publishedAt    DateTime? // null = not in catalog; non-null = published + recency sort key
+  // AD-4: hidden = revoked by the editorial staff, out of every public read (moderation/visibility.ts);
+  // reversible, the row, its credits and its earnings stay. Who, when and the motif live in ModerationAction.
+  moderationStatus ContentVisibility @default(visible)
   editorPicks    EditorPick[]
 
   // ── DR-3: work page "Œuvre" columns ──────────────────────────────────────
@@ -733,6 +737,9 @@ model Chapter {
   warnings        String[]          @default([]) // chapter-only warnings, ADDED to the work's (never removed)
   tags            String[]          @default([]) // « Étiquettes du chapitre »
   endNote         String? // « Mot de fin », shown after the last planche
+  announcedAt     DateTime? // CS-9: announce CLAIM time (guarded updateMany); a claim older than 10 min without announceDoneAt is stale and retaken
+  announceDoneAt  DateTime? // CS-9: set once the follower fan-out finished
+  notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)
   readingVersion  Boolean           @default(false) // « version de lecture »: published with non-validated planches
@@ -1198,6 +1205,7 @@ model Illustration {
   likeCount       Int       @default(0) // ponytail: denormalized; DR-9 owns the increment
   weeklyLikeDelta Int       @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
   publishedAt     DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
+  moderationStatus ContentVisibility @default(visible) // AD-4: same rule as Work.moderationStatus
   createdAt       DateTime  @default(now())
   // CS-1 (induced): a standalone illustration is also contest-linkable + supportable.
   contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
@@ -1441,17 +1449,25 @@ model AssetPageLink {
   @@index([pageId])
 }
 
+enum AssetVersionStatus {
+  proposee
+  integree
+}
+
 model AssetVersion {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  assetId   String   @db.Uuid
-  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  id        String             @id @default(uuid(7)) @db.Uuid
+  assetId   String             @db.Uuid
+  asset     Asset              @relation(fields: [assetId], references: [id], onDelete: Cascade)
   version   Int
-  mediaId   String   @db.Uuid
+  mediaId   String             @db.Uuid
   size      Int
   note      String?
-  authorId  String   @db.Uuid
-  author    Account  @relation("AssetVersionAuthor", fields: [authorId], references: [id])
-  createdAt DateTime @default(now())
+  authorId  String             @db.Uuid
+  author    Account            @relation("AssetVersionAuthor", fields: [authorId], references: [id])
+  createdAt DateTime           @default(now())
+  // CS-19 « Fusion des versions »: a member without « Fusion » PROPOSES a version (the head does not
+  // move) until a Fusion holder integrates or rejects it. The head (Asset.currentVersion) is always integree.
+  status    AssetVersionStatus @default(integree)
 
   @@unique([assetId, version]) // linear chain, no branching
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
@@ -1852,11 +1868,13 @@ model ReportAction {
 }
 
 // ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
+// AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
 model ModerationAction {
   id         String   @id @default(uuid(7)) @db.Uuid
-  targetType String // comment | review
+  targetType String // comment | review | work | illustration
   targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
   action     String // hide | unhide | delete
+  note       String? // AD-4: the motif of a work or illustration revoke, sent to its creators
   actorWasStaff Boolean @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
   actorId    String?  @db.Uuid
   actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
@@ -1867,6 +1885,12 @@ model ModerationAction {
   @@index([targetType, targetId, createdAt])
   @@index([actorId])
   @@index([reportId])
+}
+
+// ── AD-4: moderation visibility of a work or an illustration ─────────────────────────────
+enum ContentVisibility {
+  visible
+  hidden
 }
 
 // ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────

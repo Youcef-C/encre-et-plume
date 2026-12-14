@@ -60,6 +60,7 @@ describe('TalentsService (PE-2)', () => {
     const sql = q.sql;
     expect(sql).toContain(`"retiredAt" IS NULL`); // credits: current only
     expect(sql).toContain(`"publishedAt" IS NOT NULL`); // published only
+    expect(sql).toContain(`"moderationStatus" = 'visible'`); // AD-4: a revoked work never counts
     expect(sql).toContain(`"audienceRating" <> `); // 18+ never counts
     expect(sql).toContain(`"deletedAt" IS NULL`); // tombstoned accounts out
     expect(sql).toContain(`"UserBlock"`); // blocks and mutes, both directions

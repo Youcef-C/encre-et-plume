@@ -1,6 +1,7 @@
 import { FavoritesService } from './favorites.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WORK_META_INCLUDE } from '../works/work-meta';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 describe('FavoritesService', () => {
   let service: FavoritesService;
@@ -28,7 +29,7 @@ describe('FavoritesService', () => {
     const result = await service.getFavorites('acc-1');
 
     expect(prisma.favorite.findMany).toHaveBeenCalledWith({
-      where: { accountId: 'acc-1' },
+      where: { accountId: 'acc-1', work: PUBLIC_CONTENT },
       orderBy: { createdAt: 'desc' },
       include: { work: { include: WORK_META_INCLUDE } },
     });

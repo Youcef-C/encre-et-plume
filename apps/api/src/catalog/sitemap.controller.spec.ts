@@ -3,6 +3,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { SITEMAP_PAGE_SIZE } from '@encre-et-plume/shared';
 import { SitemapController } from './sitemap.controller';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const D = (iso: string) => new Date(iso);
 
@@ -51,7 +52,7 @@ describe('SitemapController (F-24 BE-1)', () => {
 
     expect(prisma.work.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { publishedAt: { not: null }, audienceRating: { not: '18+' } },
+        where: { ...PUBLIC_CONTENT, audienceRating: { not: '18+' } },
       }),
     );
   });

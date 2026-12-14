@@ -3,6 +3,7 @@ import type { ReadingHistoryEntry, ReadingHistoryResponse } from '@encre-et-plum
 import { READING_HISTORY_PAGE_SIZE } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { chapterTotalPages } from '../reader/chapter-pagination';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 type ProgressRow = {
   page: number;
@@ -29,7 +30,7 @@ export class ReadingHistoryService {
     const rows = await this.prisma.readingProgress.findMany({
       where: {
         accountId,
-        work: { publishedAt: { not: null } },
+        work: PUBLIC_CONTENT,
         chapter: { status: 'published', publishAt: { lte: new Date() } },
       },
       orderBy: { updatedAt: 'desc' },
@@ -51,7 +52,7 @@ export class ReadingHistoryService {
     const row = await this.prisma.readingProgress.findFirst({
       where: {
         accountId,
-        work: { publishedAt: { not: null }, slug: workSlug },
+        work: { ...PUBLIC_CONTENT, slug: workSlug },
         chapter: { status: 'published', publishAt: { lte: new Date() } },
       },
       orderBy: { updatedAt: 'desc' },

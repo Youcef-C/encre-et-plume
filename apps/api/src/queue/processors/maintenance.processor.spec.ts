@@ -42,7 +42,7 @@ describe('MaintenanceProcessor (F-25)', () => {
     prisma = makePrisma();
     privacy = { purgeExpiredExports: jest.fn().mockResolvedValue(0) };
     media = { cleanupOrphans: jest.fn().mockResolvedValue(0) };
-    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never);
+    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn().mockResolvedValue({ ids: [], nextCursor: null }) } as never, { blockedPairIds: jest.fn().mockResolvedValue(new Set()) } as never);
     jest.spyOn(processor['logger'], 'log').mockImplementation(() => undefined);
     jest.spyOn(processor['logger'], 'error').mockImplementation(() => undefined);
   });
@@ -56,7 +56,9 @@ describe('MaintenanceProcessor (F-25)', () => {
       findUnique: jest.fn().mockResolvedValue({ id: 'ch-1', workId: 'w-1', status: 'scheduled', publishAt: new Date(Date.now() - 1000) }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       count: jest.fn().mockResolvedValue(1),
+      findFirst: jest.fn().mockResolvedValue(null),
     };
+    prisma.project = { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
     prisma.work = { update: jest.fn().mockResolvedValue({}) };
     await processor.process({ chapterId: 'ch-1', publishAt: new Date().toISOString(), notifyFollowers: false }, { name: 'chapter-release' } as Job);
     expect(prisma.chapter.updateMany).toHaveBeenCalled();

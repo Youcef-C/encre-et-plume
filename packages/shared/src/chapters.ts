@@ -265,6 +265,8 @@ export interface PublishChapterRequest {
   readingVersion: boolean;
   /** « Prévenir les abonnés de l'œuvre » — a `release` notification to every follower when it goes live. */
   notifyFollowers: boolean;
+  /** CS-9 « Rythme »: a PROJECT_RHYTHMS label, saved on the project. Required to schedule a series. */
+  cadence?: string;
 }
 
 export interface PublishChapterResponse {

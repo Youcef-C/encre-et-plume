@@ -1,5 +1,6 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { QueueService } from '../queue/queue.service';
+import { CHAPTER_RELEASE_SWEEP_JOB } from '../projects/chapter-release';
 import { COMPACTION_JOB } from '../queue/processors/maintenance.processor';
 
 /**
@@ -19,6 +20,8 @@ export class MaintenanceModule implements OnModuleInit {
       // CS-21 — the compaction safety net: every 10 minutes, fold the pending ScenarioUpdate rows of
       // any document no browser is compacting (crashed tab, closed laptop) into its ydocState.
       await this.queue.schedule('maintenance', COMPACTION_JOB, {}, { pattern: '*/10 * * * *' });
+      // CS-9 — releases scheduled chapters whose delayed job was lost.
+      await this.queue.schedule('maintenance', CHAPTER_RELEASE_SWEEP_JOB, {}, { pattern: '* * * * *' });
     } catch {
       // Non-fatal: the sweeps are best-effort; Redis may be unavailable at startup
     }

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
@@ -301,6 +301,55 @@ describe('LoginForm', () => {
         password: 'password123',
         rememberMe: true,
       });
+    });
+  });
+
+  describe('?redirect=', () => {
+    const okAccount = {
+      account: {
+        id: 'c1', displayName: 'Yuki', email: 'yuki@example.com',
+        role: 'utilisateur' as const, verified: false, emailVerified: true,
+        slug: 'yuki', avatar: null, createdAt: new Date().toISOString(),
+        preferences: { theme: 'system' as const, dmPolicy: 'requests' as const }, needsCguReconsent: false, onboarded: true,
+        isAdult: true,
+      },
+    };
+    async function loginWith(redirect: string) {
+      window.history.pushState({}, '', '/connexion?redirect=' + encodeURIComponent(redirect));
+      vi.mocked(api.login).mockResolvedValueOnce(okAccount);
+      mockRefresh.mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      renderForm();
+      await user.type(screen.getByLabelText(/e-mail/i), 'yuki@example.com');
+      await user.type(screen.getByLabelText(/mot de passe/i), 'password123');
+      await user.click(screen.getByRole('button', { name: /se connecter/i }));
+      await waitFor(() => expect(mockPush).toHaveBeenCalled());
+    }
+    afterEach(() => window.history.pushState({}, '', '/'));
+
+    it('honours a same-origin path', async () => {
+      await loginWith('/projet/x/publier?a=1');
+      expect(mockPush).toHaveBeenCalledWith('/projet/x/publier?a=1');
+    });
+    it('ignores an absolute URL', async () => {
+      await loginWith('https://evil.example/x');
+      expect(mockPush).toHaveBeenCalledWith('/');
+    });
+    it('ignores a protocol-relative URL', async () => {
+      await loginWith('//evil.example');
+      expect(mockPush).toHaveBeenCalledWith('/');
+    });
+    it.each(['/.//evil.com', '/a/..//evil.com', '/%2e//evil.com', '/\t/evil.com', '/\n/evil.com', '/\\evil.com', '//evil.com', 'https://evil.com'])('rejects %j', async (raw) => {
+      await loginWith(raw);
+      expect(mockPush).toHaveBeenCalledWith('/');
+    });
+    it('keeps path, query and hash', async () => {
+      await loginWith('/projets?x=1#y');
+      expect(mockPush).toHaveBeenCalledWith('/projets?x=1#y');
+    });
+    it('keeps an encoded slash as data', async () => {
+      await loginWith('/%09/evil.com');
+      expect(mockPush).toHaveBeenCalledWith('/%09/evil.com');
     });
   });
 });

@@ -7,6 +7,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { SubscriptionsService } from './subscriptions.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const TIER = { id: 'tier-1', scope: 'project', scopeId: 'work-1', name: 'Mécène', priceCents: 1200 };
 const DTO = { scope: 'project' as const, scopeId: 'work-1', tierId: 'tier-1' };
@@ -72,7 +73,7 @@ describe('SubscriptionsService', () => {
       const { service, prisma, ageGate, blocks } = makeDeps();
       prisma.work.findFirst.mockResolvedValueOnce(null); // unpublished or unknown
       await expect(service.create('acc-fan', DTO)).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'work-1', publishedAt: { not: null } } }));
+      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'work-1', ...PUBLIC_CONTENT } }));
 
       prisma.work.findFirst.mockResolvedValueOnce({ ...WORK, audienceRating: '18+' });
       ageGate.assertMayView18Plus.mockRejectedValueOnce(new ServiceUnavailableException());

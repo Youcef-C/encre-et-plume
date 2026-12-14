@@ -14,6 +14,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { RANKING_ORDER_BY, toRankingRow } from '../ranking/ranking.util';
 import { WORK_META_INCLUDE, workMeta } from '../works/work-meta';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 invalidates on like events.
 
@@ -35,7 +36,7 @@ export class HomeService {
   async getFeatured(): Promise<FeaturedWork[]> {
     return this.cached('home:featured', async () => {
       const works = await this.prisma.work.findMany({
-        where: { featuredRank: { not: null } },
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -54,6 +55,7 @@ export class HomeService {
   async getTrendingThisWeek(): Promise<TrendingWork[]> {
     return this.cached('home:trending', async () => {
       const works = await this.prisma.work.findMany({
+        where: { ...PUBLIC_CONTENT },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });
@@ -84,7 +86,7 @@ export class HomeService {
   async getScheduledReleases(): Promise<ScheduledRelease[]> {
     return this.cached('home:scheduled', async () => {
       const chapters = await this.prisma.chapter.findMany({
-        where: { status: 'scheduled', publishAt: { gt: new Date() } },
+        where: { status: 'scheduled', publishAt: { gt: new Date() }, work: PUBLIC_CONTENT },
         orderBy: { publishAt: 'asc' },
         take: 4,
         include: { work: true },
@@ -105,6 +107,7 @@ export class HomeService {
   async getRankingAllTime(): Promise<RankingRow[]> {
     return this.cached('home:ranking', async () => {
       const works = await this.prisma.work.findMany({
+        where: { ...PUBLIC_CONTENT },
         orderBy: RANKING_ORDER_BY,
         take: 8,
         include: WORK_META_INCLUDE,

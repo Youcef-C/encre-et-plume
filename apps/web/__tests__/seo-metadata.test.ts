@@ -156,6 +156,16 @@ describe('generateMetadata on the content routes', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  // AD-4: the API's session cookie is host-only, so the Next server never sees it: a revoked work's 404 is
+  // decided with no session at all (one anonymous fetch); the segment's not-found page asks from the browser.
+  it('AD-4: a 404 needs no server-side session: one anonymous fetch, then the real 404', async () => {
+    respond(404, { message: 'Œuvre introuvable' });
+    await expect(workMeta(params({ slug: 'revoquee' }))).rejects.toThrow('NEXT_NOT_FOUND');
+    const f = fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(f.mock.calls[0][1]).toEqual({ next: { revalidate: 60 } });
+  });
+
   it('gives a work its real title, description, canonical and card', async () => {
     respond(200, work);
 

@@ -25,6 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT, contentOwnerIds, isPublicContent } from '../moderation/visibility';
 
 const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genres
 
@@ -166,7 +167,7 @@ export class CollectionsService {
   /** GET /collections/:id — public. Accepts a Work id OR slug. Owner-only fields when the caller owns it. */
   async getById(idOrSlug: string, viewerId?: string): Promise<CollectionDetail | null> {
     const work = await this.prisma.work.findFirst({
-      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } },
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } }, // revoked: owner only, below
       include: {
         creators: { orderBy: { order: 'asc' }, include: { account: { select: { id: true, displayName: true, profileSlug: true } } } },
         collectionItems: { orderBy: { order: 'asc' }, include: { illustration: true } },
@@ -174,6 +175,8 @@ export class CollectionsService {
       },
     });
     if (!work) return null;
+    // AD-4: a revoked collection keeps reaching its current creators' manage view, never the public.
+    if (!isPublicContent(work) && !(viewerId && (await contentOwnerIds(this.prisma, 'work', work.id)).includes(viewerId))) return null;
     return this.mapDetail(work, viewerId);
   }
 
@@ -427,9 +430,10 @@ export class CollectionsService {
     const isOwner = !!viewerId && work.creators.some((c: { accountId: string }) => c.accountId === viewerId);
     // BE-9: a private (unpublished) member is hidden from public/non-owner reads; the owner's manage
     // view keeps the full list. The count stays derived from ALL membership rows (D22 — not per-viewer).
+    // AD-4: a revoked member is hidden the same way (the shared public rule).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const allRows = work.collectionItems as any[];
-    const visibleRows = isOwner ? allRows : allRows.filter((ci) => ci.illustration.publishedAt !== null);
+    const visibleRows = isOwner ? allRows : allRows.filter((ci) => isPublicContent(ci.illustration));
     const items: CollectionItemDto[] = visibleRows.map((ci) => mapItem(ci.illustration, ci.order));
     const base: CollectionDetail = {
       id: work.id,
@@ -459,7 +463,7 @@ export class CollectionsService {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildCollectionsWhere(query: CollectionsListQuery): Record<string, any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: Record<string, any> = { format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } };
+  const where: Record<string, any> = { format: WORK_FORMAT_ILLUSTRATIONS, ...PUBLIC_CONTENT };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const and: Record<string, any>[] = [];
   if (query.q) {

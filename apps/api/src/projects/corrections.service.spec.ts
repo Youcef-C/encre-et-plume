@@ -99,6 +99,7 @@ describe('CorrectionsService', () => {
         findUnique: jest.fn().mockResolvedValue({ filename: 'planche.png' }),
       },
       assetVersion: {
+        findFirst: jest.fn().mockResolvedValue(null), // CS-19: no pending proposal by the resolver
         findMany: jest.fn().mockResolvedValue([
           { version: 3, mediaId: 'media-3', note: null, createdAt: new Date('2026-07-15T09:00:00Z'), author: { displayName: 'Moi' } },
           { version: 2, mediaId: 'media-2', note: 'v2', createdAt: new Date('2026-07-14T09:00:00Z'), author: { displayName: 'Yuki' } },
@@ -395,6 +396,55 @@ describe('CorrectionsService', () => {
   });
 
   // ── list ─────────────────────────────────────────────────────────────────────
+  // ── CS-19: « addressed » (CS-5: resolvedInVersion > filedAgainstVersion) means INTEGRATED ──────
+  describe('CS-19 — a fix counts as addressed only once its version is integrated', () => {
+    const chain = new Map<number, string>();
+    const resolved = (o: Record<string, unknown> = {}) =>
+      CORRECTION({ status: 'corrige', filedAgainstVersion: 3, resolvedInVersion: 4, resolvedById: 'acc-yuki', asset: { id: 'asset-dessin', currentVersion: 3 }, ...o });
+    beforeEach(() => {
+      chain.clear();
+      chain.set(3, 'integree').set(4, 'proposee');
+      prisma.assetVersion.findMany.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          (where.OR as { assetId: string; version: number }[])
+            .filter((p) => chain.get(p.version) === where.status)
+            .map((p) => ({ assetId: p.assetId, version: p.version })),
+        ),
+      );
+    });
+
+    it('marking corrigé stamps the resolver’s own newer pending proposal, not the unchanged head', async () => {
+      prisma.correction.findUnique.mockResolvedValue(CORRECTION({ authorId: 'acc-me', filedAgainstVersion: 3, asset: { id: 'asset-dessin', currentVersion: 3 } }));
+      prisma.assetVersion.findFirst.mockResolvedValue({ version: 4 });
+      await service.updateStatus('acc-me', 'corr-1', { status: 'corrige' });
+      expect(prisma.assetVersion.findFirst).toHaveBeenCalledWith({
+        where: { assetId: 'asset-dessin', status: 'proposee', authorId: 'acc-me', version: { gt: 3 } },
+        orderBy: { version: 'desc' },
+        select: { version: true },
+      });
+      expect(prisma.correction.update.mock.calls[0][0].data).toMatchObject({ status: 'corrige', resolvedInVersion: 4 });
+    });
+
+    it('propose → corrigé → integrate: not addressed while proposed, addressed once integrated', async () => {
+      prisma.correction.findMany.mockResolvedValue([resolved()]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+      chain.set(4, 'integree');
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(true);
+    });
+
+    it('propose → corrigé → reject: never addressed', async () => {
+      chain.delete(4);
+      prisma.correction.findMany.mockResolvedValue([resolved()]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+    });
+
+    it('marked corrigé on the very version it was filed against: not addressed (CS-5 rule), no lookup', async () => {
+      prisma.correction.findMany.mockResolvedValue([resolved({ resolvedInVersion: 3 })]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+      expect(prisma.assetVersion.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('list', () => {
     it('composes type + status filters and returns the paginated shape', async () => {
       prisma.correction.count.mockResolvedValue(1);

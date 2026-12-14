@@ -6,14 +6,27 @@
 // The like / Ma liste / ⋯ actions moved to the aside (IllustrationActions).
 import { useState } from 'react';
 import Link from 'next/link';
-import type { IllustrationDetail, AccountSummary } from '@encre-et-plume/shared';
+import type { IllustrationDetail, AccountSummary, ContentModeration } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { FlagIcon, ShieldIcon, BanIcon } from '../icons';
 import IllustrationFullscreen from './IllustrationFullscreen';
+import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
 
-export default function IllustrationViewer({ detail, account }: { detail: IllustrationDetail; account: AccountSummary | null }) {
+export default function IllustrationViewer({
+  detail,
+  account,
+  onModerationChange,
+}: {
+  detail: IllustrationDetail;
+  account: AccountSummary | null;
+  /** AD-4: a revoke or restore from the moderation bar; the page owns the state. */
+  onModerationChange?: (moderation: ContentModeration | null) => void;
+}) {
   const { trigger, notice } = usePersonalAction(account);
+  const revoked = detail.moderation ?? null;
+  const staff = isModerationStaff(account);
+  const moderation = useContentModeration('illustration', (m) => onModerationChange?.(m));
   const [fullscreen, setFullscreen] = useState(false);
 
   return (
@@ -42,7 +55,7 @@ export default function IllustrationViewer({ detail, account }: { detail: Illust
         </div>
       </div>
 
-      {account?.role === 'admin' && (
+      {staff && (
         <div
           style={{
             display: 'flex',
@@ -71,19 +84,22 @@ export default function IllustrationViewer({ detail, account }: { detail: Illust
           >
             <ShieldIcon size={12} /> MODÉRATION
           </span>
-          <span style={{ fontSize: 12, opacity: 0.7 }}>Visible par les admins uniquement</span>
-          <Link
-            href="/admin"
-            className="ep-btn-compact ep-btn-compact--secondary"
-            style={{ marginLeft: 'auto', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 5 }}
-          >
-            <FlagIcon size={12} /> Révoquer l&apos;illustration
-          </Link>
+          <span style={{ fontSize: 12, opacity: 0.7 }}>Visible par la modération uniquement</span>
+          {!revoked && (
+            <button
+              type="button"
+              onClick={() => moderation.revoke(detail.id)}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            >
+              <FlagIcon size={12} /> Révoquer l&apos;illustration
+            </button>
+          )}
           <button
             type="button"
             onClick={trigger}
             className="ep-btn-compact ep-btn-compact--secondary"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+            style={{ marginLeft: revoked ? 'auto' : undefined, display: 'inline-flex', alignItems: 'center', gap: 5 }}
           >
             <BanIcon size={12} /> Bannir l&apos;artiste
           </button>
@@ -93,11 +109,22 @@ export default function IllustrationViewer({ detail, account }: { detail: Illust
         </div>
       )}
 
+      {revoked && (
+        <RevokedBanner
+          type="illustration"
+          moderation={revoked}
+          onRestore={staff ? () => moderation.restore(detail.id) : undefined}
+          busy={moderation.busyId === detail.id}
+        />
+      )}
+
       {notice && (
         <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--muted)', fontWeight: 700 }}>
           Bientôt disponible
         </p>
       )}
+
+      {moderation.element}
 
       {fullscreen && <IllustrationFullscreen detail={detail} onClose={() => setFullscreen(false)} />}
     </div>

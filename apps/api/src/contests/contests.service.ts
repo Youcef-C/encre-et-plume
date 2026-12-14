@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
@@ -97,11 +98,11 @@ export class ContestsService {
   async submissionOptions(accountId: string): Promise<ContestSubmissionOptions> {
     const [works, illustrations] = await Promise.all([
       this.prisma.work.findMany({
-        where: { publishedAt: { not: null }, creators: { some: { accountId, retiredAt: null } } },
+        where: { ...PUBLIC_CONTENT, creators: { some: { accountId, retiredAt: null } } },
         orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, coverImage: true },
       }),
       this.prisma.illustration.findMany({
-        where: { artistId: accountId, publishedAt: { not: null } },
+        where: { artistId: accountId, ...PUBLIC_CONTENT },
         orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, image: true },
       }),
     ]);
@@ -118,11 +119,11 @@ export class ContestsService {
     // The submission must be the caller's own and public. Unknown and not-yours answer the same 404.
     const owned = dto.workId
       ? await this.prisma.work.findFirst({
-          where: { id: dto.workId, publishedAt: { not: null }, creators: { some: { accountId, retiredAt: null } } },
+          where: { id: dto.workId, ...PUBLIC_CONTENT, creators: { some: { accountId, retiredAt: null } } },
           select: { id: true },
         })
       : await this.prisma.illustration.findFirst({
-          where: { id: dto.illustrationId, artistId: accountId, publishedAt: { not: null } },
+          where: { id: dto.illustrationId, artistId: accountId, ...PUBLIC_CONTENT },
           select: { id: true },
         });
     if (!owned) throw new NotFoundException('Cette participation est introuvable.');
@@ -250,7 +251,7 @@ export class ContestsService {
     return {
       accepted: true,
       participant: { deletedAt: null },
-      OR: [{ work: { publishedAt: { not: null } } }, { illustration: { publishedAt: { not: null } } }],
+      OR: [{ work: PUBLIC_CONTENT }, { illustration: PUBLIC_CONTENT }],
     };
   }
 

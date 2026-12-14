@@ -41,6 +41,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   // PE-4: informational here (the 'demandes' badge counts call applicants and connection requests).
   contract: 'autres',
   contract_reply: 'autres',
+  moderation: 'autres', // AD-4: your work or illustration was revoked or restored
 };
 
 /**
