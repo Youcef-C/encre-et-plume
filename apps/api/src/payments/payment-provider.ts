@@ -3,7 +3,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 
 /**
- * The ONE payments seam (MR-1, reused by MR-2..MR-7 and AD-12): no other code calls Stripe.
+ * The ONE payments seam (MR-1, reused by MR-2..MR-7 and AD-12): no other code calls Stripe. Monthly
+ * subscriptions (MR-1) and one-off donations (MR-3) are both hosted Checkout sessions.
  * - `STRIPE_SECRET_KEY` set → Stripe: hosted Checkout + signed webhooks.
  * - no key, not production (dev, CI, e2e) → a local fake walking the same flow: checkout is the web's
  *   « paiement simulé » page, whose confirm emits a SIGNED provider-shaped event into the real webhook
@@ -31,11 +32,22 @@ export interface CheckoutInput {
   cancelUrl: string;
 }
 
+/** MR-3: a one-off payment (« Soutien libre »). */
+export interface DonationCheckoutInput {
+  donationId: string;
+  amountCents: number; // EUR
+  label: string;
+  successUrl: string;
+  cancelUrl: string;
+}
+
 export interface PaymentProvider {
   /** The local fake: no money moves. */
   readonly simulated: boolean;
   /** Starts a monthly subscription checkout: the hosted page URL and the session id to expire it later. */
   createSubscriptionCheckout(input: CheckoutInput): Promise<{ url: string; sessionId: string }>;
+  /** MR-3: starts a one-off payment checkout; the paid session comes back as `checkout.session.completed`. */
+  createDonationCheckout(input: DonationCheckoutInput): Promise<{ url: string; sessionId: string }>;
   /**
    * Closes an open checkout session so it can no longer be paid (a reused pending row gets a fresh one).
    * Already expired: fine. Already PAID: a ConflictException, the payment is on its way.
@@ -81,6 +93,20 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
       if (!session.url) throw new Error('Stripe returned a checkout session without a URL');
       return { url: session.url, sessionId: session.id };
     },
+    async createDonationCheckout(i) {
+      const session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: [{ quantity: 1, price_data: { currency: 'eur', unit_amount: i.amountCents, product_data: { name: i.label } } }],
+        client_reference_id: i.donationId,
+        // On the session (how the completed event finds us) and on the payment (refunds, MR-7).
+        metadata: { donationId: i.donationId },
+        payment_intent_data: { metadata: { donationId: i.donationId } },
+        success_url: i.successUrl,
+        cancel_url: i.cancelUrl,
+      });
+      if (!session.url) throw new Error('Stripe returned a checkout session without a URL');
+      return { url: session.url, sessionId: session.id };
+    },
     async expireCheckout(sessionId) {
       const session = await stripe.checkout.sessions.retrieve(sessionId);
       if (session.status === 'complete') throw paymentInFlight();
@@ -105,19 +131,21 @@ function simulatedProvider(env: Env): PaymentProvider {
     const u = new URL(url);
     return u.pathname + u.search;
   };
+  const checkout = async (i: { amountCents: number; label: string; successUrl: string; cancelUrl: string }) => {
+    const sessionId = `cs_sim_${randomUUID()}`;
+    const q = new URLSearchParams({
+      session: sessionId,
+      montant: String(i.amountCents),
+      libelle: i.label,
+      ok: pathOf(i.successUrl),
+      annule: pathOf(i.cancelUrl),
+    });
+    return { url: `${webOrigin(env)}/soutenir/paiement-simule?${q}`, sessionId };
+  };
   return {
     simulated: true,
-    async createSubscriptionCheckout(i) {
-      const sessionId = `cs_sim_${randomUUID()}`;
-      const q = new URLSearchParams({
-        session: sessionId,
-        montant: String(i.amountCents),
-        libelle: i.label,
-        ok: pathOf(i.successUrl),
-        annule: pathOf(i.cancelUrl),
-      });
-      return { url: `${webOrigin(env)}/soutenir/paiement-simule?${q}`, sessionId };
-    },
+    createSubscriptionCheckout: checkout,
+    createDonationCheckout: checkout,
     // Nothing to close here: the simulated confirm pays only the row's CURRENT checkoutRef, so replacing
     // it on the row is what retires the old « paiement simulé » page.
     expireCheckout: async () => undefined,
@@ -130,7 +158,14 @@ function unavailableProvider(): PaymentProvider {
   const off = (): never => {
     throw new ServiceUnavailableException('Le paiement en ligne est indisponible pour le moment.');
   };
-  return { simulated: false, createSubscriptionCheckout: async () => off(), expireCheckout: async () => off(), verifyEvent: off, signEvent: off };
+  return {
+    simulated: false,
+    createSubscriptionCheckout: async () => off(),
+    createDonationCheckout: async () => off(),
+    expireCheckout: async () => off(),
+    verifyEvent: off,
+    signEvent: off,
+  };
 }
 
 export function createPaymentProvider(env: Env = process.env): PaymentProvider {

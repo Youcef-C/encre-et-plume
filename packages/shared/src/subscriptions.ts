@@ -34,6 +34,8 @@ export interface SupportTiersResponse {
   scopeId: string;
   canEdit: boolean; // the viewer owns the scope (tier editor)
   mySubscription: MySubscriptionDto | null; // the viewer's pending/active subscription on this scope
+  /** MR-3: the scope has someone to receive a « Soutien libre » (a work with no project has nobody). */
+  acceptsDonations: boolean;
   tiers: SupportTierDto[];
 }
 
@@ -103,3 +105,61 @@ export interface CreateFundingGoalRequest extends FundingGoalInput {
 
 /** PATCH /support/goals/:id — `order` moves the goal to that index. */
 export type UpdateFundingGoalRequest = Partial<FundingGoalInput> & { order?: number };
+
+// MR-3: one-off donations « Soutien libre » and the creator's « Dons » tab.
+
+/** Whole euros, like the tiers: 1 € to 500 € (a typo guard on the high side). */
+export const DONATION_MIN_CENTS = 100;
+export const DONATION_MAX_CENTS = 50_000;
+export const DONATION_MESSAGE_MAX = 500;
+
+/** pending (checkout open) → paid (the provider confirmed) | failed (expired / payment failed). */
+export type DonationStatus = 'pending' | 'paid' | 'failed';
+
+/** POST /donations */
+export interface CreateDonationRequest {
+  scope: SupportScope;
+  scopeId: string;
+  amountCents: number;
+  message?: string;
+}
+
+export interface CreateDonationResponse {
+  donation: { id: string; status: DonationStatus; amountCents: number };
+  /** The provider's hosted payment page (or the local « paiement simulé » page without a key). */
+  checkoutUrl: string;
+}
+
+export interface DonationItem {
+  id: string;
+  scope: SupportScope;
+  scopeId: string;
+  /** The work's title for a project donation; null for a donation to the creator's profile. */
+  scopeTitle: string | null;
+  amountCents: number;
+  message: string | null;
+  paidAt: string;
+  thankedAt: string | null;
+  /** null: a deleted account or a blocked pair, shown as « Anonyme » with no message and no thanks. */
+  donor: { id: string; displayName: string; slug: string; avatar: string | null } | null;
+}
+
+/** Aggregates over the current calendar month, paid donations only. */
+export interface DonationStats {
+  thisMonthTotalCents: number;
+  count: number;
+  averageCents: number;
+  largestCents: number;
+}
+
+/** GET /donations[?scope=&id=] — the owner's paid donations, newest first, cursor-paginated. */
+export interface DonationsResponse {
+  stats: DonationStats;
+  items: DonationItem[];
+  nextCursor: string | null;
+}
+
+/** POST /donations/:id/thank — the message goes to the donor as a direct message (MC-9 limits). */
+export interface ThankDonationRequest {
+  message: string;
+}

@@ -105,6 +105,10 @@ const SPECS = [
   // tiers with the accounts, so every run starts unsubscribed with no profile tier.
   { key: 'MR1_FAN', email: 'qa_e2e_mr1_fan@test.com', slug: 'e2e-mr1-fan' },
   { key: 'MR1_OWNER', email: 'qa_e2e_mr1_owner@test.com', slug: 'e2e-mr1-owner' },
+  // MR-3 « Soutien libre » — a donor and a creator receiving (and thanking) donations on their profile.
+  // The teardown sweeps the donations, their test earnings and the profile's split with the accounts.
+  { key: 'MR3_FAN', email: 'qa_e2e_mr3_fan@test.com', slug: 'e2e-mr3-fan' },
+  { key: 'MR3_OWNER', email: 'qa_e2e_mr3_owner@test.com', slug: 'e2e-mr3-owner' },
 ];
 
 async function main() {

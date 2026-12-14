@@ -50,6 +50,7 @@ enum NotifType {
   contest // PUB-7: your contest entry was received
   review // PUB-3: a new review on your work
   editor_verification // AD-3: decision on your editor-account verification
+  donation // MR-3: someone sent you a one-off donation
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -197,6 +198,7 @@ model Account {
   moderationActions          ModerationAction[]        @relation("ModerationActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
+  donations                  Donation[] // MR-3: one-off donations this account sent
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -1741,22 +1743,47 @@ model RevenueSplit {
 // `split` (the version recorded here), never against the live split.
 model Earning {
   id             String        @id @default(uuid(7)) @db.Uuid
-  kind           String // 'subscription' (MR-3 adds 'donation')
+  kind           String // 'subscription' | 'donation'
   scope          String
   scopeId        String        @db.Uuid
   amountCents    Int // gross
   currency       String        @default("eur")
   earnedAt       DateTime // when the provider took the payment
-  providerRef    String        @unique // provider invoice / charge id: one earning per charge
+  providerRef    String        @unique // provider invoice / payment id: one earning per charge
   subscriptionId String?       @db.Uuid
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  donationId     String?       @db.Uuid // MR-3
+  donation       Donation?     @relation(fields: [donationId], references: [id])
   splitId        String        @db.Uuid
   split          RevenueSplit  @relation(fields: [splitId], references: [id])
   createdAt      DateTime      @default(now())
 
   @@index([scope, scopeId, earnedAt])
   @@index([subscriptionId])
+  @@index([donationId])
   @@index([splitId])
+}
+
+// MR-3 « Soutien libre »: a one-off payment through the same seam as MR-1. The row is written pending
+// before the checkout opens; the worker marks it paid (and records its Earning) in the money transaction.
+model Donation {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  donorId     String    @db.Uuid
+  donor       Account   @relation(fields: [donorId], references: [id])
+  scope       String // 'project' | 'profile'
+  scopeId     String    @db.Uuid
+  amountCents Int // whole euros, > 0 (CHECK in SQL)
+  message     String? // the donor's optional word to the creator
+  status      String    @default("pending") // pending | paid | failed
+  checkoutRef String?   @unique // the provider's checkout session
+  providerRef String? // the provider's payment id (refunds, MR-7)
+  paidAt      DateTime?
+  thankedAt   DateTime? // « Remercier » sent (once)
+  createdAt   DateTime  @default(now())
+  earnings    Earning[]
+
+  @@index([scope, scopeId, status, paidAt])
+  @@index([donorId])
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───

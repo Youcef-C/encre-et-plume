@@ -62,6 +62,7 @@ describe('TiersService', () => {
         scopeId: 'work-1',
         canEdit: false,
         mySubscription: null,
+        acceptsDonations: true,
         tiers: [
           { id: 't1', name: 'Palier t1', priceCents: 300, perks: ['Accès anticipé'], popular: false, order: 0, subscriberCount: 0 },
           { id: 't2', name: 'Palier t2', priceCents: 300, perks: ['Accès anticipé'], popular: true, order: 1, subscriberCount: 15 },
@@ -111,7 +112,9 @@ describe('TiersService', () => {
       prisma.work.findFirst.mockResolvedValueOnce(null);
       await expect(service.list(undefined, 'project', 'nope')).rejects.toBeInstanceOf(NotFoundException);
       prisma.work.findFirst.mockResolvedValueOnce({ ...WORK, project: null });
-      expect((await service.list('acc-owner', 'project', 'work-1')).canEdit).toBe(false);
+      const ownerless = await service.list('acc-owner', 'project', 'work-1');
+      expect(ownerless.canEdit).toBe(false);
+      expect(ownerless.acceptsDonations).toBe(false); // MR-3: nobody to receive a « Soutien libre »
     });
   });
 

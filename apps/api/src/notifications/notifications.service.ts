@@ -38,6 +38,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   support: 'autres',
   contest: 'autres', // PUB-7
   editor_verification: 'autres', // AD-3
+  donation: 'autres', // MR-3: a one-off donation, informational like a new supporter
 };
 
 /**

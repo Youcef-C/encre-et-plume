@@ -1,5 +1,27 @@
-import { ArrayMaxSize, IsArray, IsBoolean, IsDivisibleBy, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-import { SUPPORT_SCOPES, type SupportScope } from '@encre-et-plume/shared';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsDivisibleBy,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+  ValidateIf,
+} from 'class-validator';
+import {
+  DONATION_MAX_CENTS,
+  DONATION_MESSAGE_MAX,
+  DONATION_MIN_CENTS,
+  MESSAGE_MAX_LENGTH,
+  SUPPORT_SCOPES,
+  type SupportScope,
+} from '@encre-et-plume/shared';
 
 // MR-1: shape validation at the trust boundary (global ValidationPipe, whitelist). Ownership, scope
 // membership and the « one popular tier » rule are the services' job.
@@ -152,4 +174,56 @@ export class UpdateFundingGoalDto {
   @IsInt(ORDER)
   @Min(0, ORDER)
   order?: number;
+}
+
+// MR-3 donations « Soutien libre »: whole euros like the tiers, 1 € to 500 € (a typo guard on the high side).
+const DON_INT = { message: 'Le don doit être un montant en centimes.' };
+const DON_MIN = { message: 'Le don minimum est de 1 €.' };
+const DON_MAX = { message: 'Le don ne peut pas dépasser 500 €.' };
+const DON_WHOLE = { message: 'Le don se fait en euros entiers.' };
+const DON_MESSAGE = { message: 'Le message doit être un texte.' };
+const DON_MESSAGE_MAX = { message: `Le message ne peut pas dépasser ${DONATION_MESSAGE_MAX} caractères.` };
+const THANKS_EMPTY = { message: 'Écrivez votre message de remerciement.' };
+const THANKS_MAX = { message: `Le message ne peut pas dépasser ${MESSAGE_MAX_LENGTH} caractères.` };
+const CURSOR = { message: 'Curseur de pagination invalide.' };
+
+export class CreateDonationDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  scopeId!: string;
+
+  @IsInt(DON_INT)
+  @Min(DONATION_MIN_CENTS, DON_MIN)
+  @Max(DONATION_MAX_CENTS, DON_MAX)
+  @IsDivisibleBy(100, DON_WHOLE)
+  amountCents!: number;
+
+  @IsOptional()
+  @IsString(DON_MESSAGE)
+  @MaxLength(DONATION_MESSAGE_MAX, DON_MESSAGE_MAX)
+  message?: string;
+}
+
+/** GET /donations — every scope the viewer owns, or one (`scope` + `id`). */
+export class DonationsQueryDto {
+  @IsOptional()
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope?: SupportScope;
+
+  @ValidateIf((q: DonationsQueryDto) => q.scope !== undefined || q.id !== undefined)
+  @IsUUID('all', SCOPE)
+  id?: string;
+
+  @IsOptional()
+  @IsUUID('all', CURSOR)
+  cursor?: string;
+}
+
+export class ThankDonationDto {
+  @IsString(THANKS_EMPTY)
+  @IsNotEmpty(THANKS_EMPTY)
+  @MaxLength(MESSAGE_MAX_LENGTH, THANKS_MAX)
+  message!: string;
 }

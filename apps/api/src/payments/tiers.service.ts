@@ -50,6 +50,7 @@ export class TiersService {
       scopeId,
       canEdit: !!viewerId && viewerId === target.ownerId,
       mySubscription: my && { id: my.id, tierId: my.tierId, status: my.status as 'pending' | 'active' },
+      acceptsDonations: target.ownerId !== null,
       tiers: tiers.map((t) => ({
         id: t.id,
         name: t.name,
