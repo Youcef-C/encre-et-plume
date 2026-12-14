@@ -138,7 +138,7 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
           <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
             {/* Series status — red is reserved for states (redesign « EN COURS »). */}
             <span style={{ ...heroBadge, border: '1px solid var(--red)', background: 'var(--red)', color: '#fff' }}>
-              {work.complete ? 'Complet' : 'En cours'}
+              {work.complete ? 'Terminé' : 'En cours'}
             </span>
             <span style={heroBadge}>{work.audienceRating}</span>
             {genreId ? (

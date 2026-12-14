@@ -684,6 +684,8 @@ export class ProjectsService {
       synopsis: work.synopsis ?? '',
       hashtags: work.hashtags,
       collabOpen: project.collabOpen,
+      complete: work.complete,
+      format: work.format,
       visibility: project.visibility as ProjectVisibility,
       cover: work.coverImage ?? null,
       members,
@@ -771,6 +773,11 @@ export class ProjectsService {
     if (body.synopsis !== undefined) workUpdate.synopsis = body.synopsis;
     if (body.hashtags !== undefined) workUpdate.hashtags = normalizeHashtags(body.hashtags);
     if (body.collabOpen !== undefined) projectUpdate.collabOpen = body.collabOpen;
+    if (body.complete !== undefined) {
+      if (work.format === 'Illustration(s)') throw new BadRequestException('Une collection d’illustrations n’a pas de statut d’avancement');
+      // A published one-shot is always Terminé, whatever the client sends.
+      workUpdate.complete = work.format === 'One-shot' && work.publishedAt ? true : body.complete;
+    }
     if (body.cover !== undefined) {
       const url = body.cover === null ? null : await this.resolveCover(accountId, body.cover.mediaId);
       workUpdate.coverImage = url;
@@ -821,6 +828,7 @@ export class ProjectsService {
       synopsis: (workUpdate.synopsis as string | undefined) ?? work.synopsis ?? '',
       hashtags: (workUpdate.hashtags as string[] | undefined) ?? work.hashtags,
       collabOpen: (projectUpdate.collabOpen as boolean | undefined) ?? project.collabOpen,
+      complete: (workUpdate.complete as boolean | undefined) ?? work.complete,
       cover: 'coverImage' in workUpdate ? (workUpdate.coverImage as string | null) : work.coverImage ?? null,
       altTitle: 'altTitle' in projectUpdate ? (projectUpdate.altTitle as string | null) : project.altTitle,
       rhythm: 'rhythm' in projectUpdate ? (projectUpdate.rhythm as string | null) : project.rhythm,

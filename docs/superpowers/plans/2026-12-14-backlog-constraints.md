@@ -67,8 +67,12 @@ all merging into the integration branch `feat/backlog`:
 ## Migrations
 - Hand-write `apps/api/prisma/migrations/<YYYYMMDDHHMMSS>_<name>/migration.sql`, the timestamp
   starting with **your stream's prefix** (table above), increasing within the stream.
-- Update `apps/api/prisma/schema.prisma` to match, then apply and regenerate:
-  `pnpm --filter @encre-et-plume/api exec prisma migrate deploy && pnpm --filter @encre-et-plume/api exec prisma generate`.
+- Update `apps/api/prisma/schema.prisma` to match, then apply and regenerate. **The `.env`'s
+  `DIRECT_DATABASE_URL` points at port 5433, which is now ANOTHER project's Postgres: never run a
+  Prisma command against it.** The Encre & Plume database is on port 5436. Always run, from the
+  worktree root:
+  `cd apps/api && set -a && source ../../.env && set +a && export DIRECT_DATABASE_URL="${DIRECT_DATABASE_URL/localhost:5433/localhost:5436}" && pnpm exec prisma migrate deploy && pnpm exec prisma generate`
+  (the output must name `localhost:5436`). Do not edit `.env`.
 - **Additive only.** The dev database is shared by all four streams: never drop or rename a table or
   column another story owns, never `migrate reset`, `migrate dev`, `db push --force-reset` (blocked
   for agents anyway).
