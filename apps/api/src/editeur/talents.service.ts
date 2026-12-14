@@ -92,9 +92,9 @@ export class TalentsService {
       SELECT a."id", a."profileSlug" AS slug, a."displayName" AS name, a."avatar", p."city",
              p."creatorRoles" AS roles, p."tags", w.genres,
              f.now AS abonnes, w.completed,
-             CASE WHEN f.before > 0 THEN round((f.now - f.before) * 100.0 / f.before)
-                  WHEN f.now >= ${TALENT_MIN_AUDIENCE_FOR_GROWTH} THEN 100
-                  ELSE 0 END::int AS growth,
+             CASE WHEN f.now < ${TALENT_MIN_AUDIENCE_FOR_GROWTH} THEN 0
+                  WHEN f.before > 0 THEN round((f.now - f.before) * 100.0 / f.before)
+                  ELSE 100 END::int AS growth,
              (count(*) OVER ())::int AS total
       FROM "Account" a
       JOIN "Profile" p ON p."accountId" = a."id"

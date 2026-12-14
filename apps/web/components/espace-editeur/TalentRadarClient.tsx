@@ -160,7 +160,7 @@ export default function TalentRadarClient() {
             </button>
           </div>
 
-          {feed.state === 'loading' && !shown && (
+          {feed.state === 'loading' && !shown?.items.length && (
             <ul role="status" aria-label="Chargement des talents" className="ep-skeleton-delayed" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {Array.from({ length: 5 }).map((_, i) => (
                 <li key={i} className="ed-row" style={{ minHeight: 72 }}>

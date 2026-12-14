@@ -64,7 +64,7 @@ describe('TalentsService (PE-2)', () => {
     expect(sql).toContain(`a."role" = 'utilisateur'`);
     expect(sql).toContain('ORDER BY abonnes ASC, abonnes DESC, a."id"');
     expect(sql).toContain('LIMIT');
-    expect(sql).toContain('WHEN f.now >= ?'); // tiny audiences never read 100 % growth
+    expect(sql).toContain('WHEN f.now < ?'); // tiny audiences never read 100 % growth
     expect(q.values).toEqual(expect.arrayContaining(['18+', 'ed1', 'Bretagne', 'disponible', 20, 20, 5]));
     expect(sql).not.toContain('Bretagne'); // a value, never interpolated
   });

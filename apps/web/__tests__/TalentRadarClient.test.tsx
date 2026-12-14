@@ -68,6 +68,15 @@ describe('TalentRadarClient (PE-2)', () => {
     expect(await screen.findByText('Aucun talent ne correspond à ces filtres.')).toBeInTheDocument();
   });
 
+  it('shows the skeleton, not a blank area, when a refetch follows an empty result', async () => {
+    vi.mocked(api.getTalents).mockResolvedValueOnce(page([]));
+    render(<TalentRadarClient />);
+    await screen.findByText('Aucun talent ne correspond à ces filtres.');
+    vi.mocked(api.getTalents).mockReturnValue(new Promise(() => {}));
+    await userEvent.click(screen.getByRole('button', { name: /Ordre décroissant/ }));
+    expect(await screen.findByRole('status', { name: 'Chargement des talents' })).toBeInTheDocument();
+  });
+
   it('terminal error offers a retry', async () => {
     vi.mocked(api.getTalents).mockRejectedValueOnce({ statusCode: 403, message: 'Interdit' }).mockResolvedValue(page([talent()]));
     render(<TalentRadarClient />);
