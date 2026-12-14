@@ -285,7 +285,7 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', description: 'Un one-shot inédit, une illustration ou une œuvre déjà publiée : présentez votre meilleur travail sur le thème « Ombre et lumière ».', rules: "Une participation par personne, avec une œuvre ou une illustration déjà publiée sur la plateforme et dont vous êtes l'autrice ou l'auteur.\nLes participations sont publiques dès leur envoi. Le jury et le public votent après la clôture des dépôts.\nLe palmarès est annoncé sur la page du concours.", publicVoting: true, prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
@@ -1283,6 +1283,38 @@ async function main() {
       publishedAt: i.publishAt,
     };
     await prisma.illustration.upsert({ where: { id: i.id }, create: { id: i.id, ...data }, update: data });
+  }
+
+  // PUB-7: contest entries, public votes and one jury comment visible to the applicant (one internal
+  // note that must never be served). Idempotent: entries upsert on (contest, participant), votes dedupe.
+  {
+    const contestId = FID['dr2-contest-1'];
+    const yuki = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' } });
+    const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+    const encre = await prisma.work.findUnique({ where: { slug: 'encre-blanche' }, select: { id: true, creators: { where: { retiredAt: null }, take: 1, select: { accountId: true } } } });
+    const planned = [
+      yuki && { participantId: yuki.id, illustrationId: FID['dr5-illus-1'], workId: null },
+      encre?.creators[0] && encre.creators[0].accountId !== yuki?.id && { participantId: encre.creators[0].accountId, workId: encre.id, illustrationId: null },
+    ].filter(Boolean);
+    const entries = [];
+    for (const e of planned) {
+      entries.push(await prisma.contestEntry.upsert({ where: { contestId_participantId: { contestId, participantId: e.participantId } }, create: { contestId, ...e }, update: e }));
+    }
+    if (theo) {
+      for (const e of entries) {
+        if (e.participantId === theo.id) continue;
+        await prisma.contestVote.upsert({ where: { entryId_voterId: { entryId: e.id, voterId: theo.id } }, create: { entryId: e.id, voterId: theo.id }, update: {} });
+      }
+    }
+    if (entries[0]) {
+      await prisma.contestEntryComment.deleteMany({ where: { entryId: entries[0].id } });
+      await prisma.contestEntryComment.createMany({
+        data: [
+          { entryId: entries[0].id, body: 'Un contraste très maîtrisé entre les aplats noirs et les reflets, la composition guide bien le regard.', visibleToApplicant: true },
+          { entryId: entries[0].id, body: 'Note interne : à départager avec la deuxième participation au second tour.', visibleToApplicant: false },
+        ],
+      });
+    }
   }
 
   // Sweep collections left behind by previous e2e runs. DR-12's specs create timestamped
