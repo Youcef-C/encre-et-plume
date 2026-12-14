@@ -22,7 +22,7 @@ export interface TalentDto {
   completedWorks: number;
   /** 0 to 100, share of the editor's declared editorial-line tags the creator covers; null when the editor declared none. */
   editorialCompatibility: number | null;
-  /** PE-3 owns the shortlist; false until it lands. */
+  /** In the calling editor's private shortlist (PE-3). */
   shortlisted: boolean;
 }
 

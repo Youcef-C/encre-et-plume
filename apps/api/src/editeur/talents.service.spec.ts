@@ -1,13 +1,15 @@
+import { NotFoundException } from '@nestjs/common';
 import { editorialCompatibility, TalentsService } from './talents.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const row = (over = {}) => ({
   id: 'c1', slug: 'yuki', name: 'Yuki', avatar: null, city: 'Lyon', roles: ['dessinateur', 'scenariste'],
-  tags: ['Seinen', 'noir'], genres: ['Fantastique'], abonnes: 120, growth: 38, completed: 3, total: 41, ...over,
+  tags: ['Seinen', 'noir'], genres: ['Fantastique'], abonnes: 120, growth: 38, completed: 3, total: 41, shortlisted: false, ...over,
 });
 
 function build(rows = [row()], editorTags: string[] | null = ['Seinen', 'Josei']) {
   const prisma = {
+    shortlistEntry: { upsert: jest.fn().mockResolvedValue({}), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     $queryRaw: jest.fn().mockResolvedValue(rows),
     profile: { findUnique: jest.fn().mockResolvedValue(editorTags ? { tags: editorTags } : null) },
   };
@@ -72,5 +74,44 @@ describe('TalentsService (PE-2)', () => {
   it('defaults to growth, descending', () => {
     const { service } = build();
     expect(service.buildQuery('ed1', {}, 1, 20).sql).toContain('ORDER BY growth DESC, abonnes DESC, a."id"');
+  });
+});
+
+describe('TalentsService shortlist (PE-3)', () => {
+  it('maps the per-row shortlisted flag and scopes the flag to the viewer', async () => {
+    const { service, prisma } = build([row({ shortlisted: true })]);
+    expect((await service.list('ed1', {})).items[0]?.shortlisted).toBe(true);
+    const sql = service.buildQuery('ed1', {}, 1, 20).sql;
+    expect(sql).toContain('"ShortlistEntry"');
+    expect(prisma.$queryRaw).toHaveBeenCalledTimes(1); // still one statement per page
+  });
+
+  it('the shortlist view keeps every radar gate and only the viewer own entries', () => {
+    const { service } = build();
+    const q = service.buildQuery('ed1', {}, 1, 20, { shortlistOnly: true });
+    expect(q.sql).toContain('"UserBlock"');
+    expect(q.sql).toMatch(/a\."id" IN \(SELECT "talentId" FROM "ShortlistEntry" WHERE "editorId" = \?/);
+    expect(q.values).toContain('ed1');
+  });
+
+  it('add answers 404 for a talent that is not radar-eligible, and writes nothing', async () => {
+    const { service, prisma } = build([]);
+    await expect(service.addToShortlist('ed1', 'x')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.shortlistEntry.upsert).not.toHaveBeenCalled();
+  });
+
+  it('add is an idempotent upsert on the editor + talent pair', async () => {
+    const { service, prisma } = build();
+    await service.addToShortlist('ed1', 'c1');
+    await service.addToShortlist('ed1', 'c1');
+    expect(prisma.shortlistEntry.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { editorId_talentId: { editorId: 'ed1', talentId: 'c1' } }, update: {} }),
+    );
+  });
+
+  it('remove only touches the caller entries and is idempotent', async () => {
+    const { service, prisma } = build();
+    await service.removeFromShortlist('ed1', 'c1');
+    expect(prisma.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { editorId: 'ed1', talentId: 'c1' } });
   });
 });

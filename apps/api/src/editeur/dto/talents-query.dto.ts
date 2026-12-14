@@ -1,4 +1,4 @@
-import { IsIn, IsOptional } from 'class-validator';
+import { IsIn, IsOptional, IsUUID } from 'class-validator';
 import type { PartnerAvailability, TalentSort } from '@encre-et-plume/shared';
 import {
   GENRES,
@@ -31,4 +31,10 @@ export class TalentsQueryDto {
   order?: 'asc' | 'desc';
 
   // page / pageSize are parsed leniently + clamped in the service (the global pipe does not transform).
+}
+
+/** POST /editeur/shortlist body. */
+export class ShortlistAddDto {
+  @IsUUID()
+  talentId!: string;
 }
