@@ -1728,3 +1728,30 @@ export const getReleaseFollow = (slug: string): Promise<ReleaseFollowState> =>
 
 export const setReleaseFollow = (slug: string, on: boolean): Promise<void> =>
   request<void>(`/works/${encodeURIComponent(slug)}/release-follow`, { method: on ? 'POST' : 'DELETE' });
+
+// PE-6: the editor's contests (organizer side).
+import type {
+  CommentEntryRequest,
+  ContestBrief,
+  DecideEntryRequest,
+  OrganizerContestDto,
+  OrganizerContestsResponse,
+  OrganizerEntriesResponse,
+  RankingRequest,
+} from '@encre-et-plume/shared';
+export const getMyContests = (cursor?: string) => request<OrganizerContestsResponse>(`/editeur/contests${cursor ? `?cursor=${cursor}` : ''}`);
+export const getMyContest = (id: string) => request<OrganizerContestDto>(`/editeur/contests/${id}`);
+export const createContest = (b: ContestBrief) => request<OrganizerContestDto>('/editeur/contests', { method: 'POST', body: JSON.stringify(b) });
+export const updateContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/editeur/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
+export const publishContest = (id: string) => request<OrganizerContestDto>(`/editeur/contests/${id}/publish`, { method: 'POST' });
+export const getOrganizerContestEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
+  const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
+  return request<OrganizerEntriesResponse>(`/editeur/contests/${id}/entries${p ? `?${p}` : ''}`);
+};
+export const decideContestEntry = (id: string, entryId: string, b: DecideEntryRequest) =>
+  request<void>(`/editeur/contests/${id}/entries/${entryId}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const commentContestEntry = (id: string, entryId: string, b: CommentEntryRequest) =>
+  request<void>(`/editeur/contests/${id}/entries/${entryId}/comments`, { method: 'POST', body: JSON.stringify(b) });
+export const rankContestEntries = (id: string, b: RankingRequest) =>
+  request<void>(`/editeur/contests/${id}/ranking`, { method: 'PUT', body: JSON.stringify(b) });
+export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });

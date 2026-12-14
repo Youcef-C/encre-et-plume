@@ -1,29 +1,76 @@
 import { Injectable } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
-import type { NotificationsFanoutJob } from '@encre-et-plume/shared';
+import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
+
+const RESULTS_BATCH = 500;
 
 /**
  * The demonstrable end-to-end processor that proves the worker shares real modules.
  * Reuses NotificationsService.create() — additive, F-5 sync callers are unchanged.
  * Future multi-recipient emitters (MC-9 etc.) enqueue to notifications-fanout instead
  * of calling create() inline.
+ *
+ * `contest-results` (PE-6) is the one multi-recipient job: it expands into one job per accepted entrant, each with
+ * its own idempotency key, so a retry of the expansion never notifies anyone twice.
  */
 @Injectable()
-export class NotificationsFanoutProcessor implements JobProcessor<NotificationsFanoutJob> {
+export class NotificationsFanoutProcessor implements JobProcessor<NotificationsFanoutJob | ContestResultsFanoutJob> {
   readonly queue = 'notifications-fanout' as const;
   readonly concurrency = 5;
 
-  constructor(private readonly notifications: NotificationsService) {}
+  constructor(
+    private readonly notifications: NotificationsService,
+    private readonly prisma: PrismaService,
+    private readonly queues: QueueService,
+  ) {}
 
-  async process(data: NotificationsFanoutJob, _job: Job): Promise<void> {
+  async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
+    if (job.name === 'contest-results') return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
+    const d = data as NotificationsFanoutJob;
     await this.notifications.create({
-      recipientId: data.recipientId,
-      type: data.type,
-      refId: data.refId,
-      sourceUserId: data.sourceUserId,
-      message: data.message,
+      recipientId: d.recipientId,
+      type: d.type,
+      refId: d.refId,
+      sourceUserId: d.sourceUserId,
+      message: d.message,
     });
+  }
+
+  /** One entrant's results notice: skipped when that exact notice already exists (the job may be re-added by a later sweep window). */
+  private async contestResult(d: NotificationsFanoutJob): Promise<void> {
+    const exists = await this.prisma.notification.findFirst({
+      where: { recipientId: d.recipientId, type: d.type, refId: d.refId ?? null, message: d.message ?? null },
+      select: { id: true },
+    });
+    if (exists) return;
+    await this.notifications.create({ recipientId: d.recipientId, type: d.type, refId: d.refId, message: d.message });
+  }
+
+  private async contestResults({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true, resultsAnnouncedAt: true } });
+    if (!c?.resultsPublishedAt || c.resultsAnnouncedAt) return; // not published (or already announced): nothing to do
+    for (let cursor: string | undefined; ; ) {
+      const batch = await this.prisma.contestEntry.findMany({
+        where: { contestId, accepted: true, participant: { deletedAt: null } },
+        orderBy: { id: 'asc' }, take: RESULTS_BATCH, select: { id: true, participantId: true },
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const e of batch) {
+        await this.queues.enqueue(
+          'notifications-fanout', 'contest-result',
+          { recipientId: e.participantId, type: 'contest', refId: contestId, message: `Les résultats de « ${c.title} » sont publiés.` },
+          { idempotencyKey: `contest-results-${e.id}-${bucket ?? 'first'}` },
+        );
+      }
+      if (batch.length < RESULTS_BATCH) break;
+      cursor = batch[batch.length - 1].id;
+    }
+    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
+    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
   }
 }

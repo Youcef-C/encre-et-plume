@@ -42,6 +42,13 @@ export interface NotificationsFanoutJob {
   idempotencyKey?: string;
 }
 
+/** PE-6: one job per published contest result; the worker expands it into per-entrant notifications. */
+export interface ContestResultsFanoutJob {
+  contestId: string;
+  /** The sweep window that queued it: part of the job ids, so a failed earlier attempt cannot block a re-queue. */
+  bucket?: number;
+}
+
 // ── F-16: Email job (catalog grown from F-11/F-12) ───────────────────────────
 
 /**

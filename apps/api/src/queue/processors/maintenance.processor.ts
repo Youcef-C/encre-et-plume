@@ -27,6 +27,9 @@ const EVENT_RETENTION_D = EVENT_RETENTION_DAYS;
 
 /** CS-21 — the second job name on this queue (see `process`). */
 export const COMPACTION_JOB = 'scenario-compaction';
+/** PE-6 — every 10 minutes: re-queue contest results that were published but never announced. */
+export const CONTEST_RESULTS_SWEEP_JOB = 'contest-results-sweep';
+const SWEEP_BUCKET_MS = 10 * 60_000;
 
 /** One sweep = a name and something that deletes garbage and says how much. Not a framework. */
 type Sweep = { name: string; run: () => Promise<number> };
@@ -51,6 +54,19 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     @Optional() private readonly redis?: RedisService, // AD-6: the ban-flag reconciliation (absent in unit specs that predate it)
   ) {}
 
+  /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
+  private async reannounceContestResults(): Promise<number> {
+    const due = await this.prisma.contest.findMany({
+      where: { resultsPublishedAt: { lt: new Date(Date.now() - 10 * 60_000) }, resultsAnnouncedAt: null },
+      select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
+    });
+    // A time-bucketed job id: a job that exhausted its attempts stays in BullMQ's failed set under its id, and
+    // re-adding that same id would be a silent no-op. Each sweep window gets a fresh id; per-entrant guards make a re-run harmless.
+    const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', 'contest-results', { contestId: c.id, bucket }, { idempotencyKey: `contest-results-${c.id}-${bucket}` });
+    return due.length;
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -60,6 +76,10 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
+      await this.reannounceContestResults();
+      return;
+    }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
     // if the nightly GC (concurrency 1) ever delays a release noticeably.
     if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, this.audience(), data as unknown as ChapterReleaseJob);
