@@ -24,7 +24,8 @@ export type NotifType =
   | 'contract' // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
   | 'contract_reply' // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
   | 'donation' // MR-3: someone sent you a one-off donation
-  | 'contest_jury'; // AD-9: you were appointed to a contest's jury
+  | 'contest_jury' // AD-9: you were appointed to a contest's jury
+  | 'sanction'; // AD-13: a sanction or an appeal decision on your account
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

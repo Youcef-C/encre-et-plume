@@ -13,11 +13,13 @@ export interface AdminUser {
   /** AD-6: the active ban's reason, null when active. */
   banReason: string | null;
   bannedAt: string | null;
+  /** AD-13: end of the active suspension, null when none. */
+  suspendedUntil: string | null;
 }
 
-export const ADMIN_USER_STATUSES = ['active', 'banned'] as const;
+export const ADMIN_USER_STATUSES = ['active', 'warned', 'suspended', 'banned'] as const;
 export type AdminUserStatus = (typeof ADMIN_USER_STATUSES)[number];
-export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active: 'Actif', banned: 'Banni' };
+export const ADMIN_USER_STATUS_LABEL: Record<AdminUserStatus, string> = { active: 'Actif', warned: 'Averti', suspended: 'Suspendu', banned: 'Banni' };
 
 export interface AdminUsersResponse {
   items: AdminUser[];

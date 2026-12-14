@@ -55,6 +55,7 @@ enum NotifType {
   moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
   donation // MR-3: someone sent you a one-off donation
   contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
+  sanction // AD-13: a sanction or an appeal decision on your account
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -139,9 +140,11 @@ model Account {
   birthdate                  DateTime?                   @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
   bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
-  sanctions                  Sanction[]                  @relation("SanctionUser") // AD-6
-  sanctionsIssued            Sanction[]                  @relation("SanctionActor")
-  sanctionsLifted            Sanction[]                  @relation("SanctionLifter")
+  sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
+  sanctionsIssued            Sanction[]                @relation("SanctionActor")
+  sanctionsLifted            Sanction[]                @relation("SanctionLifter")
+  appeals                    Appeal[]                  @relation("AppealUser") // AD-13
+  appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
   notificationsReceived      Notification[]              @relation("NotifRecipient")
@@ -2014,30 +2017,54 @@ model ModerationAction {
 // Append-only history: a row is never deleted, lifting only fills liftedBy/liftedAt/liftReason. endsAt null = until lifted.
 // Partial unique index "Sanction_active_ban" (one active ban per account), raw SQL in migration 20261216200000.
 model Sanction {
-  id                String             @id @default(uuid(7)) @db.Uuid
-  userId            String?            @db.Uuid // SetNull: the history survives a hard account delete
-  user              Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
-  type              String             @default("ban")
-  reason            String
-  sourceContext     String? // profil | oeuvre | illustration: where the ban was triggered
-  sourceId          String?            @db.Uuid
-  startsAt          DateTime           @default(now())
-  endsAt            DateTime?
-  actorId           String?            @db.Uuid
-  actor             Account?           @relation("SanctionActor", fields: [actorId], references: [id], onDelete: SetNull)
-  reportId          String?            @db.Uuid // set when a report decision triggered it (AD-2)
-  report            Report?            @relation(fields: [reportId], references: [id], onDelete: SetNull)
-  liftedById        String?            @db.Uuid
-  liftedBy          Account?           @relation("SanctionLifter", fields: [liftedById], references: [id], onDelete: SetNull)
-  liftedAt          DateTime?
-  liftReason        String?
-  createdAt         DateTime           @default(now())
+  id            String             @id @default(uuid(7)) @db.Uuid
+  userId        String?            @db.Uuid // SetNull: the history survives a hard account delete
+  user          Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
+  type          String             @default("ban")
+  reason        String
+  sourceContext String? // profil | oeuvre | illustration: where the ban was triggered
+  sourceId      String?  @db.Uuid
+  startsAt      DateTime           @default(now())
+  endsAt        DateTime?
+  actorId       String?            @db.Uuid
+  actor         Account?           @relation("SanctionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId      String?            @db.Uuid // set when a report decision triggered it (AD-2)
+  report        Report?            @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  liftedById    String?            @db.Uuid
+  liftedBy      Account?           @relation("SanctionLifter", fields: [liftedById], references: [id], onDelete: SetNull)
+  liftedAt      DateTime?
+  liftReason    String?
+  acknowledgedAt DateTime? // AD-13: a warning acknowledged by its owner (« J'ai compris »)
+  createdAt     DateTime           @default(now())
   moderationActions ModerationAction[]
+  appeal        Appeal? // AD-13: one appeal per sanction
 
   @@index([userId, startsAt])
+  @@index([userId, endsAt]) // AD-13: the active-suspension lookup
   @@index([actorId])
   @@index([liftedById])
   @@index([reportId])
+}
+
+// ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───
+model Appeal {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  sanctionId     String   @unique @db.Uuid
+  sanction       Sanction @relation(fields: [sanctionId], references: [id], onDelete: Cascade)
+  userId         String?  @db.Uuid // SetNull: the record survives a hard account delete
+  user           Account? @relation("AppealUser", fields: [userId], references: [id], onDelete: SetNull)
+  message        String
+  status         String   @default("pending") // pending | upheld | reduced | lifted
+  decidedById    String?  @db.Uuid
+  decidedBy      Account? @relation("AppealDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote   String?
+  decidedAt      DateTime?
+  previousEndsAt DateTime? // `reduced`: the suspension end before the decision (the sanction row now holds the new one)
+  createdAt      DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@index([decidedById])
 }
 
 // ── AD-4: moderation visibility of a work or an illustration ─────────────────────────────

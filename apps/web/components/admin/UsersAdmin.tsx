@@ -13,6 +13,8 @@ import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import { useBan } from '../moderation/BanDialog';
+import SanctionHistoryDialog from './SanctionHistoryDialog';
+import { fmtDateTime } from '../../lib/sanctions';
 import Toast from '../Toast';
 
 const TOAST_MS = 4000;
@@ -31,6 +33,7 @@ export default function UsersAdmin() {
   const [role, setRole] = useState<UserRole | ''>('');
   const [status, setStatus] = useState<AdminUserStatus | ''>('');
   const [unbanning, setUnbanning] = useState<AdminUser | null>(null);
+  const [history, setHistory] = useState<AdminUser | null>(null);
   const me = useSession().account?.id;
   const retryRef = useRef<() => void>(() => {});
   const ban = useBan('profil', () => retryRef.current());
@@ -189,20 +192,27 @@ export default function UsersAdmin() {
                     </OnBrandSelect>
                   </td>
                   <td style={cell}>
-                    <span style={{ fontWeight: u.status === 'banned' ? 700 : 500, color: u.status === 'banned' ? 'var(--red-text)' : undefined }}>{ADMIN_USER_STATUS_LABEL[u.status]}</span>
+                    <span style={{ fontWeight: u.status === 'active' ? 500 : 700, color: u.status === 'banned' || u.status === 'suspended' ? 'var(--red-text)' : undefined }}>
+                      {u.status === 'suspended' && u.suspendedUntil ? `Suspendu jusqu'au ${fmtDateTime(u.suspendedUntil)}` : ADMIN_USER_STATUS_LABEL[u.status]}
+                    </span>
                     {u.banReason && <div style={{ color: 'var(--muted)', fontSize: 12, overflowWrap: 'anywhere' }}>{u.banReason}</div>}
                   </td>
                   <td style={cell}>{new Date(u.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}</td>
                   <td style={cell}>
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button type="button" className="ep-btn-secondary" aria-label={`Historique des sanctions de ${u.displayName}`} onClick={() => setHistory(u)} style={{ minHeight: 44, padding: '0 16px' }}>
+                      Historique
+                    </button>
                     {u.status === 'banned' ? (
                       <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
                         Débannir
                       </button>
                     ) : u.id !== me ? (
-                      <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir ${u.displayName}`} onClick={() => ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id)} style={{ minHeight: 44, padding: '0 16px' }}>
-                        Bannir
+                      <button type="button" className="ep-btn-danger-outline" aria-label={`Sanctionner ${u.displayName}`} onClick={() => ban.open([{ id: u.id, name: u.displayName, isAdmin: u.role === 'admin' }], u.id)} style={{ minHeight: 44, padding: '0 16px' }}>
+                        Sanctionner
                       </button>
                     ) : null}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -230,6 +240,7 @@ export default function UsersAdmin() {
       )}
 
       {ban.element}
+      {history && <SanctionHistoryDialog user={history} onClose={() => setHistory(null)} onChanged={retry} />}
       {unbanning && (
         <ConfirmDialog
           title="Débannir ce compte ?"

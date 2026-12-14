@@ -4,6 +4,7 @@ import type { BanContext } from '@encre-et-plume/shared';
 import type { RedisService } from '../redis/redis.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { REMEMBER_ME_MAX_AGE_S } from '../auth/session-epoch.constants';
+import { closePendingAppeal } from './sanction';
 
 export const BAN_NOTE = 'Compte banni';
 export const UNBAN_NOTE = 'Compte rétabli';
@@ -144,6 +145,7 @@ export async function applyUnban(
   const closed = await tx.sanction.updateMany({ where: { id: sanction.id, liftedAt: null }, data: { liftedById: actorId, liftedAt: new Date(), liftReason: reason } });
   if (!closed.count) throw new ConflictException("Ce compte n'est pas banni.");
   await tx.account.update({ where: { id: userId }, data: { bannedAt: null } });
+  await closePendingAppeal(tx, sanction.id, actorId, reason ?? 'Compte rétabli'); // AD-13: the appeal is moot once the ban is lifted
 
   const hides = await tx.moderationAction.findMany({ where: { sanctionId: sanction.id, action: 'hide' }, select: { id: true, targetType: true, targetId: true } });
   const touched = none();
@@ -199,8 +201,10 @@ export async function reconcileBanFlags(prisma: Pick<PrismaService, 'account'>, 
     const chunk = keys.slice(i, i + 500);
     const live = new Set((await prisma.account.findMany({ where: { id: { in: chunk.map((k) => k.slice('banned:'.length)) }, bannedAt: { not: null } }, select: { id: true } })).map((a) => a.id));
     for (const k of chunk) {
-      if (live.has(k.slice('banned:'.length))) continue;
-      await redis.delOrThrow(k);
+      const id = k.slice('banned:'.length);
+      if (live.has(id)) continue;
+      // Re-read before deleting: a ban committed since the scan above keeps its flag (syncBanFlag sets or clears from the DB).
+      await syncBanFlag(prisma, redis, id);
       fixed++;
     }
   }

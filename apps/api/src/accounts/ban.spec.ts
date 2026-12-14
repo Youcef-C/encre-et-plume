@@ -20,6 +20,7 @@ function make(over: { actorRole?: string; target?: unknown; admins?: number } = 
     illustration: { findMany: jest.fn().mockResolvedValue([{ id: 'i1' }]) },
     comment: { findMany: jest.fn().mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]) },
     review: { findMany: jest.fn().mockResolvedValue([{ id: 'r1', work: { slug: 'neon' } }]) },
+    appeal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     moderationAction: { createMany: jest.fn().mockResolvedValue({ count: 0 }), findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
@@ -154,6 +155,7 @@ describe('ban flag reconciliation', () => {
     const prisma = {
       account: {
         findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [{ id: UID }] : [{ id: 'u9' }])),
+        findUnique: jest.fn().mockResolvedValue({ bannedAt: null }), // the re-read before an orphan flag is dropped
       },
     };
     const fixed = await reconcileBanFlags(prisma as never, redis as never);
@@ -161,5 +163,14 @@ describe('ban flag reconciliation', () => {
     expect(redis.delOrThrow).toHaveBeenCalledTimes(1);
     expect(redis.delOrThrow).toHaveBeenCalledWith('banned:22222222-2222-4222-8222-222222222222');
     expect(fixed).toBe(1);
+  });
+
+  it('a ban committed since the scan keeps its flag (the orphan is re-read before it is dropped)', async () => {
+    const orphan = '22222222-2222-4222-8222-222222222222';
+    const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn(), scanKeys: jest.fn().mockResolvedValue([`banned:${orphan}`]) };
+    const prisma = { account: { findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [] : [])), findUnique: jest.fn().mockResolvedValue({ bannedAt: new Date() }) } };
+    await reconcileBanFlags(prisma as never, redis as never);
+    expect(redis.delOrThrow).not.toHaveBeenCalled();
+    expect(redis.setOrThrow).toHaveBeenCalledWith(`banned:${orphan}`, '1');
   });
 });

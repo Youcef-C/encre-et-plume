@@ -1633,6 +1633,32 @@ async function seedBan() {
   });
 }
 
+// AD-13: the lower levels and the appeals queue. A warning to acknowledge, a running 7-day suspension, and a pending
+// appeal on it and on Lucas Perrin's ban (a decided one is left to the staff to produce). Idempotent per account.
+// The `suspended:` Redis flag is not seeded: the nightly sweep (or the next suspension write) sets it.
+async function seedSanctions() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  if (!admin) return;
+  const now = Date.now();
+  const mk = (email, displayName, slug) =>
+    prisma.account.upsert({
+      where: { email },
+      create: { email, displayName, passwordHash: bcrypt.hashSync('password123', 10), profileSlug: slug, birthdate: new Date('1996-03-04'), emailVerifiedAt: new Date(now) },
+      update: {},
+    });
+  const warned = await mk('mathilde.roux@seed.encre-et-plume.local', 'Mathilde Roux', 'ad13-mathilde-roux');
+  const suspended = await mk('hugo.meyer@seed.encre-et-plume.local', 'Hugo Meyer', 'ad13-hugo-meyer');
+  if (!(await prisma.sanction.findFirst({ where: { userId: warned.id }, select: { id: true } }))) {
+    await prisma.sanction.create({ data: { userId: warned.id, type: 'warning', reason: 'Ton agressif dans les commentaires de la planche 4 de « Spectres d’avril ».', sourceContext: 'profil', sourceId: warned.id, startsAt: new Date(now - 2 * 86_400_000), actorId: admin.id } });
+  }
+  if (!(await prisma.sanction.findFirst({ where: { userId: suspended.id }, select: { id: true } }))) {
+    const s = await prisma.sanction.create({ data: { userId: suspended.id, type: 'suspension', reason: 'Publication répétée de liens promotionnels dans les commentaires.', sourceContext: 'profil', sourceId: suspended.id, startsAt: new Date(now - 86_400_000), endsAt: new Date(now + 6 * 86_400_000), actorId: admin.id } });
+    await prisma.appeal.create({ data: { sanctionId: s.id, userId: suspended.id, message: 'Les liens menaient vers ma propre page de portfolio, je ne savais pas que c’était interdit. Je ne le referai pas.', createdAt: new Date(now - 3_600_000) } });
+  }
+  const ban = await prisma.sanction.findFirst({ where: { type: 'ban', user: { email: 'lucas.perrin@seed.encre-et-plume.local' }, appeal: null }, select: { id: true, userId: true } });
+  if (ban) await prisma.appeal.create({ data: { sanctionId: ban.id, userId: ban.userId, message: 'Je reconnais mes messages et je m’en excuse. Je demande une seconde chance.', createdAt: new Date(now - 7_200_000) } });
+}
+
 // AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
 // and one already approved, idempotent (a request per account is only created when it has none).
 // PE-5: a fortnight of daily reads per public work (the F-23 rollup series), the last week climbing for
@@ -1772,6 +1798,7 @@ main()
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedBan().catch((err) => console.warn('[seed] ban failed (non-fatal):', err.message)))
+  .then(() => seedSanctions().catch((err) => console.warn('[seed] sanctions failed (non-fatal):', err.message)))
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))

@@ -153,15 +153,79 @@ export function renderSupportTicketReceivedEmail(params: Record<string, string>)
 
 export function renderAccountBannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
-    subject: `Votre compte a été suspendu | Encre & Plume`,
+    subject: `Votre compte a été banni | Encre & Plume`,
     text: [
       `Bonjour ${params['displayName'] ?? ''},`,
       ``,
-      `L'équipe d'Encre & Plume a suspendu votre compte. Vous ne pouvez plus vous connecter, publier ni commenter, et vos contenus publics ne sont plus visibles.`,
+      `L'équipe d'Encre & Plume a banni votre compte. Vous ne pouvez plus vous connecter, publier ni commenter, et vos contenus publics ne sont plus visibles.`,
       ``,
       `Motif : ${params['reason'] ?? ''}`,
       ``,
-      `Si vous pensez qu'il s'agit d'une erreur, répondez à cet e-mail ou écrivez-nous depuis la page d'aide.`,
+      ...(params['appealUrl'] ? [] : [`Si vous pensez qu'il s'agit d'une erreur, répondez à cet e-mail ou écrivez-nous depuis la page d'aide.`, ``]),
+      ...appealLine(params),
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+const appealLine = (params: Record<string, string>) =>
+  params['appealUrl'] ? [`Si vous contestez cette décision, vous pouvez faire appel (une seule fois) depuis ce lien personnel : ${params['appealUrl']}`, ``] : [];
+
+export function renderAccountWarnedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Avertissement sur votre compte | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `L'équipe d'Encre & Plume vous adresse un avertissement. Votre compte reste pleinement actif, mais cette décision est conservée dans votre historique.`,
+      ``,
+      `Motif : ${params['reason'] ?? ''}`,
+      ``,
+      ...appealLine(params),
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+export function renderAccountSuspendedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre compte est suspendu | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `L'équipe d'Encre & Plume a suspendu votre compte jusqu'au ${params['until'] ?? ''}. Vous pouvez vous connecter et lire, mais pas publier, commenter, écrire ni payer avant cette date.`,
+      ``,
+      `Motif : ${params['reason'] ?? ''}`,
+      ``,
+      ...appealLine(params),
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+export function renderSanctionLiftedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Sanction levée | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `L'équipe d'Encre & Plume a levé la sanction suivante : ${params['level'] ?? ''}. Votre compte n'est plus concerné.`,
+      ``,
+      ...(params['note'] ? [`Message de l'équipe : ${params['note']}`, ``] : []),
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+export function renderAppealDecidedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Réponse à votre appel | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `Votre appel a été examiné. Décision : ${params['decision'] ?? ''}. ${params['outcome'] ?? ''} Cette décision est définitive.`,
+      ``,
+      `Message de l'équipe : ${params['note'] ?? ''}`,
       ``,
       `L'équipe Encre & Plume`,
     ].join('\n'),
@@ -232,6 +296,18 @@ export function renderEmail(
       break;
     case 'account_unbanned': // AD-6
       raw = renderAccountUnbannedEmail(params);
+      break;
+    case 'account_warned': // AD-13
+      raw = renderAccountWarnedEmail(params);
+      break;
+    case 'account_suspended': // AD-13
+      raw = renderAccountSuspendedEmail(params);
+      break;
+    case 'sanction_lifted': // AD-13
+      raw = renderSanctionLiftedEmail(params);
+      break;
+    case 'appeal_decided': // AD-13
+      raw = renderAppealDecidedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

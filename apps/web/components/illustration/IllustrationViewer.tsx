@@ -102,7 +102,7 @@ export default function IllustrationViewer({
               className="ep-btn-compact ep-btn-compact--secondary"
               style={{ marginLeft: revoked ? 'auto' : undefined, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
-              <BanIcon size={12} /> Bannir ce compte
+              <BanIcon size={12} /> Sanctionner ce compte
             </button>
           )}
           <Link href="/admin" className="ep-btn-compact ep-btn-compact--primary" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center' }}>

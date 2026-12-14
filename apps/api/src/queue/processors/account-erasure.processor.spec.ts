@@ -52,7 +52,40 @@ function makePrisma() {
     passwordResetToken: makeTxModel('passwordResetToken'),
     account: makeTxModel('account'),
     event: makeTxModel('event'), // F-23
+    // RGPD follow-up (2026-12-14): models that landed after F-14
+    twoFactorCredential: makeTxModel('twoFactorCredential'),
+    emailChangeToken: makeTxModel('emailChangeToken'),
+    comment: makeTxModel('comment'),
+    review: makeTxModel('review'),
+    illustration: makeTxModel('illustration'),
+    projectCall: makeTxModel('projectCall'),
+    report: makeTxModel('report'),
+    reportAction: makeTxModel('reportAction'),
+    moderationAction: makeTxModel('moderationAction'),
+    sanction: makeTxModel('sanction'),
+    appeal: makeTxModel('appeal'),
+    roleChangeAudit: makeTxModel('roleChangeAudit'),
+    editorVerificationRequest: makeTxModel('editorVerificationRequest'),
+    follow: makeTxModel('follow'),
+    releaseFollow: makeTxModel('releaseFollow'),
+    shortlistEntry: makeTxModel('shortlistEntry'),
+    contestEntry: makeTxModel('contestEntry'),
+    contestVote: makeTxModel('contestVote'),
+    donation: makeTxModel('donation'),
+    subscription: makeTxModel('subscription'),
+    earning: makeTxModel('earning'),
+    revenueSplit: makeTxModel('revenueSplit'),
+    contractProposal: makeTxModel('contractProposal'),
+    contractEvent: makeTxModel('contractEvent'),
+    commentHeart: makeTxModel('commentHeart'),
   };
+  // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
+  Object.assign(tx, {
+    $executeRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+      txCalls.push({ model: '$executeRaw', op: 'raw', args: { sql: strings.join('?'), values } });
+      return Promise.resolve(0);
+    }),
+  });
 
   return {
     account: {
@@ -165,12 +198,14 @@ describe('AccountErasureProcessor', () => {
     });
   });
 
-  it('CHECKLIST: sent Notifications sourceUserId nulled (anonymize, keep others inbox)', async () => {
+  it('CHECKLIST: sent Notifications keep their slot in others\' inbox, sourceUserId AND the stored text nulled', async () => {
     await processor.process({ accountId: ACCOUNT_ID }, {} as never);
 
+    // The stored text bakes the sender's name (« Yuki Moreau vous a fait un don de 5 € »): it must not
+    // outlive the erasure. Null falls back to the per-type label, rendered without a name.
     expect(prisma._tx.notification.updateMany).toHaveBeenCalledWith({
       where: { sourceUserId: ACCOUNT_ID },
-      data: { sourceUserId: null },
+      data: { sourceUserId: null, message: null },
     });
   });
 
@@ -293,5 +328,105 @@ describe('AccountErasureProcessor', () => {
     await processor.process({ accountId: ACCOUNT_ID }, {} as never);
 
     expect(prisma._txCalls.some((c) => c.model === 'event' && c.op === 'updateMany')).toBe(true);
+  });
+
+  // ── RGPD follow-up (2026-12-14): data that landed after F-14 ────────────────
+  // Unit level: the calls and their shape. rgpd.integration.spec.ts proves each decision on Postgres.
+
+  const run = () => processor.process({ accountId: ACCOUNT_ID }, {} as never);
+  const callsOn = (model: string) => prisma._txCalls.filter((c) => c.model === model);
+
+  it('tombstone also drops the DR-10 birthdate', async () => {
+    await run();
+    expect(prisma._tx.account.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ birthdate: null }) }),
+    );
+  });
+
+  it('F-18: 2FA credential and pending email-change tokens deleted', async () => {
+    await run();
+    expect(prisma._tx.twoFactorCredential.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.emailChangeToken.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+  });
+
+  it('PUB-2: own comments KEPT with the body erased; never deleted (others\' replies hang off them)', async () => {
+    await run();
+    expect(prisma._tx.comment.updateMany).toHaveBeenCalledWith({ where: { authorId: ACCOUNT_ID }, data: { body: '' } });
+    expect(prisma._tx.comment.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('PUB-3: own reviews KEPT, authorName tombstoned and text erased', async () => {
+    await run();
+    expect(prisma._tx.review.updateMany).toHaveBeenCalledWith({
+      where: { authorId: ACCOUNT_ID },
+      data: { authorName: ANONYMIZED_DISPLAY_NAME, text: '' },
+    });
+    expect(prisma._tx.review.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('denormalised name copies follow the tombstone (credit link kept)', async () => {
+    await run();
+    expect(prisma._tx.illustration.updateMany).toHaveBeenCalledWith({ where: { artistId: ACCOUNT_ID }, data: { artistName: ANONYMIZED_DISPLAY_NAME } });
+    expect(prisma._tx.projectCall.updateMany).toHaveBeenCalledWith({ where: { authorId: ACCOUNT_ID }, data: { authorName: ANONYMIZED_DISPLAY_NAME } });
+    expect(prisma._tx.illustration.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('PUB-6: reports filed KEPT, reporter dissociated and the free-text details erased', async () => {
+    await run();
+    expect(prisma._tx.report.updateMany).toHaveBeenCalledWith({ where: { reporterId: ACCOUNT_ID }, data: { reporterId: null, details: null } });
+    expect(prisma._tx.report.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('AD-2: staff snapshots of reports ABOUT the account\'s content are scrubbed (one SQL statement, name bound)', async () => {
+    await run();
+    const raw = callsOn('$executeRaw');
+    expect(raw).toHaveLength(1);
+    const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
+    expect(sql).toContain('UPDATE "Report"');
+    expect(values).toEqual(expect.arrayContaining([ACCOUNT_ID, ACTIVE_ACCOUNT.displayName, ANONYMIZED_DISPLAY_NAME]));
+  });
+
+  it('audit rows KEPT with the actor id set null (reports, report actions, moderation, roles, editor verification)', async () => {
+    await run();
+    expect(prisma._tx.report.updateMany).toHaveBeenCalledWith({ where: { resolvedById: ACCOUNT_ID }, data: { resolvedById: null } });
+    expect(prisma._tx.reportAction.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+    expect(prisma._tx.moderationAction.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+    expect(prisma._tx.comment.updateMany).toHaveBeenCalledWith({ where: { moderatedById: ACCOUNT_ID }, data: { moderatedById: null } });
+    expect(prisma._tx.review.updateMany).toHaveBeenCalledWith({ where: { moderatedById: ACCOUNT_ID }, data: { moderatedById: null } });
+    expect(prisma._tx.roleChangeAudit.updateMany).toHaveBeenCalledWith({ where: { changedBy: ACCOUNT_ID }, data: { changedBy: null } });
+    expect(prisma._tx.editorVerificationRequest.updateMany).toHaveBeenCalledWith({ where: { decidedById: ACCOUNT_ID }, data: { decidedById: null } });
+    for (const m of ['reportAction', 'moderationAction', 'roleChangeAudit']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('PUB-4 / DR-15 / PE-3: follows, release follows and shortlist rows deleted in both directions', async () => {
+    await run();
+    expect(prisma._tx.follow.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ followerId: ACCOUNT_ID }, { creatorId: ACCOUNT_ID }] } });
+    expect(prisma._tx.releaseFollow.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } });
+  });
+
+  it('PUB-7: votes deleted; entries withdrawn only while results are unpublished', async () => {
+    await run();
+    expect(prisma._tx.contestVote.deleteMany).toHaveBeenCalledWith({ where: { voterId: ACCOUNT_ID } });
+    expect(prisma._tx.contestEntry.deleteMany).toHaveBeenCalledWith({ where: { participantId: ACCOUNT_ID, contest: { resultsPublishedAt: null } } });
+  });
+
+  it('MR-3: donations KEPT (accounting), only the free-text message erased', async () => {
+    await run();
+    expect(prisma._tx.donation.updateMany).toHaveBeenCalledWith({ where: { donorId: ACCOUNT_ID }, data: { message: null } });
+    expect(prisma._tx.donation.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('money and credit records are never touched: subscriptions, earnings, splits, contracts, hearts', async () => {
+    await run();
+    for (const m of ['subscription', 'earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
+      expect(callsOn(m)).toHaveLength(0);
+    }
+  });
+
+  it('everything runs inside the ONE erasure transaction', async () => {
+    await run();
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(3);
   });
 });

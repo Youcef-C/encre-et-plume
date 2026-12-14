@@ -55,7 +55,8 @@ function make() {
   const redis = { setOrThrow: jest.fn().mockResolvedValue(undefined), delOrThrow: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
   const content = { afterChange: jest.fn().mockResolvedValue(undefined) };
   const bans = { afterBan: jest.fn().mockResolvedValue(undefined) };
-  return { tx, prisma, redis, content, bans, svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never) };
+  const sanctions = { afterTemporary: jest.fn().mockResolvedValue(undefined) };
+  return { tx, prisma, redis, content, bans, sanctions, svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never) };
 }
 
 describe('ReportsAdminService', () => {
@@ -263,6 +264,28 @@ describe('ReportsAdminService', () => {
       expect((tx as unknown as { sanction: { create: jest.Mock } }).sanction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'u2', reason: 'Harcèlement répété', reportId: 'r1', sourceContext: context ?? null, sourceId: 't1' }) });
       expect(order).toEqual(['reportAction', 'redis', 'redis']);
       expect(bans.afterBan).toHaveBeenCalledWith('u2', expect.anything(), 'Harcèlement répété');
+    });
+
+    it.each([
+      ['warn', 'warning', undefined],
+      ['suspend', 'suspension', 24],
+    ] as const)('AD-13: %s closes the report and issues a %s on the author, then tells them', async (action, type, durationHours) => {
+      const { svc, prisma, tx, sanctions } = make();
+      asReport(prisma, 'comment');
+      admin(tx);
+      (tx as unknown as { account: { findUnique: jest.Mock } }).account.findUnique.mockImplementation(({ where }: { where: { id: string } }) =>
+        Promise.resolve(where.id === 'u2' ? { id: 'u2', role: 'utilisateur', email: 'a@b.fr', displayName: 'Aya', deletedAt: null, bannedAt: null } : { role: 'maintainer' }),
+      );
+      (tx as unknown as { sanction: Record<string, jest.Mock> }).sanction = { create: jest.fn().mockResolvedValue({ id: 's1' }), findFirst: jest.fn().mockResolvedValue(null) };
+      await svc.act('r1', 'u1', { action, note: 'Ton agressif', durationHours });
+      expect(tx.report.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ resolutionAction: action }) }));
+      expect((tx as unknown as { sanction: { create: jest.Mock } }).sanction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ userId: 'u2', type, reason: 'Ton agressif', reportId: 'r1' }) });
+      expect(sanctions.afterTemporary).toHaveBeenCalledWith(expect.objectContaining({ sanctionId: 's1', type }), 'Ton agressif');
+    });
+
+    it('AD-13: warn and suspend need a motif too', async () => {
+      const { svc } = make();
+      await expect(svc.act('r1', 'u1', { action: 'warn' })).rejects.toThrow(BadRequestException);
     });
 
     it('a work with several current creators has no single author to ban', async () => {

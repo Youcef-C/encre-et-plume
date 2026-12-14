@@ -4,6 +4,8 @@ import { getJwtSecret } from '../auth/jwt-secret';
 import { AccountsController, AdminUsersController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
 import { BansService } from './bans.service';
+import { SanctionsService } from './sanctions.service';
+import { AppealsLinkController, MySanctionsController, SanctionsAdminController } from './sanctions.controller';
 import { EmailModule } from '../email/email.module';
 import { ModerationModule } from '../moderation/moderation.module';
 import { MessagingModule } from '../messaging/messaging.module';
@@ -14,6 +16,7 @@ import { RedisService } from '../redis/redis.service';
 import { MediaModule } from '../media/media.module';
 import { ConnectionsModule } from '../connections/connections.module';
 import { BlocksModule } from '../blocks/blocks.module';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
   imports: [
@@ -22,14 +25,15 @@ import { BlocksModule } from '../blocks/blocks.module';
     EmailModule, // AD-6: ban notice
     ModerationModule, // AD-6: cache invalidation of hidden content
     MessagingModule, // AD-6: disconnect the sockets of a banned person
+    NotificationsModule, // AD-13: the in-app notice of a sanction or a decision
     BlocksModule, // MC-13: blockedPairIds for reachable-user search
     JwtModule.register({
       secret: getJwtSecret(),
       signOptions: { expiresIn: '7d' },
     }),
   ],
-  controllers: [AccountsController, AdminUsersController],
-  providers: [AccountsService, BansService, SessionGuard, RolesGuard, PrismaService, RedisService],
-  exports: [BansService], // AD-2: the report « Bannir » action
+  controllers: [AccountsController, AdminUsersController, SanctionsAdminController, MySanctionsController, AppealsLinkController],
+  providers: [AccountsService, BansService, SanctionsService, SessionGuard, RolesGuard, PrismaService, RedisService],
+  exports: [BansService, SanctionsService], // AD-2: the report « Bannir / Avertir / Suspendre » actions
 })
 export class AccountsModule {}

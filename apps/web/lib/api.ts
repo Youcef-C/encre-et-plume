@@ -216,6 +216,55 @@ export const banUser = (userId: string, body: BanRequest): Promise<void> =>
 export const unbanUser = (userId: string, body: UnbanRequest = {}): Promise<void> =>
   request<void>(`/admin/users/${encodeURIComponent(userId)}/unban`, { method: 'POST', body: JSON.stringify(body) });
 
+// ─── Sanctions and appeals (AD-13) ───────────────────────────────────────────
+import type {
+  AdminAppealsResponse,
+  AdminSanctionsResponse,
+  AppealByTokenResponse,
+  AppealDto,
+  AppealStatus,
+  DecideAppealRequest,
+  IssueSanctionRequest,
+  MySanctionsResponse,
+} from '@encre-et-plume/shared';
+
+/** Staff: a warning or a suspension (a ban keeps its own admin endpoint above). */
+export const sanctionUser = (userId: string, body: IssueSanctionRequest): Promise<void> =>
+  request<void>(`/admin/users/${encodeURIComponent(userId)}/sanctions`, { method: 'POST', body: JSON.stringify(body) });
+
+export const getUserSanctions = (userId: string, cursor?: string): Promise<AdminSanctionsResponse> =>
+  request<AdminSanctionsResponse>(`/admin/users/${encodeURIComponent(userId)}/sanctions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const liftSanction = (id: string, reason: string): Promise<void> =>
+  request<void>(`/admin/sanctions/${encodeURIComponent(id)}/lift`, { method: 'POST', body: JSON.stringify({ reason }) });
+
+export const getAdminAppeals = (q: { status?: AppealStatus | 'all'; page?: number } = {}): Promise<AdminAppealsResponse> => {
+  const params = new URLSearchParams();
+  if (q.status) params.set('status', q.status);
+  if (q.page) params.set('page', String(q.page));
+  const qs = params.toString();
+  return request<AdminAppealsResponse>(`/admin/appeals${qs ? `?${qs}` : ''}`);
+};
+
+export const decideAppeal = (id: string, body: DecideAppealRequest): Promise<void> =>
+  request<void>(`/admin/appeals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const getMySanctions = (cursor?: string): Promise<MySanctionsResponse> =>
+  request<MySanctionsResponse>(`/me/sanctions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+export const acknowledgeSanction = (id: string): Promise<void> =>
+  request<void>(`/me/sanctions/${encodeURIComponent(id)}/acknowledge`, { method: 'POST' });
+
+export const appealMySanction = (id: string, message: string): Promise<AppealDto> =>
+  request<AppealDto>(`/me/sanctions/${encodeURIComponent(id)}/appeal`, { method: 'POST', body: JSON.stringify({ message }) });
+
+/** The signed e-mail link: no session (a banned person has none). */
+export const getSanctionByToken = (token: string): Promise<AppealByTokenResponse> =>
+  request<AppealByTokenResponse>('/appeals/lookup', { method: 'POST', body: JSON.stringify({ token }) }); // POST: a credential never goes in a URL
+
+export const appealByToken = (token: string, message: string): Promise<AppealDto> =>
+  request<AppealDto>('/appeals', { method: 'POST', body: JSON.stringify({ token, message }) });
+
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {
   RequestUploadRequest,

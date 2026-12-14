@@ -17,7 +17,7 @@ function make() {
   const email = { send: jest.fn().mockResolvedValue(undefined) };
   const content = { dropCaches: jest.fn().mockResolvedValue(undefined) };
   const gateway = { disconnectUser: jest.fn().mockResolvedValue(undefined) };
-  return { svc: new BansService(prisma as never, redis as never, email as never, content as never, gateway as never), tx, prisma, redis, email, content, gateway };
+  return { svc: new BansService(prisma as never, redis as never, email as never, content as never, gateway as never, { sign: jest.fn().mockReturnValue('tok') } as never, { create: jest.fn().mockResolvedValue(null) } as never), tx, prisma, redis, email, content, gateway };
 }
 
 describe('BansService', () => {
@@ -26,7 +26,7 @@ describe('BansService', () => {
     await svc.ban('u1', 'u2', { reason: '  Harcèlement  ' });
     expect(gateway.disconnectUser).toHaveBeenCalledWith('u2');
     expect(content.dropCaches).toHaveBeenCalledWith('work', ['w1']);
-    expect(email.send).toHaveBeenCalledWith('account_banned', 'a@b.fr', { displayName: 'Aya', reason: 'Harcèlement' });
+    expect(email.send).toHaveBeenCalledWith('account_banned', 'a@b.fr', { displayName: 'Aya', reason: 'Harcèlement', appealUrl: expect.stringContaining('/sanctions/appel?token=tok') });
   });
 
   it('refuses a blank reason', async () => {
