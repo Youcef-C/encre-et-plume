@@ -358,10 +358,10 @@ export class ProjectsService {
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
         where: deleted
-          ? // CS-16: the soft-deleted projects the caller can restore (owner or leader); members see them gone.
+          ? // CS-16: the soft-deleted projects the caller can restore (owner, leader or co-leader); members see them gone.
             {
               deletedAt: { not: null },
-              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: 'leader' } } } }],
+              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: { in: ['leader', 'coleader'] } } } } }],
             }
           : {
               deletedAt: null,
@@ -896,9 +896,11 @@ export async function resolveCoverMedia(media: MediaService, accountId: string, 
 /** CS-2 membership: the project owner OR a WorkCreator on the linked Work. Shared by the workspace
  *  read, the info PATCH, and the page routes (PagesService) — the single membership rule for CS-2. */
 export function isMemberOf(
-  project: { ownerId: string; work: { creators: { accountId: string }[] } | null },
+  project: { ownerId: string; deletedAt?: Date | null; work: { creators: { accountId: string }[] } | null },
   accountId: string,
 ): boolean {
+  // CS-16: a soft-deleted project has no members for any route that reaches it (by slug, page, asset, label…).
+  if (project.deletedAt) return false;
   if (project.ownerId === accountId) return true;
   return project.work?.creators.some((c) => c.accountId === accountId) ?? false;
 }

@@ -1,5 +1,5 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ProjectsService, toProjectSummary } from './projects.service';
+import { ProjectsService, isMemberOf, toProjectSummary } from './projects.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CollectionsService } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
@@ -341,13 +341,20 @@ describe('ProjectsService', () => {
     );
   });
 
-  it('CS-16: the « supprimés » list is only the projects the caller leads, with their purge date', async () => {
+  it('CS-16: isMemberOf grants nothing on a soft-deleted project, not even to its owner', () => {
+    const project = { ownerId: 'acc-me', work: { creators: [{ accountId: 'acc-yuki' }] } };
+    expect(isMemberOf(project, 'acc-me')).toBe(true);
+    expect(isMemberOf({ ...project, deletedAt: new Date() }, 'acc-me')).toBe(false);
+    expect(isMemberOf({ ...project, deletedAt: new Date() }, 'acc-yuki')).toBe(false);
+  });
+
+  it('CS-16: the « supprimés » list is the projects the caller can restore (owner, leader, co-leader), with their purge date', async () => {
     const at = new Date('2026-12-01T00:00:00Z');
     build([PROJECT({ deletedAt: at })], []);
     const res = await service.getMine('acc-me', q({ deleted: true }));
     const where = prisma.project.findMany.mock.calls[0][0].where;
     expect(where.deletedAt).toEqual({ not: null });
-    expect(where.OR[1].work.creators.some.groupRole).toBe('leader');
+    expect(where.OR[1].work.creators.some.groupRole).toEqual({ in: ['leader', 'coleader'] });
     expect(res.items[0]).toMatchObject({ deletedAt: at.toISOString(), purgeAt: '2026-12-31T00:00:00.000Z' });
   });
 

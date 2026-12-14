@@ -181,7 +181,7 @@ export class CardCollabService {
   /** WRITE resolver for a label — 404 unknown, then membership AND « Écriture » on its project. */
   private async loadWritableLabel(accountId: string, labelId: string) {
     const label = await this.prisma.projectLabel.findUnique({
-      where: { id: labelId },
+      where: { id: labelId, project: { deletedAt: null } },
       include: { project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } } },
     });
     if (!label) throw new NotFoundException('Étiquette introuvable');
@@ -192,14 +192,14 @@ export class CardCollabService {
 
   private async loadComment(commentId: string) {
     const comment = await this.prisma.pageComment.findUnique({
-      where: { id: commentId },
+      where: { id: commentId, page: { project: { deletedAt: null } } },
       include: {
         page: {
           select: {
             id: true,
             title: true,
             projectId: true,
-            project: { select: { ownerId: true, visibility: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
+            project: { select: { ownerId: true, visibility: true, deletedAt: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
           },
         },
       },

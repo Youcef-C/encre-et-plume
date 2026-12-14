@@ -5,6 +5,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 
+const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
 
@@ -44,16 +45,16 @@ test('CS16-E1: delete by typing the title, see it under Supprimés, restore it',
 });
 
 test('CS16-E2: a non-member cannot delete a real project (forged DELETE refused)', async ({ browser }) => {
-  const ownerCtx = await browser.newContext({ storageState: undefined });
+  const ownerCtx = await browser.newContext() /* keeps the preset cookie consent, so no banner covers the page */;
   const owner = await ownerCtx.newPage();
   await login(owner, OWNER_EMAIL);
   const slug = await createManga(owner, `Suppression authz ${Date.now()}`);
   await ownerCtx.close();
 
-  const strangerCtx = await browser.newContext({ storageState: undefined });
+  const strangerCtx = await browser.newContext() /* keeps the preset cookie consent, so no banner covers the page */;
   const stranger = await strangerCtx.newPage();
   await login(stranger, 'qa_e2e_cs13_stranger@test.com');
-  const res = await stranger.request.delete(`http://localhost:3001/projects/${slug}`);
+  const res = await stranger.request.delete(`${API}/projects/${slug}`);
   expect([403, 404]).toContain(res.status());
   await strangerCtx.close();
 });

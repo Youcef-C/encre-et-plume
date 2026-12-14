@@ -363,6 +363,21 @@ describe('PagesService', () => {
     });
   });
 
+  // CS-16: the by-id resolvers must not serve a soft-deleted project, member or public alike.
+  describe('CS-16 soft-deleted project', () => {
+    it('loadMemberPage and getDetail filter on the project not being deleted', async () => {
+      prisma.page.findUnique.mockResolvedValue(null);
+      await expect(service.loadMemberPage('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.getDetail('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+      for (const [arg] of prisma.page.findUnique.mock.calls) expect(arg.where).toEqual({ id: 'page-1', project: { deletedAt: null } });
+    });
+
+    it('a row that still carries deletedAt grants no membership', async () => {
+      prisma.page.findUnique.mockResolvedValue(PAGE({ project: { ...PAGE().project, deletedAt: new Date() } }));
+      await expect(service.loadMemberPage('acc-me', 'page-1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+  });
+
   // ── getDetail (GET /pages/:id) ───────────────────────────────────────────────
   describe('getDetail', () => {
     const DETAIL = (o: Record<string, unknown> = {}) => ({

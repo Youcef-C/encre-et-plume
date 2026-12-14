@@ -50,6 +50,14 @@ describe('CS-16 DeleteProject', () => {
     expect(h.push).toHaveBeenCalledWith('/projets');
   });
 
+  it('hands focus back to the trigger when the dialog is cancelled', async () => {
+    const user = mount();
+    const trigger = screen.getByRole('button', { name: 'Supprimer le projet' });
+    await user.click(trigger);
+    await user.click(screen.getByRole('button', { name: 'Annuler' }));
+    expect(trigger).toHaveFocus();
+  });
+
   it('shows the server explanation and keeps the dialog when the delete is refused', async () => {
     del().mockRejectedValue({ message: 'Dépubliez d’abord les chapitres publiés.' });
     const user = mount();

@@ -408,6 +408,10 @@ export class ChaptersService {
     const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
 
     await this.prisma.$transaction(async (tx) => {
+      // CS-16: lock the live project row so a concurrent « Supprimer le projet » cannot slip between its
+      // offline check and our commit; once that delete has committed the row no longer matches.
+      const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
       await tx.planche.deleteMany({ where: { chapterId } });
       await tx.planche.createMany({
         data: checked.map((c, i) => ({

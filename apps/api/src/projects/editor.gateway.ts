@@ -184,18 +184,20 @@ export class EditorGateway implements OnGatewayInit {
   }
 
   private async appendUpdate(assetId: string, u: string): Promise<void> {
-    const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId }, select: { id: true } });
+    // CS-16: nothing persists into a soft-deleted project, even from a socket that joined before the delete.
+    const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId, asset: { project: { deletedAt: null } } }, select: { id: true } });
     if (!doc) return;
     await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
   }
 
   private static readonly GATE = {
     ownerId: true,
+    deletedAt: true,
     work: { select: { creators: GROUP_GATE_CREATORS } },
   } as const;
 
   private async pageScope(pageId: string) {
-    const page = await this.prisma.page.findUnique({ where: { id: pageId }, select: { projectId: true, project: { select: EditorGateway.GATE } } });
+    const page = await this.prisma.page.findUnique({ where: { id: pageId, project: { deletedAt: null } }, select: { projectId: true, project: { select: EditorGateway.GATE } } });
     return page ? { projectId: page.projectId, project: page.project } : null;
   }
 

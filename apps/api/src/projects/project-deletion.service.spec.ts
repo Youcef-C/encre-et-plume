@@ -16,6 +16,7 @@ const project = (o: Record<string, unknown> = {}) => ({
   slug: 'lames-de-brume',
   title: 'Lames de brume',
   ownerId: 'acc-lead',
+  workId: 'work-1',
   deletedAt: null,
   archivedPublishedAt: null,
   work: {
@@ -36,7 +37,13 @@ describe('ProjectDeletionService (CS-16)', () => {
 
   beforeEach(() => {
     prisma = {
-      project: { findUnique: jest.fn().mockResolvedValue(project()), update: jest.fn().mockResolvedValue({}) },
+      project: {
+        findUnique: jest.fn().mockResolvedValue(project()),
+        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      // what the delete transaction re-reads AFTER the conditional update
+      work: { findUnique: jest.fn().mockResolvedValue({ publishedAt: null, chapters: [] }) },
       projectCall: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       groupEvent: { create: jest.fn().mockResolvedValue({}) },
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya Tanaka' }) },
@@ -49,8 +56,8 @@ describe('ProjectDeletionService (CS-16)', () => {
   describe('remove', () => {
     it('lets the owner soft-delete: stamps deletedAt, records history, closes calls, returns the purge date', async () => {
       const res = await service.remove('acc-lead', 'lames-de-brume');
-      expect(prisma.project.update).toHaveBeenCalledWith({
-        where: { id: 'proj-1' },
+      expect(prisma.project.updateMany).toHaveBeenCalledWith({
+        where: { id: 'proj-1', deletedAt: null },
         data: { deletedAt: expect.any(Date), deletedById: 'acc-lead' },
       });
       expect(prisma.projectCall.updateMany).toHaveBeenCalledWith({
@@ -58,7 +65,7 @@ describe('ProjectDeletionService (CS-16)', () => {
         data: { status: 'closed', closedReason: 'manual' },
       });
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
-        data: expect.objectContaining({ projectId: 'proj-1', actorId: 'acc-lead', kind: 'project_deleted' }),
+        data: expect.objectContaining({ projectId: 'proj-1', workId: 'work-1', actorId: 'acc-lead', kind: 'project_deleted' }),
       });
       const del = new Date(res.deletedAt as string).getTime();
       expect(new Date(res.purgeAt as string).getTime() - del).toBe(PROJECT_DELETION_GRACE_DAYS * DAY);
@@ -90,13 +97,34 @@ describe('ProjectDeletionService (CS-16)', () => {
     });
 
     it.each([
-      ['the œuvre is online', { work: { ...project().work, publishedAt: new Date() } }],
-      ['a chapter is published or scheduled', { work: { ...project().work, chapters: [{ id: 'ch-1' }] } }],
-      ['it is archived but was online', { archivedPublishedAt: new Date() }],
-    ])('409 when %s: a published work never silently vanishes', async (_label, over) => {
-      load(project(over));
+      ['the œuvre is online', { publishedAt: new Date(), chapters: [] }, {}],
+      ['a chapter is published or scheduled', { publishedAt: null, chapters: [{ id: 'ch-1' }] }, {}],
+      ['it is archived but was online', { publishedAt: null, chapters: [] }, { archivedPublishedAt: new Date() }],
+    ])('409 when %s: a published work never silently vanishes', async (_label, workRow, projectOver) => {
+      load(project(projectOver));
+      prisma.work.findUnique.mockResolvedValue(workRow);
       await expect(service.remove('acc-lead', 'lames-de-brume')).rejects.toBeInstanceOf(ConflictException);
-      expect(prisma.project.update).not.toHaveBeenCalled();
+      // the check runs INSIDE the transaction, after the conditional stamp, so the throw rolls the stamp back
+      expect(prisma.$transaction).toHaveBeenCalled();
+      expect(prisma.groupEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('the stamp and the offline check share one transaction, stamp first: publish-vs-delete cannot interleave', async () => {
+      const order: string[] = [];
+      prisma.project.updateMany.mockImplementation(async () => (order.push('stamp'), { count: 1 }));
+      prisma.work.findUnique.mockImplementation(async () => (order.push('check'), { publishedAt: null, chapters: [] }));
+      await service.remove('acc-lead', 'lames-de-brume');
+      expect(order).toEqual(['stamp', 'check']);
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    });
+
+    it('a delete that loses the race to another delete returns the winner dates and writes nothing twice', async () => {
+      const at = new Date('2026-12-01T10:00:00Z');
+      prisma.project.findUnique.mockResolvedValueOnce(project()).mockResolvedValue(project({ deletedAt: at }));
+      prisma.project.updateMany.mockResolvedValue({ count: 0 });
+      const res = await service.remove('acc-lead', 'lames-de-brume');
+      expect(res.deletedAt).toBe(at.toISOString());
+      expect(prisma.groupEvent.create).not.toHaveBeenCalled();
     });
 
     it('is idempotent: an already deleted project returns its dates and writes nothing', async () => {
@@ -109,9 +137,10 @@ describe('ProjectDeletionService (CS-16)', () => {
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
-    it('a notification failure never fails the delete', async () => {
-      notifications.create.mockRejectedValue(new Error('redis down'));
+    it('a notification failure never fails the delete, and never starves the other recipients', async () => {
+      notifications.create.mockRejectedValueOnce(new Error('redis down')).mockResolvedValue(null);
       await expect(service.remove('acc-lead', 'lames-de-brume')).resolves.toBeDefined();
+      expect(notifications.create).toHaveBeenCalledTimes(2);
     });
   });
 
@@ -140,9 +169,19 @@ describe('ProjectDeletionService (CS-16)', () => {
       await expect(service.restore('acc-lead', 'lames-de-brume')).rejects.toBeInstanceOf(NotFoundException);
     });
 
-    it('leader-only: 403 for a co-leader, 404 for a stranger', async () => {
+    it('a co-leader may undo a delete (the decision hit them too), written to the group history', async () => {
+      load(deleted(2));
+      await expect(service.restore('acc-co', 'lames-de-brume')).resolves.toEqual({ deletedAt: null, purgeAt: null });
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ kind: 'project_restored', actorId: 'acc-co', workId: 'work-1' }),
+      });
+      // the leader who deleted it is told, like everyone else but the actor
+      expect(notifications.create.mock.calls.map(([n]) => n.recipientId).sort()).toEqual(['acc-lead', 'acc-yuki']);
+    });
+
+    it('a plain member cannot restore (403), a stranger sees nothing (404)', async () => {
       load(deleted(1));
-      await expect(service.restore('acc-co', 'lames-de-brume')).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.restore('acc-yuki', 'lames-de-brume')).rejects.toBeInstanceOf(ForbiddenException);
       await expect(service.restore('acc-stranger', 'lames-de-brume')).rejects.toBeInstanceOf(NotFoundException);
     });
 

@@ -670,8 +670,15 @@ describe('ChaptersService · Studio 5F publish', () => {
       planche: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), createMany: jest.fn().mockResolvedValue({ count: 2 }) },
       work: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'proj-1' }]), // CS-16 live-project row lock
     };
     service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, queue as never);
+  });
+
+  it('CS-16: 409s when the project was deleted meanwhile (the live-row lock matches nothing)', async () => {
+    prisma.$queryRaw.mockResolvedValue([]);
+    await expect(service.publish('acc-me', 'ch-1', BODY())).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.chapter.update).not.toHaveBeenCalled();
   });
 
   it('publishes now: reader planches from the board pages in order, status published, options, work online', async () => {

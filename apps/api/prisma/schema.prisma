@@ -642,6 +642,7 @@ model Work {
   // the two may differ until PUB-3 reconciles them).
   creators       WorkCreator[]
   planches       Planche[]
+  groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
@@ -1492,8 +1493,13 @@ model RelayEvent {
 // here: the accepted Invitation (status + respondedAt) already records them.
 model GroupEvent {
   id        String   @id @default(uuid(7)) @db.Uuid
-  projectId String   @db.Uuid
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
+  // the durable key (the Work, its credits and earnings are never purged), so the history stays
+  // readable from the work. Backfilled from Project.workId for every pre-CS-16 row.
+  projectId String?  @db.Uuid
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId    String?  @db.Uuid
+  work      Work?    @relation(fields: [workId], references: [id], onDelete: SetNull)
   actorId   String?  @db.Uuid // who made the change; SetNull if the account is deleted
   actor     Account? @relation("GroupEventActor", fields: [actorId], references: [id], onDelete: SetNull)
   subjectId String?  @db.Uuid // whose membership changed; SetNull if the account is deleted
@@ -1504,6 +1510,7 @@ model GroupEvent {
   createdAt DateTime @default(now())
 
   @@index([projectId, createdAt])
+  @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
 }

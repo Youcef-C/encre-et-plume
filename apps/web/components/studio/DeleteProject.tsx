@@ -16,6 +16,7 @@ export default function DeleteProject() {
   const { slug, workspace: ws } = useStudioProject();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const online = ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled');
   if (!ws.viewer.isLeader) return null;
 
@@ -27,10 +28,13 @@ export default function DeleteProject() {
       ) : (
         <div style={hintText}>Le projet reste restaurable pendant {PROJECT_DELETION_GRACE_DAYS} jours.</div>
       )}
-      <button type="button" className="ep-btn-danger-outline ep-infos-tap" disabled={online} onClick={() => setOpen(true)} style={{ fontSize: 12, padding: 9 }}>
+      <button ref={triggerRef} type="button" className="ep-btn-danger-outline ep-infos-tap" disabled={online} onClick={() => setOpen(true)} style={{ fontSize: 12, padding: 9 }}>
         Supprimer le projet
       </button>
-      {open && <DeleteDialog title={ws.title} slug={slug} onClose={() => setOpen(false)} onDone={() => router.push('/projets')} />}
+      {open && <DeleteDialog title={ws.title} slug={slug} onClose={() => {
+          setOpen(false);
+          triggerRef.current?.focus(); // hand focus back to what opened the dialog
+        }} onDone={() => router.push('/projets')} />}
     </div>
   );
 }

@@ -418,10 +418,17 @@ export default function ProjetsClient() {
   const [active, setActive] = useOverride<MyProjectsResponse | null>(activeFeed.data);
   const [archivedList, setArchived] = useOverride<MyProjectsResponse | null>(archivedFeed.data);
 
-  async function loadMore(archived: boolean) {
-    const cur = archived ? archivedList : active;
-    const res = await getMyProjects({ scope: 'all', type: 'studio', sort, archived: archived || undefined, page: (cur?.page ?? 1) + 1 });
-    (archived ? setArchived : setActive)((prev) => (prev ? { ...res, items: [...prev.items, ...res.items] } : res));
+  async function loadMore(list: 'active' | 'archived' | 'deleted') {
+    const cur = { active, archived: archivedList, deleted: deletedList }[list];
+    const res = await getMyProjects({
+      scope: 'all',
+      type: 'studio',
+      sort,
+      archived: list === 'archived' || undefined,
+      deleted: list === 'deleted' || undefined,
+      page: (cur?.page ?? 1) + 1,
+    });
+    ({ active: setActive, archived: setArchived, deleted: setDeleted })[list]((prev) => (prev ? { ...res, items: [...prev.items, ...res.items] } : res));
   }
 
   const actions: RowActions = {
@@ -450,7 +457,9 @@ export default function ProjetsClient() {
       restoreDeletedProject(item.slug ?? item.id).then(
         () => {
           setDeleted((b) => without(b, item.id));
-          setActive((b) => withFirst(b, { ...item, deletedAt: null, purgeAt: null }));
+          // A project archived before it was deleted comes back archived, not active.
+          const restored = { ...item, deletedAt: null, purgeAt: null };
+          (item.archivedAt ? setArchived : setActive)((b) => withFirst(b, restored));
         },
         () => setActionError(true),
       );
@@ -488,6 +497,7 @@ export default function ProjetsClient() {
   const archivedItems = archivedList?.items ?? [];
   const archivedTotal = archivedList?.total ?? archivedItems.length;
   const deletedItems = deletedList?.items ?? [];
+  const deletedTotal = deletedList?.total ?? deletedItems.length;
 
   return (
     <div className="ep-projets">
@@ -561,7 +571,7 @@ export default function ProjetsClient() {
               </ul>
               {items.length < (active?.total ?? 0) && (
                 <div style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', textAlign: 'center' }}>
-                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore(false)}>
+                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore('active')}>
                     Charger plus
                   </button>
                 </div>
@@ -587,7 +597,7 @@ export default function ProjetsClient() {
               </ul>
               {archivedItems.length < archivedTotal && (
                 <div style={{ padding: '10px 20px', textAlign: 'center' }}>
-                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore(true)}>
+                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore('archived')}>
                     Charger plus
                   </button>
                 </div>
@@ -598,12 +608,15 @@ export default function ProjetsClient() {
           {deletedItems.length > 0 && (
             <>
               <div className="ep-projets-band">
-                <Parts items={['Supprimés', deletedItems.length]} />
+                <Parts items={['Supprimés', deletedTotal]} />
                 <div style={{ flex: 1 }} />
                 <span className="ep-projets-band-note">Restaurables avant la purge</span>
               </div>
               <ul aria-label="Projets supprimés" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {deletedItems.map((item) => (
+                {deletedItems.map((item) => {
+                  // Past the grace window the purge is pending: nothing to restore any more (it would 410).
+                  const purging = !!item.purgeAt && new Date(item.purgeAt).getTime() <= Date.now();
+                  return (
                   <li key={`deleted-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 20px', borderBottom: '1px solid var(--line)' }}>
                     <div style={{ flex: '1 1 200px', minWidth: 0 }}>
                       <b style={{ display: 'block', fontSize: 14, overflowWrap: 'anywhere' }}>{item.title}</b>
@@ -611,18 +624,30 @@ export default function ProjetsClient() {
                         {`Supprimé le ${dayLabel(item.deletedAt)}, purge le ${dayLabel(item.purgeAt)}`}
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      className="ep-btn-compact ep-btn-compact--secondary"
-                      aria-label={`Restaurer ${item.title}`}
-                      onClick={() => actions.onRestoreDeleted(item)}
-                      style={{ padding: '8px 14px', minHeight: 44 }}
-                    >
-                      Restaurer
-                    </button>
+                    {purging ? (
+                      <span style={{ fontSize: 12, color: 'var(--muted2)' }}>En cours de purge</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="ep-btn-compact ep-btn-compact--secondary"
+                        aria-label={`Restaurer ${item.title}`}
+                        onClick={() => actions.onRestoreDeleted(item)}
+                        style={{ padding: '8px 14px', minHeight: 44 }}
+                      >
+                        Restaurer
+                      </button>
+                    )}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
+              {deletedItems.length < deletedTotal && (
+                <div style={{ padding: '10px 20px', textAlign: 'center' }}>
+                  <button type="button" className="ep-btn-compact ep-btn-compact--secondary" onClick={() => void loadMore('deleted')}>
+                    Charger plus
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>

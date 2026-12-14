@@ -775,7 +775,7 @@ export class AssetsService {
   /** READ resolver — an asset with its project membership context + current link set. */
   private async loadMemberAsset(accountId: string, assetId: string) {
     const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
+      where: { id: assetId, project: { deletedAt: null } },
       include: {
         project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
         pageLinks: { select: { pageId: true } },

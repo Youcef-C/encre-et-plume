@@ -427,4 +427,30 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(api.restoreDeletedProject).toHaveBeenCalledWith('carnets');
     await waitFor(() => expect(screen.queryByRole('list', { name: 'Projets supprimés' })).toBeNull());
   });
+  it('CS-16: the Supprimés count is the total, a row past its window reads « En cours de purge » without Restaurer, and Charger plus pages', async () => {
+    const fresh = project({ id: 'p-a', title: 'Récent', slug: 'recent', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
+    const stale = project({ id: 'p-b', title: 'Périmé', slug: 'perime', deletedAt: '2025-01-01T10:00:00.000Z', purgeAt: '2025-01-31T10:00:00.000Z' });
+    const next = project({ id: 'p-c', title: 'Page deux', slug: 'deux', deletedAt: '2026-12-10T10:00:00.000Z', purgeAt: '2999-01-09T10:00:00.000Z' });
+    getMine().mockImplementation((p: MyProjectsQuery) =>
+      Promise.resolve(p.deleted ? (p.page === 2 ? response([next], { total: 3, page: 2 }) : response([fresh, stale], { total: 3 })) : p.archived ? response([]) : response([])),
+    );
+    renderClient();
+    const list = await screen.findByRole('list', { name: 'Projets supprimés' });
+    expect(screen.getByText('Supprimés').closest('div')).toHaveTextContent('3');
+    expect(within(list).getByRole('button', { name: 'Restaurer Récent' })).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: 'Restaurer Périmé' })).toBeNull();
+    expect(within(list).getByText('En cours de purge')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Charger plus' }));
+    expect(await screen.findByText('Page deux')).toBeInTheDocument();
+  });
+
+  it('CS-16: restoring a project that was archived before it was deleted puts it back under Archivés, not in the active list', async () => {
+    const gone = project({ id: 'p-arch', title: 'Ancien', slug: 'ancien', archivedAt: '2026-10-01T10:00:00.000Z', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
+    serve(response([]), response([]), response([gone]));
+    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
+    renderClient();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restaurer Ancien' }));
+    const archived = await screen.findByRole('list', { name: 'Projets archivés' });
+    expect(within(archived).getByText('Ancien')).toBeInTheDocument();
+  });
 });

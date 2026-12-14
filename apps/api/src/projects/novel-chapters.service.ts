@@ -132,7 +132,7 @@ export class NovelChaptersService {
     const project = chapter
       ? await this.prisma.project.findFirst({
           where: { workId: chapter.workId, deletedAt: null },
-          select: { id: true, slug: true, title: true, ownerId: true, kind: true, work: { select: { format: true, creators: GROUP_GATE_CREATORS } } },
+          select: { id: true, slug: true, title: true, ownerId: true, deletedAt: true, kind: true, work: { select: { format: true, creators: GROUP_GATE_CREATORS } } },
         })
       : null;
     if (!chapter || !project || !isMemberOf(project, accountId)) throw new NotFoundException('Chapitre introuvable');

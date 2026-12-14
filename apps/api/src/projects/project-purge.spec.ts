@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import { purgeDeletedProjects } from './project-purge';
 
@@ -11,7 +12,7 @@ describe('purgeDeletedProjects (CS-16)', () => {
   beforeEach(() => {
     prisma = {
       project: {
-        findMany: jest.fn().mockResolvedValue([{ id: 'p1' }]),
+        findMany: jest.fn().mockResolvedValue([{ id: 'p1', workId: 'w1' }]),
         findFirst: jest.fn().mockResolvedValue({ id: 'p1' }),
         delete: jest.fn().mockResolvedValue({}),
       },
@@ -21,7 +22,8 @@ describe('purgeDeletedProjects (CS-16)', () => {
       invitation: { deleteMany: jest.fn().mockResolvedValue({}) },
       projectCall: { deleteMany: jest.fn().mockResolvedValue({}) },
       page: { deleteMany: jest.fn().mockResolvedValue({}) },
-      work: { delete: jest.fn(), deleteMany: jest.fn() },
+      work: { delete: jest.fn(), deleteMany: jest.fn(), findUnique: jest.fn().mockResolvedValue({ publishedAt: null, chapters: [] }) },
+      groupEvent: { deleteMany: jest.fn() },
       workCreator: { deleteMany: jest.fn() },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
     };
@@ -50,6 +52,20 @@ describe('purgeDeletedProjects (CS-16)', () => {
     expect(prisma.workCreator.deleteMany).not.toHaveBeenCalled();
   });
 
+  it('keeps the append-only group history: no GroupEvent is ever deleted (SetNull + workId keep it readable)', async () => {
+    await purgeDeletedProjects(prisma, media as never, now);
+    expect(prisma.groupEvent.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('re-checks that the work is still offline inside the transaction, and skips the project if not', async () => {
+    prisma.work.findUnique.mockResolvedValue({ publishedAt: new Date(), chapters: [] });
+    expect(await purgeDeletedProjects(prisma, media as never, now)).toBe(0);
+    expect(prisma.project.delete).not.toHaveBeenCalled();
+    expect(media.deleteMediaById).not.toHaveBeenCalled();
+    prisma.work.findUnique.mockResolvedValue({ publishedAt: null, chapters: [{ id: 'ch-1' }] });
+    expect(await purgeDeletedProjects(prisma, media as never, now)).toBe(0);
+  });
+
   it('keeps a blob a reader planche still shows', async () => {
     prisma.planche.findMany.mockResolvedValue([{ image: 'asset/a/m1' }]);
     await purgeDeletedProjects(prisma, media as never, now);
@@ -63,8 +79,11 @@ describe('purgeDeletedProjects (CS-16)', () => {
     expect(media.deleteMediaById).not.toHaveBeenCalled();
   });
 
-  it('a blob failure never undoes the purge', async () => {
+  it('a blob failure never undoes the purge, and is logged', async () => {
+    const spy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     media.deleteMediaById.mockRejectedValue(new Error('s3 down'));
     await expect(purgeDeletedProjects(prisma, media as never, now)).resolves.toBe(1);
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('m1'));
+    spy.mockRestore();
   });
 });

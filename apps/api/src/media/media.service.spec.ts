@@ -702,6 +702,15 @@ describe('MediaService', () => {
       expect(res.url).toBe('https://minio/signed-get');
     });
 
+    it('CS-16: signedUrl never grants a member of a soft-deleted project (the project filter excludes it)', async () => {
+      prisma.media.findUnique.mockResolvedValue(
+        makeMedia({ visibility: 'private', ownerId: 'other', kind: 'asset', bucketKey: 'asset/other/media-1.png' }),
+      );
+      prisma.assetVersion.findFirst.mockResolvedValue(null);
+      await expect(service.signedUrl('acc-1', 'media-1')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.assetVersion.findFirst.mock.calls[0][0].where.asset.project.deletedAt).toBeNull();
+    });
+
     it('signedUrl: 403 for a non-member on a private asset', async () => {
       prisma.media.findUnique.mockResolvedValue(
         makeMedia({ visibility: 'private', ownerId: 'other', kind: 'asset', bucketKey: 'asset/other/media-1.png' }),
