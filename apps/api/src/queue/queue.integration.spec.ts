@@ -82,6 +82,8 @@ describe('Queue integration (real Redis)', () => {
 
     const processor = new NotificationsFanoutProcessor(
       mockNotifService as unknown as NotificationsService,
+      {} as never,
+      {} as never,
     );
 
     const moduleRef = await Test.createTestingModule({

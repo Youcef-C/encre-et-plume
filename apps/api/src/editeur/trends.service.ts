@@ -59,8 +59,9 @@ export class TrendsService {
        FROM e WHERE ${rising} ORDER BY 7 DESC, 6 DESC, 2 LIMIT ${TRENDS_LIMIT})`);
     return {
       window: w,
-      risingGenres: rows.filter((r) => r.kind === 'genre').map((r): RisingGenreDto => ({ genre: r.genre, momentum: r.momentum, reads: r.reads, isNew: r.isnew })),
-      acceleratingTitles: rows.filter((r) => r.kind === 'title').map((r): AcceleratingTitleDto => ({
+      // The UNION ALL has no outer ORDER BY, so each list is re-sorted here: that order is the contract.
+      risingGenres: rows.filter((r) => r.kind === 'genre').sort((a, b) => b.momentum - a.momentum || b.reads - a.reads || a.genre.localeCompare(b.genre)).map((r): RisingGenreDto => ({ genre: r.genre, momentum: r.momentum, reads: r.reads, isNew: r.isnew })),
+      acceleratingTitles: rows.filter((r) => r.kind === 'title').sort((a, b) => b.momentum - a.momentum || b.reads - a.reads || (a.id! < b.id! ? -1 : 1)).map((r): AcceleratingTitleDto => ({
         workId: r.id!, slug: r.slug!, title: r.title!, genre: r.genre, acceleration: r.momentum, reads: r.reads, isNew: r.isnew,
       })),
     };
