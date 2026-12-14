@@ -70,6 +70,22 @@ describe('FollowButton', () => {
     expect(btn).toHaveFocus();
   });
 
+  it('ignores clicks while a request is pending and does not flash the unfollow face after following', async () => {
+    let resolve!: () => void;
+    vi.mocked(followCreator).mockReturnValueOnce(new Promise<void>((r) => (resolve = r)));
+    render(<FollowButton {...base} initial={{ isFollowing: false, followers: 3 }} />);
+    const btn = screen.getByRole('button', { name: 'Suivre Théo M.' });
+    await userEvent.click(btn);
+    const followed = screen.getByRole('button', { name: 'Ne plus suivre Théo M.' });
+    expect(followed).toHaveAttribute('aria-disabled', 'true');
+    expect(followed).not.toBeDisabled();
+    expect(followed).toHaveTextContent('Suivi'); // pointer still on it, yet no unfollow face
+    await userEvent.click(followed);
+    expect(unfollowCreator).not.toHaveBeenCalled();
+    resolve();
+    await waitFor(() => expect(followed).not.toHaveAttribute('aria-disabled'));
+  });
+
   it('loads its own state when no initial value is given (work credits, illustration)', async () => {
     vi.mocked(getFollowers).mockResolvedValueOnce({ count: 4, isFollowing: true, items: [], nextCursor: null });
     render(<FollowButton {...base} />);

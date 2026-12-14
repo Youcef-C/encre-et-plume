@@ -34,16 +34,20 @@ export default function HoverSwapButton({
   return (
     <button
       type="button"
-      onClick={onClick}
+      onClick={() => {
+        if (disabled) return;
+        setHover(false); // the swap face only shows on a fresh hover/focus, not right after the click
+        onClick();
+      }}
       aria-label={ariaLabel}
       aria-pressed={pressed}
-      disabled={disabled}
+      aria-disabled={disabled || undefined} // not `disabled`: a disabled button drops keyboard focus in real browsers
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
       className={idleIntent ? (compact ? 'ep-btn-compact ep-btn-compact--primary' : 'ep-btn-primary') : compact ? `ep-btn-compact ep-btn-compact--${active ? 'danger' : 'secondary'}` : active ? 'ep-btn-danger-outline' : 'ep-btn-secondary'}
-      style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, ...(idleIntent ? {} : compact ? { minWidth: 112 } : { fontSize: 12, padding: '10px 14px', minWidth: 150 }), ...style }}
+      style={{ whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5, ...(idleIntent ? {} : compact ? { minWidth: 112 } : { fontSize: 12, padding: '10px 14px', minWidth: 150 }), ...(disabled ? { opacity: 0.45, cursor: 'default' } : {}), ...style }}
     >
       {active ? hoverLabel : restLabel}
     </button>
