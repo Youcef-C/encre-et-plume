@@ -3,8 +3,9 @@
 // PE-2 — « Radar de talents » (/espace-editeur/talents). The redesign draws the Espace éditeur head
 // (kicker, Anton title, rule-under-header card with hairline rows) but not this list, so the radar
 // reuses those patterns and the shared OnBrandSelect (filters auto-apply on change).
-// The « Shortlist » and « Proposer un contrat » row actions belong to PE-3 / PE-4 and are not drawn yet.
-import { useRef, useState } from 'react';
+// PE-3: the « Shortlist » star toggles each row; the same component renders the shortlist view
+// (view="shortlist", /espace-editeur/shortlist). « Proposer un contrat » belongs to PE-4, not drawn yet.
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CONTINENTS,
@@ -20,7 +21,7 @@ import * as api from '../../lib/api';
 import { ROLE_LABEL } from '../../lib/calls';
 import { useFetchState } from '../../lib/useFetchState';
 import OnBrandSelect from '../form/OnBrandSelect';
-import { ArrowUpIcon, BrushIcon, PenNibIcon } from '../icons';
+import { ArrowUpIcon, BrushIcon, PenNibIcon, StarIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import './espace-editeur.css';
 
@@ -41,7 +42,7 @@ function Metric({ label, children, aria }: { label: string; children: React.Reac
   );
 }
 
-function TalentRow({ t }: { t: TalentDto }) {
+function TalentRow({ t, on, busy, onToggle }: { t: TalentDto; on: boolean; busy: boolean; onToggle: () => void }) {
   const Icon = t.role === 'dessinateur' ? BrushIcon : PenNibIcon;
   const growth = t.growth30d;
   return (
@@ -77,13 +78,48 @@ function TalentRow({ t }: { t: TalentDto }) {
           </Metric>
         )}
       </span>
+      <button
+        type="button"
+        className="ep-btn-secondary ed-tap"
+        aria-pressed={on}
+        aria-label={on ? 'Retirer de la shortlist' : 'Ajouter à la shortlist'}
+        disabled={busy}
+        onClick={onToggle}
+        style={{ padding: '8px 12px', display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}
+      >
+        <StarIcon size={14} style={on ? undefined : { fill: 'none' }} />
+        Shortlist
+      </button>
     </li>
   );
 }
 
 const GENRE_OPTIONS = GENRES.map((g) => ({ value: g.id, label: g.fr }));
 
-export default function TalentRadarClient() {
+export default function TalentRadarClient({ view = 'radar' }: { view?: 'radar' | 'shortlist' }) {
+  const isShortlist = view === 'shortlist';
+  // Optimistic star state per talent (overrides the fetched flag); `busy` = request in flight.
+  const [marks, setMarks] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const id = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(id);
+  }, [toast]);
+  const toggle = async (t: TalentDto) => {
+    const was = marks[t.creatorId] ?? t.shortlisted;
+    setMarks((m) => ({ ...m, [t.creatorId]: !was }));
+    setBusy((b) => ({ ...b, [t.creatorId]: true }));
+    try {
+      await (was ? api.removeFromShortlist(t.creatorId) : api.addToShortlist(t.creatorId));
+    } catch {
+      setMarks((m) => ({ ...m, [t.creatorId]: was }));
+      setToast("Impossible d'enregistrer dans la shortlist.");
+    } finally {
+      setBusy((b) => ({ ...b, [t.creatorId]: false }));
+    }
+  };
   const [genre, setGenre] = useState('');
   const [region, setRegion] = useState('');
   const [dispo, setDispo] = useState<PartnerAvailability | ''>('');
@@ -95,7 +131,7 @@ export default function TalentRadarClient() {
   if (genre) q.set('genre', genre);
   if (region) q.set('region', region);
   if (dispo) q.set('dispoSignature', dispo);
-  const feed = useFetchState(() => api.getTalents(q), [q.toString()]);
+  const feed = useFetchState(() => (isShortlist ? api.getShortlist(q) : api.getTalents(q)), [q.toString(), isShortlist]);
 
   const reset = <T,>(set: (v: T) => void) => (v: T) => {
     set(v);
@@ -117,11 +153,14 @@ export default function TalentRadarClient() {
           <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>
             <Link href="/espace-editeur" style={{ color: 'inherit' }}>Espace édition</Link>
           </div>
-          <h1 className="ed-title">Radar de talents</h1>
+          <h1 className="ed-title">{isShortlist ? 'Shortlist' : 'Radar de talents'}</h1>
           <p style={{ fontSize: 15, color: 'var(--muted)', fontWeight: 500, margin: 0 }}>
-            Des artistes déjà suivis et lus, classés pour votre repérage.
+            {isShortlist ? 'Les talents que vous suivez de près, visibles par vous seul.' : 'Des artistes déjà suivis et lus, classés pour votre repérage.'}
           </p>
         </div>
+        <Link href={isShortlist ? '/espace-editeur/talents' : '/espace-editeur/shortlist'} className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', display: 'inline-flex', alignItems: 'center' }}>
+          {isShortlist ? 'Radar de talents' : 'Shortlist'}
+        </Link>
       </div>
 
       <div className="ed-body">
@@ -160,7 +199,7 @@ export default function TalentRadarClient() {
             </button>
           </div>
 
-          {feed.state === 'loading' && !shown && (
+          {feed.state === 'loading' && !shown?.items.length && (
             <ul role="status" aria-label="Chargement des talents" className="ep-skeleton-delayed" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {Array.from({ length: 5 }).map((_, i) => (
                 <li key={i} className="ed-row" style={{ minHeight: 72 }}>
@@ -180,14 +219,16 @@ export default function TalentRadarClient() {
 
           {!refetching && feed.state === 'ready' && shown && shown.items.length === 0 && (
             <p style={{ color: 'var(--muted)', fontSize: 14, padding: '30px 16px', margin: 0 }}>
-              Aucun talent ne correspond à ces filtres.
+              {isShortlist && !genre && !region && !dispo ? 'Votre shortlist est vide.' : 'Aucun talent ne correspond à ces filtres.'}
             </p>
           )}
 
           {feed.state !== 'error' && shown && shown.items.length > 0 && (
             <div aria-busy={refetching} style={{ opacity: refetching ? 0.5 : 1, transition: 'opacity .15s' }}>
               <ul aria-label="Talents" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {shown.items.map((t) => <TalentRow key={t.creatorId} t={t} />)}
+                {shown.items.map((t) => (
+                  <TalentRow key={t.creatorId} t={t} on={marks[t.creatorId] ?? t.shortlisted} busy={!!busy[t.creatorId]} onToggle={() => toggle(t)} />
+                ))}
               </ul>
               {lastPage > 1 && (
                 <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 12, fontSize: 12 }}>
@@ -200,6 +241,11 @@ export default function TalentRadarClient() {
           )}
         </section>
       </div>
+      {toast && (
+        <div role="alert" className="ep-card" style={{ position: 'fixed', left: 16, right: 16, bottom: 16, maxWidth: 420, margin: '0 auto', padding: '12px 16px', fontSize: 13, fontWeight: 700, color: 'var(--red-text)', zIndex: 50 }}>
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

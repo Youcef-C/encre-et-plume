@@ -19,6 +19,7 @@ const accountIds: string[] = [];
 const workIds: string[] = [];
 const slug = (k: string) => `pe2-${tag}-${k}`;
 let viewerId = '';
+let otherEditorId = '';
 
 async function account(k: string, extra: Record<string, unknown> = {}) {
   const a = await prisma.account.create({
@@ -51,6 +52,7 @@ beforeAll(async () => {
   }
   const viewer = await account('viewer', { role: 'editor', verified: true });
   viewerId = viewer.id;
+  otherEditorId = (await account('other-editor', { role: 'editor', verified: true })).id;
   const reader = await account('reader');
   await creator('normal', reader.id);
   const blockedByMe = await creator('blocked-by-me', reader.id);
@@ -64,6 +66,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable) {
+    await prisma.shortlistEntry.deleteMany({ where: { OR: [{ editorId: { in: accountIds } }, { talentId: { in: accountIds } }] } });
     await prisma.userBlock.deleteMany({ where: { OR: [{ blockerId: { in: accountIds } }, { blockedId: { in: accountIds } }] } });
     await prisma.follow.deleteMany({ where: { OR: [{ followerId: { in: accountIds } }, { creatorId: { in: accountIds } }] } });
     await prisma.workCreator.deleteMany({ where: { workId: { in: workIds } } });
@@ -76,9 +79,41 @@ afterAll(async () => {
 
 it('returns only the normal creator: blocks (both directions), 18+ only, retired credit and tombstone are gated out', async () => {
   if (!dbAvailable) return;
-  const res = await new TalentsService(prisma as never).list(viewerId, {}, 1, 50);
-  const mine = res.items.filter((t) => t.slug.startsWith(`pe2-${tag}-`));
+  // The service clamps pages to 50 and the dev DB may hold more creators: run its statement unpaged.
+  const rows = await prisma.$queryRaw<{ slug: string; abonnes: number; growth: number; completed: number }[]>(
+    new TalentsService(prisma as never).buildQuery(viewerId, {}, 1, 100000),
+  );
+  const mine = rows.filter((t) => t.slug.startsWith(`pe2-${tag}-`));
   expect(mine.map((t) => t.slug)).toEqual([slug('normal')]);
   // one follower, no growth history: below the minimum audience, so no inflated 100 %
-  expect(mine[0]).toMatchObject({ abonnes: 1, growth30d: 0, completedWorks: 1, role: 'dessinateur', shortlisted: false });
+  expect(mine[0]).toMatchObject({ abonnes: 1, growth: 0, completed: 1 });
+});
+
+describe('shortlist (PE-3)', () => {
+  const run = (editor: string, scope: { shortlistOnly?: boolean } = {}) =>
+    prisma.$queryRaw<{ slug: string; shortlisted: boolean }[]>(new TalentsService(prisma as never).buildQuery(editor, {}, 1, 100000, scope));
+  const mine = (rows: { slug: string }[]) => rows.filter((t) => t.slug.startsWith(`pe2-${tag}-`)).map((t) => t.slug);
+
+  it('refuses a gated talent, shortlists an eligible one idempotently, and keeps it private to the editor', async () => {
+    if (!dbAvailable) return;
+    const svc = new TalentsService(prisma as never);
+    const byslug = async (k: string) => (await prisma.account.findFirstOrThrow({ where: { profileSlug: slug(k) } })).id;
+    for (const k of ['blocked-by-me', 'blocks-me', 'only-18', 'retired', 'tombstoned']) {
+      await expect(svc.addToShortlist(viewerId, await byslug(k))).rejects.toThrow('Talent introuvable.');
+    }
+    const normal = await byslug('normal');
+    await svc.addToShortlist(viewerId, normal);
+    await svc.addToShortlist(viewerId, normal);
+    expect(await prisma.shortlistEntry.count({ where: { editorId: viewerId, talentId: normal } })).toBe(1);
+    expect(mine(await run(viewerId, { shortlistOnly: true }))).toEqual([slug('normal')]);
+    expect((await run(viewerId)).find((t) => t.slug === slug('normal'))?.shortlisted).toBe(true);
+    // another editor sees neither the entry nor the flag
+    expect(mine(await run(otherEditorId, { shortlistOnly: true }))).toEqual([]);
+    expect((await run(otherEditorId)).find((t) => t.slug === slug('normal'))?.shortlisted).toBe(false);
+    // a block placed after the add drops the talent from the shortlist view
+    await prisma.userBlock.create({ data: { blockerId: normal, blockedId: viewerId, kind: 'block' } });
+    expect(mine(await run(viewerId, { shortlistOnly: true }))).toEqual([]);
+    await svc.removeFromShortlist(viewerId, normal);
+    expect(await prisma.shortlistEntry.count({ where: { editorId: viewerId } })).toBe(0);
+  });
 });

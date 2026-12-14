@@ -153,6 +153,8 @@ model Account {
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
+  shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -1933,4 +1935,19 @@ model EditorVerificationRequest {
   @@index([accountId, createdAt])
   @@index([status, createdAt]) // AD-3 queue listing
   @@index([decidedById])
+}
+
+// ── PE-3: an editor's private talent shortlist ───────────────────────────────
+// There is no editor-house entity yet (PE-1 verifies the account, not an org), so the shortlist belongs to
+// the editor account. Never exposed to the talent. Add is idempotent (unique pair); remove deletes the row.
+model ShortlistEntry {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  editorId String   @db.Uuid
+  editor   Account  @relation("ShortlistEditor", fields: [editorId], references: [id], onDelete: Cascade)
+  talentId String   @db.Uuid
+  talent   Account  @relation("ShortlistTalent", fields: [talentId], references: [id], onDelete: Cascade)
+  addedAt  DateTime @default(now())
+
+  @@unique([editorId, talentId])
+  @@index([talentId])
 }

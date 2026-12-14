@@ -1637,6 +1637,14 @@ import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificati
 export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
   request<TalentsResponse>(`/editeur/talents${query.toString() ? `?${query.toString()}` : ''}`);
 
+/** PE-3: the editor's private shortlist (same row shape and query as the radar). */
+export const getShortlist = (query: URLSearchParams): Promise<TalentsResponse> =>
+  request<TalentsResponse>(`/editeur/shortlist${query.toString() ? `?${query.toString()}` : ''}`);
+export const addToShortlist = (talentId: string): Promise<{ shortlisted: true }> =>
+  request<{ shortlisted: true }>('/editeur/shortlist', { method: 'POST', body: JSON.stringify({ talentId }) });
+export const removeFromShortlist = (talentId: string): Promise<void> =>
+  request<void>(`/editeur/shortlist/${talentId}`, { method: 'DELETE' });
+
 export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
 
 export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>

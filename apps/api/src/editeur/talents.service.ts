@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   AUDIENCE_RATING_18PLUS,
@@ -18,8 +18,10 @@ import type { TalentsQueryDto } from './dto/talents-query.dto';
 interface Row {
   id: string; slug: string; name: string; avatar: string | null; city: string | null;
   roles: string[]; tags: string[]; genres: string[];
-  abonnes: number; growth: number; completed: number; total: number;
+  abonnes: number; growth: number; shortlisted: boolean; completed: number; total: number;
 }
+
+export interface TalentScope { shortlistOnly?: boolean; talentId?: string }
 
 const norm = (t: string) => t.trim().toLowerCase();
 
@@ -58,8 +60,13 @@ export class TalentsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** Exposed for tests: the filtered, sorted, paginated statement. */
-  buildQuery(viewerId: string, q: TalentsQueryDto, page: number, pageSize: number): Prisma.Sql {
+  buildQuery(viewerId: string, q: TalentsQueryDto, page: number, pageSize: number, scope: TalentScope = {}): Prisma.Sql {
     const conds: Prisma.Sql[] = [];
+    // PE-3: the shortlist is the radar restricted to the viewer's own entries, so every gate still applies.
+    if (scope.shortlistOnly) {
+      conds.push(Prisma.sql`a."id" IN (SELECT "talentId" FROM "ShortlistEntry" WHERE "editorId" = ${viewerId}::uuid)`);
+    }
+    if (scope.talentId) conds.push(Prisma.sql`a."id" = ${scope.talentId}::uuid`);
     if (q.dispoSignature) conds.push(Prisma.sql`p."availability" = ${q.dispoSignature}`);
     if (q.region) {
       const exp = expandLocationToken(q.region);
@@ -92,9 +99,10 @@ export class TalentsService {
       SELECT a."id", a."profileSlug" AS slug, a."displayName" AS name, a."avatar", p."city",
              p."creatorRoles" AS roles, p."tags", w.genres,
              f.now AS abonnes, w.completed,
-             CASE WHEN f.before > 0 THEN round((f.now - f.before) * 100.0 / f.before)
-                  WHEN f.now >= ${TALENT_MIN_AUDIENCE_FOR_GROWTH} THEN 100
-                  ELSE 0 END::int AS growth,
+             EXISTS (SELECT 1 FROM "ShortlistEntry" s WHERE s."editorId" = ${viewerId}::uuid AND s."talentId" = a."id") AS shortlisted,
+             CASE WHEN f.now < ${TALENT_MIN_AUDIENCE_FOR_GROWTH} THEN 0
+                  WHEN f.before > 0 THEN round((f.now - f.before) * 100.0 / f.before)
+                  ELSE 100 END::int AS growth,
              (count(*) OVER ())::int AS total
       FROM "Account" a
       JOIN "Profile" p ON p."accountId" = a."id"
@@ -111,11 +119,11 @@ export class TalentsService {
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
   }
 
-  async list(viewerId: string, q: TalentsQueryDto, rawPage?: unknown, rawSize?: unknown): Promise<TalentsResponse> {
+  async list(viewerId: string, q: TalentsQueryDto, rawPage?: unknown, rawSize?: unknown, scope: TalentScope = {}): Promise<TalentsResponse> {
     const page = Math.max(1, Math.floor(Number(rawPage)) || 1);
     const pageSize = Math.min(TALENTS_MAX_PAGE_SIZE, Math.max(1, Math.floor(Number(rawSize)) || TALENTS_PAGE_SIZE));
     const [rows, line] = await Promise.all([
-      this.prisma.$queryRaw<Row[]>(this.buildQuery(viewerId, q, page, pageSize)),
+      this.prisma.$queryRaw<Row[]>(this.buildQuery(viewerId, q, page, pageSize, scope)),
       this.prisma.profile.findUnique({ where: { accountId: viewerId }, select: { tags: true } }),
     ]);
     const items: TalentDto[] = rows.map((r) => ({
@@ -129,8 +137,24 @@ export class TalentsService {
       growth30d: r.growth,
       completedWorks: r.completed,
       editorialCompatibility: editorialCompatibility(line?.tags ?? [], [...r.tags, ...r.genres]),
-      shortlisted: false, // PE-3
+      shortlisted: r.shortlisted,
     }));
     return { items, total: rows[0]?.total ?? 0, page, pageSize };
+  }
+
+  /** PE-3: idempotent add. Only a talent the radar would show this editor can be shortlisted (same 404 otherwise). */
+  async addToShortlist(editorId: string, talentId: string): Promise<void> {
+    const rows = await this.prisma.$queryRaw<Row[]>(this.buildQuery(editorId, {}, 1, 1, { talentId }));
+    if (!rows.length) throw new NotFoundException('Talent introuvable.');
+    await this.prisma.shortlistEntry.upsert({
+      where: { editorId_talentId: { editorId, talentId } },
+      create: { editorId, talentId },
+      update: {},
+    });
+  }
+
+  /** PE-3: idempotent remove, scoped to the caller. */
+  async removeFromShortlist(editorId: string, talentId: string): Promise<void> {
+    await this.prisma.shortlistEntry.deleteMany({ where: { editorId, talentId } });
   }
 }
