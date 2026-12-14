@@ -498,7 +498,7 @@ describe('AccountErasureProcessor', () => {
       data: { applicationCount: { decrement: 1 } },
     });
     expect(prisma._tx.applicationAsset.deleteMany).toHaveBeenCalledWith({ where: { application: { applicantId: ACCOUNT_ID } } });
-    expect(prisma._tx.application.updateMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID }, data: { sampleUrl: '' } });
+    expect(prisma._tx.application.updateMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID }, data: { sampleUrl: '', message: '' } });
   });
 
   it('MC-4: no pending application, no counter touched', async () => {

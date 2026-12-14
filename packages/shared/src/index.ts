@@ -50,6 +50,7 @@ export * from './subscriptions.js'; // MR-1
 export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';
+export * from './redaction.js';
 export * from './sanctions.js';
 export * from './news.js';
 export * from './contests.js';

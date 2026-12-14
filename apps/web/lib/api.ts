@@ -1899,3 +1899,9 @@ export const unpublishArticle = (id: string): Promise<AdminArticle> => request<A
 export const rejectArticle = (id: string, reason: string): Promise<AdminArticle> =>
   request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
 export const deleteArticle = (id: string): Promise<void> => request<void>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+// ─── Editorial desk (PE-7) ────────────────────────────────────────────────────
+import type { RedactionOverview } from '@encre-et-plume/shared';
+
+// Maintainer only.
+export const getRedactionOverview = (): Promise<RedactionOverview> => request<RedactionOverview>('/redaction/overview');

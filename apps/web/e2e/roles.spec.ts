@@ -366,7 +366,7 @@ test('FE-AC2: a verified editor opens /espace-editeur', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /à repérer/i })).toBeVisible();
 });
 
-test('FE-AC2: a maintainer opens the /espace-redaction stub', async ({ page }) => {
+test('FE-AC2: a maintainer opens the /espace-redaction desk', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Real Maintainer', false, 'maintainer');
   await page.goto('/espace-redaction');
   await expect(page.getByRole('heading', { name: /espace rédaction/i })).toBeVisible();
