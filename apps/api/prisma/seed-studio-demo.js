@@ -71,7 +71,8 @@ const CH2 = [
   { title: 'Kenji arrive', stage: 'valide', art: 'encrage' },
   { title: 'Il ne viendra pas', stage: 'encrage', art: 'encrage', holder: 'camille', due: 4, version: 5 },
   { title: 'Un pas dans la flaque', stage: 'encrage', art: 'nemu', holder: 'camille', due: 9 },
-  { title: 'Champ / contrechamp', stage: 'corrections', art: 'nemu', holder: 'yuki', due: -2, corrections: 3 },
+  // CS-19: Yuki (no « Fusion ») proposed the corrected nemu; it waits for Camille to integrate it.
+  { title: 'Champ / contrechamp', stage: 'corrections', art: 'nemu', holder: 'yuki', due: -2, corrections: 3, proposed: { by: 'yuki', note: 'Bulle coupée après « désolé », Kenji recentré' } },
   { title: 'Le silence de Kenji', stage: 'nemu', art: 'nemu', holder: 'theo', due: 6 },
   { title: 'Retour au cargo', stage: 'nemu', holder: 'camille', due: 12 },
   { title: 'La marée monte', stage: 'nemu', art: 'nemu', holder: 'theo', double: true, version: 3, due: 14 },
@@ -190,6 +191,7 @@ async function seedStudioDemo(prisma) {
     const media = await art(numberLabel, spec.art, spec.double, position);
     if (!media) return page;
     const versions = spec.version ?? 1;
+    const proposal = spec.proposed ? await art(numberLabel, spec.art, spec.double, position + 1) : null;
     const asset = await prisma.asset.create({
       data: {
         projectId: project.id,
@@ -197,7 +199,7 @@ async function seedStudioDemo(prisma) {
         kind: spec.art,
         filename: `${chapter.number}-${numberLabel}-${spec.art}.png`,
         currentVersion: versions,
-        lastVersion: versions,
+        lastVersion: versions + (proposal ? 1 : 0),
         size: media.size,
         mediaId: media.id,
         createdAt: at(-20 + position),
@@ -205,6 +207,12 @@ async function seedStudioDemo(prisma) {
     });
     for (let v = 1; v <= versions; v++) {
       await prisma.assetVersion.create({ data: { assetId: asset.id, version: v, mediaId: media.id, size: media.size, authorId: who[spec.holder ?? 'yuki'], createdAt: at(-20 + position + v) } });
+    }
+    if (proposal) {
+      // The head stays on the integrated version: what the œuvre shows is what a « Fusion » holder approved.
+      await prisma.assetVersion.create({
+        data: { assetId: asset.id, version: versions + 1, mediaId: proposal.id, size: proposal.size, note: spec.proposed.note, authorId: who[spec.proposed.by], status: 'proposee', createdAt: at(-0.5) },
+      });
     }
     await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
     await prisma.page.update({ where: { id: page.id }, data: { linkedFileIds: [asset.id] } });

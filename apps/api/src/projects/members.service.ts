@@ -79,6 +79,16 @@ export function assertCanWrite(project: ProjectWithCreators, accountId: string):
   }
 }
 
+/**
+ * CS-19 — the « Fusion » gate: integrating a proposed version, rejecting someone else's, and repointing
+ * the head (`POST /assets/:id/active-version` IS a merge under another name). Leadership implies it.
+ */
+export function assertCanMerge(project: ProjectWithCreators, accountId: string): void {
+  if (!hasGroupPermission(project, accountId, 'fusion')) {
+    throw new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet.");
+  }
+}
+
 /** True for the project owner or a `leader` row (CS-16 project-delete gate). Co-leaders are false. */
 export function isGroupLeader(project: ProjectWithCreators, accountId: string): boolean {
   if (project.ownerId === accountId) return true;

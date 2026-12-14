@@ -89,7 +89,7 @@ function buildPrisma(over: Record<string, any> = {}) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     scenarioUpdate: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    assetVersion: { findUnique: jest.fn().mockResolvedValue(null) },
+    assetVersion: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
     media: { findUnique: jest.fn().mockResolvedValue(null) },
     scenarioComment: {
       create: jest.fn().mockImplementation(({ data }: any) =>
@@ -143,6 +143,14 @@ describe('ScenarioDocumentsService.getDocument', () => {
   });
 
   // Feedback round 2 (2026-09-01) — members ride along for the comment-card « Assignée à » picker.
+  // CS-19 — the editor words its version button on this: « Proposer » without « Fusion ».
+  it('canMerge says whether the viewer holds « Fusion »', async () => {
+    const prisma = buildPrisma();
+    const { service } = makeService(prisma);
+    expect((await service.getDocument('acc-me', 'page-1')).canMerge).toBe(true);
+    expect((await service.getDocument('acc-yuki', 'page-1')).canMerge).toBe(false);
+  });
+
   it('ships the project members (owner included, deduped)', async () => {
     const prisma = buildPrisma();
     const { service } = makeService(prisma);
@@ -469,7 +477,7 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
   // advanced the head; a re-click without edits must be a no-op).
   function withHtmlHead(prisma: any, headHtml: string) {
     prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.html', currentVersion: 3 } });
-    prisma.assetVersion.findUnique.mockResolvedValue({ mediaId: 'media-head' });
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 3, status: 'integree', mediaId: 'media-head' });
     prisma.media.findUnique.mockResolvedValue({ bucketKey: 'k-head', contentType: 'text/html' });
     return { getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from(headHtml, 'utf8')) };
   }
@@ -496,7 +504,7 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
   it('skips the dedupe guard when the head version media is not text/html (imported .docx head)', async () => {
     const prisma = buildPrisma();
     prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.docx', currentVersion: 3 } });
-    prisma.assetVersion.findUnique.mockResolvedValue({ mediaId: 'media-head' });
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 3, status: 'integree', mediaId: 'media-head' });
     prisma.media.findUnique.mockResolvedValue({ bucketKey: 'k-head', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     const s3 = { getObjectBuffer: jest.fn() };
     const { service, assets } = makeService(prisma, { s3 });
@@ -541,6 +549,23 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
     const { service } = makeService(prisma, { s3, assets });
     await service.snapshotVersion('acc-me', 'page-1', { html: '<p>same</p>' });
     expect(prisma.scenarioDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  // CS-19 — a member without « Fusion » versions as a proposal; the head stays put, so the dedupe guard
+  // must also compare against their own pending proposal, or every re-click stacks an identical one.
+  it('compares against the caller’s own newer pending proposal, and says it is still proposed', async () => {
+    const prisma = buildPrisma();
+    const s3 = withHtmlHead(prisma, '<p>proposed</p>');
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 5, status: 'proposee', mediaId: 'media-prop' });
+    const assets = { getAssetItem: jest.fn().mockResolvedValue({ id: 'asset-1', currentVersion: 3 }), addVersion: jest.fn() };
+    const { service } = makeService(prisma, { s3, assets });
+    const res = await service.snapshotVersion('acc-yuki', 'page-1', { html: '<p>proposed</p>' });
+    expect(prisma.assetVersion.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { assetId: 'asset-1', OR: [{ version: 3 }, { status: 'proposee', authorId: 'acc-yuki' }] },
+      orderBy: { version: 'desc' },
+    }));
+    expect(assets.addVersion).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ currentVersion: 3, proposedVersion: 5 });
   });
 
   it('omits the note key when none is given (no empty note)', async () => {
@@ -1022,6 +1047,7 @@ describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
     const { service, assets } = makeService(prisma);
     const res = await service.getChapterScenario('acc-reader', 'chap-2');
     expect(res.asset).toBeNull();
+    expect(res.canMerge).toBe(false); // CS-19: no « Fusion » either
     expect(assets.createAsset).not.toHaveBeenCalled();
     expect(prisma.scenarioDocument.create).not.toHaveBeenCalled();
   });

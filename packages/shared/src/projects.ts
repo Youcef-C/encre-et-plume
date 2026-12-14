@@ -382,7 +382,15 @@ export interface ProjectWorkspaceResponse {
   reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
-  viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean; isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */ };
+  viewer: {
+    isMember: boolean;
+    isOwner: boolean;
+    canWrite: boolean;
+    canManage: boolean;
+    isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */;
+    /** CS-19 — the viewer holds « Fusion »: integrates / rejects proposed versions, picks the active one. */
+    canMerge?: boolean;
+  };
   // ── Studio 5C « La fiche publique » (the server always sends these; optional for old fixtures) ──
   altTitle?: string | null;
   rhythm?: string | null; // a PROJECT_RHYTHMS label
