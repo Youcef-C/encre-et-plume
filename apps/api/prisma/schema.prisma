@@ -2015,7 +2015,7 @@ model Appeal {
   userId         String?  @db.Uuid // SetNull: the record survives a hard account delete
   user           Account? @relation("AppealUser", fields: [userId], references: [id], onDelete: SetNull)
   message        String
-  status         String   @default("pending") // pending | upheld | reduced | lifted
+  status         String   @default("pending") // pending | upheld | reduced | lifted | closed (the sanction had already ended)
   decidedById    String?  @db.Uuid
   decidedBy      Account? @relation("AppealDecider", fields: [decidedById], references: [id], onDelete: SetNull)
   decisionNote   String?

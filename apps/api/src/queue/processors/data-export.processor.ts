@@ -110,7 +110,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  sanctions.json : les sanctions sur votre compte (motif, dates, levée)',
         '  appeals.json : vos appels contre ces sanctions, avec la réponse reçue',
         '',
-        // seam: future files (works, chapters, messages, action-log, AD-6 sanctions) added as their
+        // seam: future files (works, chapters, messages, action-log) added as their
         // epics land — no placeholders emitted.
       ].join('\n');
 

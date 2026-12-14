@@ -7,6 +7,7 @@ import { APPEAL_STATUS_LABEL, SANCTION_REASON_MAX, type AdminSanctionDto, type A
 import { getUserSanctions, liftSanction } from '../../lib/api';
 import { fmtDateTime, levelWithDuration } from '../../lib/sanctions';
 import { useFetchState } from '../../lib/useFetchState';
+import { useLoadMore } from '../../lib/useLoadMore';
 import { useModalDialog } from '../../lib/useModalDialog';
 import Spinner from '../Spinner';
 
@@ -20,7 +21,7 @@ export default function SanctionHistoryDialog({ user, onClose, onChanged }: { us
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const { state, data, retry } = useFetchState(() => getUserSanctions(user.id), [user.id]);
-  const [more, setMore] = useState<{ items: AdminSanctionDto[]; nextCursor: string | null } | null>(null);
+  const pages = useLoadMore(data, (cursor) => getUserSanctions(user.id, cursor));
   const [lifting, setLifting] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [needReason, setNeedReason] = useState(false);
@@ -37,7 +38,7 @@ export default function SanctionHistoryDialog({ user, onClose, onChanged }: { us
       await liftSanction(id, reason.trim());
       setLifting(null);
       setReason('');
-      setMore(null);
+      pages.reset();
       retry();
       onChanged();
     } catch (err) {
@@ -75,7 +76,7 @@ export default function SanctionHistoryDialog({ user, onClose, onChanged }: { us
           <p style={{ color: 'var(--muted)' }}>Aucune sanction pour ce compte.</p>
         ) : (
           <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {[...data.items, ...(more?.items ?? [])].map((s) => (
+            {pages.items.map((s) => (
               <li key={s.id} style={{ borderTop: '1px solid var(--line)', padding: '12px 0' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', fontWeight: 700, fontSize: 14 }}>
                   <span>{levelWithDuration(s.level, s.startsAt, s.endsAt)}</span>
@@ -126,13 +127,13 @@ export default function SanctionHistoryDialog({ user, onClose, onChanged }: { us
             ))}
           </ol>
         )}
-        {data && (more ? more.nextCursor : data.nextCursor) && (
-          <button
-            type="button"
-            className="ep-btn-secondary"
-            onClick={() => void getUserSanctions(user.id, (more ? more.nextCursor : data.nextCursor)!).then((r) => setMore({ items: [...(more?.items ?? []), ...r.items], nextCursor: r.nextCursor }))}
-            style={{ minHeight: 44, padding: '0 16px', marginTop: 8 }}
-          >
+        {pages.error && (
+          <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13 }}>
+            Impossible de charger la suite.
+          </p>
+        )}
+        {pages.next && (
+          <button type="button" className="ep-btn-secondary" aria-disabled={pages.busy} aria-busy={pages.busy} onClick={() => void pages.loadMore()} style={{ minHeight: 44, padding: '0 16px', marginTop: 8 }}>
             Voir plus
           </button>
         )}

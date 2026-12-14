@@ -122,6 +122,25 @@ describe('the sanctioned person: notice and appeal (AD-13)', () => {
     expect(api.getMySanctions).toHaveBeenLastCalledWith('s1');
     expect(screen.queryByRole('button', { name: 'Voir plus' })).not.toBeInTheDocument();
   });
+
+  it('« Voir plus »: a failed page says so (and can be retried); a double click appends the page once', async () => {
+    const user = userEvent.setup();
+    let release!: (v: unknown) => void;
+    api.getMySanctions
+      .mockResolvedValueOnce({ items: [sanction()], nextCursor: 's1' })
+      .mockRejectedValueOnce({ statusCode: 500, message: 'x' })
+      .mockImplementationOnce(() => new Promise((r) => (release = r)));
+    as(<SanctionsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Voir plus' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de charger la suite.');
+    await user.click(screen.getByRole('button', { name: 'Voir plus' }));
+    await user.click(screen.getByRole('button', { name: 'Voir plus' })); // still in flight: ignored
+    release({ items: [sanction({ id: 's0', reason: 'Ancien motif' })], nextCursor: null });
+    expect(await screen.findByText('Ancien motif')).toBeInTheDocument();
+    expect(screen.getAllByText('Ancien motif')).toHaveLength(1);
+    expect(api.getMySanctions).toHaveBeenCalledTimes(3);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });
 
 describe('staff: appeals queue (AD-13)', () => {
@@ -202,6 +221,17 @@ describe('staff: users console (AD-13)', () => {
     await user.type(within(dialog).getByLabelText('Motif de la levée'), 'Erreur de modération');
     await user.click(within(dialog).getByRole('button', { name: 'Confirmer la levée pour Hugo Meyer' }));
     await waitFor(() => expect(api.liftSanction).toHaveBeenCalledWith('s1', 'Erreur de modération'));
+  });
+
+  it('the history « Voir plus » shows a visible error when the next page fails', async () => {
+    const user = userEvent.setup();
+    api.getAdminUsers.mockResolvedValue(users);
+    api.getUserSanctions.mockResolvedValueOnce({ nextCursor: 's1', items: [{ ...sanction(), actorName: 'Admin', liftedByName: null }] }).mockRejectedValueOnce({ statusCode: 500, message: 'x' });
+    as(<UsersAdmin />, 'admin');
+    await user.click(await screen.findByRole('button', { name: 'Historique des sanctions de Hugo Meyer' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Sanctions de Hugo Meyer' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Voir plus' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Impossible de charger la suite.');
   });
 
   it('the sanction dialog issues a suspension with its duration through the sanctions endpoint', async () => {

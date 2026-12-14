@@ -186,7 +186,7 @@ export async function syncBanFlag(prisma: Pick<PrismaService, 'account'>, redis:
   }
 }
 
-/** Nightly reconciliation (also covers Redis eviction and DB restores): flag every banned account, drop orphan flags. Returns the number of corrections. */
+/** Nightly reconciliation (also covers Redis eviction and DB restores): flag every banned account, drop orphan flags. Returns the number of orphan flags dropped; a Redis error throws. */
 export async function reconcileBanFlags(prisma: Pick<PrismaService, 'account'>, redis: Pick<RedisService, 'setOrThrow' | 'delOrThrow' | 'scanKeys'>): Promise<number> {
   let fixed = 0;
   let cursor: string | undefined;
@@ -203,9 +203,14 @@ export async function reconcileBanFlags(prisma: Pick<PrismaService, 'account'>, 
     for (const k of chunk) {
       const id = k.slice('banned:'.length);
       if (live.has(id)) continue;
-      // Re-read before deleting: a ban committed since the scan above keeps its flag (syncBanFlag sets or clears from the DB).
-      await syncBanFlag(prisma, redis, id);
-      fixed++;
+      // Re-read before deleting: a ban committed since the scan above keeps its flag. Strict ops (not syncBanFlag,
+      // which swallows): a Redis error fails the sweep so the gc reports it. Only a dropped flag counts as a fix.
+      const a = await prisma.account.findUnique({ where: { id }, select: { bannedAt: true } });
+      if (a?.bannedAt) await redis.setOrThrow(k, '1');
+      else {
+        await redis.delOrThrow(k);
+        fixed++;
+      }
     }
   }
   return fixed;
