@@ -48,6 +48,16 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly blocks: BlocksService,
   ) {}
 
+  /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
+  private async reannounceContestResults(): Promise<number> {
+    const due = await this.prisma.contest.findMany({
+      where: { resultsPublishedAt: { lt: new Date(Date.now() - 10 * 60_000) }, resultsAnnouncedAt: null },
+      select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
+    });
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', 'contest-results', { contestId: c.id }, { idempotencyKey: `contest-results-${c.id}` });
+    return due.length;
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -75,6 +85,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
+      { name: 'contest-results', run: () => this.reannounceContestResults() }, // PE-6
     ];
 
     const failed: string[] = [];

@@ -112,7 +112,7 @@ describe('ContestOrganizerService', () => {
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
 
-  it('results need a closed contest and a ranking, queue ONE fan-out job before committing, and are final', async () => {
+  it('results need a closed contest and a visible ranked entry, commit first, then queue ONE fan-out job, and are final', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() })); // still open
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
@@ -121,16 +121,26 @@ describe('ContestOrganizerService', () => {
     prisma.contestEntry.count.mockResolvedValue(0); // nobody ranked
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
     prisma.contestEntry.count.mockResolvedValue(2);
-    // A queue outage aborts with nothing committed, so the call stays retryable.
-    queue.enqueue.mockRejectedValueOnce(new Error('redis down'));
-    await expect(svc.publishResults(actor, 'c1')).rejects.toThrow('redis down');
-    expect(prisma.contest.update).not.toHaveBeenCalled();
+    const order: string[] = [];
+    prisma.contest.update.mockImplementation(async () => void order.push('commit'));
+    queue.enqueue.mockImplementation(async () => void order.push('enqueue'));
     await svc.publishResults(actor, 'c1');
-    expect(queue.enqueue).toHaveBeenLastCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, expect.objectContaining({ idempotencyKey: 'contest-results-c1' }));
-    expect(prisma.contest.update.mock.calls.at(-1)[0].data.resultsPublishedAt).toBeInstanceOf(Date);
+    expect(order).toEqual(['commit', 'enqueue']); // never before the commit: a slow commit cannot make the worker see unpublished results
+    expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, expect.objectContaining({ idempotencyKey: 'contest-results-c1' }));
+    expect(prisma.contestEntry.count.mock.calls.at(-1)[0].where).toMatchObject({ accepted: true, participant: { deletedAt: null }, OR: expect.any(Array) });
     prisma.contest.findFirst.mockResolvedValue({ ...closed, resultsPublishedAt: new Date() });
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
     await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('crash path: results are committed even when the enqueue is lost (the sweep recovers it, resultsAnnouncedAt stays null)', async () => {
+    const { svc, prisma, queue } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date(), endsAt: new Date(Date.now() - DAY) }));
+    prisma.contestEntry.count.mockResolvedValue(1);
+    queue.enqueue.mockRejectedValue(new Error('redis down'));
+    await expect(svc.publishResults(actor, 'c1')).resolves.toBeUndefined();
+    expect(prisma.contest.update.mock.calls.at(-1)[0].data.resultsPublishedAt).toBeInstanceOf(Date);
+    expect(prisma.contest.update.mock.calls.at(-1)[0].data).not.toHaveProperty('resultsAnnouncedAt');
   });
 
   describe('setRanking', () => {
@@ -166,6 +176,14 @@ describe('ContestOrganizerService', () => {
       prisma.contestEntry.count.mockResolvedValue(2);
       prisma.contestEntry.findMany.mockResolvedValue([]);
       await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }, { entryId: 'e2', rank: 1 }] })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('maps a concurrent save losing on the unique index to a French 409', async () => {
+      const { svc, prisma } = open();
+      prisma.contestEntry.count.mockResolvedValue(1);
+      prisma.contestEntry.findMany.mockResolvedValue([]); // the pre-check passed: another save won in between
+      prisma.$transaction.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
+      await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(ConflictException);
     });
 
     it('counts only visible, accepted entries of this contest', async () => {

@@ -41,8 +41,8 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   }
 
   private async contestResults({ contestId }: ContestResultsFanoutJob): Promise<void> {
-    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true } });
-    if (!c?.resultsPublishedAt) return; // the publishing transaction never committed: nothing to announce
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true, resultsAnnouncedAt: true } });
+    if (!c?.resultsPublishedAt || c.resultsAnnouncedAt) return; // not published (or already announced): nothing to do
     for (let cursor: string | undefined; ; ) {
       const batch = await this.prisma.contestEntry.findMany({
         where: { contestId, accepted: true, participant: { deletedAt: null } },
@@ -56,8 +56,10 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
           { idempotencyKey: `contest-results-${e.id}` },
         );
       }
-      if (batch.length < RESULTS_BATCH) return;
+      if (batch.length < RESULTS_BATCH) break;
       cursor = batch[batch.length - 1].id;
     }
+    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
+    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
   }
 }

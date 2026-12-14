@@ -3,7 +3,7 @@
 // PE-6 — one contest for its organizer: state, publish, entries to scout (accept / reject, notes, scores,
 // ranking) and the final « Publier les résultats ». Every action is a server decision that is audited;
 // results publication is explicit, final, and confirmed in two steps.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import type { OrganizerContestDto, OrganizerEntriesResponse, OrganizerEntryDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
@@ -94,6 +94,17 @@ export default function ContestDetailClient({ id }: { id: string }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [ranks, setRanks] = useState<Record<string, string>>({});
+  // The rank the server holds for every entry seen so far; an edit is whatever differs from it. A reload or a filter
+  // change adopts the server ranks but keeps the edits, so unsaved work is never silently discarded.
+  const known = useRef<Record<string, string>>({});
+  const adopt = (rows: OrganizerEntryDto[]) => {
+    const server = Object.fromEntries(rows.map((e) => [e.id, e.rank ? String(e.rank) : '']));
+    setRanks((cur) => {
+      const kept = Object.fromEntries(Object.entries(cur).filter(([k, v]) => k in known.current && v !== known.current[k]));
+      return { ...server, ...kept };
+    });
+    known.current = { ...known.current, ...server };
+  };
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -116,7 +127,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
       }
       setItems(all);
       setCursor(last);
-      setRanks(Object.fromEntries(all.map((e) => [e.id, e.rank ? String(e.rank) : ''])));
+      adopt(all);
       setLoadState('ready');
     } catch {
       setLoadState('error');
@@ -130,7 +141,7 @@ export default function ContestDetailClient({ id }: { id: string }) {
     try {
       const r = await api.getOrganizerContestEntries(id, { type, cursor });
       setItems((cur) => [...cur, ...r.items]);
-      setRanks((cur) => ({ ...Object.fromEntries(r.items.map((e) => [e.id, e.rank ? String(e.rank) : ''])), ...cur }));
+      adopt(r.items);
       setCursor(r.nextCursor);
       setPageCount((n) => n + 1);
     } catch (e) {
@@ -147,10 +158,15 @@ export default function ContestDetailClient({ id }: { id: string }) {
       setError(apiErrorMessage(e));
     }
   }
-  // Only the rows whose rank was edited are sent (null clears one): the rest of the podium, filtered out or not loaded, is untouched.
-  const changed = items.filter((e) => (ranks[e.id] ?? '') !== (e.rank ? String(e.rank) : ''));
-  const saveRanking = () =>
-    run(() => api.rankContestEntries(id, { ranks: changed.map((e) => ({ entryId: e.id, rank: ranks[e.id].trim() ? Number(ranks[e.id]) : null })) }), refresh);
+  // Only edited ranks are sent (null clears one): the rest of the podium, filtered out or not loaded, is untouched.
+  const changed = Object.keys(ranks).filter((k) => ranks[k] !== known.current[k]);
+  const saveRanking = () => {
+    const sent = changed.map((entryId) => ({ entryId, rank: ranks[entryId].trim() ? Number(ranks[entryId]) : null }));
+    return run(() => api.rankContestEntries(id, { ranks: sent }), () => {
+      for (const r of sent) known.current[r.entryId] = r.rank === null ? '' : String(r.rank);
+      refresh();
+    });
+  };
 
   if (contest.state === 'error' || loadState === 'error') {
     return <p role="alert" style={{ padding: 30, textAlign: 'center', color: 'var(--red-text)', fontWeight: 700 }}>Impossible de charger le concours.</p>;

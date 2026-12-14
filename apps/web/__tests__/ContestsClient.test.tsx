@@ -132,4 +132,19 @@ describe('ContestDetailClient (PE-6)', () => {
     await user.click(screen.getByRole('button', { name: 'Illustration' }));
     expect(api.getOrganizerContestEntries).toHaveBeenLastCalledWith('c1', { type: 'illustration', cursor: undefined });
   });
+
+  it('keeps unsaved rank edits when the filter changes', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContest).mockResolvedValue(live());
+    vi.mocked(api.getOrganizerContestEntries).mockResolvedValue({ items: [entry(1)], nextCursor: null });
+    vi.mocked(api.rankContestEntries).mockResolvedValue(undefined);
+    render(<ContestDetailClient id="c1" />);
+    await screen.findByRole('link', { name: 'Titre 1' });
+    await user.type(screen.getByLabelText('Rang'), '1');
+    await user.click(screen.getByRole('button', { name: 'Illustration' }));
+    await screen.findByRole('link', { name: 'Titre 1' });
+    expect(screen.getByLabelText('Rang')).toHaveValue('1');
+    await user.click(screen.getByRole('button', { name: 'Enregistrer le classement' }));
+    expect(api.rankContestEntries).toHaveBeenCalledWith('c1', { ranks: [{ entryId: 'e1', rank: 1 }] });
+  });
 });

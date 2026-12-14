@@ -23,6 +23,7 @@ function makePrisma() {
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ ydocState: null }), update: jest.fn().mockResolvedValue({}) },
     event: tokenModel(), // F-23 B14
     project: tokenModel(), // CS-16 purge scan
+    contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   return prisma;
@@ -290,5 +291,17 @@ describe('MaintenanceProcessor (F-25)', () => {
 
     await expect(processor.process({}, compactionJob)).rejects.toThrow(/doc-bad/);
     expect(prisma.scenarioDocument.update).toHaveBeenCalledTimes(1); // doc-ok still went through
+  });
+
+  it('PE-6 · re-enqueues results that were published (10+ min ago) but never announced', async () => {
+    const enqueue = jest.fn();
+    prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue } as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'gc' } as Job);
+    const where = prisma.contest.findMany.mock.calls[0][0].where;
+    expect(where.resultsAnnouncedAt).toBeNull();
+    expect(where.resultsPublishedAt.lt.getTime()).toBeLessThan(Date.now() - 9 * 60_000);
+    expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, { idempotencyKey: 'contest-results-c1' });
   });
 });

@@ -30,6 +30,7 @@ export interface ContestActor {
   organizerId: string | null;
 }
 
+export const CONTEST_RESULTS_JOB = 'contest-results';
 const COMMENT_MAX = 2000;
 const isOpen = (c: { active: boolean; endsAt: Date | null }) => c.active && (!c.endsAt || c.endsAt > new Date());
 const bad = (m: string) => new BadRequestException(m);
@@ -248,16 +249,22 @@ export class ContestOrganizerService {
       const ok = await this.prisma.contestEntry.count({ where: { id: { in: ids }, contestId: id, accepted: true, ...(await this.visible(a)) } });
       if (ok !== ids.length) throw new NotFoundException('Participation introuvable.');
     }
-    // Ranks must stay unique across the whole contest, not just within this request.
+    // Fast, friendly pre-check across the whole contest. The guarantee is the partial unique index
+    // (contestId, rank): a concurrent save that slips past this check fails with P2002 below.
     const current = await this.prisma.contestEntry.findMany({ where: { contestId: id, rank: { not: null }, id: { notIn: ids } }, select: { rank: true } });
     const taken = [...current.map((e) => e.rank), ...dto.ranks.map((r) => r.rank)].filter((r) => r !== null);
     if (new Set(taken).size !== taken.length) throw bad('Chaque rang ne peut être attribué qu’une fois.');
-    await this.prisma.$transaction(async (tx) => {
-      // Two-phase so a swap of two ranks never trips the unique rank check mid-way.
-      for (const r of dto.ranks) await tx.contestEntry.update({ where: { id: r.entryId }, data: { rank: null } });
-      for (const r of dto.ranks) if (r.rank !== null) await tx.contestEntry.update({ where: { id: r.entryId }, data: { rank: r.rank } });
-      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'ranking', detail: { ranks: dto.ranks } } });
-    });
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        // Two-phase so a swap of two ranks never trips the unique index mid-way.
+        for (const r of dto.ranks) await tx.contestEntry.update({ where: { id: r.entryId }, data: { rank: null } });
+        for (const r of dto.ranks) if (r.rank !== null) await tx.contestEntry.update({ where: { id: r.entryId }, data: { rank: r.rank } });
+        await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'ranking', detail: { ranks: dto.ranks } } });
+      });
+    } catch (e) {
+      if (typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002') throw new ConflictException('Ce rang vient d’être attribué à une autre participation. Rechargez la page.');
+      throw e;
+    }
   }
 
   /** Explicit and final: from here ranking and scores are public (PUB-7) and nothing about entries changes. */
@@ -265,14 +272,20 @@ export class ContestOrganizerService {
     const c = await this.owned(a, id);
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont déjà publiés.');
     if (!c.publishedAt || isOpen(c)) throw bad('Les résultats se publient une fois le concours terminé.');
-    if (!(await this.prisma.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null } } }))) throw bad("Classez au moins une participation avant de publier les résultats.");
-    // ONE fan-out job, queued BEFORE the commit so a queue outage aborts with nothing changed (the call is retryable).
-    // It is delayed and the worker no-ops unless results are published, so a failed commit sends nothing.
-    await this.queue.enqueue('notifications-fanout', 'contest-results', { contestId: id }, { idempotencyKey: `contest-results-${id}`, delayMs: 5000 });
+    if (!(await this.prisma.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null }, ...(await this.visible(a)) } }))) {
+      throw bad("Classez au moins une participation avant de publier les résultats.");
+    }
     await this.prisma.$transaction(async (tx) => {
       await tx.contest.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'results' } });
     });
+    // After the commit, so the worker always sees published results. If this enqueue is lost (Redis down, crash),
+    // `resultsAnnouncedAt` stays null and the nightly maintenance sweep re-enqueues it: the fan-out is never lost.
+    try {
+      await this.queue.enqueue('notifications-fanout', CONTEST_RESULTS_JOB, { contestId: id }, { idempotencyKey: `contest-results-${id}` });
+    } catch {
+      /* recovered by the sweep */
+    }
   }
 
   private async owned(a: ContestActor, id: string): Promise<Row> {

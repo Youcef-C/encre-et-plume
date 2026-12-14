@@ -1095,6 +1095,7 @@ model Contest {
   publicVoting       Boolean        @default(false)
   publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
   contentTypes    String[]  @default([])
@@ -1143,7 +1144,7 @@ model ContestEntry {
   illustrationId String?               @db.Uuid
   illustration   Illustration?         @relation(fields: [illustrationId], references: [id], onDelete: Cascade)
   accepted       Boolean               @default(true) // AD-9 can reject an entry
-  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set
+  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set. PE-6 migration: partial UNIQUE (contestId, rank) WHERE rank IS NOT NULL (not expressible here)
   scores         Json? // AD-9: { criterion: score }, same rule
   createdAt      DateTime              @default(now())
   votes          ContestVote[]
