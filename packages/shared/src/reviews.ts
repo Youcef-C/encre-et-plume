@@ -1,0 +1,43 @@
+// PUB-3 « Avis ». One review per person per work; the aggregates cover the visible reviews only.
+export const REVIEW_TEXT_MAX = 2000;
+export const REVIEWS_PAGE_SIZE = 10;
+
+export interface ReviewDto {
+  id: string;
+  authorId: string | null;
+  authorName: string;
+  authorSlug: string | null;
+  storyRating: number; // 1..5
+  artRating: number; // 1..5
+  text: string; // '' when hidden by moderation
+  hidden: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Aggregates over the visible reviews: global = mean of the two dimensions. */
+export interface ReviewAggregates {
+  global: number;
+  story: number;
+  art: number;
+  count: number;
+}
+
+/** GET /works/:workId/reviews */
+export interface ReviewsResponse extends ReviewAggregates {
+  reviews: ReviewDto[];
+  nextCursor: string | null;
+  /** The viewer's own review (always present when they wrote one, even outside the page). */
+  mine: ReviewDto | null;
+}
+
+/** POST /works/:workId/reviews (create or update the viewer's review). */
+export interface CreateReviewRequest {
+  storyRating: number;
+  artRating: number;
+  text: string;
+}
+
+export interface CreateReviewResponse extends ReviewAggregates {
+  review: ReviewDto;
+}

@@ -46,7 +46,7 @@ const REVIEW_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   storyRating: 4,
   artRating: 5,
   text: 'Superbe.',
-  hidden: false,
+  status: 'visible',
   createdAt: new Date('2026-06-10'),
   ...overrides,
 });
@@ -57,6 +57,7 @@ describe('WorksService', () => {
     work: { findFirst: jest.Mock; update: jest.Mock };
     chapter: { findMany: jest.Mock; count: jest.Mock };
     planche: { findMany: jest.Mock; count: jest.Mock };
+    review: { aggregate: jest.Mock };
   };
   let redis: { get: jest.Mock; set: jest.Mock };
 
@@ -65,6 +66,7 @@ describe('WorksService', () => {
       work: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
       chapter: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       planche: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      review: { aggregate: jest.fn().mockResolvedValue({ _avg: { storyRating: null, artRating: null }, _count: { _all: 0 } }) },
     };
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
     service = new WorksService(prisma as unknown as PrismaService, redis as unknown as RedisService);
@@ -185,19 +187,13 @@ describe('WorksService', () => {
       expect(roman?.proseExcerpt).toBe('La pluie...');
     });
 
-    it('aggregates ratingAvg/ratingStoryAvg/ratingArtAvg/reviewCount from Review rows (overall = mean of per-review (story+art)/2)', async () => {
-      prisma.work.findFirst.mockResolvedValue(
-        WORK_ROW({
-          reviews: [
-            REVIEW_ROW({ id: 'r1', storyRating: 4, artRating: 4 }),
-            REVIEW_ROW({ id: 'r2', storyRating: 5, artRating: 3 }),
-          ],
-        }),
-      );
+    it('aggregates ratingAvg/ratingStoryAvg/ratingArtAvg/reviewCount from the visible reviews only (overall = mean of both dimensions)', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      prisma.review.aggregate.mockResolvedValue({ _avg: { storyRating: 4.5, artRating: 3.5 }, _count: { _all: 2 } });
 
       const result = await service.getWork('lames-de-brume');
 
-      // overall per review: (4+4)/2=4, (5+3)/2=4 -> mean 4
+      expect(prisma.review.aggregate.mock.calls[0][0].where).toMatchObject({ workId: 'w1', status: 'visible' });
       expect(result?.ratingAvg).toBe(4);
       expect(result?.ratingStoryAvg).toBe(4.5);
       expect(result?.ratingArtAvg).toBe(3.5);
@@ -216,13 +212,22 @@ describe('WorksService', () => {
     });
 
     it('a hidden review is still returned with hidden:true and text blanked', async () => {
-      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ reviews: [REVIEW_ROW({ hidden: true, text: 'contenu modéré' })] }));
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ reviews: [REVIEW_ROW({ status: 'hidden', text: 'contenu modéré' })] }));
 
       const result = await service.getWork('lames-de-brume');
 
       expect(result?.reviews).toEqual([
         { id: 'r1', authorName: 'Lea', storyRating: 4, artRating: 5, text: '', hidden: true },
       ]);
+    });
+
+    it('serves only the first page of non-deleted reviews from non-erased authors', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      await service.getWork('lames-de-brume');
+      const reviews = prisma.work.findFirst.mock.calls[0][0].include.reviews;
+      expect(reviews.where.status).toEqual({ in: ['visible', 'hidden'] });
+      expect(reviews.where.OR).toEqual([{ authorId: null }, { author: { deletedAt: null } }]);
+      expect(reviews.take).toBe(10);
     });
 
     it('chapterCount counts published chapters only (publishAt <= now)', async () => {

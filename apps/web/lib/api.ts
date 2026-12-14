@@ -1435,6 +1435,13 @@ import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/
 export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
   request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });
 
+// ─── PUB-3 « Avis » ────────────────────────────────────────────────────────────
+import type { CreateReviewRequest, CreateReviewResponse, ReviewsResponse } from '@encre-et-plume/shared';
+export const listReviews = (workId: string, cursor?: string): Promise<ReviewsResponse> =>
+  request<ReviewsResponse>(`/works/${encodeURIComponent(workId)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const saveReview = (workId: string, body: CreateReviewRequest): Promise<CreateReviewResponse> =>
+  request<CreateReviewResponse>(`/works/${encodeURIComponent(workId)}/reviews`, { method: 'POST', body: JSON.stringify(body) });
+
 // PUB-4: follow a creator (idempotent both ways; the follower is the session account).
 export const followCreator = (creatorId: string): Promise<void> =>
   request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });
