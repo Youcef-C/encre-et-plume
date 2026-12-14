@@ -1546,3 +1546,11 @@ export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
 
 export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
+
+// ─── PE-1 editor space access ─────────────────────────────────────────────────
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+
+export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
+
+export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
+  request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });

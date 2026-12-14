@@ -147,6 +147,8 @@ model Account {
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
   watchlist                  WatchlistItem[] // DR-8: saved "Ma liste" works (reads + remove only; DR-9 owns the add)
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
+  editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
+  editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -1763,4 +1765,27 @@ model CommentHeart {
 
   @@id([commentId, accountId])
   @@index([accountId])
+}
+
+// ── PE-1: editor verification requests ───────────────────────────────────────
+// An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
+// Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
+// At most one pending row per account (partial unique index in the migration).
+model EditorVerificationRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  accountId    String    @db.Uuid
+  account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
+  houseName    String // the maison
+  website      String?
+  message      String?
+  status       String    @default("pending") // pending | approved | rejected
+  createdAt    DateTime  @default(now())
+  decidedAt    DateTime?
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("EditorVerifDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote String?
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt]) // AD-3 queue listing
+  @@index([decidedById])
 }

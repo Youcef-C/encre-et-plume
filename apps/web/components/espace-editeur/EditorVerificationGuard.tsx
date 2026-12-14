@@ -1,0 +1,81 @@
+'use client';
+
+// PE-1: what an editor whose maison is not verified yet sees instead of the space. Never renders the
+// space itself; the API's RolesGuard refuses the data regardless. The request is what AD-3's admin
+// queue lists and decides on.
+import { useState } from 'react';
+import type { ApiError, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+import * as api from '../../lib/api';
+import { useFetchState } from '../../lib/useFetchState';
+
+export default function EditorVerificationGuard() {
+  const access = useFetchState(() => api.getEditorAccess(), []);
+  const [created, setCreated] = useState<EditorVerificationRequestDto | null>(null);
+  const [houseName, setHouseName] = useState('');
+  const [website, setWebsite] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (access.state === 'loading') return <div aria-busy="true" style={{ minHeight: 300 }} />;
+  if (access.state === 'error' || !access.data) {
+    return (
+      <div role="alert" style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
+        <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>403, accès réservé aux éditeurs vérifiés</h1>
+      </div>
+    );
+  }
+
+  const request = created ?? access.data.request;
+  const pending = request?.status === 'pending';
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      setCreated(await api.requestEditorVerification({ houseName, ...(website && { website }), ...(message && { message }) }));
+    } catch (err) {
+      const m = (err as ApiError).message;
+      setError(Array.isArray(m) ? m.join(' ') : m || 'Envoi impossible, réessayez.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <main style={{ maxWidth: 640, margin: '48px auto', padding: '0 20px' }}>
+      <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>Vérification en attente</h1>
+      <p style={{ color: 'var(--muted)', fontSize: 15, marginBottom: 20 }}>
+        L’espace éditeur est réservé aux maisons vérifiées par l’équipe. Votre compte n’est pas encore vérifié.
+      </p>
+
+      {pending ? (
+        <section className="ep-card" role="status" style={{ padding: 18 }}>
+          <b>Demande envoyée</b>
+          <p style={{ margin: '6px 0 0', fontSize: 14, color: 'var(--muted)' }}>
+            {request.houseName} : l’équipe examine votre demande. Vous aurez accès à l’espace dès sa validation.
+          </p>
+        </section>
+      ) : (
+        <form onSubmit={submit} className="ep-card" style={{ padding: 18, display: 'grid', gap: 12 }}>
+          {request?.status === 'rejected' && (
+            <p role="status" style={{ margin: 0, fontSize: 14 }}>
+              Votre dernière demande a été refusée{request.decisionNote ? ` : ${request.decisionNote}` : ''}. Vous pouvez en envoyer une nouvelle.
+            </p>
+          )}
+          <label className="ep-label" htmlFor="ev-house">Nom de la maison d’édition</label>
+          <input id="ev-house" className="ep-input" required maxLength={120} value={houseName} onChange={(e) => setHouseName(e.target.value)} />
+          <label className="ep-label" htmlFor="ev-site">Site web (facultatif)</label>
+          <input id="ev-site" className="ep-input" type="url" placeholder="https://" maxLength={300} value={website} onChange={(e) => setWebsite(e.target.value)} />
+          <label className="ep-label" htmlFor="ev-msg">Message pour l’équipe (facultatif)</label>
+          <textarea id="ev-msg" className="ep-input" rows={4} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} />
+          {error && <p role="alert" style={{ margin: 0, color: 'var(--danger)', fontSize: 13 }}>{error}</p>}
+          <button type="submit" className="ep-btn-primary" disabled={busy || !houseName.trim()} style={{ minHeight: 44, padding: '10px 20px' }}>
+            Demander la vérification
+          </button>
+        </form>
+      )}
+    </main>
+  );
+}
