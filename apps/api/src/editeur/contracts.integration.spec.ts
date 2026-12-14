@@ -1,0 +1,111 @@
+/**
+ * PE-4 against a REAL Postgres: the partial unique index (one open proposal per pair), the conditional
+ * status update and the append-only history cannot be proven with a mocked Prisma.
+ * Skips when the database is unreachable. The E&P database is on :5436; never point this at :5433.
+ */
+import { randomUUID } from 'node:crypto';
+import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { PrismaClient } from '@prisma/client';
+
+process.env['DATABASE_URL'] = (
+  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
+).replace('localhost:5433', 'localhost:5436');
+
+import { ContractsService } from './contracts.service';
+import { TalentsService } from './talents.service';
+
+const prisma = new PrismaClient();
+const tag = randomUUID().slice(0, 8);
+let dbAvailable = false;
+const accountIds: string[] = [];
+let workId = '';
+let editorId = '';
+let otherEditorId = '';
+let talentId = '';
+const notifications = { create: jest.fn().mockResolvedValue(null) };
+const messages = { createConversation: jest.fn().mockResolvedValue({ id: 'conv' }), sendMessage: jest.fn().mockResolvedValue({}) };
+const service = () => new ContractsService(prisma as never, new TalentsService(prisma as never), notifications as never, messages as never);
+const terms = { scope: 'Les Marées, tomes 1 à 3', contractType: 'edition' as const, amountCents: 300000, royaltyPct: 8.5, message: null };
+
+async function account(k: string, extra: Record<string, unknown> = {}) {
+  const a = await prisma.account.create({
+    data: { displayName: `PE-4 ${k}`, email: `pe4-${tag}-${k}@example.test`, passwordHash: 'x', profileSlug: `pe4-${tag}-${k}`, ...extra },
+  });
+  accountIds.push(a.id);
+  return a.id;
+}
+
+beforeAll(async () => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    dbAvailable = true;
+  } catch {
+    console.warn('contracts.integration: database unreachable, skipping');
+    return;
+  }
+  editorId = await account('editor', { role: 'editor', verified: true });
+  otherEditorId = await account('other-editor', { role: 'editor', verified: true });
+  const reader = await account('reader');
+  talentId = await account('talent');
+  await prisma.profile.create({ data: { accountId: talentId, creatorRoles: ['dessinateur'] } });
+  workId = (await prisma.work.create({
+    data: { slug: `pe4-${tag}-w`, title: 'PE-4', genre: 'Seinen', publishedAt: new Date(), audienceRating: 'Tous publics' },
+  })).id;
+  await prisma.workCreator.create({ data: { workId, accountId: talentId, role: 'dessinateur' } });
+  await prisma.follow.create({ data: { followerId: reader, creatorId: talentId } });
+  await prisma.editorVerificationRequest.create({
+    data: { accountId: editorId, houseName: 'Maison PE-4', status: 'approved', decidedAt: new Date() },
+  });
+}, 30000);
+
+afterAll(async () => {
+  if (dbAvailable) {
+    const contracts = { OR: [{ editorId: { in: accountIds } }, { talentId: { in: accountIds } }] };
+    await prisma.contractEvent.deleteMany({ where: { contract: contracts } });
+    await prisma.contractProposal.deleteMany({ where: contracts });
+    await prisma.editorVerificationRequest.deleteMany({ where: { accountId: { in: accountIds } } });
+    await prisma.follow.deleteMany({ where: { creatorId: { in: accountIds } } });
+    await prisma.workCreator.deleteMany({ where: { workId } });
+    await prisma.work.deleteMany({ where: { id: workId } });
+    await prisma.profile.deleteMany({ where: { accountId: { in: accountIds } } });
+    await prisma.account.deleteMany({ where: { id: { in: accountIds } } });
+  }
+  await prisma.$disconnect();
+});
+
+it('runs the whole lifecycle with one open proposal per pair and a full who/when history', async () => {
+  if (!dbAvailable) return;
+  const svc = service();
+  const c = await svc.propose(editorId, { talentId, terms });
+  expect(c).toMatchObject({ houseName: 'Maison PE-4', status: 'proposed', terms: { royaltyPct: 8.5 } });
+  // the partial unique index: a second OPEN proposal to the same talent is refused
+  await expect(svc.propose(editorId, { talentId, terms })).rejects.toBeInstanceOf(ConflictException);
+  // another verified editor may still propose to the same talent
+  const other = await svc.propose(otherEditorId, { talentId, terms });
+
+  // off the path, wrong side, wrong party
+  await expect(svc.transition(c.id, talentId, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
+  await expect(svc.transition(c.id, otherEditorId, 'editor', 'declined')).rejects.toBeInstanceOf(NotFoundException);
+  await svc.transition(c.id, talentId, 'talent', 'negotiation');
+  await expect(svc.transition(c.id, editorId, 'editor', 'signed')).rejects.toBeInstanceOf(ForbiddenException);
+  const signed = await svc.transition(c.id, talentId, 'talent', 'signed');
+  expect(signed.signedAt).not.toBeNull();
+
+  const stored = await prisma.contractProposal.findUniqueOrThrow({ where: { id: c.id }, include: { events: { orderBy: { at: 'asc' } } } });
+  expect(stored.status).toBe('signed');
+  expect(stored.signedAt).not.toBeNull();
+  expect(stored.events.map((e) => [e.status, e.actorId === editorId ? 'editor' : 'talent'])).toEqual([
+    ['proposed', 'editor'], ['negotiation', 'talent'], ['signed', 'talent'],
+  ]);
+  // terminal: nothing moves a signed contract
+  await expect(svc.transition(c.id, talentId, 'talent', 'declined')).rejects.toBeInstanceOf(ConflictException);
+
+  // the pair is free again once the first proposal is closed; the editor can withdraw the new one
+  const again = await svc.propose(editorId, { talentId, terms });
+  await svc.transition(again.id, editorId, 'editor', 'declined');
+  await svc.transition(other.id, talentId, 'talent', 'declined');
+
+  const mine = await svc.list('talent', talentId);
+  expect(mine.items.map((i) => i.status).sort()).toEqual(['declined', 'declined', 'signed']);
+  expect((await svc.list('editor', otherEditorId)).items.map((i) => i.id)).toEqual([other.id]);
+});

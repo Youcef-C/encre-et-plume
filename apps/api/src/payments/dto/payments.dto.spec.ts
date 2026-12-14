@@ -1,6 +1,16 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { CreateFundingGoalDto, UpdateFundingGoalDto, CreateSubscriptionDto, CreateSupportTierDto, SupportTiersQueryDto, UpdateSupportTierDto } from './payments.dto';
+import {
+  CreateDonationDto,
+  CreateFundingGoalDto,
+  CreateSubscriptionDto,
+  CreateSupportTierDto,
+  DonationsQueryDto,
+  SupportTiersQueryDto,
+  ThankDonationDto,
+  UpdateFundingGoalDto,
+  UpdateSupportTierDto,
+} from './payments.dto';
 
 /** Every message a constraint can answer, for a payload that breaks all of them. */
 async function messages(cls: new () => object, payload: object): Promise<string[]> {
@@ -8,7 +18,7 @@ async function messages(cls: new () => object, payload: object): Promise<string[
   return errors.flatMap((e) => Object.values(e.constraints ?? {}));
 }
 
-const BROKEN = { scope: 'work', scopeId: 'x', tierId: 'y', id: 'z', name: 42, priceCents: 'cher', perks: 'tout', popular: 'oui', order: 'premier', title: 42, description: 7, targetCents: 'beaucoup' };
+const BROKEN = { scope: 'work', scopeId: 'x', tierId: 'y', id: 'z', name: 42, priceCents: 'cher', perks: 'tout', popular: 'oui', order: 'premier', title: 42, description: 7, targetCents: 'beaucoup', amountCents: 'dix', message: 42, cursor: 'apres' };
 
 describe('payments DTOs answer in French (shown as-is by the support UI)', () => {
   it.each([
@@ -18,9 +28,39 @@ describe('payments DTOs answer in French (shown as-is by the support UI)', () =>
     ['SupportTiersQueryDto', SupportTiersQueryDto],
     ['CreateFundingGoalDto', CreateFundingGoalDto],
     ['UpdateFundingGoalDto', UpdateFundingGoalDto],
+    ['CreateDonationDto', CreateDonationDto],
+    ['DonationsQueryDto', DonationsQueryDto],
+    ['ThankDonationDto', ThankDonationDto],
   ])('%s: no class-validator English default', async (_name, cls) => {
     const all = await messages(cls as new () => object, BROKEN);
     expect(all.length).toBeGreaterThan(0);
     for (const m of all) expect(m).not.toMatch(/\b(must|should|be a|longer|shorter|array|boolean|string|integer|UUID|one of)\b/i);
+  });
+});
+
+describe('MR-3 donation amounts and messages (server-side bounds)', () => {
+  const ok = { scope: 'project', scopeId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', amountCents: 2000 };
+
+  it('whole euros from 1 € to 500 €; the message is optional', async () => {
+    expect(await messages(CreateDonationDto, ok)).toEqual([]);
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: 100, message: 'Merci !' })).toEqual([]);
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: 50_000 })).toEqual([]);
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: 0 })).toContain('Le don minimum est de 1 €.');
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: -500 })).toContain('Le don minimum est de 1 €.');
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: 50_100 })).toContain('Le don ne peut pas dépasser 500 €.');
+    expect(await messages(CreateDonationDto, { ...ok, amountCents: 1250 })).toContain('Le don se fait en euros entiers.');
+  });
+
+  it('a message of at most 500 characters; thanks need a non-empty body', async () => {
+    expect(await messages(CreateDonationDto, { ...ok, message: 'x'.repeat(501) })).toContain('Le message ne peut pas dépasser 500 caractères.');
+    expect(await messages(ThankDonationDto, { message: '' })).toContain('Écrivez votre message de remerciement.');
+    expect(await messages(ThankDonationDto, { message: 'x'.repeat(4001) })).toContain('Le message ne peut pas dépasser 4000 caractères.');
+    expect(await messages(ThankDonationDto, { message: 'Merci beaucoup !' })).toEqual([]);
+  });
+
+  it('the list query: no filter, or a scope with its id, and an optional cursor', async () => {
+    expect(await messages(DonationsQueryDto, {})).toEqual([]);
+    expect(await messages(DonationsQueryDto, { scope: 'profile', id: ok.scopeId, cursor: ok.scopeId })).toEqual([]);
+    expect((await messages(DonationsQueryDto, { scope: 'profile' })).length).toBeGreaterThan(0);
   });
 });

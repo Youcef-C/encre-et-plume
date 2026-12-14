@@ -615,6 +615,23 @@ const SUPPORT_SUBSCRIPTIONS = [
   { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
 ];
 
+// MR-3 « Soutien libre »: paid one-off donations, each with its Earning against the split in force (Camille
+// Roux 100 % on « Lames de Brume », Yuki Moreau 100 % on her profile), so the « Dons » tab and MR-5 agree.
+// No emoji in the messages (the prototype's ☕ / 🙌 are dropped, CLAUDE.md).
+const DONATIONS = [
+  { id: '00000000-0000-7000-8000-000000001821', donorSlug: 'mc1-lea-b', scope: 'project', target: 'lames-de-brume', amountCents: 2000, hoursAgo: 5,
+    message: 'La planche de la pluie au chapitre 2 est sublime, continue !' },
+  { id: '00000000-0000-7000-8000-000000001822', donorSlug: 'mc1-noe-p', scope: 'project', target: 'lames-de-brume', amountCents: 5000, hoursAgo: 26, thanked: true,
+    message: "Pour un café et beaucoup d'encre." },
+  { id: '00000000-0000-7000-8000-000000001823', donorSlug: 'mc1-diego-s', scope: 'project', target: 'lames-de-brume', amountCents: 800, hoursAgo: 50,
+    message: 'Hâte du prochain chapitre !' },
+  { id: '00000000-0000-7000-8000-000000001824', donorSlug: 'mc1-sora-t', scope: 'project', target: 'lames-de-brume', amountCents: 1500, hoursAgo: 74,
+    message: "Merci pour le making-of, c'est passionnant." },
+  { id: '00000000-0000-7000-8000-000000001825', donorSlug: 'mc1-marta-l', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 1000, hoursAgo: 98,
+    message: "Tes timelapses m'aident à progresser, merci !" },
+  { id: '00000000-0000-7000-8000-000000001826', donorSlug: 'mc1-theo-m', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 500, hoursAgo: 220, message: null },
+];
+
 // MC-2: a loginable creator with an EMPTY tag/genre profile — exercises the minimum-data guard
 // (GET /matches/suggestions → { items: [], incompleteProfile: true }, "Complétez votre profil…").
 const MC2_SPARSE_ACCOUNT = {
@@ -1252,6 +1269,18 @@ async function main() {
     });
   }
 
+  // DR-15: « Mes séries » of the calendar = the favorites' works, followed for their releases too.
+  for (const f of FAVORITES) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: f.accountSlug } });
+    const work = await prisma.work.findUnique({ where: { slug: f.workSlug } });
+    if (!account || !work) continue;
+    await prisma.releaseFollow.upsert({
+      where: { accountId_workId: { accountId: account.id, workId: work.id } },
+      create: { accountId: account.id, workId: work.id },
+      update: {},
+    });
+  }
+
   // DR-11: reading-history/resume fixtures — upsert on the model's own unique key so reseeding
   // never accumulates duplicates or clobbers other accounts' progress.
   for (const rp of READING_PROGRESS) {
@@ -1495,6 +1524,37 @@ async function main() {
     }
   }
 
+  // MR-3: paid donations + their earnings (see DONATIONS). Idempotent: fixed ids, upserts; the scope's
+  // version 1 split is reused (created here for Yuki's profile, by the MR-1 block for the work).
+  {
+    const HOUR_MS = 3600 * 1000;
+    for (const d of DONATIONS) {
+      const scopeId =
+        d.scope === 'project'
+          ? (await prisma.work.findUnique({ where: { slug: d.target }, select: { id: true } }))?.id
+          : (await prisma.account.findUnique({ where: { profileSlug: d.target }, select: { id: true } }))?.id;
+      const donor = await prisma.account.findUnique({ where: { profileSlug: d.donorSlug }, select: { id: true } });
+      const owner = d.scope === 'project'
+        ? (await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } }))?.id
+        : scopeId;
+      if (!scopeId || !donor || !owner) continue;
+      const split = await prisma.revenueSplit.upsert({
+        where: { scope_scopeId_version: { scope: d.scope, scopeId, version: 1 } },
+        create: { scope: d.scope, scopeId, version: 1, shares: [{ accountId: owner, pct: 100 }] },
+        update: {},
+      });
+      const paidAt = new Date(Date.now() - d.hoursAgo * HOUR_MS);
+      const providerRef = `pi_seed_${d.id.slice(-4)}`;
+      const data = {
+        donorId: donor.id, scope: d.scope, scopeId, amountCents: d.amountCents, message: d.message, status: 'paid',
+        providerRef, paidAt, thankedAt: d.thanked ? new Date(paidAt.getTime() + 2 * HOUR_MS) : null, createdAt: paidAt,
+      };
+      await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: data });
+      const earning = { kind: 'donation', scope: d.scope, scopeId, amountCents: d.amountCents, currency: 'eur', earnedAt: paidAt, donationId: d.id, splitId: split.id };
+      await prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: {} });
+    }
+  }
+
   // DR-9: pre-active chapter/illustration Reaction fixtures — upsert on the model's own unique key
   // so reseeding never accumulates duplicates.
   for (const r of REACTIONS) {
@@ -1610,6 +1670,36 @@ async function seedEditorAccounts() {
     const creator = await prisma.account.findUnique({ where: { profileSlug: creatorSlug }, select: { id: true } });
     const followers = await prisma.account.findMany({ where: { profileSlug: { in: followerSlugs } }, select: { id: true } });
     if (creator) await prisma.follow.createMany({ data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id, createdAt: new Date(Date.now() - ago * day) })), skipDuplicates: true });
+  }
+
+  // PE-4: Maison Tsubaki's proposals, one in negotiation and one signed, each with its who/when history.
+  // Idempotent: skipped once the house has a proposal for that talent.
+  if (!tsubaki) return;
+  const contracts = [
+    {
+      talentSlug: 'dr1-yuki-moreau', scope: 'Lames de Brume, édition papier des tomes 1 et 2', contractType: 'edition', amountCents: 400000, royaltyBps: 800,
+      message: 'Votre trait sur Lames de Brume correspond à notre nouvelle collection seinen. Nous aimerions en publier une édition papier en librairie.',
+      steps: [['proposed', 'editor', 12], ['negotiation', 'talent', 9]],
+    },
+    {
+      talentSlug: 'dr1-camille-roux', scope: 'Vertige, scénario d\'un tome inédit', contractType: 'commande', amountCents: 250000, royaltyBps: null,
+      message: 'Nous cherchons une plume pour un tome inédit de Vertige, à paraître au printemps.',
+      steps: [['proposed', 'editor', 30], ['negotiation', 'editor', 25], ['signed', 'talent', 20]],
+    },
+  ];
+  for (const c of contracts) {
+    const talent = await prisma.account.findUnique({ where: { profileSlug: c.talentSlug }, select: { id: true } });
+    if (!talent || (await prisma.contractProposal.findFirst({ where: { editorId: tsubaki.id, talentId: talent.id }, select: { id: true } }))) continue;
+    const at = (ago) => new Date(Date.now() - ago * day);
+    const [last] = c.steps.slice(-1);
+    await prisma.contractProposal.create({
+      data: {
+        editorId: tsubaki.id, talentId: talent.id, houseName: 'Maison Tsubaki', scope: c.scope, contractType: c.contractType,
+        amountCents: c.amountCents, royaltyBps: c.royaltyBps, message: c.message, status: last[0],
+        createdAt: at(c.steps[0][2]), signedAt: last[0] === 'signed' ? at(last[2]) : null,
+        events: { create: c.steps.map(([status, side, ago]) => ({ status, actorId: side === 'editor' ? tsubaki.id : talent.id, at: at(ago) })) },
+      },
+    });
   }
 }
 

@@ -1,0 +1,140 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AccountSummary, ContractDto, ContractsResponse } from '@encre-et-plume/shared';
+import { SessionContext } from '../lib/session';
+
+vi.mock('../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/api')>()),
+  getEditorContracts: vi.fn(),
+  moveEditorContract: vi.fn(),
+  getMyContracts: vi.fn(),
+  moveMyContract: vi.fn(),
+}));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+
+import * as api from '../lib/api';
+import ContractsClient from '../components/contrats/ContractsClient';
+
+const contract = (over: Partial<ContractDto> = {}): ContractDto => ({
+  id: 'c1',
+  houseName: 'Maison Kodama',
+  editor: { id: 'ed', name: 'Kana Ito', slug: 'kana-ito', avatar: null },
+  talent: { id: 'ta', name: 'Yuki Moreau', slug: 'yuki-moreau', avatar: null },
+  terms: { scope: 'Les Marées, tomes 1 à 3', contractType: 'edition', amountCents: 300000, royaltyPct: 8.5, message: 'Votre trait nous parle.' },
+  status: 'proposed',
+  createdAt: '2026-12-01T10:00:00.000Z',
+  signedAt: null,
+  history: [{ status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor' }],
+  ...over,
+});
+const page = (items: ContractDto[]): ContractsResponse => ({ items, total: items.length, page: 1, pageSize: 20 });
+const me = { id: 'ta', displayName: 'Yuki Moreau', role: 'utilisateur' } as AccountSummary;
+const renderTalent = (account: AccountSummary | null = me) =>
+  render(
+    <SessionContext.Provider value={{ account, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+      <ContractsClient side="talent" />
+    </SessionContext.Provider>,
+  );
+
+beforeEach(() => vi.clearAllMocks());
+
+describe('ContractsClient, editor side (PE-4)', () => {
+  it('tracks each proposal: talent, terms, a text status badge and the who/when history', async () => {
+    vi.mocked(api.getEditorContracts).mockResolvedValue(page([contract()]));
+    render(<ContractsClient side="editor" />);
+    const row = (await screen.findByRole('link', { name: 'Yuki Moreau' })).closest('li')!;
+    expect(screen.getByRole('heading', { name: 'Contrats proposés' })).toBeInTheDocument();
+    expect(within(row).getByText('Proposé')).toBeInTheDocument();
+    expect(within(row).getByText("Contrat d'édition")).toBeInTheDocument();
+    expect(within(row).getByText('Les Marées, tomes 1 à 3')).toBeInTheDocument();
+    expect(within(row).getByText(/3\s000 €/)).toBeInTheDocument();
+    expect(within(row).getByText('8,5 %')).toBeInTheDocument();
+    const history = within(row).getByRole('list', { name: 'Historique' });
+    expect(history).toHaveTextContent('Proposé le 1 déc. 2026 par Maison Kodama');
+    expect(row.textContent ?? '').not.toMatch(/[—·]/);
+  });
+
+  it('offers only the editor moves: negotiation and a two-step withdraw, never « Signer »', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getEditorContracts).mockResolvedValue(page([contract()]));
+    vi.mocked(api.moveEditorContract).mockResolvedValue(
+      contract({ status: 'declined', history: [...contract().history, { status: 'declined', at: '2026-12-02T10:00:00.000Z', side: 'editor' }] }),
+    );
+    render(<ContractsClient side="editor" />);
+    await screen.findByRole('link', { name: 'Yuki Moreau' });
+    expect(screen.getByRole('button', { name: 'Passer en négociation' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Signer/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Retirer la proposition' }));
+    expect(api.moveEditorContract).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirmer le retrait' }));
+    expect(api.moveEditorContract).toHaveBeenCalledWith('c1', 'declined');
+    expect(await screen.findByText('Refusé')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Passer en négociation' })).not.toBeInTheDocument();
+  });
+
+  it('empty state', async () => {
+    vi.mocked(api.getEditorContracts).mockResolvedValue(page([]));
+    render(<ContractsClient side="editor" />);
+    expect(await screen.findByText(/Aucune proposition pour l'instant/)).toBeInTheDocument();
+  });
+
+  it('terminal error offers a retry', async () => {
+    vi.mocked(api.getEditorContracts).mockRejectedValueOnce({ statusCode: 403, message: 'Interdit' }).mockResolvedValue(page([contract()]));
+    render(<ContractsClient side="editor" />);
+    expect(await screen.findByText('Impossible de charger les contrats.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Réessayer' }));
+    expect(await screen.findByRole('link', { name: 'Yuki Moreau' })).toBeInTheDocument();
+  });
+});
+
+describe('ContractsClient, talent side (PE-4)', () => {
+  it('shows the house and the editor message, and lets the talent negotiate or refuse a fresh proposal', async () => {
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([contract()]));
+    renderTalent();
+    const row = (await screen.findByText('Maison Kodama')).closest('li')!;
+    expect(screen.getByRole('heading', { name: 'Mes contrats' })).toBeInTheDocument();
+    expect(within(row).getByText('Votre trait nous parle.')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Négocier' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Refuser' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: /Signer/ })).not.toBeInTheDocument();
+  });
+
+  it('signs in negotiation through a confirmation step, then reads « Signé »', async () => {
+    const user = userEvent.setup();
+    const neg = contract({ status: 'negotiation', history: [...contract().history, { status: 'negotiation', at: '2026-12-02T10:00:00.000Z', side: 'talent' }] });
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([neg]));
+    vi.mocked(api.moveMyContract).mockResolvedValue({
+      ...neg, status: 'signed', signedAt: '2026-12-03T10:00:00.000Z',
+      history: [...neg.history, { status: 'signed', at: '2026-12-03T10:00:00.000Z', side: 'talent' }],
+    });
+    renderTalent();
+    expect(await screen.findByRole('list', { name: 'Historique' })).toHaveTextContent('En négociation le 2 déc. 2026 par Yuki Moreau');
+    await user.click(screen.getByRole('button', { name: 'Signer' }));
+    expect(api.moveMyContract).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirmer la signature' }));
+    expect(api.moveMyContract).toHaveBeenCalledWith('c1', 'signed');
+    expect(await screen.findByText('Signé')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refuser' })).not.toBeInTheDocument();
+  });
+
+  it('a refused move shows the server reason and keeps the row as it was', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([contract()]));
+    vi.mocked(api.moveMyContract).mockRejectedValue({ statusCode: 409, message: 'La proposition vient de changer. Rechargez la page.' });
+    renderTalent();
+    await user.click(await screen.findByRole('button', { name: 'Négocier' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('La proposition vient de changer. Rechargez la page.');
+    expect(screen.getByText('Proposé')).toBeInTheDocument();
+  });
+
+  it('asks a signed-out visitor to sign in, without calling the API', async () => {
+    renderTalent(null);
+    expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/connexion?redirect=/contrats');
+    expect(api.getMyContracts).not.toHaveBeenCalled();
+  });
+});

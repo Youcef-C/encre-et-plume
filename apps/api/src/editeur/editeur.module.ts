@@ -7,15 +7,19 @@ import { TalentsService } from './talents.service';
 import { EditorAccountsAdminController } from './editor-accounts-admin.controller';
 import { EditorAccountsAdminService } from './editor-accounts-admin.service';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { MessagingModule } from '../messaging/messaging.module';
+import { ContractsService } from './contracts.service';
+import { MyContractsController } from './my-contracts.controller';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 
-/** PE-1 editor space access (verification request); AD-3 adds the admin queue that decides on them. */
+/** PE-1 editor space access (verification request); AD-3 adds the admin queue that decides on them; PE-4 the
+ *  contract proposals (MessagingModule: a proposal is also posted in the pair's MC-9 conversation). */
 @Module({
-  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule],
-  controllers: [EditeurController, EditorAccountsAdminController],
-  providers: [EditeurService, TalentsService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule],
+  controllers: [EditeurController, EditorAccountsAdminController, MyContractsController],
+  providers: [EditeurService, TalentsService, ContractsService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
 })
 export class EditeurModule {}

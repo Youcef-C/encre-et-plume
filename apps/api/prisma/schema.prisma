@@ -50,7 +50,10 @@ enum NotifType {
   contest // PUB-7: your contest entry was received
   review // PUB-3: a new review on your work
   editor_verification // AD-3: decision on your editor-account verification
+  contract // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
+  contract_reply // PE-4: the talent answered your contract proposal
   moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
+  donation // MR-3: someone sent you a one-off donation
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -151,6 +154,7 @@ model Account {
   twoFactor                  TwoFactorCredential? // F-18: TOTP credential (optional; 1-to-1)
   emailChangeTokens          EmailChangeToken[] // F-18: pending email-change requests
   workCredits                WorkCreator[] // DR-3: works this account is credited on
+  releaseFollows             ReleaseFollow[] // DR-15
   favorites                  Favorite[] // DR-4: favorited works (reads only; DR-9 owns the toggle write)
   readingProgress            ReadingProgress[] // DR-4: per-chapter reading position (feeds DR-8)
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
@@ -160,6 +164,9 @@ model Account {
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
+  contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
+  contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
+  contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -204,6 +211,7 @@ model Account {
   moderationActions          ModerationAction[]        @relation("ModerationActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
+  donations                  Donation[] // MR-3: one-off donations this account sent
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -681,6 +689,7 @@ model Work {
   reviews        Review[]
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
+  releaseFollows  ReleaseFollow[] // DR-15
   favoritedBy     Favorite[] // DR-4 reads this list; DR-9 owns the toggle write + favoriteCount increment
   readingProgress ReadingProgress[]
 
@@ -823,6 +832,20 @@ model Favorite {
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
+  @@index([workId])
+}
+
+// DR-15: « Suivre les sorties », an explicit follow of a work's releases (the calendar's « Mes séries »
+// and the release notification audience). Distinct from Favorite (DR-9) on purpose: no « Ma liste » coupling.
+model ReleaseFollow {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([accountId, workId])
   @@index([workId])
 }
 
@@ -1764,22 +1787,47 @@ model RevenueSplit {
 // `split` (the version recorded here), never against the live split.
 model Earning {
   id             String        @id @default(uuid(7)) @db.Uuid
-  kind           String // 'subscription' (MR-3 adds 'donation')
+  kind           String // 'subscription' | 'donation'
   scope          String
   scopeId        String        @db.Uuid
   amountCents    Int // gross
   currency       String        @default("eur")
   earnedAt       DateTime // when the provider took the payment
-  providerRef    String        @unique // provider invoice / charge id: one earning per charge
+  providerRef    String        @unique // provider invoice / payment id: one earning per charge
   subscriptionId String?       @db.Uuid
   subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  donationId     String?       @db.Uuid // MR-3
+  donation       Donation?     @relation(fields: [donationId], references: [id])
   splitId        String        @db.Uuid
   split          RevenueSplit  @relation(fields: [splitId], references: [id])
   createdAt      DateTime      @default(now())
 
   @@index([scope, scopeId, earnedAt])
   @@index([subscriptionId])
+  @@index([donationId])
   @@index([splitId])
+}
+
+// MR-3 « Soutien libre »: a one-off payment through the same seam as MR-1. The row is written pending
+// before the checkout opens; the worker marks it paid (and records its Earning) in the money transaction.
+model Donation {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  donorId     String    @db.Uuid
+  donor       Account   @relation(fields: [donorId], references: [id])
+  scope       String // 'project' | 'profile'
+  scopeId     String    @db.Uuid
+  amountCents Int // whole euros, > 0 (CHECK in SQL)
+  message     String? // the donor's optional word to the creator
+  status      String    @default("pending") // pending | paid | failed
+  checkoutRef String?   @unique // the provider's checkout session
+  providerRef String? // the provider's payment id (refunds, MR-7)
+  paidAt      DateTime?
+  thankedAt   DateTime? // « Remercier » sent (once)
+  createdAt   DateTime  @default(now())
+  earnings    Earning[]
+
+  @@index([scope, scopeId, status, paidAt])
+  @@index([donorId])
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───
@@ -2013,4 +2061,48 @@ model ShortlistEntry {
 
   @@unique([editorId, talentId])
   @@index([talentId])
+}
+
+// ── PE-4: contract proposals, editor to talent, answered in-app ───────────────
+// No editor-house entity yet (PE-1 verifies the account), so the proposal belongs to the editor account and
+// snapshots the house name it was sent under. The terms are fixed once proposed (a changed offer is a new
+// proposal). The status only moves along CONTRACT_TRANSITIONS (shared), each move appends a ContractEvent
+// (who, when) in the same transaction; events are never updated or deleted. Accounts are tombstoned, never
+// deleted, so both relations keep the default RESTRICT. `signedAt` + the terms are the billing record the
+// platform percentage reads (MR-5); no money moves here.
+model ContractProposal {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  editorId     String          @db.Uuid
+  editor       Account         @relation("ContractEditor", fields: [editorId], references: [id])
+  talentId     String          @db.Uuid
+  talent       Account         @relation("ContractTalent", fields: [talentId], references: [id])
+  houseName    String
+  scope        String
+  contractType String // edition | commande | licence
+  amountCents  Int? // guaranteed amount (à-valoir or fee), euro cents
+  royaltyBps   Int? // royalty rate in hundredths of a percent (850 = 8,5 %)
+  currency     String          @default("eur")
+  message      String?
+  status       String          @default("proposed") // proposed | negotiation | signed | declined
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  signedAt     DateTime?
+  events       ContractEvent[]
+
+  // + partial unique index (migration SQL): one OPEN (proposed | negotiation) proposal per editor and talent.
+  @@index([editorId, createdAt])
+  @@index([talentId, createdAt])
+}
+
+model ContractEvent {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  status     String // the status entered
+  actorId    String           @db.Uuid
+  actor      Account          @relation("ContractEventActor", fields: [actorId], references: [id])
+  at         DateTime         @default(now())
+
+  @@index([contractId, at])
+  @@index([actorId])
 }

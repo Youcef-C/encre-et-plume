@@ -28,6 +28,9 @@ POST /webhooks/stripe   (or the fake's « paiement simulé » confirm, same path
 StripeEventsProcessor
   prisma.$transaction: claim (processedAt null → now) + applyPaymentEvent (Earning keyed on the invoice
   id, RevenueSplit version in force, subscription activated). Failure rolls both back → retry → dead-letter.
+  MR-3 donations: a payment-mode `checkout.session.completed` / `async_payment_succeeded` claims the
+  Donation (pending → paid) and records its Earning (kind 'donation'); `expired` / `async_payment_failed`
+  mark it failed.
 ```
 
 Attribution: `applyPaymentEvent` records the RevenueSplit version in force WHEN the money was earned

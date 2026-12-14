@@ -3,12 +3,14 @@ import type { Request } from 'express';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { PaymentEventsService } from './payment-events.service';
 import { SubscriptionsService } from './subscriptions.service';
+import { DonationsService } from './donations.service';
 
 @Controller()
 export class WebhooksController {
   constructor(
     private readonly events: PaymentEventsService,
     private readonly subscriptions: SubscriptionsService,
+    private readonly donations: DonationsService,
   ) {}
 
   /**
@@ -22,12 +24,16 @@ export class WebhooksController {
     return { received: true };
   }
 
-  /** The « paiement simulé » page's confirm (`:session` = the open checkout) — 404 whenever a real provider is configured. */
+  /**
+   * The « paiement simulé » page's confirm (`:session` = the open checkout of a donation, MR-3, or of a
+   * subscription, MR-1) — 404 whenever a real provider is configured.
+   */
   @Post('payments/simulated/:session/pay')
   @HttpCode(204)
   @UseGuards(SessionGuard)
   async paySimulated(@Param('session') session: string, @Req() req: AuthRequest): Promise<void> {
     if (!/^cs_sim_[0-9a-f-]{36}$/.test(session)) throw new NotFoundException('Paiement introuvable ou expiré.');
+    if (await this.donations.paySimulated(req.accountId, session)) return;
     return this.subscriptions.paySimulated(req.accountId, session);
   }
 }

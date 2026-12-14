@@ -29,3 +29,13 @@ describe('scheduleNextRelease, gate passed', () => {
     );
   });
 });
+
+describe('scheduleNextRelease, AD-4', () => {
+  it('looks the project up through the public-content gate, so a hidden work schedules nothing', async () => {
+    const prisma: any = { project: { findFirst: jest.fn().mockResolvedValue(null) }, chapter: { findFirst: jest.fn() } };
+    const queue = { enqueue: jest.fn() };
+    await scheduleNextRelease(prisma, queue as never, 'w', new Date());
+    expect(prisma.project.findFirst.mock.calls[0][0].where).toMatchObject({ work: { publishedAt: { not: null }, moderationStatus: 'visible' } });
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+});

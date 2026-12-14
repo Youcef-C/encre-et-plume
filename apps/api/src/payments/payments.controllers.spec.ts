@@ -5,6 +5,7 @@ import { TiersController } from './tiers.controller';
 import { GoalsController } from './goals.controller';
 import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
+import { DonationsController } from './donations.controller';
 
 const guardsOf = (proto: object, method: string) =>
   (Reflect.getMetadata(GUARDS_METADATA, (proto as Record<string, unknown>)[method] as object) ?? []) as unknown[];
@@ -34,17 +35,39 @@ describe('payments controllers', () => {
     expect(tiers.list).toHaveBeenCalledWith(undefined, 'project', 'work-1', true);
   });
 
-  it('the simulated confirm accepts only a simulated session id', async () => {
+  it('the simulated confirm accepts only a simulated session id; a donation session pays the donation, else the subscription path', async () => {
+    const SESSION = 'cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
     const subs = { paySimulated: jest.fn().mockResolvedValue(undefined) };
-    const ctrl = new WebhooksController({} as never, subs as never);
+    const donations = { paySimulated: jest.fn().mockResolvedValue(false) };
+    const ctrl = new WebhooksController({} as never, subs as never, donations as never);
     await expect(ctrl.paySimulated('../../etc', { accountId: 'a' } as never)).rejects.toThrow('Paiement introuvable ou expiré.');
-    await ctrl.paySimulated('cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', { accountId: 'a' } as never);
-    expect(subs.paySimulated).toHaveBeenCalledWith('a', 'cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b');
+    await ctrl.paySimulated(SESSION, { accountId: 'a' } as never);
+    expect(donations.paySimulated).toHaveBeenCalledWith('a', SESSION);
+    expect(subs.paySimulated).toHaveBeenCalledWith('a', SESSION);
+
+    subs.paySimulated.mockClear();
+    donations.paySimulated.mockResolvedValue(true);
+    await ctrl.paySimulated(SESSION, { accountId: 'a' } as never);
+    expect(subs.paySimulated).not.toHaveBeenCalled();
+  });
+
+  it('MR-3 authorization: donating, listing donations and thanking all need a session; the viewer reaches the service', async () => {
+    for (const m of ['create', 'list', 'thank']) expect(guardsOf(DonationsController.prototype, m)).toContain(SessionGuard);
+    const donations = { create: jest.fn(), list: jest.fn(), thank: jest.fn() };
+    const ctrl = new DonationsController(donations as never);
+    const req = { accountId: 'v', identityDegraded: true } as never;
+    const body = { scope: 'project' as const, scopeId: 'work-1', amountCents: 500 };
+    await ctrl.create(body, req);
+    expect(donations.create).toHaveBeenCalledWith('v', body, true);
+    await ctrl.list({ scope: 'profile', id: 'acc-1' }, req);
+    expect(donations.list).toHaveBeenCalledWith('v', { scope: 'profile', id: 'acc-1' });
+    await ctrl.thank('don-1', { message: 'Merci !' }, req);
+    expect(donations.thank).toHaveBeenCalledWith('v', 'don-1', 'Merci !');
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {
     const events = { ingest: jest.fn().mockResolvedValue(undefined) };
-    const ctrl = new WebhooksController(events as never, {} as never);
+    const ctrl = new WebhooksController(events as never, {} as never, {} as never);
     const rawBody = Buffer.from('{"id":"evt_1"}');
     const res = await ctrl.stripe({ rawBody, headers: { 'stripe-signature': 't=1,v1=abc' } } as never);
     expect(events.ingest).toHaveBeenCalledWith(rawBody, 't=1,v1=abc');

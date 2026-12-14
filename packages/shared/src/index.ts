@@ -56,5 +56,7 @@ export * from './contests.js';
 export * from './comments.js';
 export * from './editor-verification.js';
 export * from './talents.js';
+export * from './contracts.js';
 export * from './reviews.js';
 export * from './moderation.js';
+export * from './releases.js';

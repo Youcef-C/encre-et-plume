@@ -1511,6 +1511,21 @@ export const createSubscription = (body: CreateSubscriptionRequest): Promise<Cre
 /** The « paiement simulé » confirm of one checkout session — only exists while no payment provider key is configured. */
 export const paySimulated = (session: string): Promise<void> =>
   request(`/payments/simulated/${encodeURIComponent(session)}/pay`, { method: 'POST' });
+
+// ─── MR-3 · donations « Soutien libre » + the creator's « Dons » tab ───────────────────────────
+import type { CreateDonationRequest, CreateDonationResponse, DonationItem, DonationsResponse } from '@encre-et-plume/shared';
+
+/** A one-off donation; the caller then goes to `checkoutUrl` (the provider's payment page). */
+export const createDonation = (body: CreateDonationRequest): Promise<CreateDonationResponse> =>
+  request('/donations', { method: 'POST', body: JSON.stringify(body) });
+
+/** The signed-in owner's paid donations (every scope they own) + this month's figures; `cursor` pages on. */
+export const getDonations = (cursor?: string): Promise<DonationsResponse> =>
+  request(`/donations${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** « Remercier »: the message goes to the donor as a direct message; once per donation. */
+export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
+  request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
@@ -1670,7 +1685,37 @@ export const addToShortlist = (talentId: string): Promise<{ shortlisted: true }>
 export const removeFromShortlist = (talentId: string): Promise<void> =>
   request<void>(`/editeur/shortlist/${talentId}`, { method: 'DELETE' });
 
+// ─── PE-4 contract proposals ──────────────────────────────────────────────────
+import type { ContractDto, ContractStatus, ContractsResponse, CreateContractRequest, CreateContractResponse } from '@encre-et-plume/shared';
+
+/** The editor's side (verified editors only). */
+export const proposeContract = (body: CreateContractRequest): Promise<CreateContractResponse> =>
+  request<CreateContractResponse>('/editeur/contracts', { method: 'POST', body: JSON.stringify(body) });
+export const getEditorContracts = (page = 1): Promise<ContractsResponse> => request<ContractsResponse>(`/editeur/contracts?page=${page}`);
+export const moveEditorContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
+  request<ContractDto>(`/editeur/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+/** The talent's side: the proposals addressed to the signed-in account. */
+export const getMyContracts = (page = 1): Promise<ContractsResponse> => request<ContractsResponse>(`/me/contracts?page=${page}`);
+export const moveMyContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
+  request<ContractDto>(`/me/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+
 export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
 
 export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
   request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });
+
+// ─── Release calendar (DR-15) ─────────────────────────────────────────────────
+import type { ReleaseFollowState, ReleasesResponse } from '@encre-et-plume/shared';
+
+export const getReleases = (q: { from: string; to: string; scope: 'all' | 'mine'; genre: string[]; format: string[] }): Promise<ReleasesResponse> => {
+  const p = new URLSearchParams({ from: q.from, to: q.to, scope: q.scope });
+  if (q.genre.length) p.set('genre', q.genre.join(','));
+  if (q.format.length) p.set('format', q.format.join(','));
+  return request<ReleasesResponse>(`/releases?${p}`);
+};
+
+export const getReleaseFollow = (slug: string): Promise<ReleaseFollowState> =>
+  request<ReleaseFollowState>(`/works/${encodeURIComponent(slug)}/release-follow`);
+
+export const setReleaseFollow = (slug: string, on: boolean): Promise<void> =>
+  request<void>(`/works/${encodeURIComponent(slug)}/release-follow`, { method: on ? 'POST' : 'DELETE' });

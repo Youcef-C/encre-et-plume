@@ -41,7 +41,7 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     const chooser = page.getByRole('dialog', { name: 'Soutenir Lames de Brume' });
     await expect(chooser.getByRole('button', { name: 'Mécène, 12 € / mois, populaire' })).toHaveAttribute('aria-pressed', 'true');
     await expect(chooser.getByRole('button', { name: 'Lecture, 3 € / mois' })).toBeVisible();
-    await expect(chooser.getByText('Soutien libre')).toHaveCount(0); // MR-3
+    await expect(chooser.getByRole('button', { name: /^Soutien libre/ })).toBeVisible(); // MR-3, see mr3-dons.spec.ts
     await chooser.getByRole('button', { name: 'Soutenir', exact: true }).click();
     await expect(page).toHaveURL(`/connexion?redirect=${encodeURIComponent(`/oeuvre/${WORK}`)}`);
 

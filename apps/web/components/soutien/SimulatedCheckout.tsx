@@ -20,12 +20,15 @@ export default function SimulatedCheckout({
   libelle,
   ok,
   annule,
+  frequence,
 }: {
   session?: string;
   montant?: string;
   libelle?: string;
   ok?: string;
   annule?: string;
+  /** MR-3: `unique` for a one-off donation (else a monthly subscription). */
+  frequence?: string;
 }) {
   const router = useRouter();
   const [pending, setPending] = useState(false);
@@ -79,7 +82,7 @@ export default function SimulatedCheckout({
           {libelle && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <b style={{ fontSize: 14 }}>{libelle}</b>
-              {Number.isFinite(cents) && cents > 0 && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{formatEuros(cents)} € par mois</span>}
+              {Number.isFinite(cents) && cents > 0 && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{formatEuros(cents)} €{frequence === 'unique' ? ', paiement unique' : ' par mois'}</span>}
             </div>
           )}
           {error && (
