@@ -8,6 +8,8 @@ import { EVENT_RETENTION_DAYS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
 import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, releaseDueChapters, type ChapterReleaseJob } from '../../projects/chapter-release';
+import { FollowsService } from '../../follows/follows.service';
+import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 
@@ -42,7 +44,13 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly privacy: PrivacyService,
     private readonly media: MediaService,
     private readonly queueService: QueueService,
+    private readonly follows: FollowsService,
+    private readonly blocks: BlocksService,
   ) {}
+
+  private audience() {
+    return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
+  }
 
   async process(data: Record<string, unknown>, job: Job): Promise<void> {
     // D-3 — two jobs, one queue: the nightly `gc` sweep and CS-21's 10-minute `scenario-compaction`.
@@ -51,10 +59,10 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
     // if the nightly GC (concurrency 1) ever delays a release noticeably.
-    if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, data as unknown as ChapterReleaseJob);
+    if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, this.audience(), data as unknown as ChapterReleaseJob);
 
     if (job?.name === CHAPTER_RELEASE_SWEEP_JOB) {
-      await releaseDueChapters(this.prisma, this.queueService);
+      await releaseDueChapters(this.prisma, this.queueService, this.audience());
       return;
     }
 

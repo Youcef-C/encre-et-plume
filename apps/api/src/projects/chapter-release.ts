@@ -4,6 +4,8 @@ import { Logger } from '@nestjs/common';
 import { nextReleaseSlot } from '@encre-et-plume/shared';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { commitChapterPublish } from './chapter-publish';
+import type { FollowsService } from '../follows/follows.service';
+import type { BlocksService } from '../blocks/blocks.service';
 
 /** Studio 5F — the job name on the `maintenance` queue (see MaintenanceProcessor.process). */
 export const CHAPTER_RELEASE_JOB = 'chapter-release';
@@ -31,7 +33,10 @@ export async function syncNextRelease(prisma: Pick<PrismaService, 'chapter' | 'p
   await prisma.project.updateMany({ where: { workId }, data: { nextReleaseAt: next?.publishAt ?? null } });
 }
 
-type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'project'>;
+type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'project' | 'workCreator'>;
+
+/** PUB-1/PUB-4: who hears about a release besides the work's favorites: the creators' followers. */
+export type ReleaseAudience = Pick<FollowsService, 'followerIds'> & Pick<BlocksService, 'blockedPairIds'>;
 
 /**
  * Runs AT a chapter's release time (delayed job, the MC-4 close-call pattern) and from the every-minute
@@ -39,7 +44,8 @@ type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'proj
  *  1. a due `scheduled` chapter goes `published`, guarded on status + date, so a stale job left by a
  *     reschedule to a LATER date is a no-op and a re-delivery changes nothing; the rhythm then proposes
  *     the next slot (`scheduleNextRelease`);
- *  2. when the publisher ticked « Prévenir les abonnés de l'œuvre », every follower (`Favorite`) gets a
+ *  2. when the publisher ticked « Prévenir les abonnés de l'œuvre », every follower (`Favorite`) and every
+ *     follower of a current creator (PUB-4, deduplicated, no blocked pair, no soft-deleted account) gets a
  *     `release` notification. The announce is claimed first (`announcedAt`, a guarded updateMany; `announceDoneAt` marks completion, and a
  *     claim older than 10 minutes that never completed is retaken) and the
  *     claim is released if the fan-out fails, so a crash or a queue outage after the flip is retried by
@@ -48,6 +54,7 @@ type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'proj
 export async function releaseChapter(
   prisma: ReleasePrisma,
   queue: Pick<QueueService, 'enqueue'>,
+  audience: ReleaseAudience,
   job: ChapterReleaseJob,
 ): Promise<void> {
   const now = new Date();
@@ -90,34 +97,56 @@ export async function releaseChapter(
   });
   if (claimed === 0) return;
   try {
-    await fanOutRelease(prisma, queue, chapter.id, chapter.workId);
-    await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announceDoneAt: new Date() } });
+    await fanOutRelease(prisma, queue, audience, chapter.id, chapter.workId);
   } catch (e) {
     await prisma.chapter.updateMany({ where: { id: chapter.id, announceDoneAt: null }, data: { announcedAt: null } });
     throw e;
   }
+  // Outside the try: a failed completion write must not clear the claim (the stale retake covers it).
+  await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announceDoneAt: new Date() } });
 }
 
-async function fanOutRelease(prisma: ReleasePrisma, queue: Pick<QueueService, 'enqueue'>, chapterId: string, workId: string): Promise<void> {
+async function fanOutRelease(
+  prisma: ReleasePrisma,
+  queue: Pick<QueueService, 'enqueue'>,
+  audience: ReleaseAudience,
+  chapterId: string,
+  workId: string,
+): Promise<void> {
+  const creators = (await prisma.workCreator.findMany({ where: { workId, retiredAt: null }, select: { accountId: true } })).map((c) => c.accountId);
+  const skip = new Set(creators); // the creators know; a blocked pair with any creator hears nothing
+  for (const c of creators) for (const id of await audience.blockedPairIds(c)) skip.add(id);
+  const send = async (recipientId: string) => {
+    if (skip.has(recipientId)) return;
+    skip.add(recipientId); // deduplicates favorites against followers (and followers across creators)
+    await queue.enqueue(
+      'notifications-fanout',
+      'release',
+      { recipientId, type: 'release', refId: chapterId },
+      { idempotencyKey: `release-${chapterId}-${recipientId}` },
+    );
+  };
+
   let cursor: string | null = null;
   for (;;) {
     const rows: { id: string; accountId: string }[] = await prisma.favorite.findMany({
-      where: { workId },
+      where: { workId, account: { deletedAt: null } },
       select: { id: true, accountId: true },
       orderBy: { id: 'asc' },
       take: FOLLOWER_PAGE,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
-    for (const r of rows) {
-      await queue.enqueue(
-        'notifications-fanout',
-        'release',
-        { recipientId: r.accountId, type: 'release', refId: chapterId },
-        { idempotencyKey: `release-${chapterId}-${r.accountId}` },
-      );
-    }
-    if (rows.length < FOLLOWER_PAGE) return;
+    for (const r of rows) await send(r.accountId);
+    if (rows.length < FOLLOWER_PAGE) break;
     cursor = rows[rows.length - 1]!.id;
+  }
+  for (const creatorId of creators) {
+    let next: string | null | undefined;
+    do {
+      const page = await audience.followerIds(creatorId, next ?? undefined, FOLLOWER_PAGE);
+      for (const id of page.ids) await send(id);
+      next = page.nextCursor;
+    } while (next);
   }
 }
 
@@ -180,7 +209,7 @@ const UNANNOUNCED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * are guarded updateManys, so one wins. Soft-deleted projects are filtered out in the query so they
  * cannot starve the page.
  */
-export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<QueueService, 'enqueue'>): Promise<number> {
+export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<QueueService, 'enqueue'>, audience: ReleaseAudience): Promise<number> {
   const now = new Date();
   const due = await prisma.chapter.findMany({
     where: {
@@ -195,7 +224,7 @@ export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<Queu
     take: 200,
   });
   for (const c of due) {
-    await releaseChapter(prisma, queue, { chapterId: c.id, publishAt: c.publishAt.toISOString(), notifyFollowers: c.notifyFollowers });
+    await releaseChapter(prisma, queue, audience, { chapterId: c.id, publishAt: c.publishAt.toISOString(), notifyFollowers: c.notifyFollowers });
   }
   return due.length;
 }
