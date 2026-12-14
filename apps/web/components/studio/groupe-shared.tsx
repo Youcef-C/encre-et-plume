@@ -2,7 +2,8 @@
 //
 // The redesign speaks in « rôles » (Fondation / Scénario / Dessin / Lettrage / Lecture seule); the data
 // model (CS-10) has a craft credit (`WorkCreator.role`), leadership (`groupRole`) and permission toggles
-// (`ecriture`, `corrections`; `fusion` is stored but gates nothing server-side). The mapping lives HERE:
+// (`ecriture`, `corrections`, `fusion`; CS-19: without `fusion` a version is only PROPOSED, and the crafts'
+// default toggles do not include it, so leadership is who integrates). The mapping lives HERE:
 //   Fondation      = the project owner (unique; cannot be removed)
 //   Scénario / Dessin / Lettrage = the craft credit, with the default toggles (écriture + corrections)
 //   Lecture seule  = a non-leader holding neither écriture nor corrections

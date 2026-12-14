@@ -3,12 +3,23 @@
 // CS-3 F6 — per-file version history (2026-07-13). An asset is a versioned file; this lists v1…vN
 // (desc) with note + date + author, and appends a new version through the same F-10 upload pipeline
 // (re-import never spawns a second asset). Proto modal chrome, Escape-dismissible.
+// CS-19: a version from a member without « Fusion » is PROPOSED (the head stays); a Fusion holder
+// integrates or rejects it here, and only a Fusion holder repoints the active version.
 import { useEffect, useRef, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
-import type { AssetItem, AssetVersionItem } from '@encre-et-plume/shared';
-import { getAssetVersions, addAssetVersion, setAssetActiveVersion, deleteAssetVersion, getChapterScenarioVersion } from '../../lib/api';
+import type { ApiError, AssetItem, AssetVersionItem } from '@encre-et-plume/shared';
+import {
+  getAssetVersions,
+  addAssetVersion,
+  setAssetActiveVersion,
+  deleteAssetVersion,
+  getChapterScenarioVersion,
+  integrateAssetVersion,
+  rejectAssetVersion,
+} from '../../lib/api';
+import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
-import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { XIcon, TrashIcon, CompareIcon } from '../icons';
 import CompareVersionsModal from '../editeur/CompareVersionsModal';
 import ConfirmDialog from './ConfirmDialog';
@@ -21,6 +32,8 @@ export interface AssetVersionsModalProps {
   readOnly?: boolean;
   // CS-18: project leader (owner, leader, co-leader) — may delete any version, not only their own.
   canManage?: boolean;
+  // CS-19: the viewer holds « Fusion » — integrates / rejects proposals and picks the active version.
+  canMerge?: boolean;
   onClose: () => void;
   onUpdated: (updated: AssetItem) => void;
 }
@@ -34,7 +47,9 @@ type UploadPhase =
   | { kind: 'saving' }
   | { kind: 'error'; message: string };
 
-export default function AssetVersionsModal({ slug, asset, readOnly = false, canManage = false, onClose, onUpdated }: AssetVersionsModalProps) {
+const proposed = (v: AssetVersionItem) => v.status === 'proposee';
+
+export default function AssetVersionsModal({ slug, asset, readOnly = false, canManage = false, canMerge = false, onClose, onUpdated }: AssetVersionsModalProps) {
   useScrollLock();
   const { account } = useSession();
   const [versions, setVersions] = useState<AssetVersionItem[] | null>(null);
@@ -42,9 +57,12 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
   const [note, setNote] = useState('');
   const [phase, setPhase] = useState<UploadPhase>({ kind: 'idle' });
   const [switching, setSwitching] = useState<number | null>(null); // version being made active
-  const [comparing, setComparing] = useState<number | null>(null); // the NEWER version of the pair
+  const [comparing, setComparing] = useState<{ from: number; to: number } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [confirmReject, setConfirmReject] = useState<AssetVersionItem | null>(null);
+  const [acting, setActing] = useState<number | null>(null); // proposal being integrated
+  const [rowError, setRowError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const titleId = useRef(`versions-${Math.random().toString(36).slice(2)}`).current;
@@ -69,6 +87,7 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
       return;
     }
     setPhase({ kind: 'uploading', progress: 0 });
+    setNotice(null);
     try {
       const mediaId = await uploadAssetFile(file, (progress) => setPhase({ kind: 'uploading', progress }));
       setPhase({ kind: 'saving' });
@@ -77,6 +96,7 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
         ...(note.trim() ? { note: note.trim() } : {}),
       });
       onUpdated(updated);
+      if (updated.proposedVersion != null) setNotice(PROPOSED_NOTICE); // the head did not move
       setNote('');
       setPhase({ kind: 'idle' });
       loadVersions();
@@ -105,19 +125,64 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
 
   // CS-18: only scenario/texte versions have comparable content, and the server must know where to read it.
   const comparable = (asset.type === 'scenario' || asset.type === 'texte') && (asset.linkedPages.length > 0 || !!asset.chapterId);
-  const canDelete = (v: AssetVersionItem) => !readOnly && (versions?.length ?? 0) > 1 && (canManage || v.authorId === account?.id);
+  // CS-18 deletes integrated history only (a proposal is rejected instead), and never the last integrated one.
+  const integratedCount = versions?.filter((v) => !proposed(v)).length ?? 0;
+  // Deleting the active version moves the head, which is a merge: « Fusion » only.
+  const canDelete = (v: AssetVersionItem) =>
+    !readOnly && !proposed(v) && integratedCount > 1 && (canManage || v.authorId === account?.id) && (!v.active || canMerge);
+  // The head only moves forward: a proposal older than the active version can be rejected, not integrated.
+  const head = versions?.find((x) => x.active)?.version ?? asset.currentVersion;
+  // An integrated version compares with the previous integrated one; a proposal with the active version
+  // (what integrating it would change).
+  const compareFrom = (v: AssetVersionItem, i: number) =>
+    proposed(v) ? (asset.currentVersion !== v.version ? asset.currentVersion : undefined) : versions!.slice(i + 1).find((x) => !proposed(x))?.version;
+
+  /** 404/409: someone else integrated or rejected it first — refetch, no error. Anything else reverts. */
+  function settle(e: unknown, before: AssetVersionItem[] | null) {
+    const status = (e as Partial<ApiError> | null)?.statusCode;
+    if (status === 404 || status === 409) return loadVersions();
+    setVersions(before);
+    setRowError(apiErrorMessage(e, 'L’action n’a pas abouti. Réessayez.'));
+  }
+
+  async function integrate(version: number) {
+    setActing(version);
+    setRowError(null);
+    try {
+      onUpdated(await integrateAssetVersion(asset.id, version)); // the head moved: badges follow
+      loadVersions();
+    } catch (e) {
+      settle(e, versions);
+    } finally {
+      setActing(null);
+      closeRef.current?.focus(); // the clicked button unmounts with the proposal state
+    }
+  }
+
+  async function reject(v: AssetVersionItem) {
+    const before = versions;
+    setConfirmReject(null);
+    setRowError(null);
+    setVersions((vs) => vs && vs.filter((x) => x.version !== v.version)); // optimistic
+    try {
+      onUpdated(await rejectAssetVersion(asset.id, v.version));
+      loadVersions();
+    } catch (e) {
+      settle(e, before);
+    }
+  }
 
   async function removeVersion(version: number) {
     const before = versions;
     setConfirmDelete(null);
-    setDeleteError(null);
+    setRowError(null);
     setVersions((vs) => vs && vs.filter((v) => v.version !== version)); // optimistic
     try {
       onUpdated(await deleteAssetVersion(asset.id, version)); // head may have been repointed: badges follow
       loadVersions();
     } catch (e) {
       setVersions(before); // restore-on-error
-      setDeleteError(e instanceof Error ? e.message : 'La suppression a échoué. Réessayez.');
+      setRowError(e instanceof Error ? e.message : 'La suppression a échoué. Réessayez.');
     }
   }
 
@@ -164,19 +229,21 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
               {comparable && versions.length < 2 && (
                 <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 10 }}>Une seule version : rien à comparer.</div>
               )}
-              {deleteError && (
+              {rowError && (
                 <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
-                  {deleteError}
+                  {rowError}
                 </div>
               )}
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {versions.map((v, i) => (
+                {versions.map((v, i) => {
+                  const from = comparable ? compareFrom(v, i) : undefined;
+                  return (
                   <li
                     key={v.version}
-                    style={{ display: 'flex', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}
+                    style={{ display: 'flex', flexWrap: 'wrap', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}
                   >
                     <span style={versionBadge}>v{v.version}</span>
-                    <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ flex: '1 1 160px', minWidth: 0 }}>
                       <div style={{ fontSize: 13, color: 'var(--ink)' }}>{v.note || 'Sans note'}</div>
                       <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
                         <Parts items={[v.authorName, dateFr(v.createdAt)]} />
@@ -184,7 +251,9 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
                     </div>
                     {v.active ? (
                       <span style={activeBadge}>Version active</span>
-                    ) : !readOnly ? (
+                    ) : proposed(v) ? (
+                      <span style={pendingBadge}>En attente de fusion</span>
+                    ) : canMerge ? (
                       <button
                         type="button"
                         onClick={() => void makeActive(v.version)}
@@ -196,11 +265,36 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
                         {switching === v.version ? 'Activation…' : 'Rendre active'}
                       </button>
                     ) : null}
-                    {comparable && versions[i + 1] && (
+                    {proposed(v) && canMerge && v.version > head && (
                       <button
                         type="button"
-                        onClick={() => setComparing(v.version)}
-                        aria-label={`Comparer la version ${v.version} avec la précédente`}
+                        onClick={() => void integrate(v.version)}
+                        disabled={acting !== null}
+                        aria-label={`Intégrer la version ${v.version}`}
+                        className="ep-btn-success"
+                        style={rowActionBtn}
+                      >
+                        {acting === v.version ? 'Intégration…' : 'Intégrer'}
+                      </button>
+                    )}
+                    {/* Rejecting is a Fusion holder's call; withdrawing their own proposal, the proposer's. */}
+                    {proposed(v) && (canMerge || v.authorId === account?.id) && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReject(v)}
+                        disabled={acting !== null}
+                        aria-label={`${canMerge ? 'Rejeter' : 'Retirer'} la version ${v.version}`}
+                        className="ep-btn-danger-outline"
+                        style={rowActionBtn}
+                      >
+                        {canMerge ? 'Rejeter' : 'Retirer'}
+                      </button>
+                    )}
+                    {from !== undefined && (
+                      <button
+                        type="button"
+                        onClick={() => setComparing({ from, to: v.version })}
+                        aria-label={`Comparer la version ${v.version} avec ${proposed(v) ? 'la version active' : 'la précédente'}`}
                         className="ep-btn-secondary"
                         style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44 }}
                       >
@@ -213,13 +307,14 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
                         onClick={() => setConfirmDelete(v.version)}
                         aria-label={`Supprimer la version ${v.version}`}
                         className="ep-btn-danger-outline"
-                        style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center' }}
+                        style={{ ...rowActionBtn, display: 'inline-flex', alignItems: 'center', minWidth: 44, justifyContent: 'center' }}
                       >
                         <TrashIcon size={14} />
                       </button>
                     )}
                   </li>
-                ))}
+                  );
+                })}
               </ul>
             </>
           )}
@@ -269,8 +364,13 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
           {phase.kind === 'saving' && (
             <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>Enregistrement…</div>
           )}
+          {notice && (
+            <div role="status" style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
+              {notice}
+            </div>
+          )}
           <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className="ep-btn-primary" style={primaryBtn}>
-            ＋ Nouvelle version
+            {canMerge ? '＋ Nouvelle version' : '＋ Proposer une version'}
           </button>
         </div>
         )}
@@ -285,14 +385,24 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
           onCancel={() => setConfirmDelete(null)}
         />
       )}
+      {confirmReject && (
+        <ConfirmDialog
+          title={canMerge ? 'Rejeter cette version ?' : 'Retirer cette proposition ?'}
+          message={`La version ${confirmReject.version} proposée par ${confirmReject.authorName} sera supprimée avec son fichier.`}
+          confirmLabel={canMerge ? 'Rejeter' : 'Retirer'}
+          zIndex={100}
+          onConfirm={() => void reject(confirmReject)}
+          onCancel={() => setConfirmReject(null)}
+        />
+      )}
       {comparing !== null && versions && (
         <CompareVersionsModal
           pageId={asset.linkedPages[0]?.id}
           loadVersion={asset.linkedPages.length === 0 && asset.chapterId ? (v) => getChapterScenarioVersion(asset.chapterId!, v).then((r) => r.html) : undefined}
           assetId={asset.id}
           versions={versions}
-          headVersion={comparing}
-          initialFrom={versions[versions.findIndex((x) => x.version === comparing) + 1]?.version}
+          headVersion={comparing.to}
+          initialFrom={comparing.from}
           onClose={() => setComparing(null)}
         />
       )}
@@ -369,6 +479,9 @@ const activeBadge: React.CSSProperties = {
   whiteSpace: 'nowrap',
 };
 
+// CS-19 — the proposal state is TEXT on a neutral chip (never colour-only).
+const pendingBadge: React.CSSProperties = { ...activeBadge, background: 'var(--chip)' };
+
 const makeActiveBtn: React.CSSProperties = {
   flex: 'none',
   alignSelf: 'flex-start',
@@ -381,6 +494,10 @@ const makeActiveBtn: React.CSSProperties = {
   fontFamily: 'inherit',
   whiteSpace: 'nowrap',
 };
+
+// Layout only: the intent class carries the colours, border included (an inline border would mute the
+// danger outline). CLAUDE.md button rule.
+const rowActionBtn: React.CSSProperties = { flex: 'none', alignSelf: 'flex-start', fontSize: 12, padding: '5px 10px', whiteSpace: 'nowrap', minHeight: 44 };
 
 const noteInput: React.CSSProperties = {
   border: '1px solid var(--line)',

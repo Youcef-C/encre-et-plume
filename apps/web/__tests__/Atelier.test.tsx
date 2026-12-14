@@ -267,6 +267,17 @@ describe('Atelier — corrections (CS-5 / CS-24)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Vérification impossible');
   });
 
+  // CS-19 — the fix was resolved in a version still waiting for a responsable: say so on the card.
+  it('a correction resolved in a not-yet-integrated version says so', async () => {
+    const pending = correction({ status: 'corrige', filedAgainstVersion: 5, resolvedInVersion: 6, resolvedById: 'theo', resolvedByName: 'Théo Lambert', addressed: false });
+    mocked.getReview.mockResolvedValue(payload([pending, { ...pending, id: 'corr-2', description: 'Trame du ciel.', addressed: true }]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    const lines = screen.getAllByText(/^Résolu par Théo/).map((el) => el.closest('.ep-atelier-resolved')!);
+    expect(lines[0]).toHaveTextContent('pas encore intégrée');
+    expect(lines[1]).not.toHaveTextContent('pas encore intégrée');
+  });
+
   it('shows « Aucune demande » on an untouched planche', async () => {
     mocked.getReview.mockResolvedValue(payload([]));
     render(<Atelier pageId="p7" />);
@@ -348,5 +359,18 @@ describe('Atelier — versions', () => {
     expect(screen.getByRole('button', { name: '＋ Corriger' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Revenir sur v5' }));
     expect(api.getReview).toHaveBeenLastCalledWith('p7', { file: 'enc' });
+  });
+
+  // CS-19 — a proposed drawing version is listed with its state, so nobody mistakes it for the current one.
+  it('a proposed version says it waits for « Fusion »', async () => {
+    mocked.getAssetVersions.mockImplementation((id: string) =>
+      Promise.resolve(id === 'enc' ? [{ ...version(6, 'Yuki M.'), status: 'proposee' }, version(5), version(4)] : [version(4, 'Sofiane B.')]),
+    );
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Versions 4' }));
+    const rows = screen.getAllByRole('listitem').filter((li) => li.classList.contains('ep-atelier-version'));
+    expect(rows.find((li) => li.textContent?.includes('Encrage v6'))).toHaveTextContent('en attente de fusion');
+    expect(rows.find((li) => li.textContent?.includes('Encrage v5'))).not.toHaveTextContent('en attente de fusion');
   });
 });

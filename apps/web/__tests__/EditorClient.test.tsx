@@ -397,6 +397,30 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByText('Nouvelle version enregistrée')).toBeInTheDocument();
   });
 
+  // CS-19 — without « Fusion » the version is a PROPOSAL: the button and the modal say so, the toast
+  // says it waits, and the head chip stays on the last integrated version.
+  it('CS-19: without « Fusion » the version is proposed and the head chip stays put', async () => {
+    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, canMerge: false }));
+    (api.snapshotEditorVersion as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'a1', filename: 'scenario.html', currentVersion: 1, proposedVersion: 2 });
+    expect(screen.queryByRole('button', { name: 'Enregistrer une nouvelle version' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Proposer une nouvelle version' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Proposer une nouvelle version' });
+    // Plain terms: no screen names a « Fusion » right.
+    expect(dialog).toHaveTextContent('une personne responsable du projet');
+    expect(dialog).not.toHaveTextContent('Fusion');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Proposer' }));
+    expect(await screen.findByText('Version proposée : en attente de validation')).toBeInTheDocument();
+    expect(screen.getByText('v1')).toBeInTheDocument();
+    expect(screen.queryByText(/Aucune modification/)).not.toBeInTheDocument();
+  });
+
+  it('CS-19: a read-only member keeps the plain wording (nothing to propose)', async () => {
+    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, canMerge: false }));
+    act(() => getProvider().handlers.onStatus!('connected'));
+    act(() => getProvider().handlers.onSync!({ canWrite: false } as never));
+    expect(await screen.findByRole('button', { name: 'Enregistrer une nouvelle version' })).toBeDisabled();
+  });
+
   // User feedback 2026-09-01 — creating a version is a confirm modal showing the base content
   // (plain text, never HTML into a sink) and the version transition; nothing posts before confirm.
   it('opens the version confirm modal with the base preview; Annuler aborts without a POST', async () => {

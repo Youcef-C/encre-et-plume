@@ -748,6 +748,8 @@ export class ProjectsService {
         canWrite: hasGroupPermission(gate as never, accountId, 'ecriture'),
         canManage: canManageProject(gate as never, accountId),
         isLeader: isGroupLeader(gate as never, accountId),
+        // CS-19: « Fusion » — integrate / reject proposed versions, pick the active one.
+        canMerge: hasGroupPermission(gate as never, accountId, 'fusion'),
       },
       // Studio 5C « La fiche publique » — Project + Work columns already loaded by this one read.
       altTitle: project.altTitle,

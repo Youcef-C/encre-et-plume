@@ -555,6 +555,42 @@ async function main() {
     });
   }
 
+  // ── CS-19 « Fusion des versions » fixture: OWN 2-member workspace ─────────────────────────────────
+  // Owner = CS12 scénariste (leader ⇒ « Fusion »); member = CS12 dessinateur with the default toggles
+  // (écriture + corrections, NO fusion), so every version they save is a proposal. cs19-version-merge
+  // .spec.ts drives the propose → integrate / reject flows and the forged-call probes. Hermetic: its
+  // files and pages are wiped first, and the member's permissions reset to the defaults.
+  {
+    const owner = accounts.CS12_OWNER.id;
+    const collab = accounts.CS12_COLLAB.id;
+    const workData = {
+      slug: 'e2e-cs19-fusion', title: 'E2E CS19 · Fusion', format: 'Manga', genre: 'Seinen',
+      themes: [], audienceRating: 'Tous publics', publishedAt: null,
+    };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: workData, update: workData });
+    const projectData = {
+      ownerId: owner, title: 'E2E CS19 · Fusion', kind: 'Manga', genre: 'Seinen', status: 'en cours',
+      slug: 'e2e-cs19-fusion', workId: work.id, visibility: 'prive',
+    };
+    const project = await prisma.project.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: projectData, update: projectData });
+    await prisma.asset.deleteMany({ where: { projectId: project.id } }); // versions + links cascade
+    await prisma.page.deleteMany({ where: { projectId: project.id } });
+    await prisma.chapter.deleteMany({ where: { workId: work.id } });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: owner } },
+      create: { workId: work.id, accountId: owner, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+      update: { groupRole: 'leader', sharePct: 100, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: collab } },
+      create: { workId: work.id, accountId: collab, role: 'dessinateur', order: 1, groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'] },
+      update: { groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.notification.deleteMany({
+      where: { recipientId: { in: [owner, collab] }, type: 'project_activity', refId: project.id },
+    });
+  }
+
   // ── CS-4 realtime fixture: OWN dedicated 2-member workspace (QA, 2026-07-15) ────────────────────
   // cs4-editeur.spec.ts's two-context (editor realtime collaboration + CS-15) tests used to reuse
   // `e2e-cs2-multi`, ALSO used by cs2-card-modal.spec.ts — under CI's file-level parallelism they still

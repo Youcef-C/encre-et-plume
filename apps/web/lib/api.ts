@@ -829,6 +829,14 @@ export const setAssetActiveVersion = (assetId: string, version: number): Promise
 export const deleteAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}`, { method: 'DELETE' });
 
+// CS-19: a « Fusion » holder integrates a proposed version — it becomes the head. Idempotent.
+export const integrateAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}/integrate`, { method: 'POST' });
+
+// CS-19: a « Fusion » holder rejects (or the proposer withdraws) a proposed version — row + file deleted.
+export const rejectAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}/reject`, { method: 'POST' });
+
 export const linkAssetToPage = (assetId: string, body: LinkAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/link`, {
     method: 'POST',

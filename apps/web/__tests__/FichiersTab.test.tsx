@@ -17,7 +17,7 @@ const list: AssetListResponse = {
     asset({ id: 'enc', filename: 'P02_encrage.psd', kind: 'encrage', currentVersion: 5, linkedPages: [{ id: 'p2', title: 'Il ne viendra pas' }] }),
     asset({ id: 'ann', filename: 'P01_corrections.pdf', kind: 'annotations', type: 'texte', openNoteCount: 3, linkedPages: [{ id: 'p1', title: 'x' }], uploadedBy: 'Théo' }),
     asset({ id: 'scn', filename: 'CH2_scenario.docx', kind: 'scenario', type: 'scenario', frozen: true }),
-    asset({ id: 'old', filename: 'notes.txt', type: 'texte' }),
+    asset({ id: 'old', filename: 'notes.txt', type: 'texte', pendingCount: 2 }),
   ],
   total: 4, page: 1, pageSize: 24, totalPages: 1,
 };
@@ -50,7 +50,8 @@ const page = (o: Partial<WorkspacePage>): WorkspacePage => ({
 const pages = [page({ id: 'p1', position: 0, title: 'Le quai' }), page({ id: 'p2', position: 1, title: 'Il ne viendra pas', assignees: [{ accountId: 'me', displayName: 'Maya', avatar: null }] })];
 const chapter = { id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 2, targetPages: 8, progressPct: 0 };
 let canWrite = true;
-const workspace = () => ({ chapters: [chapter], pages, viewer: { isMember: true, isOwner: true, canWrite, canManage: true } }) as unknown as ProjectWorkspaceResponse;
+let canMerge = true;
+const workspace = () => ({ chapters: [chapter], pages, viewer: { isMember: true, isOwner: true, canWrite, canManage: true, canMerge } }) as unknown as ProjectWorkspaceResponse;
 vi.mock('../components/studio/StudioProject', () => ({
   useStudioProject: () => ({ slug: 'lame-de-fond', workspace: workspace(), reload: vi.fn(), chapter, setChapterId: vi.fn(), chapterPages: pages }),
 }));
@@ -79,6 +80,7 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     canWrite = true;
+    canMerge = true;
   });
 
   it('lists the chapter’s current files then the previous versions, with type, planche, tags and storage', async () => {
@@ -99,6 +101,8 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
     expect(within(rows[2]!).getByText('FIGÉ')).toBeInTheDocument();
     expect(within(rows[2]!).getByText('–')).toBeInTheDocument(); // a chapter file sits on no planche
     expect(within(rows[3]!).getByText('Texte')).toBeInTheDocument(); // pre-rework file → its type
+    expect(within(rows[3]!).getByText('2 PROPOSITIONS')).toBeInTheDocument(); // CS-19: waiting for a Fusion holder
+    expect(within(rows[0]!).queryByText(/PROPOSITION/)).not.toBeInTheDocument();
 
     const prev = screen.getAllByRole('row').find((r) => r.hasAttribute('data-asset-version'))!;
     expect(within(prev).getByText('v4')).toBeInTheDocument();
@@ -122,6 +126,14 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Actions pour P02_encrage.psd v4' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Restaurer la version 4 de P02_encrage.psd' }));
     expect(api.setAssetActiveVersion).toHaveBeenCalledWith('enc', 4);
+  });
+
+  // CS-19 — repointing the head IS a merge: only a « Fusion » holder restores.
+  it('a member without « Fusion » cannot restore a previous version', async () => {
+    canMerge = false;
+    render(<FichiersTab />);
+    expect(await groupRow('Versions précédentes')).toHaveTextContent('Versions précédentes 1 fichier');
+    expect(screen.queryByRole('button', { name: 'Actions pour P02_encrage.psd v4' })).not.toBeInTheDocument();
   });
 
   it('a reader sees no « Importer » and no destructive action', async () => {
@@ -165,6 +177,27 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
       await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
       await waitFor(() => expect(api.addAssetVersion).toHaveBeenCalledWith('lame-de-fond', 'enc', { mediaId: 'm9', notifyGroup: true }));
       expect(api.createProjectAsset).not.toHaveBeenCalled();
+    });
+
+    it('CS-19: a version imported without « Fusion » says it waits for validation', async () => {
+      vi.mocked(api.addAssetVersion).mockResolvedValueOnce({ ...list.items[0]!, proposedVersion: 6 });
+      const dialog = await openImport();
+      await userEvent.upload(within(dialog).getByLabelText('Fichiers à importer'), new File(['x'], 'P02.png', { type: 'image/png' }));
+      await within(dialog).findByText('(v5 → v6)');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
+    });
+
+    it('CS-19: in a multi-file import, one proposed file is enough for the notice', async () => {
+      vi.mocked(api.createProjectAsset).mockResolvedValueOnce({ ...list.items[0]!, proposedVersion: 6 }).mockResolvedValueOnce(list.items[1]!);
+      const dialog = await openImport();
+      await userEvent.upload(within(dialog).getByLabelText('Fichiers à importer'), [
+        new File(['x'], 'P02.png', { type: 'image/png' }),
+        new File(['y'], 'P02-bis.png', { type: 'image/png' }),
+      ]);
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 2 fichiers' }));
+      await waitFor(() => expect(api.createProjectAsset).toHaveBeenCalledTimes(2));
+      expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
     });
 
     it('a chapter type attaches to the chapter, a project type to nothing', async () => {

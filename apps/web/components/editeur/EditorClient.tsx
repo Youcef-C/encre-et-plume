@@ -33,7 +33,7 @@ import {
 import { useSession } from '../../lib/session';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
-import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
 import { plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
@@ -84,7 +84,7 @@ interface Peer {
 export type EditorTarget = { kind: 'page'; pageId: string; assetId?: string } | { kind: 'chapter'; chapterId: string };
 
 /** What both loaders return (EditorDocumentResponse for a planche, ChapterScenarioResponse for a chapter). */
-export type EditorInitial = Pick<EditorDocumentResponse, 'asset' | 'documentId' | 'ydocState' | 'contentJson' | 'initialHtml' | 'comments' | 'members'> & {
+export type EditorInitial = Pick<EditorDocumentResponse, 'asset' | 'documentId' | 'ydocState' | 'contentJson' | 'initialHtml' | 'comments' | 'members' | 'canMerge'> & {
   chapter: { id: string; number: number; title: string | null } | null;
   hasDessin?: boolean;
   plancheNo?: number;
@@ -683,12 +683,16 @@ export function EditorLoaded({
   }, [flushCompaction]);
 
   const onVersionSaved = (updated: AssetItem) => {
+    setAsset({ id: updated.id, filename: updated.filename, currentVersion: updated.currentVersion });
+    // CS-19 — without « Fusion » the version is a proposal: the head (and its « vN » chip) stays put.
+    if (updated.proposedVersion != null) return pushToast(PROPOSED_NOTICE);
     // Fb-6 — the server no-ops an identical snapshot (returns the unchanged head): say so.
     const unchanged = asset != null && updated.currentVersion === asset.currentVersion;
-    setAsset({ id: updated.id, filename: updated.filename, currentVersion: updated.currentVersion });
     pushToast(unchanged ? `Aucune modification depuis la v${updated.currentVersion}` : 'Nouvelle version enregistrée');
     if (novel && !unchanged) studioReload?.(); // the chemin de fer's open comments + « Validé » gate
   };
+  // CS-19 — a writer without « Fusion » proposes; a read-only member keeps the plain (disabled) wording.
+  const propose = initial.canMerge === false && canWrite;
 
   // Fb-5 — the asset's version list (for the picker), refreshed when the head advances.
   useEffect(() => {
@@ -982,7 +986,8 @@ export function EditorLoaded({
             onSnapshot={onVersionSaved}
             onError={pushToast}
             urlAssetId={urlAssetId}
-            label={novel ? 'Enregistrer une version' : undefined}
+            label={propose ? (novel ? 'Proposer une version' : 'Proposer une nouvelle version') : novel ? 'Enregistrer une version' : undefined}
+            propose={propose}
             requestRef={versionRequest}
           />
           <MoreMenu
@@ -1234,9 +1239,12 @@ function VersionButton({
   onSnapshot,
   onError,
   label = 'Enregistrer une nouvelle version',
+  propose = false,
   requestRef,
 }: {
   label?: string;
+  /** CS-19 — the version will be a proposal (no « Fusion »): the confirm modal says so. */
+  propose?: boolean;
   /** Lets another control (6A « ＋ Version », « Résoudre ») open the same confirm. */
   requestRef?: React.MutableRefObject<(() => void) | null>;
   pageId: string | null;
@@ -1300,6 +1308,7 @@ function VersionButton({
       {confirmOpen && ready && (
         <SnapshotConfirmModal
           version={version ?? 0}
+          propose={propose}
           previewText={editorText()}
           snapping={snapping}
           onConfirm={(note) => void run(note)}
@@ -1473,7 +1482,7 @@ function NovelVersionList({
                   <Parts items={[`v${v.version}`, v.note]} />
                 </b>
                 <span className="ep-ed-card-meta">
-                  <Parts items={[v.authorName, ago(now - new Date(v.createdAt).getTime()), v.version === head && 'actuelle']} />
+                  <Parts items={[v.authorName, ago(now - new Date(v.createdAt).getTime()), v.version === head && 'actuelle', v.status === 'proposee' && 'en attente de fusion']} />
                 </span>
               </button>
             </li>

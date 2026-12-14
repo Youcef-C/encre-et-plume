@@ -1436,17 +1436,25 @@ model AssetPageLink {
   @@index([pageId])
 }
 
+enum AssetVersionStatus {
+  proposee
+  integree
+}
+
 model AssetVersion {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  assetId   String   @db.Uuid
-  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  id        String             @id @default(uuid(7)) @db.Uuid
+  assetId   String             @db.Uuid
+  asset     Asset              @relation(fields: [assetId], references: [id], onDelete: Cascade)
   version   Int
-  mediaId   String   @db.Uuid
+  mediaId   String             @db.Uuid
   size      Int
   note      String?
-  authorId  String   @db.Uuid
-  author    Account  @relation("AssetVersionAuthor", fields: [authorId], references: [id])
-  createdAt DateTime @default(now())
+  authorId  String             @db.Uuid
+  author    Account            @relation("AssetVersionAuthor", fields: [authorId], references: [id])
+  createdAt DateTime           @default(now())
+  // CS-19 « Fusion des versions »: a member without « Fusion » PROPOSES a version (the head does not
+  // move) until a Fusion holder integrates or rejects it. The head (Asset.currentVersion) is always integree.
+  status    AssetVersionStatus @default(integree)
 
   @@unique([assetId, version]) // linear chain, no branching
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE

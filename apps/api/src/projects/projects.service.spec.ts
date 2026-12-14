@@ -905,21 +905,22 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(res.reviews.summary).toEqual({ overall: 3.5, story: 3, art: 4, count: 2 });
       const hidden = res.reviews.items.find((r) => r.hidden)!;
       expect(hidden.text).toBe('');
-      expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true, isLeader: true });
+      expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true, isLeader: true, canMerge: true });
       // CS-2 card-modal: the project label palette rides along for the filter row + modal picker.
       expect(res.labels).toEqual([{ id: 'lab-1', name: 'À revoir', color: '#e8261c' }]);
     });
 
     it('a non-owner member sees isMember:true, isOwner:false', async () => {
       const res = await service.getWorkspace('acc-yuki', 'lames-de-brume');
-      // acc-yuki is a plain `member` row: holds « Écriture » but no leadership → canManage false.
-      expect(res.viewer).toEqual({ isMember: true, isOwner: false, canWrite: true, canManage: false, isLeader: false });
+      // acc-yuki is a plain `member` row: holds « Écriture » but no leadership → canManage false, and the
+      // default permissions carry no « Fusion » → canMerge false (CS-19: their versions are proposals).
+      expect(res.viewer).toEqual({ isMember: true, isOwner: false, canWrite: true, canManage: false, isLeader: false, canMerge: false });
     });
 
     it('a non-member on a PUBLIC project gets a read-only payload (isMember:false)', async () => {
       build(WORKSPACE({ visibility: 'public' }));
       const res = await service.getWorkspace('stranger', 'lames-de-brume');
-      expect(res.viewer).toEqual({ isMember: false, isOwner: false, canWrite: false, canManage: false, isLeader: false });
+      expect(res.viewer).toEqual({ isMember: false, isOwner: false, canWrite: false, canManage: false, isLeader: false, canMerge: false });
     });
 
     it('a non-member on a PRIVE project gets 404 (no existence leak)', async () => {
