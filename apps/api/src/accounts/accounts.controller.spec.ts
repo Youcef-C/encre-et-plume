@@ -7,6 +7,7 @@ import { AccountsService } from './accounts.service';
 import { BansService } from './bans.service';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const SUMMARY = {
   id: 'cuid-1',
@@ -19,6 +20,8 @@ const SUMMARY = {
   createdAt: '2026-01-01T00:00:00.000Z',
   preferences: { theme: 'system' as const },
 };
+
+const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
 
 describe('AccountsController', () => {
   let controller: AccountsController;
@@ -54,6 +57,7 @@ describe('AccountsController', () => {
       providers: [
         { provide: AccountsService, useValue: service },
         { provide: BansService, useValue: bans },
+        { provide: ActionLogService, useValue: actionLog },
         // Guards are unit-tested separately; override so they pass here
         { provide: SessionGuard, useValue: { canActivate: () => true } },
         { provide: RolesGuard, useValue: { canActivate: () => true } },
@@ -123,6 +127,7 @@ describe('AccountsController', () => {
 
       expect(service.updatePreferences).toHaveBeenCalledWith('cuid-1', { theme: 'dark' });
       expect(result).toEqual(updated);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'preferences_update' }); // AD-10
     });
 
     it('passes through service errors', async () => {

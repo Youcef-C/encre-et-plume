@@ -169,8 +169,15 @@ describe('ban flag reconciliation', () => {
     const orphan = '22222222-2222-4222-8222-222222222222';
     const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn(), scanKeys: jest.fn().mockResolvedValue([`banned:${orphan}`]) };
     const prisma = { account: { findMany: jest.fn(({ where }: { where: { id?: unknown } }) => Promise.resolve(where.id ? [] : [])), findUnique: jest.fn().mockResolvedValue({ bannedAt: new Date() }) } };
-    await reconcileBanFlags(prisma as never, redis as never);
+    expect(await reconcileBanFlags(prisma as never, redis as never)).toBe(0); // kept, so not a correction
     expect(redis.delOrThrow).not.toHaveBeenCalled();
     expect(redis.setOrThrow).toHaveBeenCalledWith(`banned:${orphan}`, '1');
+  });
+
+  it('the sweep surfaces a Redis error instead of swallowing it (the gc reports the failed sweep)', async () => {
+    const orphan = '22222222-2222-4222-8222-222222222222';
+    const redis = { setOrThrow: jest.fn(), delOrThrow: jest.fn().mockRejectedValue(new Error('redis down')), scanKeys: jest.fn().mockResolvedValue([`banned:${orphan}`]) };
+    const prisma = { account: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue({ bannedAt: null }) } };
+    await expect(reconcileBanFlags(prisma as never, redis as never)).rejects.toThrow('redis down');
   });
 });

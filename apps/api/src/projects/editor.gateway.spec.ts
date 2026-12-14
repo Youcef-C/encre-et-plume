@@ -241,6 +241,44 @@ describe('EditorGateway write permission (CS-10)', () => {
     expect(prisma.scenarioUpdate.create).not.toHaveBeenCalled();
   });
 
+  // AD-13 review (CS-10): a full Y state from a read-only socket is document content peers apply (and a
+  // writing peer then persists): it never leaves the server.
+  it('drops a state response from a read-only socket: peers never apply its document state', () => {
+    const { gateway } = build();
+    const toRet = { emit: jest.fn() };
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-reader';
+    socket.data['editorRoom'] = 'editor:asset:asset-1';
+    socket.data['canWrite'] = false;
+    socket.to.mockReturnValue(toRet);
+    gateway.handleStateResponse(socket as never, { s: 'CC==' });
+    expect(toRet.emit).not.toHaveBeenCalled();
+  });
+
+  it('fails closed: a socket whose write flag was never set relays no update and no state', async () => {
+    const { gateway, prisma } = build();
+    const toRet = { emit: jest.fn() };
+    const socket = makeSocket('ep_session=good');
+    socket.data['editorRoom'] = 'editor:asset:asset-1';
+    socket.to.mockReturnValue(toRet);
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    gateway.handleStateResponse(socket as never, { s: 'CC==' });
+    await new Promise((r) => setImmediate(r));
+    expect(toRet.emit).not.toHaveBeenCalled();
+    expect(prisma.scenarioUpdate.create).not.toHaveBeenCalled();
+  });
+
+  it('relays a state response from a writer', () => {
+    const { gateway } = build();
+    const toRet = { emit: jest.fn() };
+    const socket = makeSocket('ep_session=good');
+    socket.data['editorRoom'] = 'editor:asset:asset-1';
+    socket.data['canWrite'] = true;
+    socket.to.mockReturnValue(toRet);
+    gateway.handleStateResponse(socket as never, { s: 'CC==' });
+    expect(toRet.emit).toHaveBeenCalledWith('editor:state-response', { s: 'CC==' });
+  });
+
   it('still relays awareness (presence/cursors) from a read-only socket', () => {
     const { gateway } = build();
     const toRet = { emit: jest.fn() };
@@ -259,6 +297,7 @@ describe('EditorGateway relays (opaque)', () => {
     const socket = makeSocket('ep_session=good');
     socket.data['accountId'] = 'acc-me';
     socket.data['editorRoom'] = room;
+    socket.data['canWrite'] = true;
     socket.to.mockReturnValue(toRet);
     return { socket, toEmit: toRet.emit };
   }
@@ -358,6 +397,7 @@ describe('EditorGateway.handleJoin — CS-16 soft-deleted project', () => {
     const socket = makeSocket('ep_session=good');
     socket.data['accountId'] = 'acc-me';
     socket.data['editorRoom'] = 'editor:asset:asset-1';
+    socket.data['canWrite'] = true;
     await gateway.handleUpdate(socket as never, { u: 'AAAA' } as never);
     await new Promise((r) => setImmediate(r));
     expect(prisma.scenarioDocument.findUnique.mock.calls[0][0].where).toEqual({ assetId: 'asset-1', asset: { project: { deletedAt: null } } });

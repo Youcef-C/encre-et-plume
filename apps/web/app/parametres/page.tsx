@@ -8,6 +8,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useSession } from '../../lib/session';
 import MesDonnees from '../../components/MesDonnees';
 import PreferencesNotifications from '../../components/PreferencesNotifications';
@@ -97,6 +98,18 @@ export default function ParametresPage() {
             <SecurityIdentifiants />
             <SecurityTwoFactor />
             <SecuritySessions />
+            {/* AD-10 */}
+            <div className="ep-set-row">
+              <span className="ep-set-text">
+                <h3 className="ep-set-title">Mon activité</h3>
+                <span className="ep-set-desc">Connexions, modifications et décisions enregistrées sur votre compte.</span>
+              </span>
+              <span className="ep-set-ctl">
+                <Link href="/mon-activite" className="ep-btn-compact ep-btn-compact--secondary" style={{ textDecoration: 'none' }}>
+                  Voir
+                </Link>
+              </span>
+            </div>
           </Section>
 
           {/* DR-10 */}

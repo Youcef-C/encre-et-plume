@@ -294,11 +294,12 @@ export class AuthService {
   private async sanctionNotice(userId: string): Promise<AccountSummary['sanctionNotice']> {
     const rows = await this.prisma.sanction.findMany({
       where: { userId, OR: [{ type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] },
-      orderBy: { startsAt: 'desc' },
-      take: 5,
+      // 'suspension' sorts before 'warning': a running suspension always wins, however many newer warnings exist.
+      orderBy: [{ type: 'asc' }, { startsAt: 'desc' }],
+      take: 1,
       select: { id: true, type: true, endsAt: true, appeal: { select: { id: true } } },
     });
-    const s = rows.find((r) => r.type === 'suspension') ?? rows[0];
+    const s = rows[0];
     return s ? { id: s.id, level: s.type as 'warning' | 'suspension', endsAt: s.endsAt?.toISOString() ?? null, appealed: !!s.appeal } : null;
   }
 

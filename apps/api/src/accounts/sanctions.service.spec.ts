@@ -203,10 +203,10 @@ describe('listAppeals', () => {
   it('a maintainer never sees ban appeals; an admin sees all', async () => {
     const m = make('maintainer');
     await m.svc.listAppeals('u9');
-    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ status: 'pending', NOT: { userId: 'u9' }, sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } });
+    expect(m.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ status: 'pending', OR: [{ userId: null }, { userId: { not: 'u9' } }], sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } });
     const a = make('admin');
     await a.svc.listAppeals('u9', 'all');
-    expect(a.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ NOT: { userId: 'u9' } }); // never your own appeal
+    expect(a.prisma.appeal.findMany.mock.calls[0][0].where).toEqual({ OR: [{ userId: null }, { userId: { not: 'u9' } }] }); // never your own appeal; an erased person's (userId null) still listed
   });
 });
 

@@ -267,7 +267,11 @@ describe('ReportsAdmin (AD-6 ban action)', () => {
     await user.click(within(dialog).getByRole('button', { name: /^Suspendre / }));
     await user.click(await within(dialog).findByRole('combobox', { name: 'Durée de la suspension' }));
     await user.click(await screen.findByRole('option', { name: '30 j' }));
-    await user.click(within(dialog).getByRole('button', { name: /^Confirmer la suspension/ }));
+    // The accessible name starts with the visible text (WCAG 2.5.3) and the consequence is spelled out before the click.
+    const confirm = within(dialog).getByRole('button', { name: /^Suspendre .+ pendant 30 j$/ });
+    expect(confirm).toHaveTextContent(/^Suspendre$/);
+    expect(confirm).toHaveAccessibleDescription(/Pendant 30 j, le compte ne peut plus publier, commenter, écrire ni payer/);
+    await user.click(confirm);
     await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r2', { action: 'suspend', note: 'Spam', durationHours: 720 }));
   });
 });

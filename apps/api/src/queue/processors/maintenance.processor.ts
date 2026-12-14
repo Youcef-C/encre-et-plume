@@ -124,6 +124,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'notifications', run: () => this.sweepNotifications() },
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
+      { name: 'action-log-client', run: () => this.sweepActionLogClient() }, // AD-10 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
@@ -254,6 +255,28 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
         }),
       async (rows) =>
         (await this.prisma.event.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } })).count,
+    );
+  }
+
+  /**
+   * AD-10 / GDPR 5(1)(e): the ip and user agent of an action-log row are kept 12 months (the privacy policy's
+   * figure), then nulled. The row itself stays: it is the record of what the person did. The `OR` is the
+   * predicate of the partial index on createdAt (migration 20261219000000), so the scan only meets rows still
+   * holding one.
+   */
+  private async sweepActionLogClient(): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - 12);
+    return sweepPaged<{ id: string }>(
+      (cursor) =>
+        this.prisma.userActionLog.findMany({
+          where: { createdAt: { lt: cutoff }, OR: [{ ip: { not: null } }, { userAgent: { not: null } }], ...afterCursor(cursor) },
+          take: SWEEP_PAGE,
+          orderBy: { id: 'asc' },
+          select: { id: true },
+        }),
+      async (rows) =>
+        (await this.prisma.userActionLog.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { ip: null, userAgent: null } })).count,
     );
   }
 

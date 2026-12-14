@@ -197,7 +197,7 @@ export class NotificationPreferencesService {
       update: { enabled: false },
     });
 
-    // ponytail: AD-10 ActionLogService.record('preferences_update') seam — AD-10 not yet shipped
+    // AD-10: the unsubscribe link has no session, so it is not in the action log (the settings PATCH is).
 
     return { unsubscribed: true, group: meta.group };
   }
