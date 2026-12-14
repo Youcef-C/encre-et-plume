@@ -42,7 +42,7 @@ describe('MaintenanceProcessor (F-25)', () => {
     prisma = makePrisma();
     privacy = { purgeExpiredExports: jest.fn().mockResolvedValue(0) };
     media = { cleanupOrphans: jest.fn().mockResolvedValue(0) };
-    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never);
+    processor = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn().mockResolvedValue({ ids: [], nextCursor: null }) } as never, { blockedPairIds: jest.fn().mockResolvedValue(new Set()) } as never);
     jest.spyOn(processor['logger'], 'log').mockImplementation(() => undefined);
     jest.spyOn(processor['logger'], 'error').mockImplementation(() => undefined);
   });
