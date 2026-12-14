@@ -154,6 +154,7 @@ model Account {
   connectionsSent            Connection[]              @relation("ConnectionsSent") // MC-8: requests this account initiated
   following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
   followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
+  articles                   Article[] // PUB-8: news articles authored by this account
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -992,9 +993,50 @@ model Contest {
   href      String // PUB-7 route target (link/banner only for now)
   active    Boolean   @default(true)
   endsAt    DateTime?
+  theme     String? // PUB-8: shown in the article's « Concours lié » sidebar
+  prizes    String[]  @default([]) // PUB-8: one line per reward
   createdAt DateTime  @default(now())
+  articles  Article[]
 
   @@index([active])
+}
+
+// ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
+// Its own model, not Announcement: an Announcement is a one-line ribbon tag (label + href), an
+// Article carries a markdown body, author, status and an optional contest. AD-8 writes them.
+enum ArticleCategory {
+  concours
+  a_chaud
+  evenement
+}
+
+enum ArticleStatus {
+  draft
+  pending_review // AD-8: a verified editor's article awaiting admin approval
+  published
+}
+
+model Article {
+  id          String          @id @default(uuid(7)) @db.Uuid
+  title       String
+  category    ArticleCategory
+  body        String // markdown
+  excerpt     String
+  coverImage  String?
+  readMinutes Int             @default(1)
+  status      ArticleStatus   @default(draft)
+  authorId    String?         @db.Uuid
+  author      Account?        @relation(fields: [authorId], references: [id], onDelete: SetNull)
+  contestId   String?         @db.Uuid
+  contest     Contest?        @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  publishedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([status, publishedAt, id]) // public feed, newest first
+  @@index([status, category, publishedAt, id]) // filtered feed
+  @@index([authorId])
+  @@index([contestId])
 }
 
 model EditorPick {
