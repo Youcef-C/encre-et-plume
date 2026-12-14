@@ -130,6 +130,17 @@ function spacersEqual(a: Spacer[], b: Spacer[]): boolean {
   return a.every((s, i) => s.pos === b[i].pos && s.height === b[i].height && s.page === b[i].page);
 }
 
+/**
+ * On-screen ÷ layout scale of a sheet (CSS `zoom`). Both widths are border-box (.ep-case-block is
+ * `box-sizing: border-box`), so at zoom 1 they agree and the scale is exactly 1; unmeasurable input
+ * (detached / not laid out) also gives 1.
+ */
+export function layoutScale(rectWidth: number, layoutWidth: number): number {
+  const k = rectWidth / layoutWidth;
+  if (!Number.isFinite(k) || k <= 0 || Math.abs(k - 1) < 0.005) return 1;
+  return k;
+}
+
 /** Measure every case sheet and return the aggregated page-break spacer list. */
 function measureAll(view: EditorView): Spacer[] {
   const all: Spacer[] = [];
@@ -144,7 +155,7 @@ function measureAll(view: EditorView): Spacer[] {
     // units: the computed width is unzoomed, so rect ÷ k brings every rect back into the same units.
     const width = parseFloat(getComputedStyle(dom).width) || dom.offsetWidth;
     if (width <= 0) return;
-    const k = dom.getBoundingClientRect().width / width || 1;
+    const k = layoutScale(dom.getBoundingClientRect().width, width);
     const pageH = Math.round(width * A4_RATIO);
     const cs = getComputedStyle(contentEl);
     const padY = parseFloat(cs.paddingTop) || 0;

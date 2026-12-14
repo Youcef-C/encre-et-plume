@@ -1,9 +1,11 @@
 // CS-17 — editor zoom: pure helpers + the persisted-level hook. View state only (localStorage).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useLayoutEffect, useState } from 'react';
 
 export const ZOOM_MIN = 50;
 export const ZOOM_MAX = 200;
 const STEP = 25;
+/** Accumulated wheel/pinch deltaY that makes one zoom step. */
+export const WHEEL_STEP = 60;
 /** Layout width of the writing sheet at 100% (matches `.ep-ed-sheet` max-width). */
 export const SHEET_W = 460;
 
@@ -29,27 +31,36 @@ export function readZoom(userId: string): number | null {
   }
 }
 
-/** Zoom level (percent) remembered per user. `null` stored = nothing yet: caller picks the default. */
-export function useEditorZoom(userId: string | undefined, fallback: () => number) {
-  const [zoom, setZoomState] = useState(100);
-  useEffect(() => {
-    setZoomState(userId ? (readZoom(userId) ?? fallback()) : 100);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- restore once per user
+/**
+ * Zoom level (percent) remembered per user. A stored level (any value, 100 included, set by a deliberate
+ * choice) wins; with none the level is the auto "fit" default (`measureFit`, re-measured on resize) (nothing is stored). The stored level is read in the initial state / a layout effect, so the first
+ * paint is already at the right level.
+ */
+export function useEditorZoom(userId: string | undefined, measureFit: () => number) {
+  const [explicit, setExplicit] = useState<number | null>(() => (userId ? readZoom(userId) : null));
+  const [auto, setAutoLevel] = useState(100);
+  useLayoutEffect(() => {
+    setExplicit(userId ? readZoom(userId) : null);
   }, [userId]);
+  useLayoutEffect(() => {
+    if (explicit != null) return;
+    const apply = () => setAutoLevel(Math.min(100, measureFit()));
+    apply();
+    window.addEventListener('resize', apply);
+    return () => window.removeEventListener('resize', apply);
+  }, [explicit, measureFit]);
   const setZoom = useCallback(
     (z: number) => {
       const v = clampZoom(z);
-      setZoomState(v);
+      setExplicit(v);
       if (!userId) return;
       try {
-        // ponytail: 100% is the default, so it clears the key instead of storing it
-        if (v === 100) localStorage.removeItem(key(userId));
-        else localStorage.setItem(key(userId), String(v));
+        localStorage.setItem(key(userId), String(v));
       } catch {
         /* private mode */
       }
     },
     [userId],
   );
-  return [zoom, setZoom] as const;
+  return [explicit ?? auto, setZoom] as const;
 }

@@ -26,15 +26,26 @@ describe('zoom helpers', () => {
 });
 
 describe('useEditorZoom', () => {
-  it('restores per user, falls back to the default, and clears at 100%', () => {
+  it('restores per user, falls back to fit, and remembers a deliberate 100%', () => {
     localStorage.setItem('ep:editorZoom:u1', '150');
     expect(renderHook(() => useEditorZoom('u1', () => 80)).result.current[0]).toBe(150);
-    expect(renderHook(() => useEditorZoom('u2', () => 80)).result.current[0]).toBe(80);
     const { result } = renderHook(() => useEditorZoom('u2', () => 80));
-    act(() => result.current[1](125));
-    expect(readZoom('u2')).toBe(125);
+    expect(result.current[0]).toBe(80); // never set: the fit default
     act(() => result.current[1](100));
-    expect(readZoom('u2')).toBeNull();
+    expect(readZoom('u2')).toBe(100);
+    expect(renderHook(() => useEditorZoom('u2', () => 80)).result.current[0]).toBe(100);
+  });
+  it('re-fits on resize while no level is stored, not after one is chosen', () => {
+    let w = 80;
+    const { result } = renderHook(() => useEditorZoom('u3', () => w));
+    expect(result.current[0]).toBe(80);
+    w = 60;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(result.current[0]).toBe(60);
+    act(() => result.current[1](125));
+    w = 70;
+    act(() => void window.dispatchEvent(new Event('resize')));
+    expect(result.current[0]).toBe(125);
   });
 });
 
@@ -53,6 +64,7 @@ describe('ZoomControl', () => {
     await userEvent.click(screen.getByRole('button', { name: '100 %' }));
     expect(onZoom).toHaveBeenLastCalledWith(100);
     expect(screen.getByRole('status')).toHaveTextContent('150 %');
+    expect(screen.getByRole('status').closest('button')).toBeNull();
     rerender(<ZoomControl zoom={50} onZoom={onZoom} onFit={onFit} />);
     expect(screen.getByRole('button', { name: 'Zoom arrière' })).toBeDisabled();
     rerender(<ZoomControl zoom={200} onZoom={onZoom} onFit={onFit} />);

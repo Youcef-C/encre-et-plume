@@ -259,9 +259,30 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(zoomOf()).toBe('100');
     fireEvent.keyDown(window, { key: '0', ctrlKey: true });
     expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
-    expect(localStorage.getItem('ep:editorZoom:me')).toBeNull();
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('100');
     // The toolbar is outside the scaled sheet.
     expect(sheet().contains(screen.getByRole('group', { name: 'Zoom' }))).toBe(false);
+    localStorage.clear();
+  });
+
+  it('CS-17: Cmd/Ctrl+wheel steps once per meaningful delta; shortcuts yield to dialogs and inputs', async () => {
+    localStorage.clear();
+    window.scrollBy = vi.fn();
+    await renderEditor(makeDoc());
+    const zoomOf = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!.dataset.zoom;
+    const canvas = document.querySelector('.ep-ed-canvas')!;
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    expect(zoomOf()).toBe('100'); // 40 accumulated, below a step
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -30 });
+    expect(zoomOf()).toBe('125');
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('125'); // an input keeps Ctrl+0
+    input.remove();
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('100');
     localStorage.clear();
   });
 

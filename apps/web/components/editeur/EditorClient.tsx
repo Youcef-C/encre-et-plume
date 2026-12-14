@@ -8,7 +8,7 @@
 // Engine (unchanged from CS-4/CS-21/CS-22): TipTap v3 + Yjs over the /editor WS namespace, background
 // compaction (no « Enregistrer »), explicit version snapshots, compare, per-case comments with durable
 // anchors, live presence + named carets.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import * as Y from 'yjs';
@@ -52,7 +52,7 @@ import SnapshotConfirmModal from './SnapshotConfirmModal';
 import CommentsPanel, { type NovelPanel } from './CommentsPanel';
 import EditorToolbar from './EditorToolbar';
 import ZoomControl from './ZoomControl';
-import { SHEET_W, fitZoom, stepZoom, useEditorZoom } from './zoom';
+import { SHEET_W, WHEEL_STEP, fitZoom, stepZoom, useEditorZoom } from './zoom';
 import { CaretDownIcon } from '../icons';
 import './editeur.css';
 
@@ -767,32 +767,53 @@ export function EditorLoaded({
   // visit defaults to fit-to-width when the canvas is narrower than the sheet (mobile/tablet).
   const canvasRef = useRef<HTMLElement>(null);
   const fit = useCallback(() => fitZoom((canvasRef.current?.clientWidth ?? 0) - 24), []);
-  const [zoom, setZoom] = useEditorZoom(account.id, () => Math.min(100, fit()));
+  const [zoom, setZoom] = useEditorZoom(account.id, fit);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  // Wheel anchoring: the scroll correction needs the NEW layout, so it is applied after the commit.
+  const anchor = useRef<{ k: number; x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const canvas = canvasRef.current;
+    if (!a || !canvas) return;
+    anchor.current = null;
+    canvas.scrollLeft += a.x * (a.k - 1);
+    window.scrollBy(0, a.y * (a.k - 1));
+  }, [zoom]);
   useEffect(() => {
     const canvas = canvasRef.current;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      // Leave the shortcuts to modals and form fields (the editor itself is a contenteditable).
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('[role="dialog"],[aria-modal="true"],input,textarea,select') || (t?.isContentEditable && !t.closest('.ProseMirror'))) return;
       if (e.key === '=' || e.key === '+') setZoom(stepZoom(zoomRef.current, 1));
       else if (e.key === '-') setZoom(stepZoom(zoomRef.current, -1));
       else if (e.key === '0') setZoom(100);
       else return;
       e.preventDefault();
     };
-    // Cmd/Ctrl + wheel (also a trackpad pinch): zoom, keeping the point under the pointer in place.
+    // Cmd/Ctrl + wheel (also a trackpad pinch): one 25% step per WHEEL_STEP of accumulated delta, keeping
+    // the point under the pointer in place.
+    let acc = 0;
     const onWheel = (e: WheelEvent) => {
       if (!(e.metaKey || e.ctrlKey) || !canvas) return;
       e.preventDefault();
+      if (acc * e.deltaY < 0) acc = 0; // direction change
+      acc += e.deltaY;
+      if (Math.abs(acc) < WHEEL_STEP) return;
       const from = zoomRef.current;
-      const to = stepZoom(from, e.deltaY < 0 ? 1 : -1);
+      const to = stepZoom(from, acc < 0 ? 1 : -1);
+      acc = 0;
       if (to === from) return;
-      const r = canvas.getBoundingClientRect();
-      const k = to / from;
-      const px = e.clientX - r.left + canvas.scrollLeft;
+      const sheet = canvas.querySelector('.ep-ed-sheet[data-zoom]') ?? canvas;
+      anchor.current = {
+        k: to / from,
+        x: e.clientX - canvas.getBoundingClientRect().left + canvas.scrollLeft,
+        y: e.clientY - sheet.getBoundingClientRect().top,
+      };
+      zoomRef.current = to; // the next event of the same gesture steps from here
       setZoom(to);
-      canvas.scrollLeft += px * (k - 1);
-      window.scrollBy(0, (e.clientY - r.top) * (k - 1));
     };
     window.addEventListener('keydown', onKey);
     canvas?.addEventListener('wheel', onWheel, { passive: false });
