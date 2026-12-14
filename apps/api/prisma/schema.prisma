@@ -1290,6 +1290,7 @@ model Asset {
   type               AssetType
   filename           String
   currentVersion     Int               @default(1)
+  lastVersion        Int               @default(1) // CS-18: high-water mark, only ever incremented (a deleted version's number is never reused)
   size               Int // denormalized current-version size → sort=size is one indexed orderBy
   mediaId            String            @db.Uuid // current version's Media id (denormalized head of the chain)
   createdAt          DateTime          @default(now())

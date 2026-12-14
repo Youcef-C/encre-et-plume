@@ -65,14 +65,13 @@ describe('AssetsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
         create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data, id: 'asset-new', updatedAt: new Date() }))),
-        update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data }))),
+        update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data, lastVersion: data.lastVersion?.increment ? 3 : 2 }))), // fixture chain tops out at v2
         delete: jest.fn().mockResolvedValue({}),
       },
       assetVersion: {
         create: jest.fn().mockResolvedValue({}),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
-        aggregate: jest.fn().mockResolvedValue({ _max: { version: null } }), // falls back to currentVersion
       },
       assetPageLink: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -799,16 +798,35 @@ describe('AssetsService', () => {
       expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
     });
 
-    it('a version number is never reused: after deleting the head, the next upload is max + 1', async () => {
-      // v3 (head) was deleted and the head repointed to v2; the chain now holds v1, v2 but v3 was filed against.
-      prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ currentVersion: 2 }), project: PROJECT() });
-      prisma.assetVersion.aggregate.mockResolvedValue({ _max: { version: 4 } }); // v4 still exists
-      prisma.asset.findFirst.mockResolvedValue(ASSET({ currentVersion: 2 }));
-      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-new' }));
-      await service.addVersion('acc-me', 'proj', 'asset-1', { mediaId: 'media-new' } as never);
-      const created = prisma.assetVersion.create.mock.calls.at(-1)[0].data.version;
-      expect(created).toBe(5);
-      expect(created).not.toBe(2 + 1);
+    it('a version number is never reused: versions 1, 2, 3, delete 3, upload gives 4', async () => {
+      // Stateful stand-in for the tables the flow touches (what the chain really looks like after a head delete).
+      const state = { cur: 3, last: 3, chain: new Map([[1, 'm1'], [2, 'm2'], [3, 'm3']]) };
+      const asset = () => ({ ...ASSET({ currentVersion: state.cur, lastVersion: state.last }), project: PROJECT() });
+      prisma.asset.findUnique.mockImplementation(() => Promise.resolve(asset()));
+      prisma.asset.findFirst.mockImplementation(() => Promise.resolve(asset()));
+      prisma.asset.update.mockImplementation(({ data }: any) => {
+        if (data.lastVersion?.increment) state.last += data.lastVersion.increment;
+        if (data.currentVersion) state.cur = data.currentVersion;
+        return Promise.resolve(asset());
+      });
+      prisma.assetVersion.findUnique.mockImplementation(({ where }: any) => {
+        const v = where.assetId_version.version;
+        return Promise.resolve(state.chain.has(v) ? { version: v, authorId: 'acc-me', mediaId: state.chain.get(v), size: v } : null);
+      });
+      prisma.assetVersion.count.mockImplementation(() => Promise.resolve(state.chain.size));
+      prisma.assetVersion.findMany.mockImplementation(({ where }: any) =>
+        Promise.resolve([...state.chain].filter(([v]) => v !== where.version?.not).map(([version, mediaId]) => ({ version, mediaId, size: version }))),
+      );
+      prisma.assetVersion.delete.mockImplementation(({ where }: any) => (state.chain.delete(where.assetId_version.version), Promise.resolve({})));
+      prisma.assetVersion.create.mockImplementation(({ data }: any) => (state.chain.set(data.version, data.mediaId), Promise.resolve({})));
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'm-new' }));
+
+      await service.deleteVersion('acc-me', 'asset-1', 3);
+      expect([...state.chain.keys()]).toEqual([1, 2]);
+      expect(state.cur).toBe(2); // head repointed, which is exactly what used to hand 3 out again
+      await service.addVersion('acc-me', 'proj', 'asset-1', { mediaId: 'm-new' } as never);
+      expect([...state.chain.keys()]).toEqual([1, 2, 4]);
+      expect(state.cur).toBe(4);
     });
 
     it('never serves a soft-deleted project’s asset (404)', async () => {

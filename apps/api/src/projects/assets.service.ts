@@ -174,7 +174,7 @@ export class AssetsService {
     const type = body.type ?? (kind ? ASSET_KIND_META[kind].type : deriveAssetType(media.contentType, filename));
     const created = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.asset.create({
-        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, size: media.size, mediaId: media.id },
+        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, lastVersion: 1, size: media.size, mediaId: media.id },
       });
       await tx.assetVersion.create({
         data: { assetId: (asset as { id: string }).id, version: 1, mediaId: media.id, size: media.size, note: body.note ?? null, authorId: accountId },
@@ -295,10 +295,11 @@ export class AssetsService {
     note?: string,
   ): Promise<AssetItem> {
     const nextVersion = await this.prisma.$transaction(async (tx) => {
-      // max + 1, never currentVersion + 1: deleting the head repoints currentVersion, and a reused number
-      // would make Correction.filedAgainstVersion point at unrelated content (the past is never rewritten).
-      const max = await tx.assetVersion.aggregate({ where: { assetId: asset.id }, _max: { version: true } });
-      const nextVersion = Math.max(max._max.version ?? 0, asset.currentVersion) + 1;
+      // High-water mark, not currentVersion + 1 nor max(surviving) + 1: deleting versions repoints the head,
+      // and a reused number would retarget Correction.filedAgainstVersion / handoff pins (the past is never
+      // rewritten). The increment also row-locks the asset, serializing concurrent uploads.
+      const { lastVersion } = await tx.asset.update({ where: { id: asset.id }, data: { lastVersion: { increment: 1 } }, select: { lastVersion: true } });
+      const nextVersion = lastVersion;
       await tx.assetVersion.create({
         data: { assetId: asset.id, version: nextVersion, mediaId: media.id, size: media.size, note: note ?? null, authorId: accountId },
       });
