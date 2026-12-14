@@ -349,4 +349,17 @@ describe('Atelier — versions', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Revenir sur v5' }));
     expect(api.getReview).toHaveBeenLastCalledWith('p7', { file: 'enc' });
   });
+
+  // CS-19 — a proposed drawing version is listed with its state, so nobody mistakes it for the current one.
+  it('a proposed version says it waits for « Fusion »', async () => {
+    mocked.getAssetVersions.mockImplementation((id: string) =>
+      Promise.resolve(id === 'enc' ? [{ ...version(6, 'Yuki M.'), status: 'proposee' }, version(5), version(4)] : [version(4, 'Sofiane B.')]),
+    );
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Versions 4' }));
+    const rows = screen.getAllByRole('listitem').filter((li) => li.classList.contains('ep-atelier-version'));
+    expect(rows.find((li) => li.textContent?.includes('Encrage v6'))).toHaveTextContent('en attente de fusion');
+    expect(rows.find((li) => li.textContent?.includes('Encrage v5'))).not.toHaveTextContent('en attente de fusion');
+  });
 });

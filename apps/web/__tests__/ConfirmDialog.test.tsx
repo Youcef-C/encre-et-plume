@@ -30,6 +30,23 @@ describe('ConfirmDialog', () => {
     expect(confirm).not.toHaveClass('ep-btn-danger');
   });
 
+  // CS-19 — « Rejeter » confirms are focus-trapped: Tab never leaves the dialog for the page behind.
+  it('keeps Tab and Shift+Tab inside the dialog', async () => {
+    render(
+      <>
+        <button type="button">Derrière</button>
+        <ConfirmDialog {...base} onConfirm={vi.fn()} onCancel={vi.fn()} />
+      </>,
+    );
+    expect(screen.getByRole('button', { name: 'Annuler' })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole('button', { name: 'Annuler' })).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Supprimer' })).toHaveFocus();
+  });
+
   it('still calls onConfirm / onCancel', async () => {
     const onConfirm = vi.fn();
     const onCancel = vi.fn();
