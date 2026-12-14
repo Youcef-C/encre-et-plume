@@ -379,7 +379,7 @@ function ChatThread({
 
   const subtitle =
     conv.type === 'group'
-      ? <Parts items={[<Parts peers items={conv.participants.map((p) => p.name.split(' ')[0])} />, `${conv.participants.length} membres`]} />
+      ? <Parts items={[<Parts key="names" peers items={conv.participants.map((p) => p.name.split(' ')[0])} />, `${conv.participants.length} membres`]} />
       : presenceOnline
         ? 'en ligne'
         : 'hors ligne';

@@ -885,7 +885,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
             <Parts
               lead
               items={[
-                <span data-profile-handle>
+                <span key="handle" data-profile-handle>
                   <span aria-hidden="true">@</span>
                   <span style={srOnly}>Nom d’utilisateur : </span>
                   {profile.slug}

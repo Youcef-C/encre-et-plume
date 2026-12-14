@@ -37,7 +37,7 @@ export default function IllustrationMeta({ detail, likeCount }: { detail: Illust
               par <b>{detail.artist.name}</b>
             </>,
             detail.categoryLabel,
-            <span
+            <span key="likes"
               aria-label={`${likes} j'aime`}
               style={{ color: 'var(--red-text)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}
             >
