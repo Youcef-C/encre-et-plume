@@ -172,7 +172,8 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
     },
     async cancelSubscription(ref, { atPeriodEnd }) {
       if (atPeriodEnd) await stripe.subscriptions.update(ref, { cancel_at_period_end: true });
-      else await stripe.subscriptions.cancel(ref);
+      // Idempotent (a retried job): one the provider already ended is left alone.
+      else if (!['canceled', 'incomplete_expired'].includes((await stripe.subscriptions.retrieve(ref)).status)) await stripe.subscriptions.cancel(ref);
     },
     async resumeSubscription(ref) {
       await stripe.subscriptions.update(ref, { cancel_at_period_end: false });

@@ -91,6 +91,7 @@ function makePrisma() {
     account: {
       findUnique: jest.fn().mockResolvedValue(ACTIVE_ACCOUNT),
     },
+    subscription: { findMany: jest.fn().mockResolvedValue([]) }, // MR-4: the live subscriptions it pays
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
       await cb(tx);
     }),
@@ -107,12 +108,16 @@ describe('AccountErasureProcessor', () => {
   let processor: AccountErasureProcessor;
   let prisma: ReturnType<typeof makePrisma>;
   let media: ReturnType<typeof makeMedia>;
+  let queue: { enqueue: jest.Mock };
+  let provider: { cancelSubscription: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrisma();
     media = makeMedia();
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined) };
 
-    processor = new AccountErasureProcessor(prisma as never, media as never);
+    processor = new AccountErasureProcessor(prisma as never, media as never, queue as never, provider as never);
   });
 
   it('has queue = "account-erasure"', () => {
@@ -417,11 +422,50 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.donation.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('money and credit records are never touched: subscriptions, earnings, splits, contracts, hearts', async () => {
+  it('money and credit records are never touched: earnings, splits, contracts, hearts', async () => {
     await run();
-    for (const m of ['subscription', 'earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
+    for (const m of ['earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
       expect(callsOn(m)).toHaveLength(0);
     }
+  });
+
+  describe('MR-4 seam: the subscriptions it pays stop NOW, at the provider and here', () => {
+    const LIVE = { supporterId: ACCOUNT_ID, status: { in: ['active', 'past_due'] } };
+
+    it('queues one immediate provider cancel per live subscription, BEFORE the tombstone (a retried erasure skips a tombstone)', async () => {
+      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-1', providerRef: 'sub_stripe_1' }]);
+      await run();
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { ...LIVE, providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      expect(queue.enqueue).toHaveBeenCalledWith(
+        'account-erasure',
+        'subscription-cancel',
+        { providerRef: 'sub_stripe_1' },
+        expect.objectContaining({ idempotencyKey: 'erasure-cancel-sub-1', attempts: expect.any(Number) }),
+      );
+      expect(queue.enqueue.mock.calls[0][3].attempts).toBeGreaterThan(3); // outlasts a provider outage
+      expect(queue.enqueue.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+      expect(provider.cancelSubscription).not.toHaveBeenCalled(); // never held by the provider inline
+    });
+
+    it('nothing live, nothing queued', async () => {
+      await run();
+      expect(queue.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('the job cancels at the provider now (not at the period end); a provider failure rejects so the queue retries it', async () => {
+      await processor.process({ providerRef: 'sub_stripe_1' } as never, { name: 'subscription-cancel' } as never);
+      expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: false });
+      expect(prisma.account.findUnique).not.toHaveBeenCalled();
+      provider.cancelSubscription.mockRejectedValueOnce(new Error('provider down'));
+      await expect(processor.process({ providerRef: 'sub_stripe_1' } as never, { name: 'subscription-cancel' } as never)).rejects.toThrow('provider down');
+    });
+
+    it('inside the erasure transaction the rows stop renewing (cancelled now); amounts, tier and periods untouched', async () => {
+      await run();
+      expect(callsOn('subscription')).toEqual([
+        { model: 'subscription', op: 'updateMany', args: { where: LIVE, data: { status: 'cancelled', cancelledAt: expect.any(Date) } } },
+      ]);
+    });
   });
 
   it('everything runs inside the ONE erasure transaction', async () => {

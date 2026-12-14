@@ -207,7 +207,8 @@ describe('payment provider seam', () => {
     it('with a key: cancel at the period end (access runs on), or now; resume undoes a cancel at the period end', async () => {
       const update = jest.fn().mockResolvedValue({});
       const cancel = jest.fn().mockResolvedValue({});
-      const provider = stripeProvider({ subscriptions: { update, cancel } } as never, 'whsec_1');
+      const retrieve = jest.fn().mockResolvedValue({ status: 'active' });
+      const provider = stripeProvider({ subscriptions: { update, cancel, retrieve } } as never, 'whsec_1');
       await provider.cancelSubscription('sub_stripe_1', { atPeriodEnd: true });
       expect(update).toHaveBeenCalledWith('sub_stripe_1', { cancel_at_period_end: true });
       expect(cancel).not.toHaveBeenCalled();
@@ -215,6 +216,16 @@ describe('payment provider seam', () => {
       expect(cancel).toHaveBeenCalledWith('sub_stripe_1');
       await provider.resumeSubscription('sub_stripe_1');
       expect(update).toHaveBeenLastCalledWith('sub_stripe_1', { cancel_at_period_end: false });
+    });
+
+    it('an immediate cancel is idempotent: a subscription the provider already ended is left alone (a retried job)', async () => {
+      const cancel = jest.fn().mockResolvedValue({});
+      for (const status of ['canceled', 'incomplete_expired']) {
+        const retrieve = jest.fn().mockResolvedValue({ status });
+        await stripeProvider({ subscriptions: { cancel, retrieve } } as never, 'whsec_1').cancelSubscription('sub_stripe_1', { atPeriodEnd: false });
+        expect(retrieve).toHaveBeenCalledWith('sub_stripe_1');
+      }
+      expect(cancel).not.toHaveBeenCalled();
     });
 
     const stripeMock = (updateResult: object = {}) => {

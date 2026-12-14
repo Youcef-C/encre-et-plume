@@ -31,6 +31,8 @@ const ids: Record<string, string> = {};
 let zip: JSZip;
 
 const archive = { createPrivateArchive: jest.fn().mockResolvedValue({ mediaId: null }) };
+const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+const provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined) };
 
 beforeAll(async () => {
   try {
@@ -100,7 +102,8 @@ beforeAll(async () => {
 
   // MR-1 / MR-3: my subscription + donation to the other person; an earning I received (my profile scope).
   const tier = await prisma.supportTier.create({ data: { scope: 'profile', scopeId: other.id, name: 'Mécène', priceCents: 500 } });
-  const sub = await prisma.subscription.create({ data: { supporterId: me.id, scope: 'profile', scopeId: other.id, tierId: tier.id, status: 'active', startedAt: new Date() } });
+  const periodEnd = new Date(Date.now() + 20 * 86_400_000);
+  const sub = await prisma.subscription.create({ data: { supporterId: me.id, scope: 'profile', scopeId: other.id, tierId: tier.id, status: 'active', startedAt: new Date(), currentPeriodEnd: periodEnd, providerRef: `sub_rgpd_${tag}` } });
   const donation = await prisma.donation.create({ data: { donorId: me.id, scope: 'profile', scopeId: other.id, amountCents: 500, message: 'Bravo Léa, signé Yuki', status: 'paid', paidAt: new Date() } });
   const split = await prisma.revenueSplit.create({ data: { scope: 'profile', scopeId: me.id, version: 1, shares: [{ accountId: me.id, pct: 100 }] } });
   const splitOther = await prisma.revenueSplit.create({ data: { scope: 'profile', scopeId: other.id, version: 1, shares: [{ accountId: other.id, pct: 100 }] } });
@@ -126,8 +129,9 @@ beforeAll(async () => {
   const [, buffer] = archive.createPrivateArchive.mock.calls[0] as [string, Buffer];
   zip = await JSZip.loadAsync(buffer);
 
-  const eraser = new AccountErasureProcessor(prisma as never, { deleteAllOwnerMedia: jest.fn().mockResolvedValue(undefined) } as never);
+  const eraser = new AccountErasureProcessor(prisma as never, { deleteAllOwnerMedia: jest.fn().mockResolvedValue(undefined) } as never, queue as never, provider as never);
   await eraser.process({ accountId: me.id }, {} as never);
+  Object.assign(ids, { periodEnd: periodEnd.toISOString() });
 });
 
 afterAll(async () => {
@@ -297,11 +301,28 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
   it('money and credits untouched (accounting + droit de paternité); only the donation message erased', async () => {
     if (!dbAvailable) return;
     expect(await prisma.donation.findUniqueOrThrow({ where: { id: ids.donation } })).toMatchObject({ message: null, amountCents: 500, status: 'paid', donorId: ids.me });
-    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).toMatchObject({ status: 'active', supporterId: ids.me });
+    expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).toMatchObject({
+      supporterId: ids.me,
+      tierId: ids.tier,
+      currentPeriodEnd: new Date(ids.periodEnd),
+      status: 'cancelled', // MR-4 seam: it stops renewing now
+      cancelledAt: expect.any(Date),
+    });
     expect(await prisma.earning.findUniqueOrThrow({ where: { id: ids.earning } })).toMatchObject({ amountCents: 1000, splitId: ids.split });
     expect((await prisma.revenueSplit.findUniqueOrThrow({ where: { id: ids.split } })).shares).toEqual([{ accountId: ids.me, pct: 100 }]);
     expect(await prisma.contractProposal.findUniqueOrThrow({ where: { id: ids.contract } })).toMatchObject({ talentId: ids.me, message: 'Ravis de vous lire' });
     expect(await prisma.workCreator.count({ where: { workId: ids.work2, accountId: ids.me } })).toBe(1);
+  });
+
+  it('MR-4 seam: my live subscription is cancelled at the provider NOW, through a queued, idempotent job', async () => {
+    if (!dbAvailable) return;
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+    expect(queue.enqueue).toHaveBeenCalledWith('account-erasure', 'subscription-cancel', { providerRef: `sub_rgpd_${tag}` }, expect.objectContaining({ idempotencyKey: `erasure-cancel-${ids.sub}` }));
+    const [queueName, name, data] = queue.enqueue.mock.calls[0];
+    expect(queueName).toBe('account-erasure');
+    const eraser = new AccountErasureProcessor(prisma as never, {} as never, queue as never, provider as never);
+    await eraser.process(data as never, { name } as never);
+    expect(provider.cancelSubscription).toHaveBeenCalledWith(`sub_rgpd_${tag}`, { atPeriodEnd: false });
   });
 
   it('a notification that baked my name keeps its slot but loses the name', async () => {

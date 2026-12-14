@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import type { Job } from 'bullmq';
 import * as bcrypt from 'bcryptjs';
@@ -7,8 +7,17 @@ import type { AccountErasureJob } from '@encre-et-plume/shared';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
+import { QueueService } from '../queue.service';
+import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-provider';
 
 const BCRYPT_ROUNDS = 10;
+
+/** MR-4 seam: one live subscription of an erased account, cancelled at the provider (same queue, by job name). */
+export const SUBSCRIPTION_CANCEL_JOB = 'subscription-cancel';
+interface SubscriptionCancelJob {
+  providerRef: string;
+}
+const LIVE = ['active', 'past_due'];
 
 @Injectable()
 export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> {
@@ -20,10 +29,17 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
   constructor(
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
+    private readonly queues: QueueService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
   ) {}
 
-  async process(data: AccountErasureJob, _job: Job): Promise<void> {
-    const { accountId } = data;
+  async process(data: AccountErasureJob | SubscriptionCancelJob, job: Job): Promise<void> {
+    if (job?.name === SUBSCRIPTION_CANCEL_JOB) {
+      // Now, not at the period end: nobody is left to use the access. A failure (the provider is down)
+      // rejects, so the queue retries it; idempotent at the provider.
+      return this.provider.cancelSubscription((data as SubscriptionCancelJob).providerRef, { atPeriodEnd: false });
+    }
+    const { accountId } = data as AccountErasureJob;
 
     const account = await this.prisma.account.findUnique({ where: { id: accountId } });
 
@@ -43,6 +59,24 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     await this.media.deleteAllOwnerMedia(accountId).catch((err: unknown) =>
       this.logger.warn(`S3 cleanup failed for ${accountId}: ${(err as Error).message}`),
     );
+
+    // ── MR-4 seam: the subscriptions it pays stop at the provider ──────────
+    // Queued, never called inline: the job retries while the provider is down (the erasure is not held by
+    // it), and it is queued BEFORE the tombstone, so a retried erasure (which skips a tombstone) cannot
+    // lose it. The idempotency key makes a re-queue a no-op.
+    const live = await this.prisma.subscription.findMany({
+      where: { supporterId: accountId, status: { in: LIVE }, providerRef: { not: null } },
+      select: { id: true, providerRef: true },
+    });
+    for (const sub of live) {
+      await this.queues.enqueue<SubscriptionCancelJob>(
+        'account-erasure',
+        SUBSCRIPTION_CANCEL_JOB,
+        { providerRef: sub.providerRef! },
+        // ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
+        { idempotencyKey: `erasure-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 },
+      );
+    }
 
     // ── Randomised bcrypt hash for tombstone (frees original credential) ──
     const randomPassword = randomBytes(32).toString('base64url');
@@ -196,9 +230,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
       await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
-      // Subscription (MR-1), Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
+      // Subscription (MR-1) → KEEP (accounting), a live one stops renewing now (its provider cancel is
+      //   queued above); amounts, tier and periods untouched. A later provider end event finds it cancelled.
+      await p.subscription.updateMany({ where: { supporterId: accountId, status: { in: LIVE } }, data: { status: 'cancelled', cancelledAt: new Date() } });
+      // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
-      //   which names the tombstone id. Cancelling an active subscription at the PSP is MR-4's seam.
+      //   which names the tombstone id.
       // ContractProposal / ContractEvent (PE-4) → KEEP untouched (see the checklist above).
 
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)

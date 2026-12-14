@@ -27,6 +27,7 @@ import { PreferencesModule } from '../preferences/preferences.module';
 import { FollowsService } from '../follows/follows.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { PrivacyService } from '../privacy/privacy.service';
+import { PAYMENT_PROVIDER, createPaymentProvider } from '../payments/payment-provider';
 
 @Global()
 @Module({
@@ -66,6 +67,8 @@ import { PrivacyService } from '../privacy/privacy.service';
     // PUB-1: the release announce reads the creators' followers + blocks; plain services, provided directly (same circularity escape hatch).
     FollowsService,
     BlocksService,
+    // F-14: the erasure cancels the account's subscriptions at the provider (MR-4 seam); stateless.
+    { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     {
       // ponytail: factory collects processors; add new processors by extending inject + factory args
       provide: QUEUE_PROCESSORS,
