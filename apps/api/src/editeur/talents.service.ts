@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import {
   AUDIENCE_RATING_18PLUS,
   CREATOR_ROLES,
+  TALENT_MIN_AUDIENCE_FOR_GROWTH,
   TALENTS_MAX_PAGE_SIZE,
   TALENTS_PAGE_SIZE,
   catalogGenreLabel,
@@ -45,6 +46,12 @@ const SORT_SQL = {
  * Excluded: the viewer, soft-deleted accounts, any block or mute between the viewer and the creator,
  * non-creator roles. 18+ works never count (the radar is an aggregate, no age gate applies to it).
  * One SQL statement per page (no N+1); the editorial line is the editor's own profile tags.
+ * Growth ties break on audience size (near-empty profiles must not outrank real ones).
+ *
+ * ponytail: every request aggregates all WorkCreator and Follow rows (the CTEs), and the genre / role /
+ * tag filters hit unindexed arrays. Fine for the current catalogue; the ceiling is a few thousand
+ * creators. Upgrade: a short Redis cache of the unfiltered aggregate or a periodic snapshot table,
+ * then GIN indexes on Profile.creatorRoles / tags.
  */
 @Injectable()
 export class TalentsService {
@@ -86,7 +93,8 @@ export class TalentsService {
              p."creatorRoles" AS roles, p."tags", w.genres,
              f.now AS abonnes, w.completed,
              CASE WHEN f.before > 0 THEN round((f.now - f.before) * 100.0 / f.before)
-                  ELSE 100 END::int AS growth,
+                  WHEN f.now >= ${TALENT_MIN_AUDIENCE_FOR_GROWTH} THEN 100
+                  ELSE 0 END::int AS growth,
              (count(*) OVER ())::int AS total
       FROM "Account" a
       JOIN "Profile" p ON p."accountId" = a."id"
@@ -99,7 +107,7 @@ export class TalentsService {
           WHERE (b."blockerId" = ${viewerId}::uuid AND b."blockedId" = a."id")
              OR (b."blockerId" = a."id" AND b."blockedId" = ${viewerId}::uuid))
         ${extra}
-      ORDER BY ${sort} ${dir}, a."id"
+      ORDER BY ${sort} ${dir}, abonnes DESC, a."id"
       LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`;
   }
 

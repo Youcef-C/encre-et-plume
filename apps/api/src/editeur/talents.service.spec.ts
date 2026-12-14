@@ -62,14 +62,15 @@ describe('TalentsService (PE-2)', () => {
     expect(sql).toContain(`"deletedAt" IS NULL`); // tombstoned accounts out
     expect(sql).toContain(`"UserBlock"`); // blocks and mutes, both directions
     expect(sql).toContain(`a."role" = 'utilisateur'`);
-    expect(sql).toContain('ORDER BY abonnes ASC, a."id"');
+    expect(sql).toContain('ORDER BY abonnes ASC, abonnes DESC, a."id"');
     expect(sql).toContain('LIMIT');
-    expect(q.values).toEqual(expect.arrayContaining(['18+', 'ed1', 'Bretagne', 'disponible', 20, 20]));
+    expect(sql).toContain('WHEN f.now >= ?'); // tiny audiences never read 100 % growth
+    expect(q.values).toEqual(expect.arrayContaining(['18+', 'ed1', 'Bretagne', 'disponible', 20, 20, 5]));
     expect(sql).not.toContain('Bretagne'); // a value, never interpolated
   });
 
   it('defaults to growth, descending', () => {
     const { service } = build();
-    expect(service.buildQuery('ed1', {}, 1, 20).sql).toContain('ORDER BY growth DESC, a."id"');
+    expect(service.buildQuery('ed1', {}, 1, 20).sql).toContain('ORDER BY growth DESC, abonnes DESC, a."id"');
   });
 });

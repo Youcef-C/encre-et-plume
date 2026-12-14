@@ -20,14 +20,16 @@ const talent = (over: Partial<TalentDto> = {}): TalentDto => ({
 const page = (items: TalentDto[], total = items.length): TalentsResponse => ({ items, total, page: 1, pageSize: 20 });
 const lastQuery = () => vi.mocked(api.getTalents).mock.calls.at(-1)![0];
 
-beforeEach(() => vi.mocked(api.getTalents).mockReset());
+beforeEach(() => {
+  vi.mocked(api.getTalents).mockReset();
+});
 
 describe('TalentRadarClient (PE-2)', () => {
   it('shows the ranked rows with labelled metrics, default sort growth descending', async () => {
     vi.mocked(api.getTalents).mockResolvedValue(page([talent()]));
     render(<TalentRadarClient />);
     expect(await screen.findByRole('link', { name: 'Yuki Moreau' })).toHaveAttribute('href', '/yuki-moreau');
-    expect(screen.getByLabelText('Rôle : Dessin')).toBeInTheDocument();
+    expect(screen.getByText('Dessin')).toBeInTheDocument();
     expect(screen.getByLabelText('Croissance sur 30 jours : plus 38 pour cent')).toBeInTheDocument();
     expect(screen.getByLabelText('Compatibilité avec votre ligne éditoriale : 91 pour cent')).toBeInTheDocument();
     expect(screen.getByText('3 œuvres')).toBeInTheDocument();
@@ -48,6 +50,16 @@ describe('TalentRadarClient (PE-2)', () => {
     await screen.findByRole('link', { name: 'Yuki Moreau' });
     await userEvent.click(screen.getByRole('button', { name: /Ordre décroissant/ }));
     await waitFor(() => expect(lastQuery().get('order')).toBe('asc'));
+  });
+
+  it('keeps the previous rows (busy) while a filter refetches, no skeleton', async () => {
+    vi.mocked(api.getTalents).mockResolvedValueOnce(page([talent()]));
+    render(<TalentRadarClient />);
+    await screen.findByRole('link', { name: 'Yuki Moreau' });
+    vi.mocked(api.getTalents).mockReturnValue(new Promise(() => {}));
+    await userEvent.click(screen.getByRole('button', { name: /Ordre décroissant/ }));
+    expect(screen.getByRole('link', { name: 'Yuki Moreau' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Chargement des talents' })).not.toBeInTheDocument();
   });
 
   it('empty state', async () => {

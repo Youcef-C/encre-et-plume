@@ -4,7 +4,7 @@
 // (kicker, Anton title, rule-under-header card with hairline rows) but not this list, so the radar
 // reuses those patterns and the shared OnBrandSelect (filters auto-apply on change).
 // The « Shortlist » and « Proposer un contrat » row actions belong to PE-3 / PE-4 and are not drawn yet.
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   CONTINENTS,
@@ -14,6 +14,7 @@ import {
   type PartnerAvailability,
   type TalentDto,
   type TalentSort,
+  type TalentsResponse,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { ROLE_LABEL } from '../../lib/calls';
@@ -49,7 +50,7 @@ function TalentRow({ t }: { t: TalentDto }) {
       <span className="tr-id">
         <Link href={`/${t.slug}`} style={{ fontSize: 14, fontWeight: 700, color: 'inherit' }}>{t.name}</Link>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--muted2)' }}>
-          <span aria-label={`Rôle : ${ROLE_LABEL[t.role]}`} className="tr-chip">
+          <span className="tr-chip">
             <Icon size={13} />
             {ROLE_LABEL[t.role]}
           </span>
@@ -60,13 +61,13 @@ function TalentRow({ t }: { t: TalentDto }) {
         <Metric label="abonnés">{fmt(t.abonnes)}</Metric>
         <Metric
           label="30 jours"
-          aria={`Croissance sur 30 jours : ${growth >= 0 ? 'plus' : 'moins'} ${Math.abs(growth)} pour cent`}
+          aria={`Croissance sur 30 jours : plus ${growth} pour cent`}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-            <span aria-hidden="true" style={{ display: 'inline-flex', transform: growth < 0 ? 'rotate(180deg)' : undefined }}>
+            <span aria-hidden="true" style={{ display: 'inline-flex' }}>
               <ArrowUpIcon size={13} />
             </span>
-            {Math.abs(growth)} %
+            {growth} %
           </span>
         </Metric>
         <Metric label="œuvres complètes">{plural(t.completedWorks, 'œuvre', 'œuvres')}</Metric>
@@ -101,7 +102,12 @@ export default function TalentRadarClient() {
     setPage(1);
   };
   const filterStyle = { width: 'auto', padding: '8px 12px' } as const;
-  const total = feed.data?.total ?? 0;
+  // A filter change refetches: keep the previous rows (dimmed) instead of flashing the skeleton.
+  const lastReady = useRef<TalentsResponse | null>(null);
+  if (feed.state === 'ready' && feed.data) lastReady.current = feed.data;
+  const shown = feed.data ?? lastReady.current;
+  const refetching = feed.state === 'loading' && !!shown;
+  const total = shown?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   return (
@@ -154,7 +160,7 @@ export default function TalentRadarClient() {
             </button>
           </div>
 
-          {feed.state === 'loading' && (
+          {feed.state === 'loading' && !shown && (
             <ul role="status" aria-label="Chargement des talents" className="ep-skeleton-delayed" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {Array.from({ length: 5 }).map((_, i) => (
                 <li key={i} className="ed-row" style={{ minHeight: 72 }}>
@@ -172,16 +178,16 @@ export default function TalentRadarClient() {
             </div>
           )}
 
-          {feed.state === 'ready' && feed.data && feed.data.items.length === 0 && (
+          {!refetching && feed.state === 'ready' && shown && shown.items.length === 0 && (
             <p style={{ color: 'var(--muted)', fontSize: 14, padding: '30px 16px', margin: 0 }}>
               Aucun talent ne correspond à ces filtres.
             </p>
           )}
 
-          {feed.state === 'ready' && feed.data && feed.data.items.length > 0 && (
-            <>
+          {feed.state !== 'error' && shown && shown.items.length > 0 && (
+            <div aria-busy={refetching} style={{ opacity: refetching ? 0.5 : 1, transition: 'opacity .15s' }}>
               <ul aria-label="Talents" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-                {feed.data.items.map((t) => <TalentRow key={t.creatorId} t={t} />)}
+                {shown.items.map((t) => <TalentRow key={t.creatorId} t={t} />)}
               </ul>
               {lastPage > 1 && (
                 <nav aria-label="Pagination" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 12, padding: 12, fontSize: 12 }}>
@@ -190,7 +196,7 @@ export default function TalentRadarClient() {
                   <button type="button" className="ep-btn-secondary ed-tap" disabled={page >= lastPage} onClick={() => setPage(page + 1)} style={{ padding: '7px 12px' }}>Suivant</button>
                 </nav>
               )}
-            </>
+            </div>
           )}
         </section>
       </div>
