@@ -104,6 +104,7 @@ function WorkSheet() {
   const [audience, setAudience] = useState(ws.audienceRating ?? CATALOG_AUDIENCE_RATINGS[0]);
   const [rhythm, setRhythm] = useState(ws.rhythm ?? '');
   const [language, setLanguage] = useState(ws.language ?? CATALOG_LANGUAGES[0]);
+  const [complete, setComplete] = useState(ws.complete ?? false);
   const [synopsis, setSynopsis] = useState(ws.synopsis);
   const [tags, setTags] = useState(ws.hashtags);
   const [warnings, setWarnings] = useState<string[]>(ws.warnings ?? []);
@@ -116,6 +117,14 @@ function WorkSheet() {
   const genreId = resolveGenreId(genre) ?? '';
   const published = ws.chapters.filter((c) => c.status === 'published').map((c) => c.number);
   const lastOnline = published.length ? Math.max(...published) : null;
+  // CS-14: no completion axis for illustrations; a one-shot that is online is always Terminé.
+  const hasStatut = ws.format !== 'Illustration(s)';
+  // Same rule as the server (Work.publishedAt is set when a chapter is published OR scheduled).
+  const oneShotOnline = ws.format === 'One-shot' && ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled');
+  // Failed save: revert to the value the server holds (ws only changes on success).
+  useEffect(() => {
+    if (state === 'error') setComplete(ws.complete ?? false);
+  }, [state, ws.complete]);
   const todo = toComplete(ws, chapter);
   const nf = new Intl.NumberFormat('fr-FR');
 
@@ -279,6 +288,24 @@ function WorkSheet() {
                   ))}
                 </OnBrandSelect>
               </Field>
+              {hasStatut && (
+                <Field label="Statut">
+                  <OnBrandSelect
+                    aria-label="Statut"
+                    value={oneShotOnline || complete ? 'termine' : 'en-cours'}
+                    disabled={readOnly || oneShotOnline}
+                    style={selectStyle}
+                    onChange={(e) => {
+                      const v = e.target.value === 'termine';
+                      setComplete(v);
+                      schedule({ complete: v });
+                    }}
+                  >
+                    <option value="en-cours">En cours</option>
+                    <option value="termine">Terminé</option>
+                  </OnBrandSelect>
+                </Field>
+              )}
             </div>
           </div>
 

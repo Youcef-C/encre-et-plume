@@ -689,6 +689,8 @@ describe('ChaptersService · Studio 5F publish', () => {
     expect(data.publishAt.getTime()).toBeGreaterThanOrEqual(before);
     // The œuvre enters the catalog with its first chapter — only when it is not already online.
     expect(prisma.work.updateMany).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: null }, data: { publishedAt: expect.any(Date) } });
+    // CS-14: a one-shot reads Terminé as soon as it is online.
+    expect(prisma.work.updateMany).toHaveBeenCalledWith({ where: { id: 'work-1', format: 'One-shot', complete: false }, data: { complete: true } });
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 3 } });
     expect(res).toMatchObject({ status: 'published', planches: 2 });
     // Nothing to release later and nobody to tell.

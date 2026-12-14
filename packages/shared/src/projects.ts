@@ -376,6 +376,8 @@ export interface ProjectWorkspaceResponse {
   rhythm?: string | null; // a PROJECT_RHYTHMS label
   warnings?: string[]; // CONTENT_WARNINGS subset
   genre?: string; // Work.genre (fr label)
+  complete?: boolean; // CS-14: Work.complete (true = Terminé)
+  format?: string; // Work.format (CATALOG_FORMATS) — the INFOS STATUT control is series-only
   audienceRating?: string; // Work.audienceRating (CATALOG_AUDIENCE_RATINGS)
   language?: string; // Work.language (CATALOG_LANGUAGES)
   readCount?: number; // « Lectures »
@@ -404,6 +406,7 @@ export interface UpdateProjectInfoRequest {
   synopsis?: string;
   hashtags?: string[];
   collabOpen?: boolean;
+  complete?: boolean; // CS-14: true = Terminé; rejected on Illustration(s), forced true on a published one-shot
   cover?: { mediaId: string } | null; // F-10 media reference — never bytes; null clears the cover
   // Studio 5C
   altTitle?: string | null;
@@ -420,6 +423,7 @@ export interface UpdateProjectInfoResponse {
   synopsis: string;
   hashtags: string[];
   collabOpen: boolean;
+  complete: boolean;
   cover: string | null;
   altTitle: string | null;
   rhythm: string | null;

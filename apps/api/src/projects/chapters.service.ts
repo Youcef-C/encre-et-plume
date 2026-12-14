@@ -430,6 +430,8 @@ export class ChaptersService {
         },
       });
       await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
+      // CS-14: a one-shot is Terminé as soon as it is online.
+      await tx.work.updateMany({ where: { id: chapter.workId, format: 'One-shot', complete: false }, data: { complete: true } });
     });
     if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
 
