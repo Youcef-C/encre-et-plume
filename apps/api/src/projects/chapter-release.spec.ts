@@ -106,6 +106,13 @@ describe('releaseChapter', () => {
     expect(queue.enqueue).toHaveBeenCalledTimes(2);
   });
 
+  it('a failed completion write does not clear the claim (no re-announce on retry)', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(ROW({ status: 'published' }));
+    prisma.chapter.updateMany.mockResolvedValueOnce({ count: 1 }).mockRejectedValueOnce(new Error('db blip'));
+    await expect(releaseChapter(prisma, queue as never, job())).rejects.toThrow('db blip');
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(2); // claim + failed completion, no claim release
+  });
+
   it('sweep also picks recently published chapters whose announce was never claimed', async () => {
     await releaseDueChapters(prisma, queue as never);
     expect(JSON.stringify(prisma.chapter.findMany.mock.calls[0][0].where)).toContain('"announceDoneAt":null');

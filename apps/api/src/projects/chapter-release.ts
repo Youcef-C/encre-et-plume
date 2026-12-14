@@ -91,11 +91,12 @@ export async function releaseChapter(
   if (claimed === 0) return;
   try {
     await fanOutRelease(prisma, queue, chapter.id, chapter.workId);
-    await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announceDoneAt: new Date() } });
   } catch (e) {
     await prisma.chapter.updateMany({ where: { id: chapter.id, announceDoneAt: null }, data: { announcedAt: null } });
     throw e;
   }
+  // Outside the try: a failed completion write must not clear the claim (the stale retake covers it).
+  await prisma.chapter.updateMany({ where: { id: chapter.id }, data: { announceDoneAt: new Date() } });
 }
 
 async function fanOutRelease(prisma: ReleasePrisma, queue: Pick<QueueService, 'enqueue'>, chapterId: string, workId: string): Promise<void> {
