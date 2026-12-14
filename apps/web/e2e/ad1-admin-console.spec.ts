@@ -36,8 +36,10 @@ test('/admin lands on the console with its section tabs', async ({ page }) => {
   await asAdmin(page);
   await page.goto('/admin');
   await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
-  await expect(page).toHaveURL(/\/admin\/utilisateurs$/);
-  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveAttribute('aria-current', 'page');
+  // AD-2: the first section is Signalements, so an admin lands there; Utilisateurs is one tab away.
+  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
   await expect(page.getByRole('link', { name: "Files d'attente" })).toBeVisible();
 });
 
@@ -73,6 +75,6 @@ test('a visitor gets the sign-in prompt, not the console', async ({ page }) => {
   await page.route('**/auth/me', (route) => route.fulfill({ status: 401, json: { statusCode: 401, message: 'Non connecté' } }));
   await page.goto('/admin/utilisateurs');
   await expect(page.getByRole('heading', { name: 'Espace réservé' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Se connecter' })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: 'Se connecter' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
 });

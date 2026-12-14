@@ -73,6 +73,10 @@ export default function ReportsAdmin() {
   };
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
+  // An action may have emptied the last page: step back instead of stranding on « Aucun signalement ».
+  useEffect(() => {
+    if (data && page > 1 && data.items.length === 0) setPage(totalPages);
+  }, [data, page, totalPages]);
 
   return (
     <section aria-labelledby="admin-reports-title">
@@ -187,6 +191,7 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   const open = report && (report.status === 'queued' || report.status === 'reviewing');
 
   const run = async (action: ReportAction) => {
+    if (busy) return;
     if (action === 'resolve' && !note.trim()) return setNeedNote(true);
     setNeedNote(false);
     setBusy(true);
@@ -196,6 +201,10 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
       onChanged();
     } catch (err) {
       say((err as { message?: string }).message ?? "L'action a échoué.");
+      // The report moved on under us (409): drop the stale detail and refresh panel + queue.
+      setSaved(null);
+      retry();
+      onChanged();
     } finally {
       setBusy(false);
     }
@@ -237,7 +246,9 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
               </button>
             </div>
           ) : !report ? (
-            <p role="status" style={{ color: 'var(--muted)' }}>Chargement du signalement</p>
+            <p role="status" style={{ color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Spinner /> Chargement du signalement
+            </p>
           ) : (
             <>
               <dl style={{ margin: '0 0 14px', display: 'grid', gridTemplateColumns: 'max-content 1fr', gap: '6px 14px' }}>
@@ -307,18 +318,23 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
             </>
           )}
         </div>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, flexWrap: 'wrap', padding: '10px 18px 16px', borderTop: '1px solid var(--line)' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 18px 16px', borderTop: '1px solid var(--line)' }}>
+          {busy && (
+            <span role="status" style={{ display: 'inline-flex', alignItems: 'center', gap: 8, marginRight: 'auto', fontSize: 13, color: 'var(--muted)' }}>
+              <Spinner /> Enregistrement en cours
+            </span>
+          )}
           {open && (
             <>
               {report.status === 'queued' && (
-                <button type="button" className="ep-btn-dark" disabled={busy} onClick={() => void run('claim')} style={{ minHeight: 44, padding: '0 16px' }}>
+                <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('claim')} style={{ minHeight: 44, padding: '0 16px' }}>
                   Prendre en charge
                 </button>
               )}
-              <button type="button" className="ep-btn-secondary" disabled={busy} onClick={() => void run('dismiss')} style={{ minHeight: 44, padding: '0 16px' }}>
+              <button type="button" className="ep-btn-secondary" aria-disabled={busy} onClick={() => void run('dismiss')} style={{ minHeight: 44, padding: '0 16px' }}>
                 Rejeter
               </button>
-              <button type="button" className="ep-btn-success" disabled={busy} onClick={() => void run('resolve')} style={{ minHeight: 44, padding: '0 16px' }}>
+              <button type="button" className="ep-btn-success" aria-disabled={busy} onClick={() => void run('resolve')} style={{ minHeight: 44, padding: '0 16px' }}>
                 Marquer comme traité
               </button>
             </>
@@ -329,6 +345,16 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
         </div>
       </div>
     </>
+  );
+}
+
+function Spinner() {
+  return (
+    <span
+      aria-hidden="true"
+      className="ep-spinner"
+      style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid var(--line)', borderTopColor: 'var(--ink)', animation: 'ep-spin .8s linear infinite', display: 'inline-block' }}
+    />
   );
 }
 

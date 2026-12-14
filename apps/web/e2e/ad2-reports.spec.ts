@@ -31,7 +31,7 @@ test('a maintainer lands on Signalements, with the badge and without admin-only 
   await page.goto('/admin');
   await expect(page).toHaveURL(/\/admin\/signalements$/);
   await expect(page.getByRole('link', { name: /Signalements/ })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByLabel('1 à traiter')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Signalements 1 à traiter' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
   await page.goto('/admin/utilisateurs');
   await expect(page.getByRole('heading', { name: /page introuvable/i })).toBeVisible();

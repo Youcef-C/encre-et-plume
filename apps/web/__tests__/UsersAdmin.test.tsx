@@ -49,12 +49,12 @@ describe('AdminNav', () => {
     navAs('admin');
     for (const s of ADMIN_SECTIONS) expect(screen.getByRole('link', { name: new RegExp(s.label) })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Utilisateurs' })).toHaveAttribute('aria-current', 'page');
-    expect(await screen.findByLabelText('3 à traiter')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Signalements 3 à traiter' })).toBeInTheDocument();
   });
 
   it('maintainer only sees the moderation sections', async () => {
     navAs('maintainer');
-    await screen.findByLabelText('3 à traiter');
+    await screen.findByText('à traiter');
     expect(screen.getByRole('link', { name: /Signalements/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: "Files d'attente" })).not.toBeInTheDocument();

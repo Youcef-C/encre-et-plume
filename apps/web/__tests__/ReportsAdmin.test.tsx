@@ -94,4 +94,42 @@ describe('ReportsAdmin (AD-2)', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
+
+  it('refetches the panel and the queue when the action is rejected (409)', async () => {
+    api.actOnReport.mockRejectedValue({ message: 'Ce signalement a déjà été pris en charge ou clos.' });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    await user.click(await screen.findByRole('button', { name: 'Rejeter' }));
+    await screen.findByText('Ce signalement a déjà été pris en charge ou clos.');
+    expect(api.getAdminReport).toHaveBeenCalledTimes(2);
+    expect(api.getAdminReports).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a spinner while the action runs and keeps focus on the acting button', async () => {
+    let done!: (v: unknown) => void;
+    api.actOnReport.mockReturnValue(new Promise((r) => (done = r)));
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+    const btn = await screen.findByRole('button', { name: 'Rejeter' });
+    await user.click(btn);
+    expect(await screen.findByText('Enregistrement en cours')).toBeInTheDocument();
+    expect(btn).toHaveAttribute('aria-disabled', 'true');
+    expect(btn).toHaveFocus();
+    done({ ...DETAIL, status: 'dismissed' });
+  });
+
+  it('steps back a page when the current one comes back empty', async () => {
+    api.getAdminReports
+      .mockResolvedValueOnce({ items: [item], total: 21, page: 1, pageSize: 20 })
+      .mockResolvedValueOnce({ items: [], total: 20, page: 2, pageSize: 20 })
+      .mockResolvedValue({ items: [item], total: 20, page: 1, pageSize: 20 });
+    const user = userEvent.setup();
+    render(<ReportsAdmin />);
+    await screen.findByText('« Néon Sutra »');
+    await user.click(screen.getByRole('button', { name: 'Suivant' }));
+    expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
+    expect(api.getAdminReports).toHaveBeenLastCalledWith({ status: 'a_traiter', page: 1 });
+  });
 });

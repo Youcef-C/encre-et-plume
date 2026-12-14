@@ -372,8 +372,18 @@ test('FE-AC2: a maintainer opens the /espace-redaction stub', async ({ page }) =
   await expect(page.getByRole('heading', { name: /espace rédaction/i })).toBeVisible();
 });
 
-test('FE-AC2: an admin opens the /admin stub', async ({ page }) => {
+test('FE-AC2: an admin opens /admin and lands on the first section', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Real Admin', false, 'admin');
   await page.goto('/admin');
-  await expect(page.getByRole('heading', { name: /panneau admin/i })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
+});
+
+test('AD-2: a maintainer lands on Signalements and has no Utilisateurs tab', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Real Maintainer', false, 'maintainer');
+  await page.goto('/admin');
+  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
 });

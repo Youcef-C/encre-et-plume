@@ -1355,7 +1355,10 @@ async function seedReports() {
   ];
   for (const r of rows) {
     const exists = await prisma.report.findFirst({ where: { reporterId: r.reporterId, targetType: r.targetType, targetId: r.targetId, reason: r.reason } });
-    if (!exists) await prisma.report.create({ data: r });
+    if (exists) continue;
+    const report = await prisma.report.create({ data: r });
+    // The decision lands in the append-only history too.
+    if (r.resolutionAction) await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
   }
 }
 

@@ -53,8 +53,9 @@ export default function AdminNav() {
           >
             {label}
             {badge === 'reports' && pending ? (
-              <span style={{ marginLeft: 8, fontSize: 11 }} aria-label={`${pending} à traiter`}>
+              <span style={{ marginLeft: 8, fontSize: 11 }}>
                 <b>{pending}</b>
+                <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{' à traiter'}</span>
               </span>
             ) : null}
           </Link>
