@@ -234,14 +234,23 @@ export class ThankDonationDto {
 
 // MR-4: subscriptions management.
 
-/** PATCH /subscriptions/:id — an upgrade carries the `prorationDate` of the preview the supporter saw. */
+const CHECK_AMOUNT = { message: 'Vérifiez le montant à payer avant de confirmer.' };
+
+/** PATCH /subscriptions/:id — echoes the preview the supporter saw (its instant, the amount now, the new price). */
 export class ChangeSubscriptionTierDto {
   @IsUUID('all', TIER)
   tierId!: string;
 
-  @IsOptional()
-  @IsInt({ message: 'Vérifiez le montant à payer avant de confirmer.' })
-  prorationDate?: number;
+  @IsInt(CHECK_AMOUNT)
+  prorationDate!: number;
+
+  @IsInt(CHECK_AMOUNT)
+  @Min(0, CHECK_AMOUNT)
+  expectedAmountCents!: number;
+
+  @IsInt(CHECK_AMOUNT)
+  @Min(0, CHECK_AMOUNT)
+  expectedPriceCents!: number;
 }
 
 /** GET /subscriptions/:id/tier-change */

@@ -181,6 +181,13 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     expect(api.getSubscribers).not.toHaveBeenCalled();
     unmount();
 
+    // A renewal in flight (active, access momentarily over): still « Vous soutenez », never « suspendu ».
+    vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'active', access: false } }));
+    const gap = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+    expect(await screen.findByText(/Vous soutenez Lames de Brume/)).toBeInTheDocument();
+    expect(screen.queryByText(/n'est pas passé/)).not.toBeInTheDocument();
+    gap.unmount();
+
     // A failing one past its paid period: no « Vous soutenez » once access has ended.
     vi.mocked(api.getSupportTiers).mockResolvedValue(page({ mySubscription: { id: 's1', tierId: 't3', status: 'past_due', access: false } }));
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);

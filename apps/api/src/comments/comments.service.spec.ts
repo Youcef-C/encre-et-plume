@@ -144,7 +144,7 @@ describe('access gates (18+, premium, erased authors)', () => {
     prisma.subscription.count.mockResolvedValue(1);
     await expect(svc.list('u1', { targetType: 'chapter', targetId: T })).resolves.toBeDefined();
     expect(prisma.subscription.count).toHaveBeenCalledWith({
-      where: { supporterId: 'u1', scope: 'project', scopeId: 'w1', status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } },
+      where: { supporterId: 'u1', scope: 'project', scopeId: 'w1', OR: [{ status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } }, { status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }] },
     });
   });
 

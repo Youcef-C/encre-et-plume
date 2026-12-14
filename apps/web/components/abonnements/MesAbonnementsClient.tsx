@@ -355,6 +355,8 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
   const [pending, setPending] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Bumped when the server says the amount moved since the preview: the preview is fetched again.
+  const [revision, setRevision] = useState(0);
   const until = sub.currentPeriodEnd ? longDate(sub.currentPeriodEnd) : '';
 
   useEffect(() => {
@@ -373,7 +375,6 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
     if (!selected) return;
     let live = true;
     setPreview(null);
-    setError(null);
     api
       .previewTierChange(sub.id, selected)
       .then((p) => live && setPreview(p))
@@ -381,7 +382,12 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
     return () => {
       live = false;
     };
-  }, [sub.id, selected]);
+  }, [sub.id, selected, revision]);
+
+  function choose(tierId: string) {
+    setError(null);
+    setSelected(tierId);
+  }
 
   // While a downgrade is scheduled: keep the current tier (cancels it) or pick another lower one; an
   // upgrade waits until the current tier is kept (the server says so too).
@@ -392,7 +398,13 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
     setPending(true);
     setError(null);
     try {
-      const res = await api.changeSubscriptionTier(sub.id, selected, preview.prorationDate);
+      // The amount and price shown go back with the request: the server refuses (409) if they moved.
+      const res = await api.changeSubscriptionTier(sub.id, {
+        tierId: selected,
+        prorationDate: preview.prorationDate,
+        expectedAmountCents: preview.amountDueCents,
+        expectedPriceCents: preview.tier.priceCents,
+      });
       if (res.confirmUrl) {
         setRedirecting(true);
         window.location.assign(res.confirmUrl);
@@ -402,6 +414,8 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
     } catch (e) {
       setError(apiErrorMessage(e, "Le palier n'a pas pu changer. Réessayez."));
       setPending(false);
+      // The amount moved since the preview (or it expired): show the new one before anything else.
+      if ((e as { statusCode?: number })?.statusCode === 409) setRevision((n) => n + 1);
     }
   }
 
@@ -447,7 +461,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
                 <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted2)' }}>Votre palier</span>
               </div>
             ) : (
-              <TierOption key={t.id} tier={t} selected={selected === t.id} onSelect={() => setSelected(t.id)} />
+              <TierOption key={t.id} tier={t} selected={selected === t.id} onSelect={() => choose(t.id)} />
             ),
           )}
         </div>

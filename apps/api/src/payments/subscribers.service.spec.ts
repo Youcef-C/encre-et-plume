@@ -36,7 +36,8 @@ function makeDeps() {
 }
 
 /** The roster's population: a paid period still running, or a renewal the provider is retrying. */
-const BASE = { scope: 'project', scopeId: 'work-1', OR: [{ status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } }, { status: 'past_due' }] };
+const ACCESS = { OR: [{ status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } }, { status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }] };
+const BASE = { scope: 'project', scopeId: 'work-1', OR: [ACCESS, { status: 'past_due' }] };
 
 describe('SubscribersService (MR-4 roster « Abonnements du projet »)', () => {
   describe('authorization: the scope owner only', () => {
@@ -115,7 +116,7 @@ describe('SubscribersService (MR-4 roster « Abonnements du projet »)', () => {
       OR: [{ status: 'past_due' }, { status: 'cancelled', currentPeriodEnd: { gt: expect.any(Date) } }],
     });
     expect(wheres[4]).toEqual({ scope: 'project', scopeId: 'work-1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } });
-    expect(wheres[5]).toEqual({ scope: 'project', scopeId: 'work-1', status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } });
+    expect(wheres[5]).toEqual({ scope: 'project', scopeId: 'work-1', ...ACCESS });
     expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: wheres[2] }));
     // « Nouveaux »: the last 30 days.
     expect(Date.now() - (wheres[1].startedAt.gte as Date).getTime()).toBeGreaterThanOrEqual(30 * DAY - 1000);

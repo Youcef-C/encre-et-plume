@@ -10,7 +10,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
-import { heldSubscription, isRecurring } from './entitlement';
+import { heldSubscription, isRecurring, rowHasAccess } from './entitlement';
 import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
 
 /** MR-1 « Paliers & récompenses »: public read, scope-owner CRUD. Every write answers the refreshed list. */
@@ -55,7 +55,7 @@ export class TiersService {
         id: my.id,
         tierId: my.tierId,
         status: my.status as SubscriptionStatus,
-        access: my.status !== 'pending' && !!my.currentPeriodEnd && my.currentPeriodEnd > new Date(),
+        access: rowHasAccess(my),
       },
       acceptsDonations: target.ownerId !== null,
       tiers: tiers.map((t) => ({

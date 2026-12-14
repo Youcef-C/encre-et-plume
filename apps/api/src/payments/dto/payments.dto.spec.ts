@@ -85,10 +85,13 @@ describe('MR-4 queries', () => {
   });
 
   it('a tier change names a tier', async () => {
-    expect(await messages(ChangeSubscriptionTierDto, { tierId: id })).toEqual([]);
-    expect(await messages(ChangeSubscriptionTierDto, {})).toContain('Palier introuvable');
-    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, prorationDate: 1_767_000_000 })).toEqual([]);
-    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, prorationDate: 'maintenant' })).toContain('Vérifiez le montant à payer avant de confirmer.');
+    const seen = { prorationDate: 1_767_000_000, expectedAmountCents: 450, expectedPriceCents: 1200 };
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, ...seen })).toEqual([]);
+    expect(await messages(ChangeSubscriptionTierDto, { ...seen })).toContain('Palier introuvable');
+    // The preview the supporter saw is required: no change without the amount shown.
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id })).toContain('Vérifiez le montant à payer avant de confirmer.');
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, ...seen, expectedAmountCents: -1 })).toContain('Vérifiez le montant à payer avant de confirmer.');
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id, ...seen, prorationDate: 'maintenant' })).toContain('Vérifiez le montant à payer avant de confirmer.');
     expect(await messages(TierChangePreviewQueryDto, { tierId: 'x' })).toContain('Palier introuvable');
   });
 });

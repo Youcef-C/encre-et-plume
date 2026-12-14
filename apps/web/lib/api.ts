@@ -1521,6 +1521,7 @@ export const thankDonation = (id: string, message: string): Promise<DonationItem
 
 // ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
 import type {
+  ChangeSubscriptionTierRequest,
   ChangeSubscriptionTierResponse,
   MySubscriptionItem,
   MySubscriptionsResponse,
@@ -1538,9 +1539,12 @@ export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResp
 export const previewTierChange = (id: string, tierId: string): Promise<TierChangePreview> =>
   request(`/subscriptions/${encodeURIComponent(id)}/tier-change?tierId=${encodeURIComponent(tierId)}`);
 
-/** Upgrade: charged pro rata at the previewed `prorationDate` (or a bank confirmation first); downgrade: at the period end. */
-export const changeSubscriptionTier = (id: string, tierId: string, prorationDate: number): Promise<ChangeSubscriptionTierResponse> =>
-  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ tierId, prorationDate }) });
+/**
+ * Echoes the preview the supporter saw (instant, amount now, new price): a 409 when anything moved since.
+ * Upgrade: charged pro rata now (or a bank confirmation first); downgrade: at the period end.
+ */
+export const changeSubscriptionTier = (id: string, body: ChangeSubscriptionTierRequest): Promise<ChangeSubscriptionTierResponse> =>
+  request(`/subscriptions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 /** Stops renewing; access and perks run until the end of the paid period. */
 export const cancelSubscription = (id: string): Promise<MySubscriptionItem> =>

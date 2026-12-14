@@ -144,10 +144,26 @@ describe('MesAbonnementsClient (MR-4 « Mes abonnements »)', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Payer 4,50 € et changer de palier' }));
 
     // The instant the amount was computed at goes back: the charge is the amount shown.
-    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', 't3', 1_767_000_000);
+    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', { tierId: 't3', prorationDate: 1_767_000_000, expectedAmountCents: 450, expectedPriceCents: 1200 });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(row).getByText('Mécène')).toBeInTheDocument();
     expect(within(row).getByText('12 € / mois')).toBeInTheDocument();
+  });
+
+  it('the amount moved since the preview (a price edited, a renewal): the server\'s 409 is shown and the new amount priced again before any payment', async () => {
+    vi.mocked(api.previewTierChange)
+      .mockResolvedValueOnce({ tier: { id: 't3', name: 'Mécène', priceCents: 1200 }, when: 'now', amountDueCents: 450, effectiveAt: null, prorationDate: 1_767_000_000 })
+      .mockResolvedValueOnce({ tier: { id: 't3', name: 'Mécène', priceCents: 1500 }, when: 'now', amountDueCents: 600, effectiveAt: null, prorationDate: 1_767_000_100 });
+    vi.mocked(api.changeSubscriptionTier).mockRejectedValueOnce({ statusCode: 409, message: 'Le montant a changé depuis votre vérification : vérifiez-le à nouveau.' });
+    const user = userEvent.setup();
+    render(<MesAbonnementsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Changer de palier' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Changer de palier' });
+    await user.click(within(dialog).getByRole('button', { name: /^Mécène/ }));
+    await user.click(await within(dialog).findByRole('button', { name: 'Payer 4,50 € et changer de palier' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le montant a changé depuis votre vérification : vérifiez-le à nouveau.');
+    expect(await within(dialog).findByRole('button', { name: 'Payer 6 € et changer de palier' })).toBeInTheDocument();
+    expect(api.changeSubscriptionTier).toHaveBeenCalledTimes(1);
   });
 
   it('DSP2: the bank asks for a confirmation, the supporter is sent to confirm the payment', async () => {
@@ -201,7 +217,7 @@ describe('MesAbonnementsClient (MR-4 « Mes abonnements »)', () => {
     expect(within(dialog).queryByRole('button', { name: /^Mécène/ })).not.toBeInTheDocument(); // no upgrade meanwhile
     await user.click(within(dialog).getByRole('button', { name: /^Apprentissage, 6 € \/ mois/ }));
     await user.click(await within(dialog).findByRole('button', { name: 'Garder le palier Apprentissage' }));
-    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', 't2', 1_767_000_000);
+    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', { tierId: 't2', prorationDate: 1_767_000_000, expectedAmountCents: 0, expectedPriceCents: 600 });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(row).queryByText(/à partir du/)).not.toBeInTheDocument();
   });

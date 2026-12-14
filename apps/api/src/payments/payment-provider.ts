@@ -1,4 +1,4 @@
-import { ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 
@@ -223,7 +223,13 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
         throw e;
       }
       const invoice = updated.latest_invoice as Stripe.Invoice | null;
-      if (updated.pending_update && invoice?.hosted_invoice_url) {
+      if (updated.pending_update) {
+        // Pending = NOT applied: never report it as applied. Without the page to confirm it on, nothing can
+        // go on (upgradeTierId stays: the invoice, if it is ever paid, still names its tier).
+        if (!invoice?.hosted_invoice_url) {
+          logger.error(`pending tier change on ${i.providerRef} without a confirmation page (invoice ${invoice?.id ?? 'none'})`);
+          throw new BadGatewayException("La confirmation du paiement n'a pas pu démarrer. Réessayez dans un instant.");
+        }
         return { status: 'requires_confirmation', confirmUrl: invoice.hosted_invoice_url, sessionId: invoice.id ?? '' };
       }
       // Applied: the tier the next renewals carry, best-effort (the worker keeps the row's tier anyway).

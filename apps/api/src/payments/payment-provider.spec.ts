@@ -267,6 +267,15 @@ describe('payment provider seam', () => {
       expect(products.update).not.toHaveBeenCalled();
     });
 
+    it('with a key: a pending change without its confirmation page is never « applied »: a French 502, the tag kept', async () => {
+      const { provider, update, products } = stripeMock({ pending_update: { expires_at: 1 }, latest_invoice: { id: 'in_3', hosted_invoice_url: null } });
+      const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toMatchObject({ status: 502 });
+      expect(update).toHaveBeenCalledTimes(2); // no retag: upgradeTierId stays on the subscription
+      expect(products.update).not.toHaveBeenCalled();
+      error.mockRestore();
+    });
+
     it('with a key: a scheduled downgrade swaps the price for the next renewal, nothing charged', async () => {
       const { provider, update } = stripeMock();
       await provider.changeSubscriptionTier({ ...CHANGE, prorate: false });

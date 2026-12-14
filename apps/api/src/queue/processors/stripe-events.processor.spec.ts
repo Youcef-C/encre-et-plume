@@ -97,6 +97,7 @@ const DONATION = {
 
 function makeDb(payload: unknown) {
   const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
     paymentEvent: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: jest.fn().mockResolvedValue({ payload }),
@@ -597,6 +598,24 @@ describe('StripeEventsProcessor', () => {
       const { tx, prisma } = makeDb({ ...subscriptionDeleted(), data: { object: { id: 'sub_x', metadata: {} } } });
       await run(prisma, 'evt_del1');
       expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('the worker LOCKS the subscription row before reading it (short event transaction, no network call): a concurrent cancel is never overwritten', async () => {
+      const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+      const e = invoicePaid({ eventId: 'evt_l', invoiceId: 'in_l' });
+      e.data.object.parent.subscription_details.metadata = { subscriptionId: ID, tierId: 'tier-3' };
+      const { tx, prisma } = makeDb(e);
+      const order: string[] = [];
+      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => (order.push(sql.join('?')), []));
+      tx.subscription.findUnique.mockImplementation(async () => (order.push('read'), { ...SUB, id: ID }));
+      await run(prisma, 'evt_l');
+      expect(order[0]).toMatch(/SELECT id FROM "Subscription" WHERE id = \?::uuid FOR UPDATE/);
+      expect(order[1]).toBe('read');
+      expect(tx.$queryRaw.mock.calls[0].slice(1)).toEqual([ID]);
+
+      const failed = makeDb({ ...invoiceFailed(1_770_200_000), data: { object: { ...invoiceFailed(1_770_200_000).data.object, parent: { subscription_details: { subscription: 'sub_stripe_1', metadata: { subscriptionId: ID } } } } } });
+      await run(failed.prisma, 'evt_f1');
+      expect(failed.tx.$queryRaw).toHaveBeenCalled();
     });
 
     describe('the fake provider\'s renewals (it charges no card): the renewal job', () => {

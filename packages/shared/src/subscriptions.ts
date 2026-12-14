@@ -261,10 +261,16 @@ export interface TierChangePreview {
   prorationDate: number;
 }
 
-/** PATCH /subscriptions/:id — an upgrade needs the `prorationDate` of the preview the supporter saw. */
+/**
+ * PATCH /subscriptions/:id — echoes the preview the supporter saw: its instant, the amount charged now and
+ * the new monthly price. Any difference (a tier price edited, a renewal in between) is a 409: the amount
+ * charged is always the amount shown.
+ */
 export interface ChangeSubscriptionTierRequest {
   tierId: string;
-  prorationDate?: number;
+  prorationDate: number;
+  expectedAmountCents: number;
+  expectedPriceCents: number;
 }
 
 export interface ChangeSubscriptionTierResponse {

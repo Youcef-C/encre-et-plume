@@ -230,7 +230,8 @@ export default function SupportPageClient({
 
       {held && myTier && paiement !== 'ok' && (
         <p style={{ ...panel, margin: 0, fontSize: 13, display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-          {mine?.access ? (
+          {/* « Suspendu » for a failed renewal only (past_due, access over), never a renewal in flight. */}
+          {mine?.status !== 'past_due' || mine.access ? (
             <span>
               Vous soutenez {loaded?.title} : palier <b>{myTier.name}</b>, {tierPrice(myTier.priceCents)} par mois.
             </span>

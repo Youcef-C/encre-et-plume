@@ -130,7 +130,8 @@ export default function SupportChooser({
             <p style={note}>Aucun palier proposé pour l&apos;instant.</p>
           ) : active ? (
             <>
-              {mine?.access ? (
+              {/* « Suspendu » for a failed renewal only (past_due, access over), never a renewal in flight. */}
+              {mine?.status !== 'past_due' || mine.access ? (
                 <p style={note}>
                   Vous soutenez cette œuvre : palier <b style={{ color: 'var(--ink)' }}>{active.name}</b>, {tierPrice(active.priceCents)} par mois.
                 </p>

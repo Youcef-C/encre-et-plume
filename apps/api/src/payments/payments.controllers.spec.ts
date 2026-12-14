@@ -77,8 +77,9 @@ describe('payments controllers', () => {
     expect(subs.listMine).toHaveBeenCalledWith('v', 'sub-9');
     await ctrl.previewTierChange('sub-1', { tierId: 'tier-3' }, req);
     expect(subs.previewTierChange).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', true);
-    await ctrl.changeTier('sub-1', { tierId: 'tier-3', prorationDate: 1_767_000_000 }, req);
-    expect(subs.changeTier).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', 1_767_000_000, true);
+    const change = { tierId: 'tier-3', prorationDate: 1_767_000_000, expectedAmountCents: 450, expectedPriceCents: 1200 };
+    await ctrl.changeTier('sub-1', change, req);
+    expect(subs.changeTier).toHaveBeenCalledWith('v', 'sub-1', change, true);
     await ctrl.cancel('sub-1', req);
     expect(subs.cancel).toHaveBeenCalledWith('v', 'sub-1');
     await ctrl.resume('sub-1', req);

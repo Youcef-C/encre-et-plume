@@ -124,6 +124,7 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   const subscriptionId = details?.metadata?.subscriptionId;
   if (!subscriptionId) return null; // an invoice that is not one of our support subscriptions
 
+  await lockSubscription(tx, subscriptionId);
   const sub = await tx.subscription.findUnique({
     where: { id: subscriptionId },
     include: { supporter: { select: { displayName: true } } },
@@ -200,6 +201,19 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   };
 }
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * MR-4: the worker reads, then writes, a subscription the API may be changing at the same instant (a
+ * cancel, a resume, a tier change: each one guarded update, no transaction held across the provider call).
+ * Locking the row FIRST, inside this short event transaction (no network call in it), makes the read the
+ * last committed state and holds the API's guarded update until this one commits: a committed cancel is
+ * never overwritten back to active by a stale read. Transaction-scoped, so PgBouncer-safe.
+ */
+async function lockSubscription(tx: Tx, id: string): Promise<void> {
+  if (UUID.test(id)) await tx.$queryRaw`SELECT id FROM "Subscription" WHERE id = ${id}::uuid FOR UPDATE`;
+}
+
 /** The tier an upgrade's proration paid for, when it is one of the subscription's own scope; else unchanged. */
 async function upgradeTier(tx: Tx, sub: { id: string; scope: string; scopeId: string; tierId: string }, upgradeTierId: string | undefined) {
   if (!upgradeTierId || upgradeTierId === sub.tierId) return sub.tierId;
@@ -218,6 +232,7 @@ async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<null> {
   const details = invoice.parent?.subscription_details;
   const subscriptionId = details?.metadata?.subscriptionId;
   if (!subscriptionId) return null;
+  await lockSubscription(tx, subscriptionId);
   const sub = await tx.subscription.findUnique({ where: { id: subscriptionId } });
   const periodEnd = invoice.lines?.data?.[0]?.period?.end;
   if (!sub || sub.status !== 'active' || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return null;

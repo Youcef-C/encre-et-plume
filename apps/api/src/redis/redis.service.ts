@@ -36,6 +36,16 @@ export class RedisService implements OnModuleDestroy {
     return res === 'OK';
   }
 
+  /**
+   * MR-4: delete `key` only if it still holds `value` (one atomic script), so a mutex is released by its
+   * owner only, never after it expired and someone else took it. Fail-open: the key expires on its own.
+   */
+  async delIfEquals(key: string, value: string): Promise<void> {
+    await this.client
+      .eval("if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end", 1, key, value)
+      .catch(() => undefined);
+  }
+
   /** F-23: append to a list, returning its new length. Fail-open → 0 (the event is dropped). */
   async rpush(key: string, value: string): Promise<number> {
     return this.client.rpush(key, value).catch(() => 0);

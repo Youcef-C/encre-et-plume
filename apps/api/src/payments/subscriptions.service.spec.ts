@@ -44,11 +44,7 @@ function makeDeps(simulated = true) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       count: jest.fn().mockResolvedValue(0),
     },
-    $queryRaw: jest.fn().mockResolvedValue([]),
-    $transaction: jest.fn(),
   };
-  // One subscription's changes run in a transaction holding its row lock; here the tx is the mock itself.
-  prisma.$transaction.mockImplementation((fn: (tx: typeof prisma) => unknown) => fn(prisma));
   const provider = {
     simulated,
     createSubscriptionCheckout: jest
@@ -64,7 +60,13 @@ function makeDeps(simulated = true) {
   const events = { ingest: jest.fn().mockResolvedValue(undefined) };
   const ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
   const blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
-  const redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined) };
+  const redis = {
+    get: jest.fn().mockResolvedValue(null),
+    set: jest.fn().mockResolvedValue(undefined),
+    del: jest.fn().mockResolvedValue(undefined),
+    setNx: jest.fn().mockResolvedValue(true), // the change mutex is free
+    delIfEquals: jest.fn().mockResolvedValue(undefined),
+  };
   const service = new SubscriptionsService(prisma as never, provider as never, events as never, ageGate as never, blocks as never, redis as never);
   return { prisma, provider, events, ageGate, blocks, redis, service };
 }
@@ -300,6 +302,15 @@ describe('SubscriptionsService', () => {
     const OWNED = { where: { id: 'sub-1', supporterId: 'acc-fan' }, include: INCLUDE };
     const MECENE = { ...MECENE_ROW };
     const now = () => Math.floor(Date.now() / 1000);
+    /** The PATCH body: the preview the supporter saw (instant, amount now, new monthly price). */
+    const PRICES: Record<string, number> = { 'tier-0': 100, 'tier-1': 300, 'tier-3': 1200, 'tier-9': 900 };
+    const req = (tierId: string, over: Partial<{ prorationDate: number; expectedAmountCents: number; expectedPriceCents: number }> = {}) => ({
+      tierId,
+      prorationDate: now(),
+      expectedAmountCents: tierId === 'tier-3' ? 450 : 0,
+      expectedPriceCents: PRICES[tierId],
+      ...over,
+    });
 
     describe('GET /me/subscriptions', () => {
       it('the caller\'s own subscriptions, current and past (never a checkout still open), newest first, paginated, with the creator\'s avatar', async () => {
@@ -405,10 +416,10 @@ describe('SubscriptionsService', () => {
     });
 
     describe('PATCH /subscriptions/:id (change tier)', () => {
-      it('only the subscription\'s owner: anyone else gets the same 404 as an unknown id; the row is locked first', async () => {
-        const { service, prisma, provider } = makeDeps();
-        await expect(service.changeTier('acc-other', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(NotFoundException);
-        expect(prisma.$queryRaw).toHaveBeenCalled(); // SELECT … FOR UPDATE, transaction-scoped
+      it('only the subscription\'s owner: anyone else gets the same 404 as an unknown id, and never touches the change mutex', async () => {
+        const { service, prisma, provider, redis } = makeDeps();
+        await expect(service.changeTier('acc-other', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(NotFoundException);
+        expect(redis.setNx).not.toHaveBeenCalled();
         expect(prisma.subscription.findFirst).toHaveBeenCalledWith({ ...OWNED, where: { id: 'sub-1', supporterId: 'acc-other' } });
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
       });
@@ -421,8 +432,8 @@ describe('SubscriptionsService', () => {
           { ...ACTIVE, status: 'pending' },
           { ...ACTIVE, currentPeriodEnd: new Date(Date.now() - DAY) },
         ]) {
-          prisma.subscription.findFirst.mockResolvedValueOnce(row);
-          await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(ConflictException);
+          prisma.subscription.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce(row);
+          await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(ConflictException);
         }
       });
 
@@ -430,28 +441,29 @@ describe('SubscriptionsService', () => {
         const { service, prisma, provider } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         prisma.supportTier.findFirst.mockResolvedValue(null);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-9', now())).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-9', { prorationDate: now() }))).rejects.toBeInstanceOf(BadRequestException);
         expect(prisma.supportTier.findFirst).toHaveBeenCalledWith({
           where: { id: 'tier-9', scope: 'project', scopeId: 'work-1', deletedAt: null },
           select: { id: true, name: true, priceCents: true },
         });
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-1', now())).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-1', { prorationDate: now() }))).rejects.toBeInstanceOf(BadRequestException);
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
       });
 
       it('UPGRADE: charged now at the PREVIEWED instant (required, recent); the fake sends that charge, tagged with the tier, through the webhook path', async () => {
         const { service, prisma, provider, events } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         const at = now() - 30;
 
-        const res = await service.changeTier('acc-fan', 'sub-1', 'tier-3', at);
+        const res = await service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: at }));
 
+        // The amount is recomputed by the provider at the previewed instant and must be the one shown.
+        expect(provider.previewTierChange).toHaveBeenCalledWith(expect.objectContaining({ tierId: 'tier-3', prorate: true, prorationDate: at }));
         expect(provider.changeSubscriptionTier).toHaveBeenCalledWith(expect.objectContaining({ tierId: 'tier-3', amountCents: 1200, prorate: true, prorationDate: at }));
         const event = JSON.parse(provider.signEvent.mock.calls[0][0] as string);
         expect(event.type).toBe('invoice.paid');
-        // (12 € - 3 €) for the half month left of the paid period, computed at the previewed instant.
-        expect(event.data.object.amount_paid).toBe(Math.round((900 * (Math.floor(ACTIVE.currentPeriodEnd.getTime() / 1000) - at)) / (30 * 24 * 3600)));
+        expect(event.data.object.amount_paid).toBe(450); // the amount shown
         expect(event.data.object.parent.subscription_details).toEqual({ subscription: 'sub_stripe_1', metadata: { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId: 'tier-3' } });
         expect(event.data.object.lines.data[0].period.end).toBe(Math.floor(ACTIVE.currentPeriodEnd.getTime() / 1000)); // the paid period does not move
         expect(events.ingest).toHaveBeenCalled();
@@ -459,30 +471,58 @@ describe('SubscriptionsService', () => {
         expect(res).toMatchObject({ confirmUrl: null, subscription: { id: 'sub-1', tier: MECENE_ROW } });
       });
 
-      it('an upgrade without the previewed instant is refused (400), a stale one is 409: the amount charged is always the one shown', async () => {
+      it('the amount charged is always the one shown: a stale instant, a price edited or an amount that moved (a renewal in between) is a 409', async () => {
         const { service, prisma, provider } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3')).rejects.toBeInstanceOf(BadRequestException);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now() - 3600)).rejects.toThrow('Le montant affiché a expiré : vérifiez-le à nouveau.');
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() - 3600 }))).rejects.toThrow('Le montant affiché a expiré : vérifiez-le à nouveau.');
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { expectedPriceCents: 1000 }))).rejects.toThrow(
+          'Le montant a changé depuis votre vérification : vérifiez-le à nouveau.',
+        );
+        provider.previewTierChange.mockResolvedValueOnce({ amountDueCents: 380 });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3'))).rejects.toThrow('Le montant a changé depuis votre vérification : vérifiez-le à nouveau.');
+        // A downgrade charges nothing: it must have been shown as nothing.
+        prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
+        prisma.supportTier.findFirst.mockResolvedValue({ ...TIER_ROW });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-1', { expectedAmountCents: 120 }))).rejects.toBeInstanceOf(ConflictException);
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
+      });
+
+      it('one change at a time: a change already running holds the mutex (French 409); the mutex is released, token-checked, after success or failure', async () => {
+        const { service, prisma, provider, redis } = makeDeps();
+        prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
+        prisma.supportTier.findFirst.mockResolvedValue(MECENE);
+        redis.setNx.mockResolvedValueOnce(false);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3'))).rejects.toThrow('Une modification de cet abonnement est déjà en cours. Réessayez dans un instant.');
+        await expect(service.cancel('acc-fan', 'sub-1').catch((e) => e)).resolves.toBeDefined();
+        expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
+        expect(redis.delIfEquals).toHaveBeenCalledTimes(1); // only the cancel, which held it
+        const [key, token] = redis.setNx.mock.calls[1];
+        expect(key).toBe('sub-change:sub-1');
+        expect(redis.setNx.mock.calls[1][2]).toBe(30);
+        expect(redis.delIfEquals).toHaveBeenCalledWith(key, token);
+
+        redis.delIfEquals.mockClear();
+        provider.cancelSubscription.mockRejectedValueOnce(new Error('timeout'));
+        await expect(service.cancel('acc-fan', 'sub-1')).rejects.toBeInstanceOf(BadGatewayException);
+        expect(redis.delIfEquals).toHaveBeenCalledTimes(1); // released on failure too
       });
 
       it('RACE: the charge\'s invoice.paid moved the tier first: the change still succeeds (never an error after the money moved)', async () => {
         const { service, prisma } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         prisma.subscription.updateMany.mockResolvedValue({ count: 0 });
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).resolves.toMatchObject({ subscription: { tier: MECENE_ROW } });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).resolves.toMatchObject({ subscription: { tier: MECENE_ROW } });
       });
 
       it('…whereas a row that moved elsewhere is a 409 (logged for reconciliation)', async () => {
         const { service, prisma } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, status: 'cancelled' });
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, status: 'cancelled' });
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         prisma.subscription.updateMany.mockResolvedValue({ count: 0 });
         const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(ConflictException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(ConflictException);
         expect(error).toHaveBeenCalledWith(expect.stringMatching(/sub-1.*reconciliation/));
         error.mockRestore();
       });
@@ -496,14 +536,21 @@ describe('SubscriptionsService', () => {
           confirmUrl: 'http://localhost:3000/soutenir/paiement-simule?session=cs_sim_x',
           sessionId: 'cs_sim_x',
         });
-        const res = await service.changeTier('acc-fan', 'sub-1', 'tier-3', now());
+        const res = await service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }));
         expect(res.confirmUrl).toBe('http://localhost:3000/soutenir/paiement-simule?session=cs_sim_x');
         expect(res.subscription.tier).toEqual(TIER_ROW); // unchanged until paid
         expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
         expect(events.ingest).not.toHaveBeenCalled();
         expect(redis.set).toHaveBeenCalledWith(
           'sim:tier-change:cs_sim_x',
-          JSON.stringify({ subscriptionId: 'sub-1', supporterId: 'acc-fan', tierId: 'tier-3', amountCents: 450 }),
+          JSON.stringify({
+            subscriptionId: 'sub-1',
+            supporterId: 'acc-fan',
+            tierId: 'tier-3',
+            amountCents: 450,
+            fromTierId: 'tier-1',
+            periodEnd: ACTIVE.currentPeriodEnd.toISOString(),
+          }),
           'EX',
           3600,
         );
@@ -511,7 +558,8 @@ describe('SubscriptionsService', () => {
 
       it('…its « paiement simulé » confirm pays THAT charge, once, through the webhook path (the invoice moves the tier)', async () => {
         const { service, prisma, provider, events, redis } = makeDeps();
-        redis.get.mockResolvedValue(JSON.stringify({ subscriptionId: 'sub-1', supporterId: 'acc-fan', tierId: 'tier-3', amountCents: 4500 }));
+        const pending = { subscriptionId: 'sub-1', supporterId: 'acc-fan', tierId: 'tier-3', amountCents: 4500, fromTierId: 'tier-1', periodEnd: ACTIVE.currentPeriodEnd.toISOString() };
+        redis.get.mockResolvedValue(JSON.stringify(pending));
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         await service.paySimulated('acc-fan', 'cs_sim_x');
         const event = JSON.parse(provider.signEvent.mock.calls[0][0] as string);
@@ -525,32 +573,49 @@ describe('SubscriptionsService', () => {
         await expect(service.paySimulated('acc-other', 'cs_sim_x')).rejects.toBeInstanceOf(NotFoundException);
       });
 
+      it('…a later change voids that confirmation (as the provider voids its invoice): a downgrade scheduled, another tier, a renewal', async () => {
+        const { service, prisma, events, redis } = makeDeps();
+        const pending = { subscriptionId: 'sub-1', supporterId: 'acc-fan', tierId: 'tier-3', amountCents: 4500, fromTierId: 'tier-1', periodEnd: ACTIVE.currentPeriodEnd.toISOString() };
+        redis.get.mockResolvedValue(JSON.stringify(pending));
+        for (const changed of [
+          { ...ACTIVE, nextTierId: 'tier-0' },
+          { ...ACTIVE, tierId: 'tier-2' },
+          { ...ACTIVE, currentPeriodEnd: new Date(ACTIVE.currentPeriodEnd.getTime() + 30 * DAY) },
+          { ...ACTIVE, status: 'cancelled' },
+        ]) {
+          prisma.subscription.findFirst.mockResolvedValueOnce(changed);
+          await expect(service.paySimulated('acc-fan', 'cs_sim_x')).rejects.toThrow("Ce paiement n'est plus valable : votre abonnement a changé depuis.");
+        }
+        expect(events.ingest).not.toHaveBeenCalled();
+        expect(redis.del).toHaveBeenCalledWith('sim:tier-change:cs_sim_x');
+      });
+
       it('DOWNGRADE (at the PERIOD END): nothing charged, the row keeps its tier and records the next one; the provider bills it from the renewal', async () => {
         const { service, prisma, provider, events } = makeDeps();
         const mecene = { ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW };
-        prisma.subscription.findFirst.mockResolvedValueOnce(mecene).mockResolvedValue({ ...mecene, nextTierId: 'tier-1', nextTier: TIER_ROW });
+        prisma.subscription.findFirst.mockResolvedValueOnce(mecene).mockResolvedValueOnce(mecene).mockResolvedValue({ ...mecene, nextTierId: 'tier-1', nextTier: TIER_ROW });
         prisma.supportTier.findFirst.mockResolvedValue({ ...TIER_ROW });
-        const res = await service.changeTier('acc-fan', 'sub-1', 'tier-1');
+        const res = await service.changeTier('acc-fan', 'sub-1', req('tier-1'));
         expect(provider.changeSubscriptionTier).toHaveBeenCalledWith(expect.objectContaining({ tierId: 'tier-1', amountCents: 300, prorate: false }));
         expect(events.ingest).not.toHaveBeenCalled();
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active' }, data: { nextTierId: 'tier-1' } });
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active', nextTierId: null }, data: { nextTierId: 'tier-1' } });
         expect(res.subscription).toMatchObject({ tier: MECENE_ROW, nextTier: TIER_ROW });
       });
 
       it('cancelling the scheduled downgrade: the current tier again puts the provider back on it and clears the schedule', async () => {
         const { service, prisma, provider } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW, nextTierId: 'tier-1', nextTier: TIER_ROW });
-        await service.changeTier('acc-fan', 'sub-1', 'tier-3');
+        await service.changeTier('acc-fan', 'sub-1', req('tier-3', { expectedAmountCents: 0 }));
         expect(provider.changeSubscriptionTier).toHaveBeenCalledWith(expect.objectContaining({ tierId: 'tier-3', amountCents: 1200, prorate: false }));
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active' }, data: { nextTierId: null } });
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active', nextTierId: 'tier-1' }, data: { nextTierId: null } });
       });
 
       it('while a downgrade is scheduled, an upgrade waits (409: keep the current tier first); re-choosing the scheduled tier is a no-op', async () => {
         const { service, prisma, provider } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, nextTierId: 'tier-0', nextTier: { id: 'tier-0', name: 'Soutien', priceCents: 100 } });
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toThrow(/gardez d'abord votre palier actuel/);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-0')).resolves.toMatchObject({ confirmUrl: null });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toThrow(/gardez d'abord votre palier actuel/);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-0'))).resolves.toMatchObject({ confirmUrl: null });
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
       });
 
@@ -558,13 +623,13 @@ describe('SubscriptionsService', () => {
         const { service, prisma, provider, events } = makeDeps(false);
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
-        await service.changeTier('acc-fan', 'sub-1', 'tier-3', now());
+        await service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }));
         expect(events.ingest).not.toHaveBeenCalled();
 
         provider.changeSubscriptionTier.mockClear();
         prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, providerRef: null });
         const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(ConflictException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(ConflictException);
         await expect(service.previewTierChange('acc-fan', 'sub-1', 'tier-3')).rejects.toBeInstanceOf(ConflictException);
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
         error.mockRestore();
@@ -575,9 +640,9 @@ describe('SubscriptionsService', () => {
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         provider.changeSubscriptionTier.mockRejectedValueOnce(new HttpException('Le paiement du complément a été refusé : votre palier ne change pas.', 402));
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toMatchObject({ status: 402 });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toMatchObject({ status: 402 });
         provider.changeSubscriptionTier.mockRejectedValueOnce(new Error('ECONNRESET'));
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(BadGatewayException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(BadGatewayException);
         expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
       });
 
@@ -586,7 +651,7 @@ describe('SubscriptionsService', () => {
         prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         prisma.work.findFirst.mockResolvedValueOnce(null);
-        await expect(service.changeTier('acc-fan', 'sub-1', 'tier-3', now())).rejects.toBeInstanceOf(NotFoundException);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(NotFoundException);
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
       });
     });
@@ -594,11 +659,14 @@ describe('SubscriptionsService', () => {
     describe('POST /subscriptions/:id/cancel', () => {
       it('an active subscription stops renewing at the end of the paid period: access runs until then, nothing is refunded', async () => {
         const { service, prisma, provider } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce({ ...ACTIVE, status: 'cancelled', cancelledAt: new Date() });
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce({ ...ACTIVE, status: 'cancelled', cancelledAt: new Date() });
         const item = await service.cancel('acc-fan', 'sub-1');
-        expect(prisma.$queryRaw).toHaveBeenCalled(); // serialised with any concurrent resume / change
         expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: true });
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active' }, data: { status: 'cancelled', cancelledAt: expect.any(Date) } });
+        // Guarded update, no transaction held across the provider call: still running → cancelled.
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+          where: { id: 'sub-1', status: { in: ['active', 'past_due'] } },
+          data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+        });
         expect(item).toMatchObject({ status: 'cancelled', currentPeriodEnd: ACTIVE.currentPeriodEnd.toISOString() });
       });
 
@@ -607,7 +675,10 @@ describe('SubscriptionsService', () => {
         prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, status: 'past_due' });
         await service.cancel('acc-fan', 'sub-1');
         expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: false });
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'past_due' }, data: { status: 'cancelled', cancelledAt: expect.any(Date) } });
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+          where: { id: 'sub-1', status: { in: ['active', 'past_due'] } },
+          data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+        });
       });
 
       it('the row update is checked: a row that moved under the provider\'s cancel is a 409, logged for reconciliation', async () => {
@@ -622,9 +693,10 @@ describe('SubscriptionsService', () => {
 
       it('idempotent once cancelled; 409 for a checkout never paid; 404 for anyone else\'s; fails closed on a row the real provider does not know', async () => {
         const { service, prisma, provider } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce({ ...ACTIVE, status: 'cancelled', cancelledAt: new Date() });
+        const done = { ...ACTIVE, status: 'cancelled', cancelledAt: new Date() };
+        prisma.subscription.findFirst.mockResolvedValueOnce(done).mockResolvedValueOnce(done);
         await expect(service.cancel('acc-fan', 'sub-1')).resolves.toMatchObject({ status: 'cancelled' });
-        prisma.subscription.findFirst.mockResolvedValueOnce({ ...ACTIVE, status: 'pending' });
+        prisma.subscription.findFirst.mockResolvedValueOnce({ ...ACTIVE, status: 'pending' }).mockResolvedValueOnce({ ...ACTIVE, status: 'pending' });
         await expect(service.cancel('acc-fan', 'sub-1')).rejects.toBeInstanceOf(ConflictException);
         prisma.subscription.findFirst.mockResolvedValueOnce(null);
         await expect(service.cancel('acc-other', 'sub-1')).rejects.toBeInstanceOf(NotFoundException);
@@ -653,10 +725,13 @@ describe('SubscriptionsService', () => {
 
       it('a cancelled subscription whose period still runs renews again', async () => {
         const { service, prisma, provider } = makeDeps();
-        prisma.subscription.findFirst.mockResolvedValueOnce(CANCELLED).mockResolvedValueOnce(ACTIVE);
+        prisma.subscription.findFirst.mockResolvedValueOnce(CANCELLED).mockResolvedValueOnce(CANCELLED).mockResolvedValueOnce(ACTIVE);
         const item = await service.resume('acc-fan', 'sub-1');
         expect(provider.resumeSubscription).toHaveBeenCalledWith('sub_stripe_1');
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'cancelled' }, data: { status: 'active', cancelledAt: null } });
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+          where: { id: 'sub-1', status: 'cancelled', currentPeriodEnd: { gt: expect.any(Date) } },
+          data: { status: 'active', cancelledAt: null },
+        });
         expect(item).toMatchObject({ status: 'active', cancelledAt: null });
       });
 

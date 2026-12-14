@@ -39,7 +39,7 @@ export class SubscriptionsController {
   @Patch('subscriptions/:id')
   @UseGuards(SessionGuard)
   changeTier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ChangeSubscriptionTierDto, @Req() req: AuthRequest): Promise<ChangeSubscriptionTierResponse> {
-    return this.subscriptions.changeTier(req.accountId, id, dto.tierId, dto.prorationDate, req.identityDegraded);
+    return this.subscriptions.changeTier(req.accountId, id, dto, req.identityDegraded);
   }
 
   @Post('subscriptions/:id/cancel')
