@@ -30,6 +30,8 @@ const contract = (over: Partial<ContractDto> = {}): ContractDto => ({
   createdAt: '2026-12-01T10:00:00.000Z',
   signedAt: null,
   history: [{ status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor' }],
+  work: null,
+  cosigners: [],
   ...over,
 });
 const page = (items: ContractDto[]): ContractsResponse => ({ items, total: items.length, page: 1, pageSize: 20 });
@@ -137,5 +139,55 @@ describe('ContractsClient, talent side (PE-4)', () => {
     renderTalent(null);
     expect(screen.getByRole('link', { name: 'Se connecter' })).toHaveAttribute('href', '/connexion?redirect=/contrats');
     expect(api.getMyContracts).not.toHaveBeenCalled();
+  });
+});
+
+describe('ContractsClient, a shared title (CS-11)', () => {
+  const shared = (over: Partial<ContractDto> = {}) =>
+    contract({
+      status: 'negotiation',
+      history: [
+        { status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor', actorId: 'ed' },
+        { status: 'negotiation', at: '2026-12-02T10:00:00.000Z', side: 'talent', actorId: 'ta' },
+      ],
+      work: {
+        id: 'w1', title: 'Les Marées', slug: 'les-marees',
+        rights: { version: 2, ownershipModel: 'equal', soleOwnerName: null, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, complete: true },
+      },
+      cosigners: [
+        { party: { id: 'ta', name: 'Yuki Moreau', slug: 'yuki-moreau', avatar: null }, signedAt: '2026-12-03T10:00:00.000Z' },
+        { party: { id: 'co', name: 'Mira Ito', slug: 'mira-ito', avatar: null }, signedAt: null },
+      ],
+      ...over,
+    });
+  const mira = { id: 'co', displayName: 'Mira Ito', role: 'utilisateur' } as AccountSummary;
+
+  it('shows the bound title, its rights base and every co-author signature', async () => {
+    vi.mocked(api.getEditorContracts).mockResolvedValue(page([shared()]));
+    render(<ContractsClient side="editor" />);
+    const row = (await screen.findByRole('link', { name: 'Les Marées' })).closest('li')!;
+    expect(screen.getByRole('link', { name: 'Les Marées' })).toHaveAttribute('href', '/oeuvre/les-marees');
+    expect(row).toHaveTextContent('Copropriété à parts égales, accord complet (version 2)');
+    const signatures = within(row).getByRole('list', { name: 'Signatures' });
+    expect(signatures).toHaveTextContent('Yuki Moreau : signé le 3 déc. 2026');
+    expect(signatures).toHaveTextContent('Mira Ito : signature en attente');
+    expect(row.textContent ?? '').not.toMatch(/[✓✔✅✕✖❌✗—·]/);
+  });
+
+  it('a co-author signs or refuses but never negotiates; the history names who moved it', async () => {
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared({ status: 'proposed', history: [shared().history[0]!] })]));
+    renderTalent(mira);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.queryByRole('button', { name: 'Négocier' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Refuser' })).toBeInTheDocument();
+  });
+
+  it('once the viewer signed, it waits for the others: no second « Signer »', async () => {
+    vi.mocked(api.getMyContracts).mockResolvedValue(page([shared()]));
+    renderTalent(me);
+    await screen.findByRole('link', { name: 'Les Marées' });
+    expect(screen.queryByRole('button', { name: 'Signer' })).toBeNull();
+    expect(screen.getByText('Vous avez signé : en attente des autres membres du groupe.')).toBeInTheDocument();
+    expect(within(screen.getByRole('list', { name: 'Historique' })).getByText(/En négociation le 2 déc. 2026 par Yuki Moreau/)).toBeInTheDocument();
   });
 });

@@ -97,11 +97,16 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   const numbers = useMemo(() => chapterPageNumbers(chapterPages), [chapterPages]);
   const numberOf = (p: WorkspacePage) => numbers[chapterPages.indexOf(p)]?.label ?? '';
   const art = (p: WorkspacePage) => plancheArt(p.linkedFiles);
-  const blockers = chapterPublishBlockers({
-    pages: chapterPages.map((p) => ({ stage: p.stage, openCorrectionCount: p.openCorrectionCount, hasArt: art(p) !== null })),
-    coverImage: chapter.coverImage,
-    resume: chapter.resume,
-  });
+  const rightsPending = ws.rightsPending ?? 0;
+  const blockers: PublishBlocker[] = [
+    ...chapterPublishBlockers({
+      pages: chapterPages.map((p) => ({ stage: p.stage, openCorrectionCount: p.openCorrectionCount, hasArt: art(p) !== null })),
+      coverImage: chapter.coverImage,
+      resume: chapter.resume,
+    }),
+    // CS-11: the server adds it too (every current member accepted the rights & licence in force).
+    ...(rightsPending > 0 ? (['droits'] as const) : []),
+  ];
   const blocking = (b: PublishBlocker) => blockers.includes(b);
   const publishable = canPublishChapter(blockers, readingVersion, chapterPages.length);
 
@@ -170,6 +175,18 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
       bad: false,
       state: parts(`${credits.length} crédité${credits.length > 1 ? 's' : ''}`, crafts.length ? crafts.join(', ') : null),
       action: { label: 'Voir le groupe', href: `/projet/${slug}?tab=groupe&${chQs}` },
+    },
+    {
+      key: 'droits',
+      label: 'Droits & licence acceptés',
+      bad: blocking('droits'),
+      state:
+        rightsPending > 0
+          ? `${rightsPending} acceptation${rightsPending > 1 ? 's' : ''} en attente`
+          : ws.members.length <= 1
+            ? 'Projet solo'
+            : 'Accord complet',
+      action: { label: 'Voir', href: `/projet/${slug}/groupe#droits` },
     },
     {
       key: 'fichiers',

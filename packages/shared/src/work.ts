@@ -16,6 +16,9 @@ export interface WorkCreatorDto {
   role: string; // "scenariste" | "dessinateur" | …
   city: string | null;
   avatar: string | null;
+  /** CS-11: left or was removed from the group. Still credited on what they made (droit de paternité), shown
+   *  apart as « a aussi contribué ». Optional for old fixtures. */
+  former?: boolean;
 }
 
 /**

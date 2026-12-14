@@ -58,6 +58,7 @@ export * from './comments.js';
 export * from './editor-verification.js';
 export * from './talents.js';
 export * from './contracts.js';
+export * from './rights.js'; // CS-11
 export * from './reviews.js';
 export * from './moderation.js';
 export * from './releases.js';

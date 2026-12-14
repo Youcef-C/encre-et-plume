@@ -566,8 +566,9 @@ const sameSet = (a: string[], b: string[]) => [...a].sort().join() === [...b].so
 /** A GroupEvent row → its « Activité du groupe » line data. A deleted account (SetNull) reads as someone. */
 function toActivityItem(e: GroupEventRow): GroupActivityItem {
   const before = (e.before ?? {}) as { sharePct?: number };
-  const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number };
-  const own = e.subjectId === e.actorId;
+  const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number; version?: number };
+  // CS-11: new terms concern the whole group, never one target.
+  const own = e.subjectId === e.actorId || e.kind === 'rights_changed';
   return {
     kind: e.kind as GroupEventKind,
     at: e.createdAt.toISOString(),
@@ -577,6 +578,8 @@ function toActivityItem(e: GroupEventRow): GroupActivityItem {
     ...(after.permissions !== undefined && { permissions: after.permissions }),
     ...(after.groupRole !== undefined && { groupRole: after.groupRole }),
     ...(e.kind === 'share_changed' && { share: { from: before.sharePct ?? 0, to: after.sharePct ?? 0 } }),
+    // CS-11: the agreement version written or accepted.
+    ...((e.kind === 'rights_changed' || e.kind === 'rights_consented') && { rightsVersion: after.version }),
   };
 }
 

@@ -5,6 +5,7 @@ import { nextReleaseSlot } from '@encre-et-plume/shared';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { commitChapterPublish } from './chapter-publish';
+import { rightsStatus } from './rights';
 import type { FollowsService } from '../follows/follows.service';
 import type { BlocksService } from '../blocks/blocks.service';
 
@@ -39,7 +40,7 @@ export async function syncNextRelease(prisma: Pick<PrismaService, 'chapter' | 'p
   await prisma.project.updateMany({ where: { workId }, data: { nextReleaseAt: next?.publishAt ?? null } });
 }
 
-type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'releaseFollow' | 'project' | 'workCreator'>;
+type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'releaseFollow' | 'project' | 'workCreator' | 'rightsAgreement'>;
 
 /** PUB-1/PUB-4: who hears about a release besides the work's favorites: the creators' followers. */
 export type ReleaseAudience = Pick<FollowsService, 'followerIds'> & Pick<BlocksService, 'blockedPairIds'>;
@@ -73,6 +74,9 @@ export async function releaseChapter(
   if (!(await prisma.project.findFirst({ where: { workId: chapter.workId, deletedAt: null }, select: { id: true } }))) return;
 
   let online = chapter.status === 'published';
+  // CS-11: terms changed or a member joined since it was scheduled: it waits, still scheduled, until every current
+  // member accepted the rights in force; the every-minute sweep releases it then.
+  if (chapter.status === 'scheduled' && (await rightsStatus(prisma, chapter.workId)).pending.length > 0) return;
   if (chapter.status === 'scheduled') {
     const { count } = await prisma.chapter.updateMany({
       where: { id: chapter.id, status: 'scheduled', publishAt: { lte: now } },
@@ -222,20 +226,27 @@ const UNANNOUNCED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  */
 export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<QueueService, 'enqueue'>, audience: ReleaseAudience): Promise<number> {
   const now = new Date();
-  const due = await prisma.chapter.findMany({
-    where: {
-      work: { project: { deletedAt: null } },
-      OR: [
-        { status: 'scheduled', publishAt: { lte: now } },
-        { status: 'published', notifyFollowers: true, announceDoneAt: null, work: PUBLIC_CONTENT, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
-      ],
-    },
-    select: { id: true, publishAt: true, notifyFollowers: true },
-    orderBy: { id: 'asc' },
-    take: 200,
-  });
-  for (const c of due) {
-    await releaseChapter(prisma, queue, audience, { chapterId: c.id, publishAt: c.publishAt.toISOString(), notifyFollowers: c.notifyFollowers });
+  let n = 0;
+  // Paged by id to the end: a chapter held for CS-11 consents stays due, and must never starve the ones behind it.
+  for (let cursor: string | undefined; ; ) {
+    const due = await prisma.chapter.findMany({
+      where: {
+        work: { project: { deletedAt: null } },
+        OR: [
+          { status: 'scheduled', publishAt: { lte: now } },
+          { status: 'published', notifyFollowers: true, announceDoneAt: null, work: PUBLIC_CONTENT, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
+        ],
+      },
+      select: { id: true, publishAt: true, notifyFollowers: true },
+      orderBy: { id: 'asc' },
+      take: 200,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    });
+    for (const c of due) {
+      await releaseChapter(prisma, queue, audience, { chapterId: c.id, publishAt: c.publishAt.toISOString(), notifyFollowers: c.notifyFollowers });
+    }
+    n += due.length;
+    if (due.length < 200) return n;
+    cursor = due[due.length - 1].id;
   }
-  return due.length;
 }

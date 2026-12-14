@@ -716,6 +716,32 @@ async function main() {
     await prisma.conversation.deleteMany({ where: { projectId: project.id } });
   }
 
+  // ── CS-11: « Droits & licence » fixture — the CS-10 pair (A leader, B member) on their own project ──
+  // cs11-droits-licence.spec.ts drives propose → accept (A, then B) → change terms (both reset) through the
+  // real API. Hermetic: the agreement and its consents start empty every run (append-only in the app; only
+  // this fixture reset removes them). One chapter so the Publier checklist has something to show.
+  {
+    const a = accounts.CS10_A.id;
+    const b = accounts.CS10_B.id;
+    const workData = { slug: 'e2e-cs11-droits', title: 'E2E CS11 Droits', format: 'Manga', genre: 'Seinen', themes: [], audienceRating: 'Tous publics', publishedAt: null };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-cs11-droits' }, create: workData, update: workData });
+    const projectData = { ownerId: a, title: 'E2E CS11 Droits', kind: 'Manga', genre: 'Seinen', status: 'en cours', slug: 'e2e-cs11-droits', workId: work.id, visibility: 'prive' };
+    await prisma.project.upsert({ where: { slug: 'e2e-cs11-droits' }, create: projectData, update: projectData });
+    for (const [accountId, role, order, groupRole] of [[a, 'scenariste', 0, 'leader'], [b, 'dessinateur', 1, 'member']]) {
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId } },
+        create: { workId: work.id, accountId, role, order, groupRole, sharePct: order === 0 ? 100 : 0, permissions: ['ecriture'] },
+        update: { groupRole, permissions: ['ecriture'], retiredAt: null },
+      });
+    }
+    await prisma.rightsConsent.deleteMany({ where: { agreement: { workId: work.id } } });
+    await prisma.rightsAgreement.deleteMany({ where: { workId: work.id } });
+    await prisma.groupEvent.deleteMany({ where: { workId: work.id } });
+    if (!(await prisma.chapter.findFirst({ where: { workId: work.id }, select: { id: true } }))) {
+      await prisma.chapter.create({ data: { workId: work.id, number: 1, title: 'Le serment', status: 'draft', publishAt: new Date() } });
+    }
+  }
+
   // ── CS-13: "Modifier une illustration" fixtures for the dedicated CS13_OWNER account ───────────
   // 5 published, standalone illustrations owned by CS13_OWNER: "e2e-cs13-illu-main" is the edit
   // target (PATCH-able, incl. a Licence value the test changes); the other 4 exist purely so

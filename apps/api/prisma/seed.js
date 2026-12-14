@@ -1791,7 +1791,7 @@ async function seedEditorAccounts() {
   if (!tsubaki) return;
   const contracts = [
     {
-      talentSlug: 'dr1-yuki-moreau', scope: 'Lames de Brume, édition papier des tomes 1 et 2', contractType: 'edition', amountCents: 400000, royaltyBps: 800,
+      talentSlug: 'dr1-yuki-moreau', workSlug: 'lames-de-brume', scope: 'Lames de Brume, édition papier des tomes 1 et 2', contractType: 'edition', amountCents: 400000, royaltyBps: 800,
       message: 'Votre trait sur Lames de Brume correspond à notre nouvelle collection seinen. Nous aimerions en publier une édition papier en librairie.',
       steps: [['proposed', 'editor', 12], ['negotiation', 'talent', 9]],
     },
@@ -1803,17 +1803,53 @@ async function seedEditorAccounts() {
   ];
   for (const c of contracts) {
     const talent = await prisma.account.findUnique({ where: { profileSlug: c.talentSlug }, select: { id: true } });
+    // CS-11: the Lames de Brume offer binds the shared title, so Camille co-signs it with Yuki.
+    const work = c.workSlug ? await prisma.work.findUnique({ where: { slug: c.workSlug }, select: { id: true } }) : null;
+    if (talent && work) await prisma.contractProposal.updateMany({ where: { editorId: tsubaki.id, talentId: talent.id, scope: c.scope, workId: null }, data: { workId: work.id } });
     if (!talent || (await prisma.contractProposal.findFirst({ where: { editorId: tsubaki.id, talentId: talent.id }, select: { id: true } }))) continue;
     const at = (ago) => new Date(Date.now() - ago * day);
     const [last] = c.steps.slice(-1);
     await prisma.contractProposal.create({
       data: {
         editorId: tsubaki.id, talentId: talent.id, houseName: 'Maison Tsubaki', scope: c.scope, contractType: c.contractType,
-        amountCents: c.amountCents, royaltyBps: c.royaltyBps, message: c.message, status: last[0],
+        amountCents: c.amountCents, royaltyBps: c.royaltyBps, message: c.message, status: last[0], workId: work?.id ?? null,
         createdAt: at(c.steps[0][2]), signedAt: last[0] === 'signed' ? at(last[2]) : null,
         events: { create: c.steps.map(([status, side, ago]) => ({ status, actorId: side === 'editor' ? tsubaki.id : talent.id, at: at(ago) })) },
       },
     });
+  }
+}
+
+// CS-11 « Droits & licence » for the two co-authored studio projects: Lames de Brume is fully accepted (its chapters
+// publish), Spectres d'Avril changed its terms last week and still waits on Inès. Idempotent: skipped once a work has
+// an agreement. Each step also lands in the group history, as the service writes it.
+async function seedRights() {
+  const day = 86_400_000;
+  const all = { publication: true, promotion: true, concours: true, espace_editeurs: true };
+  const rows = [
+    { slug: 'lames-de-brume', ownershipModel: 'equal', clauses: all, notes: null, acceptedBy: null, daysAgo: 40 },
+    {
+      slug: 'spectres-davril', ownershipModel: 'by_revenue_share', clauses: { ...all, concours: false },
+      notes: "L'univers et les personnages restent communs au groupe. Les extraits promotionnels sont choisis ensemble avant chaque sortie.",
+      acceptedBy: ['dr1-camille-roux', 'mc1-noe-p'], daysAgo: 6,
+    },
+  ];
+  for (const r of rows) {
+    const project = await prisma.project.findUnique({ where: { slug: r.slug }, select: { id: true, ownerId: true, workId: true } });
+    if (!project || (await prisma.rightsAgreement.findFirst({ where: { workId: project.workId }, select: { id: true } }))) continue;
+    const members = await prisma.workCreator.findMany({ where: { workId: project.workId, retiredAt: null }, select: { accountId: true, account: { select: { profileSlug: true } } } });
+    const at = new Date(Date.now() - r.daysAgo * day);
+    const base = { projectId: project.id, workId: project.workId };
+    const agreement = await prisma.rightsAgreement.create({
+      data: { workId: project.workId, version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses, notes: r.notes, createdById: project.ownerId, createdAt: at },
+    });
+    await prisma.groupEvent.create({ data: { ...base, actorId: project.ownerId, kind: 'rights_changed', after: { version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses }, createdAt: at } });
+    for (const [i, m] of members.entries()) {
+      if (r.acceptedBy && !r.acceptedBy.includes(m.account.profileSlug)) continue;
+      const when = new Date(at.getTime() + (i + 1) * 3_600_000);
+      await prisma.rightsConsent.create({ data: { agreementId: agreement.id, accountId: m.accountId, agreementVersion: 1, acceptedAt: when } });
+      await prisma.groupEvent.create({ data: { ...base, actorId: m.accountId, subjectId: m.accountId, kind: 'rights_consented', after: { version: 1 }, createdAt: when } });
+    }
   }
 }
 
@@ -1847,6 +1883,7 @@ main()
   .then(() => seedSanctions().catch((err) => console.warn('[seed] sanctions failed (non-fatal):', err.message)))
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
+  .then(() => seedRights().catch((err) => console.warn('[seed] rights failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');

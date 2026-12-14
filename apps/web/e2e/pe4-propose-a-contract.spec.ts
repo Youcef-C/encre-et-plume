@@ -18,6 +18,7 @@ const CONTRACT = {
   terms: { scope: 'Les Marées, tomes 1 à 3', contractType: 'edition', amountCents: 300000, royaltyPct: 8.5, message: 'Votre trait nous parle.' },
   status: 'proposed', createdAt: AT, signedAt: null,
   history: [{ status: 'proposed', at: AT, side: 'editor' }],
+  work: null, cosigners: [], // CS-11
 };
 const list = (items: unknown[]) => ({ items, total: items.length, page: 1, pageSize: 20 });
 

@@ -172,6 +172,10 @@ model Account {
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
   contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
+  contractSignatures         ContractSignature[]         @relation("ContractSigner") // CS-11
+  rightsAgreementsWritten    RightsAgreement[]           @relation("RightsAuthor") // CS-11
+  rightsAgreementsOwned      RightsAgreement[]           @relation("RightsSoleOwner") // CS-11
+  rightsConsents             RightsConsent[] // CS-11
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                   @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -696,6 +700,8 @@ model Work {
   creators       WorkCreator[]
   planches       Planche[]
   groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
+  rightsAgreements RightsAgreement[] // CS-11: the group's rights base, keyed on the work like the group history
+  contracts      ContractProposal[] // CS-11: publisher contracts that bind this title
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
@@ -2224,10 +2230,76 @@ model ContractProposal {
   updatedAt    DateTime        @updatedAt
   signedAt     DateTime?
   events       ContractEvent[]
+  // CS-11: the title the contract binds (null = the talent personally, e.g. a commande). On a co-authored work
+  // the contract is signed only once EVERY current co-author has signed it (ContractSignature).
+  workId       String?             @db.Uuid
+  work         Work?               @relation(fields: [workId], references: [id])
+  signatures   ContractSignature[]
 
   // + partial unique index (migration SQL): one OPEN (proposed | negotiation) proposal per editor and talent.
   @@index([editorId, createdAt])
   @@index([talentId, createdAt])
+  @@index([workId])
+}
+
+// CS-11: one co-author's in-app signature of a contract on a shared title (who, when). Append-only: the contract
+// moves to `signed` only when every current co-author has a row; a co-author's refusal declines it.
+model ContractSignature {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  accountId  String           @db.Uuid
+  account    Account          @relation("ContractSigner", fields: [accountId], references: [id])
+  signedAt   DateTime         @default(now())
+
+  @@unique([contractId, accountId])
+  @@index([accountId])
+}
+
+// ── CS-11: collaboration rights & licensing agreement ──
+// The group's rights base for a work: who owns the IP and what the platform may do with it. Append-only: a change
+// of terms is a NEW version row (never an edit), so every consent stays tied to the exact terms it accepted, and
+// the latest version is the agreement in force. Keyed on the Work (durable through a CS-16 project purge, like
+// GroupEvent). It governs EXPLOITATION only: attribution is the droit de paternité, never part of it.
+model RightsAgreement {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  workId         String          @db.Uuid
+  work           Work            @relation(fields: [workId], references: [id])
+  version        Int
+  ownershipModel RightsOwnership
+  soleOwnerId    String?         @db.Uuid
+  soleOwner      Account?        @relation("RightsSoleOwner", fields: [soleOwnerId], references: [id])
+  clauses        Json // RightsClauses (packages/shared rights.ts); `publication` is always true
+  notes          String? // « Précisions »
+  createdById    String          @db.Uuid
+  createdBy      Account         @relation("RightsAuthor", fields: [createdById], references: [id])
+  createdAt      DateTime        @default(now())
+  consents       RightsConsent[]
+
+  @@unique([workId, version])
+  @@index([soleOwnerId])
+  @@index([createdById])
+}
+
+enum RightsOwnership {
+  equal
+  by_revenue_share
+  sole
+}
+
+// A member's explicit acceptance of ONE version (« J'accepte les termes ci-dessus »). Never updated or deleted: a
+// new version simply has no consents yet, which is what « changing terms resets consents » means.
+model RightsConsent {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  agreementId      String          @db.Uuid
+  agreement        RightsAgreement @relation(fields: [agreementId], references: [id])
+  accountId        String          @db.Uuid
+  account          Account         @relation(fields: [accountId], references: [id])
+  agreementVersion Int
+  acceptedAt       DateTime        @default(now())
+
+  @@unique([agreementId, accountId])
+  @@index([accountId])
 }
 
 model ContractEvent {

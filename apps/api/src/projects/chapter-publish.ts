@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { canPublishChapter, chapterPublishBlockers, plancheArt, type PublishBlocker, type PublishChapterRequest } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
+import { rightsStatus } from './rights';
 
 /** What the publish gate reads per board page: stage, files (for `plancheArt`) and the open
  *  corrections on the current version, the same against-current rule the board card counts. */
@@ -49,6 +50,8 @@ export async function commitChapterPublish(
     return { page: p, art, stage: p.stage, openCorrectionCount: tallyAgainstCurrent(p.corrections), hasArt: art !== null };
   });
   const blockers = chapterPublishBlockers({ pages: checked, coverImage: chapter.coverImage, resume: chapter.resume });
+  // CS-11: a shared work publishes only once every current member accepted the rights & licence in force.
+  if ((await rightsStatus(prisma, chapter.workId)).pending.length > 0) blockers.push('droits');
   if (!canPublishChapter(blockers, body.readingVersion, pages.length)) return { blockers };
 
   // The reader keeps the media KEY (private asset → signed at read time by DR-4, public → its URL).

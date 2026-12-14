@@ -851,6 +851,9 @@ describe('ProjectsService workspace (CS-2)', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       work: { update: jest.fn().mockResolvedValue({}) },
+      // CS-11 rights: no agreement, current members as loaded
+      workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'acc-me' }]) },
+      rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn((ops: unknown) =>
         Array.isArray(ops) ? Promise.all(ops as Promise<unknown>[]) : (ops as (tx: unknown) => Promise<unknown>)(prisma),
       ),
@@ -871,6 +874,13 @@ describe('ProjectsService workspace (CS-2)', () => {
 
   // ── getWorkspace ───────────────────────────────────────────────────────────
   describe('getWorkspace', () => {
+    it('CS-11: counts the current members still to accept the rights in force (the « Avant de publier » row)', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'acc-me' }, { accountId: 'acc-yuki' }]);
+      prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag-1', version: 1, clauses: {}, consents: [{ accountId: 'acc-me' }] });
+      expect((await service.getWorkspace('acc-me', 'lames-de-brume')).rightsPending).toBe(1);
+      expect(prisma.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: 'work-1', retiredAt: null });
+    });
+
     // R2-8b — the Tableau's chip row draws a progress bar, so the workspace payload carries the same
     // derived value as the Chapitres tab. Derived in-memory from the pages already loaded (no N+1).
     it('carries a targetPages / progressPct for EVERY chapter (R3-2 — never null)', async () => {

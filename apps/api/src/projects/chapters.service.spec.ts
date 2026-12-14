@@ -672,8 +672,25 @@ describe('ChaptersService · Studio 5F publish', () => {
       work: { update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'proj-1' }]), // CS-16 live-project row lock
+      // CS-11: a solo work by default (its rights never hold a publish)
+      workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'acc-me' }]) },
+      rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, queue as never);
+  });
+
+  it('CS-11: a shared work publishes only once every current member accepted the rights & licence in force', async () => {
+    prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'acc-me' }, { accountId: 'acc-yuki' }]);
+    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag-2', version: 2, clauses: {}, consents: [{ accountId: 'acc-me', acceptedAt: new Date() }] });
+    const err = await service.publish('acc-me', 'ch-1', BODY()).catch((e) => e);
+    expect(err).toBeInstanceOf(ConflictException);
+    expect(err.getResponse()).toMatchObject({ blockers: ['droits'], message: 'Chaque membre du groupe doit accepter les droits & licence avant la publication.' });
+    expect(prisma.chapter.update).not.toHaveBeenCalled();
+    // « version de lecture » lifts the planches blocker only, never this one.
+    await expect(service.publish('acc-me', 'ch-1', BODY({ readingVersion: true }))).rejects.toBeInstanceOf(ConflictException);
+
+    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag-2', version: 2, clauses: {}, consents: [{ accountId: 'acc-me' }, { accountId: 'acc-yuki' }] });
+    await expect(service.publish('acc-me', 'ch-1', BODY())).resolves.toMatchObject({ status: 'published' });
   });
 
   it('CS-16: 409s when the project was deleted meanwhile (the live-row lock matches nothing)', async () => {

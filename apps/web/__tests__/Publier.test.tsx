@@ -151,6 +151,27 @@ describe('Publier — checklist', () => {
     expect(publishBtn()).toBeDisabled();
   });
 
+  it('CS-11: a member still to accept the rights & licence blocks, linked to the section; « version de lecture » never lifts it', async () => {
+    workspace = { ...makeWorkspace(READY), rightsPending: 1 };
+    chapterPages = [page({ id: 'b1', stage: 'encrage' })];
+    render(<Publier />);
+    expect(check('droits')).toHaveTextContent('Droits & licence acceptés');
+    expect(check('droits')).toHaveTextContent('1 acceptation en attente');
+    expect(check('droits')).toHaveAttribute('data-blocking', 'true');
+    expect(within(check('droits')).getByRole('link', { name: 'Voir' })).toHaveAttribute('href', '/projet/lame-de-fond/groupe#droits');
+    await userEvent.click(screen.getByText('Marquer comme version de lecture'));
+    expect(publishBtn()).toBeDisabled();
+  });
+
+  it('CS-11: once everyone accepted, the rights row is in order', () => {
+    const member = (accountId: string) => ({ accountId, displayName: accountId, avatar: null, roles: [], role: 'scenariste' });
+    workspace = { ...makeWorkspace(READY), rightsPending: 0, members: [member('a'), member('b')] };
+    render(<Publier />);
+    expect(check('droits')).toHaveTextContent('Accord complet');
+    expect(check('droits')).toHaveAttribute('data-blocking', 'false');
+    expect(publishBtn()).toBeEnabled();
+  });
+
   it('« Marquer comme version de lecture » lifts ONLY the non-validated-planches blocker', async () => {
     chapterPages = [page({ id: 'b1', stage: 'encrage' })];
     render(<Publier />);

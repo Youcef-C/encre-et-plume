@@ -62,6 +62,8 @@ describe('MaintenanceProcessor (F-25)', () => {
     };
     prisma.project = { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
     prisma.work = { update: jest.fn().mockResolvedValue({}) };
+    prisma.workCreator = { findMany: jest.fn().mockResolvedValue([]) }; // CS-11 rights: solo, never held
+    prisma.rightsAgreement = { findFirst: jest.fn().mockResolvedValue(null) };
     await processor.process({ chapterId: 'ch-1', publishAt: new Date().toISOString(), notifyFollowers: false }, { name: 'chapter-release' } as Job);
     expect(prisma.chapter.updateMany).toHaveBeenCalled();
     expect(prisma.emailVerificationToken.findMany).not.toHaveBeenCalled();

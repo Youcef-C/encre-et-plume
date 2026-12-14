@@ -50,6 +50,11 @@ export class CreateContractDto implements CreateContractRequest {
   @ValidateNested()
   @Type(() => ContractTermsDto)
   terms!: ContractTermsDto;
+
+  /** CS-11: the talent's public work the contract binds. */
+  @IsOptional()
+  @IsUUID()
+  workId?: string | null;
 }
 
 /** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */

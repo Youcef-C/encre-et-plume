@@ -62,6 +62,7 @@ afterAll(async () => {
   if (dbAvailable) {
     const contracts = { OR: [{ editorId: { in: accountIds } }, { talentId: { in: accountIds } }] };
     await prisma.contractEvent.deleteMany({ where: { contract: contracts } });
+    await prisma.contractSignature.deleteMany({ where: { contract: contracts } });
     await prisma.contractProposal.deleteMany({ where: contracts });
     await prisma.editorVerificationRequest.deleteMany({ where: { accountId: { in: accountIds } } });
     await prisma.follow.deleteMany({ where: { creatorId: { in: accountIds } } });
@@ -108,4 +109,36 @@ it('runs the whole lifecycle with one open proposal per pair and a full who/when
   const mine = await svc.list('talent', talentId);
   expect(mine.items.map((i) => i.status).sort()).toEqual(['declined', 'declined', 'signed']);
   expect((await svc.list('editor', otherEditorId)).items.map((i) => i.id)).toEqual([other.id]);
+});
+
+it('CS-11: a contract on a shared title is signed only by its whole group, the last two signatures racing included', async () => {
+  if (!dbAvailable) return;
+  const svc = service();
+  const coId = await account('coauthor');
+  await prisma.workCreator.create({ data: { workId, accountId: coId, role: 'scenariste', order: 1 } });
+  try {
+    for (const race of [false, true]) {
+      const c = await svc.propose(editorId, { talentId, terms, workId });
+      expect(c.work).toMatchObject({ id: workId, rights: null });
+      expect(c.cosigners.map((x) => x.party.id).sort()).toEqual([talentId, coId].sort());
+      // the co-author sees it on their side, and cannot negotiate in the talent's place
+      expect((await svc.list('talent', coId)).items.map((i) => i.id)).toContain(c.id);
+      await expect(svc.transition(c.id, coId, 'talent', 'negotiation')).rejects.toBeInstanceOf(ForbiddenException);
+      await svc.transition(c.id, talentId, 'talent', 'negotiation');
+      if (race) {
+        await Promise.all([svc.transition(c.id, talentId, 'talent', 'signed'), svc.transition(c.id, coId, 'talent', 'signed')]);
+      } else {
+        const half = await svc.transition(c.id, talentId, 'talent', 'signed');
+        expect(half.status).toBe('negotiation');
+        expect(half.cosigners.filter((x) => x.signedAt).map((x) => x.party.id)).toEqual([talentId]);
+        await svc.transition(c.id, coId, 'talent', 'signed');
+      }
+      const stored = await prisma.contractProposal.findUniqueOrThrow({ where: { id: c.id }, include: { events: true, signatures: true } });
+      expect(stored.status).toBe('signed');
+      expect(stored.events.filter((e) => e.status === 'signed')).toHaveLength(1);
+      expect(stored.signatures.map((x) => x.accountId).sort()).toEqual([talentId, coId].sort());
+    }
+  } finally {
+    await prisma.workCreator.deleteMany({ where: { workId, accountId: coId } });
+  }
 });

@@ -19,6 +19,10 @@ import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllow } from '../projects/rights';
+
+/** CS-11: the group did not grant « Participation aux concours » (or not every member accepted the terms yet). */
+export const CONTEST_RIGHTS_REFUSED = "Le groupe de cette œuvre n'a pas encore autorisé la participation aux concours : chaque membre doit l'accepter dans Droits & licence.";
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
@@ -141,6 +145,8 @@ export class ContestsService {
           select: { id: true },
         });
     if (!owned) throw new NotFoundException('Cette participation est introuvable.');
+    // CS-11: entering a shared work binds the whole group, never one co-author alone.
+    if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
     let row;
     try {
       row = await this.prisma.contestEntry.create({

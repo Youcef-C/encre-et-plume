@@ -51,7 +51,16 @@ export interface GroupPendingInviteDto {
 
 /** The append-only group history (`GroupEvent.kind`): every consequential membership change.
  *  `role_changed` = craft or permission toggles (the « Rôle » menu); `leader_changed` = groupRole. */
-export type GroupEventKind = 'removed' | 'left' | 'role_changed' | 'leader_changed' | 'share_changed' | 'project_deleted' | 'project_restored';
+export type GroupEventKind =
+  | 'removed'
+  | 'left'
+  | 'role_changed'
+  | 'leader_changed'
+  | 'share_changed'
+  | 'project_deleted'
+  | 'project_restored'
+  | 'rights_changed' // CS-11: new terms (a new version), every consent reset
+  | 'rights_consented'; // CS-11: a member accepted the version in force
 
 /** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
  *  group history (removals, departures, role / leadership / share changes). */
@@ -66,6 +75,7 @@ export interface GroupActivityItem {
   groupRole?: GroupRole; // leader_changed: the status reached
   permissions?: GroupPermission[]; // role_changed: the toggles held after, when they changed
   share?: { from: number; to: number }; // share_changed, in %
+  rightsVersion?: number; // rights_changed / rights_consented: the agreement version
 }
 
 export interface GroupMembersResponse {

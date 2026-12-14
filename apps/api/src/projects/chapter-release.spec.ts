@@ -25,7 +25,16 @@ describe('releaseChapter', () => {
       favorite: { findMany: jest.fn().mockResolvedValue([]) },
       releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'cr-1' }]) },
+      rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) },
     };
+  });
+
+  it("CS-11: holds a shared work's scheduled chapter while a member has not accepted the rights in force (the sweep retries)", async () => {
+    prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'cr-1' }, { accountId: 'cr-2' }]);
+    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag-1', version: 1, clauses: {}, consents: [{ accountId: 'cr-1' }] });
+    await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }));
+    expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
   const job = (o: Record<string, unknown> = {}) => ({ chapterId: 'ch-1', publishAt: AT.toISOString(), notifyFollowers: false, ...o });
@@ -222,5 +231,12 @@ describe('releaseChapter', () => {
     expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ work: { project: { deletedAt: null } } });
     expect(prisma.chapter.updateMany).toHaveBeenCalled();
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('CS-11: the sweep pages to the end, so a full page of held chapters never starves the ones behind it', async () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({ id: `ch-${String(i).padStart(3, '0')}`, publishAt: AT, notifyFollowers: false }));
+    prisma.chapter.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([{ id: 'ch-late', publishAt: AT, notifyFollowers: false }]);
+    expect(await releaseDueChapters(prisma, queue as never, audience)).toBe(201);
+    expect(prisma.chapter.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: 'ch-199' }, skip: 1 });
   });
 });

@@ -79,6 +79,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
+    // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
+    //   record the rest of the group and a publisher contract rely on; tied to the tombstone, names served anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 

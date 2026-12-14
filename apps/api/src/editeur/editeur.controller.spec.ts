@@ -32,9 +32,21 @@ describe('EditeurController guard stack', () => {
   });
 
   it('the contract routes keep the verified-editor default (no opt-out)', () => {
-    for (const h of [proto.propose, proto.contractsList, proto.moveContract]) {
+    for (const h of [proto.propose, proto.contractsList, proto.moveContract, proto.talentWorks]) {
       expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
     }
+  });
+});
+
+describe('GET /editeur/talents/:id/works (CS-11)', () => {
+  it("lists only a radar-eligible talent's public works, through the 18+-aware submission options", async () => {
+    const talents = { assertEligible: jest.fn().mockResolvedValue(undefined) };
+    const contests = { submissionOptions: jest.fn().mockResolvedValue({ works: [{ id: 'w1', title: 'Les Marées', image: null }], illustrations: [{ id: 'i1' }] }) };
+    const c = new EditeurController({} as never, talents as never, {} as never, {} as never, contests as never);
+    const res = await c.talentWorks({ accountId: 'ed-1', identityDegraded: false } as never, 'ta-1');
+    expect(talents.assertEligible).toHaveBeenCalledWith('ed-1', 'ta-1');
+    expect(contests.submissionOptions).toHaveBeenCalledWith('ta-1', { accountId: 'ed-1', identityDegraded: false });
+    expect(res).toEqual({ items: [{ id: 'w1', title: 'Les Marées', image: null }] });
   });
 });
 

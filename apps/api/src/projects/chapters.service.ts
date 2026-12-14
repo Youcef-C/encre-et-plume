@@ -378,7 +378,10 @@ export class ChaptersService {
 
     const result = await commitChapterPublish(this.prisma, chapter, body, publishAt, now, live, body.cadence);
     if ('blockers' in result) {
-      throw new ConflictException({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.', blockers: result.blockers });
+      const message = result.blockers.includes('droits')
+        ? 'Chaque membre du groupe doit accepter les droits & licence avant la publication.'
+        : 'Ce chapitre ne peut pas encore être publié.';
+      throw new ConflictException({ statusCode: 409, message, blockers: result.blockers });
     }
     if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
     await syncNextRelease(this.prisma, chapter.workId);

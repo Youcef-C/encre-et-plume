@@ -253,6 +253,22 @@ describe('MembersService', () => {
     });
 
     // …merged with the append-only group history: removals, departures, role / leadership / share.
+    it('CS-11: the rights history reaches the whole group with its version', async () => {
+      prisma.invitation.findMany.mockResolvedValue([]);
+      const ev = (kind: string, at: string, actorId: string, subjectId: string | null, name: string) => ({
+        kind, createdAt: new Date(at), actorId, subjectId, actor: { displayName: name }, subject: subjectId ? { displayName: name } : null, before: null, after: { version: 2 },
+      });
+      prisma.groupEvent.findMany.mockResolvedValue([
+        ev('rights_consented', '2026-12-09T10:00:00.000Z', 'acc-yuki', 'acc-yuki', 'Yuki Moreau'),
+        ev('rights_changed', '2026-12-08T10:00:00.000Z', 'acc-me', null, 'Moi'),
+      ]);
+      const res = await service.getMembers('acc-me', 'lames-de-brume');
+      expect(res.activity).toEqual([
+        { kind: 'rights_consented', at: '2026-12-09T10:00:00.000Z', actorName: 'Yuki Moreau', targetName: null, creatorRole: null, rightsVersion: 2 },
+        { kind: 'rights_changed', at: '2026-12-08T10:00:00.000Z', actorName: 'Moi', targetName: null, creatorRole: null, rightsVersion: 2 },
+      ]);
+    });
+
     it('merges the group history into the activity: who changed what for whom, newest first', async () => {
       prisma.invitation.findMany.mockResolvedValue([
         {

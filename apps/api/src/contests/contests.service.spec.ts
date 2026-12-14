@@ -39,6 +39,9 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
     },
     work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }), findMany: jest.fn().mockResolvedValue([]) },
     illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }), findMany: jest.fn().mockResolvedValue([]) },
+    // CS-11: a solo work by default (decides alone)
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'a' }]) },
+    rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) },
   };
   const blocks = {
     hiddenAuthorIds: jest.fn().mockResolvedValue(new Set(opts.blocked ?? [])),
@@ -96,6 +99,17 @@ describe('ContestsService.enter', () => {
     expect(prisma.contestEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: { contestId: 'c1', participantId: 'a', workId: 'w1', illustrationId: null } }));
     expect(out).toEqual({ id: 'e1', contestId: 'c1', createdAt: '2026-12-01T00:00:00.000Z' });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a', type: 'contest', refId: 'c1' }));
+  });
+
+  it('CS-11: one co-author cannot enter a shared work alone: the group must have granted « Participation aux concours »', async () => {
+    const { service, prisma } = build();
+    prisma.workCreator.findMany.mockResolvedValue([{ accountId: 'a' }, { accountId: 'b' }]);
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
+    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag', version: 1, clauses: { publication: true, promotion: true, concours: false, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] });
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
+    expect(prisma.contestEntry.create).not.toHaveBeenCalled();
+    prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag', version: 1, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] });
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).resolves.toBeDefined();
   });
 
   it('answers 409 to a second entry (P2002)', async () => {

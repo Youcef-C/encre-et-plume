@@ -97,6 +97,10 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       return `${actor} a supprimé le projet`;
     case 'project_restored':
       return `${actor} a restauré le projet`;
+    case 'rights_changed':
+      return `${actor} a modifié les droits & licence${a.rightsVersion ? ` (version ${a.rightsVersion})` : ''}`;
+    case 'rights_consented':
+      return `${actor} a accepté les droits & licence${a.rightsVersion ? ` (version ${a.rightsVersion})` : ''}`;
     case 'share_changed': {
       const delta = a.share ? ` : ${a.share.from} % → ${a.share.to} %` : '';
       return target ? `${actor} a changé la part de ${target}${delta}` : `${actor} a changé sa part${delta}`;
