@@ -4,7 +4,8 @@
  * Round-2 rewrite per user-feedback-round2.md + plan.md (round 2) + the direct owner change removing
  * "Je suis :" entirely (§12). Deleted: the round-1 viewer-role-bias case (feature removed, superseded
  * — see user-feedback-round2.md §1/§12). Added: genres[]/locations[] multi-select facets, "Je cherche :"
- * visible label, the Appels-à-projets band ABOVE the grid with a "Partenaires" divider heading (§7/§10),
+ * visible label, (redesign P4, 2026-12-13: the Appels-à-projets preview moved into the right column under
+ * Suggestions; the "Partenaires" divider heading is gone),
  * no native <select> anywhere (§8), and country/région (no city) on cards.
  *
  * Real backend + seeded dev DB (apps/api/prisma/seed.js) — not hermetic, the filter/expansion logic
@@ -38,19 +39,19 @@ async function openMultiSelect(page: Page, label: string) {
   await page.getByRole('button', { name: new RegExp(`^${label}( \\(\\d+\\))? ▾$`) }).click();
 }
 
-test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () => {
+test.describe('Trouver des partenaires — signed in (dr1-camille-roux)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsCamille(page);
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
   });
 
-  test('MC1-E1: header, subtitle, "Je cherche :" label, filter bar, >=3 partner cards; own card absent; no "Je suis"', async ({
+  test('MC1-E1: header, profile count, "Je cherche :" label, filter bar, >=3 partner cards; own card absent; no "Je suis"', async ({
     page,
   }) => {
-    await expect(
-      page.getByText("Scénaristes & dessinateur·rices — parcourez les portfolios ou laissez l'algorithme suggérer."),
-    ).toBeVisible();
+    // Redesign P4: the subtitle is the live directory total.
+    await expect(page.getByText(/^\d+ profils? ouverts? à une collaboration$/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Tout effacer' })).toBeVisible();
 
     // Direct owner change (§12): "Je suis :" is REMOVED entirely — no prefill, no section.
     await expect(page.getByText('Je suis :')).toHaveCount(0);
@@ -58,8 +59,8 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
     // "Je cherche :" role filter stays, now with a visible label (QA round-1 finding #2).
     await expect(page.getByText('Je cherche :')).toBeVisible();
     const filterGroup = page.getByRole('group', { name: 'Je cherche :' });
-    await expect(filterGroup.getByRole('button', { name: 'Dessinateur·rice' })).toBeVisible();
-    await expect(filterGroup.getByRole('button', { name: 'Scénariste' })).toBeVisible();
+    await expect(filterGroup.getByRole('button', { name: 'Dessin', exact: true })).toBeVisible();
+    await expect(filterGroup.getByRole('button', { name: 'Scénario', exact: true })).toBeVisible();
 
     await expect(page.getByRole('button', { name: /^Genres.*▾$/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /^Localisation.*▾$/ })).toBeVisible();
@@ -87,8 +88,8 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
     page,
   }) => {
     const filterGroup = page.getByRole('group', { name: 'Je cherche :' });
-    const dessinateur = filterGroup.getByRole('button', { name: 'Dessinateur·rice' });
-    const scenariste = filterGroup.getByRole('button', { name: 'Scénariste' });
+    const dessinateur = filterGroup.getByRole('button', { name: 'Dessin', exact: true });
+    const scenariste = filterGroup.getByRole('button', { name: 'Scénario', exact: true });
     await expect(dessinateur).toHaveAttribute('aria-pressed', 'false');
 
     await dessinateur.click();
@@ -133,10 +134,10 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
     // Josei only exists on a dessinateur·rice fixture — combined with role=Scénariste matches nothing.
     await openMultiSelect(page, 'Genres');
     await page.getByRole('checkbox', { name: 'Josei' }).check();
-    await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Scénariste' }).click();
-    await expect(page.getByText('Aucun·e partenaire ne correspond à ces filtres.')).toBeVisible();
+    await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Scénario', exact: true }).click();
+    await expect(page.getByText('Personne ne correspond à ces filtres.')).toBeVisible();
 
-    await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Scénariste' }).click();
+    await page.getByRole('group', { name: 'Je cherche :' }).getByRole('button', { name: 'Scénario', exact: true }).click();
     // Owner's chip-layout fix: selected chips render inside the popover, not the shared filter row
     // — clicking the role toggle (outside the popover) closes it, so the chip must be reached by
     // reopening the popover (same pattern as MC1-E3/E5's "still open across toggles" — here it
@@ -190,58 +191,65 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
     await expect(grid(page).getByText('Tokyo')).toHaveCount(0);
   });
 
-  test('MC1-E8: "Profil" navigates to the profile page; "Proposer" has a descriptive a11y name', async ({
+  test('MC1-E8: name links to the profile; "⋯" → "Proposer" opens the invite modal; "Contacter" opens the contact dialog', async ({
     page,
   }) => {
     // MC-2 added a "Suggestions" aside that may also surface Théo M. with the same accessible
     // names — scope to the main partners grid card to disambiguate.
     const theoCard = grid(page).locator('li').filter({ hasText: 'Théo M.' });
-    const proposerButton = theoCard.getByRole('button', { name: 'Proposer une collaboration à Théo M.' });
-    await expect(proposerButton).toBeVisible();
-    // MC-3 wired this button to a real "Proposer une collab" invite modal (see mc3-invite.spec.ts
+    // Redesign P4: the card's "⋯" menu carries Voir le profil / Proposer une collaboration / Partager.
+    await theoCard.getByRole('button', { name: 'Actions pour Théo M.' }).click();
+    const proposer = theoCard.getByRole('menuitem', { name: 'Proposer une collaboration à Théo M.' });
+    await expect(proposer).toBeVisible();
+    await expect(theoCard.getByRole('menuitem', { name: 'Voir le profil' })).toHaveAttribute('href', '/mc1-theo-m');
+    // MC-3 wired this action to a real "Proposer une collab" invite modal (see mc3-invite.spec.ts
     // for the full acceptance flow) — verify it opens, then close it before continuing.
-    await proposerButton.click();
+    await proposer.click();
     await expect(page.getByRole('dialog', { name: /Inviter Théo M\./ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+
+    // "Contacter" opens the drawn "Contacter <nom>" dialog (DM composer); Envoyer needs a message.
+    await theoCard.getByRole('button', { name: 'Contacter Théo M.' }).click();
+    const contact = page.getByRole('dialog', { name: 'Contacter Théo M.' });
+    await expect(contact).toBeVisible();
+    await expect(contact.getByRole('button', { name: 'Envoyer' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
 
     await theoCard.getByRole('link', { name: 'Profil de Théo M.' }).click();
     await expect(page).toHaveURL('/mc1-theo-m');
   });
 
-  test('MC1-E9: "Appels à projets" band renders ABOVE the "Partenaires" grid, both visible without scrolling', async ({
+  test('MC1-E9: "Appels à projets" panel sits in the right column beside the grid (redesign P4)', async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.getByRole('heading', { name: 'Appels à projets' })).toBeVisible();
     // MC-4 reseeded the board to 5 calls with EXPLICIT, minute-spaced `createdAt` (seed.js) so
-    // ordering is deterministic on every fresh seed AND every reseed (no reliance on insert-time
-    // `now()`, which can tie/reorder depending on how fast the seed script runs). The preview
-    // (limit=2, open, newest first) deterministically surfaces "Seinen urbain" (+30j, the newest of
-    // the 5) and "Comédie romantique" (+20j) — not the story's "« Lames de Brume »" example, which
-    // is the oldest. CallsPreview itself (and its "Clôture X j" copy, no "dans" — distinct from the
-    // MC-4 board's CallBoardCard copy) is unchanged.
-    await expect(page.getByText('Seinen urbain')).toBeVisible();
-    await expect(page.getByText('Clôture 30 j')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Voir tous les appels →' })).toHaveAttribute('href', '/appels');
+    // ordering is deterministic on every fresh seed AND every reseed. The preview (limit=2, open,
+    // newest first) deterministically surfaces "Seinen urbain" (+30j, the newest of the 5) and
+    // "Comédie romantique" (+20j). The preview contract carries closesInDays → "Clôture dans N j".
+    await expect(page.getByRole('link', { name: 'Seinen urbain' })).toBeVisible();
+    await expect(page.getByText('Clôture dans 30 j')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tout voir' })).toHaveAttribute('href', '/appels');
+    // Each preview title deep-links to that call's detail on the board.
+    await expect(page.getByRole('link', { name: 'Seinen urbain' })).toHaveAttribute('href', /^\/appels\?call=/);
 
-    // §10 — "Partenaires" divider heading between the two zones.
-    const partenairesHeading = page.getByRole('heading', { name: 'Partenaires' });
-    await expect(partenairesHeading).toBeVisible();
-
-    // §7 — the band sits ABOVE the grid: y-position ordering (Appels < Partenaires < first card).
+    // Right column: the panel starts to the right of the grid, under the Suggestions card.
     const appelsBox = await page.getByRole('heading', { name: 'Appels à projets' }).boundingBox();
-    const partenairesBox = await partenairesHeading.boundingBox();
-    const firstCardBox = await grid(page).locator('> li').first().boundingBox();
-    expect(appelsBox && partenairesBox && firstCardBox).toBeTruthy();
-    expect(appelsBox!.y).toBeLessThan(partenairesBox!.y);
-    expect(partenairesBox!.y).toBeLessThan(firstCardBox!.y);
+    const gridBox = await grid(page).boundingBox();
+    const suggestionsBox = await page.getByRole('complementary', { name: 'Suggestions par affinité de style & genre' }).boundingBox();
+    expect(appelsBox && gridBox && suggestionsBox).toBeTruthy();
+    expect(appelsBox!.x).toBeGreaterThan(gridBox!.x + gridBox!.width);
+    expect(appelsBox!.y).toBeGreaterThan(suggestionsBox!.y);
   });
 
   test('MC1-E10a: 375px viewport has no horizontal overflow and reflows to 1 column', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);
     const cols = await page.evaluate(
@@ -253,7 +261,7 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
   test('MC1-E10b: 768px viewport has no horizontal overflow and reflows to 2 columns', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);
     const cols = await page.evaluate(
@@ -265,7 +273,7 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
   test('MC1-E10c: 1280px viewport has no horizontal overflow and shows 3 columns', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.reload();
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);
     const cols = await page.evaluate(
@@ -277,9 +285,9 @@ test.describe('Trouver un·e partenaire — signed in (dr1-camille-roux)', () =>
 
 test('MC1-E11: logged-out visit shows the connect prompt, not the directory', async ({ page }) => {
   await page.goto('/trouver');
-  await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
   await expect(
-    page.getByText('Connectez-vous pour parcourir les portfolios des scénaristes et dessinateur·rices.'),
+    page.getByText('Connectez-vous pour parcourir les portfolios des artistes, au scénario comme au dessin.'),
   ).toBeVisible();
   await expect(page.getByRole('main').getByRole('link', { name: 'Se connecter' })).toHaveAttribute(
     'href',

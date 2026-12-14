@@ -33,8 +33,9 @@ export const EMPTY_FILTERS: CatalogQuery = {
   page: 1,
 };
 
+// Redesign (2026-12-13) copy: the STATUT checklist reads « En cours / Terminé ».
 export const STATUT_LABELS: Record<CatalogStatut, string> = {
-  complete: 'Œuvres complètes',
+  complete: 'Terminé',
   'en-cours': 'En cours',
 };
 
@@ -52,11 +53,11 @@ export const TRI_LABELS: Record<CatalogTri, string> = {
 
 export const PUBLIC_LABELS: Record<CatalogPublic, string> = {
   mature: 'Mature',
-  '18plus': '+18',
+  '18plus': '18+',
 };
 
-/** Display label for the "nothing selected" PUBLIC chip — not a wire value (round 2b). */
-export const PUBLIC_ALL_LABEL = 'Tous public';
+/** Display label for the "nothing selected" PUBLIC row — not a wire value (round 2b). Redesign copy. */
+export const PUBLIC_ALL_LABEL = 'Tout public';
 
 function keepKnown<T extends string>(values: string[], allowed: readonly T[]): T[] {
   return values.filter((v): v is T => (allowed as readonly string[]).includes(v));

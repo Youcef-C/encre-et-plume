@@ -1,0 +1,49 @@
+/* P6 Galerie — responsive reflow of the redesign (desktop frame = 1280px, 6-col grid).
+   Mobile-first: 2 cols → 3 (≥561px) → 4 (≥769px) → 6 (≥1101px). */
+.ep-gal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+@media (min-width: 561px) {
+  .ep-gal-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 769px) {
+  .ep-gal-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1101px) {
+  .ep-gal-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+}
+
+/* Thumbnail hover: the 1px line border darkens to ink (flat, no lift). */
+.ep-gal-tile:hover .ep-gal-cover,
+.ep-gal-tile:focus-within .ep-gal-cover {
+  border-color: var(--ink) !important; /* beats the inline 1px line border */
+}
+
+/* Filter row: the search box is a fixed 220px on desktop, full width on a phone. */
+.ep-gal-search { width: 220px; }
+@media (max-width: 560px) {
+  .ep-gal-search { width: 100%; }
+  .ep-gal-search,
+  .ep-gal-sort { min-height: 44px; }
+}
+
+/* Trending band: wraps on a phone, the CTA drops to its own full-width row. */
+.ep-gal-trend { flex-wrap: wrap; }
+@media (max-width: 560px) {
+  .ep-gal-trend-cta { flex: 1 1 100% !important; text-align: center; min-height: 44px; }
+  .ep-gal-trend-spacer { display: none; }
+}
+
+/* "Genre ▾" (shared OnBrandMultiSelect, 44px tall everywhere): on tablet/desktop match the redesign's
+   34px filter-row height, like the search box and "Tri ▾" beside it. Scoped to this row; !important
+   only because the shared trigger sets its size inline. */
+@media (min-width: 561px) {
+  .ep-gal-filters button[aria-haspopup='listbox']:not([role='combobox']) {
+    min-height: 0 !important;
+    font-size: 12px !important;
+    padding: 8px 12px !important;
+  }
+}

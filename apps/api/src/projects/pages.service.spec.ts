@@ -57,6 +57,7 @@ describe('PagesService', () => {
       projectLabel: { findMany: jest.fn().mockResolvedValue([]) },
       pageLabel: { deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
       pageAssignee: { deleteMany: jest.fn().mockResolvedValue({}), createMany: jest.fn().mockResolvedValue({}) },
+      relayEvent: { create: jest.fn().mockResolvedValue({}) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
@@ -134,6 +135,52 @@ describe('PagesService', () => {
   });
 
   // ── updatePage ─────────────────────────────────────────────────────────────
+  // ── Studio rework (redesign 1B « Type de page », 2C « Journal du relais ») ──
+  describe('Studio rework', () => {
+    it('writes the page kind (simple | pleine | intercalaire) and serializes it', async () => {
+      const res = await service.updatePage('acc-me', 'page-1', { kind: 'pleine' });
+      expect(prisma.page.update.mock.calls[0][0].data.kind).toBe('pleine');
+      expect(res.kind).toBe('pleine');
+    });
+
+    it('rejects an unknown page kind (400)', async () => {
+      await expect(service.updatePage('acc-me', 'page-1', { kind: 'triple' as never })).rejects.toThrow(BadRequestException);
+      expect(prisma.page.update).not.toHaveBeenCalled();
+    });
+
+    it('a card with no kind column reads as simple', () => {
+      expect(toWorkspacePage(PAGE() as never).kind).toBe('simple');
+    });
+
+    it('passing the main to someone logs a handoff in the relay journal', async () => {
+      await service.updatePage('acc-me', 'page-1', { assigneeIds: ['acc-yuki'] });
+      expect(prisma.relayEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ projectId: 'proj-1', pageId: 'page-1', actorId: 'acc-me', toId: 'acc-yuki', kind: 'handoff' }),
+      });
+    });
+
+    it('taking the main yourself logs a take; clearing it logs a release', async () => {
+      await service.updatePage('acc-me', 'page-1', { assigneeIds: ['acc-me'] });
+      expect(prisma.relayEvent.create.mock.calls[0][0].data).toMatchObject({ kind: 'take', toId: 'acc-me' });
+      prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [{ userId: 'acc-me' }] }));
+      await service.updatePage('acc-me', 'page-1', { assigneeIds: [] });
+      expect(prisma.relayEvent.create.mock.calls[1][0].data).toMatchObject({ kind: 'release', toId: null });
+    });
+
+    it('an assignee list that keeps the same holder writes no relay event', async () => {
+      prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [{ userId: 'acc-yuki' }] }));
+      await service.updatePage('acc-me', 'page-1', { assigneeIds: ['acc-yuki'] });
+      expect(prisma.relayEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('a stage move logs a stage event with the stage reached', async () => {
+      await service.updateStage('acc-me', 'page-1', { stage: 'nemu' });
+      expect(prisma.relayEvent.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ projectId: 'proj-1', pageId: 'page-1', actorId: 'acc-me', kind: 'stage', stage: 'nemu' }),
+      });
+    });
+  });
+
   describe('updatePage', () => {
     it('validates fileTags ⊆ PAGE_FILE_TAGS (400 otherwise)', async () => {
       await expect(service.updatePage('acc-me', 'page-1', { fileTags: ['scenario', 'bad'] as never })).rejects.toThrow(BadRequestException);
@@ -282,7 +329,7 @@ describe('PagesService', () => {
       prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [{ userId: 'acc-yuki' }] }));
       await service.updatePage('acc-me', 'page-1', { assigneeIds: ['acc-me'] });
       expect(prisma.pageAssignee.deleteMany).toHaveBeenCalledWith({ where: { pageId: 'page-1' } });
-      // acc-yuki removed → one "retiré·e" notification; acc-me is the actor → skipped
+      // acc-yuki removed → one "Assignation retirée" notification; acc-me is the actor → skipped
       expect(notifications.create).toHaveBeenCalledTimes(1);
       expect(notifications.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -290,16 +337,16 @@ describe('PagesService', () => {
           type: 'project_activity',
           refId: 'proj-1',
           sourceUserId: 'acc-me',
-          message: 'Vous avez été retiré·e de « Page 1 »',
+          message: 'Assignation retirée : « Page 1 »',
         }),
       );
     });
 
-    it('notifies a newly-added member with the "assigné·e" message', async () => {
+    it('notifies a newly-added member with the "Nouvelle assignation" message', async () => {
       prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [] }));
       await service.updatePage('acc-me', 'page-1', { assigneeIds: ['acc-yuki'] });
       expect(notifications.create).toHaveBeenCalledWith(
-        expect.objectContaining({ recipientId: 'acc-yuki', message: 'Vous avez été assigné·e à « Page 1 »' }),
+        expect.objectContaining({ recipientId: 'acc-yuki', message: 'Nouvelle assignation : « Page 1 »' }),
       );
     });
 
@@ -364,7 +411,7 @@ describe('PagesService', () => {
       expect(res.checklistDone).toBe(1);
       expect(res.checklistTotal).toBe(2);
       expect(res.commentCount).toBe(1);
-      expect(res.linkedFiles).toEqual([{ assetId: 'as-1', type: 'scenario', filename: 'scenario.txt', version: 3 }]);
+      expect(res.linkedFiles).toEqual([{ assetId: 'as-1', type: 'scenario', kind: null, filename: 'scenario.txt', version: 3 }]);
       expect(res.comments).toEqual([
         { id: 'cm-1', authorId: 'acc-me', authorName: 'Moi', authorAvatar: null, body: 'go', createdAt: '2026-08-01T00:00:00.000Z', editedAt: null },
       ]);
@@ -682,8 +729,8 @@ describe('PagesService', () => {
         ],
       } as never);
       expect(res.linkedFiles).toEqual([
-        { assetId: 'as-1', type: 'scenario', filename: 'scenario.txt', version: 3 },
-        { assetId: 'as-2', type: 'dessin', filename: 'nemu.png', version: 2 },
+        { assetId: 'as-1', type: 'scenario', kind: null, filename: 'scenario.txt', version: 3 },
+        { assetId: 'as-2', type: 'dessin', kind: null, filename: 'nemu.png', version: 2 },
       ]);
     });
 
@@ -954,6 +1001,138 @@ describe('PagesService', () => {
         expect(toWorkspacePage(PAGE() as never).scenarioUnsaved).toBe(false);
         expect(toWorkspacePage({ ...PAGE(), assetLinks: [link({ scenarioDoc: null })] } as never).scenarioUnsaved).toBe(false);
       });
+    });
+  });
+
+  // ── Studio 2C « Relais » — the journal's read side and « Relancer » ─────────
+  describe('2C relay journal (listRelay)', () => {
+    const ev = (i: number, o: Record<string, unknown> = {}) => ({
+      id: `ev-${i}`,
+      kind: 'handoff',
+      pageId: 'page-1',
+      chapterId: 'ch-1',
+      actorId: 'acc-me',
+      toId: 'acc-yuki',
+      stage: null,
+      note: null,
+      createdAt: new Date(`2026-12-1${i % 10}T09:14:00.000Z`),
+      actor: { displayName: 'Maya Chen' },
+      to: { displayName: 'Yuki Tanaka' },
+      ...o,
+    });
+
+    beforeEach(() => {
+      prisma.relayEvent.findMany = jest.fn().mockResolvedValue([ev(1)]);
+      prisma.relayEvent.groupBy = jest.fn().mockResolvedValue([
+        { pageId: 'page-1', _max: { createdAt: new Date('2026-12-10T08:00:00.000Z') } },
+      ]);
+    });
+
+    it('reads newest first, 30 per page, filtered to the chapter, names joined in the same query', async () => {
+      const res = await service.listRelay('acc-me', 'lames-de-brume', { chapterId: '0193c5a0-0000-7000-8000-000000000001' });
+      const args = prisma.relayEvent.findMany.mock.calls[0][0];
+      expect(args.where).toEqual({ projectId: 'proj-1', chapterId: '0193c5a0-0000-7000-8000-000000000001' });
+      expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }]);
+      expect(args.take).toBe(31);
+      expect(args.include).toEqual({ actor: { select: { displayName: true } }, to: { select: { displayName: true } } });
+      expect(prisma.relayEvent.findMany).toHaveBeenCalledTimes(1); // no per-event lookups
+      expect(res.events[0]).toEqual({
+        id: 'ev-1',
+        kind: 'handoff',
+        pageId: 'page-1',
+        chapterId: 'ch-1',
+        actorId: 'acc-me',
+        actorName: 'Maya Chen',
+        toId: 'acc-yuki',
+        toName: 'Yuki Tanaka',
+        stage: null,
+        note: null,
+        createdAt: '2026-12-11T09:14:00.000Z',
+      });
+      expect(res.nextCursor).toBeNull();
+    });
+
+    it('returns a nextCursor when there is a 31st row and resumes from a cursor', async () => {
+      prisma.relayEvent.findMany.mockResolvedValue(Array.from({ length: 31 }, (_, i) => ev(i)));
+      const res = await service.listRelay('acc-me', 'lames-de-brume', {});
+      expect(res.events).toHaveLength(30);
+      expect(res.nextCursor).toBe('ev-29');
+
+      const cursor = '0193c5a0-0000-7000-8000-00000000abcd';
+      await service.listRelay('acc-me', 'lames-de-brume', { cursor });
+      expect(prisma.relayEvent.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: cursor }, skip: 1 });
+    });
+
+    it('heldSince = the latest handoff/take per planche (« DEPUIS »), one GROUP BY', async () => {
+      const res = await service.listRelay('acc-me', 'lames-de-brume', {});
+      expect(prisma.relayEvent.groupBy.mock.calls[0][0]).toMatchObject({
+        by: ['pageId'],
+        where: { projectId: 'proj-1', kind: { in: ['handoff', 'take'] }, pageId: { not: null } },
+        _max: { createdAt: true },
+      });
+      expect(res.heldSince).toEqual({ 'page-1': '2026-12-10T08:00:00.000Z' });
+    });
+
+    it('keeps a deleted account readable (null names)', async () => {
+      prisma.relayEvent.findMany.mockResolvedValue([ev(1, { actorId: null, actor: null, kind: 'release', toId: null, to: null })]);
+      const res = await service.listRelay('acc-me', 'lames-de-brume', {});
+      expect(res.events[0]).toMatchObject({ actorId: null, actorName: null, toId: null, toName: null });
+    });
+
+    it('400 on a malformed chapterId or cursor (never reaches Postgres)', async () => {
+      await expect(service.listRelay('acc-me', 'lames-de-brume', { chapterId: 'nope' })).rejects.toThrow(BadRequestException);
+      await expect(service.listRelay('acc-me', 'lames-de-brume', { cursor: "1' OR 1=1" })).rejects.toThrow(BadRequestException);
+      expect(prisma.relayEvent.findMany).not.toHaveBeenCalled();
+    });
+
+    it('members only: 404 unknown slug, 403 non-member', async () => {
+      await expect(service.listRelay('stranger', 'lames-de-brume', {})).rejects.toThrow(ForbiddenException);
+      prisma.project.findUnique.mockResolvedValue(null);
+      await expect(service.listRelay('acc-me', 'nope', {})).rejects.toThrow(NotFoundException);
+      expect(prisma.relayEvent.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('2C « Relancer » (nudge)', () => {
+    beforeEach(() => {
+      prisma.page.findUnique.mockResolvedValue(PAGE({ chapterId: 'ch-1', title: 'Retour au cargo', assignees: [{ userId: 'acc-yuki' }] }));
+      prisma.relayEvent.findFirst = jest.fn().mockResolvedValue(null);
+    });
+
+    it('notifies the holder (F-5 project_activity) and journals a nudge event', async () => {
+      await service.nudge('acc-me', 'page-1');
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'acc-yuki', type: 'project_activity', refId: 'proj-1', sourceUserId: 'acc-me' }),
+      );
+      expect(notifications.create.mock.calls[0][0].message).toContain('Retour au cargo');
+      expect(prisma.relayEvent.create).toHaveBeenCalledWith({
+        data: { projectId: 'proj-1', pageId: 'page-1', chapterId: 'ch-1', actorId: 'acc-me', toId: 'acc-yuki', kind: 'nudge' },
+      });
+    });
+
+    it('429 when the same planche was nudged in the last hour', async () => {
+      prisma.relayEvent.findFirst.mockResolvedValue({ id: 'ev-recent' });
+      await expect(service.nudge('acc-me', 'page-1')).rejects.toMatchObject({ status: 429 });
+      const where = prisma.relayEvent.findFirst.mock.calls[0][0].where;
+      expect(where).toMatchObject({ pageId: 'page-1', kind: 'nudge' });
+      expect(Date.now() - where.createdAt.gte.getTime()).toBeGreaterThanOrEqual(3_600_000 - 1_000);
+      expect(Date.now() - where.createdAt.gte.getTime()).toBeLessThanOrEqual(3_600_000 + 1_000);
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(prisma.relayEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('409 when nobody else holds the planche (sans main, or the caller holds it)', async () => {
+      prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [] }));
+      await expect(service.nudge('acc-me', 'page-1')).rejects.toThrow(ConflictException);
+      prisma.page.findUnique.mockResolvedValue(PAGE({ assignees: [{ userId: 'acc-me' }] }));
+      await expect(service.nudge('acc-me', 'page-1')).rejects.toThrow(ConflictException);
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('members only (403), and a failed notification never fails the nudge', async () => {
+      await expect(service.nudge('stranger', 'page-1')).rejects.toThrow(ForbiddenException);
+      notifications.create.mockRejectedValue(new Error('down'));
+      await expect(service.nudge('acc-me', 'page-1')).resolves.toBeUndefined();
     });
   });
 });

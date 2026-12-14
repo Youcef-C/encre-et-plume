@@ -10,9 +10,9 @@
  *
  * Tests:
  *   F19-E2E-1  Structure: one h1 "Paramètres", six h2s in order, nav with 6 links
- *   F19-E2E-3  Cookies: consent summary reflects saved choice; "Gérer les cookies" reopens banner
+ *   F19-E2E-3  Cookies: consent summary reflects saved choice; « Rouvrir » reopens banner
  *   F19-E2E-4  Nav anchors: clicking a nav link scrolls to the matching section
- *   F19-E2E-5  Responsive: /parametres at 375/768/1280 — no horizontal overflow, nav wraps
+ *   F19-E2E-5  Responsive: /parametres at 375/768/1280 — no horizontal overflow, rail scrolls
  *   F19-E2E-6  Collapsible sections: summary click collapses, nav click re-expands
  */
 
@@ -163,9 +163,9 @@ test('DR-10: Contenu 18+ section lets a signed-in adult set their birthdate and 
   await expect(revokeBtn).toBeDisabled();
 });
 
-// ── F19-E2E-3: Cookies section summary + "Gérer les cookies" reopens the banner ─
+// ── F19-E2E-3: Cookies section summary + « Rouvrir » reopens the banner ─
 
-test('F19-E2E-3: Cookies section shows consent summary and "Gérer les cookies" reopens the F-13 banner', async ({
+test('F19-E2E-3: Cookies section shows consent summary and « Rouvrir » reopens the F-13 banner', async ({
   page,
 }) => {
   const email = freshEmail('f19-cookies');
@@ -179,11 +179,11 @@ test('F19-E2E-3: Cookies section shows consent summary and "Gérer les cookies" 
     timeout: 10_000,
   });
 
-  // Essentiels always-on copy
+  // Nécessaires always-on copy
   await expect(cookiesSection.getByText(/toujours actifs/i)).toBeVisible();
 
   // F-23 (B-3): audience measurement is cookieless and always on — a statement, not a toggle state
-  const audienceRow = cookiesSection.getByText(/mesure d'audience/i).locator('..');
+  const audienceRow = cookiesSection.getByText(/mesure d.audience/i).locator('..');
   await expect(audienceRow).toContainText(/sans cookie, toujours active/i);
   await expect(audienceRow).not.toContainText(/désactivés/i);
   await expect(
@@ -197,8 +197,11 @@ test('F19-E2E-3: Cookies section shows consent summary and "Gérer les cookies" 
   // Banner is not shown by default (consent already saved)
   await expect(page.getByRole('dialog', { name: 'Gestion des cookies' })).not.toBeVisible();
 
-  // Click "Gérer les cookies" → the F-13 banner reopens
-  await cookiesSection.getByRole('button', { name: 'Gérer les cookies' }).click();
+  // The consent-gated category's switch mirrors the saved choice
+  await expect(cookiesSection.getByRole('switch', { name: 'Contenus tiers' })).toHaveAttribute('aria-checked', 'false');
+
+  // « Revoir la bannière de consentement » → « Rouvrir » → the F-13 banner reopens
+  await cookiesSection.getByRole('button', { name: 'Rouvrir' }).click();
   const banner = page.getByRole('dialog', { name: 'Gestion des cookies' });
   await expect(banner).toBeVisible({ timeout: 5_000 });
   await expect(banner.getByRole('button', { name: /tout accepter/i })).toBeVisible();
@@ -208,6 +211,7 @@ test('F19-E2E-3: Cookies section shows consent summary and "Gérer les cookies" 
   await banner.getByRole('button', { name: /tout accepter/i }).click();
   await expect(banner).not.toBeVisible({ timeout: 5_000 });
   await expect(thirdPartyRow).toContainText(/activés/i, { timeout: 5_000 });
+  await expect(cookiesSection.getByRole('switch', { name: 'Contenus tiers' })).toHaveAttribute('aria-checked', 'true');
   await expect(audienceRow).toContainText(/sans cookie, toujours active/i);
 });
 
@@ -226,24 +230,25 @@ test('F19-E2E-4: clicking a section-nav link scrolls to the matching section', a
   const nav = page.getByRole('navigation', { name: 'Sections des paramètres' });
   await nav.getByRole('link', { name: 'Sécurité' }).click();
 
-  // The URL hash updates and the target card's START lands below the sticky
-  // header (68px) — regression test for the anchor scrolling past the card top.
+  // The URL hash updates and the target card's START lands below the sticky 60px header
+  // (scroll-margin 76px on desktop, where the section rail sits beside the cards) — regression
+  // test for the anchor scrolling past the card top.
   await expect(page).toHaveURL(/#securite$/);
   await expect(async () => {
     const top = await page.evaluate(() => {
       const el = document.getElementById('securite');
       return el ? el.getBoundingClientRect().top : NaN;
     });
-    expect(top).toBeGreaterThanOrEqual(140); // fully clear of the header + sticky nav
-    expect(top).toBeLessThanOrEqual(230); // and near the top of the viewport
+    expect(top).toBeGreaterThanOrEqual(60); // fully clear of the header
+    expect(top).toBeLessThanOrEqual(140); // and near the top of the viewport
   }).toPass({ timeout: 5_000 });
 
-  // The section nav itself stays pinned right below the 68px header while scrolled
+  // The section rail stays pinned below the 60px header while scrolled (sticky top 76px + padding)
   const navBox = await nav.boundingBox();
   expect(navBox).not.toBeNull();
   if (navBox) {
     expect(navBox.y).toBeGreaterThanOrEqual(60);
-    expect(navBox.y).toBeLessThanOrEqual(90);
+    expect(navBox.y).toBeLessThanOrEqual(110);
   }
 
   // "Current section indicated": the IntersectionObserver-driven scroll-spy sets
@@ -274,7 +279,7 @@ test('F19-E2E-6: sections collapse via their header and a nav click re-expands t
 
   const cookiesSection = page.locator('details#cookies');
   const summary = cookiesSection.locator('summary');
-  const manageBtn = cookiesSection.getByRole('button', { name: /gérer les cookies/i });
+  const manageBtn = cookiesSection.getByRole('button', { name: 'Rouvrir' });
 
   // Expanded by default: content visible
   await expect(manageBtn).toBeVisible({ timeout: 10_000 });
@@ -321,7 +326,7 @@ for (const vp of VIEWPORTS) {
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
 
-    // Nav is visible with all 7 links reachable (wraps at mobile widths, no overflow)
+    // Nav is visible with all 7 links reachable (a horizontally scrolling strip below 1024px, no page overflow)
     const nav = page.getByRole('navigation', { name: 'Sections des paramètres' });
     await expect(nav).toBeVisible();
     await expect(nav.getByRole('link')).toHaveCount(7);

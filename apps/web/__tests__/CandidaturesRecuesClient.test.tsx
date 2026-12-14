@@ -36,6 +36,10 @@ vi.mock('next/link', () => ({
 import * as api from '../lib/api';
 import CandidaturesRecuesClient from '../components/candidatures/CandidaturesRecuesClient';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const account: AccountSummary = {
   id: 'owner-1',
   displayName: 'Testeur Appels',
@@ -96,7 +100,7 @@ const deadlineISO = (() => {
 
 const callDetail: CallDetail = {
   id: 'mc7-call-nocturne',
-  heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+  heading: 'CHERCHE DESSIN',
   title: 'Polar nocturne',
   tags: ['Seinen'],
   authorName: 'Testeur Appels',
@@ -119,6 +123,7 @@ const callDetail: CallDetail = {
   remainingSeats: 1,
   createdAt: '2026-07-01T00:00:00.000Z',
   samples: [],
+  sampleMediaIds: [],
   documents: [],
   team: [],
   genres: ['action'],
@@ -147,36 +152,36 @@ const getClose = () => api.closeCall as ReturnType<typeof vi.fn>;
 beforeEach(() => vi.clearAllMocks());
 
 describe('CandidaturesRecuesClient (MC-7)', () => {
-  it('shows skeletons while loading, then the selected call with the count badge and full rows', async () => {
+  it('shows skeletons while loading, then the selected call with the « à traiter » badge and full rows', async () => {
     let resolve!: (r: ReceivedApplicationsResponse) => void;
     getList().mockReturnValue(new Promise<ReceivedApplicationsResponse>((r) => (resolve = r)));
     renderClient();
     expect(screen.getByRole('status', { name: /chargement/i })).toBeInTheDocument();
     resolve(response([group({ applications: threeApps })]));
 
-    // Selector trigger shows the guillemet-wrapped call title; accent count badge reflects the group size.
+    // Selector trigger shows the guillemet-wrapped call title; the red badge counts the PENDING ones (2 of 3).
     expect(await screen.findByText('« Polar nocturne »')).toBeInTheDocument();
-    expect(screen.getByText('3 candidatures')).toBeInTheDocument();
+    expect(screen.getByText('2 à traiter')).toBeInTheDocument();
 
-    // "Voir l'appel" is a button (opens the modal), not a navigation link — right-aligned on the selector row.
-    const seeCall = screen.getByRole('button', { name: "Voir l'appel « Polar nocturne »" });
-    expect(seeCall).toBeInTheDocument();
-    expect(seeCall).toHaveStyle({ marginLeft: 'auto' });
+    // "Voir l'appel" is a button (opens the modal), not a navigation link.
+    expect(screen.getByRole('button', { name: "Voir l'appel « Polar nocturne »" })).toBeInTheDocument();
 
-    // Applicant name is plain bold — NOT a link. The profile link is the separate "Voir le profil" button.
-    expect(screen.getByText('Léa B.')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Léa B.' })).not.toBeInTheDocument();
+    // The name links to the profile (pending cards draw no « Voir le profil »); decided cards also get
+    // the drawn « Voir le profil » button.
+    expect(screen.getByRole('link', { name: 'Léa B.' })).toHaveAttribute('href', '/lea-b');
     const profileLinks = screen.getAllByRole('link', { name: /Voir le profil/ });
-    expect(profileLinks[0]).toHaveAttribute('href', '/lea-b');
+    expect(profileLinks).toHaveLength(1);
+    expect(profileLinks[0]).toHaveAttribute('href', '/diego-s');
 
     // Role chip + message + labelled image sample (viewable, new tab).
-    expect(screen.getAllByText(/Scénariste/)[0]).toBeInTheDocument();
+    expect(screen.getAllByText(/Scénario/)[0]).toBeInTheDocument();
     expect(screen.getAllByText(/Vos ambiances nocturnes/)[0]).toBeInTheDocument();
     const sample = screen.getAllByRole('link', { name: /Voir l'échantillon de Léa B\./ })[0];
     expect(sample).toHaveAttribute('href', 'https://cdn/lea-sample.jpg');
     expect(sample).toHaveAttribute('target', '_blank');
 
-    // Pending rows expose both actions.
+    // Pending rows expose « Voir la candidature » + both decisions.
+    expect(screen.getByRole('button', { name: 'Voir la candidature de Léa B.' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Accepter la candidature de Léa B.' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Refuser la candidature de Léa B.' })).toBeInTheDocument();
   });
@@ -187,26 +192,25 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
     await screen.findByText('« Polar nocturne »');
 
     const sample = screen.getByRole('link', { name: /Voir l'échantillon de Léa B\./ });
-    const profile = screen.getByRole('link', { name: /Voir le profil/ });
+    const view = screen.getByRole('button', { name: 'Voir la candidature de Léa B.' });
     const bottom = sample.closest('.ep-candidature-bottom');
     expect(bottom).not.toBeNull();
     // Sample and the action group live in the same bottom row; actions hug the right edge.
-    expect(bottom).toContainElement(profile);
+    expect(bottom).toContainElement(view);
     expect(screen.getByRole('button', { name: 'Accepter la candidature de Léa B.' }).parentElement).toHaveStyle({
       marginLeft: 'auto',
     });
   });
 
-  it('colours Accepter green (success) and Refuser danger — the round-2 accept/reject semantic', async () => {
+  it('draws Accepter as the red main CTA and Refuser as the secondary outline (redesign P12)', async () => {
     getList().mockResolvedValue(response([group()]));
     renderClient();
     await screen.findByText('« Polar nocturne »');
 
     const accepter = screen.getByRole('button', { name: 'Accepter la candidature de Léa B.' });
     const refuser = screen.getByRole('button', { name: 'Refuser la candidature de Léa B.' });
-    // Accept/reject now map to the shared button-color scheme: success (green) / danger (red).
-    expect(accepter.className).toContain('ep-btn-success');
-    expect(refuser.className).toContain('ep-btn-danger');
+    expect(accepter.className).toContain('ep-btn-primary');
+    expect(refuser.className).toContain('ep-btn-secondary');
   });
 
   it('switches the active call with the selector, swapping rows and the count badge', async () => {
@@ -230,7 +234,7 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
 
     // Default: first group.
     await screen.findByText('« Polar nocturne »');
-    expect(screen.getByText('3 candidatures')).toBeInTheDocument();
+    expect(screen.getByText('2 à traiter')).toBeInTheDocument();
     expect(screen.getByText('Léa B.')).toBeInTheDocument();
     expect(screen.queryByText('Yuki Moreau')).not.toBeInTheDocument();
 
@@ -239,7 +243,7 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
     await user.click(screen.getByRole('option', { name: "« Spectres d'Avril »" }));
 
     expect(await screen.findByText('Yuki Moreau')).toBeInTheDocument();
-    expect(screen.getByText('1 candidature')).toBeInTheDocument();
+    expect(screen.getByText('1 à traiter')).toBeInTheDocument();
     expect(screen.queryByText('Léa B.')).not.toBeInTheDocument();
   });
 
@@ -383,7 +387,7 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Accepter la candidature de Léa B.' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Action impossible.');
-    // Pending rows keep both actions (the proto draws no "En attente" badge on undecided rows).
+    // Pending rows keep both actions.
     expect(screen.getByRole('button', { name: 'Accepter la candidature de Léa B.' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Refuser la candidature de Léa B.' })).toBeEnabled();
   });
@@ -409,7 +413,7 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
     renderClient();
     const doc = await screen.findByRole('link', { name: /Voir l'échantillon de Léa B\./ });
     expect(doc).toHaveAttribute('href', 'https://cdn/doc.pdf');
-    expect(within(doc).getByText(/PDF · 500,0 Ko/)).toBeInTheDocument();
+    expect(within(doc).getByText(partsText(/PDF 500,0 Ko/))).toBeInTheDocument();
   });
 
   it('shows the empty state with a link to the calls board', async () => {
@@ -447,6 +451,51 @@ describe('CandidaturesRecuesClient (MC-7)', () => {
     renderClient(null);
     const link = await screen.findByRole('link', { name: 'Se connecter' });
     expect(link).toHaveAttribute('href', '/connexion?redirect=/candidatures-recues');
+  });
+
+  it('« Voir la candidature » opens the application modal; deciding there flips the card and closes it', async () => {
+    getList().mockResolvedValue(response([group()]));
+    getDecide().mockResolvedValue(application({ status: 'accepted' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('« Polar nocturne »');
+
+    await user.click(screen.getByRole('button', { name: 'Voir la candidature de Léa B.' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Candidature de Léa B.' });
+    expect(within(dialog).getByText('« Polar nocturne »')).toBeInTheDocument();
+    expect(within(dialog).getByText('Son message')).toBeInTheDocument();
+    expect(within(dialog).getByText('Vos ambiances nocturnes collent à mon écriture.')).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: "Voir l'échantillon 1" })).toHaveAttribute('href', 'https://cdn/lea-sample.jpg');
+
+    await user.click(within(dialog).getByRole('button', { name: 'Accepter' }));
+    await waitFor(() => expect(api.decideApplication).toHaveBeenCalledWith('app-1', 'accepted'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(await screen.findByText('Acceptée')).toBeInTheDocument();
+  });
+
+  it('« Modifier l\'appel » opens the pre-filled edit form for the selected open call', async () => {
+    getList().mockResolvedValue(response([group()]));
+    getDetail().mockResolvedValue(callDetail);
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('« Polar nocturne »');
+
+    await user.click(screen.getByRole('button', { name: "Modifier l'appel « Polar nocturne »" }));
+    const edit = await screen.findByRole('dialog', { name: "Modifier l'appel" });
+    expect(getDetail()).toHaveBeenCalledWith('mc7-call-nocturne');
+    expect(within(edit).getByLabelText('Titre')).toHaveValue('Polar nocturne');
+  });
+
+  it('« Modifier l\'appel » on a closed call explains it can no longer be edited', async () => {
+    getList().mockResolvedValue(response([group()]));
+    getDetail().mockResolvedValue({ ...callDetail, status: 'closed' });
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('« Polar nocturne »');
+
+    await user.click(screen.getByRole('button', { name: "Modifier l'appel « Polar nocturne »" }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Cet appel est clôturé');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   // ─── MC-7 amendment: owner removes an applicant (any status) ──────────────────

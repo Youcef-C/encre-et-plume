@@ -10,7 +10,7 @@ import type {
   GalleryIllustrationCard,
   GalleryCategoryKey,
 } from '@encre-et-plume/shared';
-import { normalizeGenres, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
+import { normalizeGenres, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre, SEEKING_TARGET_ROLE_LABELS } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { ConnectionsService } from '../connections/connections.service';
@@ -194,10 +194,12 @@ export class ProfilesService {
     const seekingProjectLength = profile?.seekingProjectLength ?? null;
 
     let text: string | null = null;
-    if (seekingActive && seekingTargetRole) {
-      const genrePart = seekingGenres.length ? ` — ${seekingGenres.join(' / ')}` : '';
+    // A legacy stored value outside SEEKING_TARGET_ROLES has no label → no banner.
+    const seekingLabel = seekingTargetRole ? SEEKING_TARGET_ROLE_LABELS[seekingTargetRole] : undefined;
+    if (seekingActive && seekingLabel) {
+      const genrePart = seekingGenres.length ? ` : ${seekingGenres.join(' / ')}` : '';
       const lengthPart = seekingProjectLength ? `, ${seekingProjectLength}` : '';
-      text = `Cherche actuellement un·e ${seekingTargetRole}${genrePart}${lengthPart}`;
+      text = `Cherche actuellement une personne au ${seekingLabel.toLowerCase()}${genrePart}${lengthPart}`;
     }
 
     return {

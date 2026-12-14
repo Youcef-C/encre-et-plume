@@ -1,18 +1,13 @@
-// DR-1 — "Sorties programmées" cards. Replica of prototype ACCUEIL lines 457-464.
+// 4A — « Sorties de la semaine ». Replica of the redesign Accueil section (Studio - Directions, #4a):
+// a 6-column grid of 3:4 covers, title, « Ch. N · genre », « Calendrier » link.
+// Data: GET /home/scheduled-releases — upcoming chapters only (no cover, no "already out" flag), so
+// the redesign's NOUVEAU badge and « mise à jour chaque jeudi » are not drawn; the meta line ends with
+// the real countdown (« dans N j »). Hidden by the page when the feed is empty.
 import Link from 'next/link';
 import type { ScheduledRelease } from '@encre-et-plume/shared';
-import { countdownLabel, releaseDateLabel } from '../lib/home';
-import { HeartIcon } from './icons';
-
-function coverStyle(seed: number): React.CSSProperties {
-  const angles = [150, 40, 200, 110];
-  const dark = seed % 3 === 2;
-  return {
-    backgroundColor: dark ? 'var(--ink)' : 'var(--accent)',
-    backgroundImage: `radial-gradient(rgba(${dark ? '255,255,255,.16' : '22,19,15,.5'}) 1.4px,transparent 1.5px), linear-gradient(${angles[seed % angles.length]}deg, ${dark ? 'var(--accent) 38%,var(--ink) 38%' : 'var(--ink) 42%,var(--accent) 42%'})`,
-    backgroundSize: 'var(--dot) var(--dot), cover',
-  };
-}
+import { countdownLabel } from '../lib/home';
+import { coverStyle } from '../lib/cover';
+import Parts from './Parts';
 
 export default function ScheduledReleases({
   items,
@@ -23,62 +18,30 @@ export default function ScheduledReleases({
   now?: Date;
 }) {
   return (
-    <div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14, margin: '40px 0 18px', flexWrap: 'wrap' }}>
-        <h2 style={{ fontSize: 32, textTransform: 'uppercase', margin: 0 }}>Sorties programmées</h2>
-        <Link href="/calendrier" style={{ marginLeft: 'auto', fontSize: 14, fontWeight: 700, color: 'var(--accent)' }}>
-          Calendrier →
+    <section className="acc-section" aria-labelledby="acc-releases-title">
+      <div className="acc-head">
+        <h2 id="acc-releases-title">Sorties de la semaine</h2>
+        <Link href="/calendrier" className="acc-head-link">
+          Calendrier
         </Link>
       </div>
-
-      {items.length === 0 ? (
-        <p style={{ color: 'var(--ink2)', fontSize: 14, padding: '16px 0' }}>Aucune sortie programmée pour l&apos;instant.</p>
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 16 }} className="ep-scheduled-grid">
-          {items.map((item, i) => (
-            <Link
-              key={item.id}
-              href={`/oeuvre/${item.workSlug}`}
-              style={{
-                display: 'flex',
-                gap: 12,
-                background: 'var(--card)',
-                border: '3px solid var(--ink)',
-                borderRadius: 8,
-                padding: 12,
-                boxShadow: '4px 4px 0 var(--shadow)',
-                color: 'inherit',
-                textDecoration: 'none',
-              }}
-            >
-              <div style={{ width: 58, flex: 'none', border: '2px solid var(--ink)', borderRadius: 5, ...coverStyle(i) }} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>{releaseDateLabel(item.releaseAt)}</div>
-                <div style={{ fontWeight: 700, fontSize: 15, marginTop: 2 }}>{item.workTitle}</div>
-                <div style={{ fontSize: 12, color: 'var(--ink2)' }}>
-                  Ch. {item.chapterNumber} · {item.genre}
-                </div>
-                <div
-                  style={{
-                    display: 'inline-block',
-                    fontSize: 11,
-                    border: '2px solid var(--ink)',
-                    borderRadius: 5,
-                    padding: '2px 8px',
-                    marginTop: 8,
-                    fontWeight: 700,
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    {countdownLabel(item.releaseAt, now)} ·
-                    <HeartIcon size={11} style={{ color: 'var(--accent)' }} />
-                  </span>
-                </div>
-              </div>
-            </Link>
-          ))}
-        </div>
-      )}
-    </div>
+      <div className="acc-releases">
+        {items.map((item) => (
+          <Link
+            key={item.id}
+            href={`/oeuvre/${item.workSlug}`}
+            style={{ display: 'flex', flexDirection: 'column', gap: 8, color: 'inherit', textDecoration: 'none', minWidth: 0 }}
+          >
+            <span aria-hidden="true" style={{ aspectRatio: '3 / 4', borderRadius: 4, ...coverStyle(item.workId, null) }} />
+            <b className="acc-ellipsis" style={{ fontSize: 13 }}>
+              {item.workTitle}
+            </b>
+            <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
+              <Parts lead items={[`Ch. ${item.chapterNumber}`, item.genre, countdownLabel(item.releaseAt, now)]} />
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }

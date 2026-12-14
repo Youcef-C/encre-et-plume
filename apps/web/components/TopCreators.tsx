@@ -1,88 +1,65 @@
-// DR-1 — "Top artiste" + "Top scénariste du moment" cards. Replica of prototype ACCUEIL lines 445-455.
+// 4A — « Artistes populaires · dessin & scénario ». Replica of the redesign Accueil section (Studio -
+// Directions, #4a): five centred cards, round halftone avatar, name, role, « Suivre ».
+// Data: the Classement « créateurs » ranking (top 5 by trending score); while no profile has a
+// trending score yet it falls back to the home top artist + top scénariste. The redesign's
+// « N abonné·es » is omitted (no follower count in the API) and « Suivre » opens the profile, where
+// following will live (PUB-4 — no follow endpoint yet).
 import Link from 'next/link';
-import type { ReactNode } from 'react';
-import type { TopCreator, TopCreatorsResponse } from '@encre-et-plume/shared';
-import { BrushIcon, PenNibIcon } from './icons';
+import type { RankingEntry, TopCreatorsResponse } from '@encre-et-plume/shared';
+import { ROLE_LABEL } from '../lib/calls';
+import { dotAvatar } from './oeuvre/Sidebar';
 
-function avatarStyle(avatar: string | null): React.CSSProperties {
-  if (avatar) return { backgroundImage: `url(${avatar})`, backgroundSize: 'cover' };
-  return {
-    backgroundColor: 'var(--tone)',
-    backgroundImage: 'radial-gradient(var(--ink) 1.4px, transparent 1.5px)',
-    backgroundSize: '5px 5px',
-  };
+export interface PopularArtist {
+  id: string;
+  name: string;
+  href: string;
+  avatar: string | null;
+  role: string;
 }
 
-function CreatorCard({
-  label,
-  icon,
-  headerBg,
-  headerColor,
-  roleLabel,
-  creator,
-}: {
-  label: string;
-  icon: ReactNode;
-  headerBg: string;
-  headerColor: string;
-  roleLabel: string;
-  creator: TopCreator | null;
-}) {
+export function artistsFromRanking(entries: RankingEntry[]): PopularArtist[] {
+  return entries.slice(0, 5).map((e) => ({ id: e.id, name: e.title, href: e.href, avatar: e.cover, role: e.meta }));
+}
+
+export function artistsFromTopCreators(top: TopCreatorsResponse): PopularArtist[] {
+  return [top.artist, top.scenarist]
+    .filter((c) => c !== null)
+    .map((c) => ({ id: c.id, name: c.name, href: `/${c.slug}`, avatar: c.avatar, role: ROLE_LABEL[c.role] }));
+}
+
+export default function TopCreators({ artists }: { artists: PopularArtist[] }) {
   return (
-    <div
-      style={{
-        background: 'var(--card)',
-        border: '3px solid var(--ink)',
-        borderRadius: 12,
-        boxShadow: '6px 6px 0 var(--shadow)',
-        overflow: 'hidden',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '11px 14px', background: headerBg, color: headerColor }}>
-        {icon}
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, textTransform: 'uppercase', lineHeight: 1 }}>{label}</div>
-      </div>
-      {creator ? (
-        <Link
-          href={`/${creator.slug}`}
-          className="ep-menu-item"
-          style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 14, color: 'inherit', textDecoration: 'none' }}
-        >
-          <span
-            aria-hidden="true"
-            style={{ width: 52, height: 52, borderRadius: '50%', border: '2px solid var(--ink)', flex: 'none', ...avatarStyle(creator.avatar) }}
-          />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <b style={{ fontSize: 16 }}>{creator.name}</b>
-            <div style={{ fontSize: 12, color: 'var(--ink2)' }}>{roleLabel}</div>
-          </div>
+    <section className="acc-section" aria-labelledby="acc-artists-title">
+      <div className="acc-head">
+        <h2 id="acc-artists-title">Artistes populaires</h2>
+        <span className="acc-head-sub">dessin &amp; scénario</span>
+        <Link href="/classement?category=createurs" className="acc-head-link">
+          Tout voir
         </Link>
-      ) : (
-        <p style={{ padding: 14, fontSize: 14, color: 'var(--ink2)' }}>Pas encore de créateur·rice à l&apos;honneur.</p>
-      )}
-    </div>
-  );
-}
-
-export default function TopCreators({ data }: { data: TopCreatorsResponse }) {
-  return (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, margin: '34px 0 8px' }} className="ep-top-creators">
-      <CreatorCard
-        label="Top artiste du moment"
-        icon={<BrushIcon size={17} />}
-        headerBg="var(--accent)"
-        headerColor="#fff"
-        roleLabel="Dessinateur·rice"
-        creator={data.artist}
-      />
-      <CreatorCard
-        label="Top scénariste du moment"
-        icon={<PenNibIcon size={17} />}
-        headerBg="#16130f"
-        headerColor="#f1ece1"
-        roleLabel="Scénariste"
-        creator={data.scenarist}
-      />
-    </div>
+      </div>
+      <div className="acc-artists">
+        {artists.map((a) => (
+          <div
+            key={a.id}
+            className="acc-card"
+            style={{ padding: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, textAlign: 'center', minWidth: 0 }}
+          >
+            <span aria-hidden="true" style={dotAvatar(56, a.avatar)} />
+            <Link href={a.href} className="acc-ellipsis" style={{ maxWidth: '100%', fontSize: 13, fontWeight: 700, color: 'inherit', textDecoration: 'none' }}>
+              {a.name}
+            </Link>
+            <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{a.role}</span>
+            <Link
+              href={a.href}
+              className="ep-btn-compact ep-btn-compact--secondary"
+              aria-label={`Suivre ${a.name}`}
+              style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', textDecoration: 'none', whiteSpace: 'nowrap' }}
+            >
+              Suivre
+            </Link>
+          </div>
+        ))}
+      </div>
+    </section>
   );
 }

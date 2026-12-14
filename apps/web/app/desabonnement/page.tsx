@@ -18,7 +18,7 @@ export default function DesabonnementPage() {
             padding: '40px 16px',
           }}
         >
-          <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Traitement en cours…</p>
+          <p style={{ color: 'var(--muted)', fontSize: 15 }}>Traitement en cours…</p>
         </div>
       }
     >

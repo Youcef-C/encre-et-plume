@@ -1,17 +1,25 @@
 'use client';
 
-// F-18: Security block — change email + change password.
-// Self-contained so F-19 can re-home it without edits.
+// F-18: Security rows — change email + change password.
+// P14 redesign: two zebra rows (« Adresse e-mail » → Modifier, « Mot de passe » → Changer); each
+// button unfolds its form right under the row. Rendered as a fragment so the rows stay siblings of
+// the other Sécurité rows (the zebra counts across them).
 
 import { useEffect, useState } from 'react';
 import { changeEmail, changePassword, getSecurityOverview } from '../../lib/api';
+import { useSession } from '../../lib/session';
 import type { ApiError } from '@encre-et-plume/shared';
 import { INVALID_PASSWORD } from '@encre-et-plume/shared';
+import Parts from '../Parts';
 
 type EmailState = 'idle' | 'saving' | 'pending' | 'error';
 type PasswordState = 'idle' | 'saving' | 'success' | 'error';
 
 export default function SecurityIdentifiants() {
+  const { account } = useSession();
+  const [emailOpen, setEmailOpen] = useState(false);
+  const [pwOpen, setPwOpen] = useState(false);
+
   // --- email form ---
   const [newEmail, setNewEmail] = useState('');
   const [emailPassword, setEmailPassword] = useState('');
@@ -82,211 +90,182 @@ export default function SecurityIdentifiants() {
   };
 
   return (
-    <div>
-      {/* ── E-mail sub-form ───────────────────────────────────────── */}
-      <div
-        style={{
-          paddingBottom: 24,
-          marginBottom: 24,
-          borderBottom: '1.5px solid var(--border)',
-        }}
-      >
-        <h3
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 16,
-            margin: '0 0 16px',
-            color: 'var(--ink)',
-            letterSpacing: '0.02em',
-            textTransform: 'uppercase',
-          }}
-        >
-          Modifier l&apos;adresse e-mail
-        </h3>
-
-        {pendingEmail && emailState !== 'idle' && emailState !== 'error' ? (
-          // Show pending state persistently after success or on mount if pending
-          <div
-            role="status"
-            style={{
-              background: 'var(--accent-soft)',
-              border: '2px solid var(--accent)',
-              borderRadius: 6,
-              padding: '12px 16px',
-              fontSize: 14,
-              color: 'var(--ink)',
-            }}
+    <>
+      {/* ── Adresse e-mail ─────────────────────────────────────────── */}
+      <div className="ep-set-row">
+        <span className="ep-set-text">
+          <h3 className="ep-set-title">Adresse e-mail</h3>
+          {account && (
+            <span className="ep-set-desc">
+              <Parts items={[account.email, account.emailVerified ? 'vérifiée' : 'non vérifiée']} />
+            </span>
+          )}
+          {pendingEmail && (
+            <span role="status" className="ep-set-desc">
+              En attente de confirmation : <b style={{ color: 'var(--ink)' }}>{pendingEmail}</b>
+            </span>
+          )}
+        </span>
+        <span className="ep-set-ctl">
+          <button
+            type="button"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            aria-expanded={emailOpen}
+            aria-controls="security-email-panel"
+            onClick={() => setEmailOpen((v) => !v)}
           >
-            <strong>En attente de confirmation :</strong>{' '}
-            <strong>{pendingEmail}</strong>
-            <p style={{ margin: '4px 0 0', color: 'var(--ink2)' }}>
-              Un e-mail de confirmation a été envoyé à{' '}
-              <strong>{pendingEmail}</strong>. Votre adresse changera après confirmation.
-            </p>
-          </div>
-        ) : pendingEmail && emailState === 'idle' ? (
-          // Mount: pendingEmail from overview, show notice
-          <div
-            role="status"
-            style={{
-              background: 'var(--accent-soft)',
-              border: '2px solid var(--accent)',
-              borderRadius: 6,
-              padding: '12px 16px',
-              marginBottom: 16,
-              fontSize: 14,
-              color: 'var(--ink)',
-            }}
-          >
-            <strong>En attente de confirmation :</strong>{' '}
-            <strong>{pendingEmail}</strong>
-          </div>
-        ) : null}
-
-        <form
-          onSubmit={(e) => void handleEmailSubmit(e)}
-          noValidate
-          aria-label="Modifier l'adresse e-mail"
-        >
-          <div style={{ marginBottom: 14 }}>
-            <label htmlFor="new-email" className="ep-label">
-              Nouvelle adresse e-mail
-            </label>
-            <input
-              id="new-email"
-              type="email"
-              autoComplete="email"
-              value={newEmail}
-              onChange={(e) => setNewEmail(e.target.value)}
-              className="ep-input"
-              required
-            />
-          </div>
-          <div style={{ marginBottom: 14 }}>
-            <label htmlFor="email-current-password" className="ep-label">
-              Mot de passe actuel
-            </label>
-            <input
-              id="email-current-password"
-              type="password"
-              autoComplete="current-password"
-              value={emailPassword}
-              onChange={(e) => setEmailPassword(e.target.value)}
-              className="ep-input"
-              required
-            />
-          </div>
-          {emailError && (
-            <p role="alert" className="ep-error" style={{ marginBottom: 10 }}>
-              {emailError}
+            Modifier
+          </button>
+        </span>
+      </div>
+      {emailOpen && (
+        <div id="security-email-panel" className="ep-set-panel">
+          {emailState === 'pending' && pendingEmail && (
+            <p role="status" style={{ margin: 0 }}>
+              Un e-mail de confirmation a été envoyé à <b style={{ color: 'var(--ink)' }}>{pendingEmail}</b>.
+              Votre adresse changera après confirmation.
             </p>
           )}
+          <form
+            onSubmit={(e) => void handleEmailSubmit(e)}
+            noValidate
+            aria-label="Modifier l'adresse e-mail"
+          >
+            <div>
+              <label htmlFor="new-email" className="ep-label">
+                Nouvelle adresse e-mail
+              </label>
+              <input
+                id="new-email"
+                type="email"
+                autoComplete="email"
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                className="ep-input"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="email-current-password" className="ep-label">
+                Mot de passe actuel
+              </label>
+              <input
+                id="email-current-password"
+                type="password"
+                autoComplete="current-password"
+                value={emailPassword}
+                onChange={(e) => setEmailPassword(e.target.value)}
+                className="ep-input"
+                required
+              />
+            </div>
+            {emailError && (
+              <p role="alert" className="ep-error" style={{ margin: 0 }}>
+                {emailError}
+              </p>
+            )}
+            <div>
+              <button
+                type="submit"
+                className="ep-btn-primary"
+                disabled={emailState === 'saving' || !newEmail || !emailPassword}
+              >
+                {emailState === 'saving' ? 'Enregistrement…' : 'Enregistrer l\'e-mail'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ── Mot de passe ───────────────────────────────────────────── */}
+      <div className="ep-set-row">
+        <span className="ep-set-text">
+          <h3 className="ep-set-title">Mot de passe</h3>
+        </span>
+        <span className="ep-set-ctl">
           <button
-            type="submit"
-            className="ep-btn-primary"
-            disabled={emailState === 'saving' || !newEmail || !emailPassword}
-            style={{ fontSize: 14, padding: '10px 18px' }}
+            type="button"
+            className="ep-btn-compact ep-btn-compact--secondary"
+            aria-expanded={pwOpen}
+            aria-controls="security-password-panel"
+            onClick={() => setPwOpen((v) => !v)}
           >
-            {emailState === 'saving' ? 'Enregistrement…' : 'Enregistrer l\'e-mail'}
+            Changer
           </button>
-        </form>
+        </span>
       </div>
-
-      {/* ── Password sub-form ─────────────────────────────────────── */}
-      <div>
-        <h3
-          style={{
-            fontFamily: 'var(--font-display)',
-            fontSize: 16,
-            margin: '0 0 16px',
-            color: 'var(--ink)',
-            letterSpacing: '0.02em',
-            textTransform: 'uppercase',
-          }}
-        >
-          Modifier le mot de passe
-        </h3>
-
-        {pwState === 'success' && (
-          <div
-            role="status"
-            style={{
-              background: 'var(--accent-soft)',
-              borderRadius: 6,
-              padding: '12px 16px',
-              marginBottom: 16,
-              fontSize: 14,
-              color: 'var(--ink)',
-            }}
-          >
-            Mot de passe mis à jour.{' '}
-            Vos autres sessions ont été déconnectées.
-          </div>
-        )}
-
-        <form
-          onSubmit={(e) => void handlePasswordSubmit(e)}
-          noValidate
-          aria-label="Modifier le mot de passe"
-        >
-          <div style={{ marginBottom: 14 }}>
-            <label htmlFor="current-password" className="ep-label">
-              Mot de passe actuel
-            </label>
-            <input
-              id="current-password"
-              type="password"
-              autoComplete="current-password"
-              value={currentPassword}
-              onChange={(e) => setCurrentPassword(e.target.value)}
-              className="ep-input"
-              required
-            />
-          </div>
-          <div style={{ marginBottom: 14 }}>
-            <label htmlFor="new-password" className="ep-label">
-              Nouveau mot de passe
-            </label>
-            <input
-              id="new-password"
-              type="password"
-              autoComplete="new-password"
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              className="ep-input"
-              minLength={8}
-              required
-            />
-          </div>
-          <div style={{ marginBottom: 14 }}>
-            <label htmlFor="confirm-password" className="ep-label">
-              Confirmer le nouveau mot de passe
-            </label>
-            <input
-              id="confirm-password"
-              type="password"
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              className="ep-input"
-              required
-            />
-          </div>
-          {pwError && (
-            <p role="alert" className="ep-error" style={{ marginBottom: 10 }}>
-              {pwError}
+      {pwOpen && (
+        <div id="security-password-panel" className="ep-set-panel">
+          {pwState === 'success' && (
+            <p role="status" style={{ margin: 0, color: 'var(--ink)', fontWeight: 700 }}>
+              Mot de passe mis à jour. Vos autres sessions ont été déconnectées.
             </p>
           )}
-          <button
-            type="submit"
-            className="ep-btn-primary"
-            disabled={pwState === 'saving' || !currentPassword || !newPassword || !confirmPassword}
-            style={{ fontSize: 14, padding: '10px 18px' }}
+          <form
+            onSubmit={(e) => void handlePasswordSubmit(e)}
+            noValidate
+            aria-label="Modifier le mot de passe"
           >
-            {pwState === 'saving' ? 'Enregistrement…' : 'Enregistrer le mot de passe'}
-          </button>
-        </form>
-      </div>
-    </div>
+            <div>
+              <label htmlFor="current-password" className="ep-label">
+                Mot de passe actuel
+              </label>
+              <input
+                id="current-password"
+                type="password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                className="ep-input"
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="new-password" className="ep-label">
+                Nouveau mot de passe
+              </label>
+              <input
+                id="new-password"
+                type="password"
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                className="ep-input"
+                minLength={8}
+                required
+              />
+            </div>
+            <div>
+              <label htmlFor="confirm-password" className="ep-label">
+                Confirmer le nouveau mot de passe
+              </label>
+              <input
+                id="confirm-password"
+                type="password"
+                autoComplete="new-password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                className="ep-input"
+                required
+              />
+            </div>
+            {pwError && (
+              <p role="alert" className="ep-error" style={{ margin: 0 }}>
+                {pwError}
+              </p>
+            )}
+            <div>
+              <button
+                type="submit"
+                className="ep-btn-primary"
+                disabled={pwState === 'saving' || !currentPassword || !newPassword || !confirmPassword}
+              >
+                {pwState === 'saving' ? 'Enregistrement…' : 'Enregistrer le mot de passe'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </>
   );
 }

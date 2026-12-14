@@ -46,7 +46,7 @@ export interface CaseCommentDto {
   // sidebar renders a «Correction» chip + the status; null for an ordinary comment. `assigneeId` is
   // display data only (CS-5 r4): the editor shows the status control to the author OR assignee — server
   // authz on PATCH /corrections/:id is unchanged (author/assignee enforced there).
-  correction: { id: string; status: CorrectionStatus; assigneeId: string | null } | null;
+  correction: { id: string; status: CorrectionStatus; assigneeId: string | null; /** who pressed « Corrigé » (Studio 2B « Résolu par … »); absent on older payloads. */ resolvedById?: string | null } | null;
 }
 
 export interface EditorDocumentResponse {
@@ -73,6 +73,19 @@ export interface EditorDocumentResponse {
   /** Feedback round 2 (2026-09-01) — the project members, so a correction-comment can be (re)assigned
    *  from the editor (« Assignée à » picker on the comment card). */
   members: { accountId: string; displayName: string }[];
+}
+
+/** Studio 2B — the chapter's CONTINUOUS scenario (GET /chapters/:id/scenario): one document for the
+ *  whole chapter, before any découpage. A chapter-scoped `scenario` Asset (`chapterId` + kind
+ *  'scenario') created on first open by a member holding « Écriture »; `asset` stays null only for a
+ *  reader who opens a chapter nobody has written yet. Saves / versions / comments / collab go through
+ *  the /chapters/:id/scenario routes and the editor room of that asset. */
+export type ChapterScenarioResponse = Omit<EditorDocumentResponse, 'pageId' | 'pageTitle' | 'plancheNo' | 'total' | 'hasDessin' | 'chapter'> & {
+  chapter: { id: string; number: number; title: string | null };
+};
+/** GET /chapters/:id/scenario/versions/:v — one version, sanitized (null = not previewable). */
+export interface ScenarioVersionHtmlResponse {
+  html: string | null;
 }
 
 export interface AutosaveDocumentRequest {
@@ -111,7 +124,7 @@ export interface SharePageResponse {
 
 // ── WS — namespace '/editor'. CRDT & awareness payloads are opaque base64 (relayed, never decoded). ──
 export const EDITOR_WS_EVENTS = {
-  join: 'editor:join', // c→s { pageId }
+  join: 'editor:join', // c→s { pageId } | { chapterId }
   sync: 'editor:sync', // s→c { ydocState, updates[], initialHtml, peers }
   update: 'editor:update', // c↔s { u }
   awareness: 'editor:awareness', // c↔s { a } (presence, cursors, selections, typing)
@@ -128,7 +141,10 @@ export interface DeleteCaseCommentResponse {
 }
 
 export interface WsEditorJoin {
-  pageId: string;
+  /** The planche (card) whose scenario to open. Exactly one of `pageId` / `chapterId`. */
+  pageId?: string;
+  /** Studio 2B — open the chapter's continuous scenario room instead (its chapter-scoped asset). */
+  chapterId?: string;
   /** D9 — open a CHOSEN scenario/texte asset (file dropdown / import) into the editor room. Validated
    *  server-side with the same rules as `?asset` on the REST routes (same project + scenario/texte type,
    *  else the join is silently dropped). Omit for the card's linked-scenario default. */

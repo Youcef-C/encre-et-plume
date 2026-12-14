@@ -1,5 +1,5 @@
 // DR-12 iter2 (FE-11 · V10) — multi-select "＋ Ajouter des illustrations" picker: lists only the
-// addable (non-member) own illustrations, the "Ajouter (n)" count tracks the selection, confirm
+// addable (non-member) own illustrations, the "N sélectionnées" line tracks the selection, confirm
 // fires one POST per selected id and commits the LAST returned detail; empty state; Esc closes.
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -34,20 +34,29 @@ function makeDetail(count: number): CollectionDetail {
 describe('AddIllustrationsPicker (DR-12 iter2 FE-11)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('lists the addable illustrations and tracks the "Ajouter (n)" count', async () => {
+  it('lists the addable illustrations and tracks the selection count (redesign: "N sélectionnées")', async () => {
     const user = userEvent.setup();
     render(<AddIllustrationsPicker collectionId="w1" illustrations={addable} onClose={() => {}} onCommitted={() => {}} />);
 
     expect(screen.getByText('Onibi')).toBeInTheDocument();
     expect(screen.getByText('Kitsune')).toBeInTheDocument();
 
-    const addBtn = screen.getByRole('button', { name: /Ajouter \(0\)/ });
+    const addBtn = screen.getByRole('button', { name: 'Ajouter' });
     expect(addBtn).toBeDisabled();
 
     await user.click(screen.getByRole('checkbox', { name: /Onibi/ }));
-    expect(screen.getByRole('button', { name: /Ajouter \(1\)/ })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ajouter' })).toBeEnabled();
+    expect(screen.getByText('1 sélectionnée : elle sera ajoutée à la fin de la collection.')).toBeInTheDocument();
     await user.click(screen.getByRole('checkbox', { name: /Kitsune/ }));
-    expect(screen.getByRole('button', { name: /Ajouter \(2\)/ })).toBeInTheDocument();
+    expect(screen.getByText('2 sélectionnées : elles seront ajoutées à la fin de la collection.')).toBeInTheDocument();
+  });
+
+  it('"Chercher dans mes illustrations" filters the tiles by title', async () => {
+    const user = userEvent.setup();
+    render(<AddIllustrationsPicker collectionId="w1" illustrations={addable} onClose={() => {}} onCommitted={() => {}} />);
+    await user.type(screen.getByLabelText('Chercher dans mes illustrations'), 'kits');
+    expect(screen.getByText('Kitsune')).toBeInTheDocument();
+    expect(screen.queryByText('Onibi')).not.toBeInTheDocument();
   });
 
   it('posts one membership per selected id and commits the last returned detail, then closes', async () => {
@@ -62,7 +71,7 @@ describe('AddIllustrationsPicker (DR-12 iter2 FE-11)', () => {
 
     await user.click(screen.getByRole('checkbox', { name: /Onibi/ }));
     await user.click(screen.getByRole('checkbox', { name: /Kitsune/ }));
-    await user.click(screen.getByRole('button', { name: /Ajouter \(2\)/ }));
+    await user.click(screen.getByRole('button', { name: 'Ajouter' }));
 
     await waitFor(() => expect(api.addCollectionIllustration).toHaveBeenCalledTimes(2));
     expect(api.addCollectionIllustration).toHaveBeenCalledWith('w1', 'ill-11');

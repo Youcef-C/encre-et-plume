@@ -12,6 +12,7 @@ import { RedisService } from '../redis/redis.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { AgeGateService } from '../age-gate/age-gate.service';
+import { S3StorageService } from '../media/s3-storage.service';
 import { BlocksModule } from '../blocks/blocks.module';
 import { AnalyticsModule } from '../analytics/analytics.module';
 
@@ -35,6 +36,7 @@ import { AnalyticsModule } from '../analytics/analytics.module';
     SessionGuard,
     OptionalSessionGuard,
     AgeGateService,
+    S3StorageService, // Studio 5F — signs a published planche's private asset key
   ],
 })
 export class ReaderModule {}

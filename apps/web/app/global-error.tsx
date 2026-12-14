@@ -24,7 +24,7 @@ export default function GlobalError({
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <title>Erreur — Encre &amp; Plume</title>
+        <title>Erreur | Encre &amp; Plume</title>
         <style>{`
           :root { --ink: #16130f; --paper: #f1ece1; --card: #fffefb; --accent: #e8261c; --shadow: #16130f; }
           * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -44,9 +44,9 @@ export default function GlobalError({
           }
           .error-card {
             background: var(--card);
-            border: 3px solid var(--ink);
-            border-radius: 8px;
-            box-shadow: 5px 5px 0 var(--shadow);
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            box-shadow: none;
             padding: 2.5rem 2rem;
             max-width: 420px;
             width: 100%;
@@ -83,9 +83,9 @@ export default function GlobalError({
             gap: 0.375rem;
             background: var(--accent);
             color: #fff;
-            border: 3px solid var(--ink);
-            border-radius: 6px;
-            box-shadow: 3px 3px 0 var(--shadow);
+            border: 1px solid var(--line);
+            border-radius: 4px;
+            box-shadow: none;
             padding: 0.625rem 1.5rem;
             font-family: 'Anton', sans-serif;
             font-size: 0.875rem;
@@ -95,8 +95,8 @@ export default function GlobalError({
             transition: box-shadow 0.08s, transform 0.08s;
             min-height: 44px;
           }
-          .retry-btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--shadow); }
-          .retry-btn:active { transform: translate(1px, 1px); box-shadow: 2px 2px 0 var(--shadow); }
+          .retry-btn:hover { transform: translate(-1px, -1px); box-shadow: none; }
+          .retry-btn:active { transform: translate(1px, 1px); box-shadow: none; }
           .retry-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
         `}</style>
       </head>

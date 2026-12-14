@@ -1,6 +1,6 @@
 'use client';
 
-// CS-1 — shared "Soutien" editor: subscription tiers, "Autoriser les dons uniques", and funding
+// CS-1 — shared "Soutien" editor: subscription tiers, "Accepter les soutiens ponctuels", and funding
 // goals. A faithful replica of the manga wizard's step-3 rows (prototype 1808–1829). Controlled by
 // the parent (the NewProjectWizard step 3 and the PublishIllustrationForm Soutien section both own
 // the state) so each can fold the values into its own request. Revenue split is NOT here — it is
@@ -42,15 +42,16 @@ export function soutienToRequest(v: SoutienValue): {
   };
 }
 
-const label: React.CSSProperties = { fontSize: 13, fontWeight: 700, marginBottom: 9 };
+// Redesign idiom: 10px tracked uppercase labels, 1px --line rows on --surface, --surface2 € boxes.
+const label: React.CSSProperties = { fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)', fontWeight: 700, marginBottom: 8 };
 const rowBox: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 9,
-  border: '2px solid var(--ink)',
-  borderRadius: 7,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '7px 10px',
-  background: 'var(--card)',
+  background: 'var(--surface)',
   flexWrap: 'wrap',
 };
 const nameInput: React.CSSProperties = {
@@ -58,7 +59,7 @@ const nameInput: React.CSSProperties = {
   minWidth: 100,
   border: 'none',
   background: 'transparent',
-  fontSize: 14,
+  fontSize: 13,
   fontWeight: 700,
   fontFamily: 'inherit',
   color: 'var(--ink)',
@@ -68,30 +69,30 @@ const euroBox: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 4,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '4px 9px',
-  background: 'var(--paper)',
+  background: 'var(--surface2)',
 };
 const euroInput: React.CSSProperties = {
   width: 34,
   border: 'none',
   background: 'transparent',
   fontSize: 15,
-  fontWeight: 700,
+  fontWeight: 400,
   fontFamily: 'var(--font-display)',
-  color: 'var(--accent)',
+  color: 'var(--red-text)',
   outline: 'none',
   textAlign: 'right',
 };
-const dot: React.CSSProperties = { width: 8, height: 8, borderRadius: '50%', background: 'var(--accent)', flex: 'none' };
+const dot: React.CSSProperties = { width: 8, height: 8, borderRadius: '50%', background: 'var(--red)', flex: 'none' };
 const removeBtn: React.CSSProperties = {
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   background: 'none',
   border: 'none',
-  color: 'var(--ink2)',
+  color: 'var(--muted2)',
   cursor: 'pointer',
   fontSize: 13,
   padding: 4,
@@ -102,13 +103,13 @@ const removeBtn: React.CSSProperties = {
 };
 const addBtn: React.CSSProperties = {
   width: '100%',
-  border: '2px dashed var(--ink)',
-  borderRadius: 7,
+  border: '1px dashed var(--line)',
+  borderRadius: 4,
   padding: 9,
   textAlign: 'center',
-  fontSize: 13,
+  fontSize: 12,
   fontWeight: 700,
-  color: 'var(--accent)',
+  color: 'var(--red-text)',
   cursor: 'pointer',
   background: 'transparent',
   fontFamily: 'inherit',
@@ -143,7 +144,7 @@ export default function SoutienFields({ value, onChange }: { value: SoutienValue
                 placeholder="0"
                 style={euroInput}
               />
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)' }}>€/mois</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted2)' }}>€/mois</span>
             </div>
             <button type="button" aria-label={`Retirer le palier ${i + 1}`} onClick={() => setTiers(value.tiers.filter((_, j) => j !== i))} style={removeBtn}>
               <XIcon size={14} />
@@ -155,24 +156,19 @@ export default function SoutienFields({ value, onChange }: { value: SoutienValue
         ＋ Ajouter un palier
       </button>
 
-      {/* Autoriser les dons uniques */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '2px solid var(--ink)', borderRadius: 8, padding: '10px 13px', background: 'var(--paper)', marginBottom: 20 }}>
+      {/* One-off support — P18 draws it as a plain checkbox line « Accepter les soutiens ponctuels ». */}
+      <div style={{ marginBottom: 18 }}>
         <OnBrandCheckbox
-          label={
-            <span>
-              <b style={{ fontSize: 13 }}>Autoriser les dons uniques</b>
-              <span style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--ink2)' }}>Soutien ponctuel libre, sans engagement.</span>
-            </span>
-          }
+          label="Accepter les soutiens ponctuels"
           checked={value.allowDonations}
           onChange={(e) => onChange({ ...value, allowDonations: e.target.checked })}
-          style={{ alignItems: 'flex-start' }}
+          style={{ fontSize: 12, minHeight: 32 }}
         />
       </div>
 
       {/* Objectifs de financement */}
       <div style={label}>
-        Objectifs de financement <span style={{ fontWeight: 500, color: 'var(--ink2)' }}>· optionnel</span>
+        Objectifs de financement <span style={{ fontWeight: 400, letterSpacing: 0, textTransform: 'none', marginLeft: '0.3em' }}>optionnel</span>
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 9 }}>
         {value.goals.map((g, i) => (
@@ -194,7 +190,7 @@ export default function SoutienFields({ value, onChange }: { value: SoutienValue
                 placeholder="0"
                 style={euroInput}
               />
-              <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)' }}>€/mois</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--muted2)' }}>€/mois</span>
             </div>
             <button type="button" aria-label={`Retirer l’objectif ${i + 1}`} onClick={() => setGoals(value.goals.filter((_, j) => j !== i))} style={removeBtn}>
               <XIcon size={14} />

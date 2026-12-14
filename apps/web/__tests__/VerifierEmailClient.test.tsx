@@ -95,7 +95,7 @@ describe('VerifierEmailClient', () => {
     );
   });
 
-  it('shows email input and "Renvoyer l\'e-mail" button on error (always, no session needed)', async () => {
+  it('shows email input and "Renvoyer le lien" button on error (always, no session needed)', async () => {
     vi.mocked(api.confirmEmail).mockRejectedValueOnce({
       statusCode: 400,
       message: 'Token invalide.',
@@ -105,7 +105,7 @@ describe('VerifierEmailClient', () => {
     await waitFor(() => {
       expect(screen.getByRole('textbox', { name: /e-mail/i })).toBeInTheDocument();
       expect(
-        screen.getByRole('button', { name: /renvoyer l'e-mail/i }),
+        screen.getByRole('button', { name: /renvoyer le lien/i }),
       ).toBeInTheDocument();
     });
   });
@@ -125,7 +125,7 @@ describe('VerifierEmailClient', () => {
       expect(screen.getByRole('textbox', { name: /e-mail/i })).toBeInTheDocument(),
     );
     await user.type(screen.getByRole('textbox', { name: /e-mail/i }), 'yuki@example.com');
-    await user.click(screen.getByRole('button', { name: /renvoyer l'e-mail/i }));
+    await user.click(screen.getByRole('button', { name: /renvoyer le lien/i }));
 
     await waitFor(() => {
       expect(api.resendVerificationEmail).toHaveBeenCalledWith('yuki@example.com');
@@ -147,7 +147,7 @@ describe('VerifierEmailClient', () => {
       expect(screen.getByRole('textbox', { name: /e-mail/i })).toBeInTheDocument(),
     );
     await user.type(screen.getByRole('textbox', { name: /e-mail/i }), 'yuki@example.com');
-    await user.click(screen.getByRole('button', { name: /renvoyer l'e-mail/i }));
+    await user.click(screen.getByRole('button', { name: /renvoyer le lien/i }));
 
     await waitFor(() => {
       expect(screen.getByText('E-mail envoyé.')).toBeInTheDocument();

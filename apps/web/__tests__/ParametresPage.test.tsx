@@ -95,7 +95,7 @@ describe('ParametresPage', () => {
 
   it('renders the sections as collapsible <details>, expanded by default', () => {
     const { container } = render(<ParametresPage />);
-    const sections = container.querySelectorAll('details.ep-settings-section');
+    const sections = container.querySelectorAll('details.ep-set-card');
     expect(Array.from(sections).map((d) => d.id)).toEqual([
       'notifications',
       'confidentialite',
@@ -107,8 +107,13 @@ describe('ParametresPage', () => {
     ]);
     sections.forEach((d) => {
       expect(d).toHaveAttribute('open');
-      expect(d.querySelector('summary.ep-settings-summary')).not.toBeNull();
+      expect(d.querySelector(':scope > summary h2')).not.toBeNull();
     });
+  });
+
+  it('omits the redesign header « Enregistrer » button — every setting saves on change', () => {
+    render(<ParametresPage />);
+    expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument();
   });
 
   it('redirects to /connexion when logged out', async () => {

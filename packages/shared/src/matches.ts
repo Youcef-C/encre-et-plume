@@ -1,5 +1,5 @@
 // MC-2 — algorithmic match suggestions. Shared FE/BE contract for the authenticated
-// GET /matches/suggestions endpoint that feeds the "Trouver un·e partenaire" sidebar.
+// GET /matches/suggestions endpoint that feeds the "Trouver des partenaires" sidebar.
 import type { CreatorRole } from './onboarding.js'; // 'scenariste' | 'dessinateur' — reused, NOT redefined
 
 /** GET /matches/suggestions item — story fields + `slug` (Profil link target, PartnerCard convention). */
@@ -11,7 +11,7 @@ export interface MatchSuggestion {
   role: CreatorRole; // candidate creatorRoles[0]
   genre: string | null; // first shared F-20 genre fr-label, else candidate's first genre tag, else null
   affinityScore: number; // integer 0–100
-  reason: string; // localized French, e.g. "même genre · rythme compatible"
+  reason: string; // localized French, e.g. "même genre, rythme compatible"
 }
 
 export interface MatchSuggestionsResponse {

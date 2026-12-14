@@ -25,10 +25,10 @@ describe('ProfileTags — visitor mode', () => {
     expect(screen.getByText(/seinen/i)).toBeInTheDocument();
   });
 
-  it('renders each tag with the check pictogram, never the "✓" character', () => {
+  it('renders each tag as a plain P8 chip (no pictogram), never a "✓" character', () => {
     const { container } = render(<ProfileTags tags={['Seinen']} isOwner={false} />);
     expect(screen.getByText('Seinen')).toBeInTheDocument();
-    expect(container.querySelector('svg')).toBeInTheDocument();
+    expect(container.querySelector('svg')).not.toBeInTheDocument();
     expect(container.textContent ?? '').not.toMatch(/[✓✔✅✕✖❌✗]/);
   });
 
@@ -138,5 +138,15 @@ describe('ProfileTags — owner mode', () => {
     await waitFor(() =>
       expect(screen.getAllByRole('button').length).toBe(initialBtnCount)
     );
+  });
+});
+
+describe('ProfileTags — onChange (P8 page mirror)', () => {
+  it('reports the new list on each persisted change', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<ProfileTags tags={['Seinen', 'Thriller']} isOwner onChange={onChange} />);
+    await user.click(screen.getByRole('button', { name: 'Retirer Seinen' }));
+    expect(onChange).toHaveBeenCalledWith(['Thriller']);
   });
 });

@@ -1,17 +1,16 @@
 'use client';
 
-// MC-5 / MC-4X — "Candidater" application modal. Replica of the prototype CANDIDATER MODAL section
-// (.dc.html lines 2780-2798): 500px ink-bordered card + hard offset shadow, header, then in body
-// order **VOTRE MESSAGE** (textarea) FIRST, then **JOINDRE UN ÉCHANTILLON** — the applicant's
-// portfolio pieces as selectable thumbnails, image/PDF file adders, and the verbatim "ou lier mon
-// portfolio" text. MC-4X: up to 3 MIXED samples (portfolio picks + uploaded images + uploaded PDFs),
-// at least 1 required, counter "n/3", POST body carries `samples[]`. The "Je candidate en tant que :"
-// toggle is GONE — the server derives appliedAs from the call's seekingRole (which the gate proves the
-// applicant holds). On 201 the parent flips the board card to "Candidature envoyée" via onApplied.
+// MC-5 / MC-4X — "Candidater" application modal, replica of the redesign P5 dialog: title row,
+// "<titre> · <auteur>" line, the "Je candidate en tant que :" chips (only when the call seeks >1 role
+// the applicant holds — req6), Message, then "Joindre un échantillon n/3": the applicant's portfolio
+// pieces as selectable thumbs, the uploaded images / PDFs as removable chips, and one file adder.
+// At least 1 sample required; POST body carries `samples[]`. On 201 the parent flips the board card
+// to "Candidature envoyée" via onApplied. Edit mode (MC-6) PATCHes a pending application instead.
 import { useEffect, useRef, useState } from 'react';
 import {
   APPLICATION_MESSAGE_MAX,
   APPLICATION_MAX_SAMPLES,
+  MAX_UPLOAD_BYTES,
   type ApiError,
   type ApplicationSample,
   type ApplicationSampleRef,
@@ -26,30 +25,21 @@ import {
 import { getMe, getProfile, getProfilePortfolio, applyToCall, updateMyApplication } from '../../lib/api';
 import { ROLE_LABEL } from '../../lib/calls';
 import { useScrollLock } from '../../lib/useScrollLock';
-import { XIcon, CheckIcon } from '../icons';
+import { FileTextIcon, XIcon } from '../icons';
 import UploadControl from '../UploadControl';
-
-// Same focus-trap pattern as InviteModal / PostCallModal.
-function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
-  if (e.key !== 'Tab' || !dialogRef.current) return;
-  const focusable = Array.from(
-    dialogRef.current.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ),
-  );
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (e.shiftKey) {
-    if (document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    }
-  } else if (document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
-}
+import {
+  ModalHeader,
+  bodyStyle,
+  errText,
+  focusTrap,
+  footerBtn,
+  footerStyle,
+  overlayStyle,
+  panelStyle,
+  sectionLabel,
+  toggleChip,
+} from './modalShell';
+import Parts from '../Parts';
 
 type PortfolioState =
   | { status: 'loading' }
@@ -76,29 +66,22 @@ function sampleToPicked(s: ApplicationSample, i: number): Picked {
     : { source: 'image', id: s.mediaId as string, thumb: s.url };
 }
 
-const sectionLabel: React.CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.02em',
-};
-
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
+// Removable ✕ on an uploaded sample thumb — the redesign's 15px ink square on the corner.
+const thumbRemove: React.CSSProperties = {
+  position: 'absolute',
+  top: -6,
+  right: -6,
+  width: 18,
+  height: 18,
+  borderRadius: 4,
+  background: 'var(--ink)',
+  color: 'var(--paper)',
+  border: 'none',
+  padding: 0,
   cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const errText: React.CSSProperties = {
-  fontSize: 13,
-  color: 'var(--accent)',
-  fontWeight: 700,
-  margin: '8px 0 0',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
 };
 
 export default function ApplyCallModal({
@@ -235,21 +218,10 @@ export default function ApplyCallModal({
   }
 
   const items = portfolio.status === 'ready' ? portfolio.items : [];
+  const submitDisabled = pending || (uploadBusy && !atMax);
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 70,
-        background: 'rgba(22,19,15,.55)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-      }}
-    >
+    <div onClick={onClose} style={overlayStyle}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -264,147 +236,80 @@ export default function ApplyCallModal({
           }
           focusTrap(e, dialogRef);
         }}
-        style={{
-          width: 500,
-          maxWidth: '100%',
-          maxHeight: 'calc(100dvh - 48px)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
-        }}
+        style={panelStyle(400)}
       >
-        {/* Header (prototype 2783) */}
-        <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'flex-start',
-            gap: 11,
-            padding: '15px 18px',
-            borderBottom: '3px solid var(--ink)',
-          }}
-        >
-          <div style={{ minWidth: 0 }}>
-            <div
-              id={titleId}
-              style={{
-                fontFamily: 'var(--font-display)',
-                fontSize: 20,
-                textTransform: 'uppercase',
-                lineHeight: 1,
-              }}
-            >
-              {isEdit ? 'Modifier ma candidature' : 'Candidater'}
-            </div>
-            <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 4 }}>
-              {call.heading} · {call.title}
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
-          >
-            <XIcon size={18} />
-          </button>
-        </div>
+        <ModalHeader id={titleId} title={isEdit ? 'Modifier ma candidature' : 'Candidater'} onClose={onClose} />
 
-        <div style={{ flex: '1 1 auto', overflowY: 'auto' }}>
         {sent ? (
           // Success state — body replaced by confirmation.
-          <div style={{ padding: '28px 18px' }}>
-            <p role="status" style={{ fontSize: 17, fontWeight: 700, margin: 0, lineHeight: 1.5 }}>
+          <div style={bodyStyle}>
+            <p role="status" style={{ fontSize: 15, fontWeight: 700, margin: 0, lineHeight: 1.5 }}>
               {isEdit ? 'Candidature modifiée !' : 'Candidature envoyée !'}
             </p>
-            <p style={{ fontSize: 14, color: 'var(--ink2)', margin: '8px 0 0', lineHeight: 1.5 }}>
+            <p style={{ fontSize: 13, color: 'var(--muted)', margin: 0, lineHeight: 1.5 }}>
               {isEdit
                 ? `Vos modifications pour ${call.title} ont été enregistrées.`
                 : `${call.authorName} recevra votre candidature pour ${call.title}.`}
             </p>
           </div>
         ) : (
-          <div style={{ padding: '16px 18px' }}>
+          <div style={bodyStyle}>
+            <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+              <Parts lead items={[call.title, call.authorName]} />
+            </div>
+
             {/* req6: role chooser — only when the call seeks >1 role the applicant holds. Hidden in edit
                mode (appliedAs is immutable via PATCH /me/applications/:id). */}
             {!isEdit && chooserRoles.length > 1 && (
-              <div role="group" aria-label="Je candidate en tant que :" style={{ marginBottom: 14 }}>
-                <div style={{ ...sectionLabel, marginBottom: 8 }}>Je candidate en tant que :</div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {chooserRoles.map((r) => {
-                    const active = appliedAs === r;
-                    return (
-                      <button
-                        key={r}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setAppliedAs(r)}
-                        style={{
-                          fontSize: 13,
-                          fontWeight: 700,
-                          border: '2px solid var(--ink)',
-                          borderRadius: 5,
-                          padding: '8px 13px',
-                          minHeight: 44,
-                          cursor: 'pointer',
-                          fontFamily: 'inherit',
-                          background: active ? 'var(--accent)' : 'var(--card)',
-                          color: active ? '#fff' : 'var(--ink)',
-                        }}
-                      >
-                        {ROLE_LABEL[r]}
-                      </button>
-                    );
-                  })}
+              <div role="group" aria-label="Je candidate en tant que :" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={sectionLabel}>Je candidate en tant que :</div>
+                <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                  {chooserRoles.map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      aria-pressed={appliedAs === r}
+                      onClick={() => setAppliedAs(r)}
+                      className="ap-tap"
+                      style={toggleChip(appliedAs === r)}
+                    >
+                      {ROLE_LABEL[r]}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
 
-            {/* VOTRE MESSAGE — first, per the prototype (2788). */}
-            <label htmlFor="apply-call-message" style={{ ...sectionLabel, display: 'block', marginBottom: 6 }}>
-              VOTRE MESSAGE
+            <label htmlFor="apply-call-message" style={sectionLabel}>
+              Message
             </label>
             <textarea
               id="apply-call-message"
+              className="ep-input"
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               maxLength={APPLICATION_MESSAGE_MAX}
               placeholder="Présentez-vous, votre style et pourquoi ce projet vous parle…"
-              style={{
-                width: '100%',
-                border: '2px solid var(--ink)',
-                borderRadius: 8,
-                padding: '10px 12px',
-                fontSize: 13,
-                fontFamily: 'inherit',
-                background: 'var(--card)',
-                color: 'var(--ink)',
-                minHeight: 88,
-                resize: 'vertical',
-                boxSizing: 'border-box',
-              }}
+              style={{ fontSize: 12, lineHeight: 1.45, minHeight: 70, padding: 10, resize: 'vertical' }}
             />
 
-            {/* JOINDRE UN ÉCHANTILLON — second (2790). Up to 3 mixed samples with a live counter. */}
+            {/* Joindre un échantillon — up to APPLICATION_MAX_SAMPLES mixed samples, live counter. */}
             <div
               role="group"
               aria-labelledby="apply-call-sample-label"
               aria-describedby={sampleError ? sampleErrId : undefined}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
             >
-              <div
-                id="apply-call-sample-label"
-                style={{ ...sectionLabel, margin: '14px 0 8px', display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}
-              >
-                <span>JOINDRE UN ÉCHANTILLON</span>
-                <span style={{ color: 'var(--accent)' }}>{samples.length}/{APPLICATION_MAX_SAMPLES}</span>
+              <div id="apply-call-sample-label" style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+                <span style={sectionLabel}>Joindre un échantillon</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>
+                  {samples.length}/{APPLICATION_MAX_SAMPLES}
+                </span>
               </div>
 
+              {/* The applicant's portfolio pieces — tap to pick / unpick. */}
               {items.length > 0 && (
-                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                   {items.map((item, i) => {
                     const selected = isPortfolioPicked(item.id);
                     const alt = item.caption ?? `Échantillon ${i + 1}`;
@@ -418,122 +323,112 @@ export default function ApplyCallModal({
                         onClick={() => togglePortfolio(item, alt)}
                         style={{
                           padding: 0,
-                          width: 60,
-                          height: 78,
-                          border: `2px solid ${selected ? 'var(--accent)' : 'var(--ink)'}`,
-                          borderRadius: 5,
+                          width: 40,
+                          height: 52,
+                          border: '1px solid var(--line)',
+                          outline: selected ? '2px solid var(--red)' : 'none',
+                          outlineOffset: 1,
+                          borderRadius: 4,
                           cursor: disabled ? 'not-allowed' : 'pointer',
-                          background: 'var(--card)',
+                          background: 'var(--thumb)',
                           overflow: 'hidden',
-                          boxShadow: selected ? '3px 3px 0 var(--accent)' : 'none',
                           opacity: disabled ? 0.45 : 1,
                           flex: 'none',
                         }}
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={item.image}
-                          alt={alt}
-                          style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
-                        />
+                        <img src={item.image} alt={alt} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
                       </button>
                     );
                   })}
-                  {/* Verbatim prototype text (2795). The thumbnails to the left ARE the linked portfolio. */}
-                  <span style={{ fontSize: 12, color: 'var(--ink2)' }}>
-                    ou <b style={{ color: 'var(--accent)' }}>lier mon portfolio</b>
-                  </span>
                 </div>
               )}
 
-              {/* Removable list of the uploaded (non-portfolio) samples — image thumbs + PDF chips. */}
+              {/* Uploaded (non-portfolio) samples — image thumbs with a corner ✕, PDF chips. */}
               {uploads.length > 0 && (
-                <ul style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                  {uploads.map((s) => (
-                    <li
-                      key={s.id}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 8,
-                        border: '2px solid var(--ink)',
-                        borderRadius: 6,
-                        padding: s.source === 'image' ? 4 : '6px 10px',
-                        background: 'var(--card)',
-                      }}
-                    >
-                      {s.source === 'image' ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={s.thumb} alt="Échantillon téléversé" width={40} height={52} style={{ width: 40, height: 52, objectFit: 'cover', borderRadius: 3, display: 'block' }} />
-                      ) : (
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, maxWidth: 160 }}>
-                          <CheckIcon size={12} />
-                          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => removeUpload(s.id)}
-                        aria-label="Retirer cet échantillon"
-                        style={{ background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 2, display: 'inline-flex' }}
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {uploads.map((s) =>
+                    s.source === 'image' ? (
+                      <li key={s.id} style={{ position: 'relative', width: 40, height: 52, flex: 'none' }}>
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={s.thumb}
+                          alt="Échantillon téléversé"
+                          width={40}
+                          height={52}
+                          style={{ width: 40, height: 52, objectFit: 'cover', border: '1px solid var(--line)', borderRadius: 4, display: 'block' }}
+                        />
+                        <button type="button" onClick={() => removeUpload(s.id)} aria-label="Retirer cet échantillon" style={thumbRemove}>
+                          <XIcon size={10} />
+                        </button>
+                      </li>
+                    ) : (
+                      <li
+                        key={s.id}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          border: '1px solid var(--line)',
+                          borderRadius: 4,
+                          padding: '7px 9px',
+                          fontSize: 11,
+                          fontWeight: 700,
+                          maxWidth: 200,
+                        }}
                       >
-                        <XIcon size={14} />
-                      </button>
-                    </li>
-                  ))}
+                        <FileTextIcon size={13} style={{ color: 'var(--muted2)', flex: 'none' }} />
+                        <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeUpload(s.id)}
+                          aria-label="Retirer cet échantillon"
+                          style={{ background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 2, display: 'inline-flex', flex: 'none' }}
+                        >
+                          <XIcon size={12} />
+                        </button>
+                      </li>
+                    ),
+                  )}
                 </ul>
               )}
 
               {/* ONE combined file adder — image, PDF or text. Remounted after each success (key on
-                  the count) so a fresh idle control appears. Hidden once 3 samples are chosen. */}
-              {atMax ? (
-                <p style={{ fontSize: 12, color: 'var(--ink2)', margin: 0 }}>Maximum {APPLICATION_MAX_SAMPLES} échantillons.</p>
-              ) : (
+                  the count) so a fresh idle control appears. Hidden once the cap is reached. */}
+              {!atMax && (
                 <UploadControl
                   key={samples.length}
                   kind="application_sample"
                   documentKind="application_document"
                   label="Ajouter un échantillon"
+                  hideLabel
                   onUploaded={onUploaded}
                   onBusyChange={setUploadBusy}
                 />
               )}
 
+              <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                Maximum {APPLICATION_MAX_SAMPLES} échantillons. Images ou PDF, {MAX_UPLOAD_BYTES / (1024 * 1024)} Mo par fichier.
+              </div>
+
               {sampleError && (
-                <p id={sampleErrId} role="alert" style={errText}>
+                <p id={sampleErrId} role="alert" style={{ ...errText, margin: 0 }}>
                   Ajoutez un échantillon de votre travail.
                 </p>
               )}
             </div>
 
             {serverError && (
-              <p role="alert" style={{ ...errText, marginTop: 12 }}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {serverError}
               </p>
             )}
           </div>
         )}
-        </div>
 
-        {/* Footer (prototype 2798) */}
-        <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 10,
-            padding: '14px 18px',
-            borderTop: '3px solid var(--ink)',
-            background: 'var(--paper)',
-          }}
-        >
+        <div style={footerStyle}>
           {sent ? (
-            <button
-              type="button"
-              onClick={onClose}
-              className="ep-btn-primary"
-              style={footerBtn}
-            >
+            <button type="button" onClick={onClose} className="ep-btn-primary" style={footerBtn}>
               Fermer
             </button>
           ) : (
@@ -547,20 +442,11 @@ export default function ApplyCallModal({
                 // MC-5 amendment: reaching MAX must NOT block submit. At MAX the UploadControl unmounts,
                 // so a lingering uploadBusy can never clear — ignore it once the cap is reached (only
                 // the "add more" affordance is gated by atMax). ≥1 sample is enforced in handleSubmit.
-                disabled={pending || (uploadBusy && !atMax)}
+                disabled={submitDisabled}
                 className="ep-btn-primary"
-                style={{
-                  ...footerBtn,
-                  opacity: pending || (uploadBusy && !atMax) ? 0.6 : 1,
-                }}
+                style={footerBtn}
               >
-                {isEdit
-                  ? pending
-                    ? 'Enregistrement…'
-                    : 'Enregistrer'
-                  : pending
-                    ? 'Envoi…'
-                    : 'Envoyer ma candidature'}
+                {isEdit ? (pending ? 'Enregistrement…' : 'Enregistrer') : pending ? 'Envoi…' : 'Envoyer ma candidature'}
               </button>
             </>
           )}

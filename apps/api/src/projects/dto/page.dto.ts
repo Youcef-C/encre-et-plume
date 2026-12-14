@@ -2,11 +2,12 @@ import { IsArray, IsIn, IsInt, IsOptional, IsString, Matches, MaxLength, Min } f
 import type {
   CreatePageRequest,
   PageFileTag,
+  PageKind,
   PageStage,
   UpdatePageRequest,
   UpdatePageStageRequest,
 } from '@encre-et-plume/shared';
-import { PAGE_FILE_TAGS, PAGE_STAGES } from '@encre-et-plume/shared';
+import { PAGE_FILE_TAGS, PAGE_KINDS, PAGE_STAGES } from '@encre-et-plume/shared';
 
 // Shape validation only — membership, chapter-in-work, and version rules live in PagesService.
 // The two `chapterId` fields stay laxer than their shared request types (`string | null | undefined`
@@ -49,6 +50,11 @@ export class UpdatePageDto implements Omit<UpdatePageRequest, 'chapterId'> {
   @IsArray()
   @IsIn([...PAGE_FILE_TAGS], { each: true })
   fileTags?: PageFileTag[];
+
+  // Studio rework 1B « Type de page ».
+  @IsOptional()
+  @IsIn([...PAGE_KINDS])
+  kind?: PageKind;
 
   // CS-2 card-modal extension. @IsOptional short-circuits validators on null → null clears.
   @IsOptional()

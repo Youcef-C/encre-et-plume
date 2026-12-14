@@ -3,7 +3,7 @@
  *
  * Covers what cs2-card-modal.spec.ts / cs3-fichiers.spec.ts did not (round-1 e2e was never updated
  * for iter 2): fillability of PAGE/RÉFÉRENCES via the import type selector and section re-typing,
- * "＋ Lier" label, "Retirer" (unlink), Fichiers-grid "Supprimer" (delete asset), the removed
+ * "＋ Lier" label, "Retirer" (unlink), Fichiers « ⋯ › Supprimer » (delete asset, Studio 5A), the removed
  * `GET /pages/:id/versions` 404, and a breakpoint pass.
  *
  * Split-test convention: this spec + the auth/nav smoke only, not the full e2e suite.
@@ -57,6 +57,16 @@ function assetCard(page: Page, filename: string) {
 
 const dialog = (page: Page) => page.getByRole('dialog');
 
+/** Studio 5A import: « ＋ Importer » → pick the type radio → « Importer N fichier(s) ». */
+async function importFiles(page: Page, files: string | string[], kind = 'Ressource') {
+  await page.getByRole('button', { name: '＋ Importer' }).click();
+  const modal = page.getByRole('dialog', { name: 'Importer des fichiers' });
+  await modal.getByRole('radio', { name: kind, exact: true }).check({ force: true });
+  await modal.getByLabel('Fichiers à importer').setInputFiles(files);
+  await modal.getByRole('button', { name: /^Importer \d+ fichiers?$/ }).click();
+  await expect(modal).toHaveCount(0, { timeout: 30_000 });
+}
+
 /**
  * R2-1: a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES the board
  * (no chip row at all), so the only affordance is its « Créer un chapitre » CTA. Wait for whichever
@@ -84,22 +94,19 @@ test.describe('CS-2 iter2 — FICHIERS sections fillability + unlink + delete (o
     await page.close();
   });
 
-  test('IT2-E1: import with the "Type" selector set to "Page" declares the type; grid shows "Page" chip and the Pages tab', async ({ page }) => {
+  test('IT2-E1: the import modal\'s « Type de fichier » declares the type; the row shows it and « Filtrer » finds it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
-    await expect(page.getByLabel('Type de fichier')).toBeVisible({ timeout: 10_000 });
-    await page.getByLabel('Type de fichier').click();
-    await page.getByRole('option', { name: 'Page', exact: true }).click();
-    await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE);
+    await expect(page.getByRole('button', { name: '＋ Importer' })).toBeVisible({ timeout: 10_000 });
+    await importFiles(page, IMAGE_FIXTURE, 'Ressource');
 
     const card = assetCard(page, 'avatar-50x50.jpg');
     await expect(card).toBeVisible({ timeout: 30_000 });
-    await expect(card.getByText(/Page ·/)).toBeVisible();
+    await expect(card.getByText('Ressource', { exact: true })).toBeVisible();
 
-    const tabGroup = page.getByRole('group', { name: 'Filtrer par type' });
-    await expect(tabGroup.getByRole('button', { name: 'Pages' })).toBeVisible();
-    await tabGroup.getByRole('button', { name: 'Pages' }).click();
+    await page.getByRole('combobox', { name: 'Filtrer les fichiers' }).click();
+    await page.getByRole('option', { name: 'Filtrer : ressource' }).click();
     await expect(card).toBeVisible();
   });
 
@@ -134,10 +141,9 @@ test.describe('CS-2 iter2 — FICHIERS sections fillability + unlink + delete (o
     await login(page, OWNER_EMAIL);
     // A second import, no declared type (Automatique) → an image derives to "dessin".
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await page.getByLabel('Importer des fichiers').setInputFiles(TXT_FIXTURE);
+    await importFiles(page, TXT_FIXTURE);
     const txtCard = assetCard(page, 'cs3-notes.txt');
     await expect(txtCard).toBeVisible({ timeout: 30_000 });
-    await expect(txtCard.getByText(/Texte ·/)).toBeVisible();
 
     await page.goto(`/projet/${slug}`);
     await page.getByText('Page 1', { exact: true }).click();
@@ -163,9 +169,9 @@ test.describe('CS-2 iter2 — FICHIERS sections fillability + unlink + delete (o
     const card = page.locator('div[draggable="true"]').filter({ hasText: 'Page 1' });
     await expect(card.getByText('réf v1')).toBeVisible({ timeout: 10_000 });
 
-    // The Fichiers grid reflects the global re-type too (type change is global, per D-H).
+    // The Fichiers row keeps naming the file by its Studio 5A type (the kind chosen at import).
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await expect(assetCard(page, 'cs3-notes.txt').getByText(/Référence ·/)).toBeVisible({ timeout: 10_000 });
+    await expect(assetCard(page, 'cs3-notes.txt').getByText('Ressource', { exact: true })).toBeVisible({ timeout: 10_000 });
   });
 
   test('IT2-E4: "Retirer" unlinks a file from its section — row disappears, board chip re-derives (badge drops if no files remain of the max)', async ({ page }) => {
@@ -191,13 +197,14 @@ test.describe('CS-2 iter2 — FICHIERS sections fillability + unlink + delete (o
     await expect(assetCard(page, 'cs3-notes.txt')).toBeVisible();
   });
 
-  test('IT2-E5: Fichiers grid "Supprimer" opens a ConfirmDialog; cancel keeps the card, confirm deletes it (and its board chip)', async ({ page }) => {
+  test('IT2-E5: Fichiers « ⋯ » › « Supprimer » opens a ConfirmDialog; cancel keeps the row, confirm deletes it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
     const card = assetCard(page, 'cs3-notes.txt');
     await expect(card).toBeVisible({ timeout: 10_000 });
 
-    await card.getByRole('button', { name: 'Supprimer cs3-notes.txt' }).click();
+    await card.getByRole('button', { name: 'Actions pour cs3-notes.txt' }).click();
+    await page.getByRole('menuitem', { name: 'Supprimer cs3-notes.txt' }).click();
     const confirm = page.getByRole('alertdialog');
     await expect(confirm).toBeVisible();
     await expect(confirm.getByText('Supprimer le fichier ?')).toBeVisible();
@@ -208,34 +215,30 @@ test.describe('CS-2 iter2 — FICHIERS sections fillability + unlink + delete (o
     await expect(confirm).toHaveCount(0);
     await expect(card).toBeVisible();
 
-    // Confirm — the card is gone.
-    await card.getByRole('button', { name: 'Supprimer cs3-notes.txt' }).click();
+    // Confirm — the row is gone.
+    await card.getByRole('button', { name: 'Actions pour cs3-notes.txt' }).click();
+    await page.getByRole('menuitem', { name: 'Supprimer cs3-notes.txt' }).click();
     await page.getByRole('alertdialog').getByRole('button', { name: 'Supprimer' }).click();
     await expect(assetCard(page, 'cs3-notes.txt')).toHaveCount(0, { timeout: 10_000 });
   });
 
-  test('IT2-E6: Fichiers grid card actions are real on-brand buttons pinned at the bottom, equal card heights in a row', async ({ page }) => {
+  test('IT2-E6: each Fichiers row ends on real buttons — « Ouvrir » + « ⋯ » (Historique des versions / Supprimer)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=fichiers`);
     const card = assetCard(page, 'avatar-50x50.jpg');
     await expect(card).toBeVisible({ timeout: 10_000 });
 
-    const aperçu = card.getByRole('button', { name: /Aperçu de avatar-50x50\.jpg/ });
-    const lier = card.getByRole('button', { name: /Lier avatar-50x50\.jpg à une carte/ });
-    const supprimer = card.getByRole('button', { name: /Supprimer avatar-50x50\.jpg/ });
-    for (const btn of [aperçu, lier, supprimer]) {
+    const ouvrir = card.getByRole('button', { name: 'Ouvrir avatar-50x50.jpg' });
+    const more = card.getByRole('button', { name: 'Actions pour avatar-50x50.jpg' });
+    for (const btn of [ouvrir, more]) {
       await expect(btn).toBeVisible();
       const box = await btn.boundingBox();
       expect(box?.height).toBeGreaterThanOrEqual(30); // real button, not a bare link
     }
-
-    // The action row sits near the card's bottom edge (pinned via marginTop:auto). The row can wrap
-    // onto two lines at narrow card widths (3 buttons), so use the LAST button (last line) rather
-    // than the first — that's the one closest to the card's bottom edge when wrapped.
-    const cardBox = await card.boundingBox();
-    const rowBox = await supprimer.boundingBox();
-    expect(cardBox && rowBox && rowBox.y + rowBox.height).toBeLessThanOrEqual((cardBox!.y + cardBox!.height) + 2);
-    expect(cardBox && rowBox && (cardBox.y + cardBox.height) - (rowBox.y + rowBox.height)).toBeLessThan(20);
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: 'Historique des versions de avatar-50x50.jpg' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Supprimer avatar-50x50.jpg' })).toBeVisible();
+    await page.keyboard.press('Escape');
   });
 
   test('IT2-E7: the removed interim per-card versioning route 404s (GET /pages/:id/versions)', async ({ page }) => {
@@ -265,7 +268,7 @@ test.describe('CS-2 iter2 — non-member (public project) sees none of the new w
     await page.close();
   });
 
-  test('RO-IT2-1: non-member card modal has no "＋ Lier" / "Retirer"; Fichiers panel has no Type selector / Supprimer', async ({ page }) => {
+  test('RO-IT2-1: non-member card modal has no "＋ Lier" / "Retirer"; Fichiers has no « Importer » / Supprimer', async ({ page }) => {
     await login(page, STRANGER_EMAIL);
     await page.goto(`/projet/${publicSlug}`);
     await page.getByText(cardTitle, { exact: true }).click();
@@ -276,8 +279,9 @@ test.describe('CS-2 iter2 — non-member (public project) sees none of the new w
     await page.keyboard.press('Escape');
 
     await page.goto(`/projet/${publicSlug}?tab=fichiers`);
-    await expect(page.getByLabel('Type de fichier')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Supprimer/ })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: '＋ Importer' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: /Supprimer/ })).toHaveCount(0);
   });
 });
 
@@ -290,7 +294,7 @@ test.describe('CS-2 iter2 — responsive sweep (375/768/1280): FICHIERS modal se
     slug = await createProject(page, `E2E CS2 Iter2 Responsive ${Date.now()}`);
     await addCard(page);
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await page.getByLabel('Importer des fichiers').setInputFiles(IMAGE_FIXTURE);
+    await importFiles(page, IMAGE_FIXTURE);
     await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 30_000 });
     await page.close();
   });
@@ -300,7 +304,7 @@ test.describe('CS-2 iter2 — responsive sweep (375/768/1280): FICHIERS modal se
     { width: 768, label: '768px' },
     { width: 1280, label: '1280px' },
   ]) {
-    test(`${label} — card modal FICHIERS sections + picker + Fichiers grid: no horizontal overflow`, async ({ page }) => {
+    test(`${label} — card modal FICHIERS sections + picker + Fichiers table: no horizontal overflow`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await login(page, OWNER_EMAIL);
       await page.goto(`/projet/${slug}`);
@@ -326,7 +330,7 @@ test.describe('CS-2 iter2 — responsive sweep (375/768/1280): FICHIERS modal se
       await expect(assetCard(page, 'avatar-50x50.jpg')).toBeVisible({ timeout: 10_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
       if (width === 375) {
-        await page.screenshot({ path: `test-results/cs2-iter2-fichiers-grid-${width}.png`, fullPage: true });
+        await page.screenshot({ path: `test-results/cs2-iter2-fichiers-table-${width}.png`, fullPage: true });
       }
     });
   }

@@ -166,6 +166,11 @@ model Account {
   corrections                Correction[]              @relation("CorrectionAuthor") // CS-5: review corrections this account filed
   correctionsResolved        Correction[]              @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
+  relayActs                  RelayEvent[]              @relation("RelayActor")
+  relayReceived              RelayEvent[]              @relation("RelayTo")
+  groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
+  groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
+  heldChapters               Chapter[]                 @relation("ChapterHolder")
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -244,6 +249,7 @@ model PortfolioItem {
   caption   String?
   order     Int      @default(0)
   createdAt DateTime @default(now())
+
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
@@ -312,30 +318,44 @@ enum InvitationStatus {
 // CS-1 seam: minimal project shell so MC-3's picker + ownership validation work.
 // CS-1 owns creation/workspace and extends this model (never renames these fields).
 model Project {
-  id            String         @id @default(uuid(7)) @db.Uuid
-  ownerId       String         @db.Uuid
-  owner         Account        @relation("ProjectOwner", fields: [ownerId], references: [id])
-  title         String
-  kind          String         @default("Manga") // "Manga" | "Illustration(s)" | … (picker meta line)
-  genre         String? // fr label, e.g. "Seinen" (picker meta line)
-  status        String         @default("en cours") // "en cours" | "en révision" | … (picker meta line)
-  cover         String? // image URL; null -> halftone placeholder
-  slug          String?        @unique // CS-2 workspace address (GET /projects/{slug}); nullable so legacy rows survive
-  step          String? // CS-12 dashboard: current production step, e.g. "encrage Ch.1" — CS-2/CS-5 own writing it
-  nextReleaseAt DateTime? // CS-12 dashboard: next scheduled release — CS-9 owns writing it
+  id                  String         @id @default(uuid(7)) @db.Uuid
+  ownerId             String         @db.Uuid
+  owner               Account        @relation("ProjectOwner", fields: [ownerId], references: [id])
+  title               String
+  kind                String         @default("Manga") // "Manga" | "Illustration(s)" | … (picker meta line)
+  genre               String? // fr label, e.g. "Seinen" (picker meta line)
+  status              String         @default("en cours") // "en cours" | "en révision" | … (picker meta line)
+  cover               String? // image URL; null -> halftone placeholder
+  slug                String?        @unique // CS-2 workspace address (GET /projects/{slug}); nullable so legacy rows survive
+  step                String? // CS-12 dashboard: current production step, e.g. "encrage Ch.1" — CS-2/CS-5 own writing it
+  nextReleaseAt       DateTime? // CS-12 dashboard: next scheduled release — CS-9 owns writing it
   // CS-1: the Project↔Work bridge. `workId` shares the Project's slug value, so /projet/{slug} and
   // /oeuvre/{slug} resolve to the same pair. REQUIRED since the CS-7 follow-up: a Work-less Project
   // is the seed defect behind « Projet introuvable », now unrepresentable rather than merely guarded.
-  visibility    String         @default("prive") // 'prive' | 'invitation' | 'public' (workspace/collab)
-  collabOpen    Boolean        @default(false) // CS-2 "Demandes de collaboration" toggle (distinct from visibility; MC candidature reads it)
-  workId        String         @unique @db.Uuid // seeded œuvre (Work) — created in one $transaction with the Project
-  work          Work           @relation(fields: [workId], references: [id])
-  createdAt     DateTime       @default(now())
-  invitations   Invitation[]
-  calls         ProjectCall[] // MC-4X req6: calls linked to this project
-  pages         Page[] // CS-2 kanban board cards (NOT Planche — see Page model)
-  labels        ProjectLabel[] // CS-2 card-modal: user-created label palette
-  assets        Asset[] // CS-3 imported files (versioned)
+  visibility          String         @default("prive") // 'prive' | 'invitation' | 'public' (workspace/collab)
+  collabOpen          Boolean        @default(false) // CS-2 "Demandes de collaboration" toggle (distinct from visibility; MC candidature reads it)
+  workId              String         @unique @db.Uuid // seeded œuvre (Work) — created in one $transaction with the Project
+  work                Work           @relation(fields: [workId], references: [id])
+  createdAt           DateTime       @default(now())
+  invitations         Invitation[]
+  calls               ProjectCall[] // MC-4X req6: calls linked to this project
+  pages               Page[] // CS-2 kanban board cards (NOT Planche — see Page model)
+  labels              ProjectLabel[] // CS-2 card-modal: user-created label palette
+  assets              Asset[] // CS-3 imported files (versioned)
+  // ── Studio rework (redesign 2026-12-13) ──
+  // 3A « Archivés · hors ligne, modifiables »: archived projects leave the active list; restorable.
+  archivedAt          DateTime?
+  // « Archivés · hors ligne »: archiving takes the work out of every public listing by clearing
+  // `Work.publishedAt`; the date is parked here so restoring puts it back exactly.
+  archivedPublishedAt DateTime?
+  // 6B « 18 520 signes sur 200 000 visés » — a novel's manuscript target (null = none set).
+  targetChars         Int?
+  // 5C « La fiche publique »: fields the redesign draws that the Work did not carry.
+  altTitle            String? // « Titre alternatif », optional
+  rhythm              String? // « Rythme annoncé », e.g. "Un chapitre par mois"
+  warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
+  relayEvents         RelayEvent[]
+  groupEvents         GroupEvent[]
 
   @@index([ownerId])
 }
@@ -621,35 +641,51 @@ model Work {
 }
 
 model Chapter {
-  id           String        @id @default(uuid(7)) @db.Uuid
-  workId       String        @db.Uuid
-  work         Work          @relation(fields: [workId], references: [id])
-  number       Int
-  title        String?
-  status       ChapterStatus @default(published)
-  resume       String? // CS-7 — chapter summary shown in the Chapitres tab's inline edit form
+  id          String        @id @default(uuid(7)) @db.Uuid
+  workId      String        @db.Uuid
+  work        Work          @relation(fields: [workId], references: [id])
+  number      Int
+  title       String?
+  status      ChapterStatus @default(published)
+  resume      String? // CS-7 — chapter summary shown in the Chapitres tab's inline edit form
   // CS-7 R2-7 — « PLANCHES PRÉVUES »: the chapter's planned length, the DENOMINATOR of the progress
   // pill (done ÷ prévues). R3-2 made it NOT NULL with a default of 20 (a standard chapter length):
   // the bar is always displayed, so "no target" — and with it the null percentage — no longer exists.
-  targetPages  Int           @default(20)
+  targetPages Int           @default(20)
   // CS-6 — does this chapter OPEN on a cover? A toggle, not a designation: the cover is always the
   // first page (`effectiveCoverPageId`), this only says whether that page is one. A hand-picked
   // cover image belongs to the PROJECT (`Project.cover`), never to a chapter (user, 2026-08-01).
   // Consequence in the reader: a cover never pairs into a 2-page spread, it stands alone.
-  hasCover     Boolean       @default(true)
-  publishAt    DateTime      @default(now()) // future + status=scheduled → "Sorties programmées"
-  createdAt    DateTime      @default(now())
+  hasCover    Boolean       @default(true)
+  publishAt   DateTime      @default(now()) // future + status=scheduled → "Sorties programmées"
+  createdAt   DateTime      @default(now())
   // DB pass 2026-08-02: `plancheCount` was DROPPED. It had no writer anywhere in apps/api, so it kept
   // whatever the seed put there while planches were added/removed underneath. Both readers now derive
   // it — the œuvre page from `_count.pages` (reader planches), the studio from the board cards it has
   // already loaded. Kept as a column only where something SORTS or FILTERS on it (`Work.chapterCount`,
   // which DR-2 orders by); nothing does here.
-  likeCount    Int           @default(0) // ponytail: denormalized; DR-9 owns the increment
+  likeCount   Int           @default(0) // ponytail: denormalized; DR-9 owns the increment
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
   premium         Boolean           @default(false) // locked flag; stands in for MR-1/MR-4 access tier
   prose           String? // roman chapter body; paragraphs separated by "\n\n"
   pages           Planche[] // reader pages (chapterId set); DR-3 work-level planches keep chapterId=null
+  // ── Studio rework 5E « La fiche du chapitre » + 5F « Publier » ──
+  coverImage      String? // chapter cover (media URL); « Couverture du chapitre manquante » blocks publishing
+  warnings        String[]          @default([]) // chapter-only warnings, ADDED to the work's (never removed)
+  tags            String[]          @default([]) // « Étiquettes du chapitre »
+  endNote         String? // « Mot de fin », shown after the last planche
+  allowComments   Boolean           @default(true) // 5F options
+  allowOffline    Boolean           @default(false)
+  readingVersion  Boolean           @default(false) // « version de lecture »: published with non-validated planches
+  // ── Studio rework 6A/6B « romans » — a novel's unit of work is the CHAPTER (no planches) ──
+  // stage: plan | brouillon | relecture | corrections | valide (manga chapters ignore it — their
+  // planches carry the stage); holder = « la main » on the chapter; targetChars = « objectif de signes ».
+  stage           String            @default("plan")
+  holderId        String?           @db.Uuid
+  holder          Account?          @relation("ChapterHolder", fields: [holderId], references: [id], onDelete: SetNull)
+  targetChars     Int               @default(5000)
+  assets          Asset[]           @relation("ChapterAssets") // 5A chapter-scoped files
   boardCards      Page[]            @relation("ChapterBoardCards") // CS-2 kanban cards attached to this chapter (distinct from `pages` above)
   readingProgress ReadingProgress[]
 
@@ -658,6 +694,7 @@ model Chapter {
   // the same lookups).
   @@unique([workId, number])
   @@index([status, publishAt])
+  @@index([holderId])
 }
 
 // ── DR-3: work page "Œuvre" (creative team, planches, funding goals, reviews) ──
@@ -676,13 +713,20 @@ model WorkCreator {
   // CS-10 — group model lives on the membership row (no parallel Member model).
   groupRole   String   @default("member") // 'leader' | 'coleader' | 'member'
   permissions String[] @default(["ecriture", "corrections"]) // stored toggles; leadership implies all
-  sharePct    Int      @default(0) // revenue split %, group invariant: sum = 100
+  sharePct    Int      @default(0) // revenue split %, group invariant: sum = 100 over CURRENT members
+
+  // « A membership change affects the FUTURE — it never rewrites the past » (CLAUDE.md). Removing or
+  // leaving RETIRES the row, never deletes it: the credit stays (droit de paternité, CPI L121-1) and
+  // what was earned stays attributed, but access, permissions and the share of FUTURE revenue go.
+  // Every membership gate loads `retiredAt: null` rows only (members.service GROUP_GATE_CREATORS).
+  retiredAt DateTime?
 
   @@unique([workId, accountId])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
-  @@index([accountId])
+  // `accountId` leads, so this still covers the FK; `retiredAt` serves « my CURRENT projects ».
+  @@index([accountId, retiredAt])
 }
 
 model Planche {
@@ -1034,42 +1078,46 @@ enum PageStage {
 }
 
 model Page {
-  id             String              @id @default(uuid(7)) @db.Uuid
-  projectId      String              @db.Uuid
-  project        Project             @relation(fields: [projectId], references: [id])
+  id                  String              @id @default(uuid(7)) @db.Uuid
+  projectId           String              @db.Uuid
+  project             Project             @relation(fields: [projectId], references: [id])
   // CS-7 R2-1d (user rule, 2026-07-31): EVERY card belongs to a chapter. There is no orphan bucket —
   // a nullable column is what made the forbidden state representable, so the invariant is enforced
   // here, not in app code. Deleting a chapter that still holds cards is a 409 (R2-6), never a cascade.
-  chapterId      String              @db.Uuid
-  chapter        Chapter             @relation("ChapterBoardCards", fields: [chapterId], references: [id])
-  title          String // card label, e.g. "Page 7"
-  stage          PageStage           @default(scenario)
-  fileTags       String[]            @default([]) // PAGE_FILE_TAGS subset: scenario|ref|nemu|double
+  chapterId           String              @db.Uuid
+  chapter             Chapter             @relation("ChapterBoardCards", fields: [chapterId], references: [id])
+  title               String // card label, e.g. "Page 7"
+  stage               PageStage           @default(scenario)
+  // 1B « Type de page »: 'simple' | 'pleine' (full bleed) | 'intercalaire' (interlude). A double page is
+  // still the `double` file tag and the chapter cover still `Chapter.hasCover` — this only adds the two
+  // kinds the redesign draws that had no home.
+  kind                String              @default("simple")
+  fileTags            String[]            @default([]) // PAGE_FILE_TAGS subset: scenario|ref|nemu|double
   // CS-7 R8 — the card's SLOT within its chapter (dense 0..n-1, rewritten on every move). Displayed
   // page numbers are DERIVED from it (`chapterPageNumbers`), a `double` card spanning two of them.
   // Plain index, not @@unique: the service rewrites the whole permutation, which a unique constraint
   // would fight mid-transaction (same call as IllustrationCollection.order).
-  position       Int                 @default(0)
-  linkedFileIds  String[]            @default([]) @db.Uuid // CS-3 Asset/Media ids — stored, not resolved here
-  description    String? // CS-2 card-modal: free-text card description
-  dueDate        DateTime? // CS-2 card-modal: deadline (date-only; serialized YYYY-MM-DD)
+  position            Int                 @default(0)
+  linkedFileIds       String[]            @default([]) @db.Uuid // CS-3 Asset/Media ids — stored, not resolved here
+  description         String? // CS-2 card-modal: free-text card description
+  dueDate             DateTime? // CS-2 card-modal: deadline (date-only; serialized YYYY-MM-DD)
   // CS-10 D-1: who created the card. Nullable because the column landed after the table existed —
   // the migration backfills every pre-existing row to the project owner, and `null` is treated as
   // LEADERSHIP-ONLY at the gate, so a failed/partial backfill fails closed rather than open.
-  createdById    String?             @db.Uuid
-  createdBy      Account?            @relation("PageAuthor", fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt      DateTime            @default(now())
-  updatedAt      DateTime            @updatedAt
-  labels         PageLabel[] // CS-2 card-modal: applied labels
-  assignees      PageAssignee[] // CS-2 card-modal: assigned members
-  checklistItems PageChecklistItem[] // CS-2 card-modal: checklist rows
-  comments       PageComment[] // CS-2 card-modal: comments
-  assetLinks     AssetPageLink[] // CS-3 assets linked to this card (2026-07-14 many-to-many join)
-  corrections    Correction[] // CS-5 review corrections filed against this card
+  createdById         String?             @db.Uuid
+  createdBy           Account?            @relation("PageAuthor", fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  labels              PageLabel[] // CS-2 card-modal: applied labels
+  assignees           PageAssignee[] // CS-2 card-modal: assigned members
+  checklistItems      PageChecklistItem[] // CS-2 card-modal: checklist rows
+  comments            PageComment[] // CS-2 card-modal: comments
+  assetLinks          AssetPageLink[] // CS-3 assets linked to this card (2026-07-14 many-to-many join)
+  corrections         Correction[] // CS-5 review corrections filed against this card
   // CS-20 — the scenario version this card was handed off against. Nullable: pre-CS-20 cards have no
   // pin and must not be back-filled with a guess. SetNull so deleting the asset drops the pin cleanly.
-  drawnAgainstAssetId String? @db.Uuid
-  drawnAgainstAsset   Asset?  @relation("PageHandoffPin", fields: [drawnAgainstAssetId], references: [id], onDelete: SetNull)
+  drawnAgainstAssetId String?             @db.Uuid
+  drawnAgainstAsset   Asset?              @relation("PageHandoffPin", fields: [drawnAgainstAssetId], references: [id], onDelete: SetNull)
   drawnAgainstVersion Int?
 
   @@index([projectId, chapterId, stage])
@@ -1159,23 +1207,33 @@ enum AssetType {
 }
 
 model Asset {
-  id             String            @id @default(uuid(7)) @db.Uuid
-  projectId      String            @db.Uuid
-  project        Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  type           AssetType
-  filename       String
-  currentVersion Int               @default(1)
-  size           Int // denormalized current-version size → sort=size is one indexed orderBy
-  mediaId        String            @db.Uuid // current version's Media id (denormalized head of the chain)
-  createdAt      DateTime          @default(now())
-  updatedAt      DateTime          @updatedAt
-  versions       AssetVersion[]
-  pageLinks      AssetPageLink[] // CS-3 cards this asset is linked to (2026-07-14; scenario/texte/ref = many, dessin/page = one)
-  scenarioDoc    ScenarioDocument? // CS-4: the editor working draft backed by this scenario asset (1:1)
-  corrections    Correction[] // CS-5 review corrections filed against this file
-  handoffPinnedPages Page[] @relation("PageHandoffPin") // CS-20 back-relation
+  id                 String            @id @default(uuid(7)) @db.Uuid
+  projectId          String            @db.Uuid
+  project            Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  type               AssetType
+  filename           String
+  currentVersion     Int               @default(1)
+  size               Int // denormalized current-version size → sort=size is one indexed orderBy
+  mediaId            String            @db.Uuid // current version's Media id (denormalized head of the chain)
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+  versions           AssetVersion[]
+  pageLinks          AssetPageLink[] // CS-3 cards this asset is linked to (2026-07-14; scenario/texte/ref = many, dessin/page = one)
+  scenarioDoc        ScenarioDocument? // CS-4: the editor working draft backed by this scenario asset (1:1)
+  corrections        Correction[] // CS-5 review corrections filed against this file
+  handoffPinnedPages Page[]            @relation("PageHandoffPin") // CS-20 back-relation
+  // ── Studio rework 5A « Importer des fichiers » ──
+  // A file's SCOPE: linked to planches (AssetPageLink), to a chapter (`chapterId` — the chapter's
+  // continuous scenario, its references, its cover), or to the whole project (neither).
+  chapterId          String?           @db.Uuid
+  chapter            Chapter?          @relation("ChapterAssets", fields: [chapterId], references: [id], onDelete: SetNull)
+  // The redesign's file taxonomy, finer than `type`: encrage | nemu | lettrage | annotations | scenario
+  // | references | ressource | couverture. Null on files imported before the rework (FE falls back to
+  // `type`).
+  kind               String?
 
   @@unique([projectId, filename]) // D10 re-import rule
+  @@index([chapterId])
   @@index([projectId, type])
   @@index([projectId, updatedAt]) // sort=recent
 }
@@ -1253,28 +1311,28 @@ model ScenarioUpdate {
 
 // Per-case comments (right sidebar), keyed by document + case number.
 model ScenarioComment {
-  id         String           @id @default(uuid(7)) @db.Uuid
-  documentId String           @db.Uuid
-  document   ScenarioDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
-  caseNo     Int
-  authorId   String           @db.Uuid
-  author     Account          @relation("ScenarioCommentAuthor", fields: [authorId], references: [id])
-  text       String
+  id            String           @id @default(uuid(7)) @db.Uuid
+  documentId    String           @db.Uuid
+  document      ScenarioDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  caseNo        Int
+  authorId      String           @db.Uuid
+  author        Account          @relation("ScenarioCommentAuthor", fields: [authorId], references: [id])
+  text          String
   // CS-4 item 5 — optional highlighted-text anchor: ProseMirror positions (best-effort) + the durable
   // quoted snippet shown as the sidebar indicator. All null → a plain case-level comment.
-  anchorFrom Int?
-  anchorTo   Int?
-  quote      String?
+  anchorFrom    Int?
+  anchorTo      Int?
+  quote         String?
   // CS-22 — durable Yjs relative anchors (Y.encodeRelativePosition output). Additive: anchorFrom/To
   // stay as the pre-CS-22 fallback + debugging surface, and no back-fill is possible server-side (the
   // API has no Y.Doc). Opaque bytes, never queried on, so no index.
   anchorRelFrom Bytes?
   anchorRelTo   Bytes?
   // CS-5 Fb-7 — the asset version the comment was filed against (null for pre-CS-5-r2 rows).
-  version    Int?
+  version       Int?
   // CS-5 Fb-2 — 1:1 back-relation when this comment IS a tagged scenario correction request.
-  correction Correction?
-  createdAt  DateTime         @default(now())
+  correction    Correction?
+  createdAt     DateTime         @default(now())
 
   @@index([documentId, caseNo, createdAt])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
@@ -1370,4 +1428,55 @@ model DailyStat {
   value  Int
 
   @@id([day, metric, dim])
+}
+
+// ── Studio rework 2C « Relais » — the append-only journal of who handed what to whom ──
+// « Journal du relais »: 09:14 · Nadia a passé P.16 à Théo. Never updated or deleted (a membership change
+// affects the future, never the record). Written where the handoff happens (assignee change, stage move,
+// scenario freeze); read newest-first, paginated.
+model RelayEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  projectId String   @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  pageId    String?  @db.Uuid // null for chapter-level events (romans)
+  chapterId String?  @db.Uuid
+  actorId   String?  @db.Uuid // who did it; SetNull if the account is deleted
+  actor     Account? @relation("RelayActor", fields: [actorId], references: [id], onDelete: SetNull)
+  toId      String?  @db.Uuid // who received the main (handoff / take)
+  to        Account? @relation("RelayTo", fields: [toId], references: [id], onDelete: SetNull)
+  // 'handoff' (passer la main) | 'take' (prendre / reprendre la main) | 'release' (laisser sans main)
+  // | 'stage' (changer d'étape) | 'freeze' (figer le scénario) | 'return' (renvoyer en corrections)
+  kind      String
+  stage     String? // the stage reached, when the event moved one
+  note      String? // e.g. "3 corrections"
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([pageId])
+  @@index([chapterId])
+  @@index([actorId])
+  @@index([toId])
+}
+
+// ── Group history — the append-only record of every consequential membership change ──
+// CLAUDE.md « nothing consequential is unilateral or silent »: a removal, a departure, a role /
+// leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
+// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
+// here: the accepted Invitation (status + respondedAt) already records them.
+model GroupEvent {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  projectId String   @db.Uuid
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actorId   String?  @db.Uuid // who made the change; SetNull if the account is deleted
+  actor     Account? @relation("GroupEventActor", fields: [actorId], references: [id], onDelete: SetNull)
+  subjectId String?  @db.Uuid // whose membership changed; SetNull if the account is deleted
+  subject   Account? @relation("GroupEventSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  kind      String // GroupEventKind (packages/shared group.ts): removed | left | role_changed | leader_changed | share_changed
+  before    Json? // the changed fields before, e.g. { "sharePct": 30 }
+  after     Json? // …and after; null for removed / left
+  createdAt DateTime @default(now())
+
+  @@index([projectId, createdAt])
+  @@index([actorId])
+  @@index([subjectId])
 }

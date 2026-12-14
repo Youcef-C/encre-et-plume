@@ -51,7 +51,7 @@ const LEGAL_DIR = path.join(__dirname, '..', '..', '..', 'legal');
 // The documents ship before the team has filled every `[PLACEHOLDER]`; the banner + the highlighted
 // tokens are the "à valider" signalling the delivery note asks for (legal/README.md § 1).
 const DRAFT_NOTICE =
-  '<p class="ep-legal-draft">Version de travail — texte en cours de validation juridique. ' +
+  '<p class="ep-legal-draft">Version de travail : texte en cours de validation juridique. ' +
   'Les mentions entre crochets restent à compléter avant la mise en ligne définitive.</p>';
 
 /** Renders one markdown source to the trusted HTML stored in `LegalDocument.content`. */

@@ -58,6 +58,10 @@ vi.mock('../lib/messaging', () => ({
 import * as api from '../lib/api';
 import MesCandidaturesClient from '../components/candidatures/MesCandidaturesClient';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const account: AccountSummary = {
   id: 'u1',
   displayName: 'Camille R.',
@@ -109,6 +113,9 @@ function renderClient(acc: AccountSummary | null = account) {
 const getList = () => api.getMyApplications as ReturnType<typeof vi.fn>;
 const getWithdraw = () => api.withdrawApplication as ReturnType<typeof vi.fn>;
 const getDetail = () => api.getMyApplication as ReturnType<typeof vi.fn>;
+// « Vos chiffres » › Envoyées value (the <dd> after its <dt>).
+const sentCount = async () =>
+  (await within(screen.getByRole('complementary', { name: 'Vos chiffres' })).findByText('Envoyées')).nextElementSibling;
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -121,10 +128,9 @@ describe('MesCandidaturesClient (MC-6)', () => {
     resolve(response([row()]));
 
     expect(await screen.findByText('« Lames de Brume »')).toBeInTheDocument();
-    expect(screen.getByText(/Scénariste cherche dessinateur·rice/)).toBeInTheDocument();
-    expect(screen.getByText(/Seinen/)).toBeInTheDocument();
-    expect(screen.getByText(/Camille R\./)).toBeInTheDocument();
-    expect(screen.getByText(/Candidaté le 18 juin/)).toBeInTheDocument();
+    // P11 row: « owner · cherche … » then « Envoyée le … ».
+    expect(screen.getByText(partsText('Camille R. cherche dessin'))).toBeInTheDocument();
+    expect(screen.getByText('Envoyée le 18 juin')).toBeInTheDocument();
     // Status badge (distinct from the "En attente" filter chip by its glyph).
     expect(screen.getByText('● En attente')).toBeInTheDocument();
   });
@@ -143,17 +149,27 @@ describe('MesCandidaturesClient (MC-6)', () => {
     expect(screen.getByText('« Refusé »')).toBeInTheDocument();
   });
 
-  it('renders the applied-as role when set, and omits it when null', async () => {
+  it('names what the call sought: the applied-as role when set, else the call direction; counts the samples', async () => {
     getList().mockResolvedValue(
       response([
-        row({ id: 'as', callId: 'c-as', callTitle: '« Avec rôle »', appliedAs: 'dessinateur' }),
+        row({
+          id: 'as',
+          callId: 'c-as',
+          callTitle: '« Avec rôle »',
+          callDirection: 'writerSeeksIllustrator',
+          appliedAs: 'scenariste',
+          samples: [
+            { url: 'https://cdn/a.jpg', kind: 'image', size: null },
+            { url: 'https://cdn/b.pdf', kind: 'document', size: 10 },
+          ],
+        }),
         row({ id: 'no', callId: 'c-no', callTitle: '« Sans rôle »', appliedAs: null }),
       ]),
     );
     renderClient();
-    expect(await screen.findByText(/En tant que dessinateur·rice/)).toBeInTheDocument();
-    // Only one row carries the applied-as line.
-    expect(screen.getAllByText(/En tant que/)).toHaveLength(1);
+    expect(await screen.findByText(partsText('Camille R. cherche scénario'))).toBeInTheDocument();
+    expect(screen.getByText(partsText('Camille R. cherche dessin'))).toBeInTheDocument();
+    expect(screen.getByText(partsText('Envoyée le 18 juin 2 échantillons'))).toBeInTheDocument();
   });
 
   it('links each row to its call with an accessible name containing the title', async () => {
@@ -163,12 +179,16 @@ describe('MesCandidaturesClient (MC-6)', () => {
     expect(link).toHaveAttribute('href', '/appels?call=deep-9');
   });
 
-  it('shows the "Toutes · N" count and refetches with status=pending when a chip is clicked', async () => {
+  it('shows « Vos chiffres » and refetches with status=pending when a chip is clicked', async () => {
     getList().mockResolvedValue(response([row()], { totalAll: 3 }));
     const user = userEvent.setup();
     renderClient();
     await screen.findByText('« Lames de Brume »');
-    expect(screen.getByRole('button', { name: /Toutes · 3/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Toutes' })).toHaveAttribute('aria-pressed', 'true');
+    // The aside reads the per-status totals (pending + accepted fetches; `totalAll` = Envoyées).
+    expect(await sentCount()).toHaveTextContent('3');
+    expect(getList()).toHaveBeenCalledWith({ status: 'pending', page: 1 });
+    expect(getList()).toHaveBeenCalledWith({ status: 'accepted', page: 1 });
 
     const chip = screen.getByRole('button', { name: 'En attente' });
     await user.click(chip);
@@ -189,9 +209,10 @@ describe('MesCandidaturesClient (MC-6)', () => {
 
   // DR-14: the red block is the TERMINAL path only; a transient failure keeps the skeleton.
   it('renders an error state and retries on a terminal failure', async () => {
+    // The list fetch runs first (the « Vos chiffres » fetches follow and resolve normally).
     getList()
-      .mockRejectedValueOnce({ statusCode: 403, message: 'Interdit', error: 'FORBIDDEN' })
-      .mockResolvedValueOnce(response([row()]));
+      .mockResolvedValue(response([row()]))
+      .mockRejectedValueOnce({ statusCode: 403, message: 'Interdit', error: 'FORBIDDEN' });
     const user = userEvent.setup();
     renderClient();
     const alert = await screen.findByRole('alert');
@@ -206,7 +227,7 @@ describe('MesCandidaturesClient (MC-6)', () => {
       .mockRejectedValueOnce({ statusCode: 500, message: 'Erreur', error: 'INTERNAL' })
       .mockResolvedValue(response([row()]));
     renderClient();
-    await waitFor(() => expect(api.getMyApplications).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.getMyApplications).toHaveBeenCalledWith({ status: 'all', page: 1 }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(await screen.findByText('« Lames de Brume »')).toBeInTheDocument();
   });
@@ -216,7 +237,7 @@ describe('MesCandidaturesClient (MC-6)', () => {
     expect(await screen.findByRole('link', { name: 'Se connecter' })).toBeInTheDocument();
   });
 
-  it('withdraws a pending application via inline confirm and removes the row', async () => {
+  it('withdraws a pending application via the « Retirer ma candidature » dialog and removes the row', async () => {
     getList().mockResolvedValue(
       response([
         row({ id: 'p1', callTitle: '« En attente »', status: 'pending' }),
@@ -232,19 +253,21 @@ describe('MesCandidaturesClient (MC-6)', () => {
     const pendingRow = screen.getByText('« En attente »').closest('li') as HTMLElement;
     await user.click(within(pendingRow).getByRole('button', { name: /Retirer/ }));
 
-    // Inline confirm appears (no browser confirm()).
-    const confirm = await screen.findByRole('button', { name: 'Confirmer le retrait' });
-    await user.click(confirm);
+    // The drawn confirm dialog (no browser confirm()).
+    const dialog = await screen.findByRole('dialog', { name: 'Retirer ma candidature' });
+    expect(dialog).toHaveTextContent("supprimés de l'appel « En attente ».");
+    await user.click(within(dialog).getByRole('button', { name: 'Retirer' }));
 
     await waitFor(() => expect(api.withdrawApplication).toHaveBeenCalledWith('p1'));
     await waitFor(() => expect(screen.queryByText('« En attente »')).not.toBeInTheDocument());
-    // Count drops to 1.
-    expect(screen.getByRole('button', { name: /Toutes · 1/ })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    // « Envoyées » drops 2 → 1.
+    expect(await sentCount()).toHaveTextContent('1');
     // Accepted row stays.
     expect(screen.getByText('« Acceptée »')).toBeInTheDocument();
   });
 
-  it('MC-9 seam: an accepted row with an ownerId shows a "Message" CTA that opens a DM with the call author', async () => {
+  it('MC-9 seam: an accepted row with an ownerId shows a « Contacter » CTA that opens a DM with the call author', async () => {
     getList().mockResolvedValue(
       response([row({ id: 'a1', callTitle: '« Acceptée »', status: 'accepted', ownerId: 'owner-1', ownerName: 'Théo M.' })]),
     );
@@ -252,15 +275,15 @@ describe('MesCandidaturesClient (MC-6)', () => {
     renderClient();
     await screen.findByText('« Acceptée »');
 
-    const messageBtn = screen.getByRole('button', { name: 'Message à Théo M.' });
+    const messageBtn = screen.getByRole('button', { name: 'Contacter Théo M.' });
     await user.click(messageBtn);
     expect(openDm).toHaveBeenCalledWith('owner-1');
-    // MC-6 amendment: accepted rows now ALSO offer "Retirer" (withdraw-when-accepted), alongside Message.
+    // MC-6 amendment: accepted rows now ALSO offer "Retirer" (withdraw-when-accepted), alongside Contacter.
     expect(screen.getByRole('button', { name: /Retirer/ })).toBeInTheDocument();
   });
 
   // MC-6 amendment: an accepted application can be withdrawn (frees the seat); rejected cannot.
-  it('offers "Retirer" on an accepted application and withdraws it via inline confirm', async () => {
+  it('offers "Retirer" on an accepted application and withdraws it via the confirm dialog', async () => {
     getList().mockResolvedValue(
       response([row({ id: 'a1', callTitle: '« Acceptée »', status: 'accepted', ownerId: 'o1', ownerName: 'Théo M.' })], { totalAll: 1 }),
     );
@@ -270,7 +293,8 @@ describe('MesCandidaturesClient (MC-6)', () => {
     await screen.findByText('« Acceptée »');
 
     await user.click(screen.getByRole('button', { name: /^Retirer$/ }));
-    await user.click(await screen.findByRole('button', { name: 'Confirmer le retrait' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Retirer ma candidature' });
+    await user.click(within(dialog).getByRole('button', { name: 'Retirer' }));
 
     await waitFor(() => expect(api.withdrawApplication).toHaveBeenCalledWith('a1'));
     await waitFor(() => expect(screen.queryByText('« Acceptée »')).not.toBeInTheDocument());
@@ -353,7 +377,7 @@ describe('MesCandidaturesClient (MC-6)', () => {
     );
     renderClient();
     await screen.findByText('« Acceptée sans owner »');
-    expect(screen.queryByRole('button', { name: /^Message/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Contacter/ })).not.toBeInTheDocument();
     expect(openDm).not.toHaveBeenCalled();
   });
 });

@@ -149,6 +149,6 @@ describe('French label maps', () => {
 
   it('PUBLIC_LABELS covers the two multi-select values (round 2b — "tous" is not a wire value)', () => {
     expect(PUBLIC_LABELS.mature).toBe('Mature');
-    expect(PUBLIC_LABELS['18plus']).toBe('+18');
+    expect(PUBLIC_LABELS['18plus']).toBe('18+');
   });
 });

@@ -1,14 +1,18 @@
 'use client';
 
-// DR-4 FE-6 — right "Réactions" aside. Replica of LECTEUR lines 826-845.
-// DR-9 FE5: ♥ (chapter like) and ★ (work save) are now real toggles via `useReaction`; the
-// comment composer stays on the `usePersonalAction` stub (PUB-2, out of scope).
+// DR-4 FE-6 — right « Réactions » aside. Replica of the redesign P3: header with « Réduire »,
+// reaction chips, « Commentaires · planche N », then the composer pinned at the bottom. The
+// redesign's emoji chips (❤ 😮 😭 🔥) become the two real reactions the API has — ♥ chapter like
+// and ★ work save (DR-9 useReaction toggles, no emojis per the UI rule). The composer stays on the
+// usePersonalAction stub (PUB-2).
 import { useState } from 'react';
 import type { AccountSummary } from '@encre-et-plume/shared';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReaction } from '../../lib/useReaction';
 import { formatLikeCount } from '../../lib/home';
-import { HeartIcon, StarIcon, ArrowUpIcon, CollapseLeftIcon, CollapseRightIcon } from '../icons';
+import { HeartIcon, StarIcon, CollapseLeftIcon } from '../icons';
+import { asideHead, asideTitle } from './ChapterAside';
+import Parts from '../Parts';
 
 type Props = {
   workSlug: string;
@@ -20,34 +24,26 @@ type Props = {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   account: AccountSummary | null;
+  /** « planche 14 » — what the comments are about. */
+  pageLabel?: string;
 };
 
-const asideStyle: React.CSSProperties = {
-  width: 200,
-  flex: 'none',
-  background: '#221d18',
-  border: '3px solid #4a4239',
-  borderRadius: 8,
-  padding: 13,
-  color: '#cabfb2',
-};
-
-const pillBtn: React.CSSProperties = {
-  display: 'flex',
+const chip = (active: boolean): React.CSSProperties => ({
+  display: 'inline-flex',
   alignItems: 'center',
   gap: 6,
-  fontSize: 14,
+  fontSize: 12,
   fontWeight: 700,
-  color: '#fff',
-  background: '#2c261f',
-  border: '2px solid #4a4239',
-  borderRadius: 6,
-  padding: '5px 11px',
+  borderRadius: 4,
+  padding: '6px 10px',
   cursor: 'pointer',
   fontFamily: 'inherit',
-};
+  border: active ? '1px solid var(--red)' : '1px solid var(--bar-line)',
+  background: active ? 'var(--red)' : 'transparent',
+  color: active ? '#fff' : 'var(--rd-text)',
+});
 
-export default function ReactionsAside({ workSlug, chapterId, likeCount, favoriteCount, liked, saved, collapsed, onToggleCollapsed, account }: Props) {
+export default function ReactionsAside({ workSlug, chapterId, likeCount, favoriteCount, liked, saved, collapsed, onToggleCollapsed, account, pageLabel }: Props) {
   const { trigger, notice } = usePersonalAction(account);
   const [draft, setDraft] = useState('');
   const like = useReaction({ targetType: 'chapter', targetId: chapterId, kind: 'like', account, initialActive: liked, initialCount: likeCount });
@@ -55,17 +51,17 @@ export default function ReactionsAside({ workSlug, chapterId, likeCount, favorit
 
   if (collapsed) {
     return (
-      <aside className="ep-reader-aside" style={{ ...asideStyle, width: 48 }}>
+      <aside className="ep-reader-aside ep-rd-aside ep-rd-aside--right" style={{ width: 48, flex: 'none', padding: '14px 0' }}>
         <button
           type="button"
-          className="ep-aside-rail-btn"
+          className="ep-aside-rail-btn ep-rd-tap"
           onClick={onToggleCollapsed}
           aria-label="Développer"
           title="Développer"
-          style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: '100%', background: 'none', border: 'none', color: '#cabfb2', fontFamily: 'inherit' }}
+          style={{ cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, width: '100%', background: 'none', border: 'none', color: 'var(--bar-text)', fontFamily: 'inherit' }}
         >
-          <CollapseLeftIcon size={16} style={{ color: '#fff' }} />
-          <span className="ep-aside-rail-label" style={{ writingMode: 'vertical-rl', fontFamily: 'var(--font-display)', fontSize: 14, textTransform: 'uppercase', color: 'var(--accent)', letterSpacing: '.08em' }}>
+          <CollapseLeftIcon size={16} />
+          <span className="ep-aside-rail-label" style={{ ...asideTitle, writingMode: 'vertical-rl', fontSize: 14, letterSpacing: '.08em' }}>
             Réactions
           </span>
         </button>
@@ -74,73 +70,79 @@ export default function ReactionsAside({ workSlug, chapterId, likeCount, favorit
   }
 
   return (
-    <aside data-side="right" className="ep-reader-aside" style={asideStyle}>
-      <div style={{ display: 'flex', alignItems: 'center', marginBottom: 10 }}>
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-label="Réduire"
-          title="Réduire"
-          style={{ cursor: 'pointer', width: 28, height: 28, border: '2px solid #4a4239', borderRadius: 5, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#cabfb2', background: 'none', marginRight: 'auto' }}
-        >
-          <CollapseRightIcon size={14} />
+    <aside data-side="right" className="ep-reader-aside ep-rd-aside ep-rd-aside--right" style={{ width: 242, flex: 'none' }}>
+      <div style={asideHead}>
+        <span style={asideTitle}>Réactions</span>
+        <button type="button" onClick={onToggleCollapsed} className="ep-rd-reduce ep-rd-tap">
+          Réduire
         </button>
-        <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', color: '#fff' }}>Réactions</div>
       </div>
 
-      <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+      <div style={{ padding: '0 16px 12px', display: 'flex', gap: 7, flexWrap: 'wrap' }}>
         <button
           type="button"
           onClick={like.toggle}
           aria-pressed={like.active}
           aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
-          style={pillBtn}
+          className="ep-rd-tap"
+          style={chip(like.active)}
         >
-          <HeartIcon size={14} style={{ color: like.active ? 'var(--accent)' : undefined }} /> {formatLikeCount(like.count)}
+          <HeartIcon size={12} /> {formatLikeCount(like.count)}
         </button>
         <button
           type="button"
           onClick={save.toggle}
           aria-pressed={save.active}
           aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
-          style={pillBtn}
+          className="ep-rd-tap"
+          style={chip(save.active)}
         >
-          <StarIcon size={14} style={{ color: save.active ? 'var(--accent)' : undefined }} /> {formatLikeCount(save.count)}
+          <StarIcon size={12} /> {formatLikeCount(save.count)}
         </button>
       </div>
 
       {notice && (
-        <p role="status" style={{ fontSize: 11, color: '#cabfb2', fontWeight: 700, margin: '0 0 10px' }}>
+        <p role="status" style={{ fontSize: 11, color: 'var(--rd-text)', fontWeight: 700, margin: '0 16px 10px' }}>
           Bientôt disponible
         </p>
       )}
-
       {(like.error || save.error) && (
-        <p role="alert" style={{ fontSize: 11, color: 'var(--accent)', fontWeight: 700, margin: '0 0 10px' }}>
+        <p role="alert" style={{ fontSize: 11, color: 'var(--red-text)', fontWeight: 700, margin: '0 16px 10px' }}>
           Une erreur est survenue, réessayez.
         </p>
       )}
 
-      <div style={{ fontSize: 12, fontWeight: 700, marginBottom: 8, color: '#fff' }}>Commentaires</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginBottom: 11 }}>
-        <p style={{ fontSize: 12, color: '#8d8478', margin: 0 }}>Aucun commentaire pour l&apos;instant.</p>
+      <div style={{ padding: '11px 16px', borderTop: '1px solid var(--rd-line)', fontSize: 11, fontWeight: 700, color: 'var(--bar-muted)' }}>
+        <Parts lead items={['Commentaires', pageLabel]} />
       </div>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <p style={{ padding: '0 16px', margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--bar-muted)' }}>Aucun commentaire pour l&apos;instant.</p>
+
+      <div style={{ flex: 1, minHeight: 16 }} />
+      <div style={{ padding: '13px 16px', borderTop: '1px solid var(--rd-line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
         <input
           aria-label="Commenter"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder="Commenter…"
-          style={{ flex: 1, minWidth: 0, background: '#2c261f', border: '2px solid #4a4239', borderRadius: 6, padding: '6px 9px', color: '#fff', fontSize: 12, fontFamily: 'inherit' }}
+          placeholder="Commenter cette planche…"
+          style={{
+            minWidth: 0,
+            background: 'transparent',
+            border: '1px solid var(--bar-line)',
+            borderRadius: 4,
+            padding: '9px 11px',
+            color: 'var(--bar-text)',
+            fontSize: 12,
+            fontFamily: 'inherit',
+          }}
         />
         <button
           type="button"
           onClick={trigger}
           aria-label="Envoyer le commentaire"
-          className="ep-btn-primary"
-          style={{ fontSize: 12, fontWeight: 700, border: '2px solid var(--ink)', padding: '6px 11px', cursor: 'pointer' }}
+          className="ep-btn-primary ep-rd-tap"
+          style={{ fontSize: 12, padding: 9 }}
         >
-          <ArrowUpIcon size={12} />
+          Envoyer
         </button>
       </div>
     </aside>

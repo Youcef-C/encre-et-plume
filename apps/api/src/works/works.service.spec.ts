@@ -142,7 +142,7 @@ describe('WorksService', () => {
 
       const result = await service.getWork('lames-de-brume');
 
-      expect(result?.meta).toBe('Camille Roux × Yuki Moreau · 12 ch.');
+      expect(result?.meta).toBe('Camille Roux × Yuki Moreau, 12 ch.');
     });
 
     it('city is null when the account has no profile', async () => {

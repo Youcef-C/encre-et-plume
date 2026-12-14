@@ -18,6 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { CaretDownIcon } from '../icons';
 
 // The popover is portalled to <body> and positioned `fixed` against the trigger's rect: a
 // `position:absolute` child was clipped by ANY ancestor with `overflow:hidden` (the CS-10 members
@@ -258,12 +259,12 @@ export default function OnBrandSelect({
 
   const triggerStyle: CSSProperties = {
     width: '100%',
-    border: '2px solid var(--ink)',
-    borderRadius: 6,
-    padding: '7px 9px',
-    fontSize: 13,
+    border: '1px solid var(--line)',
+    borderRadius: 4,
+    padding: '9px 13px',
+    fontSize: 12,
     fontWeight: 700,
-    background: 'var(--card)',
+    background: 'var(--surface)',
     color: 'var(--ink)',
     fontFamily: 'inherit',
     display: 'inline-flex',
@@ -295,9 +296,7 @@ export default function OnBrandSelect({
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {selected?.label ?? ''}
         </span>
-        <span aria-hidden="true" style={{ color: 'var(--ink2)' }}>
-          ▾
-        </span>
+        <CaretDownIcon size={10} style={{ color: 'var(--muted)', flexShrink: 0 }} />
       </button>
 
       {open &&
@@ -317,15 +316,14 @@ export default function OnBrandSelect({
             // Bounded to the space on whichever side we opened, so a long list scrolls in place
             // rather than running off the viewport where a fixed element can't be scrolled to.
             maxHeight: anchor.maxHeight || undefined,
-            background: 'var(--card)',
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            boxShadow: '3px 3px 0 var(--shadow)',
+            background: 'var(--surface)',
+            border: '1px solid var(--ink)',
+            borderRadius: 4,
             overflow: 'auto',
           }}
         >
           {searchable && (
-            <div style={{ padding: 6, borderBottom: '2px solid var(--ink)' }}>
+            <div style={{ padding: 6, borderBottom: '1px solid var(--line)' }}>
               <input
                 ref={searchRef}
                 type="text"
@@ -339,13 +337,12 @@ export default function OnBrandSelect({
                   width: '100%',
                   minHeight: 44,
                   boxSizing: 'border-box',
-                  border: '2px solid var(--ink)',
-                  borderRadius: 6,
-                  padding: '7px 9px',
+                  border: '1px solid var(--line)',
+                  borderRadius: 4,
+                  padding: '7px 11px',
                   fontSize: 13,
-                  fontWeight: 700,
                   fontFamily: 'inherit',
-                  background: 'var(--card)',
+                  background: 'var(--surface2)',
                   color: 'var(--ink)',
                 }}
               />
@@ -360,11 +357,11 @@ export default function OnBrandSelect({
               overflow: 'auto',
               listStyle: 'none',
               margin: 0,
-              padding: '6px 0',
+              padding: '4px 0',
             }}
           >
             {list.length === 0 ? (
-              <li aria-disabled="true" style={{ padding: '7px 12px', fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
+              <li aria-disabled="true" style={{ padding: '8px 13px', fontSize: 13, color: 'var(--muted2)' }}>
                 Aucun résultat
               </li>
             ) : (
@@ -378,13 +375,12 @@ export default function OnBrandSelect({
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => commit(i)}
                   style={{
-                    padding: '7px 12px',
+                    padding: '8px 13px',
                     fontSize: 13,
-                    fontWeight: 700,
+                    fontWeight: o.value === current ? 700 : 400,
                     cursor: o.disabled ? 'default' : 'pointer',
-                    color: o.disabled ? 'var(--ink2)' : 'var(--ink)',
-                    background:
-                      i === active ? 'var(--accent-soft)' : o.value === current ? 'var(--tone)' : 'transparent',
+                    color: o.disabled ? 'var(--muted2)' : 'var(--ink)',
+                    background: i === active ? 'var(--paper)' : 'transparent',
                   }}
                 >
                   {o.label}

@@ -12,7 +12,7 @@ export default function ConfirmerEmailPage() {
           justifyContent: 'center',
         }}
       >
-        <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Chargement…</p>
+        <p style={{ color: 'var(--muted)', fontSize: 15 }}>Chargement…</p>
       </div>
     }>
       <ConfirmerEmailClient />

@@ -31,8 +31,8 @@ import { MediaService } from '../media/media.service';
 const CACHE_TTL_S = 60; // ponytail: fail-open Redis cache, same TTL/pattern as CatalogService.
 const DEFAULT_LICENSE = '© Tous droits réservés';
 // DR-6: role -> French label, same convention as DR-3's Sidebar.tsx ROLE_LABEL map (frontend copy).
-const ROLE_LABELS: Record<string, string> = { dessinateur: 'Dessinateur·rice', scenariste: 'Scénariste' };
-const DEFAULT_ROLE_LABEL = 'Dessinateur·rice';
+const ROLE_LABELS: Record<string, string> = { dessinateur: 'Dessin', scenariste: 'Scénario' };
+const DEFAULT_ROLE_LABEL = 'Dessin';
 const MORE_BY_ARTIST_LIMIT = 4; // CS-13/DR-6: "Plus de cet·te artiste" caps at 4
 
 /**

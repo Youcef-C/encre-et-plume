@@ -26,7 +26,7 @@ function makeDetail(): IllustrationDetail {
     id: 'ill-1', title: 'Aube', description: null, category: 'personnages', categoryLabel: 'Personnages',
     genres: [], hashtags: [], image: null, dimensionsLabel: null, tools: null, license: null, likeCount: 0,
     publishedAt: '2026-01-01T00:00:00.000Z',
-    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessinateur·rice', city: null, avatar: null },
+    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessin', city: null, avatar: null },
     is18plus: false,
     collections: [{ id: 'c1', slug: 'carnet', title: 'Carnet', cover: null }],
   };
@@ -67,23 +67,30 @@ describe('IllustrationCollections (display-only)', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('makes "Gérer les collections" a red (accent) button for the owner', () => {
-    render(<IllustrationCollections detail={makeDetail()} account={owner} />);
+  it('gives the owner a "Gérer les collections" button (secondary intent) that calls onManage', () => {
+    const onManage = vi.fn();
+    render(<IllustrationCollections detail={makeDetail()} account={owner} onManage={onManage} />);
     const btn = screen.getByRole('button', { name: 'Gérer les collections' });
-    // Primary CTA now uses the shared button-color scheme class (accent red + white).
-    expect(btn.className).toContain('ep-btn-primary');
+    expect(btn.className).toContain('ep-btn-secondary');
+    fireEvent.click(btn);
+    expect(onManage).toHaveBeenCalled();
   });
 
-  it('links "Voir tout" to the Galerie filtered to this user\'s collections when there are collections', () => {
+  it('never shows "Gérer les collections" to a visitor', () => {
     render(<IllustrationCollections detail={makeDetail()} account={null} />);
-    expect(screen.getByRole('link', { name: 'Voir tout' })).toHaveAttribute('href', '/galerie?category=collections&artist=yuki-moreau');
+    expect(screen.queryByRole('button', { name: 'Gérer les collections' })).not.toBeInTheDocument();
   });
 
-  it('does not show "Voir tout" when there are no collections', () => {
+  it('links "Tout voir" to the Galerie filtered to this user\'s collections when there are collections', () => {
+    render(<IllustrationCollections detail={makeDetail()} account={null} />);
+    expect(screen.getByRole('link', { name: 'Tout voir' })).toHaveAttribute('href', '/galerie?category=collections&artist=yuki-moreau');
+  });
+
+  it('does not show "Tout voir" when there are no collections', () => {
     const detail = makeDetail();
     detail.collections = [];
     render(<IllustrationCollections detail={detail} account={owner} />);
-    expect(screen.queryByRole('link', { name: 'Voir tout' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Tout voir' })).not.toBeInTheDocument();
   });
 
   // ── Scroll-strip carousel (all cards rendered; ~2 visible; swipe/drag + arrows) ──

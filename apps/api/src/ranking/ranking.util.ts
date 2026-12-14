@@ -49,7 +49,7 @@ export function toRankingEntryFromIllustration(
     rank: index + 1,
     id: row.id,
     title: row.title,
-    meta: `${row.artistName} · ${galleryCategoryLabel(row.category)} · ${row.likeCount} ♥`,
+    meta: `${row.artistName}, ${galleryCategoryLabel(row.category)}, ${row.likeCount} ♥`,
     cover: row.image,
     href: `/illustration/${row.id}`,
     is18plus: hasPlus18Genre(row.genres),
@@ -58,7 +58,7 @@ export function toRankingEntryFromIllustration(
 
 // DR-6: same role-label convention as gallery.service.ts's ROLE_LABELS (kept local — 2 entries,
 // not worth a shared export).
-const CREATOR_ROLE_LABELS: Record<string, string> = { dessinateur: 'Dessinateur·rice', scenariste: 'Scénariste' };
+const CREATOR_ROLE_LABELS: Record<string, string> = { dessinateur: 'Dessin', scenariste: 'Scénario' };
 
 /** Createurs tab: Profile ranked by trendingScore — never 18+-gated (a creator profile, not a work). */
 export function toRankingEntryFromProfile(
@@ -69,7 +69,7 @@ export function toRankingEntryFromProfile(
     rank: index + 1,
     id: row.account.id,
     title: row.account.displayName,
-    meta: row.creatorRoles.map((r) => CREATOR_ROLE_LABELS[r] ?? r).join(' · '),
+    meta: row.creatorRoles.map((r) => CREATOR_ROLE_LABELS[r] ?? r).join(', '),
     cover: row.account.avatar,
     href: `/${row.account.profileSlug}`,
     is18plus: false,

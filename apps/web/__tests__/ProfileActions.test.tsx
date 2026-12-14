@@ -18,14 +18,14 @@ vi.mock('../lib/api', () => ({
   removeContact: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
+import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
 
 const profile = {
   userId: 'theo-1',
   slug: 'theo-m',
   displayName: 'Théo M.',
   avatar: null,
-  roleLine: 'Dessinateur·rice · Lyon',
+  roleLine: 'Dessin, Lyon',
   creatorRoles: ['dessinateur'],
   viewerHasBlocked: false,
   blockedByTarget: false,
@@ -51,12 +51,55 @@ const account: AccountSummary = {
 describe('ProfileActions', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders the four visitor action buttons', () => {
+  it('renders the P8 visitor action row (Suivre · Se connecter · Message) + the collab CTA of a non-seeking profile', () => {
     render(<ProfileActions profile={profile} account={account} />);
     expect(screen.getByRole('button', { name: /^suivre$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /se connecter/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /soutenir/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^message$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /proposer une collab/i })).toBeInTheDocument();
+    // The Soutenir stub is not part of the redesign's row.
+    expect(screen.queryByRole('button', { name: /soutenir/i })).not.toBeInTheDocument();
+  });
+
+  it('a seeking profile carries the collab CTA in its aside card, not in the row', () => {
+    const seeking = { ...profile, seeking: { active: true } } as unknown as ProfileResponse;
+    render(<ProfileActions profile={seeking} account={account} />);
+    expect(screen.queryByRole('button', { name: /proposer une collab/i })).not.toBeInTheDocument();
+  });
+
+  it('Message sends an anonymous visitor to /connexion', async () => {
+    const user = userEvent.setup();
+    render(<ProfileActions profile={profile} account={null} />);
+    await user.click(screen.getByRole('button', { name: /^message$/i }));
+    expect(mockPush).toHaveBeenCalledWith('/connexion');
+  });
+
+  it('the ⋯ menu lists the P8 items; « Voir les collections » switches the tab', async () => {
+    const user = userEvent.setup();
+    const onShowTab = vi.fn();
+    render(<ProfileActions profile={profile} account={account} onShowTab={onShowTab} />);
+    await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
+    const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
+    expect(items).toEqual([
+      'Partager le profil',
+      'Copier le lien',
+      'Voir les œuvres',
+      'Voir les collections',
+      'Masquer ce profil',
+      'Bloquer Théo M.',
+      'Signaler',
+    ]);
+    await user.click(screen.getByRole('menuitem', { name: 'Voir les collections' }));
+    expect(onShowTab).toHaveBeenCalledWith('Collections');
+  });
+
+  it('« Masquer ce profil » mutes the account', async () => {
+    const user = userEvent.setup();
+    render(<ProfileActions profile={profile} account={account} />);
+    await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Masquer ce profil' }));
+    expect(createBlock).toHaveBeenCalledWith({ userId: 'theo-1', kind: 'mute' });
+    expect(await screen.findByText('Profil masqué.')).toBeInTheDocument();
   });
 
   it('opens the invite modal for a signed-in visitor', async () => {
@@ -75,9 +118,14 @@ describe('ProfileActions', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  it('hides the overflow menu for anonymous visitors', () => {
+  it('gives anonymous visitors only the share/view items — no mute, block or report', async () => {
+    const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={null} />);
-    expect(screen.queryByRole('button', { name: /plus d'actions/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /plus d'actions/i }));
+    expect(await screen.findByRole('menuitem', { name: 'Copier le lien' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /^bloquer/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /masquer/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /signaler/i })).not.toBeInTheDocument();
   });
 
   it('hides the overflow menu on your own profile', () => {
@@ -89,7 +137,7 @@ describe('ProfileActions', () => {
     const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={account} />);
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Bloquer' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^bloquer théo m\.$/i }));
     expect(await screen.findByRole('dialog', { name: /bloquer théo m\./i })).toBeInTheDocument();
   });
 
@@ -101,7 +149,7 @@ describe('ProfileActions', () => {
     render(<ProfileActions profile={blockedProfile} account={account} />);
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
     expect(await screen.findByRole('menuitem', { name: /débloquer théo m\./i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: 'Bloquer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /^bloquer/i })).not.toBeInTheDocument();
   });
 
   it('"Débloquer" calls deleteBlock, reports the change, and flips the menu back to "Bloquer"', async () => {
@@ -117,7 +165,7 @@ describe('ProfileActions', () => {
     expect(onBlockedChange).toHaveBeenCalledWith(false);
     // The overflow now offers "Bloquer" again (uncontrolled internal state flipped).
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
-    expect(await screen.findByRole('menuitem', { name: 'Bloquer' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /^bloquer théo m\.$/i })).toBeInTheDocument();
   });
 
   it('reports the blocked state after a successful block from the modal (no refetch)', async () => {
@@ -125,7 +173,7 @@ describe('ProfileActions', () => {
     const onBlockedChange = vi.fn();
     render(<ProfileActions profile={profile} account={account} onBlockedChange={onBlockedChange} />);
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Bloquer' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^bloquer théo m\.$/i }));
     const dialog = await screen.findByRole('dialog', { name: /bloquer théo m\./i });
     const { getByRole } = within(dialog);
     await user.click(getByRole('button', { name: 'Bloquer' }));
@@ -188,7 +236,7 @@ describe('ProfileActions', () => {
       expect(screen.getByText('Connecté')).toBeInTheDocument();
       // Block via the overflow → confirm modal.
       await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
-      await user.click(await screen.findByRole('menuitem', { name: 'Bloquer' }));
+      await user.click(await screen.findByRole('menuitem', { name: /^bloquer théo m\.$/i }));
       const dialog = await screen.findByRole('dialog', { name: /bloquer théo m\./i });
       await user.click(within(dialog).getByRole('button', { name: 'Bloquer' }));
       // The connection is severed: no "Connecté", no connect/disconnect button at all.

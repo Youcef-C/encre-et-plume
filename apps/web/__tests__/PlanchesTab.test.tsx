@@ -1,0 +1,141 @@
+// Studio rework 1B — the chemin de fer: numbering (a double spans two numbers), the « À toi » bar, the
+// right-click menu and its stage / main submenus wired to the page API.
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within, fireEvent } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { ProjectWorkspaceResponse, WorkspacePage } from '@encre-et-plume/shared';
+
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: { id: 'me', displayName: 'Maya Chen' }, loading: false }) }));
+vi.mock('../lib/api', () => ({
+  createChapter: vi.fn(),
+  createPage: vi.fn(),
+  deletePage: vi.fn(),
+  updatePage: vi.fn().mockResolvedValue({}),
+  updatePageStage: vi.fn().mockResolvedValue({}),
+  updateChapter: vi.fn().mockResolvedValue({}),
+}));
+
+const page = (o: Partial<WorkspacePage>): WorkspacePage => ({
+  id: 'p', chapterId: 'c2', title: 'Planche', stage: 'scenario', kind: 'simple', position: 0, fileTags: [],
+  linkedFileIds: [], linkedFiles: [], dueDate: null, labels: [], assignees: [], checklistDone: 0,
+  checklistTotal: 0, commentCount: 0, openCorrectionCount: 0, openCorrectionTypes: [], createdById: 'me',
+  handoff: null, scenarioUnsaved: false, ...o,
+});
+const MAYA = { accountId: 'me', displayName: 'Maya Chen', avatar: null };
+const THEO = { accountId: 'theo', displayName: 'Théo Lambert', avatar: null, roles: [] };
+
+const pages = [
+  page({ id: 'a', position: 0, stage: 'valide' }),
+  page({ id: 'b', position: 1, stage: 'valide', fileTags: ['double'] }),
+  page({ id: 'c', position: 2, stage: 'encrage', assignees: [MAYA] }),
+  page({ id: 'd', position: 3, stage: 'corrections', openCorrectionCount: 3 }),
+];
+const workspace = {
+  title: 'Lame de fond',
+  chapters: [{ id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 4, targetPages: 8, progressPct: 0 }],
+  pages,
+  members: [{ ...MAYA, roles: [] }, THEO],
+  viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
+} as unknown as ProjectWorkspaceResponse;
+
+const reload = vi.fn();
+vi.mock('../components/studio/StudioProject', () => ({
+  useStudioProject: () => ({
+    slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[0], setChapterId: vi.fn(), chapterPages: pages,
+  }),
+}));
+
+import * as api from '../lib/api';
+import PlanchesTab from '../components/studio/PlanchesTab';
+
+describe('PlanchesTab (1B chemin de fer)', () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it('« À toi » expands into the planches you hold, with stage, status, échéance and links (owner 2026-12-13)', async () => {
+    render(<PlanchesTab />);
+    const toggle = screen.getByRole('button', { name: /À toi/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('list', { name: 'Planches qui t’attendent' })).toBeNull();
+
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const list = screen.getByRole('list', { name: 'Planches qui t’attendent' });
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows).toHaveLength(1); // only « c » is held by me, and validated planches never count
+    const row = rows[0]!;
+    expect(row).toHaveTextContent('04');
+    expect(within(row).getByText('Encrage')).toBeInTheDocument();
+    expect(within(row).getByText('Encrage à commencer')).toBeInTheDocument(); // the Relais status
+    expect(within(row).getByText('Sans échéance')).toBeInTheDocument();
+    expect(within(row).getByRole('link', { name: 'Scénario' })).toHaveAttribute('href', '/projet/lame-de-fond/editeur/c');
+    expect(within(row).getByRole('link', { name: 'Ouvrir' })).toHaveAttribute('href', '/projet/lame-de-fond/revision/c');
+    expect(within(row).getByRole('link', { name: 'Planche' })).toHaveAttribute('href', '/projet/lame-de-fond/revision/c'); // the title opens it too
+
+    // Hovering the row spotlights that planche in the strip.
+    fireEvent.mouseEnter(row);
+    expect(screen.getByRole('link', { name: /^Planche 04 : Encrage/ })).toHaveClass('is-spot');
+
+    await userEvent.click(toggle);
+    expect(screen.queryByRole('list', { name: 'Planches qui t’attendent' })).toBeNull();
+  });
+
+  it('numbers the strip in reading order — a double takes two numbers — and shows what is still to come', () => {
+    render(<PlanchesTab />);
+    expect(screen.getByRole('link', { name: /^Planche 01 : Validé/ })).toHaveAttribute('href', '/projet/lame-de-fond/revision/a');
+    expect(screen.getByRole('link', { name: /^Planche 02–03 : Validé, double/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Planche 04 : Encrage, Maya/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /^Planche 05 : Corrections, 3 corrections/ })).toBeInTheDocument();
+    expect(screen.getByText('06–08 à venir')).toBeInTheDocument();
+  });
+
+  it('« À toi » lists the planches the viewer holds, with what is left to do', () => {
+    render(<PlanchesTab />);
+    expect(screen.getByText('1 planche à encrer')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ouvrir la planche 04' })).toHaveAttribute('href', '/projet/lame-de-fond/revision/c');
+  });
+
+  it('right-click opens the planche menu; « Changer d’étape » moves it through the page API', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    fireEvent.contextMenu(screen.getByRole('link', { name: /^Planche 04/ }), { clientX: 100, clientY: 100 });
+    const menu = screen.getByRole('menu', { name: 'Planche 04' });
+    await user.click(within(menu).getByRole('menuitem', { name: /Changer d'étape/ }));
+    await user.click(screen.getByRole('menuitem', { name: /Propre/ }));
+    expect(api.updatePageStage).toHaveBeenCalledWith('c', 'propre');
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('Validé is blocked while corrections are open', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    fireEvent.contextMenu(screen.getByRole('link', { name: /^Planche 05/ }), { clientX: 100, clientY: 100 });
+    await user.click(screen.getByRole('menuitem', { name: /Changer d'étape/ }));
+    expect(screen.getByRole('menuitem', { name: /Validé/ })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText(/3 corrections ouvertes empêchent le passage en Validé/)).toBeInTheDocument();
+  });
+
+  it('« Passer la main » hands the planche to a member', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    fireEvent.contextMenu(screen.getByRole('link', { name: /^Planche 04/ }), { clientX: 100, clientY: 100 });
+    await user.click(screen.getByRole('menuitem', { name: /Passer la main/ }));
+    await user.click(screen.getByRole('menuitem', { name: /Théo Lambert/ }));
+    expect(api.updatePage).toHaveBeenCalledWith('c', { assigneeIds: ['theo'] });
+  });
+
+  it('the big chapter title is renamed in place from its pencil button (Enter saves, Escape cancels)', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: 'Renommer le chapitre' }));
+    const input = screen.getByRole('textbox', { name: 'Titre du chapitre' });
+    expect(input).toHaveValue('La rencontre');
+    await user.clear(input);
+    await user.type(input, 'Le quai{Enter}');
+    expect(api.updateChapter).toHaveBeenCalledWith('c2', { title: 'Le quai' });
+    await user.click(screen.getByRole('button', { name: 'Renommer le chapitre' }));
+    await user.type(screen.getByRole('textbox', { name: 'Titre du chapitre' }), 'xx{Escape}');
+    expect(api.updateChapter).toHaveBeenCalledTimes(1);
+  });
+});

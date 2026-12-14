@@ -4,6 +4,10 @@ import type { WorkChapterDto } from '@encre-et-plume/shared';
 
 import ChapterAside from '../components/lecteur/ChapterAside';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 function chapter(n: number, overrides: Partial<WorkChapterDto> = {}): WorkChapterDto {
   return {
     id: `ch-${n}`,
@@ -27,7 +31,7 @@ describe('ChapterAside (DR-4 FE-3)', () => {
 
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders unlocked chapters with title, and locked chapters as "verrouillé ★"', () => {
+  it('renders « Ch. N · Titre » rows, locked ones announced as reserved to supporters, plus the footer note', () => {
     render(
       <ChapterAside
         chapters={chapters}
@@ -38,8 +42,10 @@ describe('ChapterAside (DR-4 FE-3)', () => {
         onOpenPaywall={onOpenPaywall}
       />,
     );
-    expect(screen.getByText('1 · Sous la pluie')).toBeInTheDocument();
-    expect(screen.getByText('4 · — verrouillé ★')).toBeInTheDocument();
+    expect(screen.getByText(partsText('Ch. 1 Sous la pluie'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' })).toBeInTheDocument();
+    expect(screen.getByText('Ch. 4 réservé aux soutiens.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ch. 2 La rencontre' })).toHaveAttribute('aria-current', 'true');
   });
 
   it('clicking an unlocked chapter calls onLoadChapter, not onOpenPaywall', () => {
@@ -53,7 +59,7 @@ describe('ChapterAside (DR-4 FE-3)', () => {
         onOpenPaywall={onOpenPaywall}
       />,
     );
-    fireEvent.click(screen.getByText('1 · Sous la pluie'));
+    fireEvent.click(screen.getByText(partsText('Ch. 1 Sous la pluie')));
     expect(onLoadChapter).toHaveBeenCalledWith(chapters[0]);
     expect(onOpenPaywall).not.toHaveBeenCalled();
   });
@@ -69,7 +75,7 @@ describe('ChapterAside (DR-4 FE-3)', () => {
         onOpenPaywall={onOpenPaywall}
       />,
     );
-    fireEvent.click(screen.getByText('4 · — verrouillé ★'));
+    fireEvent.click(screen.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' }));
     expect(onOpenPaywall).toHaveBeenCalledWith(chapters[3]);
     expect(onLoadChapter).not.toHaveBeenCalled();
   });
@@ -85,7 +91,7 @@ describe('ChapterAside (DR-4 FE-3)', () => {
         onOpenPaywall={onOpenPaywall}
       />,
     );
-    expect(screen.queryByText('1 · Sous la pluie')).not.toBeInTheDocument();
+    expect(screen.queryByText(partsText('Ch. 1 Sous la pluie'))).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Développer' })).toBeInTheDocument();
   });
 

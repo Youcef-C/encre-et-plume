@@ -49,7 +49,7 @@ import ApplyCallModal from '../components/appels/ApplyCallModal';
 
 const call: CallCard = {
   id: 'call-1',
-  heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+  heading: 'CHERCHE DESSIN',
   title: '« Lames de Brume »',
   tags: ['Seinen'],
   authorName: 'Camille R.',
@@ -111,8 +111,8 @@ describe('ApplyCallModal', () => {
 
   it('renders the message section before the sample section (prototype DOM order)', async () => {
     open();
-    const message = screen.getByText('VOTRE MESSAGE');
-    const sample = await screen.findByText('JOINDRE UN ÉCHANTILLON');
+    const message = screen.getByText('Message');
+    const sample = await screen.findByText('Joindre un échantillon');
     expect(message.compareDocumentPosition(sample) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
@@ -120,8 +120,8 @@ describe('ApplyCallModal', () => {
     open();
     await screen.findByRole('button', { name: /Encre nocturne/ });
     expect(screen.queryByText('Je candidate en tant que :')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Dessinateur·rice' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Scénariste' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Dessin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Scénario' })).not.toBeInTheDocument();
   });
 
   // req6: the chooser appears only when the call seeks >1 role the viewer also holds.
@@ -137,9 +137,9 @@ describe('ApplyCallModal', () => {
     );
     await screen.findByText('Je candidate en tant que :');
     // Default = the first intersection role.
-    expect(screen.getByRole('button', { name: 'Dessinateur·rice' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Dessin' })).toHaveAttribute('aria-pressed', 'true');
 
-    await user.click(screen.getByRole('button', { name: 'Scénariste' }));
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
     await user.click(await screen.findByRole('button', { name: /Encre nocturne/ }));
     await user.click(screen.getByRole('button', { name: 'Envoyer ma candidature' }));
     await waitFor(() =>
@@ -170,7 +170,7 @@ describe('ApplyCallModal', () => {
     const user = userEvent.setup();
     const { onApplied } = open();
     await user.click(await screen.findByRole('button', { name: /Encre nocturne/ }));
-    await user.type(screen.getByLabelText('VOTRE MESSAGE'), 'Bonjour !');
+    await user.type(screen.getByLabelText('Message'), 'Bonjour !');
     await user.click(screen.getByRole('button', { name: 'Envoyer ma candidature' }));
 
     await waitFor(() =>
@@ -211,7 +211,7 @@ describe('ApplyCallModal', () => {
     await user.click(screen.getByRole('button', { name: 'upload image' }));
     await user.click(screen.getByRole('button', { name: 'upload doc' }));
     expect(await screen.findByText('3/3')).toBeInTheDocument();
-    expect(screen.getByText('Maximum 3 échantillons.')).toBeInTheDocument();
+    expect(screen.getByText(/^Maximum 3 échantillons\./)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'upload image' })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Envoyer ma candidature' }));

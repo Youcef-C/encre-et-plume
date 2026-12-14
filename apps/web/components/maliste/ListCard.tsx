@@ -1,16 +1,27 @@
 'use client';
 
-// DR-8 F4 — "Ma liste" card. Replica of prototype MA LISTE lines 2035-2038: halftone cover,
-// bottom-edge accent progress overlay when started, "✕" remove badge. The remove button is a
-// sibling of the Link (not nested inside it) — same pattern as GalleryCard's eye button, since a
-// <button> inside an <a> is invalid HTML and breaks keyboard/AT behavior.
-// DR-12: a saved Collection is a Work with format 'Illustration(s)' — it has no chapters, so it
-// links to the Œuvre page (not the reader) and drops the chapter-progress UI (simpler cover+title).
+// DR-8 F4 — "Ma liste" card. Redesign P9b (Plateforme - Ecrans #p9b): hatched 3:4 cover with the ink ✕
+// corner tag, bold 12px title, 10px « Ch. N sur M » / « Non commencé » line. The remove button is a
+// sibling of the Link (not nested inside it) — a <button> inside an <a> is invalid HTML and breaks
+// keyboard/AT behavior.
+// DR-12: a saved Collection is a Work with format 'Illustration(s)' — it has no chapters, so it links to
+// the Œuvre page (not the reader) and drops the chapter line.
 import Link from 'next/link';
 import type { ListItemDto } from '@encre-et-plume/shared';
 import { WORK_FORMAT_ILLUSTRATIONS } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
 import { XIcon } from '../icons';
+
+/** The ink ✕ tag in the cover's top-right corner, shared by the three Ma liste cards. */
+export function RemoveTag({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} aria-label={label} className="ep-ml-remove">
+      <span aria-hidden="true" className="ep-ml-remove-tag">
+        <XIcon size={9} />
+      </span>
+    </button>
+  );
+}
 
 export default function ListCard({
   item,
@@ -28,71 +39,17 @@ export default function ListCard({
       : `/lecteur/${item.slug}`;
 
   return (
-    <div style={{ position: 'relative' }}>
-      <Link href={href} style={{ color: 'inherit', textDecoration: 'none', cursor: 'pointer' }}>
-        <div
-          style={{
-            position: 'relative',
-            height: 212,
-            border: '3px solid var(--ink)',
-            borderRadius: 8,
-            overflow: 'hidden',
-            boxShadow: '4px 4px 0 var(--shadow)',
-            ...coverStyle(item.slug, item.cover),
-          }}
-          role="img"
-          aria-label={item.title}
-        >
-          {started && (
-            <div
-              role="progressbar"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={item.progressPercent}
-              aria-label={`Progression : ${item.progressPercent}% — Ch. ${item.lastChapterNumber} / ${item.totalChapters}`}
-              style={{
-                position: 'absolute',
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 7,
-                background: 'rgba(255,255,255,.35)',
-              }}
-            >
-              <div style={{ display: 'block', height: '100%', width: `${item.progressPercent}%`, background: 'var(--accent)' }} />
-            </div>
-          )}
-        </div>
-        <div style={{ fontWeight: 700, marginTop: 9 }}>{item.title}</div>
+    <div className="ep-ml-card">
+      <Link href={href} className="ep-ml-link">
+        <div className="ep-ml-cover" role="img" aria-label={item.title} style={coverStyle(item.slug, item.cover)} />
+        <b style={{ fontSize: 12 }}>{item.title}</b>
         {!isCollection && (
-          <div style={{ fontSize: 12, color: 'var(--ink2)' }}>
-            {started ? `Reprendre · Ch. ${item.lastChapterNumber} / ${item.totalChapters}` : 'Pas commencé'}
-          </div>
+          <span style={{ fontSize: 10, color: 'var(--muted2)' }}>
+            {started ? `Ch. ${item.lastChapterNumber} sur ${item.totalChapters}` : 'Non commencé'}
+          </span>
         )}
       </Link>
-      <button
-        type="button"
-        onClick={() => onRemove(item.slug)}
-        aria-label="Retirer de ma liste"
-        className="ep-malist-remove"
-        style={{
-          position: 'absolute',
-          top: 9,
-          right: 9,
-          zIndex: 3,
-          width: 26,
-          height: 26,
-          borderRadius: '50%',
-          background: 'var(--card)',
-          border: '2px solid var(--ink)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-        }}
-      >
-        <XIcon size={13} />
-      </button>
+      <RemoveTag label="Retirer de ma liste" onClick={() => onRemove(item.slug)} />
     </div>
   );
 }

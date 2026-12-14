@@ -1,12 +1,8 @@
-// CS-5 — "/projet/[slug]/revision/[pageId]" route. Thin server shell; the client component gates on
-// the session and fetches the two-version review payload (mirrors the CS-4 editor shell pattern).
-import ReviewClient from '../../../../../components/revision/ReviewClient';
+// Studio 1D « Atelier » — "/projet/[slug]/revision/[pageId]". Thin server shell; the Studio layout
+// (StudioProject) owns the session gate + the workspace fetch, the Atelier draws one planche.
+import Atelier from '../../../../../components/studio/Atelier';
 
-export default async function RevisionPage({
-  params,
-}: {
-  params: Promise<{ slug: string; pageId: string }>;
-}) {
-  const { slug, pageId } = await params;
-  return <ReviewClient slug={slug} pageId={pageId} />;
+export default async function AtelierPage({ params }: { params: Promise<{ slug: string; pageId: string }> }) {
+  const { pageId } = await params;
+  return <Atelier pageId={pageId} />;
 }

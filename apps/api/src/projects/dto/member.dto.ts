@@ -1,6 +1,12 @@
 import { Type } from 'class-transformer';
 import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
-import type { GroupPermission, GroupRole, UpdateGroupMemberRequest, UpdateRevenueSplitRequest } from '@encre-et-plume/shared';
+import type {
+  GroupPermission,
+  GroupRole,
+  ProjectCreatorRole,
+  UpdateGroupMemberRequest,
+  UpdateRevenueSplitRequest,
+} from '@encre-et-plume/shared';
 import { GROUP_PERMISSIONS, GROUP_ROLES } from '@encre-et-plume/shared';
 
 // Shape validation only — the group rules (manage gate, last-leader invariant, exact member set,
@@ -15,6 +21,11 @@ export class UpdateGroupMemberDto implements UpdateGroupMemberRequest {
   @IsArray()
   @IsIn(GROUP_PERMISSIONS as unknown as string[], { each: true })
   permissions?: GroupPermission[];
+
+  // Vocabulary checked in the service (French 400) — a DTO @IsIn would answer in English.
+  @IsOptional()
+  @IsString()
+  creatorRole?: ProjectCreatorRole;
 }
 
 export class RevenueShareDto {

@@ -1,19 +1,21 @@
 'use client';
 
-// CS-1 — "Nouveau projet" wizard, a faithful replica of the prototype's data-page="creer" section
-// (proto 1747–1852): a 740px ink-bordered card, header + close icon, a clickable 3-dot step rail
-// (Type · Détails · Soutien), and the drawn footer. All three type cards are single-select:
-// Manga/Histoire walk this wizard and submit POST /projects (opens the new project's workspace); Illustration(s)
-// runs the real publish flow INLINE inside the same shell (the embedded PublishIllustrationForm,
-// split Détails / Soutien) and posts to /illustrations. Deep-link /creer?type=illustration (the
-// Galerie CTA) opens straight on the Illustration Détails step.
+// CS-1 — "Créer un projet" wizard, a replica of the redesign P16 « Créer un projet » (and, for the
+// Illustration branch, P18 « Publier une illustration »): the Anton page title, a white card with the
+// square-badge step rail (Type · Détails · Soutien), one step's section at a time, the surface2 footer
+// (« ‹ Retour · Étape N sur 3 · CTA »), and the 266px aside (« Selon le type » + « Aperçu de la fiche »,
+// or « Aperçu galerie » + « Différences » for an illustration).
+// Manga/Histoire walk this wizard and submit POST /projects (opens the new project's workspace);
+// Illustration(s) runs the real publish flow INLINE (the embedded PublishIllustrationForm, split
+// Détails / Soutien) and posts to /illustrations. /creer?type=illustration opens on its Détails step.
 //
-// On-brand substitutions (CLAUDE.md): no emojis — role glyphs use icons.tsx (PenNib/Brush); genre &
-// thèmes use the F-20 GenreChip + GenreSuggestInput (never free text). Induced deviations vs the raw
-// prototype (graded against plan §1): optional cover slot, the revenue-split rows are all adjustable
-// (the proto draws the last member as read-only "le reste"; we make every row a stepper so the 100 %
-// rule is user-controlled, per plan §4 / the story's "must total 100 %").
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+// Induced deviations (graded against these, not the raw frame): the frame stacks the three steps in one
+// card — the wizard shows one step at a time; « Configurer plus tard » (CS-1: skip Soutien, create now)
+// is kept next to the CTA; the Soutien fields (paliers / soutiens ponctuels / objectifs) stay on step 3
+// above the revenue split; every split row is a stepper so the 100 % rule is user-controlled; the
+// Histoire variant keeps Série / One Shot (the API has no Roman/Novella/Nouvelle format) and has no
+// « Longueur visée » (no such field); « Vous » has no role word (the session carries no creator role).
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   CATALOG_AUDIENCE_RATINGS,
@@ -30,29 +32,23 @@ import {
 } from '@encre-et-plume/shared';
 import { createProject, getActiveContest, getPartners } from '../../lib/api';
 import { useSession } from '../../lib/session';
-import { BrushIcon, PenNibIcon, CheckIcon, XIcon } from '../icons';
+import { CheckIcon, SearchIcon, XIcon } from '../icons';
 import GenreChip from '../GenreChip';
+import Parts from '../Parts';
 import GenreSuggestInput from '../GenreSuggestInput';
 import OnBrandSelect from '../form/OnBrandSelect';
 import HashtagChipsInput from '../form/HashtagChipsInput';
 import UploadControl from '../UploadControl';
-import { COVER_FRAME_HEIGHT } from '../../lib/cover';
 import SoutienFields, { EMPTY_SOUTIEN, soutienToRequest, type SoutienValue } from './SoutienFields';
 import PublishIllustrationForm, { type PublishIllustrationHandle } from './PublishIllustrationForm';
+import './creer.css';
 
 type Step = 1 | 2 | 3;
 type WizardType = ProjectType | 'illustration';
 type Member = { id: string; name: string; role: CreatorRole | null };
 
-const MANGA_STEPS: { n: Step; label: string }[] = [
-  { n: 1, label: 'Type' },
-  { n: 2, label: 'Détails' },
-  { n: 3, label: 'Soutien' },
-];
-// The Illustration branch embeds the real publish flow, split across the SAME Type·Détails·Soutien
-// rail as the manga branch (for consistency): Détails = the illustration form, Soutien = its Soutien
-// fields + the "Publier" submit.
-const ILLUS_STEPS: { n: Step; label: string }[] = [
+// Both branches walk the SAME Type · Détails · Soutien rail (P18 draws it with Type dimmed).
+const STEPS: { n: Step; label: string }[] = [
   { n: 1, label: 'Type' },
   { n: 2, label: 'Détails' },
   { n: 3, label: 'Soutien' },
@@ -65,83 +61,74 @@ function readInitialType(): WizardType {
   return t === 'illustration' || t === 'story' ? t : 'manga';
 }
 
-const VISIBILITIES: { value: ProjectVisibility; label: string }[] = [
-  { value: 'prive', label: 'Privé' },
-  { value: 'invitation', label: 'Sur invitation' },
-  { value: 'public', label: 'Public' },
+const VISIBILITIES: { value: ProjectVisibility; label: string; hint: string }[] = [
+  { value: 'prive', label: 'Privé', hint: 'Vous seul et les membres invités.' },
+  { value: 'invitation', label: 'Sur invitation', hint: 'Visible par lien, hors catalogue.' },
+  { value: 'public', label: 'Public', hint: 'Apparaît dans le catalogue dès la première publication.' },
 ];
 
-const sectionLabel: React.CSSProperties = { fontSize: 13, fontWeight: 700, margin: '0 0 8px' };
-const stepHeading: React.CSSProperties = {
-  fontSize: 12,
+// Redesign idiom: 10px tracked uppercase labels in --muted2, --surface2 fields, 4px radius.
+const eyebrow: React.CSSProperties = {
+  fontSize: 10,
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
   fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.05em',
-  margin: '18px 0 11px',
 };
+const eyebrowNote: React.CSSProperties = { fontWeight: 400, letterSpacing: 0, textTransform: 'none', color: 'var(--muted2)', marginLeft: '0.3em' };
+const asideEyebrow: React.CSSProperties = { ...eyebrow, letterSpacing: '.16em' };
+const field: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 };
+const ruled: React.CSSProperties = { borderTop: '1px solid var(--line)', paddingTop: 16 };
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  background: 'var(--surface2)',
+  borderRadius: 4,
   padding: '10px 12px',
-  fontSize: 14,
+  fontSize: 13,
   fontFamily: 'inherit',
-  background: 'var(--card)',
   color: 'var(--ink)',
   boxSizing: 'border-box',
 };
+// Toggle chip (Format, Public / Âge): selected = red with a check.
 const chip = (active: boolean): React.CSSProperties => ({
   display: 'inline-flex',
   alignItems: 'center',
   gap: 5,
-  background: active ? 'var(--accent)' : 'var(--card)',
-  color: active ? '#fff' : 'var(--ink2)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '6px 12px',
-  minHeight: 34,
-  fontSize: 13,
-  fontWeight: active ? 700 : 500,
+  fontSize: 12,
+  fontWeight: 700,
+  borderRadius: 4,
+  padding: '7px 12px',
+  border: `1px solid ${active ? 'var(--red)' : 'var(--line)'}`,
+  background: active ? 'var(--red)' : 'var(--surface)',
+  color: active ? '#fff' : 'var(--ink)',
   cursor: 'pointer',
   fontFamily: 'inherit',
 });
-// Layout-only base — colour comes from the .ep-btn-* class applied alongside at each call site
-// (.ep-btn-secondary for neutral footer buttons, .ep-btn-primary for the accent CTAs).
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 16px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-const stepBtn: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  cursor: 'pointer',
-  whiteSpace: 'nowrap',
-  background: 'none',
-  border: 'none',
-  fontSize: 13,
-  fontWeight: 700,
-  fontFamily: 'inherit',
-  color: 'var(--ink)',
-  padding: 0,
-};
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '7px 0 0' };
-
-function RoleGlyph({ role, size = 14 }: { role: CreatorRole | null; size?: number }) {
-  if (role === 'dessinateur') return <BrushIcon size={size} />;
-  return <PenNibIcon size={size} />;
-}
+// Small stepper buttons (− / ＋): colour from the shared intent class, size inline.
+const stepper: React.CSSProperties = { padding: '2px 9px', fontSize: 12, minWidth: 30, minHeight: 26, lineHeight: 1 };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: 0 };
+const halftone = (size: number): React.CSSProperties => ({
+  width: size,
+  height: size,
+  borderRadius: '50%',
+  flex: '0 0 auto',
+  backgroundColor: 'var(--chip)',
+  backgroundImage: 'radial-gradient(var(--ink) 1.4px,transparent 1.5px)',
+  backgroundSize: '5px 5px',
+  display: 'inline-block',
+});
 
 function roleLabel(role: CreatorRole | null): string {
-  if (role === 'dessinateur') return 'Dessinateur·rice';
-  if (role === 'scenariste') return 'Scénariste';
-  return 'Créateur·rice';
+  if (role === 'dessinateur') return 'Dessin';
+  if (role === 'scenariste') return 'Scénario';
+  return 'Création';
+}
+/** The split rows' short role word (« dessin », « scénario »). */
+function roleWord(role: CreatorRole | null): string | null {
+  if (role === 'dessinateur') return 'dessin';
+  if (role === 'scenariste') return 'scénario';
+  return null;
 }
 
 /** Even split rounded to 5-pt steps; the owner absorbs the remainder so the default totals 100 %. */
@@ -164,12 +151,13 @@ export default function NewProjectWizard() {
   const [step, setStep] = useState<Step>(initialType === 'illustration' ? 2 : 1);
   const [type, setType] = useState<WizardType>(initialType);
   const isIllus = type === 'illustration';
-  const steps = isIllus ? ILLUS_STEPS : MANGA_STEPS;
+  const isStory = type === 'story';
 
   // Illustration branch: the embedded form owns its submit; the wizard footer's "Publier" triggers it
-  // via this ref and mirrors the form's pending/busy status.
+  // via this ref and mirrors the form's pending/busy status (and its title, for the gallery preview).
   const illusRef = useRef<PublishIllustrationHandle>(null);
   const [illusStatus, setIllusStatus] = useState({ pending: false, uploadBusy: false });
+  const [illusTitle, setIllusTitle] = useState('');
 
   // Step 2
   const [title, setTitle] = useState('');
@@ -249,6 +237,9 @@ export default function NewProjectWizard() {
 
   const suggestions = results.filter((r) => r.userId !== owner.id && !invites.some((m) => m.id === r.userId));
 
+  // P16 « Histoire (illustrée) » variant: « Je recherche » only offers the drawing seat.
+  const seekingOut = isStory ? { ...seeking, scenariste: 0 } : seeking;
+
   function addInvite(p: PartnerCard) {
     setInvites((cur) => (cur.some((m) => m.id === p.userId) ? cur : [...cur, { id: p.userId, name: p.name, role: p.role }]));
     setQuery('');
@@ -264,8 +255,6 @@ export default function NewProjectWizard() {
   function bumpSplit(id: string, delta: number) {
     setSplit((cur) => ({ ...cur, [id]: Math.min(100, Math.max(0, (cur[id] ?? 0) + delta)) }));
   }
-
-  const close = useCallback(() => router.back(), [router]);
 
   function goNext() {
     if (step === 1) {
@@ -302,8 +291,8 @@ export default function NewProjectWizard() {
     if (genreId) body.genre = genreId;
     if (themeIds.length) body.themes = themeIds;
     if (invites.length) body.invites = invites.map((m) => m.id);
-    if (seeking.scenariste > 0 || seeking.dessinateur > 0) {
-      body.seeking = { scenariste: seeking.scenariste, dessinateur: seeking.dessinateur };
+    if (seekingOut.scenariste > 0 || seekingOut.dessinateur > 0) {
+      body.seeking = { scenariste: seekingOut.scenariste, dessinateur: seekingOut.dessinateur };
     }
     if (includeSoutien) {
       Object.assign(body, soutienToRequest(soutien));
@@ -335,114 +324,167 @@ export default function NewProjectWizard() {
   }
 
   const busy = pending || coverBusy;
+  const illusBusy = illusStatus.pending || illusStatus.uploadBusy;
+
+  // « Aperçu de la fiche »: live from the form (genre · format · public, and who the project seeks).
+  const seekingParts = [
+    seekingOut.scenariste > 0 && `${seekingOut.scenariste} scénariste${seekingOut.scenariste > 1 ? 's' : ''}`,
+    seekingOut.dessinateur > 0 && `${seekingOut.dessinateur} artiste${seekingOut.dessinateur > 1 ? 's' : ''} au dessin`,
+  ].filter(Boolean);
 
   return (
-    <div style={{ maxWidth: 740, margin: '0 auto', padding: '24px 20px' }}>
-      {/* Shell is a bounded flex column: header + step rail + footer pin, only the step body scrolls.
-         Height budget = viewport − the 68px sticky global Header − the wrapper's 24px top/bottom. */}
-      <div style={{ display: 'flex', flexDirection: 'column', maxHeight: 'calc(100dvh - 68px - 48px)', background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, overflow: 'hidden', boxShadow: '7px 7px 0 var(--shadow)' }}>
-        {/* Header */}
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', padding: '16px 20px', borderBottom: '3px solid var(--ink)' }}>
-          <h1 style={{ fontFamily: 'var(--font-display)', fontSize: 24, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
-            Nouveau projet
-          </h1>
-          <button type="button" onClick={close} aria-label="Fermer" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4 }}>
-            <XIcon size={18} />
-          </button>
-        </div>
+    <div className="np-page">
+      <div style={{ padding: '26px 0 14px' }}>
+        <h1 className="ep-page-title">{isIllus ? 'Publier une illustration' : 'Créer un projet'}</h1>
+      </div>
 
-        {/* Step rail */}
-        <nav aria-label="Étapes" style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 12, padding: '15px 20px', borderBottom: '2px solid var(--border)', background: 'var(--paper)' }}>
-          {steps.map((s, i) => (
-            <div key={s.n} style={{ display: 'contents' }}>
-              <button
-                type="button"
-                onClick={() => setStep(s.n)}
-                aria-current={step === s.n ? 'step' : undefined}
-                aria-label={`Étape ${s.n} : ${s.label}`}
-                style={stepBtn}
-              >
-                <span
-                  aria-hidden
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    width: 26,
-                    height: 26,
-                    border: '2px solid var(--ink)',
-                    borderRadius: '50%',
-                    background: step === s.n ? 'var(--accent)' : 'var(--card)',
-                    color: step === s.n ? '#fff' : 'var(--ink)',
-                    fontSize: 13,
-                  }}
-                >
-                  {s.n}
-                </span>
-                {s.label}
-              </button>
-              {i < steps.length - 1 && <span aria-hidden style={{ flex: 1, height: 2, background: 'var(--border)', minWidth: 14 }} />}
+      <div className="np-layout">
+        <div className="np-main" style={{ flex: 1, minWidth: 0, background: 'var(--surface)', borderRadius: 4, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          {/* Step rail — square badges; the active one is red. P18 dims « Type » (already chosen). */}
+          <nav aria-label="Étapes" className="np-steps" style={{ display: 'flex', alignItems: 'center', gap: 12, borderBottom: '1px solid var(--line)', background: 'var(--surface2)' }}>
+            {STEPS.map((s, i) => {
+              const active = step === s.n;
+              return (
+                <Fragment key={s.n}>
+                  <button
+                    type="button"
+                    onClick={() => setStep(s.n)}
+                    aria-current={active ? 'step' : undefined}
+                    aria-label={`Étape ${s.n} : ${s.label}`}
+                    className="np-tap"
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 9,
+                      flex: '0 0 auto',
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      cursor: 'pointer',
+                      fontFamily: 'inherit',
+                      color: 'var(--ink)',
+                      opacity: isIllus && s.n === 1 && !active ? 0.6 : 1,
+                    }}
+                  >
+                    <span
+                      aria-hidden
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: 4,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: active ? 'var(--red)' : 'var(--surface)',
+                        color: active ? '#fff' : 'var(--ink)',
+                        border: `1px solid ${active ? 'var(--red)' : 'var(--line)'}`,
+                        boxSizing: 'border-box',
+                      }}
+                    >
+                      {s.n}
+                    </span>
+                    <b style={{ fontSize: 13, color: active ? 'var(--ink)' : 'var(--muted)' }}>{s.label}</b>
+                  </button>
+                  {i < STEPS.length - 1 && <span aria-hidden style={{ flex: '1 1 auto', height: 1, background: 'var(--line)', minWidth: 14 }} />}
+                </Fragment>
+              );
+            })}
+          </nav>
+
+          {isIllus && step >= 2 && (
+            <div style={{ padding: '9px 20px', background: 'var(--surface2)', borderBottom: '1px solid var(--line)', fontSize: 11, color: 'var(--muted2)' }}>
+              Le parcours démarre à l&apos;étape 2 : le type est déjà choisi.
             </div>
-          ))}
-        </nav>
+          )}
 
-        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '20px 20px 22px' }}>
-          {/* ── STEP 1 · TYPE ────────────────────────────────────────────── */}
+          {/* ── STEP 1 · TYPE ────────────────────────────────────────────────── */}
           {step === 1 && (
-            <>
-              <div style={stepHeading}>1 · TYPE DE PROJET</div>
+            <section style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={eyebrow}>
+                <Parts lead items={['Étape 1', 'Que créez-vous ?']} />
+              </div>
               <TypeCards type={type} onManga={() => setType('manga')} onStory={() => setType('story')} onIllustration={() => setType('illustration')} />
-            </>
+              <div style={{ fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>
+                Le type fixe le studio : planches et chemin de fer pour un manga, chapitres de texte pour une histoire, grille d&apos;images pour une illustration. Il n&apos;est plus modifiable ensuite.
+              </div>
+            </section>
           )}
 
           {/* ── ILLUSTRATION BRANCH · the real publish flow, split Détails / Soutien ──
-             One persistent instance across steps 2↔3 (kept mounted so its state survives the
-             step switch); `section` toggles which part shows. */}
+             One persistent instance across steps 2↔3 (kept mounted so its state survives the step
+             switch); `section` toggles which part shows. */}
           {isIllus && step >= 2 && (
-            <>
-              <div style={stepHeading}>{step === 3 ? '3 · SOUTIEN · optionnel' : '2 · DÉTAILS'}</div>
+            <section style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {step === 3 && (
+                <>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>
+                    Soutien <span style={{ color: 'var(--red-text)', fontWeight: 400, marginLeft: '0.3em' }}>optionnel</span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.55 }}>
+                    Une illustration publiée seule n&apos;a pas de partage de revenus : vous en êtes l&apos;unique artiste.
+                  </div>
+                </>
+              )}
               <PublishIllustrationForm
                 ref={illusRef}
                 embedded
                 hideSubmit
                 section={step === 3 ? 'soutien' : 'details'}
                 onStatusChange={setIllusStatus}
+                onTitleChange={setIllusTitle}
               />
-            </>
+            </section>
           )}
 
-          {/* ── STEP 2 · DÉTAILS (manga / histoire) ──────────────────────── */}
+          {/* ── STEP 2 · DÉTAILS (manga / histoire) ─────────────────────────────── */}
           {step === 2 && !isIllus && (
-            <>
-              <div style={stepHeading}>2 · DÉTAILS</div>
-
-              <div style={{ marginBottom: 14 }}>
-                <label htmlFor="np-title" style={sectionLabel}>
-                  Titre du projet
-                </label>
-                <input
-                  id="np-title"
-                  value={title}
-                  onChange={(e) => {
-                    setTitle(e.target.value);
-                    if (titleError) setTitleError(null);
-                  }}
-                  maxLength={120}
-                  placeholder="Titre du projet…"
-                  aria-label="Titre du projet"
-                  aria-invalid={!!titleError}
-                  style={inputStyle}
-                />
-                {titleError && (
-                  <p role="alert" style={errText}>
-                    {titleError}
-                  </p>
-                )}
+            <section style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div style={eyebrow}>
+                <Parts lead items={['Étape 2', 'Détails']} />
               </div>
 
-              <div style={{ marginBottom: 14 }}>
-                <label htmlFor="np-synopsis" style={sectionLabel}>
-                  Synopsis
+              <div className="np-pair">
+                <div style={field}>
+                  <label htmlFor="np-title" style={eyebrow}>
+                    Titre
+                  </label>
+                  <input
+                    id="np-title"
+                    value={title}
+                    onChange={(e) => {
+                      setTitle(e.target.value);
+                      if (titleError) setTitleError(null);
+                    }}
+                    maxLength={120}
+                    placeholder="Titre du projet…"
+                    aria-label="Titre du projet"
+                    aria-invalid={!!titleError}
+                    style={{ ...inputStyle, borderColor: titleError ? 'var(--red)' : 'var(--line)' }}
+                  />
+                  {titleError && (
+                    <p role="alert" style={errText}>
+                      {titleError}
+                    </p>
+                  )}
+                </div>
+                <div style={field}>
+                  <div style={eyebrow}>Format</div>
+                  <div role="group" aria-label="Format" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                    <button type="button" className="np-tap" aria-pressed={format === 'serie'} onClick={() => setFormat('serie')} style={chip(format === 'serie')}>
+                      Série{format === 'serie' && <CheckIcon size={12} />}
+                    </button>
+                    <button type="button" className="np-tap" aria-pressed={format === 'oneshot'} onClick={() => setFormat('oneshot')} style={chip(format === 'oneshot')}>
+                      One Shot{format === 'oneshot' && <CheckIcon size={12} />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style={field}>
+                <label htmlFor="np-synopsis" style={eyebrow}>
+                  Résumé
                 </label>
                 <textarea
                   id="np-synopsis"
@@ -450,55 +492,51 @@ export default function NewProjectWizard() {
                   onChange={(e) => setSynopsis(e.target.value)}
                   maxLength={2000}
                   placeholder="Résumez votre œuvre en quelques phrases…"
-                  style={{ ...inputStyle, height: 92, resize: 'vertical', lineHeight: 1.6 }}
+                  style={{ ...inputStyle, padding: 11, minHeight: 78, resize: 'vertical', lineHeight: 1.6 }}
                 />
               </div>
 
-              <div style={{ marginBottom: 16 }}>
-                <span style={sectionLabel} id="np-hashtags-label">
-                  Hashtags <span style={{ fontWeight: 500, color: 'var(--ink2)' }}>· séparés par un espace</span>
-                </span>
-                <HashtagChipsInput value={hashtags} onChange={setHashtags} ariaLabel="Hashtags" placeholder="thriller noir urbain" />
-              </div>
-
-              <div style={{ display: 'flex', gap: 26, flexWrap: 'wrap', marginBottom: 16, alignItems: 'flex-start' }}>
-                <div>
-                  <div style={sectionLabel}>Format</div>
-                  <div role="group" aria-label="Format" style={{ display: 'flex', gap: 7 }}>
-                    <button type="button" aria-pressed={format === 'serie'} onClick={() => setFormat('serie')} style={chip(format === 'serie')}>
-                      Série{format === 'serie' && <CheckIcon size={13} />}
-                    </button>
-                    <button type="button" aria-pressed={format === 'oneshot'} onClick={() => setFormat('oneshot')} style={chip(format === 'oneshot')}>
-                      One Shot{format === 'oneshot' && <CheckIcon size={13} />}
-                    </button>
-                  </div>
+              <div className="np-pair">
+                <div style={field}>
+                  <span style={eyebrow} id="np-hashtags-label">
+                    Hashtags <span style={eyebrowNote}>séparés par un espace</span>
+                  </span>
+                  <HashtagChipsInput value={hashtags} onChange={setHashtags} ariaLabel="Hashtags" placeholder="thriller noir urbain" />
                 </div>
-                <div style={{ flex: 1, minWidth: 220 }}>
-                  <label htmlFor="np-contest" style={sectionLabel}>
-                    Lier à un concours
-                  </label>
-                  <OnBrandSelect id="np-contest" value={contestId} onChange={(e) => setContestId(e.target.value)} aria-label="Lier à un concours" disabled={contestLoading}>
-                    <option value="">Aucun concours</option>
-                    {contest && (
-                      <option value={contest.id}>
-                        {contest.category} · {contest.title}
-                      </option>
-                    )}
-                  </OnBrandSelect>
-                  {!contestLoading && !contest && <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '6px 0 0' }}>Aucun concours ouvert</p>}
+                <div style={field}>
+                  <div style={eyebrow}>Concours</div>
+                  {!contestLoading && !contest ? (
+                    <div style={{ ...inputStyle, color: 'var(--muted2)' }}>
+                      Aucun concours ouvert
+                    </div>
+                  ) : (
+                    <OnBrandSelect
+                      id="np-contest"
+                      value={contestId}
+                      onChange={(e) => setContestId(e.target.value)}
+                      aria-label="Lier à un concours"
+                      disabled={contestLoading}
+                      style={{ background: 'var(--surface2)', padding: '10px 12px', fontSize: 13, fontWeight: 400 }}
+                    >
+                      <option value="">Aucun concours</option>
+                      {contest && (
+                        <option value={contest.id}>
+                          {`${contest.category} : ${contest.title}`}
+                        </option>
+                      )}
+                    </OnBrandSelect>
+                  )}
                 </div>
               </div>
 
-              {/* Genres — one F-20 multi-select; the first chip is the primary genre (the badge).
-                 Label is a block <div> (like "Public / Âge") so its marginBottom actually applies —
-                 an inline <span> silently drops the vertical margin, which made the gap look off. */}
-              <div style={{ marginBottom: 16 }}>
-                <div style={sectionLabel} id="np-genres-label">
-                  Genres <span style={{ fontWeight: 500, color: 'var(--ink2)' }}>· le 1ᵉʳ = genre principal</span>
+              {/* Genres — one F-20 multi-select; the first chip (red) is the primary genre. */}
+              <div style={field}>
+                <div style={eyebrow} id="np-genres-label">
+                  Genres <span style={eyebrowNote}>le 1ᵉʳ = genre principal</span>
                 </div>
                 <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {genres.map((g) => (
-                    <GenreChip key={g} label={g} onRemove={() => setGenres((cur) => cur.filter((x) => x !== g))} />
+                  {genres.map((g, i) => (
+                    <GenreChip key={g} label={g} primary={i === 0} onRemove={() => setGenres((cur) => cur.filter((x) => x !== g))} />
                   ))}
                   <GenreSuggestInput
                     key={genres.length}
@@ -511,320 +549,322 @@ export default function NewProjectWizard() {
                 </div>
               </div>
 
-              {/* Public / Âge */}
-              <div style={{ marginBottom: 16 }}>
-                <div style={sectionLabel}>Public / Âge</div>
+              <div style={field}>
+                <div style={eyebrow}>Public / Âge</div>
                 <div role="group" aria-label="Public / Âge" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                   {CATALOG_AUDIENCE_RATINGS.map((r) => (
-                    <button key={r} type="button" aria-pressed={audience === r} onClick={() => setAudience(r)} style={chip(audience === r)}>
+                    <button key={r} type="button" className="np-tap" aria-pressed={audience === r} onClick={() => setAudience(r)} style={chip(audience === r)}>
                       {r}
-                      {audience === r && <CheckIcon size={13} />}
+                      {audience === r && <CheckIcon size={12} />}
                     </button>
                   ))}
                 </div>
               </div>
 
-              {/* Membres & invitations */}
-              <div style={{ marginBottom: 18 }}>
-                <div style={sectionLabel}>Membres &amp; invitations</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                  <span style={memberPill}>
-                    <span aria-hidden style={avatarDisc(22)} />
-                    Vous
-                    <PenNibIcon size={13} />
-                  </span>
-                  {invites.map((m) => (
-                    <span key={m.id} style={memberPill}>
-                      <span aria-hidden style={avatarDisc(22)} />
-                      {m.name}
-                      <RoleGlyph role={m.role} size={13} />
-                      <button type="button" aria-label={`Retirer ${m.name}`} onClick={() => removeInvite(m.id)} style={{ display: 'inline-flex', alignItems: 'center', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: '2px 4px', minHeight: 28, fontFamily: 'inherit' }}>
-                        <XIcon size={13} />
-                      </button>
-                    </span>
-                  ))}
+              {/* Je recherche | Visibilité */}
+              <div className="np-pair" style={ruled}>
+                <div style={{ ...field, gap: 8 }}>
+                  <div style={eyebrow}>Je recherche</div>
+                  <div role="group" aria-label="Je recherche" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {!isStory && (
+                      <SeekingRow icon="scenariste" label="Scénario" aria="scénaristes" value={seeking.scenariste} onDec={() => bumpSeeking('scenariste', -1)} onInc={() => bumpSeeking('scenariste', 1)} />
+                    )}
+                    <SeekingRow icon="dessinateur" label="Dessin" aria="personnes au dessin" value={seeking.dessinateur} onDec={() => bumpSeeking('dessinateur', -1)} onInc={() => bumpSeeking('dessinateur', 1)} />
+                  </div>
                 </div>
-                <div style={{ border: '2px solid var(--ink)', borderRadius: 8, overflow: 'hidden' }}>
+                <div style={{ ...field, gap: 8 }}>
+                  <div style={eyebrow} id="np-visibility-label">
+                    Visibilité
+                  </div>
+                  <div role="radiogroup" aria-labelledby="np-visibility-label" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    {VISIBILITIES.map((v) => {
+                      const on = visibility === v.value;
+                      return (
+                        <button
+                          key={v.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={on}
+                          aria-label={v.label}
+                          aria-describedby={`np-vis-${v.value}`}
+                          onClick={() => setVisibility(v.value)}
+                          className="np-tap"
+                          style={{ display: 'flex', alignItems: 'flex-start', gap: 9, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, color: 'var(--ink)', padding: 0, textAlign: 'left' }}
+                        >
+                          <span
+                            aria-hidden
+                            style={{ width: 14, height: 14, borderRadius: '50%', flex: '0 0 auto', marginTop: 2, boxSizing: 'border-box', border: `1px solid ${on ? 'var(--red)' : 'var(--line)'}`, background: on ? 'var(--red)' : 'transparent' }}
+                          />
+                          <span style={{ minWidth: 0 }}>
+                            <b>{v.label}</b>
+                            <br />
+                            <span id={`np-vis-${v.value}`} style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                              {v.hint}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Inviter des membres */}
+              <div style={{ ...field, gap: 8, ...ruled }}>
+                <div style={eyebrow}>Inviter des membres</div>
+                {invites.length > 0 && (
+                  <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                    {invites.map((m) => (
+                      <span key={m.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 7, border: '1px solid var(--ink)', borderRadius: 4, padding: '3px 4px 3px 9px', fontSize: 12, fontWeight: 700 }}>
+                        <span aria-hidden style={halftone(20)} />
+                        {m.name}
+                        <button
+                          type="button"
+                          aria-label={`Retirer ${m.name}`}
+                          onClick={() => removeInvite(m.id)}
+                          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4, minWidth: 24, minHeight: 24 }}
+                        >
+                          <XIcon size={12} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div style={{ position: 'relative' }}>
+                  <span aria-hidden style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: 'var(--muted2)', display: 'inline-flex' }}>
+                    <SearchIcon size={13} />
+                  </span>
                   <input
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="⌕ Inviter par nom, rôle ou genre…"
+                    placeholder="Inviter par nom, rôle ou genre…"
                     aria-label="Inviter par nom, rôle ou genre"
-                    style={{ ...inputStyle, border: 'none', borderRadius: 0, borderBottom: '2px solid var(--border)', background: 'var(--paper)', fontSize: 13 }}
+                    style={{ ...inputStyle, paddingLeft: 32 }}
                   />
-                  {/* Hint under the searchbar: matching partners appear here as you type. */}
-                  {!query.trim() && (
-                    <div style={{ padding: '9px 11px', fontSize: 12, color: 'var(--ink2)', fontStyle: 'italic' }}>
-                      Les partenaires correspondants s’afficheront ici.
-                    </div>
-                  )}
-                  {query.trim() && (
-                    <div>
-                      {searchLoading && <div style={{ padding: '9px 11px', fontSize: 13, color: 'var(--ink2)' }}>Recherche…</div>}
-                      {!searchLoading && suggestions.length === 0 && <div style={{ padding: '9px 11px', fontSize: 13, color: 'var(--ink2)' }}>Aucun résultat</div>}
-                      {suggestions.map((p) => (
-                        <div key={p.userId} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '9px 11px', borderBottom: '1.5px solid var(--border)' }}>
-                          <span aria-hidden style={avatarDisc(28)} />
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <b style={{ fontSize: 13 }}>{p.name}</b>{' '}
-                            <span style={{ fontSize: 11, color: 'var(--ink2)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                              <RoleGlyph role={p.role} size={11} />
-                              {roleLabel(p.role)}
-                              {p.genreTags[0] ? ` · ${p.genreTags[0]}` : ''}
-                            </span>
-                          </div>
-                          <button type="button" onClick={() => addInvite(p)} aria-label={`Ajouter ${p.name}`} className="ep-btn-primary" style={{ ...footerBtn, padding: '4px 11px', minHeight: 36, fontSize: 12 }}>
-                            ＋ Ajouter
-                          </button>
+                </div>
+                {/* Matching partners list under the search (in the flow — not a floating layer). */}
+                {query.trim() && (
+                  <div style={{ border: '1px solid var(--line)', borderRadius: 4, overflow: 'hidden' }}>
+                    {searchLoading && <div style={{ padding: '9px 11px', fontSize: 12, color: 'var(--muted2)' }}>Recherche…</div>}
+                    {!searchLoading && suggestions.length === 0 && <div style={{ padding: '9px 11px', fontSize: 12, color: 'var(--muted2)' }}>Aucun résultat</div>}
+                    {suggestions.map((p, i) => (
+                      <div key={p.userId} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 11px', borderTop: i > 0 ? '1px solid var(--line)' : 'none' }}>
+                        <span aria-hidden style={halftone(28)} />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <b style={{ fontSize: 13 }}>{p.name}</b>{' '}
+                          <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                            <Parts items={[roleLabel(p.role), p.genreTags[0]]} />
+                          </span>
                         </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Je recherche + Visibilité */}
-              <div style={{ display: 'flex', gap: 34, flexWrap: 'wrap', alignItems: 'flex-start', marginBottom: 16 }}>
-                <div style={{ minWidth: 250 }}>
-                  <div style={sectionLabel}>Je recherche</div>
-                  <div role="group" aria-label="Je recherche" style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 13, fontWeight: 500 }}>
-                    <SeekingRow icon="scenariste" label="Scénariste(s)" aria="scénaristes" value={seeking.scenariste} onDec={() => bumpSeeking('scenariste', -1)} onInc={() => bumpSeeking('scenariste', 1)} />
-                    <SeekingRow icon="dessinateur" label="Dessinateur·rice(s)" aria="dessinateur·rices" value={seeking.dessinateur} onDec={() => bumpSeeking('dessinateur', -1)} onInc={() => bumpSeeking('dessinateur', 1)} />
-                  </div>
-                </div>
-                <div>
-                  <div style={sectionLabel}>Visibilité</div>
-                  <div role="radiogroup" aria-label="Visibilité" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {VISIBILITIES.map((v) => (
-                      <button
-                        key={v.value}
-                        type="button"
-                        role="radio"
-                        aria-checked={visibility === v.value}
-                        onClick={() => setVisibility(v.value)}
-                        style={{ display: 'flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit', fontSize: 14, fontWeight: 500, color: 'var(--ink)', padding: '2px 0', minHeight: 28, textAlign: 'left' }}
-                      >
-                        <span aria-hidden>{visibility === v.value ? '●' : '○'}</span>
-                        {v.label}
-                      </button>
+                        <button type="button" onClick={() => addInvite(p)} aria-label={`Ajouter ${p.name}`} className="ep-btn-primary np-tap" style={{ padding: '6px 11px', fontSize: 12 }}>
+                          ＋ Ajouter
+                        </button>
+                      </div>
                     ))}
                   </div>
-                </div>
+                )}
               </div>
 
-              {/* Couverture · optionnel (induced, F-10) */}
-              <div>
-                <div style={sectionLabel}>
-                  Couverture <span style={{ fontWeight: 500, color: 'var(--ink2)' }}>· optionnel</span>
+              {/* Couverture · optionnel (F-10) */}
+              <div style={{ ...field, gap: 8, ...ruled }}>
+                <div style={eyebrow}>
+                  Couverture <span style={eyebrowNote}>optionnel</span>
                 </div>
-                <UploadControl kind="cover" label="Déposez la couverture" frameHeight={COVER_FRAME_HEIGHT} onBusyChange={setCoverBusy} onUploaded={(m: MediaResponse) => setCoverMediaId(m.id)} />
+                <UploadControl kind="cover" label="Déposez la couverture" hideLabel onBusyChange={setCoverBusy} onUploaded={(m: MediaResponse) => setCoverMediaId(m.id)} />
               </div>
-            </>
+            </section>
           )}
 
-          {/* ── STEP 3 · SOUTIEN (manga / histoire — includes revenue split) ─ */}
+          {/* ── STEP 3 · SOUTIEN (manga / histoire — includes the revenue split) ── */}
           {!isIllus && step === 3 && (
-            <>
-              <div style={stepHeading}>
-                3 · SOUTIEN — PALIERS &amp; PARTAGE DES REVENUS{' '}
-                <span style={{ fontWeight: 500, color: 'var(--accent)', textTransform: 'none', letterSpacing: 0 }}>· optionnel</span>
+            <section style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <div style={eyebrow}>
+                <Parts lead items={['Étape 3', 'Soutien']} /> <span style={{ ...eyebrowNote, color: 'var(--red-text)' }}>optionnel</span>
               </div>
-              <p style={{ fontSize: 13, color: 'var(--ink2)', margin: '0 0 15px', lineHeight: 1.5 }}>
-                Les lecteur·rices soutiennent <b style={{ color: 'var(--ink)' }}>le projet</b> (abonnement mensuel ou don ponctuel). Les revenus sont ensuite répartis automatiquement entre les membres, selon les parts définies ci-dessous.
-              </p>
+              <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.55 }}>
+                Le lectorat soutient <b style={{ color: 'var(--ink)' }}>le projet</b>, par abonnement mensuel ou don ponctuel. Les revenus sont ensuite répartis automatiquement entre les membres, selon les parts définies ci-dessous.
+              </div>
 
               <SoutienFields value={soutien} onChange={setSoutien} />
 
-              {/* Partage des revenus */}
-              <div style={{ marginTop: 20 }}>
-                <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 3 }}>
-                  Partage des revenus <span style={{ fontWeight: 500, color: 'var(--ink2)' }}>· doit totaliser 100 %</span>
+              <div style={eyebrow}>
+                Partage des revenus <span style={eyebrowNote}>doit totaliser 100 %</span>
+              </div>
+              <div role="group" aria-label="Partage des revenus, doit totaliser 100 %" style={{ border: '1px solid var(--line)', borderRadius: 4, overflow: 'hidden' }}>
+                {members.map((m, i) => (
+                  <div key={m.id} className="np-split-row" style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 13px', borderBottom: i < members.length - 1 ? '1px solid var(--line)' : 'none' }}>
+                    <span aria-hidden style={halftone(30)} />
+                    <span style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                        <b style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name}</b>
+                        {roleWord(m.role) && <span style={{ fontSize: 11, color: 'var(--muted2)' }}>{roleWord(m.role)}</span>}
+                      </span>
+                      <span aria-hidden style={{ height: 7, background: 'var(--line)', borderRadius: 4, display: 'block' }}>
+                        <span style={{ display: 'block', height: '100%', width: `${split[m.id] ?? 0}%`, background: 'var(--red)', borderRadius: 4 }} />
+                      </span>
+                    </span>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 9, flex: '0 0 auto' }}>
+                      <button type="button" aria-label={`Diminuer la part de ${m.name}`} disabled={members.length <= 1} onClick={() => bumpSplit(m.id, -5)} className="ep-btn-secondary np-tap" style={stepper}>
+                        −
+                      </button>
+                      <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, minWidth: 52, textAlign: 'center' }}>{split[m.id] ?? 0} %</b>
+                      <button type="button" aria-label={`Augmenter la part de ${m.name}`} disabled={members.length <= 1} onClick={() => bumpSplit(m.id, 5)} className="ep-btn-primary np-tap" style={stepper}>
+                        ＋
+                      </button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {!splitValid && (
+                <p role="alert" style={errText}>
+                  Le partage des revenus doit totaliser 100 % (actuellement {splitTotal} %).
+                </p>
+              )}
+              <div style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                Par pas de 5 %. Total actuel : <b style={{ color: 'var(--ink)' }}>{splitTotal} %</b>. Les parts restent modifiables plus tard, avec l&apos;accord des membres concernés.
+              </div>
+            </section>
+          )}
+
+          {serverError && (
+            <p role="alert" style={{ ...errText, padding: '0 20px 16px' }}>
+              {serverError}
+            </p>
+          )}
+
+          {/* Footer — « ‹ Retour · Étape N sur 3 · CTA ». */}
+          <div style={{ padding: '15px 20px', borderTop: '1px solid var(--line)', background: 'var(--surface2)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            {step > 1 && (
+              <button type="button" onClick={goBack} className="ep-btn-secondary" style={{ fontSize: 12, padding: '10px 15px', minHeight: 44 }}>
+                ‹ Retour
+              </button>
+            )}
+            <div style={{ flex: 1, minWidth: 8 }} />
+            <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>Étape {step} sur 3</span>
+            {!isIllus && step >= 2 && (
+              <button type="button" onClick={() => void submit(false)} disabled={busy} className="ep-btn-secondary" style={{ fontSize: 12, padding: '10px 15px', minHeight: 44 }}>
+                Configurer plus tard
+              </button>
+            )}
+            {(step === 1 || step === 2) && (
+              <button type="button" onClick={goNext} className="ep-btn-primary" style={{ fontSize: 12, padding: '11px 18px', minHeight: 44 }}>
+                Continuer
+              </button>
+            )}
+            {!isIllus && step === 3 && (
+              <button type="button" onClick={() => void submit(true)} disabled={busy || !splitValid} className="ep-btn-primary" style={{ fontSize: 12, padding: '11px 18px', minHeight: 44 }}>
+                {pending ? 'Création…' : 'Créer le projet'}
+              </button>
+            )}
+            {isIllus && step === 3 && (
+              <button type="button" onClick={() => illusRef.current?.submit()} disabled={illusBusy} className="ep-btn-primary" style={{ fontSize: 12, padding: '11px 18px', minHeight: 44 }}>
+                {illusStatus.pending ? 'Publication…' : 'Publier'}
+              </button>
+            )}
+          </div>
+        </div>
+
+        <aside className="np-aside">
+          {isIllus ? (
+            <>
+              <div style={{ background: 'var(--surface)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div style={asideEyebrow}>Aperçu galerie</div>
+                <div aria-hidden className="ep-hatch" style={{ aspectRatio: '1' }} />
+                <div style={{ fontSize: 12, color: 'var(--muted2)', overflowWrap: 'anywhere' }}>
+                  <b style={{ color: 'var(--ink)', fontSize: 13, display: 'block' }}>{illusTitle.trim() || 'Sans titre'}</b>
+                  {account?.displayName}
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 11 }}>
-                  Chaque membre retrouve automatiquement sa part sur son tableau de bord Revenus.
+              </div>
+              <div style={{ background: 'var(--bar)', color: 'var(--bar-text)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ ...asideEyebrow, color: 'var(--red-text)' }}>Différences</div>
+                <div style={{ fontSize: 12, lineHeight: 1.5, color: 'var(--bar-muted)' }}>
+                  Pas de format, pas de chemin de fer, pas de partage de revenus. L&apos;illustration part directement dans la galerie et sur votre profil.
                 </div>
-                <div role="group" aria-label="Partage des revenus · doit totaliser 100 %" style={{ border: '2px solid var(--ink)', borderRadius: 8, overflow: 'hidden' }}>
-                  {members.map((m, i) => (
-                    <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 11, padding: '12px 13px', borderBottom: i < members.length - 1 ? '2px solid var(--border)' : 'none' }}>
-                      <span aria-hidden style={avatarDisc(38)} />
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <b style={{ fontSize: 14 }}>{m.name}</b>
-                          <span style={{ fontSize: 12, color: 'var(--ink2)', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <RoleGlyph role={m.role} size={12} />
-                            {roleLabel(m.role)}
-                          </span>
-                        </div>
-                        <div style={{ height: 8, marginTop: 7, border: '2px solid var(--ink)', borderRadius: 5, overflow: 'hidden', background: 'var(--paper)' }}>
-                          <div style={{ height: '100%', background: 'var(--accent)', width: `${split[m.id] ?? 0}%` }} />
-                        </div>
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 'none' }}>
-                        <button type="button" aria-label={`Diminuer la part de ${m.name}`} disabled={members.length <= 1} onClick={() => bumpSplit(m.id, -5)} style={{ ...stepperBtn, background: 'var(--card)' }}>
-                          −
-                        </button>
-                        <b style={{ fontFamily: 'var(--font-display)', fontSize: 22, minWidth: 58, textAlign: 'center' }}>{split[m.id] ?? 0} %</b>
-                        <button type="button" aria-label={`Augmenter la part de ${m.name}`} disabled={members.length <= 1} onClick={() => bumpSplit(m.id, 5)} style={{ ...stepperBtn, background: 'var(--accent)', color: '#fff' }}>
-                          ＋
-                        </button>
-                      </div>
-                    </div>
-                  ))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div style={{ background: 'var(--bar)', color: 'var(--bar-text)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 11 }}>
+                <div style={{ ...asideEyebrow, color: 'var(--red-text)' }}>Selon le type</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 11, fontSize: 12, lineHeight: 1.45, color: 'var(--bar-muted)' }}>
+                  <div>
+                    <b style={{ color: 'var(--bar-text)' }}>Manga</b>
+                    <br />
+                    Trois étapes. Le studio ouvre sur le chemin de fer.
+                  </div>
+                  <div>
+                    <b style={{ color: 'var(--bar-text)' }}>Histoire illustrée</b>
+                    <br />
+                    Trois étapes. Le studio ouvre sur l&apos;éditeur de texte, sans planches.
+                  </div>
+                  <div>
+                    <b style={{ color: 'var(--bar-text)' }}>Illustration(s)</b>
+                    <br />
+                    Mêmes trois étapes, mais le parcours démarre à Détails ; pas de format ni de chemin de fer.
+                  </div>
                 </div>
-                {!splitValid && (
-                  <p role="alert" style={errText}>
-                    Le partage des revenus doit totaliser 100 % (actuellement {splitTotal} %).
-                  </p>
-                )}
-                <div style={{ fontSize: 12, color: 'var(--ink2)', marginTop: 9 }}>
-                  Modifiable plus tard dans les paramètres du projet, avec l’accord de tous les membres.
+              </div>
+              <div style={{ background: 'var(--surface)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={asideEyebrow}>Aperçu de la fiche</div>
+                <div style={{ display: 'flex', gap: 11, alignItems: 'flex-start' }}>
+                  <span aria-hidden className="ep-hatch" style={{ width: 48, height: 64, flex: '0 0 auto' }} />
+                  <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <b style={{ fontSize: 13, color: title.trim() ? 'var(--ink)' : 'var(--muted2)', overflowWrap: 'anywhere' }}>{title.trim() || 'Sans titre'}</b>
+                    <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
+                      <Parts peers items={[genres[0], format === 'serie' ? 'Série' : 'One Shot', audience]} />
+                    </span>
+                    {seekingParts.length > 0 && (
+                      <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>Cherche {seekingParts.join(', ')}</span>
+                    )}
+                  </span>
                 </div>
               </div>
             </>
           )}
-
-          {serverError && (
-            <p role="alert" style={{ ...errText, marginTop: 14 }}>
-              {serverError}
-            </p>
-          )}
-        </div>
-
-        {/* Footer */}
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 10, padding: '15px 20px', borderTop: '3px solid var(--ink)', background: 'var(--paper)', flexWrap: 'wrap' }}>
-          {step > 1 && (
-            <button type="button" onClick={goBack} className="ep-btn-secondary" style={footerBtn}>
-              ← Retour
-            </button>
-          )}
-          <button type="button" onClick={() => router.push('/projets')} className="ep-btn-secondary" style={footerBtn}>
-            Annuler
-          </button>
-          <div style={{ flex: 1, minWidth: 8 }} />
-          {!isIllus && step >= 2 && (
-            <button type="button" onClick={() => void submit(false)} disabled={busy} className="ep-btn-secondary" style={{ ...footerBtn, opacity: busy ? 0.6 : 1 }}>
-              Configurer plus tard
-            </button>
-          )}
-          {/* Continuer advances both branches through Type → Détails → Soutien. On step 3 the manga
-             branch shows "Créer le projet" and the illustration branch's embedded form owns "Publier". */}
-          {(step === 1 || step === 2) && (
-            <button type="button" onClick={goNext} className="ep-btn-primary" style={footerBtn}>
-              Continuer →
-            </button>
-          )}
-          {!isIllus && step === 3 && (
-            <button type="button" onClick={() => void submit(true)} disabled={busy || !splitValid} className="ep-btn-primary" style={{ ...footerBtn, opacity: busy || !splitValid ? 0.6 : 1 }}>
-              {pending ? 'Création…' : 'Créer le projet'}
-            </button>
-          )}
-          {isIllus && step === 3 && (
-            <button
-              type="button"
-              onClick={() => illusRef.current?.submit()}
-              disabled={illusStatus.pending || illusStatus.uploadBusy}
-              className="ep-btn-primary"
-              style={{ ...footerBtn, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, opacity: illusStatus.pending || illusStatus.uploadBusy ? 0.6 : 1 }}
-            >
-              {illusStatus.pending ? (
-                'Publication…'
-              ) : (
-                <>
-                  <CheckIcon size={14} />
-                  Publier
-                </>
-              )}
-            </button>
-          )}
-        </div>
+        </aside>
       </div>
     </div>
   );
 }
 
-const memberPill: React.CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 6,
-  background: 'var(--paper)',
-  border: '2px solid var(--ink)',
-  borderRadius: 999,
-  padding: '3px 11px 3px 3px',
-  fontSize: 13,
-  fontWeight: 700,
-};
-const stepperBtn: React.CSSProperties = {
-  width: 26,
-  height: 26,
-  minWidth: 26,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
-  fontWeight: 700,
-  fontFamily: 'inherit',
-  color: 'var(--ink)',
-};
-function avatarDisc(size: number): React.CSSProperties {
-  return {
-    width: size,
-    height: size,
-    borderRadius: '50%',
-    border: '2px solid var(--ink)',
-    flex: 'none',
-    backgroundColor: 'var(--tone)',
-    backgroundImage: 'radial-gradient(var(--ink) 1.3px,transparent 1.4px)',
-    backgroundSize: '5px 5px',
-    display: 'inline-block',
-  };
-}
-
 function SeekingRow({ icon, label, aria, value, onDec, onInc }: { icon: 'scenariste' | 'dessinateur'; label: string; aria: string; value: number; onDec: () => void; onInc: () => void }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-      <span aria-hidden style={{ width: 18, display: 'inline-flex', justifyContent: 'center' }}>
-        {icon === 'dessinateur' ? <BrushIcon size={15} /> : <PenNibIcon size={15} />}
-      </span>
-      {label}
-      <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 9 }}>
-        <button type="button" aria-label={`Moins de ${aria}`} onClick={onDec} style={stepperBtn}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '7px 11px', fontSize: 13 }}>
+      <b>{label}</b>
+      <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+        <button type="button" aria-label={`Moins de ${aria}`} onClick={onDec} className="ep-btn-secondary np-tap" style={stepper}>
           −
         </button>
         <b data-testid={`seeking-${icon}`} style={{ minWidth: 14, textAlign: 'center' }}>
           {value}
         </b>
-        <button type="button" aria-label={`Plus de ${aria}`} onClick={onInc} style={{ ...stepperBtn, background: 'var(--accent)', color: '#fff' }}>
+        <button type="button" aria-label={`Plus de ${aria}`} onClick={onInc} className="ep-btn-primary np-tap" style={stepper}>
           ＋
         </button>
-      </div>
+      </span>
     </div>
   );
 }
 
-// Step 1 type cards — a radiogroup replica (proto 1760–1764). All three are single-select; the branch
-// each opens differs (Illustration → the embedded publish flow). Roving tabindex + arrow-key selection.
+// Step 1 type cards — a radiogroup (P16): three centred cards, the selected one red-outlined on
+// red-soft with the round check badge. Roving tabindex + arrow-key selection.
 function TypeCards({ type, onManga, onStory, onIllustration }: { type: WizardType; onManga: () => void; onStory: () => void; onIllustration: () => void }) {
   const cards = [
     { key: 'illustration' as const, title: 'Illustration(s)', desc: "Galerie d'images, sans récit.", selected: type === 'illustration', activate: onIllustration },
     { key: 'story' as const, title: 'Histoire (illustrée)', desc: "Texte, avec illustrations d'appui.", selected: type === 'story', activate: onStory },
-    { key: 'manga' as const, title: 'Manga', desc: 'Récit dessiné : planches & chapitres.', selected: type === 'manga', activate: onManga },
+    { key: 'manga' as const, title: 'Manga', desc: 'Récit dessiné : planches et chapitres.', selected: type === 'manga', activate: onManga },
   ];
   const refs = useRef<(HTMLDivElement | null)[]>([]);
-  // The tab-stop is the selected card (or the first when none is selected — Illustration is a nav, never selected).
   const focusIndex = cards.findIndex((c) => c.selected);
   const tabStop = focusIndex >= 0 ? focusIndex : 2;
 
   function onKeyDown(e: React.KeyboardEvent, i: number) {
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
-      const next = (i + 1) % cards.length;
-      refs.current[next]?.focus();
+      refs.current[(i + 1) % cards.length]?.focus();
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const prev = (i - 1 + cards.length) % cards.length;
-      refs.current[prev]?.focus();
+      refs.current[(i - 1 + cards.length) % cards.length]?.focus();
     } else if (e.key === ' ' || e.key === 'Enter') {
       e.preventDefault();
       cards[i].activate();
@@ -832,7 +872,8 @@ function TypeCards({ type, onManga, onStory, onIllustration }: { type: WizardTyp
   }
 
   return (
-    <div role="radiogroup" aria-label="Type de projet" className="ep-type-cards">
+    // .ep-type-cards (globals) owns the columns: 3 → 1 at ≤560px; .np-type-cards sets the drawn gap.
+    <div role="radiogroup" aria-label="Type de projet" className="ep-type-cards np-type-cards">
       {cards.map((c, i) => (
         <div
           key={c.key}
@@ -847,72 +888,64 @@ function TypeCards({ type, onManga, onStory, onIllustration }: { type: WizardTyp
           onKeyDown={(e) => onKeyDown(e, i)}
           style={{
             position: 'relative',
-            border: `3px solid ${c.selected ? 'var(--accent)' : 'var(--ink)'}`,
-            borderRadius: 8,
-            padding: 13,
-            background: c.selected ? 'var(--accent-soft)' : 'var(--card)',
-            boxShadow: `3px 3px 0 ${c.selected ? 'var(--accent)' : 'var(--shadow)'}`,
+            minWidth: 0,
+            border: `1px solid ${c.selected ? 'var(--red)' : 'var(--line)'}`,
+            background: c.selected ? 'var(--red-soft)' : 'var(--surface)',
+            borderRadius: 4,
+            padding: 18,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 11,
+            alignItems: 'center',
+            textAlign: 'center',
             cursor: 'pointer',
           }}
         >
           {c.selected && (
-            <span aria-hidden data-testid="type-card-selected" style={{ position: 'absolute', top: -10, right: -10, width: 24, height: 24, borderRadius: '50%', background: 'var(--accent)', color: '#fff', border: '2px solid var(--ink)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <CheckIcon size={13} />
+            <span aria-hidden data-testid="type-card-selected" style={{ position: 'absolute', top: -9, right: -9, width: 22, height: 22, borderRadius: '50%', background: 'var(--red)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <CheckIcon size={11} />
             </span>
           )}
           <TypeGlyph kind={c.key} />
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{c.title}</div>
-          <div style={{ fontSize: 11, color: 'var(--ink2)', lineHeight: 1.3, marginTop: 2 }}>{c.desc}</div>
+          <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 18, textTransform: 'uppercase' }}>{c.title}</b>
+          <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.45 }}>{c.desc}</span>
         </div>
       ))}
     </div>
   );
 }
 
-// The three drawn glyph tiles (proto 1761–1763): a halftone slab, a page + text lines, a 2×2 panel grid.
+// The three drawn 64px glyph tiles (P16): a dotted red slab, a hatched page + text lines, a 2×2
+// grid of hatched panels.
 function TypeGlyph({ kind }: { kind: 'illustration' | 'story' | 'manga' }) {
-  const frame: React.CSSProperties = {
-    height: 60,
-    border: '2px solid var(--ink)',
-    borderRadius: 5,
-    display: 'flex',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 9,
-  };
+  const tile: React.CSSProperties = { width: 64, height: 64, borderRadius: 4, flex: '0 0 auto' };
+  const panel: React.CSSProperties = { background: 'var(--thumb)', backgroundImage: 'var(--hatch-fill)', border: '1px solid var(--line)' };
   if (kind === 'illustration') {
     return (
-      <div
+      <span
         aria-hidden
-        style={{
-          ...frame,
-          backgroundColor: 'var(--accent)',
-          backgroundImage: 'radial-gradient(rgba(22,19,15,.5) 1.4px,transparent 1.5px),linear-gradient(150deg,var(--ink) 40%,var(--accent) 40%)',
-          backgroundSize: 'var(--dot) var(--dot),cover',
-        }}
+        style={{ ...tile, background: 'var(--red)', backgroundImage: 'radial-gradient(rgba(20,20,20,.3) 1.5px,transparent 1.6px)', backgroundSize: '6px 6px' }}
       />
     );
   }
   if (kind === 'story') {
     return (
-      <div aria-hidden style={{ ...frame, gap: 6, background: 'var(--paper)' }}>
-        <div style={{ width: 24, height: 30, border: '2px solid var(--ink)', borderRadius: 2, backgroundColor: 'var(--accent)', backgroundImage: 'radial-gradient(rgba(22,19,15,.5) 1.2px,transparent 1.3px)', backgroundSize: '4px 4px' }} />
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 30 }}>
-          <div style={{ height: 5, background: 'var(--ink)', borderRadius: 3 }} />
-          <div style={{ height: 5, background: 'var(--ink)', borderRadius: 3 }} />
-          <div style={{ height: 5, width: '60%', background: 'var(--ink)', borderRadius: 3 }} />
-        </div>
-      </div>
+      <span aria-hidden style={{ ...tile, background: 'var(--surface2)', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5 }}>
+        <span style={{ ...panel, width: 20, height: 26 }} />
+        <span style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 22 }}>
+          <span style={{ height: 4, background: 'var(--ink)', borderRadius: 4 }} />
+          <span style={{ height: 4, background: 'var(--ink)', borderRadius: 4 }} />
+          <span style={{ height: 4, width: '60%', background: 'var(--ink)', borderRadius: 4 }} />
+        </span>
+      </span>
     );
   }
   return (
-    <div aria-hidden style={{ ...frame, background: 'var(--card)' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3, width: 44, height: 44 }}>
-        <div style={{ border: '2px solid var(--ink)' }} />
-        <div style={{ border: '2px solid var(--ink)' }} />
-        <div style={{ border: '2px solid var(--ink)' }} />
-        <div style={{ border: '2px solid var(--ink)' }} />
-      </div>
-    </div>
+    <span aria-hidden style={{ ...tile, background: 'var(--surface2)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 3, padding: 9, boxSizing: 'border-box' }}>
+      <span style={panel} />
+      <span style={panel} />
+      <span style={panel} />
+      <span style={panel} />
+    </span>
   );
 }

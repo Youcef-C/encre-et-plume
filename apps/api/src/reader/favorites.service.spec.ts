@@ -33,7 +33,7 @@ describe('FavoritesService', () => {
       include: { work: { include: WORK_META_INCLUDE } },
     });
     expect(result).toEqual([
-      { slug: 'lames-de-brume', title: 'Lames de Brume', cover: null, meta: 'Camille Roux × Yuki Moreau · 12 ch.' },
+      { slug: 'lames-de-brume', title: 'Lames de Brume', cover: null, meta: 'Camille Roux × Yuki Moreau, 12 ch.' },
     ]);
   });
 

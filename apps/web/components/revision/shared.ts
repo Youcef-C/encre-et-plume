@@ -1,24 +1,8 @@
-// CS-5 — small shared bits for the review surfaces (status colour + 1-based numbering).
-import type { CorrectionDto, CorrectionStatus } from '@encre-et-plume/shared';
+// CS-5 — the correction status colour shared by the canvas pins (Studio 1D Atelier).
+import type { CorrectionStatus } from '@encre-et-plume/shared';
 
-export const GREEN = '#1f8a5b'; // prototype "corrigé" green (validate button + resolved boxes/badges)
-export const AMBER = '#b45309'; // "en cours" — burnt amber, distinct from à-corriger red; white-text AA
-
-/** Box / badge / anchor colour derived from status: accent red (à corriger), amber (en cours),
- *  green (corrigé). Single source shared by the image boxes AND the list cards. */
+/** Pin colour derived from status: red while open (à corriger / en cours — the label says which),
+ *  green once corrigé. Tokens only, so the dark theme follows. */
 export function statusColor(status: CorrectionStatus): string {
-  if (status === 'corrige') return GREEN;
-  if (status === 'en_cours') return AMBER;
-  return 'var(--accent)';
-}
-
-/**
- * D6 — 1-based numbering by createdAt across the whole page's corrections. Built from the canonical
- * (unfiltered) list so a number is stable regardless of the active type/status filter.
- */
-export function buildNumbering(all: CorrectionDto[]): (id: string) => number {
-  const ordered = [...all].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const map = new Map<string, number>();
-  ordered.forEach((c, i) => map.set(c.id, i + 1));
-  return (id: string) => map.get(id) ?? 0;
+  return status === 'corrige' ? 'var(--green)' : 'var(--red)';
 }

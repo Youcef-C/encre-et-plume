@@ -18,7 +18,7 @@ export default function PublishIllustrationRedirect() {
 
   return (
     <div role="status" aria-label="Redirection…" style={{ maxWidth: 740, margin: '0 auto', padding: 30 }}>
-      <div aria-hidden="true" style={{ height: 420, background: 'var(--tone)', opacity: 0.4, borderRadius: 12 }} />
+      <div aria-hidden="true" style={{ height: 420, background: 'var(--chip)', opacity: 0.4, borderRadius: 4 }} />
     </div>
   );
 }

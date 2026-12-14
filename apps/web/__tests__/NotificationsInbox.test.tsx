@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     getNotifications: vi.fn(),
     markNotificationRead: vi.fn(),
     markAllNotificationsRead: vi.fn(),
+    updateNotificationPreferences: vi.fn(),
   };
 });
 
@@ -107,10 +108,12 @@ describe('NotificationsInbox', () => {
   it('renders notification list', async () => {
     vi.mocked(api.getNotifications).mockResolvedValue([unreadItem, readItem]);
     renderInbox();
+    // Redesign P9: the source name is bold, so the label spans two nodes — read it off the row button.
     await waitFor(() =>
-      expect(screen.getByText(/camille roux vous a envoyé un message/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^camille roux vous a envoyé un message/i })).toBeInTheDocument()
     );
-    expect(screen.getByText(/sora v\. a aimé votre planche/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^sora v\. a aimé votre planche/i })).toBeInTheDocument();
+    expect(screen.getByText('Camille Roux').tagName).toBe('B');
   });
 
   it('filters by type when a chip is clicked (client-side, no refetch)', async () => {
@@ -118,13 +121,13 @@ describe('NotificationsInbox', () => {
     vi.mocked(api.getNotifications).mockResolvedValue([unreadItem, readItem]);
     renderInbox();
     await waitFor(() =>
-      expect(screen.getByText(/camille roux vous a envoyé un message/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^camille roux vous a envoyé un message/i })).toBeInTheDocument()
     );
 
     await userEvent.click(screen.getByRole('button', { name: /^messages$/i }));
 
-    expect(screen.getByText(/camille roux vous a envoyé un message/i)).toBeInTheDocument();
-    expect(screen.queryByText(/sora v\. a aimé votre planche/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^camille roux vous a envoyé un message/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^sora v\. a aimé votre planche/i })).not.toBeInTheDocument();
     // client-side only — the list was fetched exactly once
     expect(api.getNotifications).toHaveBeenCalledTimes(1);
   });
@@ -186,10 +189,10 @@ describe('NotificationsInbox', () => {
     renderInbox();
 
     await waitFor(() =>
-      expect(screen.getByText(/camille roux vous a envoyé un message/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /^camille roux vous a envoyé un message/i })).toBeInTheDocument()
     );
 
-    await user.click(screen.getByRole('button', { name: /camille roux vous a envoyé un message/i }));
+    await user.click(screen.getByRole('button', { name: /^camille roux vous a envoyé un message/i }));
 
     await waitFor(() => {
       expect(vi.mocked(api.markNotificationRead)).toHaveBeenCalledWith('n1');
@@ -214,7 +217,35 @@ describe('NotificationsInbox', () => {
     await waitFor(() =>
       expect(screen.getByRole('heading', { name: /notifications/i })).toBeInTheDocument()
     );
-    // "3 nouvelles" pill (from UnreadCountsContext total = 3)
-    expect(screen.getByText(/3 nouvelles/i)).toBeInTheDocument();
+    // Redesign P9: the pill shows the bare count (from UnreadCountsContext total = 3); "nouvelles" is
+    // screen-reader only.
+    expect(screen.getByText('3')).toHaveTextContent('3 nouvelles');
+  });
+
+  it('row menu: « Ne plus recevoir ce type » turns that category off in-app; « Marquer comme lu » marks one read', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.updateNotificationPreferences).mockResolvedValue({ preferences: [] });
+    vi.mocked(api.getNotifications).mockResolvedValue([unreadItem]);
+    renderInbox();
+
+    await user.click(await screen.findByRole('button', { name: 'Actions de la notification' }));
+    expect(screen.getByRole('menuitem', { name: 'Ouvrir' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Régler mes notifications' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Ne plus recevoir ce type' }));
+    expect(api.updateNotificationPreferences).toHaveBeenCalledWith([{ type: 'messages', channel: 'in_app', enabled: false }]);
+    expect(await screen.findByRole('status')).toHaveTextContent(/ne recevrez plus ce type/i);
+
+    await user.click(screen.getByRole('button', { name: 'Actions de la notification' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
+    await waitFor(() => expect(api.markNotificationRead).toHaveBeenCalledWith('n1'));
+    expect(screen.queryByTestId('unread-dot-n1')).not.toBeInTheDocument();
+  });
+
+  it('row menu hides « Ne plus recevoir ce type » for a type with no preference toggle', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getNotifications).mockResolvedValue([{ ...unreadItem, id: 'n3', type: 'invitation' }]);
+    renderInbox();
+    await user.click(await screen.findByRole('button', { name: 'Actions de la notification' }));
+    expect(screen.queryByRole('menuitem', { name: 'Ne plus recevoir ce type' })).not.toBeInTheDocument();
   });
 });

@@ -4,9 +4,13 @@ import userEvent from '@testing-library/user-event';
 import type { CallCard } from '@encre-et-plume/shared';
 import CallBoardCard from '../components/appels/CallBoardCard';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const base: CallCard = {
   id: 'call-1',
-  heading: 'SCÉNARISTE CHERCHE DESSINATEUR·RICE',
+  heading: 'CHERCHE DESSIN',
   title: '« Lames de Brume »',
   tags: ['Seinen', 'Thriller', '~120 planches'],
   authorName: 'Camille R.',
@@ -30,25 +34,29 @@ const base: CallCard = {
 };
 
 describe('CallBoardCard', () => {
-  it('renders eyebrow, title, chips, description and author', () => {
+  it('renders eyebrow, title, seat + tag chips and the author line (redesign P5 card)', () => {
     render(<CallBoardCard call={base} />);
-    expect(screen.getByText('SCÉNARISTE CHERCHE DESSINATEUR·RICE')).toBeInTheDocument();
-    expect(screen.getByText('« Lames de Brume »')).toBeInTheDocument();
+    expect(screen.getByText('CHERCHE DESSIN')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '« Lames de Brume »', level: 3 })).toBeInTheDocument();
+    expect(screen.getByText('1 dessin')).toBeInTheDocument();
     expect(screen.getByText('Thriller')).toBeInTheDocument();
     expect(screen.getByText('~120 planches')).toBeInTheDocument();
-    expect(screen.getByText('Un thriller urbain mélancolique.')).toBeInTheDocument();
-    expect(screen.getByText('Camille R.')).toBeInTheDocument();
+    // The author line names the author's own post (writerSeeksIllustrator → scénario).
+    expect(screen.getByText(partsText('Camille R. scénario'))).toBeInTheDocument();
+    // The description lives in the detail modal, not on the card.
+    expect(screen.queryByText('Un thriller urbain mélancolique.')).not.toBeInTheDocument();
   });
 
-  it('shows the deadline countdown when the call closes', () => {
+  it('shows the deadline as a date when the call closes', () => {
     render(<CallBoardCard call={base} />);
-    expect(screen.getByText('Clôture dans 12 j')).toBeInTheDocument();
+    const expected = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short' }).format(new Date(base.deadline!));
+    expect(screen.getByText(`Clôture le ${expected}`)).toBeInTheDocument();
   });
 
   it('shows the applicant count when there is no deadline', () => {
     render(<CallBoardCard call={{ ...base, closesInDays: null, deadline: null, applicationCount: 5 }} />);
     expect(screen.getByText('5 candidatures')).toBeInTheDocument();
-    expect(screen.queryByText(/Clôture dans/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Clôture le/)).not.toBeInTheDocument();
   });
 
   // §8 remaining seats.
@@ -133,25 +141,13 @@ describe('CallBoardCard', () => {
     expect(onWithdraw).toHaveBeenCalledWith('app-7');
   });
 
-  it('shows a dashed placeholder with an accessible label when there is no sample', () => {
-    render(<CallBoardCard call={base} />);
-    expect(screen.getByLabelText("Aucun visuel d'exemple")).toBeInTheDocument();
-  });
-
-  it('renders the sample image with an alt when present', () => {
-    render(<CallBoardCard call={{ ...base, sampleUrl: 'https://cdn/x.jpg' }} />);
-    const img = screen.getByRole('img');
-    expect(img).toHaveAttribute('src', 'https://cdn/x.jpg');
-    expect(img).toHaveAttribute('alt', expect.stringContaining('Lames de Brume'));
-  });
-
   // MC-4X role gate.
   it('disables Candidater with an explanatory hint when the viewer lacks the sought role', () => {
     const onCandidater = vi.fn();
     render(<CallBoardCard call={{ ...base, viewerHasRole: false }} onCandidater={onCandidater} />);
     const btn = screen.getByRole('button', { name: 'Candidater' });
     expect(btn).toBeDisabled();
-    const hint = screen.getByText('Cet appel recherche un·e dessinateur·rice.');
+    const hint = screen.getByText('Cet appel recherche une personne au dessin.');
     expect(hint).toBeInTheDocument();
     expect(btn).toHaveAttribute('aria-describedby', hint.id);
     btn.click();
@@ -160,13 +156,13 @@ describe('CallBoardCard', () => {
 
   it('uses the scénariste hint when the call seeks a scénariste', () => {
     render(<CallBoardCard call={{ ...base, seekingRoles: ['scenariste'], viewerHasRole: false }} />);
-    expect(screen.getByText('Cet appel recherche un·e scénariste.')).toBeInTheDocument();
+    expect(screen.getByText('Cet appel recherche une personne au scénario.')).toBeInTheDocument();
   });
 
   it('lists both sought roles in the hint on a multi-role call', () => {
     render(<CallBoardCard call={{ ...base, seekingRoles: ['dessinateur', 'scenariste'], viewerHasRole: false }} />);
     expect(
-      screen.getByText('Cet appel recherche un·e dessinateur·rice ou un·e scénariste.'),
+      screen.getByText('Cet appel recherche une personne au dessin ou au scénario.'),
     ).toBeInTheDocument();
   });
 
@@ -176,14 +172,14 @@ describe('CallBoardCard', () => {
     expect(screen.queryByText(/Cet appel recherche/)).not.toBeInTheDocument();
   });
 
-  // MC-4X "Voir le détail" — present on every card (open / closed / own).
-  it('renders "Voir le détail" and fires the callback on open, closed and own cards', async () => {
+  // MC-4X "Voir l'appel" (was "Voir le détail") — present on every card (open / closed / own).
+  it('renders "Voir l\'appel" and fires the callback on open, closed and own cards', async () => {
     for (const over of [{}, { status: 'closed' as const }, { isOwner: true }]) {
       const onVoirDetail = vi.fn();
       const { unmount } = render(
         <CallBoardCard call={{ ...base, ...over }} onVoirDetail={onVoirDetail} />,
       );
-      const btn = screen.getByRole('button', { name: /Voir le détail/ });
+      const btn = screen.getByRole('button', { name: /Voir l'appel/ });
       btn.click();
       expect(onVoirDetail).toHaveBeenCalledTimes(1);
       unmount();

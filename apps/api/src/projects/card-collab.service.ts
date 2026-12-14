@@ -15,7 +15,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PagesService } from './pages.service';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_SELECT, assertCanWrite } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite } from './members.service';
 
 const PALETTE = new Set<string>(LABEL_COLORS);
 
@@ -138,7 +138,7 @@ export class CardCollabService {
 
   async updateComment(accountId: string, commentId: string, body: UpdatePageCommentRequest): Promise<PageCommentItem> {
     const comment = await this.loadComment(commentId);
-    if (comment.authorId !== accountId) throw new ForbiddenException("Réservé à l'auteur·rice");
+    if (comment.authorId !== accountId) throw new ForbiddenException("Réservé à la personne qui a écrit le commentaire");
     const text = this.assertBody(body.body);
     const row = await this.prisma.pageComment.update({
       where: { id: commentId },
@@ -153,7 +153,7 @@ export class CardCollabService {
     const comment = await this.loadComment(commentId);
     const isAuthor = comment.authorId === accountId;
     const isOwner = comment.page.project.ownerId === accountId;
-    if (!isAuthor && !isOwner) throw new ForbiddenException("Réservé à l'auteur·rice ou au propriétaire du projet");
+    if (!isAuthor && !isOwner) throw new ForbiddenException("Réservé à la personne qui a écrit le commentaire ou à celle qui possède le projet");
     await this.prisma.pageComment.delete({ where: { id: commentId } });
   }
 
@@ -164,7 +164,7 @@ export class CardCollabService {
     const project = await this.prisma.project.findUnique({
       where: { slug },
       // CS-10 D-2: always the shared gate select, so the write variant below can actually gate.
-      include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } },
+      include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');
     return project;
@@ -182,7 +182,7 @@ export class CardCollabService {
   private async loadWritableLabel(accountId: string, labelId: string) {
     const label = await this.prisma.projectLabel.findUnique({
       where: { id: labelId },
-      include: { project: { include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } } } },
+      include: { project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } } },
     });
     if (!label) throw new NotFoundException('Étiquette introuvable');
     this.assertMember(label.project as unknown as ProjectShape, accountId);
@@ -199,7 +199,7 @@ export class CardCollabService {
             id: true,
             title: true,
             projectId: true,
-            project: { select: { ownerId: true, visibility: true, work: { select: { creators: { select: { accountId: true } } } } } },
+            project: { select: { ownerId: true, visibility: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
           },
         },
       },
@@ -274,7 +274,7 @@ export class CardCollabService {
             type: 'mention',
             refId: projectId,
             sourceUserId: actorId,
-            message: `Vous avez été mentionné·e sur « ${pageTitle} »`,
+            message: `Nouvelle mention sur « ${pageTitle} »`,
           });
         } catch (e) {
           this.logger.error(`CS-2 mention notify failed for ${m.id}: ${(e as Error).message}`);

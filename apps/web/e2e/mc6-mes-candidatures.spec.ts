@@ -49,6 +49,9 @@ async function login(page: Page, email: string) {
 
 const rows = (page: Page) => page.locator('.ep-candidature-row');
 const rowByTitle = (page: Page, title: string) => rows(page).filter({ hasText: title });
+// Redesign P11 « Vos chiffres » aside — one « label value » row (dt + dd in a div).
+const figure = (page: Page, label: string) =>
+  page.getByRole('complementary', { name: 'Vos chiffres' }).locator('div', { hasText: new RegExp(`^${label}`) });
 
 test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures-fixture account)', () => {
   test.beforeEach(async ({ page }) => {
@@ -57,14 +60,13 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(page.getByRole('heading', { name: 'Mes candidatures', level: 1 })).toBeVisible({ timeout: 10_000 });
   });
 
-  test('MC6-E1: header, tagline, chips, and the 3 seeded rows render newest-first with distinct status badges', async ({
+  test('MC6-E1: header, chips, « Vos chiffres », and the 3 seeded rows render newest-first with distinct status badges', async ({
     page,
   }) => {
-    await expect(page.getByRole('link', { name: '‹ Appels' })).toBeVisible();
-    await expect(
-      page.getByText('Les appels à projets auxquels vous avez postulé.'),
-    ).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Toutes · 3' })).toBeVisible();
+    // Redesign P11: eyebrow + title, « ‹ Retour aux appels » on the right, no tagline.
+    await expect(page.getByText('Appels à projets › Mes candidatures')).toBeVisible();
+    await expect(page.getByRole('link', { name: '‹ Retour aux appels' })).toHaveAttribute('href', '/appels');
+    await expect(page.getByRole('button', { name: 'Toutes' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('button', { name: 'En attente' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Acceptées' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Refusées' })).toBeVisible();
@@ -79,10 +81,15 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(rowByTitle(page, 'Comédie douce-amère').getByText('Acceptée', { exact: true })).toBeVisible();
     await expect(rowByTitle(page, 'Aventure onirique').getByText('Refusée', { exact: true })).toBeVisible();
 
-    // Meta line: direction · genre · owner.
-    await expect(
-      rowByTitle(page, 'Récit fantastique').getByText('Dessinateur cherche scénariste · Fantastique · Théo M.'),
-    ).toBeVisible();
+    // Meta line: « owner · cherche … » (what the call sought), then the sent date + sample count.
+    await expect(rowByTitle(page, 'Récit fantastique').getByText('Théo M. · cherche scénario')).toBeVisible();
+    await expect(rowByTitle(page, 'Récit fantastique').getByText(/^Envoyée le .+ · 1 échantillon$/)).toBeVisible();
+    await expect(page.getByText('3 candidatures sur 3')).toBeVisible();
+
+    // « Vos chiffres »: per-status totals, independent of the active chip.
+    await expect(figure(page, 'Envoyées')).toHaveText(/^Envoyées\s*3$/);
+    await expect(figure(page, 'En attente')).toHaveText(/^En attente\s*1$/);
+    await expect(figure(page, 'Acceptées')).toHaveText(/^Acceptées\s*1$/);
   });
 
   test('MC6-E2: "Refusées" chip narrows to the rejected row only; "Toutes" restores all 3', async ({ page }) => {
@@ -91,7 +98,10 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(rows(page)).toHaveCount(1);
     await expect(rowByTitle(page, 'Aventure onirique')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Toutes · 3' }).click();
+    // The aside does not follow the chip.
+    await expect(figure(page, 'Envoyées')).toHaveText(/^Envoyées\s*3$/);
+
+    await page.getByRole('button', { name: 'Toutes' }).click();
     await expect(rows(page)).toHaveCount(3);
   });
 
@@ -107,20 +117,28 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(page.locator('.ep-call-board-card').filter({ hasText: 'Récit fantastique' })).toBeVisible();
   });
 
-  test('MC6-E4: withdraw a pending row via inline confirm — row gone, counts update, board flips to Candidater, re-apply possible', async ({
+  test('MC6-E4: withdraw a pending row via the « Retirer ma candidature » dialog — row gone, counts update, board flips to Candidater, re-apply possible', async ({
     page,
   }) => {
     const pendingRow = rowByTitle(page, 'Récit fantastique');
     await pendingRow.getByRole('button', { name: 'Retirer' }).click();
 
-    const confirmGroup = pendingRow.getByRole('group', { name: 'Confirmer le retrait de la candidature' });
-    await expect(confirmGroup).toBeVisible();
-    await confirmGroup.getByRole('button', { name: 'Confirmer le retrait' }).click();
+    // Redesign P11: a confirm dialog (portalled to <body>, so page-scoped), Annuler backs out.
+    const withdrawDialog = page.getByRole('dialog', { name: 'Retirer ma candidature' });
+    await expect(withdrawDialog).toBeVisible();
+    await expect(withdrawDialog).toContainText("Votre message et vos échantillons seront supprimés de l'appel « Récit fantastique ».");
+    await withdrawDialog.getByRole('button', { name: 'Annuler' }).click();
+    await expect(withdrawDialog).toHaveCount(0);
+    await expect(rows(page)).toHaveCount(3);
 
-    // Row disappears, counts drop 3 → 2 both on the "Toutes" chip and the visible list.
+    await pendingRow.getByRole('button', { name: 'Retirer' }).click();
+    await withdrawDialog.getByRole('button', { name: 'Retirer' }).click();
+
+    // Row disappears, counts drop 3 → 2 both in « Vos chiffres » and the visible list.
     await expect(rowByTitle(page, 'Récit fantastique')).toHaveCount(0);
     await expect(rows(page)).toHaveCount(2);
-    await expect(page.getByRole('button', { name: 'Toutes · 2' })).toBeVisible();
+    await expect(figure(page, 'Envoyées')).toHaveText(/^Envoyées\s*2$/);
+    await expect(figure(page, 'En attente')).toHaveText(/^En attente\s*0$/);
 
     // The board (/appels) reflects the withdrawal: the card flips back to "Candidater" and the
     // applicant re-apply path works (hasApplied is false again server-side).
@@ -297,8 +315,10 @@ test.describe('MC-6 owner extension — appliedAs derivation (dual-role applican
 
     await page.goto('/mes-candidatures');
     await expect(page.getByRole('heading', { name: 'Mes candidatures', level: 1 })).toBeVisible({ timeout: 10_000 });
+    // Redesign P11 drops the « En tant que … » line: the meta names what the call sought from this
+    // applicant (the applied-as role when set), « Sora K. · cherche scénario ».
     const row = page.locator('.ep-candidature-row').filter({ hasText: 'Aventure onirique' });
-    await expect(row.getByText('En tant que scénariste')).toBeVisible();
+    await expect(row.getByText('Sora K. · cherche scénario')).toBeVisible();
   });
 
   test('MC6-E12: single-role applicant sees no apply-as chooser (no regression)', async ({ page }) => {

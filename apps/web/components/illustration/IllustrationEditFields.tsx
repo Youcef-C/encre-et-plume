@@ -4,6 +4,8 @@
 // EditIllustrationForm so the detail-page modal AND the /illustration/:id/modifier page render the
 // exact same fields (they can never drift). Parents own the state; these are the field blocks plus
 // an F-10 image-replace slot (reusing UploadControl — no new upload code, no crop).
+// Redesign P18 form idiom: drop zone first, two-up rows (Titre | Catégorie, Outils | Licence) that
+// wrap when narrow, 10px tracked labels, --surface2 inputs, 16px rhythm.
 import {
   GALLERY_CATEGORIES,
   ILLUSTRATION_LICENSES,
@@ -59,26 +61,30 @@ export function buildUpdateRequest(v: IllustrationEditValues): UpdateIllustratio
 }
 
 const label: React.CSSProperties = {
-  fontSize: 12,
+  fontSize: 10,
   fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.02em',
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
   display: 'block',
   marginBottom: 6,
 };
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '10px 12px',
-  fontSize: 14,
+  fontSize: 13,
   fontFamily: 'inherit',
-  background: 'var(--card)',
+  background: 'var(--surface2)',
   color: 'var(--ink)',
   boxSizing: 'border-box',
 };
-const field = { marginBottom: 14 };
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '8px 0 0' };
+// OnBrandSelect triggers read as the same --surface2 field as the inputs (P18 « Catégorie »).
+const selectStyle: React.CSSProperties = { background: 'var(--surface2)', padding: '10px 12px', fontSize: 13, fontWeight: 400 };
+const field: React.CSSProperties = { minWidth: 0 };
+const pair: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 16 };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: '8px 0 0' };
 
 export default function IllustrationEditFields({
   detail,
@@ -107,7 +113,7 @@ export default function IllustrationEditFields({
     : [values.license, ...ILLUSTRATION_LICENSES];
 
   return (
-    <>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* Image replace (F-10) — reuse UploadControl: current image preview, drag-drop/click, presigned
           direct-to-storage PUT, progress + retry, allowlist/size caps. No crop (illustration kind). */}
       <div style={field}>
@@ -120,6 +126,7 @@ export default function IllustrationEditFields({
         />
       </div>
 
+      <div style={pair}>
       {/* Titre */}
       <div style={field}>
         <label htmlFor={id('title')} style={label}>
@@ -148,6 +155,7 @@ export default function IllustrationEditFields({
         </label>
         <OnBrandSelect
           id={id('category')}
+          style={selectStyle}
           value={values.category}
           onChange={(e) => set('category', e.target.value as GalleryCategoryKey)}
           aria-label="Catégorie"
@@ -158,6 +166,7 @@ export default function IllustrationEditFields({
             </option>
           ))}
         </OnBrandSelect>
+      </div>
       </div>
 
       {/* Description */}
@@ -187,6 +196,7 @@ export default function IllustrationEditFields({
         />
       </div>
 
+      <div style={pair}>
       {/* Outils */}
       <div style={field}>
         <label htmlFor={id('tools')} style={label}>
@@ -197,7 +207,7 @@ export default function IllustrationEditFields({
           value={values.tools}
           onChange={(e) => set('tools', e.target.value)}
           maxLength={120}
-          placeholder="Encre · CSP"
+          placeholder="Encre, CSP"
           style={inputStyle}
           aria-label="Outils"
         />
@@ -210,6 +220,7 @@ export default function IllustrationEditFields({
         </label>
         <OnBrandSelect
           id={id('license')}
+          style={selectStyle}
           value={values.license}
           onChange={(e) => set('license', e.target.value as IllustrationLicense)}
           aria-label="Licence"
@@ -221,6 +232,7 @@ export default function IllustrationEditFields({
           ))}
         </OnBrandSelect>
       </div>
+      </div>
 
       {/* Visibilité (R4: Publique / Privée only) */}
       <div style={field}>
@@ -229,6 +241,7 @@ export default function IllustrationEditFields({
         </label>
         <OnBrandSelect
           id={id('visibility')}
+          style={selectStyle}
           value={values.visibility}
           onChange={(e) => set('visibility', e.target.value as IllustrationVisibility)}
           aria-label="Visibilité"
@@ -237,6 +250,6 @@ export default function IllustrationEditFields({
           <option value="private">Privée</option>
         </OnBrandSelect>
       </div>
-    </>
+    </div>
   );
 }

@@ -16,7 +16,7 @@ const trending = [
   { id: '1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, genre: 'Shōnen', likeCount: 8100, growthPct: 24 },
 ];
 
-const TOAST = 'Connexion instable — nouvelle tentative…';
+const TOAST = 'Connexion instable, nouvelle tentative…';
 /** The red block DR-14 must never show for a transient failure (byte-identical to CatalogGrid). */
 const RED_BLOCK = 'Impossible de charger le catalogue. Veuillez réessayer.';
 
@@ -66,7 +66,7 @@ test.describe('DR-14 — chargement résilient', () => {
 
     // Let the request through: the grid renders and the toast disappears.
     failing.value = false;
-    await expect(page.locator('.ep-catalog-grid').getByText('Lames de Brume')).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator('.ep-decouvrir-results').getByText('Lames de Brume')).toBeVisible({ timeout: 40_000 });
     await expect(page.getByText(TOAST)).toHaveCount(0);
     await expect(page.getByText(RED_BLOCK)).toHaveCount(0);
   });
@@ -81,7 +81,7 @@ test.describe('DR-14 — chargement résilient', () => {
 
     failing.value = false;
     await action.click();
-    await expect(page.locator('.ep-catalog-grid').getByText('Lames de Brume')).toBeVisible({ timeout: 40_000 });
+    await expect(page.locator('.ep-decouvrir-results').getByText('Lames de Brume')).toBeVisible({ timeout: 40_000 });
     await expect(page.getByText(TOAST)).toHaveCount(0);
   });
 

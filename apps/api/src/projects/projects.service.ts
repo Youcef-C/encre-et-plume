@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
+  ArchiveProjectResponse,
   CreateProjectRequest,
   CreateProjectResponse,
   CreatorRole,
@@ -22,8 +23,13 @@ import type {
   WorkspaceReviewSummary,
 } from '@encre-et-plume/shared';
 import {
+  CATALOG_AUDIENCE_RATINGS,
+  CATALOG_LANGUAGES,
+  CONTENT_WARNINGS,
   GENRES,
   PAGE_STAGES,
+  PROJECT_RHYTHMS,
+  PROJECT_VISIBILITIES,
   PROJECTS_PAGE_SIZE,
   catalogGenreLabel,
   chapterProgressPct,
@@ -32,7 +38,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
-import { GROUP_GATE_SELECT, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
 import { WORKSPACE_PAGE_INCLUDE, toWorkspacePage } from './pages.service';
 import { createProjectConversation } from './project-conversation';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
@@ -41,6 +47,7 @@ import { MediaService } from '../media/media.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
+import { workspaceManuscripts } from './manuscript';
 
 const GENRE_IDS = new Set(GENRES.map((g) => g.id));
 const DEFAULT_GENRE = 'Art'; // Work.genre is required; mirrors the collections default when no genre picked
@@ -79,7 +86,7 @@ function seatsFromSeeking(seeking?: ProjectSeeking): SeatCounts {
   return out;
 }
 
-/** Maps a Project row to the picker summary; meta = "kind · genre · status" (genre omitted when null). */
+/** Maps a Project row to the picker summary; meta = "kind, genre, status" (genre omitted when null). */
 export function toProjectSummary(p: {
   id: string;
   title: string;
@@ -92,7 +99,7 @@ export function toProjectSummary(p: {
   return {
     id: p.id,
     title: p.title,
-    meta: [p.kind, p.genre, p.status].filter(Boolean).join(' · '),
+    meta: [p.kind, p.genre, p.status].filter(Boolean).join(', '),
     cover: p.cover,
     slug: p.slug ?? null,
   };
@@ -117,6 +124,9 @@ function typeMatches(filter: ProjectTypeFilter, row: { kind?: string; type?: str
     case 'collaborations':
       // Projects the caller collaborates on but does not own (member via WorkCreator).
       return row.kind === 'project' && row.isOwner === false;
+    case 'studio':
+      // Studio 3A: projects + collections (the illustrations query is skipped upstream anyway).
+      return row.kind !== 'illustration';
     default:
       return true;
   }
@@ -265,14 +275,8 @@ export class ProjectsService {
     }
   }
 
-  /** Resolve an owned, ready cover media (kind 'cover') → its public URL. Bad kind/status → 400. */
-  private async resolveCover(accountId: string, mediaId: string): Promise<string | null> {
-    const m = await this.media.getForOwner(accountId, mediaId); // enforces ownership (403/404)
-    if (m.kind !== 'cover') throw new BadRequestException('Le média doit être une couverture');
-    if (m.status !== 'ready') throw new BadRequestException("La couverture n'est pas encore prête");
-    const web = (m.variants as { web?: string }).web ?? null;
-    if (!web) throw new BadRequestException("La couverture n'est pas encore prête");
-    return web;
+  private resolveCover(accountId: string, mediaId: string): Promise<string> {
+    return resolveCoverMedia(this.media, accountId, mediaId);
   }
 
   /** `base` if free, else `base-2`, `base-3`, … — unique across BOTH Work.slug and Project.slug. */
@@ -328,7 +332,8 @@ export class ProjectsService {
   // row is a manga/roman — illustrations/collections are separate models — so no type filtering here).
   private async legacyPicker(accountId: string): Promise<MyProjectsResponse> {
     const rows = await this.prisma.project.findMany({
-      where: { ownerId: accountId },
+      // Archived projects are « hors ligne »: never offered by the pickers (invite, calls, Studio bar).
+      where: { ownerId: accountId, archivedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     return {
@@ -343,14 +348,21 @@ export class ProjectsService {
   }
 
   private async dashboard(accountId: string, query: ParsedMyProjectsQuery): Promise<MyProjectsResponse> {
+    // Studio 3A: the active list and the « Archivés » list are two calls on the same pipeline.
+    // Collections and standalone illustrations have no archive column → active list only.
+    const archived = query.archived === true;
     const [projects, owner, collections, illustrations] = await Promise.all([
       this.prisma.project.findMany({
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
-        where: { OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId } } } }] },
+        where: {
+          archivedAt: archived ? { not: null } : null,
+          OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
+        },
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
-          work: { select: { format: true, publishedAt: true } },
+          // 3A: creators carry the CS-10 gate columns → memberCount + canManage / canWrite per row.
+          work: { select: { format: true, publishedAt: true, creators: GROUP_GATE_CREATORS } },
           owner: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
           invitations: {
             where: { status: 'accepted' },
@@ -359,17 +371,19 @@ export class ProjectsService {
         },
       }),
       this.prisma.account.findUnique({ where: { id: accountId }, select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } }),
-      this.collections.getMine(accountId),
+      archived ? [] : this.collections.getMine(accountId),
       // Illustrations: owned, private/unpublished included (owner view). In the `illustrations` view we
       // want EVERY illustration as a flat row (drop the membership filter); in every other view only the
       // UNCOLLECTED ones (collected ones already surface via their collection row — no double-count).
-      this.prisma.illustration.findMany({
-        where:
-          query.type === 'illustrations'
-            ? { artistId: accountId }
-            : { artistId: accountId, collections: { none: {} } },
-        orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
-      }),
+      archived || query.type === 'studio'
+        ? []
+        : this.prisma.illustration.findMany({
+            where:
+              query.type === 'illustrations'
+                ? { artistId: accountId }
+                : { artistId: accountId, collections: { none: {} } },
+            orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
+          }),
     ]);
 
     const ownerRef: ProjectMemberRef = {
@@ -379,7 +393,7 @@ export class ProjectsService {
       self: true,
     };
 
-    type Row = MyProjectItem & { _createdAt: number };
+    type Row = MyProjectItem & { _createdAt: number; _workId?: string; _workPublished?: boolean };
     const rows: Row[] = [];
 
     const seen = new Set<string>();
@@ -410,7 +424,11 @@ export class ProjectsService {
       ];
       const nextReleaseAt = p['nextReleaseAt'] as Date | null;
       // CS-1 §11: a published one-shot (linked Work format 'One-shot' + publishedAt set) reads "terminé".
-      const work = p['work'] as { format: string; publishedAt: Date | null } | null;
+      const work = p['work'] as
+        | { format: string; publishedAt: Date | null; creators?: { accountId: string; groupRole: string; permissions: string[] }[] }
+        | null;
+      const gate = { ownerId, work: { creators: work?.creators ?? [] } };
+      const archivedAt = p['archivedAt'] as Date | null | undefined;
       const status =
         work?.format === 'One-shot' && work.publishedAt !== null ? 'terminé' : (p['status'] as string);
       rows.push({
@@ -424,7 +442,14 @@ export class ProjectsService {
         nextReleaseAt: nextReleaseAt ? nextReleaseAt.toISOString() : null,
         kind: 'project',
         illustrationCount: null,
+        // 3A: the per-card stats are attached after the page slice (attachStudioStats).
+        memberCount: new Set([ownerId, ...gate.work.creators.map((c) => c.accountId)]).size,
+        archivedAt: archivedAt ? archivedAt.toISOString() : null,
+        canManage: canManageProject(gate, accountId),
+        canWrite: hasGroupPermission(gate, accountId, 'ecriture'),
         _createdAt: (p['createdAt'] as Date).getTime(),
+        _workId: p['workId'] as string,
+        _workPublished: !!work?.publishedAt,
       });
     }
 
@@ -445,11 +470,19 @@ export class ProjectsService {
         nextReleaseAt: null,
         kind: 'collection',
         illustrationCount: c.count,
-        _createdAt: Date.now(), // getMine yields newest-first; keep that order among collections
+        // 3A: a collection is published on creation and has no production pipeline → complete + online.
+        ...doneRow(c.count, true),
+        _createdAt: c.createdAt?.getTime() ?? Date.now(),
       });
     }
 
-    for (const il of illustrations as unknown as Array<{ id: string; title: string; image: string | null; createdAt: Date }>) {
+    for (const il of illustrations as unknown as Array<{
+      id: string;
+      title: string;
+      image: string | null;
+      createdAt: Date;
+      publishedAt?: Date | null;
+    }>) {
       rows.push({
         id: il.id,
         title: il.title,
@@ -464,6 +497,7 @@ export class ProjectsService {
         nextReleaseAt: null,
         kind: 'illustration',
         illustrationCount: null,
+        ...doneRow(1, !!il.publishedAt),
         _createdAt: il.createdAt.getTime(),
       });
     }
@@ -479,13 +513,112 @@ export class ProjectsService {
         typeMatches(query.type, r) &&
         (!needle || r.title.toLowerCase().includes(needle)),
     );
-    filtered.sort((a, b) => b._createdAt - a._createdAt);
+    if (query.sort === 'titre') {
+      filtered.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
+    } else {
+      // « activité » = the latest card change of a project, else its creation (one grouped query).
+      const lastChange = new Map<string, number>();
+      if (query.sort !== 'creation') {
+        const projectIds = filtered.filter((r) => r.kind === 'project').map((r) => r.id);
+        const maxes = projectIds.length
+          ? await this.prisma.page.groupBy({ by: ['projectId'], where: { projectId: { in: projectIds } }, _max: { updatedAt: true } })
+          : [];
+        for (const m of maxes) if (m._max.updatedAt) lastChange.set(m.projectId, m._max.updatedAt.getTime());
+      }
+      const key = (r: Row) => Math.max(r._createdAt, lastChange.get(r.id) ?? 0);
+      filtered.sort((a, b) => key(b) - key(a));
+    }
 
     const total = filtered.length;
     const start = (query.page - 1) * PROJECTS_PAGE_SIZE;
-    const items = filtered.slice(start, start + PROJECTS_PAGE_SIZE).map(strip);
+    const slice = filtered.slice(start, start + PROJECTS_PAGE_SIZE);
+    await this.attachStudioStats(accountId, slice.filter((r) => r.kind === 'project'));
+    const items = slice.map(strip);
 
     return { items, total, page: query.page, pageSize: PROJECTS_PAGE_SIZE, summary };
+  }
+
+  /**
+   * Studio 3A — the « Ce que tu produis » columns for ONE page of project rows: card counts, « N chez
+   * toi », the chapter in production and what is online. Three batched queries for the whole page
+   * (never per row); rows mutate in place.
+   */
+  private async attachStudioStats(
+    accountId: string,
+    rows: Array<MyProjectItem & { _workId?: string; _workPublished?: boolean }>,
+  ): Promise<void> {
+    if (rows.length === 0) return;
+    const ids = rows.map((r) => r.id);
+    const terminal = PAGE_STAGES[PAGE_STAGES.length - 1];
+    const [stages, assignees, chapters] = await Promise.all([
+      this.prisma.page.groupBy({ by: ['projectId', 'chapterId', 'stage'], where: { projectId: { in: ids } }, _count: { _all: true } }),
+      // « La main » = the FIRST assignee (studio D3). Only cards still in flight that the caller is on
+      // can be « chez toi »; every assignee of those cards comes back so the first one can be picked.
+      this.prisma.pageAssignee.findMany({
+        where: { page: { projectId: { in: ids }, stage: { not: terminal }, assignees: { some: { userId: accountId } } } },
+        select: { pageId: true, userId: true, page: { select: { projectId: true } } },
+        orderBy: { assignedAt: 'asc' },
+      }),
+      this.prisma.chapter.findMany({
+        where: { workId: { in: rows.map((r) => r._workId!).filter(Boolean) } },
+        select: { id: true, workId: true, number: true, title: true, status: true, publishAt: true },
+        orderBy: { number: 'asc' },
+      }),
+    ]);
+
+    const holder = new Map<string, { userId: string; projectId: string }>();
+    for (const a of assignees) if (!holder.has(a.pageId)) holder.set(a.pageId, { userId: a.userId, projectId: a.page.projectId });
+    const now = Date.now();
+
+    for (const r of rows) {
+      const mine = stages.filter((g) => g.projectId === r.id);
+      r.pageCount = mine.reduce((n, g) => n + g._count._all, 0);
+      r.validatedCount = mine.filter((g) => g.stage === terminal).reduce((n, g) => n + g._count._all, 0);
+      r.heldByMe = [...holder.values()].filter((h) => h.projectId === r.id && h.userId === accountId).length;
+      const chs = chapters.filter((c) => c.workId === r._workId);
+      // Same rule as the Studio's `defaultChapter`: the first chapter still in production (no card yet,
+      // or a card not validated), else the last — so the row names the chapter « Ouvrir » lands on.
+      const inProduction = chs.find((c) => {
+        const cards = mine.filter((g) => g.chapterId === c.id);
+        return cards.length === 0 || cards.some((g) => g.stage !== terminal);
+      });
+      const current = inProduction ?? chs[chs.length - 1];
+      // A chapter is online only when it is published AND the œuvre itself is in the catalog.
+      const isOnline = (c: (typeof chs)[number]) => !!r._workPublished && c.status === 'published' && c.publishAt.getTime() <= now;
+      const onlineChs = chs.filter(isOnline);
+      r.currentChapter = current ? { number: current.number, title: current.title } : null;
+      r.publishedChapter = onlineChs.length ? onlineChs[onlineChs.length - 1].number : null;
+      r.online = r.publishedChapter !== null;
+      r.readyToPublish = r.pageCount > 0 && r.validatedCount === r.pageCount && !!current && !isOnline(current);
+    }
+  }
+
+  /** Studio 3A — leadership (owner ∪ leader ∪ co-leader) archives / restores; still editable while archived. */
+  async setArchived(accountId: string, slug: string, archive: boolean): Promise<ArchiveProjectResponse> {
+    const project = await this.resolveMemberProject(accountId, slug);
+    if (!canManageProject(project as never, accountId)) {
+      throw new ForbiddenException('Seuls les responsables du projet peuvent l’archiver ou le restaurer.');
+    }
+    const archivedAt = archive ? (project.archivedAt ?? new Date()) : null;
+    // « Archivés · hors ligne »: every public listing filters on Work.publishedAt, so archiving clears
+    // it and parks the date on the project; restoring puts the SAME date back (catalogue order kept).
+    // Re-archiving an archived project leaves the parked date alone.
+    const work = project.work as { id: string; publishedAt?: Date | null };
+    const parked = (project as { archivedPublishedAt?: Date | null }).archivedPublishedAt ?? null;
+    await this.prisma.$transaction(async (tx) => {
+      if (archive) {
+        if (project.archivedAt) {
+          await tx.project.update({ where: { id: project.id }, data: { archivedAt } });
+          return;
+        }
+        await tx.project.update({ where: { id: project.id }, data: { archivedAt, archivedPublishedAt: work.publishedAt ?? null } });
+        if (work.publishedAt) await tx.work.update({ where: { id: work.id }, data: { publishedAt: null } });
+      } else {
+        await tx.project.update({ where: { id: project.id }, data: { archivedAt: null, archivedPublishedAt: null } });
+        if (parked) await tx.work.update({ where: { id: work.id }, data: { publishedAt: parked } });
+      }
+    });
+    return { archivedAt: archivedAt ? archivedAt.toISOString() : null };
   }
 
   // ── CS-2: project workspace "Espace projet" ────────────────────────────────
@@ -509,7 +642,8 @@ export class ProjectsService {
                 },
               },
             },
-            chapters: { orderBy: { number: 'asc' } },
+            // Studio 5F « Dernière publication · N planches » — the reader pages, counted in the same read.
+            chapters: { orderBy: { number: 'asc' }, include: { _count: { select: { pages: true } } } },
             reviews: { orderBy: { createdAt: 'desc' } },
           },
         },
@@ -520,21 +654,28 @@ export class ProjectsService {
     });
     if (!project) throw new NotFoundException('Projet introuvable');
 
+    const work = project.work;
+    // Every credited creator is loaded (5C « Crédits affichés » keeps retired ones — a credit is never
+    // removed), but membership, the team and every permission read CURRENT rows only.
+    const gate = { ownerId: project.ownerId, work: { creators: work.creators.filter((c) => !c.retiredAt) } };
     const isOwner = project.ownerId === accountId;
-    const isMember = isMemberOf(project, accountId);
+    const isMember = isMemberOf(gate, accountId);
     if (!isMember && project.visibility !== 'public') throw new NotFoundException('Projet introuvable');
 
-    const work = project.work;
-    const members: WorkspaceMember[] = work.creators.map((c) => ({
+    const toMember = (c: (typeof work.creators)[number]): WorkspaceMember => ({
       accountId: c.accountId,
       displayName: c.account.displayName,
       avatar: c.account.avatar,
       // Show every active profile role (both icons if the user is scénariste AND dessinateur);
       // fall back to this member's WorkCreator role when the profile declares none.
       roles: iconRoles(c.account.profile?.creatorRoles, c.role),
-    }));
+      role: c.role, // Studio 5C « Crédits affichés »: the credit on THIS work
+    });
+    const members = gate.work.creators.map(toMember);
 
     const allReviews = work.reviews.map(mapWorkspaceReview);
+    // Studio 6A/6B — a novel's chapters carry their own stage / la main / signes (2 queries, novels only).
+    const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
     return {
       id: project.id,
       slug: project.slug ?? slug,
@@ -546,6 +687,7 @@ export class ProjectsService {
       visibility: project.visibility as ProjectVisibility,
       cover: work.coverImage ?? null,
       members,
+      credits: work.creators.map(toMember),
       // CS-7 R2-7/R2-8b: the chip row draws the same progress the Chapitres tab reports, so derive it
       // here from the pages ALREADY loaded above (no extra query, no N+1).
       chapters: work.chapters.map((c) => ({
@@ -560,6 +702,21 @@ export class ProjectsService {
         plancheCount: project.pages.filter((p) => p.chapterId === c.id).length,
         targetPages: c.targetPages,
         progressPct: workspaceChapterProgress(c.targetPages, project.pages as { chapterId: string; stage: string }[], c.id),
+        // Studio 5E « La fiche du chapitre » — columns of the row already loaded.
+        resume: c.resume,
+        coverImage: c.coverImage,
+        warnings: c.warnings,
+        tags: c.tags,
+        endNote: c.endNote,
+        publishAt: c.publishAt?.toISOString(), // NOT NULL in the DB; `?.` keeps partial test rows readable
+        hasCover: c.hasCover, // Studio 1E — the CS-6 « Couverture » toggle lives in the table de montage
+        // Studio 5F « Mise en ligne » — the release options + the reader pages already online.
+        premium: c.premium,
+        allowComments: c.allowComments,
+        allowOffline: c.allowOffline,
+        readingVersion: c.readingVersion,
+        readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
+        manuscript: byChapter?.get(c.id) ?? null,
       })),
       pages: project.pages.map((p) => toWorkspacePage(p as never)),
       labels: project.labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
@@ -571,9 +728,20 @@ export class ProjectsService {
       viewer: {
         isMember,
         isOwner,
-        canWrite: hasGroupPermission(project as never, accountId, 'ecriture'),
-        canManage: canManageProject(project as never, accountId),
+        canWrite: hasGroupPermission(gate as never, accountId, 'ecriture'),
+        canManage: canManageProject(gate as never, accountId),
       },
+      // Studio 5C « La fiche publique » — Project + Work columns already loaded by this one read.
+      altTitle: project.altTitle,
+      rhythm: project.rhythm,
+      warnings: project.warnings,
+      genre: work.genre,
+      audienceRating: work.audienceRating,
+      language: work.language,
+      readCount: work.readCount,
+      favoriteCount: work.favoriteCount,
+      novel,
+      targetChars: project.targetChars ?? null,
     };
   }
 
@@ -608,6 +776,40 @@ export class ProjectsService {
       workUpdate.coverImage = url;
       projectUpdate.cover = url;
     }
+    // ── Studio 5C « La fiche publique » ──
+    if (body.altTitle !== undefined) projectUpdate.altTitle = body.altTitle?.trim() ? body.altTitle.trim() : null;
+    if (body.rhythm !== undefined) {
+      if (body.rhythm !== null && !(PROJECT_RHYTHMS as readonly string[]).includes(body.rhythm)) {
+        throw new BadRequestException('Rythme invalide');
+      }
+      projectUpdate.rhythm = body.rhythm;
+    }
+    if (body.warnings !== undefined) {
+      const bad = body.warnings.find((w) => !(CONTENT_WARNINGS as readonly string[]).includes(w));
+      if (bad !== undefined) throw new BadRequestException(`Avertissement inconnu : ${bad}`);
+      projectUpdate.warnings = [...new Set(body.warnings)];
+    }
+    if (body.genre !== undefined) {
+      // Genre / Public / Langue live on the Work (catalog facets, DR-10 gating) — written through.
+      workUpdate.genre = this.resolveGenreLabel(body.genre);
+      projectUpdate.genre = workUpdate.genre;
+    }
+    if (body.audienceRating !== undefined) {
+      if (!(CATALOG_AUDIENCE_RATINGS as readonly string[]).includes(body.audienceRating)) throw new BadRequestException('Public invalide');
+      workUpdate.audienceRating = body.audienceRating;
+    }
+    if (body.language !== undefined) {
+      if (!(CATALOG_LANGUAGES as readonly string[]).includes(body.language)) throw new BadRequestException('Langue invalide');
+      workUpdate.language = body.language;
+    }
+    if (body.visibility !== undefined) {
+      if (!(PROJECT_VISIBILITIES as readonly string[]).includes(body.visibility)) throw new BadRequestException('Visibilité invalide');
+      // Who can SEE the project is a leadership decision (owner / leader / co-leader), not « Écriture ».
+      if (!canManageProject(project as never, accountId)) {
+        throw new ForbiddenException('Seule la direction du groupe peut changer la visibilité.');
+      }
+      projectUpdate.visibility = body.visibility;
+    }
 
     const ops = [];
     if (Object.keys(workUpdate).length > 0) ops.push(this.prisma.work.update({ where: { id: work.id }, data: workUpdate }));
@@ -620,6 +822,13 @@ export class ProjectsService {
       hashtags: (workUpdate.hashtags as string[] | undefined) ?? work.hashtags,
       collabOpen: (projectUpdate.collabOpen as boolean | undefined) ?? project.collabOpen,
       cover: 'coverImage' in workUpdate ? (workUpdate.coverImage as string | null) : work.coverImage ?? null,
+      altTitle: 'altTitle' in projectUpdate ? (projectUpdate.altTitle as string | null) : project.altTitle,
+      rhythm: 'rhythm' in projectUpdate ? (projectUpdate.rhythm as string | null) : project.rhythm,
+      warnings: (projectUpdate.warnings as string[] | undefined) ?? project.warnings,
+      genre: (workUpdate.genre as string | undefined) ?? work.genre,
+      audienceRating: (workUpdate.audienceRating as string | undefined) ?? work.audienceRating,
+      language: (workUpdate.language as string | undefined) ?? work.language,
+      visibility: ((projectUpdate.visibility as string | undefined) ?? project.visibility) as ProjectVisibility,
     };
   }
 
@@ -631,7 +840,7 @@ export class ProjectsService {
       where: { slug },
       // CS-10 D-2: always the shared gate select — a resolver that cannot see the permission columns
       // cannot gate, which is precisely how B-4 happened.
-      include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } },
+      include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');
     if (!isMemberOf(project, accountId)) {
@@ -651,6 +860,17 @@ export class ProjectsService {
 
 function firstRole(roles: string[] | undefined | null): CreatorRole | null {
   return (roles?.[0] as CreatorRole | undefined) ?? null;
+}
+
+/** Resolve an owned, ready cover media (kind 'cover') → its public URL. Bad kind/status → 400.
+ *  Shared by the project cover (CS-1/CS-2) and the chapter cover (Studio 5E). */
+export async function resolveCoverMedia(media: MediaService, accountId: string, mediaId: string): Promise<string> {
+  const m = await media.getForOwner(accountId, mediaId); // enforces ownership (403/404)
+  if (m.kind !== 'cover') throw new BadRequestException('Le média doit être une couverture');
+  if (m.status !== 'ready') throw new BadRequestException("La couverture n'est pas encore prête");
+  const web = (m.variants as { web?: string }).web ?? null;
+  if (!web) throw new BadRequestException("La couverture n'est pas encore prête");
+  return web;
 }
 
 /** CS-2 membership: the project owner OR a WorkCreator on the linked Work. Shared by the workspace
@@ -694,10 +914,29 @@ function reviewSummary(reviews: WorkspaceReview[]): WorkspaceReviewSummary {
   };
 }
 
-function strip(row: MyProjectItem & { _createdAt: number }): MyProjectItem {
-  const { _createdAt, ...item } = row;
+function strip(row: MyProjectItem & { _createdAt: number; _workId?: string; _workPublished?: boolean }): MyProjectItem {
+  const { _createdAt, _workId, _workPublished, ...item } = row;
   void _createdAt;
+  void _workId;
+  void _workPublished;
   return item;
+}
+
+/** Studio 3A — a row with no production pipeline (collection, illustration): N/N, nothing held. */
+function doneRow(count: number, online: boolean): Partial<MyProjectItem> {
+  return {
+    pageCount: count,
+    validatedCount: count,
+    heldByMe: 0,
+    memberCount: 1,
+    currentChapter: null,
+    publishedChapter: null,
+    readyToPublish: false,
+    online,
+    archivedAt: null,
+    canManage: false, // no archive column on collections / illustrations
+    canWrite: true, // always the caller's own
+  };
 }
 
 /** Summary is derived from the UNFILTERED merged set (story: counts reflect everything you own). */

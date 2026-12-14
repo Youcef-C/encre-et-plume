@@ -35,7 +35,7 @@ export default function ConfirmerEmailClient() {
   return (
     <div
       style={{
-        minHeight: 'calc(100dvh - 69px)',
+        minHeight: 'calc(100dvh - 62px)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -47,12 +47,12 @@ export default function ConfirmerEmailClient() {
         style={{
           width: '100%',
           maxWidth: 440,
-          padding: '40px 36px',
+          padding: '34px 32px',
           textAlign: 'center',
         }}
       >
         {state === 'loading' && (
-          <p style={{ color: 'var(--ink2)', fontSize: 15 }}>Confirmation en cours…</p>
+          <p style={{ color: 'var(--muted)', fontSize: 15 }}>Confirmation en cours…</p>
         )}
 
         {state === 'success' && (
@@ -69,7 +69,7 @@ export default function ConfirmerEmailClient() {
             >
               Adresse e-mail mise à jour !
             </h1>
-            <p style={{ color: 'var(--ink2)', fontSize: 14, marginBottom: 24 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 24 }}>
               Votre adresse e-mail a été mise à jour avec succès.
             </p>
             <Link
@@ -91,12 +91,12 @@ export default function ConfirmerEmailClient() {
                 textTransform: 'uppercase',
                 lineHeight: 0.95,
                 marginBottom: 16,
-                color: 'var(--accent)',
+                color: 'var(--red-text)',
               }}
             >
               Lien invalide ou expiré.
             </h1>
-            <p style={{ color: 'var(--ink2)', fontSize: 14, marginBottom: 24 }}>
+            <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 24 }}>
               {state === 'expired'
                 ? 'Ce lien de confirmation a expiré (validité 24 h). Refaites la demande depuis vos paramètres.'
                 : 'Ce lien est invalide ou a déjà été utilisé.'}

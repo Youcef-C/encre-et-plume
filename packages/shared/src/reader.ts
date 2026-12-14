@@ -52,7 +52,7 @@ export interface FavoriteWorkDto {
   slug: string;
   title: string;
   cover: string | null;
-  meta: string; // e.g. "Camille R. × Yuki M. · 20 ch."
+  meta: string; // e.g. "Camille R. × Yuki M., 20 ch."
 }
 
 export interface ReadingProgressInput {

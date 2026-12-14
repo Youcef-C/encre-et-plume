@@ -1,11 +1,14 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import type {
   AddAssetVersionRequest,
+  AssetHistoryResponse,
   AssetItem,
+  AssetKind,
   AssetListQuery,
   AssetListResponse,
   AssetPreviewResponse,
   AssetType,
+  AssetUsageResponse,
   AssetVersionItem,
   CreateAssetRequest,
   LinkAssetRequest,
@@ -15,6 +18,8 @@ import { isIP } from 'node:net';
 import { lookup } from 'node:dns/promises';
 import {
   ASSET_ALLOWED_CONTENT_TYPES,
+  ASSET_KIND_META,
+  ASSET_KINDS,
   ASSET_SORTS,
   ASSET_TYPES,
   ASSETS_PAGE_SIZE,
@@ -24,13 +29,18 @@ import {
   MULTI_LINK_ASSET_TYPES,
   PAGE_FILE_TAGS,
   PSD_CONTENT_TYPE,
+  PLANCHE_FORMATS,
+  PROJECT_STORAGE_QUOTA_BYTES,
+  isPlancheFormat,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService, sanitizeDocxHtml } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { CorrectionsService } from './corrections.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { OPEN_CORRECTION_STATUS } from './open-corrections';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_SELECT, assertCanWrite, type ProjectWithCreators } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, type ProjectWithCreators } from './members.service';
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
@@ -42,11 +52,41 @@ const ASSET_TYPE_SET = new Set<string>(ASSET_TYPES);
 const ASSET_SORT_SET = new Set<string>(ASSET_SORTS);
 const PAGE_TAG_SET = new Set<string>(PAGE_FILE_TAGS);
 const MULTI_LINK_SET = new Set<string>(MULTI_LINK_ASSET_TYPES); // scenario/texte/ref → many cards
+const ASSET_KIND_SET = new Set<string>(ASSET_KINDS);
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** Include feeding AssetItem.linkedPages — every linked card in link order (createdAt asc). */
 const ASSET_PAGE_LINKS_INCLUDE = {
   pageLinks: { include: { page: { select: { id: true, title: true } } }, orderBy: { createdAt: 'asc' } },
 } as const;
+
+/** Everything `toAssetItem` reads: links + Studio 5A « N NOTES » (open corrections) + « FIGÉ » (CS-20 pins). */
+const ASSET_ITEM_INCLUDE = {
+  ...ASSET_PAGE_LINKS_INCLUDE,
+  corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true } },
+  handoffPinnedPages: { select: { drawnAgainstVersion: true }, distinct: ['drawnAgainstVersion' as const] },
+};
+
+/** Studio 5A — a chapter's files: its own (chapter kinds), its planches' (via the link join), and the
+ *  project-wide ones (no chapter, no planche — ressources and pre-rework unscoped files). */
+const chapterScope = (chapterId: string) => ({
+  OR: [
+    { chapterId },
+    { pageLinks: { some: { page: { chapterId } } } },
+    { chapterId: null, pageLinks: { none: {} } },
+  ],
+});
+
+/** « Format imposé » for planche kinds — enforced only where the media pipeline read the pixels
+ *  (raster images); PSD / TIFF / PDF carry no dimensions, so they pass. */
+function assertPlancheFormat(kind: string | null | undefined, media: MediaRow): void {
+  if (!kind || ASSET_KIND_META[kind as AssetKind]?.scope !== 'planche') return;
+  if (!media.width || !media.height || isPlancheFormat(media.width, media.height)) return;
+  const { single, double } = PLANCHE_FORMATS;
+  throw new BadRequestException(
+    `Format refusé : une planche fait ${single.width} × ${single.height} px (simple) ou ${double.width} × ${double.height} px (double).`,
+  );
+}
 
 type MediaRow = {
   id: string;
@@ -58,6 +98,8 @@ type MediaRow = {
   bucketKey: string;
   visibility: string;
   variants: Record<string, string>;
+  width?: number | null;
+  height?: number | null;
 };
 
 /** D1: image (incl. .psd) or a drawing-source extension (.clip/.kra/.procreate/… — CS-3 2026-07-13) →
@@ -103,6 +145,8 @@ export class AssetsService {
     // CS-5: optional so the direct-construction specs (new AssetsService(prisma, media, s3)) still work;
     // Nest injects it in production. No import cycle — CorrectionsService never imports AssetsService.
     @Optional() private readonly corrections?: CorrectionsService,
+    // Studio 5A « Prévenir le groupe » — optional for the same direct-construction reason.
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
 
   // ── B2: register (or D10 re-import → append version) ──────────────────────
@@ -112,26 +156,74 @@ export class AssetsService {
     if (!filename) throw new BadRequestException('Nom de fichier requis');
     if (filename.length > 255) throw new BadRequestException('Nom de fichier trop long');
 
+    const { kind, chapterId, pageId } = await this.resolveDestination(project, body);
+
     const media = await this.loadOwnReadyAssetMedia(accountId, body.mediaId);
+    assertPlancheFormat(kind, media);
 
     const existing = await this.prisma.asset.findUnique({
       where: { projectId_filename: { projectId: project.id, filename } },
     });
     if (existing) {
-      return this.appendVersion(accountId, existing as { id: string; currentVersion: number }, media, body.note);
+      const item = await this.appendVersion(accountId, existing as { id: string; currentVersion: number }, media, body.note);
+      if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouvelle version de ${filename}`);
+      return item;
     }
 
-    const type = body.type ?? deriveAssetType(media.contentType, filename); // B7: declared type overrides derivation
+    // B7: a declared type overrides derivation; Studio 5A: the kind decides the type.
+    const type = body.type ?? (kind ? ASSET_KIND_META[kind].type : deriveAssetType(media.contentType, filename));
     const created = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.asset.create({
-        data: { projectId: project.id, type: type as never, filename, currentVersion: 1, size: media.size, mediaId: media.id },
+        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, size: media.size, mediaId: media.id },
       });
       await tx.assetVersion.create({
         data: { assetId: (asset as { id: string }).id, version: 1, mediaId: media.id, size: media.size, note: body.note ?? null, authorId: accountId },
       });
       return asset as { id: string };
     });
-    return this.getAssetItem(created.id);
+    // The planche link reuses the CS-3 link path (linkedFileIds + file-tag chips stay in step).
+    const item = pageId ? await this.linkToPage(accountId, created.id, { pageId }) : await this.getAssetItem(created.id);
+    if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouveau fichier : ${filename}`);
+    return item;
+  }
+
+  /** Studio 5A — the kind names the destination: a planche kind needs one of THIS project's planches,
+   *  a chapter kind one of its chapters, a project kind neither. Checked before any write. */
+  private async resolveDestination(
+    { id: projectId, workId }: { id: string; workId: string },
+    body: Pick<CreateAssetRequest, 'kind' | 'chapterId' | 'pageId'>,
+  ): Promise<{ kind: AssetKind | null; chapterId: string | null; pageId: string | null }> {
+    const kind = body.kind ?? null;
+    if (kind && !ASSET_KIND_SET.has(kind)) throw new BadRequestException('Type de fichier invalide');
+    const scope = kind ? ASSET_KIND_META[kind].scope : null;
+    const pageId = scope === 'planche' || (!kind && body.pageId) ? (body.pageId ?? null) : null;
+    const chapterId = scope === 'chapitre' || (!kind && body.chapterId) ? (body.chapterId ?? null) : null;
+    if (scope === 'planche' && !pageId) throw new BadRequestException('Choisissez une planche');
+    if (scope === 'chapitre' && !chapterId) throw new BadRequestException('Choisissez un chapitre');
+    if (pageId) {
+      const page = UUID_RE.test(pageId) ? await this.prisma.page.findFirst({ where: { id: pageId, projectId }, select: { id: true } }) : null;
+      if (!page) throw new BadRequestException('Planche invalide');
+    }
+    if (chapterId) {
+      const chapter = UUID_RE.test(chapterId)
+        ? await this.prisma.chapter.findFirst({ where: { id: chapterId, workId }, select: { id: true } }) // chapters hang off the work
+        : null;
+      if (!chapter) throw new BadRequestException('Chapitre invalide');
+    }
+    return { kind, chapterId, pageId };
+  }
+
+  /** « Prévenir le groupe » — every other member gets a project_activity notification. Never throws.
+   *  ponytail: inline like CS-5's notifyMembers; move to the F-8 queue if groups grow large. */
+  private async notifyGroup(project: ProjectWithCreators & { id: string }, actorId: string, message: string): Promise<void> {
+    if (!this.notifications) return;
+    const recipients = new Set([project.ownerId, ...(project.work?.creators.map((c) => c.accountId) ?? [])]);
+    recipients.delete(actorId);
+    for (const recipientId of recipients) {
+      await this.notifications
+        .create({ recipientId, type: 'project_activity', refId: project.id, sourceUserId: actorId, message })
+        .catch(() => null);
+    }
   }
 
   // ── B3: import from a URL (SSRF-guarded server-side fetch) ────────────────
@@ -185,10 +277,15 @@ export class AssetsService {
   // ── B5: add a new version of an existing asset ────────────────────────────
   async addVersion(accountId: string, slug: string, assetId: string, body: AddAssetVersionRequest): Promise<AssetItem> {
     const project = await this.resolveWritableProject(accountId, slug);
-    const asset = await this.prisma.asset.findFirst({ where: { id: assetId, projectId: project.id } });
+    const asset = (await this.prisma.asset.findFirst({ where: { id: assetId, projectId: project.id } })) as
+      | { id: string; currentVersion: number; filename: string; kind?: string | null }
+      | null;
     if (!asset) throw new NotFoundException('Fichier introuvable');
     const media = await this.loadOwnReadyAssetMedia(accountId, body.mediaId);
-    return this.appendVersion(accountId, asset as { id: string; currentVersion: number }, media, body.note);
+    assertPlancheFormat(asset.kind, media);
+    const item = await this.appendVersion(accountId, asset, media, body.note);
+    if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouvelle version de ${asset.filename}`);
+    return item;
   }
 
   private async appendVersion(
@@ -350,6 +447,16 @@ export class AssetsService {
     const asset = await this.loadWritableAsset(accountId, assetId);
     const versions = await this.prisma.assetVersion.findMany({ where: { assetId }, select: { mediaId: true } });
     const mediaIds = [...new Set(versions.map((v) => (v as { mediaId: string }).mediaId))];
+    // 5F — a published reader planche stores the file's storage key (original or a variant). Deleting
+    // the file would blank that page for readers, so refuse while any reader page still shows it.
+    const medias = (await this.prisma.media.findMany({
+      where: { id: { in: mediaIds } },
+      select: { id: true, bucketKey: true, variants: true },
+    })) as unknown as { bucketKey: string; variants: Record<string, string> | null }[];
+    const keys = medias.flatMap((m) => [m.bucketKey, ...Object.values(m.variants ?? {})]).filter(Boolean);
+    if (keys.length > 0 && (await this.prisma.planche.count({ where: { image: { in: keys } } })) > 0) {
+      throw new ConflictException('Ce fichier illustre un chapitre publié : il ne peut pas être supprimé.');
+    }
     await this.prisma.$transaction(async (tx) => {
       // A7: detach every linked card (linkedFileIds + chip prune) before the row cascades.
       for (const { pageId } of asset.pageLinks) await this.detachFromPage(tx, pageId, assetId, asset.type);
@@ -396,7 +503,7 @@ export class AssetsService {
     if (query.type && !ASSET_TYPE_SET.has(query.type)) throw new BadRequestException('Type invalide');
     if (query.sort && !ASSET_SORT_SET.has(query.sort)) throw new BadRequestException('Tri invalide');
 
-    const where: Record<string, unknown> = { projectId: project.id };
+    const where: Record<string, unknown> = this.scopeWhere(project.id, query);
     if (query.type) where.type = query.type;
     if (query.pageId) where.pageLinks = { some: { pageId: query.pageId } }; // via the join (@@index([pageId]))
     if (query.q) where.filename = { contains: query.q, mode: 'insensitive' };
@@ -411,16 +518,118 @@ export class AssetsService {
       orderBy,
       skip: (page - 1) * ASSETS_PAGE_SIZE,
       take: ASSETS_PAGE_SIZE,
-      include: ASSET_PAGE_LINKS_INCLUDE,
+      include: ASSET_ITEM_INCLUDE,
     });
 
     const mediaRows = await this.prisma.media.findMany({
       where: { id: { in: [...new Set(rows.map((r) => (r as { mediaId: string }).mediaId))] } },
     });
     const mediaById = new Map(mediaRows.map((m) => [(m as unknown as MediaRow).id, m as unknown as MediaRow]));
+    // « Déposé par » — the CURRENT version's author, one batched read for the whole page.
+    const heads = rows.length
+      ? ((await this.prisma.assetVersion.findMany({
+          where: { OR: rows.map((r) => ({ assetId: (r as { id: string }).id, version: (r as { currentVersion: number }).currentVersion })) },
+          select: { assetId: true, author: { select: { displayName: true } } },
+        })) as unknown as { assetId: string; author: { displayName: string } }[])
+      : [];
+    const uploader = new Map(heads.map((h) => [h.assetId, h.author.displayName]));
 
-    const items = await Promise.all(rows.map((r) => this.toAssetItem(r as never, mediaById.get((r as { mediaId: string }).mediaId))));
+    const items = await Promise.all(
+      rows.map(async (r) => ({
+        ...(await this.toAssetItem(r as never, mediaById.get((r as { mediaId: string }).mediaId))),
+        uploadedBy: uploader.get((r as { id: string }).id) ?? null,
+      })),
+    );
     return { items, total, page, pageSize: ASSETS_PAGE_SIZE, totalPages: Math.max(1, Math.ceil(total / ASSETS_PAGE_SIZE)) };
+  }
+
+  /** The project + Studio 5A chapter/kind part of a list `where`, shared by `list` and `history`. */
+  private scopeWhere(projectId: string, query: { chapterId?: string; kind?: AssetKind }): Record<string, unknown> {
+    if (query.kind && !ASSET_KIND_SET.has(query.kind)) throw new BadRequestException('Type de fichier invalide');
+    if (query.chapterId && !UUID_RE.test(query.chapterId)) throw new BadRequestException('Chapitre invalide');
+    return {
+      projectId,
+      ...(query.kind ? { kind: query.kind } : {}),
+      ...(query.chapterId ? chapterScope(query.chapterId) : {}),
+    };
+  }
+
+  // ── Studio 5A « Versions précédentes »: the non-current versions of the scoped files ──
+  async history(
+    accountId: string,
+    slug: string,
+    query: { chapterId?: string; kind?: AssetKind; page?: number },
+  ): Promise<AssetHistoryResponse> {
+    const project = await this.resolveMemberProject(accountId, slug);
+    const page = Math.max(1, query.page ?? 1);
+    // ponytail: Prisma cannot compare `version` with the parent's `currentVersion`, so read the scoped
+    // heads (id + currentVersion) once and exclude them; a raw JOIN if a chapter ever holds thousands of files.
+    const heads = (await this.prisma.asset.findMany({
+      where: this.scopeWhere(project.id, query),
+      select: { id: true, currentVersion: true },
+    })) as { id: string; currentVersion: number }[];
+    const empty = { items: [], total: 0, page, pageSize: ASSETS_PAGE_SIZE, totalPages: 1 };
+    if (heads.length === 0) return empty;
+
+    const where = {
+      assetId: { in: heads.map((h) => h.id) },
+      NOT: heads.map((h) => ({ assetId: h.id, version: h.currentVersion })),
+    };
+    const total = await this.prisma.assetVersion.count({ where });
+    const rows = (await this.prisma.assetVersion.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (page - 1) * ASSETS_PAGE_SIZE,
+      take: ASSETS_PAGE_SIZE,
+      include: {
+        author: { select: { displayName: true } },
+        asset: { select: { filename: true, type: true, kind: true, ...ASSET_PAGE_LINKS_INCLUDE } },
+      },
+    })) as unknown as {
+      assetId: string; version: number; mediaId: string; size: number; createdAt: Date;
+      author: { displayName: string };
+      asset: { filename: string; type: AssetType; kind: string | null; pageLinks: { page: { id: string; title: string } }[] };
+    }[];
+    const mediaRows = (await this.prisma.media.findMany({
+      where: { id: { in: [...new Set(rows.map((r) => r.mediaId))] } },
+    })) as unknown as MediaRow[];
+    const mediaById = new Map(mediaRows.map((m) => [m.id, m]));
+    const items = await Promise.all(
+      rows.map(async (r) => ({
+        assetId: r.assetId,
+        filename: r.asset.filename,
+        type: r.asset.type,
+        kind: (r.asset.kind ?? null) as AssetKind | null,
+        version: r.version,
+        mediaId: r.mediaId,
+        size: r.size,
+        authorName: r.author.displayName,
+        createdAt: r.createdAt.toISOString(),
+        thumbnailUrl: await this.resolveThumb(mediaById.get(r.mediaId)),
+        linkedPages: (r.asset.pageLinks ?? []).map((pl) => pl.page).filter(Boolean),
+      })),
+    );
+    return { items, total, page, pageSize: ASSETS_PAGE_SIZE, totalPages: Math.max(1, Math.ceil(total / ASSETS_PAGE_SIZE)) };
+  }
+
+  // ── Studio 5A « Espace du projet »: bytes per kind, ONE aggregate ──
+  async usage(accountId: string, slug: string): Promise<AssetUsageResponse> {
+    const project = await this.resolveMemberProject(accountId, slug);
+    // ponytail: current-version sizes (Asset.size), not every stored version — what the card names.
+    const groups = (await this.prisma.asset.groupBy({
+      by: ['kind', 'type'],
+      where: { projectId: project.id },
+      _sum: { size: true },
+    })) as unknown as { kind: string | null; type: string; _sum: { size: number | null } }[];
+    const byKind: Record<string, number> = {};
+    let usedBytes = 0;
+    for (const g of groups) {
+      const bytes = g._sum.size ?? 0;
+      const key = g.kind ?? g.type; // pre-rework files have no kind — keyed by their type
+      byKind[key] = (byKind[key] ?? 0) + bytes;
+      usedBytes += bytes;
+    }
+    return { usedBytes, quotaBytes: PROJECT_STORAGE_QUOTA_BYTES, byKind };
   }
 
   // ── B7: inline preview payload ────────────────────────────────────────────
@@ -464,14 +673,20 @@ export class AssetsService {
   async getAssetItem(assetId: string): Promise<AssetItem> {
     const asset = await this.prisma.asset.findUnique({
       where: { id: assetId },
-      include: ASSET_PAGE_LINKS_INCLUDE,
+      include: ASSET_ITEM_INCLUDE,
     });
     const media = (await this.prisma.media.findUnique({ where: { id: (asset as { mediaId: string }).mediaId } })) as unknown as MediaRow | null;
     return this.toAssetItem(asset as never, media ?? undefined);
   }
 
   private async toAssetItem(
-    asset: { id: string; type: AssetType; filename: string; currentVersion: number; size: number; updatedAt: Date; pageLinks: { page: { id: string; title: string } }[] },
+    asset: {
+      id: string; type: AssetType; filename: string; currentVersion: number; size: number; updatedAt: Date;
+      pageLinks: { page: { id: string; title: string } }[];
+      kind?: string | null; chapterId?: string | null;
+      corrections?: { filedAgainstVersion: number }[];
+      handoffPinnedPages?: { drawnAgainstVersion: number | null }[];
+    },
     media: MediaRow | undefined,
   ): Promise<AssetItem> {
     const ct = media?.contentType ?? '';
@@ -487,6 +702,11 @@ export class AssetsService {
       // 2026-07-14: all cards this asset links to, in link order (createdAt asc); [] when unlinked.
       linkedPages: (asset.pageLinks ?? []).map((pl) => pl.page).filter((p): p is { id: string; title: string } => Boolean(p)),
       updatedAt: asset.updatedAt.toISOString(),
+      kind: (asset.kind ?? null) as AssetKind | null,
+      chapterId: asset.chapterId ?? null,
+      // Same against-current rule as the planche tally (CS-26): a note on v2 of a file now at v5 is superseded.
+      openNoteCount: (asset.corrections ?? []).filter((c) => c.filedAgainstVersion === asset.currentVersion).length,
+      frozen: (asset.handoffPinnedPages ?? []).some((p) => p.drawnAgainstVersion === asset.currentVersion),
     };
   }
 
@@ -534,7 +754,7 @@ export class AssetsService {
       where: { slug },
       // CS-10 B-4: load groupRole/permissions, not just accountId — without them no gate is possible
       // downstream, which is exactly how the write routes below stayed open to any member.
-      include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } },
+      include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');
     if (!isMemberOf(project, accountId)) {
@@ -557,7 +777,7 @@ export class AssetsService {
     const asset = await this.prisma.asset.findUnique({
       where: { id: assetId },
       include: {
-        project: { include: { work: { include: { creators: { select: GROUP_GATE_SELECT } } } } },
+        project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
         pageLinks: { select: { pageId: true } },
       },
     });

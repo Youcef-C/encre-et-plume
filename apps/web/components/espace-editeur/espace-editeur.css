@@ -1,0 +1,118 @@
+/* P22 Espace éditeur — redesign (Plateforme - Ecrans, p22) layout, mobile-first.
+   Desktop (>1000px): main column + 266px rail side by side, the 1280 frame's 24px gutters.
+   <=1000px: the rail drops under the main column. <=560px: rows stack, tap targets reach 44px. */
+.ed-root {
+  /* The vitrine card's body copy: the redesign's #a8a8a5 on the near-black bar, in both themes. */
+  --bar-dim: color-mix(in srgb, var(--bar-text) 68%, var(--bar));
+}
+.ed-head {
+  padding: 20px 16px 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px;
+}
+.ed-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(32px, 7vw, 44px);
+  line-height: 0.94;
+  text-transform: uppercase;
+  margin: 0;
+}
+.ed-spacer {
+  display: none;
+  flex: 1;
+}
+.ed-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.ed-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 0 16px 24px;
+}
+.ed-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.ed-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.ed-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ed-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ed-row:nth-child(even) {
+  background: var(--surface2);
+}
+
+@media (min-width: 768px) {
+  .ed-kpis {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1001px) {
+  .ed-head {
+    padding: 24px 24px 14px;
+    flex-wrap: nowrap;
+  }
+  .ed-spacer {
+    display: block;
+  }
+  .ed-body {
+    flex-direction: row;
+    align-items: flex-start;
+    padding: 0 24px 24px;
+  }
+  .ed-aside {
+    width: 266px;
+    flex-shrink: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  .ed-row {
+    flex-wrap: wrap;
+    gap: 10px 12px;
+    padding: 12px;
+  }
+  /* Signal + actions drop to their own row under the cover and the text. */
+  .ed-row-text {
+    flex-basis: calc(100% - 56px) !important;
+  }
+  .ed-signal {
+    order: 3;
+    width: auto !important;
+    text-align: left !important;
+  }
+  .ed-row-actions {
+    order: 4;
+    margin-left: auto;
+  }
+  .ed-tap {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+  .ed-row-actions .ed-tap {
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+  }
+}

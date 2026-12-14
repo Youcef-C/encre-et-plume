@@ -3,7 +3,7 @@
 import ManageCollectionClient from '../../../../components/collections/ManageCollectionClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Gérer la collection — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Gérer la collection', robots: { index: false, follow: false } };
 
 type Props = { params: Promise<{ id: string }> };
 

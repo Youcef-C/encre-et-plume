@@ -40,6 +40,10 @@ import * as api from '../lib/api';
 import Reader from '../components/lecteur/Reader';
 import { MANGA_PAGE_RATIO, ROMAN_PAGE_RATIO } from '../components/lecteur/Stage';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const work: WorkDetail = {
   id: 'w1',
   slug: 'lames-de-brume',
@@ -126,22 +130,22 @@ describe('Reader (DR-4 FE-1)', () => {
     render(<Reader slug="lames-de-brume" />);
     expect(screen.getByRole('status', { name: /Chargement/i })).toBeInTheDocument();
 
-    await waitFor(() => expect(screen.getByText(/Lames de Brume · Ch\. 1/)).toBeInTheDocument());
-    expect(screen.getByText("‹ Retour à l'œuvre")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(partsText(/Lames de Brume Ch\. 1/))).toBeInTheDocument());
+    expect(screen.getByRole('link', { name: 'Quitter la lecture' })).toBeInTheDocument();
     expect(screen.getByText('Chapitres')).toBeInTheDocument();
     expect(screen.getByText('Réactions')).toBeInTheDocument();
-    expect(screen.getByText('1 · Sous la pluie')).toBeInTheDocument();
-    expect(screen.getByText('4 · — verrouillé ★')).toBeInTheDocument();
+    expect(screen.getByText(partsText('Ch. 1 Sous la pluie'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' })).toBeInTheDocument();
+    expect(screen.getByText('Ch. 4 réservé aux soutiens.')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'page 1 sur 6'));
   });
 
-  it('QA F1 fix (round 2): the "Quitter" exit link is a normal flex child of the topbar\'s tool row, not position:fixed/absolute — it must be structurally impossible for it to overlap a sibling or the site header', async () => {
+  it('QA F1 fix (round 2): the « Quitter la lecture » exit link is a normal flex child of the top bar row, not position:fixed/absolute — it must be structurally impossible for it to overlap a sibling or the site header', async () => {
     mockReady();
     render(<Reader slug="lames-de-brume" />);
-    await waitFor(() => expect(screen.getByRole('link', { name: 'Quitter' })).toBeInTheDocument());
-    const exitLink = screen.getByRole('link', { name: 'Quitter' }) as HTMLAnchorElement;
-    // U-4: the cross is a pictogram (icons.tsx), never the "✕" character.
-    expect(exitLink.querySelector('svg')).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Quitter la lecture' })).toBeInTheDocument());
+    const exitLink = screen.getByRole('link', { name: 'Quitter la lecture' }) as HTMLAnchorElement;
+    // U-4: no check/cross character is ever rendered as text.
     expect(exitLink.textContent ?? '').not.toMatch(/[✓✔✅✕✖❌✗]/);
     const fullscreenBtn = screen.getByRole('button', { name: /plein écran/i });
 
@@ -162,8 +166,8 @@ describe('Reader (DR-4 FE-1)', () => {
   it('the back link returns to the current work\'s page, not the catalogue', async () => {
     mockReady();
     render(<Reader slug="lames-de-brume" />);
-    await waitFor(() => expect(screen.getByText("‹ Retour à l'œuvre").closest('a')).toBeInTheDocument());
-    const backLink = screen.getByText("‹ Retour à l'œuvre").closest('a') as HTMLAnchorElement;
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Quitter la lecture' })).toBeInTheDocument());
+    const backLink = screen.getByRole('link', { name: 'Quitter la lecture' }) as HTMLAnchorElement;
     expect(backLink).toHaveAttribute('href', '/oeuvre/lames-de-brume');
   });
 
@@ -180,7 +184,7 @@ describe('Reader (DR-4 FE-1)', () => {
     mockReady();
     render(<Reader slug="lames-de-brume" />);
     await waitFor(() => expect(screen.getByRole('slider')).toBeInTheDocument());
-    const placeholder = screen.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' });
+    const placeholder = screen.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' });
     const pageCard = placeholder.parentElement as HTMLElement;
     expect(pageCard.style.aspectRatio).toBe(MANGA_PAGE_RATIO);
   });
@@ -197,7 +201,7 @@ describe('Reader (DR-4 FE-1)', () => {
     mockReady();
     render(<Reader slug="lames-de-brume" />);
     await waitFor(() => expect(screen.getByRole('slider')).toBeInTheDocument());
-    const placeholder = screen.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' });
+    const placeholder = screen.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' });
     const pageCard = placeholder.parentElement as HTMLElement;
     const wrapper = pageCard.parentElement as HTMLElement;
     expect(wrapper.style.width).toBe('100%');
@@ -223,7 +227,7 @@ describe('Reader (DR-4 FE-1)', () => {
     mockReady();
     render(<Reader slug="lames-de-brume" />);
     await waitFor(() => expect(screen.getByRole('slider')).toBeInTheDocument());
-    const placeholder = screen.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' });
+    const placeholder = screen.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' });
     // Structure: MangaPages wrapper → (page-turn-zones relative wrapper, DR-12) → .ep-reader-
     // stagearea (flex:1, definite height) → .ep-reader-stagecol (flex:1 1 0). The flex/height
     // values live in globals.css (jsdom doesn't apply them); real cross-column geometry + page
@@ -244,12 +248,12 @@ describe('Reader (DR-4 FE-1)', () => {
     vi.mocked(api.getMyFavorites).mockResolvedValue([]);
     const user = userEvent.setup();
     render(<Reader slug="dr2-le-murmure-des-cendres" />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '2 pages' })).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '2 pages' })).not.toBeDisabled();
-    expect(screen.getByRole('button', { name: '1 page' })).not.toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Double' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Double' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Simple' })).not.toBeDisabled();
     expect(screen.getByText('Paragraphe un.')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: '2 pages' }));
+    await user.click(screen.getByRole('button', { name: 'Double' }));
     // First page's paragraphs (1-5) and the second page's paragraphs (6-10) both visible at once.
     expect(screen.getByText('Paragraphe un.')).toBeInTheDocument();
     expect(screen.getByText('Paragraphe six.')).toBeInTheDocument();
@@ -258,7 +262,7 @@ describe('Reader (DR-4 FE-1)', () => {
   // Story update: "◳ Studio" repurposed into a "clear view" toggle - collapses both side asides
   // for a bigger, distraction-free panel, distinct from full immersive fullscreen (the topbar
   // itself must stay visible, unlike the "Plein écran" mode which unmounts it entirely).
-  describe('"Vue dégagée" (Studio clear-view toggle)', () => {
+  describe('"Vue épurée" (clear-view toggle)', () => {
     it('collapses both asides while keeping the topbar chrome visible, and restores them on a second click', async () => {
       mockReady();
       const user = userEvent.setup();
@@ -266,23 +270,23 @@ describe('Reader (DR-4 FE-1)', () => {
       // "1 · Sous la pluie" (a chapter row) only renders in the EXPANDED aside - the collapsed
       // mini-rail still shows a vertical "Chapitres"/"Réactions" label, so that text alone can't
       // distinguish expanded vs. collapsed; the "Développer" button is collapsed-only.
-      await waitFor(() => expect(screen.getByText('1 · Sous la pluie')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText(partsText('Ch. 1 Sous la pluie'))).toBeInTheDocument());
       expect(screen.queryByRole('button', { name: 'Développer' })).not.toBeInTheDocument();
 
-      const studioBtn = screen.getByRole('button', { name: 'Vue dégagée' });
+      const studioBtn = screen.getByRole('button', { name: 'Vue épurée' });
       expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
 
       await user.click(studioBtn);
       expect(studioBtn).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.queryByText('1 · Sous la pluie')).not.toBeInTheDocument();
+      expect(screen.queryByText(partsText('Ch. 1 Sous la pluie'))).not.toBeInTheDocument();
       expect(screen.getAllByRole('button', { name: 'Développer' })).toHaveLength(2);
       // Distinct from full immersive fullscreen: the topbar chrome is still here.
-      expect(screen.getByText("‹ Retour à l'œuvre")).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Quitter la lecture' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Passer en plein écran' })).toBeInTheDocument();
 
       await user.click(studioBtn);
       expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByText('1 · Sous la pluie')).toBeInTheDocument();
+      expect(screen.getByText(partsText('Ch. 1 Sous la pluie'))).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Développer' })).not.toBeInTheDocument();
     });
 
@@ -290,14 +294,14 @@ describe('Reader (DR-4 FE-1)', () => {
       mockReady();
       const user = userEvent.setup();
       render(<Reader slug="lames-de-brume" />);
-      await waitFor(() => expect(screen.getByText('1 · Sous la pluie')).toBeInTheDocument());
+      await waitFor(() => expect(screen.getByText(partsText('Ch. 1 Sous la pluie'))).toBeInTheDocument());
 
-      const studioBtn = screen.getByRole('button', { name: 'Vue dégagée' });
+      const studioBtn = screen.getByRole('button', { name: 'Vue épurée' });
       studioBtn.focus();
       expect(studioBtn).toHaveFocus();
       await user.keyboard('{Enter}');
       expect(studioBtn).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.queryByText('1 · Sous la pluie')).not.toBeInTheDocument();
+      expect(screen.queryByText(partsText('Ch. 1 Sous la pluie'))).not.toBeInTheDocument();
     });
   });
 
@@ -394,7 +398,7 @@ describe('Reader (DR-4 FE-1)', () => {
 
     const chrome = screen.getByText('Chapitres');
     expect(chrome).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Vue dégagée' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Vue épurée' })).not.toBeInTheDocument();
     const wrapper = chrome.closest('[aria-hidden="true"]') as HTMLElement | null;
     expect(wrapper).toBeInTheDocument();
     expect(wrapper!.style.filter).toContain('blur');
@@ -503,7 +507,7 @@ describe('Reader (DR-4 FE-1)', () => {
       render(<Reader slug="lames-de-brume" />);
       await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'page 3 sur 6'));
 
-      await user.click(screen.getByText('2 · Le silence'));
+      await user.click(screen.getByText(partsText('Ch. 2 Le silence')));
       await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('aria-valuetext', 'page 1 sur 6'));
     });
   });
@@ -511,7 +515,8 @@ describe('Reader (DR-4 FE-1)', () => {
   // ── DR-4 delta: reading direction ("Sens de lecture") ──────────────────────────
   describe('Reading direction', () => {
     // Single "⇄" switch (user 2026-07-09): pressed = RTL; accessible name announces the current direction.
-    const dirSwitch = () => screen.getByRole('button', { name: /Sens de lecture/ });
+    // The top bar's « Sens : … » switch — its visible label is its accessible name.
+    const dirSwitch = () => screen.getByRole('button', { name: /^Sens :/ });
 
     it('AC6: a Manga-format work reads right-to-left by default (⇄ switch pressed, slider dir="rtl")', async () => {
       mockReady();
@@ -549,7 +554,7 @@ describe('Reader (DR-4 FE-1)', () => {
       mockReady();
       render(<Reader slug="lames-de-brume" />);
       await waitFor(() => expect(screen.getByRole('slider')).toBeInTheDocument());
-      const buttons = screen.getAllByRole('button', { name: /Sens de lecture/ });
+      const buttons = screen.getAllByRole('button', { name: /^Sens :/ });
       expect(buttons).toHaveLength(1);
       expect(buttons[0]).toHaveAttribute('aria-pressed', 'true');
     });
@@ -582,9 +587,9 @@ describe('Reader (DR-4 FE-1)', () => {
       const user = userEvent.setup();
       render(<Reader slug="lames-de-brume" />);
       await waitFor(() => expect(screen.getByRole('slider')).toBeInTheDocument());
-      await user.click(screen.getByRole('button', { name: '2 pages' }));
+      await user.click(screen.getByRole('button', { name: 'Double' }));
 
-      const placeholder = screen.getByRole('img', { name: 'Lames de Brume — chapitre 1, page 1' });
+      const placeholder = screen.getByRole('img', { name: 'Lames de Brume, chapitre 1, page 1' });
       const wrapper = placeholder.parentElement!.parentElement as HTMLElement;
       expect(wrapper.style.flexDirection).toBe('row-reverse');
     });
@@ -604,7 +609,7 @@ describe('Reader (DR-4 FE-1)', () => {
 
       await user.click(screen.getByRole('button', { name: 'Passer en plein écran' }));
 
-      expect(screen.queryByText("‹ Retour à l'œuvre")).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: 'Quitter la lecture' })).not.toBeInTheDocument();
       expect(screen.queryByText('Chapitres')).not.toBeInTheDocument();
       expect(screen.queryByText('Réactions')).not.toBeInTheDocument();
 
@@ -646,7 +651,7 @@ describe('Reader (DR-4 FE-1)', () => {
       expect(screen.queryByText('Chapitres')).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Quitter le plein écran' }));
-      expect(screen.getByText("‹ Retour à l'œuvre")).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: 'Quitter la lecture' })).toBeInTheDocument();
       expect(screen.getByText('Chapitres')).toBeInTheDocument();
       expect(screen.getByText('Réactions')).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Passer en plein écran' })).toBeInTheDocument();
@@ -675,7 +680,7 @@ describe('Reader (DR-4 FE-1)', () => {
 
       const bar = screen.getByRole('toolbar', { name: /plein écran/i });
       await user.click(within(bar).getByRole('button', { name: /Ch\. 1/ }));
-      expect(screen.getByText('4 · — verrouillé ★')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Ch. 4, réservé aux soutiens' })).toBeInTheDocument();
     });
 
     // Story update (2026-07-04): the bottom bar auto-hides after ~2.5-3s of no pointer

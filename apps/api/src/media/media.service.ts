@@ -253,7 +253,7 @@ export class MediaService {
       head = await this.s3.headObject(bucketKey);
     } catch {
       await this.prisma.media.update({ where: { id: mediaId }, data: { status: 'failed' } });
-      throw new BadRequestException('Object not found in storage — upload may have failed');
+      throw new BadRequestException('Object not found in storage: upload may have failed');
     }
 
     const headBaseType = head.contentType.split(';')[0]?.trim() ?? '';
@@ -424,7 +424,7 @@ export class MediaService {
         mediaId,
         asset: {
           project: {
-            OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId } } } }],
+            OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
           },
         },
       },

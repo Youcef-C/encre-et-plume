@@ -33,16 +33,16 @@ describe('EnvoyeClient', () => {
     searchParamsState.reason = null;
   });
 
-  it('renders the "Vérifiez votre e-mail" heading', () => {
+  it('renders the "Vérifier son e-mail" heading', () => {
     render(<EnvoyeClient />);
     expect(
-      screen.getByRole('heading', { name: /vérifiez votre e-mail/i }),
+      screen.getByRole('heading', { name: /vérifier son e-mail/i }),
     ).toBeInTheDocument();
   });
 
   it('shows the email from the query param in the body copy', () => {
     render(<EnvoyeClient />);
-    expect(screen.getByText(/Un lien de confirmation vous a été envoyé à/)).toBeInTheDocument();
+    expect(screen.getByText(/Nous avons envoyé un lien à/)).toBeInTheDocument();
     expect(screen.getByText('test@example.com')).toBeInTheDocument();
   });
 
@@ -68,10 +68,10 @@ describe('EnvoyeClient', () => {
     expect(link).toHaveAttribute('href', '/connexion');
   });
 
-  it('renders a "Renvoyer l\'e-mail" button in the idle state', () => {
+  it('renders a "Renvoyer le lien" button in the idle state', () => {
     render(<EnvoyeClient />);
     expect(
-      screen.getByRole('button', { name: /renvoyer l'e-mail/i }),
+      screen.getByRole('button', { name: /renvoyer le lien/i }),
     ).toBeInTheDocument();
   });
 
@@ -80,7 +80,7 @@ describe('EnvoyeClient', () => {
     const user = userEvent.setup();
     render(<EnvoyeClient />);
 
-    await user.click(screen.getByRole('button', { name: /renvoyer l'e-mail/i }));
+    await user.click(screen.getByRole('button', { name: /renvoyer le lien/i }));
 
     await waitFor(() => {
       expect(api.resendVerificationEmail).toHaveBeenCalledWith('test@example.com');
@@ -92,7 +92,7 @@ describe('EnvoyeClient', () => {
     const user = userEvent.setup();
     render(<EnvoyeClient />);
 
-    await user.click(screen.getByRole('button', { name: /renvoyer l'e-mail/i }));
+    await user.click(screen.getByRole('button', { name: /renvoyer le lien/i }));
 
     await waitFor(() => {
       expect(screen.getByText('E-mail envoyé.')).toBeInTheDocument();
@@ -108,7 +108,7 @@ describe('EnvoyeClient', () => {
     const user = userEvent.setup();
     render(<EnvoyeClient />);
 
-    await user.click(screen.getByRole('button', { name: /renvoyer l'e-mail/i }));
+    await user.click(screen.getByRole('button', { name: /renvoyer le lien/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/Veuillez patienter avant de renvoyer/)).toBeInTheDocument();

@@ -1,14 +1,18 @@
 'use client';
 
-// DR-4 FE-2 — reader topbar. Replica of LECTEUR lines 748-765. No webtoon mode (F10): the
-// read-mode control renders a single active "Pages" segment, the prototype's "Webtoon" segment
-// is dropped entirely (story explicitly removes it).
+// DR-4 FE-2 — reader top bar. Replica of the redesign P3 « LECTEUR » bar: « ‹ Quitter la lecture »,
+// the « TITRE · CH. N ▾ » favorites menu, then « Pages » · « Simple | Double » · « Sens : … » ·
+// « Vue épurée » · « Plein écran ». No webtoon/scroll mode (F10): the read-mode control keeps its
+// single active « Pages » segment — the redesign's « Défilement » segment is not drawn.
+// All controls are direct children of ONE flex-wrap row, so none can overlap another (QA F1).
 import { useState } from 'react';
 import Link from 'next/link';
 import type { FavoriteWorkDto } from '@encre-et-plume/shared';
-import { CaretDownIcon, StudioIcon, FullscreenIcon, XIcon } from '../icons';
+import { CaretDownIcon } from '../icons';
+import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import FavoritesMenu from './FavoritesMenu';
 import type { ReadingDirection } from './readingDirection';
+import Parts from '../Parts';
 
 type Props = {
   workTitle: string;
@@ -26,31 +30,7 @@ type Props = {
   onToggleClearView: () => void;
 };
 
-const segmentBtn = (active: boolean): React.CSSProperties => ({
-  padding: '6px 14px',
-  cursor: 'pointer',
-  background: active ? 'var(--accent)' : 'transparent',
-  color: active ? '#fff' : '#cabfb2',
-  border: 'none',
-  fontFamily: 'inherit',
-  fontSize: 13,
-  fontWeight: 700,
-});
-
-const toolBtn: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  fontSize: 13,
-  fontWeight: 700,
-  color: '#cabfb2',
-  background: '#221d18',
-  border: '2px solid #4a4239',
-  borderRadius: 6,
-  padding: '6px 13px',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+const MENU_WIDTH = 258;
 
 export default function Topbar({
   workTitle,
@@ -68,112 +48,86 @@ export default function Topbar({
   onToggleClearView,
 }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
+    menuOpen,
+    (restoreFocus) => {
+      setMenuOpen(false);
+      if (restoreFocus) triggerRef.current?.focus();
+    },
+    { width: MENU_WIDTH },
+  );
+  const rtl = readingDirection === 'rtl';
+  const sens = rtl ? 'droite à gauche' : 'gauche à droite';
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 14, color: '#f1ece1', flexWrap: 'wrap' }}>
-      {/* Story update (2026-07-04): back returns to the current work, not the catalogue - overrides
-          the prototype's "‹ Catalogue" link. The "Quitter" link (tool row, right) already resolves to the
-          same /oeuvre/{slug} destination as an explicit "quit reading" action; this is the one
-          breadcrumb-style "go back" affordance, so the two aren't two competing "back" buttons. */}
-      <Link href={`/oeuvre/${workSlug}`} style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, opacity: 0.85, textDecoration: 'none', color: 'inherit' }}>
-        ‹ Retour à l&apos;œuvre
+    <div className="ep-reader-bar">
+      {/* Back to the current work (story update 2026-07-04), the redesign's « Quitter la lecture ». */}
+      <Link href={`/oeuvre/${workSlug}`} className="ep-rd-quit">
+        <span aria-hidden="true">‹ </span>Quitter la lecture
       </Link>
 
-      <span style={{ position: 'relative' }}>
+      <div ref={rootRef} style={{ position: 'relative', minWidth: 0 }}>
         <button
+          ref={triggerRef}
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
           aria-expanded={menuOpen}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            cursor: 'pointer',
-            fontFamily: 'var(--font-display)',
-            fontSize: 22,
-            textTransform: 'uppercase',
-            background: 'none',
-            border: 'none',
-            color: '#fff',
-          }}
+          aria-haspopup="true"
+          className="ep-rd-title"
         >
-          {workTitle} · Ch. {currentChapterNumber} <CaretDownIcon size={13} style={{ color: '#cabfb2' }} />
+          <Parts items={[workTitle, `Ch. ${currentChapterNumber}`]} /> <CaretDownIcon size={12} />
         </button>
         {menuOpen && (
-          <div style={{ position: 'absolute', top: 34, left: 0, zIndex: 50 }}>
-            <FavoritesMenu favorites={favorites} signedIn={signedIn} />
+          <div ref={panelRef} style={anchoredPanelStyle(pos, MENU_WIDTH)}>
+            <FavoritesMenu favorites={favorites} signedIn={signedIn} workSlug={workSlug} />
           </div>
         )}
-      </span>
-
-      <div style={{ marginLeft: 'auto', display: 'flex', gap: 9, alignItems: 'center', flexWrap: 'wrap' }} className="ep-reader-topbar-actions">
-        <div style={{ display: 'flex', border: '2px solid #4a4239', borderRadius: 6, overflow: 'hidden' }}>
-          <span style={segmentBtn(true)}>Pages</span>
-        </div>
-        <div style={{ display: 'flex', border: '2px solid #4a4239', borderRadius: 6, overflow: 'hidden' }}>
-          {/* Story update (States bullet): the 2-page spread is now enabled for roman too (was
-              disabled/locked for prose) - two A4 page surfaces side by side (Stage.tsx), same as
-              the manga 2-page spread; narrow viewports still fall back to single automatically
-              (Reader.tsx's existing forceSingleSpread media-query check, unaffected by readMode). */}
-          <button type="button" onClick={() => onSpreadChange('single')} aria-pressed={spreadMode === 'single'} style={segmentBtn(spreadMode === 'single')}>
-            1 page
-          </button>
-          <button type="button" onClick={() => onSpreadChange('double')} aria-pressed={spreadMode === 'double'} style={segmentBtn(spreadMode === 'double')}>
-            2 pages
-          </button>
-        </div>
-        {/* DR-4 delta (induced addition — the prototype's LECTEUR topbar doesn't draw this; the
-            reading-direction bullet is user-specified 2026-07-09). A SINGLE "⇄" switch that flips the
-            reading direction (user 2026-07-09: the two labelled segments are unnecessary). Pressed =
-            RTL (Droite→Gauche). The accessible name announces the current direction. */}
-        <button
-          type="button"
-          onClick={() => onDirectionChange(readingDirection === 'rtl' ? 'ltr' : 'rtl')}
-          aria-pressed={readingDirection === 'rtl'}
-          aria-label={`Sens de lecture : ${readingDirection === 'rtl' ? 'droite à gauche' : 'gauche à droite'}`}
-          title={`Sens de lecture : ${readingDirection === 'rtl' ? 'droite à gauche' : 'gauche à droite'}`}
-          style={{ ...segmentBtn(readingDirection === 'rtl'), display: 'flex', alignItems: 'center', gap: 4, border: '2px solid #4a4239', borderRadius: 6, fontSize: 15 }}
-        >
-          ⇄
-        </button>
-        {/* Story update: "◳ Studio" repurposed into a "clear view" toggle - collapses both side
-            asides (Chapitres + Réactions) for a bigger, distraction-free reading panel, distinct
-            from full immersive fullscreen (the topbar itself stays visible either way). */}
-        <button
-          type="button"
-          onClick={onToggleClearView}
-          aria-pressed={clearViewActive}
-          title={clearViewActive ? 'Rétablir les panneaux' : 'Réduire les panneaux pour lire sans distraction'}
-          style={{
-            ...toolBtn,
-            background: clearViewActive ? 'var(--accent)' : toolBtn.background,
-            color: clearViewActive ? '#fff' : toolBtn.color,
-            borderColor: clearViewActive ? 'var(--ink)' : '#4a4239',
-          }}
-        >
-          <StudioIcon size={14} /> Vue dégagée
-        </button>
-        <button
-          type="button"
-          onClick={onFullscreenToggle}
-          aria-label={isFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
-          style={{ ...toolBtn, color: '#fff', background: 'var(--accent)', border: '2px solid var(--ink)' }}
-        >
-          <FullscreenIcon size={14} /> {isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
-        </button>
-        {/* QA F1 fix (round 2): the "Quitter" exit link lives IN this flex row (rightmost, next to "Plein
-            écran") instead of position:fixed/absolute over the stage. A normal flex child in a
-            flex-wrap row can never overlap its siblings or the persistent site header above it
-            — the previous coordinate-based fix (position:absolute) only moved the collision
-            around (it landed on "Plein écran" at 1280px, on the chapter dropdown at 375px).
-            This is structural, not positional: overlap is impossible by construction. */}
-        <Link
-          href={`/oeuvre/${workSlug}`}
-          style={{ ...toolBtn, color: '#fff', background: 'var(--accent)', border: '2px solid #fff', textDecoration: 'none' }}
-        >
-          <XIcon size={14} /> Quitter
-        </Link>
       </div>
+
+      <span className="ep-reader-bar-spacer" />
+
+      <span className="ep-rd-seg">
+        <span className="is-active">Pages</span>
+      </span>
+      {/* Spread toggle — enabled for roman too (two A4 surfaces); narrow viewports still fall back
+          to single automatically (Reader.tsx forceSingleSpread). */}
+      <span className="ep-rd-seg">
+        <button type="button" onClick={() => onSpreadChange('single')} aria-pressed={spreadMode === 'single'}>
+          Simple
+        </button>
+        <button type="button" onClick={() => onSpreadChange('double')} aria-pressed={spreadMode === 'double'}>
+          Double
+        </button>
+      </span>
+      {/* DR-4 delta: ONE switch flips the reading direction; pressed = RTL. Its visible label is the
+          accessible name and announces the current direction. */}
+      <button
+        type="button"
+        onClick={() => onDirectionChange(rtl ? 'ltr' : 'rtl')}
+        aria-pressed={rtl}
+        className="ep-rd-tool ep-rd-tool--plain"
+      >
+        Sens : {sens}
+      </button>
+      {/* Clear view — collapses both asides for a bigger, distraction-free panel (the topbar stays). */}
+      <button
+        type="button"
+        onClick={onToggleClearView}
+        aria-pressed={clearViewActive}
+        title={clearViewActive ? 'Rétablir les panneaux' : 'Réduire les panneaux pour lire sans distraction'}
+        className="ep-rd-tool"
+      >
+        Vue épurée
+      </button>
+      <button
+        type="button"
+        onClick={onFullscreenToggle}
+        aria-label={isFullscreen ? 'Quitter le plein écran' : 'Passer en plein écran'}
+        className="ep-btn-primary"
+        style={{ fontSize: 12, padding: '8px 13px', whiteSpace: 'nowrap', flex: '0 0 auto' }}
+      >
+        {isFullscreen ? 'Quitter le plein écran' : 'Plein écran'}
+      </button>
     </div>
   );
 }

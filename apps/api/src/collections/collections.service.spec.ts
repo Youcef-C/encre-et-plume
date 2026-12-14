@@ -430,7 +430,7 @@ describe('CollectionsService', () => {
       expect(illuData).toMatchObject({
         artistId: 'acc1',
         category: 'couvertures',
-        title: "Couverture · Carnet d'Encre",
+        title: "Couverture : Carnet d'Encre",
         image: 'http://cdn/cover.webp',
         width: 1200,
         height: 1650,

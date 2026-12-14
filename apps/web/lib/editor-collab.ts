@@ -50,7 +50,8 @@ export class EditorCollabProvider {
 
   constructor(
     private readonly doc: Y.Doc,
-    private readonly pageId: string,
+    /** The planche (card) id — or, Studio 2B, `{ chapterId }` for the chapter's continuous scenario. */
+    private readonly scope: string | { chapterId: string },
     private readonly handlers: EditorCollabHandlers = {},
     /** D9 — open a chosen scenario/texte asset (file dropdown / import) instead of the card default. */
     private readonly assetId?: string,
@@ -114,7 +115,8 @@ export class EditorCollabProvider {
   }
 
   private joinPayload() {
-    return this.assetId ? { pageId: this.pageId, assetId: this.assetId } : { pageId: this.pageId };
+    if (typeof this.scope !== 'string') return { chapterId: this.scope.chapterId };
+    return this.assetId ? { pageId: this.scope, assetId: this.assetId } : { pageId: this.scope };
   }
 
   private setStatus(s: CollabStatus) {

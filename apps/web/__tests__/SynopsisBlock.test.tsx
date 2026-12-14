@@ -12,6 +12,10 @@ vi.mock('next/link', () => ({
 
 import SynopsisBlock from '../components/oeuvre/SynopsisBlock';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const base: WorkDetail = {
   id: 'w1',
   slug: 'lames-de-brume',
@@ -74,7 +78,7 @@ describe('SynopsisBlock (F-22 genre tag row)', () => {
 
   it('renders the prose excerpt for a roman with an excerpt', () => {
     render(<SynopsisBlock work={{ ...base, format: 'Roman', proseExcerpt: "La pluie n'avait pas cessé…" }} />);
-    expect(screen.getByText(/Extrait · Chapitre 1/)).toBeInTheDocument();
+    expect(screen.getByText(partsText(/Extrait Chapitre 1/))).toBeInTheDocument();
     expect(screen.getByText(/La pluie n'avait pas cessé/)).toBeInTheDocument();
     expect(screen.getByText('Lire la suite →')).toBeInTheDocument();
   });

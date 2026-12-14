@@ -19,9 +19,8 @@ Quatre documents, rédigés pour Encre & Plume au [DATE_MISE_A_JOUR] :
 
 | Placeholder | Où trouver la valeur |
 |---|---|
-| `[NOM_DE_LA_SOCIETE]`, `[FORME_JURIDIQUE]`, `[CAPITAL_SOCIAL]`, `[NUMERO_RCS]`, `[VILLE_RCS]`, `[NUMERO_TVA]` | Extrait Kbis. **Structure non encore arrêtée** : les documents sont rédigés en version « société ». En entreprise individuelle ou en association, remplacer le bloc d'identification (indications dans les mentions légales). |
-| `[ADRESSE_SIEGE_SOCIAL]`, `[TELEPHONE]`, `[EMAIL_CONTACT]` | Statuts / décision de l'exploitant |
-| `[NOM_DIRECTEUR_PUBLICATION]`, `[QUALITE_DIRECTEUR_PUBLICATION]` | Représentant légal en principe |
+| `[NUMERO_TVA]` | Identifiant fiscal ou de TVA de CAPELLA SE - FZCO, s'il en existe un (TRN émirien, guichet OSS non-UE pour la TVA française). Les autres champs société sont remplis (2026-12-14) depuis les statuts, le certificat de constitution et la licence DIEZA : CAPELLA SE - FZCO, FZCO au capital de 50 000 AED, siège IFZA Business Park, DDP, PO Box 342001, Dubaï, immatriculation DIEZA n° 88517 (licence n° 95309). |
+| `[TELEPHONE]`, `[EMAIL_CONTACT]` | Coordonnées de contact de l'exploitant (le siège est rempli) |
 | `[NOM_HEBERGEUR_WEB]`, `[NOM_HEBERGEUR_APPLICATIF]`, `[NOM_STOCKAGE_OBJET]`, `[NOM_SERVICE_EMAIL]`, `[NOM_SUPERVISION_ERREURS]` + adresses, téléphones, pays | Contrats d'hébergement et de sous-traitance. **Ne pas deviner** : une mention d'hébergeur inexacte est opposable. |
 | `[EMAIL_POINT_CONTACT_AUTORITES]`, `[EMAIL_POINT_CONTACT_UTILISATEURS]`, `[EMAIL_CONTACT_RGPD]`, `[EMAIL_RECLAMATION]` | À créer et à faire relever réellement |
 | `[NOM_DPO]`, `[EMAIL_DPO]` | Seulement si un DPO est désigné (art. 37 RGPD) |

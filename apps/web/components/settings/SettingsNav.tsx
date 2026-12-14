@@ -1,9 +1,13 @@
 'use client';
 
-// F-19: in-page section nav for /parametres. Plain anchor links (native keyboard nav);
-// an IntersectionObserver highlights the current section via aria-current="location".
+// F-19 / P14 redesign: the section rail of /parametres. Plain anchor links (native keyboard nav);
+// an IntersectionObserver highlights the current section via aria-current="location". Below the
+// seven anchors the redesign draws « Aide & contact » and « Déconnexion » — they sit OUTSIDE the
+// <nav> landmark so it keeps exactly the seven section links.
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useSession } from '../../lib/session';
 
 const SECTIONS: { id: string; label: string }[] = [
   { id: 'notifications', label: 'Préférences de notification' },
@@ -28,6 +32,7 @@ function openSection(id: string): void {
 }
 
 export default function SettingsNav() {
+  const { logout } = useSession();
   const [current, setCurrent] = useState<string | null>(null);
 
   // Deep links (/parametres#securite) must land on an expanded section too.
@@ -54,45 +59,29 @@ export default function SettingsNav() {
   }, []);
 
   return (
-    <nav
-      aria-label="Sections des paramètres"
-      style={{
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: 8,
-        marginBottom: 28,
-        // Always on top while browsing sections: pinned right below the 68px sticky header.
-        position: 'sticky',
-        top: 68,
-        zIndex: 20,
-        background: '#fbfaf6', // body background — cards scroll cleanly underneath
-        padding: '12px 0',
-      }}
-    >
-      {SECTIONS.map(({ id, label }) => (
-        <a
-          key={id}
-          href={`#${id}`}
-          onClick={() => openSection(id)}
-          aria-current={current === id ? 'location' : undefined}
-          className="ep-toggle-btn"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            minHeight: 44,
-            padding: '8px 14px',
-            fontSize: 13,
-            fontWeight: 700,
-            textDecoration: 'none',
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            background: current === id ? 'var(--accent)' : 'var(--card)',
-            color: current === id ? '#fff' : 'var(--ink)',
-          }}
-        >
-          {label}
-        </a>
-      ))}
-    </nav>
+    <aside className="ep-set-aside">
+      <div className="ep-set-rail">
+        <nav aria-label="Sections des paramètres" className="ep-set-nav">
+          {SECTIONS.map(({ id, label }) => (
+            <a
+              key={id}
+              href={`#${id}`}
+              onClick={() => openSection(id)}
+              aria-current={current === id ? 'location' : undefined}
+              className="ep-set-navlink"
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+        <span aria-hidden="true" className="ep-set-sep" />
+        <Link href="/contact" className="ep-set-navlink">
+          Aide &amp; contact
+        </Link>
+        <button type="button" onClick={() => void logout()} className="ep-set-navlink ep-set-navlink--danger">
+          Déconnexion
+        </button>
+      </div>
+    </aside>
   );
 }

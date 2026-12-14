@@ -45,7 +45,7 @@ export function parsePartnersPagination(rawPage: unknown, rawPageSize: unknown):
 }
 
 /**
- * MC-1 "Trouver un·e partenaire" — paginated creator directory. Read-only; JWT-guarded (any
+ * MC-1 "Trouver des partenaires" — paginated creator directory. Read-only; JWT-guarded (any
  * authenticated account reads — "creator" is not an authz role). Excludes the viewer, tombstoned
  * accounts, and non-creator profiles. Ordering is identical for every viewer — no self-role bias
  * (feedback §1: "Je suis" only prefills the FE filter, never biases results).

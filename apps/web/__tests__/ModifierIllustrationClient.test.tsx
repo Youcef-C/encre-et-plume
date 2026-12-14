@@ -40,7 +40,7 @@ function makeDetail(overrides: Partial<IllustrationDetail> = {}): IllustrationDe
     id: 'i1', title: 'Aube', description: 'Une aube.', category: 'personnages', categoryLabel: 'Personnages',
     genres: [], hashtags: ['encre'], image: null, dimensionsLabel: null, tools: 'Encre · CSP', license: null,
     likeCount: 0, publishedAt: '2026-01-01T00:00:00.000Z',
-    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessinateur·rice', city: null, avatar: null },
+    artist: { id: 'acc-yuki', name: 'Yuki', slug: 'yuki-moreau', role: 'Dessin', city: null, avatar: null },
     is18plus: false, collections: [],
     ...overrides,
   };
@@ -60,7 +60,7 @@ describe('ModifierIllustrationClient (CS-13 FE-3)', () => {
       expect(screen.getByRole('heading', { level: 1, name: 'Modifier l’illustration' })).toBeInTheDocument(),
     );
     expect((screen.getByLabelText('Titre') as HTMLInputElement).value).toBe('Aube');
-    expect(screen.getByRole('link', { name: /Illustration/ })).toHaveAttribute('href', '/illustration/i1');
+    expect(screen.getByRole('link', { name: /Retour à l’illustration/ })).toHaveAttribute('href', '/illustration/i1');
   });
 
   it('shows "Illustration introuvable" and NO form for a non-owner', async () => {

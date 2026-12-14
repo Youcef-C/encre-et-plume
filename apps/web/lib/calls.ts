@@ -10,23 +10,24 @@ export function isDocumentType(contentType: string): boolean {
   return DOCUMENT_CONTENT_TYPES.has(contentType);
 }
 
-/** On-brand French label for a creator role — chips, team rows, choosers. */
+/** On-brand French label for a creator role — chips, team rows, choosers. The craft, never a
+ *  gendered job title (owner 2026-12-14). */
 export const ROLE_LABEL: Record<CreatorRole, string> = {
-  scenariste: 'Scénariste',
-  dessinateur: 'Dessinateur·rice',
+  scenariste: 'Scénario',
+  dessinateur: 'Dessin',
 };
 
-// "un·e X" phrase used inside the gate hint sentence.
+// "au X" craft phrase used inside the gate hint sentence.
 const ROLE_PHRASE: Record<CreatorRole, string> = {
-  scenariste: 'un·e scénariste',
-  dessinateur: 'un·e dessinateur·rice',
+  scenariste: 'au scénario',
+  dessinateur: 'au dessin',
 };
 
 /**
  * French hint next to a role-gated (disabled) "Candidater" button. req6: a call can seek 1..2 roles;
- * a multi-role call lists both ("… un·e dessinateur·rice ou un·e scénariste.").
+ * a multi-role call lists both ("… une personne au dessin ou au scénario.").
  */
 export function roleGateHint(seekingRoles: CreatorRole[]): string {
   const phrases = seekingRoles.map((r) => ROLE_PHRASE[r]).join(' ou ');
-  return `Cet appel recherche ${phrases}.`;
+  return `Cet appel recherche une personne ${phrases}.`;
 }

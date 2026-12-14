@@ -37,6 +37,7 @@ const OWNERS: [string, () => Promise<{ metadata?: Metadata }>][] = [
   ['/mes-candidatures', () => import('../app/mes-candidatures/page')],
   ['/candidatures-recues', () => import('../app/candidatures-recues/page')],
   ['/ma-liste', () => import('../app/ma-liste/page')],
+  ['/reprendre', () => import('../app/reprendre/page')],
   ['/appels', () => import('../app/appels/page')],
   ['/trouver', () => import('../app/trouver/page')],
   ['/collection/[id]/gerer', () => import('../app/collection/[id]/gerer/page')],

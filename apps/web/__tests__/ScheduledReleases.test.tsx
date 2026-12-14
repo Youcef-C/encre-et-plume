@@ -10,34 +10,31 @@ vi.mock('next/link', () => ({
 
 import ScheduledReleases from '../components/ScheduledReleases';
 
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
+
 const now = new Date('2026-06-18T00:00:00.000Z');
 const items: ScheduledRelease[] = [
   { id: 'c1', workId: 'w1', workSlug: 'lames-de-brume', workTitle: 'Lames de Brume', chapterNumber: 2, genre: 'Seinen', releaseAt: '2026-06-19T18:00:00.000Z' },
   { id: 'c2', workId: 'w2', workSlug: 'onibi', workTitle: 'Onibi', chapterNumber: 7, genre: 'Fantastique', releaseAt: '2026-06-22T12:00:00.000Z' },
 ];
 
-describe('ScheduledReleases', () => {
-  it('renders the header and "Calendrier →" link', () => {
+describe('ScheduledReleases — « Sorties de la semaine »', () => {
+  it('renders the head and the « Calendrier » link', () => {
     render(<ScheduledReleases items={items} now={now} />);
-    expect(screen.getByText('Sorties programmées')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /calendrier/i })).toHaveAttribute('href', '/calendrier');
+    expect(screen.getByRole('heading', { name: 'Sorties de la semaine' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Calendrier' })).toHaveAttribute('href', '/calendrier');
   });
 
-  it('renders date label, chapter, genre and countdown', () => {
+  it('renders title, « Ch. N · genre » and the countdown', () => {
     render(<ScheduledReleases items={items} now={now} />);
-    expect(screen.getByText('VEN. 19 JUIN · 18:00')).toBeInTheDocument();
     expect(screen.getByText('Lames de Brume')).toBeInTheDocument();
-    expect(screen.getByText('Ch. 2 · Seinen')).toBeInTheDocument();
-    expect(screen.getByText(/dans 2 j/)).toBeInTheDocument();
+    expect(screen.getByText(partsText('Ch. 2 Seinen dans 2 j'))).toBeInTheDocument();
   });
 
   it('each card links to the work page', () => {
     render(<ScheduledReleases items={items} now={now} />);
     expect(screen.getByText('Onibi').closest('a')).toHaveAttribute('href', '/oeuvre/onibi');
-  });
-
-  it('shows an empty-state message when there is nothing scheduled', () => {
-    render(<ScheduledReleases items={[]} now={now} />);
-    expect(screen.getByText(/aucune sortie programmée/i)).toBeInTheDocument();
   });
 });

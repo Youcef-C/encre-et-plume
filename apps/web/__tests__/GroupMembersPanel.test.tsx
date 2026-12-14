@@ -19,6 +19,8 @@ function fire(event: string, payload?: unknown) {
   });
 }
 vi.mock('socket.io-client', () => ({ io: () => mockSocket }));
+// « Signaler ce message » uses the app-wide personal-action stub, which reads the router.
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/' }));
 
 const refreshUnread = vi.fn();
 vi.mock('../lib/unread', () => ({

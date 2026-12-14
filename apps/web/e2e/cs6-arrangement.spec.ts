@@ -1,8 +1,10 @@
 /**
- * CS-6 « Réorganiser les pages » — scoped e2e acceptance suite.
+ * Studio 1E « Tout le tome » (table de montage) — replaces the CS-6 « Réorganiser les pages » grid at
+ * /projet/[slug]/arrangement. Reordering now lives in the chemin de fer; what CS-6 still owns here is
+ * the per-chapter « Couverture » toggle, now in each chapter row's ⋯ menu.
  *
- * Real backend + seeded e2e DB, same fixture/pattern as cs7-chapter-management.spec.ts: the CS-12
- * owner creates a FRESH project per run (CS-6's routes need a Project → Work → Chapter → cards).
+ * Real backend + seeded e2e DB: the CS-12 owner creates a FRESH project per run, and the chapters /
+ * planches are set up through the API (the same calls the Studio makes).
  *
  * Split-test convention: run this spec + the auth/nav smoke only, not the full e2e suite.
  */
@@ -10,6 +12,7 @@ import { test, expect, type Page } from '@playwright/test';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
 async function login(page: Page, email: string) {
   await page.goto('/connexion');
@@ -29,237 +32,147 @@ async function createProject(page: Page, title: string): Promise<string> {
   await page.getByLabel('Titre du projet').fill(title);
   await page.getByRole('button', { name: /Configurer plus tard/ }).click();
   await expect(page).toHaveURL(/\/projet\//, { timeout: 10_000 });
-  return page.url().split('/projet/')[1];
+  return page.url().split('/projet/')[1]!.split(/[?/]/)[0]!;
 }
 
-/** The grid tiles, in drawn order, by their « P. n » label. */
-function tileLabels(page: Page) {
-  return page.locator('[data-page-id] [data-page-label]').allTextContents();
+async function api<T>(page: Page, method: 'get' | 'post' | 'patch', path: string, data?: unknown): Promise<T> {
+  const res = await page.request[method](`${API}${path}`, data === undefined ? {} : { data });
+  expect(res.ok(), `${method.toUpperCase()} ${path} → ${res.status()}`).toBe(true);
+  return (await res.json()) as T;
 }
 
-const tile = (page: Page, label: string) =>
-  page.locator('[data-page-id]').filter({ has: page.getByText(label, { exact: true }) });
+/** 'YYYY-MM-DD', `days` from today. */
+function dayIn(days: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
-test.describe.serial('CS-6 · page arrangement', () => {
+const row = (page: Page, name: RegExp) => page.getByRole('link', { name });
+
+test.describe.serial('Studio 1E · Tout le tome', () => {
   let slug: string;
 
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage();
     await login(page, OWNER_EMAIL);
-    slug = await createProject(page, `E2E CS6 Arrangement ${Date.now()}`);
+    slug = await createProject(page, `E2E 1E Tome ${Date.now()}`);
 
-    // A chapter with three cards: the CS-7 Chapitres tab is the shipped way to make both.
-    await page.goto(`/projet/${slug}?tab=chapitres`);
-    await page.getByRole('button', { name: '＋ Ajouter un chapitre' }).click();
-    await page.getByLabel('TITRE').fill('Ch. 1 — La marée');
-    await page.getByLabel('N°').fill('1');
-    await page.getByRole('button', { name: 'Enregistrer' }).click();
-    await expect(page.getByText('Ch. 1 — La marée')).toBeVisible({ timeout: 8_000 });
-
-    // The arrangement screen only REARRANGES (user decision 2026-08-01), so the cards are created
-    // where creating a card lives: the Chapitres strip's dashed « Nouvelle page » tile, which needs
-    // its accordion open first.
-    const card = page.getByRole('listitem').filter({ hasText: 'Ch. 1 — La marée' });
-    await card.getByRole('button', { name: /Ch. 1 — La marée/ }).click();
-    for (let i = 0; i < 3; i++) {
-      await card.getByRole('button', { name: /Nouvelle page/ }).click();
-      await expect(card.locator('.ep-chapter-thumb')).toHaveCount(i + 1, { timeout: 8_000 });
+    // Ch. 1 — finished (two validated planches, so it opens collapsed); Ch. 2 — in production.
+    const ch1 = await api<{ id: string }>(page, 'post', `/projects/${slug}/chapters`, { title: 'Le port', number: 1, targetPages: 2 });
+    const ch2 = await api<{ id: string }>(page, 'post', `/projects/${slug}/chapters`, { title: 'La rencontre', number: 2, targetPages: 6 });
+    for (const title of ['Le départ', 'Le retour']) {
+      const p = await api<{ id: string }>(page, 'post', `/projects/${slug}/pages`, { chapterId: ch1.id, title });
+      await api(page, 'patch', `/pages/${p.id}/stage`, { stage: 'valide' });
     }
+    await api(page, 'post', `/projects/${slug}/pages`, { chapterId: ch2.id, title: 'Le quai, au matin' });
+    const late = await api<{ id: string }>(page, 'post', `/projects/${slug}/pages`, { chapterId: ch2.id, title: 'Champ / contrechamp' });
+    await api(page, 'patch', `/pages/${late.id}`, { dueDate: dayIn(-4) });
+    const spread = await api<{ id: string }>(page, 'post', `/projects/${slug}/pages`, { chapterId: ch2.id, title: 'La marée monte' });
+    await api(page, 'patch', `/pages/${spread.id}`, { fileTags: ['double'] });
     await page.close();
   });
 
-  // Entry point — proto 1303 `goArrangement`, the header button that was inert until CS-6.
-  test('CS6-E1: the workspace « Réorganiser & Publier » opens the arrangement screen', async ({ page }) => {
+  test('1E-E1: the Studio bar « Tout le tome » and the Planches « Table » toggle open the table de montage', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await page.getByRole('button', { name: 'Réorganiser & Publier' }).click();
+    await page.getByRole('link', { name: 'Tout le tome' }).click();
+    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
+    await expect(page.getByRole('heading', { level: 1, name: 'Tout le tome' })).toBeVisible();
+
+    await page.goto(`/projet/${slug}`);
+    await page.getByRole('group', { name: 'Vue' }).getByRole('link', { name: 'Table' }).click();
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
   });
 
-  // F1 + D-2
-  test('CS6-E2: the header replica, with « Publier ▾ » inert (its screen is CS-9)', async ({ page }) => {
+  test('1E-E2: one group row per chapter — a finished one collapsed — and rows that open the Atelier', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/arrangement`);
-    await expect(page.getByRole('heading', { name: 'Réorganiser les pages' })).toBeVisible();
-    await expect(page.getByText(/Ch\. 1 · 3 planches/)).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Aperçu' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Publier' })).toBeDisabled();
-    // F7 — reading direction is set on the reader, never here.
-    await expect(page.getByText(/Webtoon/i)).toHaveCount(0);
-    // …and this screen rearranges only: no add, no delete, no cover control, no order buttons.
-    await expect(page.getByRole('button', { name: /Ajouter/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Supprimer/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /couverture/i })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /Déplacer/ })).toHaveCount(0);
+    await expect(page.getByText('Table de montage')).toBeVisible();
+
+    const ch1 = page.getByRole('button', { name: /Ch\. 1 · Le port/ });
+    await expect(ch1).toContainText('2 planches · terminé');
+    await expect(ch1).toHaveAttribute('aria-expanded', 'false');
+    await expect(row(page, /Le départ/)).toHaveCount(0);
+    await ch1.click();
+    await expect(row(page, /Le départ/)).toBeVisible();
+
+    // The double takes two numbers: 01 · 02 · 03–04.
+    const ch2 = page.getByRole('button', { name: /Ch\. 2 · La rencontre/ });
+    await expect(ch2).toHaveAttribute('aria-expanded', 'true');
+    await expect(ch2).toContainText('4 planches · 0 validée');
+    await expect(row(page, /^Planche 03–04 : La marée monte/)).toContainText('Double');
+    const champ = row(page, /^Planche 02 : Champ \/ contrechamp/);
+    await expect(champ).toContainText('En retard');
+
+    await champ.click();
+    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/revision/`), { timeout: 10_000 });
   });
 
-  // F2 — the tab row, and the chapter surviving a reload through ?ch=
-  test('CS6-E3: the chapter tabs switch the grid and ?ch= survives a reload', async ({ page }) => {
+  test('1E-E3: the filters auto-apply; « Bloqué » and « Avancement du tome » read the same planches', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}?tab=chapitres`);
-    await page.getByRole('button', { name: '＋ Ajouter un chapitre' }).click();
-    await page.getByLabel('TITRE').fill('Ch. 2 — Le port');
-    await page.getByLabel('N°').fill('2');
-    await page.getByRole('button', { name: 'Enregistrer' }).click();
-    await expect(page.getByText('Ch. 2 — Le port')).toBeVisible({ timeout: 8_000 });
-
     await page.goto(`/projet/${slug}/arrangement`);
-    // D-8 — newest first, so the fresh chapter is the selected tab.
-    await expect(page.getByRole('tab', { name: 'Ch. 2' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByText('Aucune page')).toBeVisible();
+    await page.getByRole('button', { name: 'En retard' }).click();
+    await expect(page.getByRole('button', { name: 'En retard' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(1);
+    await expect(row(page, /Champ \/ contrechamp/)).toBeVisible();
+    await page.getByRole('button', { name: 'Tout' }).click();
 
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-    await expect(page).toHaveURL(/\?ch=/);
+    const blocked = page.getByRole('region', { name: 'Bloqué' });
+    await expect(blocked).toContainText('P.02 · en retard de 4 j');
+    // Planned = Ch. 1 (2) + Ch. 2 (6); two planches validated so far.
+    await expect(page.getByRole('region', { name: 'Avancement du tome' })).toContainText('2 / 8');
+    await expect(page.getByRole('region', { name: 'Densité du tome' }).locator('.ep-tome-dot')).toHaveCount(8);
+  });
+
+  test('1E-E4: « ＋ Ajouter une planche » adds a planche to the current chapter', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}/arrangement?ch=2`);
+    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(3);
+    await page.getByRole('button', { name: /Ajouter une planche/ }).click();
+    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(4, { timeout: 8_000 });
+    await expect(page.getByRole('button', { name: /Ch\. 2 · La rencontre/ })).toContainText('5 planches');
+  });
+
+  // CS-6 (user 2026-08-01) — « Couverture » is a per-chapter toggle on the ordinary chapter PATCH.
+  test('1E-E5: the chapter ⋯ menu toggles the cover, and it survives a reload', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}/arrangement?ch=2`);
+    const first = row(page, /^Planche 01 : Le quai, au matin/);
+    await expect(first).toContainText('Couv.'); // a new chapter opens on a cover (DB default)
+
+    await page.getByRole('button', { name: 'Options du chapitre 2' }).click();
+    await page.getByRole('menuitem', { name: 'Retirer la couverture' }).click();
+    await expect(page.getByRole('status')).toHaveText('Couverture retirée', { timeout: 8_000 });
+    await expect(first).not.toContainText('Couv.');
 
     await page.reload();
-    await expect(page.getByRole('tab', { name: 'Ch. 1' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
+    await expect(row(page, /^Planche 01 : Le quai, au matin/)).not.toContainText('Couv.', { timeout: 10_000 });
+    await page.getByRole('button', { name: 'Options du chapitre 2' }).click();
+    await page.getByRole('menuitem', { name: 'Ouvrir sur une couverture' }).click();
+    await expect(page.getByRole('status')).toHaveText('Couverture activée', { timeout: 8_000 });
+    await expect(row(page, /^Planche 01 : Le quai, au matin/)).toContainText('Couv.');
   });
 
-  // F10 — the keyboard path is the graded persistence proof (Playwright drag is flaky; both paths
-  // commit through the same `commitOrder`).
-  test('CS6-E4: a keyboard reorder persists across a full reload', async ({ page }) => {
+  test('1E-E6: 375 / 768 / 1280 — no overflow; the columns appear from tablet up', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/arrangement`);
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-
-    const before = await page.locator('[data-page-id]').evaluateAll((els) =>
-      els.map((e) => e.getAttribute('data-page-id')),
-    );
-    // The drag grip is the keyboard path — arrow keys move the focused tile.
-    await page.getByRole('button', { name: 'Réorganiser P. 3' }).focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(page.getByRole('status')).toHaveText('Ordre enregistré', { timeout: 8_000 });
-
-    await page.reload();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3, { timeout: 10_000 }); // fetched client-side
-    const after = await page.locator('[data-page-id]').evaluateAll((els) =>
-      els.map((e) => e.getAttribute('data-page-id')),
-    );
-    expect(after).toEqual([before[0], before[2], before[1]]);
-    expect(await tileLabels(page)).toEqual(['P. 1', 'P. 2', 'P. 3']); // dense, contiguous
-  });
-
-  // F5 — the dashed « déposer ici » gap, then a REAL drag (Playwright's HTML5 drag driver, the
-  // closest thing to the author's gesture). This is the regression guard for the bug that made the
-  // gesture dead: re-ordering the tiles mid-drag moved the drag source node and Chromium dropped the
-  // drag session, so nothing ever committed.
-  test('CS6-E5: dragging shows the insertion gap and commits the new order', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}/arrangement`);
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-
-    const src = page.locator('[data-page-id]').nth(2);
-    const dst = page.locator('[data-page-id]').nth(0);
-    const movedId = await src.getAttribute('data-page-id');
-    const fillBefore = await src
-      .locator('.ep-arrangement-thumb')
-      .evaluate((e) => getComputedStyle(e).backgroundImage);
-
-    // Mid-drag: the gap appears, and the tiles keep their order (only the gap marks the landing).
-    await src.hover();
-    await page.mouse.down();
-    await dst.hover();
-    await dst.hover();
-    await expect(page.getByText('déposer ici')).toBeVisible();
-    await expect(page.locator('[data-page-id]').nth(2)).toHaveAttribute('data-page-id', movedId!);
-    await page.keyboard.press('Escape');
-    await page.mouse.up();
-    await page.reload();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3, { timeout: 10_000 });
-
-    // The real gesture: drop the last page onto the first one and reload.
-    await page.locator('[data-page-id]').nth(2).dragTo(page.locator('[data-page-id]').nth(0));
-    await expect(page.getByRole('status')).toHaveText('Ordre enregistré', { timeout: 8_000 });
-    await page.reload();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3, { timeout: 10_000 });
-    await expect(page.locator('[data-page-id]').first()).toHaveAttribute('data-page-id', movedId!);
-
-    // A placeholder belongs to its CARD, not to its slot: it must not change when the card moves.
-    const fillAfter = await page
-      .locator(`[data-page-id="${movedId}"] .ep-arrangement-thumb`)
-      .evaluate((e) => getComputedStyle(e).backgroundImage);
-    expect(fillAfter).toBe(fillBefore);
-  });
-
-  // The page preview is forced to a manga-page ratio, and a « double » spread is twice as wide at
-  // exactly the same height (the column gap must not make it taller).
-  test('CS6-E9: every preview is page-shaped, a spread is 2× wide and the same height', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}/arrangement`);
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-
-    const box = await page.evaluate(() => {
-      const tiles = [...document.querySelectorAll('[data-page-id]')] as HTMLElement[];
-      const thumb = (t: HTMLElement) => t.querySelector('.ep-arrangement-thumb')!.getBoundingClientRect();
-      const single = thumb(tiles[0]);
-      tiles[1].classList.add('ep-arrangement-tile--double'); // what a « double » card renders as
-      const spread = thumb(tiles[1]);
-      return {
-        ratio: single.height / single.width,
-        singleH: Math.round(single.height),
-        spreadH: Math.round(spread.height),
-        singleW: Math.round(single.width),
-        spreadW: Math.round(spread.width),
-      };
-    });
-    expect(box.ratio).toBeCloseTo(257 / 182, 1); // B5 manga page
-    expect(box.spreadH).toBe(box.singleH);
-    expect(box.spreadW).toBeGreaterThan(box.singleW * 1.9);
-  });
-
-  // F4 (as amended by the user 2026-08-01) — the cover is AUTOMATIC: whichever page sits first.
-  test('CS6-E6: the « COUV. » badge follows the first slot, with no control to set it', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}/arrangement`);
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-
-    await expect(tile(page, 'P. 1').getByLabel('Couverture du chapitre')).toBeVisible();
-    await expect(tile(page, 'P. 2').getByLabel('Couverture du chapitre')).toHaveCount(0);
-
-    const second = await page.locator('[data-page-id]').nth(1).getAttribute('data-page-id');
-    await page.getByRole('button', { name: 'Réorganiser P. 2' }).focus();
-    await page.keyboard.press('ArrowLeft');
-    await expect(page.getByRole('status')).toHaveText('Ordre enregistré', { timeout: 8_000 });
-
-    await page.reload();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3, { timeout: 10_000 });
-    await expect(page.locator('[data-page-id]').first()).toHaveAttribute('data-page-id', second!);
-    await expect(tile(page, 'P. 1').getByLabel('Couverture du chapitre')).toBeVisible();
-  });
-
-  // Responsive — the prototype is the desktop replica; it must adapt down.
-  test('CS6-E8: 375 / 768 / 1280 — no overflow, the grid reflows, the grip stays reachable', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}/arrangement`);
-    await page.getByRole('tab', { name: 'Ch. 1' }).click();
-    await expect(page.locator('[data-page-id]')).toHaveCount(3);
-
-    const columns = () =>
-      page
-        .locator('.ep-arrangement-grid')
-        .evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    await expect(page.getByRole('link', { name: /^Planche/ }).first()).toBeVisible();
+    const colhead = page.locator('.ep-tome-colhead');
 
     await page.setViewportSize({ width: 375, height: 800 });
     expect(await noHorizontalOverflow(page)).toBe(true);
-    expect(await columns()).toBe(2);
-    // The grip is grabbed with a finger at this width — it must be a real tap target.
-    const grip = page.getByRole('button', { name: 'Réorganiser P. 2' });
-    await expect(grip).toBeVisible();
-    const box = (await grip.boundingBox())!;
-    expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(40);
+    await expect(colhead).toBeHidden();
+    const chip = (await page.getByRole('button', { name: 'En retard' }).boundingBox())!;
+    expect(chip.height).toBeGreaterThanOrEqual(44);
 
     await page.setViewportSize({ width: 768, height: 900 });
     expect(await noHorizontalOverflow(page)).toBe(true);
-    expect(await columns()).toBe(4);
+    await expect(colhead).toBeVisible();
 
     await page.setViewportSize({ width: 1280, height: 900 });
     expect(await noHorizontalOverflow(page)).toBe(true);
-    expect(await columns()).toBe(6); // the prototype's grid
+    const cols = await colhead.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+    expect(cols).toBe(6); // PL. · TITRE · ÉTAPE · ASSIGNÉ·E · ÉCHÉANCE · FICHIERS
   });
 });

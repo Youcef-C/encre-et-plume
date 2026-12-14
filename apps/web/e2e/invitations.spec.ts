@@ -54,11 +54,12 @@ test('MC3-E2E: avatar dropdown → Invitations shows the received inbox', async 
 
   await expect(page).toHaveURL('/invitations', { timeout: 10_000 });
   await expect(page.getByRole('heading', { name: 'Invitations' })).toBeVisible();
-  await expect(page.getByText('Toutes les propositions de collaboration reçues.')).toBeVisible();
+  await expect(page.getByText('On vous propose de rejoindre un projet.')).toBeVisible();
 
   // A is a dessinateur → invites to "écrire"; three rows total (pending, accepted, declined).
+  // Redesign P17: a received pending row shows Accepter / Refuser (no « En attente » tag).
   await expect(page.getByText(/vous invite à écrire/).first()).toBeVisible();
-  await expect(page.getByText('● En attente')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Accepter' })).toBeVisible();
   await expect(page.getByText('Acceptée', { exact: true })).toBeVisible();
   await expect(page.getByText('Refusée', { exact: true })).toBeVisible();
 });
@@ -70,9 +71,9 @@ test('MC3-E2E: Accepter flips the status (server-side)', async ({ page }) => {
 
   await page.getByRole('button', { name: 'Accepter' }).click();
 
-  // Two accepted rows now (the pre-seeded one + the just-accepted). No more pending badge.
+  // Two accepted rows now (the pre-seeded one + the just-accepted). No more pending row.
   await expect(page.getByText('Acceptée', { exact: true })).toHaveCount(2, { timeout: 8_000 });
-  await expect(page.getByText('● En attente')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Refuser' })).toHaveCount(0);
 
   // Persisted: a reload keeps it accepted.
   await page.reload();
@@ -100,7 +101,7 @@ test('MC3-E2E: an invitation notification links to /invitations', async ({ page 
   await loginViaCookie(page, ACCOUNTS.INV_INBOX.email, INBOX);
   await page.goto('/notifications');
 
-  const notif = page.getByRole('button').filter({ hasText: /invité·e à collaborer/i }).first();
+  const notif = page.getByRole('button').filter({ hasText: /vous invite à collaborer/i }).first();
   await expect(notif).toBeVisible({ timeout: 8_000 });
   await notif.click();
   await expect(page).toHaveURL('/invitations', { timeout: 10_000 });

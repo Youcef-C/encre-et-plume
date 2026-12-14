@@ -7,6 +7,8 @@ import { MediaService } from '../../media/media.service';
 import { EVENT_RETENTION_DAYS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
+import { CHAPTER_RELEASE_JOB, releaseChapter, type ChapterReleaseJob } from '../../projects/chapter-release';
+import { QueueService } from '../queue.service';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -29,7 +31,7 @@ type Sweep = { name: string; run: () => Promise<number> };
  * A sweep failing is logged and the rest still run; the job then fails so F-8's dead-letter sees it.
  */
 @Injectable()
-export class MaintenanceProcessor implements JobProcessor<Record<string, never>> {
+export class MaintenanceProcessor implements JobProcessor<Record<string, unknown>> {
   readonly queue = 'maintenance' as const;
   readonly concurrency = 1;
   private readonly logger = new Logger(MaintenanceProcessor.name);
@@ -38,13 +40,17 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, never>>
     private readonly prisma: PrismaService,
     private readonly privacy: PrivacyService,
     private readonly media: MediaService,
+    private readonly queueService: QueueService,
   ) {}
 
-  async process(_data: Record<string, never>, job: Job): Promise<void> {
+  async process(data: Record<string, unknown>, job: Job): Promise<void> {
     // D-3 — two jobs, one queue: the nightly `gc` sweep and CS-21's 10-minute `scenario-compaction`.
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
+    // if the nightly GC (concurrency 1) ever delays a release noticeably.
+    if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, data as unknown as ChapterReleaseJob);
 
     const sweeps: Sweep[] = [
       { name: 'auth-tokens', run: () => this.sweepAuthTokens() },

@@ -20,7 +20,7 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'size'> & {
 
 export default function OnBrandCheckbox({
   label,
-  size = 20,
+  size = 14,
   className,
   checked,
   disabled,
@@ -46,16 +46,17 @@ export default function OnBrandCheckbox({
         width: size,
         height: size,
         flexShrink: 0,
-        border: '2px solid var(--ink)',
-        borderRadius: 5,
-        background: disabled ? 'var(--tone)' : checked ? 'var(--accent)' : 'var(--card)',
+        // Redesign: a 4px-radius square — 1px line when empty, solid ink when checked.
+        border: checked ? '1px solid var(--ink)' : '1px solid var(--line)',
+        borderRadius: 4,
+        background: disabled ? 'var(--chip)' : checked ? 'var(--ink)' : 'var(--surface)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         transition: 'background 0.08s',
       }}
     >
-      {checked && <CheckIcon size={Math.round(size * 0.65)} style={{ color: '#fff' }} />}
+      {checked && <CheckIcon size={Math.round(size * 0.65)} style={{ color: 'var(--paper)' }} />}
     </span>
   );
 
@@ -82,7 +83,7 @@ export default function OnBrandCheckbox({
         display: 'inline-flex',
         alignItems: 'center',
         gap: 9,
-        fontSize: 14,
+        fontSize: 12,
         cursor: disabled ? 'not-allowed' : 'pointer',
         ...style,
       }}

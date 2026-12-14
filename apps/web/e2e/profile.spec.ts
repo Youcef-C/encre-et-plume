@@ -99,7 +99,7 @@ test('F3-API-1: GET /profiles/e2e-utilisateur → 200 with correct composed shap
   expect(body.seeking.targetRole).toBe('scénariste');
   expect(body.seeking.genres).toContain('Seinen');
   expect(body.seeking.projectLength).toBe('projet long');
-  expect(body.seeking.text).toMatch(/Cherche actuellement un·e scénariste/);
+  expect(body.seeking.text).toMatch(/Cherche actuellement une personne au scénario/);
 
   // tags
   expect(body.tags).toContain('Seinen');
@@ -215,8 +215,9 @@ test('F3-UI-1: /e2e-utilisateur renders name, roleLine, seeking banner, stats', 
   // roleLine: specialty only (MC-1: city dropped from roleLine)
   await expect(page.getByText('encre & screentone', { exact: true })).toBeVisible();
 
-  // Seeking banner (dashed-red) shows composed text
-  await expect(page.getByText(/Cherche actuellement un·e scénariste/)).toBeVisible();
+  // Seeking: the red chip by the name + the composed text in the aside « Recherche de partenaire » card
+  await expect(page.getByText('Cherche une personne au scénario', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Cherche actuellement une personne au scénario/)).toBeVisible();
 
   // Stats row — all four French labels present (exact match to avoid clashing with tab names)
   await expect(page.getByText('abonnés', { exact: true })).toBeVisible();
@@ -228,7 +229,7 @@ test('F3-UI-1: /e2e-utilisateur renders name, roleLine, seeking banner, stats', 
   await expect(page.getByText('Genres & affinités')).toBeVisible();
 });
 
-test('F3-UI-2: /e2e-utilisateur tablist has 4 tabs, Portfolio selected by default', async ({
+test('F3-UI-2: /e2e-utilisateur tablist has the 5 P8 tabs, Œuvres publiées selected by default', async ({
   page,
 }) => {
   await page.goto('/e2e-utilisateur');
@@ -238,34 +239,39 @@ test('F3-UI-2: /e2e-utilisateur tablist has 4 tabs, Portfolio selected by defaul
   const tablist = page.getByRole('tablist', { name: 'Sections du profil' });
   await expect(tablist).toBeVisible();
 
-  // All 4 tab labels
-  await expect(page.getByRole('tab', { name: 'Portfolio' })).toBeVisible();
+  // All 5 tab labels (Illustrations / Collections carry their published count)
   await expect(page.getByRole('tab', { name: 'Œuvres publiées' })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Illustrations/ })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^Collections/ })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'À propos' })).toBeVisible();
   await expect(page.getByRole('tab', { name: 'Avis' })).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(5);
 
-  // Portfolio is selected by default
-  await expect(page.getByRole('tab', { name: 'Portfolio' })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tab', { name: 'Œuvres publiées' })).toHaveAttribute('aria-selected', 'false');
+  // Œuvres publiées is selected by default
+  await expect(page.getByRole('tab', { name: 'Œuvres publiées' })).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tab', { name: /^Illustrations/ })).toHaveAttribute('aria-selected', 'false');
 });
 
-test('F3-UI-3: /e2e-utilisateur portfolio tab shows empty state', async ({ page }) => {
+test('F3-UI-3: /e2e-utilisateur portfolio (Illustrations tab) shows empty state', async ({ page }) => {
   await page.goto('/e2e-utilisateur');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
 
+  // P8: the F-5 portfolio sits in the « Illustrations » tab, under the published illustrations.
+  await page.getByRole('tab', { name: /^Illustrations/ }).click();
   // e2e-utilisateur has no portfolio items → empty state message
   await expect(page.getByText("Aucune œuvre pour l'instant.")).toBeVisible({ timeout: 10_000 });
 });
 
-test('F3-UI-4: /e2e-utilisateur shows 4 action buttons for visitor', async ({ page }) => {
+test('F3-UI-4: /e2e-utilisateur shows the P8 visitor actions', async ({ page }) => {
   await page.goto('/e2e-utilisateur');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
 
   await expect(page.getByRole('button', { name: 'Suivre' })).toBeVisible();
-  // fullwidth ＋ before text — match by partial name
   await expect(page.getByRole('button', { name: /Se connecter/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Soutenir/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Proposer une collab' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Message', exact: true })).toBeVisible();
+  // e2e-utilisateur is seeking → the collab CTA sits in the aside « Recherche de partenaire » card.
+  await expect(page.getByRole('button', { name: 'Proposer une collaboration' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Plus d'actions sur le profil/ })).toBeVisible();
 });
 
 // ---------------------------------------------------------------------------
@@ -275,6 +281,7 @@ test('F3-UI-4: /e2e-utilisateur shows 4 action buttons for visitor', async ({ pa
 test('F3-UI-5: /e2e-target portfolio grid renders 3 items', async ({ page }) => {
   await page.goto('/e2e-target');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole('tab', { name: /^Illustrations/ }).click();
 
   // Items have captions "Œuvre 1", "Œuvre 2", "Œuvre 3" from e2e-add-portfolio.js
   await expect(page.getByText('Œuvre 1')).toBeVisible({ timeout: 10_000 });
@@ -773,11 +780,11 @@ test('MC1-PROFILE-4: creator-type toggle buttons — self-declaring both roles s
   await loginUi(page, ACCOUNTS.UTILISATEUR.email);
   await page.goto('/e2e-utilisateur');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Scénariste', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Scénario', { exact: true })).toHaveCount(0);
 
   await page.getByRole('button', { name: /Modifier le profil/i }).click({ timeout: 8_000 });
-  const scenariste = page.getByRole('button', { name: 'Scénariste' });
-  const dessinateur = page.getByRole('button', { name: 'Dessinateur·rice' });
+  const scenariste = page.getByRole('button', { name: 'Scénario', exact: true });
+  const dessinateur = page.getByRole('button', { name: 'Dessin', exact: true });
   await expect(scenariste).toHaveAttribute('aria-pressed', 'false');
   await scenariste.click();
   await dessinateur.click();
@@ -788,6 +795,6 @@ test('MC1-PROFILE-4: creator-type toggle buttons — self-declaring both roles s
   await expect(page.getByRole('button', { name: /Modifier le profil/i })).toBeVisible({ timeout: 8_000 });
 
   // Read mode: both role badges rendered.
-  await expect(page.getByText('Scénariste', { exact: true })).toBeVisible();
-  await expect(page.getByText('Dessinateur·rice', { exact: true })).toBeVisible();
+  await expect(page.getByText('Scénario', { exact: true })).toBeVisible();
+  await expect(page.getByText('Dessin', { exact: true })).toBeVisible();
 });

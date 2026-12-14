@@ -9,6 +9,7 @@ import { useRouter } from 'next/navigation';
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { CheckIcon, FileTextIcon } from '../icons';
+import Parts from '../Parts';
 
 interface Group {
   chapter: WorkspaceChapter;
@@ -107,8 +108,8 @@ export default function PageSwitcher({
           gap: 7,
           fontSize: 13,
           fontWeight: 700,
-          border: '2px solid var(--ink)',
-          borderRadius: 6,
+          border: '1px solid var(--line)',
+          borderRadius: 4,
           padding: '5px 12px',
           minHeight: 32,
           background: 'var(--card)',
@@ -131,9 +132,9 @@ export default function PageSwitcher({
             maxHeight: 380,
             overflow: 'auto',
             background: 'var(--card)',
-            border: '3px solid var(--ink)',
-            borderRadius: 8,
-            boxShadow: '5px 5px 0 var(--shadow)',
+            border: '1px solid var(--line)',
+            borderRadius: 4,
+            boxShadow: 'none',
           }}
         >
           {loadError ? (
@@ -146,8 +147,8 @@ export default function PageSwitcher({
             <ul ref={listRef} role="listbox" aria-label="Pages et chapitres" onKeyDown={onListKeyDown} style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {groups.map((g) => (
                 <li key={g.chapter.id} role="presentation">
-                  <div style={{ padding: '9px 13px 5px', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--ink2)', borderTop: '2px solid var(--border)' }}>
-                    {chapterHeading(g.chapter)}
+                  <div style={{ padding: '9px 13px 5px', fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4, color: 'var(--ink2)', borderTop: '1px solid var(--line)' }}>
+                    <Parts items={[`Chapitre ${g.chapter.number}`, g.chapter.title?.trim()]} />
                   </div>
                   {g.pages.length === 0 ? (
                     <div style={{ padding: '4px 13px 9px', fontSize: 12, color: 'var(--ink2)', fontStyle: 'italic' }}>Aucune page</div>
@@ -184,7 +185,7 @@ export default function PageSwitcher({
                               {current ? <CheckIcon size={14} /> : <span style={{ width: 14 }} aria-hidden="true" />}
                               <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.title}</span>
                               {hasScenario && (
-                                <span title="Scénario" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10, fontWeight: 700, color: 'var(--accent)' }}>
+                                <span title="Scénario" style={{ display: 'inline-flex', alignItems: 'center', gap: 3, fontSize: 10, fontWeight: 700, color: 'var(--red-text)' }}>
                                   <FileTextIcon size={12} /> scénario
                                 </span>
                               )}
@@ -202,9 +203,4 @@ export default function PageSwitcher({
       )}
     </div>
   );
-}
-
-function chapterHeading(c: WorkspaceChapter): string {
-  const title = c.title?.trim();
-  return title ? `Chapitre ${c.number} — ${title}` : `Chapitre ${c.number}`;
 }

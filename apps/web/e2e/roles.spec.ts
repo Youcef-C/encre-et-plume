@@ -266,7 +266,7 @@ test('FE-AC4: editor banner visible when role simulated as Éditeur', async ({ p
   await page.getByRole('button', { name: /^éditeur$/i }).click();
 
   // Banner should appear outside the dropdown
-  await expect(page.getByText("Connecté·e en tant qu'Éditeur · Maison partenaire")).toBeVisible();
+  await expect(page.getByText('Session éditeur', { exact: true })).toBeVisible();
 });
 
 test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=false)', async ({
@@ -279,7 +279,7 @@ test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=fal
   await page.getByRole('button', { name: /^éditeur$/i }).click();
 
   // Banner appears
-  await expect(page.getByText("Connecté·e en tant qu'Éditeur · Maison partenaire")).toBeVisible();
+  await expect(page.getByText('Session éditeur', { exact: true })).toBeVisible();
   // Pill is absent (account.verified === false)
   await expect(page.getByText(/compte vérifié/i)).not.toBeVisible();
 });
@@ -287,7 +287,7 @@ test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=fal
 test('FE-AC6: editor banner absent when role is utilisateur', async ({ page }) => {
   await mockLoginAndLandHome(page, 'No Banner');
   // Don't switch role — stays as utilisateur
-  await expect(page.getByText("Connecté·e en tant qu'Éditeur · Maison partenaire")).not.toBeVisible();
+  await expect(page.getByText('Session éditeur', { exact: true })).not.toBeVisible();
 });
 
 // ---------------------------------------------------------------------------
@@ -328,12 +328,16 @@ test('FE-AC7: switcher fieldset has aria-label "Changer de rôle (démo)"', asyn
 });
 
 // ---------------------------------------------------------------------------
-// FE-AC2: gated stub routes resolve (links point to real pages)
+// FE-AC2: gated routes resolve (links point to real pages)
 // ---------------------------------------------------------------------------
 
-test('FE-AC2: /espace-editeur stub page loads', async ({ page }) => {
+// P22 redesign: /espace-editeur is no longer a stub — « Espace éditeur » eyebrow + « Repérer, suivre,
+// contacter » title over live catalogue data.
+test('FE-AC2: /espace-editeur page loads', async ({ page }) => {
   await page.goto('/espace-editeur');
-  await expect(page.getByText(/espace éditeur/i)).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /repérer, suivre, contacter/i })).toBeVisible();
+  await expect(page.getByText('Espace éditeur', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /à repérer/i })).toBeVisible();
 });
 
 test('FE-AC2: /espace-redaction stub page loads', async ({ page }) => {

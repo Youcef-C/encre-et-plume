@@ -1,7 +1,7 @@
 'use client';
 
-// DR-4 FE-1 — immersive reader shell. Replica of LECTEUR lines 743-849 (dark stage over the
-// normal chrome). Orchestrates data fetching + all interactive state; Topbar/ChapterAside/Stage/
+// DR-4 FE-1 — immersive reader shell. Replica of the redesign P3 « LECTEUR »: 56px bar, then
+// edge-to-edge Chapitres | stage + page bar | Réactions columns on the dark stage (lecteur.css). Orchestrates data fetching + all interactive state; Topbar/ChapterAside/Stage/
 // ReaderNav/ReactionsAside/Paywall are presentational children (each independently unit-tested).
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -19,6 +19,9 @@ import ReactionsAside from './ReactionsAside';
 import Paywall from './Paywall';
 import ImmersiveBar from './ImmersiveBar';
 import { type ReadingDirection, defaultDirectionForFormat, readStoredDirection, writeStoredDirection } from './readingDirection';
+import './lecteur.css';
+
+const SHELL_MIN_HEIGHT = 'calc(100vh - 60px)';
 
 type WorkState = 'loading' | 'ready' | 'notfound' | 'error' | 'age-refused';
 
@@ -267,15 +270,15 @@ export default function Reader({ slug }: { slug: string }) {
 
   if (workState === 'loading') {
     return (
-      <div role="status" aria-label="Chargement du lecteur…" style={{ background: 'var(--ink)', minHeight: 'calc(100vh - 69px)' }} />
+      <div role="status" aria-label="Chargement du lecteur…" className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT }} />
     );
   }
 
   if (workState === 'notfound') {
     return (
-      <div style={{ background: 'var(--ink)', minHeight: 'calc(100vh - 69px)', color: '#f1ece1', textAlign: 'center', padding: '80px 20px' }}>
+      <div className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT, textAlign: 'center', padding: '80px 20px' }}>
         <p>Œuvre introuvable.</p>
-        <Link href="/decouvrir" style={{ color: 'var(--accent)', fontWeight: 700 }}>
+        <Link href="/decouvrir" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
           ‹ Catalogue
         </Link>
       </div>
@@ -285,9 +288,9 @@ export default function Reader({ slug }: { slug: string }) {
   // DR-10: logged-in minor — server-side hard gate, no retry/bypass.
   if (workState === 'age-refused') {
     return (
-      <div role="alert" style={{ background: 'var(--ink)', minHeight: 'calc(100vh - 69px)', color: '#f1ece1', textAlign: 'center', padding: '80px 20px' }}>
+      <div role="alert" className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT, textAlign: 'center', padding: '80px 20px' }}>
         <p>Ce contenu est réservé aux adultes.</p>
-        <Link href={`/oeuvre/${slug}`} style={{ color: 'var(--accent)', fontWeight: 700 }}>
+        <Link href={`/oeuvre/${slug}`} style={{ color: 'var(--red-text)', fontWeight: 700 }}>
           ‹ Retour à l&apos;œuvre
         </Link>
       </div>
@@ -296,7 +299,7 @@ export default function Reader({ slug }: { slug: string }) {
 
   if (workState === 'error' || !work) {
     return (
-      <div role="alert" style={{ background: 'var(--ink)', minHeight: 'calc(100vh - 69px)', color: '#f1ece1', textAlign: 'center', padding: '80px 20px' }}>
+      <div role="alert" className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT, textAlign: 'center', padding: '80px 20px' }}>
         Impossible de charger ce lecteur.
       </div>
     );
@@ -310,6 +313,15 @@ export default function Reader({ slug }: { slug: string }) {
   function openPaywall(chapter: WorkChapterDto) {
     setPaywallChapter({ number: chapter.number, title: chapter.title });
   }
+  // « Chapitre suivant » (redesign page bar): the next chapter in list order — a locked one opens
+  // the paywall, exactly like picking it in the Chapitres aside.
+  const nextChapter = chapters.find((c) => c.number > chapterNumber);
+  function goNextChapter() {
+    if (!nextChapter) return;
+    if (nextChapter.locked) openPaywall(nextChapter);
+    else loadChapter(nextChapter);
+  }
+  const unit = pagesData?.readMode === 'prose' ? 'Page' : 'Planche';
 
   // Story update: "◳ Studio" repurposed into a "clear view" toggle - collapses both side asides
   // at once for a bigger, distraction-free panel (distinct from full immersive fullscreen, which
@@ -338,9 +350,9 @@ export default function Reader({ slug }: { slug: string }) {
     <div
       ref={stageRef}
       data-ep-reader
+      className="ep-reader-root"
       style={{
-        background: 'var(--ink)',
-        minHeight: fullscreen ? '100vh' : 'calc(100vh - 69px)',
+        minHeight: fullscreen ? '100vh' : SHELL_MIN_HEIGHT,
         position: 'relative',
       }}
     >
@@ -396,8 +408,8 @@ export default function Reader({ slug }: { slug: string }) {
                   alignItems: 'center',
                   justifyContent: 'center',
                   padding: 16,
-                  background: 'rgba(22,19,15,.7)',
-                  color: '#f1ece1',
+                  background: 'color-mix(in srgb, var(--bar) 70%, transparent)',
+                  color: 'var(--bar-text)',
                   textAlign: 'center',
                   zIndex: 40,
                 }}
@@ -414,6 +426,7 @@ export default function Reader({ slug }: { slug: string }) {
             onPrev={goPrev}
             onNext={goNext}
             onSetPage={setPageDirect}
+            workSlug={slug}
             favorites={favorites}
             signedIn={!!account}
             chapters={chapters}
@@ -425,7 +438,7 @@ export default function Reader({ slug }: { slug: string }) {
           />
         </>
       ) : (
-        <div className="ep-reader-shell" style={{ maxWidth: 1560, margin: '0 auto', padding: '18px 28px 22px', width: '100%' }}>
+        <div className="ep-reader-shell">
           {/* QA F1 fix (round 2): the "Quitter" exit link now renders INSIDE Topbar's own flex row (rightmost,
               next to "Plein écran") instead of as a separately positioned element here — a flex
               child can never overlap a sibling or the site header, whereas any position:fixed/
@@ -445,7 +458,7 @@ export default function Reader({ slug }: { slug: string }) {
             clearViewActive={clearViewActive}
             onToggleClearView={toggleClearView}
           />
-          <div className="ep-reader-columns" style={{ display: 'flex', gap: 22, marginTop: 16, alignItems: 'stretch', justifyContent: 'center' }}>
+          <div className="ep-reader-columns" style={{ display: 'flex', alignItems: 'stretch' }}>
             <ChapterAside
               chapters={chapters}
               currentChapterNumber={chapterNumber}
@@ -467,7 +480,7 @@ export default function Reader({ slug }: { slug: string }) {
                 definite height to resolve height:100% against (see .ep-reader-stagearea in
                 globals.css), instead of the tallest-aside height that collapsed the manga page. */}
             <div className="ep-reader-stagecol">
-              <div className="ep-reader-stagearea">
+              <div className="ep-reader-stagearea" style={{ padding: 22 }}>
                 <Stage
                   workTitle={work.title}
                   chapterNumber={chapterNumber}
@@ -495,8 +508,8 @@ export default function Reader({ slug }: { slug: string }) {
                       alignItems: 'center',
                       justifyContent: 'center',
                       padding: 16,
-                      background: 'rgba(22,19,15,.7)',
-                      color: '#f1ece1',
+                      background: 'color-mix(in srgb, var(--bar) 70%, transparent)',
+                      color: 'var(--bar-text)',
                       textAlign: 'center',
                       zIndex: 40,
                     }}
@@ -506,7 +519,20 @@ export default function Reader({ slug }: { slug: string }) {
                 )}
               </div>
               {displayPagesState === 'ready' && (
-                <ReaderNav direction={readingDirection} page={page} totalPages={totalPages} step={step} onPrev={goPrev} onNext={goNext} onSetPage={setPageDirect} />
+                <div className="ep-rd-navbar">
+                  <ReaderNav
+                    direction={readingDirection}
+                    page={page}
+                    totalPages={totalPages}
+                    step={step}
+                    onPrev={goPrev}
+                    onNext={goNext}
+                    onSetPage={setPageDirect}
+                    unit={unit}
+                    onNextChapter={goNextChapter}
+                    hasNextChapter={!!nextChapter}
+                  />
+                </div>
               )}
             </div>
 
@@ -520,6 +546,7 @@ export default function Reader({ slug }: { slug: string }) {
               collapsed={rightCollapsed}
               onToggleCollapsed={() => setRightCollapsed((v) => !v)}
               account={account}
+              pageLabel={`${unit.toLowerCase()} ${page}`}
             />
           </div>
         </div>

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
+import { S3StorageService } from '../media/s3-storage.service';
 
 const WORK_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'w1',
@@ -34,6 +35,7 @@ describe('ReaderService', () => {
   let ageGate: { assertMayView18Plus: jest.Mock };
   let redis: { setNx: jest.Mock };
   let analytics: { track: jest.Mock; visitorId: jest.Mock };
+  let s3: { presignGet: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -44,6 +46,7 @@ describe('ReaderService', () => {
     ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
     // F-23: a fresh visitor by default — first open in the window.
     redis = { setNx: jest.fn().mockResolvedValue(true) };
+    s3 = { presignGet: jest.fn((key: string) => Promise.resolve(`https://s3.test/${key}?sig=1`)) };
     analytics = {
       track: jest.fn().mockResolvedValue(undefined),
       visitorId: jest.fn().mockResolvedValue('00000000-0000-8000-8000-000000000001'),
@@ -53,6 +56,7 @@ describe('ReaderService', () => {
       ageGate as unknown as AgeGateService,
       redis as unknown as RedisService,
       analytics as unknown as AnalyticsService,
+      s3 as unknown as S3StorageService,
     );
   });
 
@@ -104,6 +108,27 @@ describe('ReaderService', () => {
       ],
       prose: [],
     });
+  });
+
+  // Studio 5F — a chapter published from the Studio keeps each planche's PRIVATE project-asset key
+  // (F-10: project files are private); the reader signs it per open. Public URLs pass through.
+  it('signs the private asset keys a Studio publish stored, leaves URLs and nulls alone', async () => {
+    prisma.work.findFirst.mockResolvedValue(WORK_ROW({ format: 'Manga' }));
+    prisma.chapter.findFirst.mockResolvedValue(CHAPTER_ROW());
+    prisma.planche.findMany.mockResolvedValue([
+      { id: 'p1', image: 'asset/acc-1/m-1/web.webp', caption: 'Planche 1', order: 0 },
+      { id: 'p2', image: 'https://cdn.test/p2.webp', caption: null, order: 1 },
+      { id: 'p3', image: null, caption: null, order: 2 },
+    ]);
+    const result = await service.getPages('lames-de-brume', 1);
+    expect(result.pages.map((p) => p.image)).toEqual([
+      'https://s3.test/asset/acc-1/m-1/web.webp?sig=1',
+      'https://cdn.test/p2.webp',
+      null,
+    ]);
+    expect(s3.presignGet).toHaveBeenCalledTimes(1);
+    // Long enough for a reader to reach the last page of a chapter fetched once on open.
+    expect(s3.presignGet.mock.calls[0][1]).toBeGreaterThanOrEqual(3600);
   });
 
   it('builds a roman payload: splits prose on "\\n\\n", totalPages via the shared constant, readMode "prose"', async () => {

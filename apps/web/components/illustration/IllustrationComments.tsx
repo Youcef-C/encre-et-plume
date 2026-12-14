@@ -1,8 +1,9 @@
 'use client';
 
-// DR-6 FE-T3 (FE-5, FE-10, FE-11) — comments section. Replica of prototype ILLUSTRATION lines
-// 685-706. No comment list data exists this round (PUB-2 owns it) — the empty state + a labeled
-// stub composer are the honest DR-6 surfaces (flagged in frontend-notes).
+// DR-6 FE-T3 (FE-5, FE-10, FE-11) — comments section. Redesign P19: a 1px line rule above, Anton 20
+// "Commentaires · N", a composer (38px dot avatar + input + ink "Publier"). No comment list data
+// exists for illustrations yet (PUB-2 owns it): the redesign's comment cards can't be filled, so the
+// empty state + the labeled stub composer remain the honest surface.
 import type { AccountSummary } from '@encre-et-plume/shared';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 
@@ -10,25 +11,24 @@ export default function IllustrationComments({ account }: { account: AccountSumm
   const { trigger, notice } = usePersonalAction(account);
 
   return (
-    <div>
-      <h2 style={{ fontSize: 22, textTransform: 'uppercase', margin: '0 0 12px' }}>
-        Commentaires <span style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500 }}>· 0</span>
+    <section className="ep-illus-comments" style={{ borderTop: '1px solid var(--line)', paddingTop: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 20, textTransform: 'uppercase', margin: 0 }}>
+        Commentaires <span style={{ fontSize: 14, color: 'var(--muted2)', fontWeight: 400 }}>0</span>
       </h2>
-      <div style={{ display: 'flex', gap: 10, marginBottom: 16 }}>
+      <div className="ep-illus-composer" style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
         <span
           aria-hidden="true"
           style={{
             width: 38,
             height: 38,
             borderRadius: '50%',
-            border: '2px solid var(--ink)',
-            flex: 'none',
-            backgroundColor: 'var(--tone)',
-            backgroundImage: 'radial-gradient(var(--ink) 1.3px,transparent 1.4px)',
+            flex: '0 0 auto',
+            backgroundColor: 'var(--chip)',
+            backgroundImage: 'radial-gradient(var(--ink) 1.4px,transparent 1.5px)',
             backgroundSize: '5px 5px',
           }}
         />
-        <div style={{ flex: 1, display: 'flex', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', gap: 8 }}>
           <label htmlFor="illustration-comment-composer" className="sr-only">
             Ajouter un commentaire
           </label>
@@ -37,46 +37,32 @@ export default function IllustrationComments({ account }: { account: AccountSumm
             placeholder="Ajouter un commentaire…"
             style={{
               flex: 1,
-              border: '2px solid var(--ink)',
-              borderRadius: 8,
-              padding: '9px 12px',
-              fontSize: 14,
+              minWidth: 0,
+              border: '1px solid var(--line)',
+              borderRadius: 4,
+              padding: '10px 12px',
+              fontSize: 13,
               fontFamily: 'inherit',
-              background: 'var(--card)',
+              background: 'var(--surface)',
               color: 'var(--ink)',
               boxSizing: 'border-box',
             }}
           />
-          <button
-            type="button"
-            onClick={trigger}
-            className="ep-btn-primary"
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              border: '2px solid var(--ink)',
-              borderRadius: 7,
-              padding: '9px 16px',
-              cursor: 'pointer',
-              boxShadow: '2px 2px 0 var(--shadow)',
-              whiteSpace: 'nowrap',
-              fontFamily: 'inherit',
-            }}
-          >
+          <button type="button" onClick={trigger} className="ep-btn-dark" style={{ padding: '10px 15px', whiteSpace: 'nowrap', flex: '0 0 auto' }}>
             Publier
           </button>
         </div>
       </div>
 
       {notice && (
-        <p role="status" style={{ marginBottom: 12, fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
+        <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--muted)', fontWeight: 700 }}>
           Bientôt disponible
         </p>
       )}
 
-      <p style={{ fontSize: 14, color: 'var(--ink2)' }}>
-        Aucun commentaire pour le moment. Soyez le·la premier·ère à réagir.
+      <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>
+        Aucun commentaire pour le moment. Lancez la discussion.
       </p>
-    </div>
+    </section>
   );
 }

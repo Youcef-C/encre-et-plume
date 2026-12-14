@@ -3,6 +3,8 @@
 // DR-6 FE-T2 (FE-2, FE-10, FE-11) — in-page fullscreen overlay for the artwork. Mirrors QuickPreview's
 // a11y pattern (role="dialog" aria-modal, focus-in on open, Esc + backdrop-click + close dismiss).
 // Ponytail: an in-page overlay, not the native Fullscreen API (simpler, testable, no cross-instance concern).
+// Redesign P19 « plein écran »: near-black stage, the image centred, a 32px paper close square
+// pinned top-right.
 import { useEffect, useRef } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import type { IllustrationDetail } from '@encre-et-plume/shared';
@@ -29,7 +31,7 @@ export default function IllustrationFullscreen({ detail, onClose }: { detail: Il
         position: 'fixed',
         inset: 0,
         zIndex: 60,
-        background: 'rgba(22,19,15,.85)',
+        background: 'rgba(15,15,16,.94)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -52,19 +54,24 @@ export default function IllustrationFullscreen({ detail, onClose }: { detail: Il
           onClick={onClose}
           aria-label="Fermer"
           style={{
-            position: 'absolute',
-            top: -14,
-            right: -14,
+            position: 'fixed',
+            top: 12,
+            right: 14,
             zIndex: 1,
-            border: '2px solid var(--ink)',
-            borderRadius: 6,
-            background: 'var(--card)',
+            width: 32,
+            height: 32,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            border: 'none',
+            borderRadius: 4,
+            background: 'var(--paper)',
+            color: 'var(--ink)',
             cursor: 'pointer',
-            padding: 6,
-            boxShadow: '2px 2px 0 var(--shadow)',
+            padding: 0,
           }}
         >
-          <XIcon size={16} />
+          <XIcon size={14} />
         </button>
         {/* Real <img> so the border hugs the actual image edges, not a letterboxed box. */}
         {detail.image ? (
@@ -78,16 +85,15 @@ export default function IllustrationFullscreen({ detail, onClose }: { detail: Il
               width: 'auto',
               height: 'auto',
               objectFit: 'contain',
-              border: '3px solid var(--ink)',
-              borderRadius: 12,
-              background: 'var(--card)',
+              border: '1px solid var(--line)',
+              background: 'var(--thumb)',
             }}
           />
         ) : (
           <div
             role="img"
             aria-label={detail.title}
-            style={{ width: 'min(85vw, 62dvh)', height: '85dvh', border: '3px solid var(--ink)', borderRadius: 12, ...coverStyle(detail.id, detail.image, 'contain') }}
+            style={{ width: 'min(85vw, 62dvh)', height: '85dvh', border: '1px solid var(--line)', ...coverStyle(detail.id, detail.image, 'contain') }}
           />
         )}
       </div>

@@ -13,20 +13,20 @@ import { GROUP_NAME_MAX_LENGTH, type ReachableUser, type ConversationItem } from
 import { useMessaging } from '../../lib/messaging';
 import ReachableUserSearch from './ReachableUserSearch';
 import { ChevronLeftIcon } from '../icons';
+import { dotAvatar } from '../oeuvre/Sidebar';
 
 const ERROR_TEXT = 'Une erreur est survenue. Veuillez réessayer.';
 
-function avatarDisc(url: string | null): React.CSSProperties {
-  return {
-    width: 34,
-    height: 34,
-    flex: 'none',
-    borderRadius: '50%',
-    border: '2px solid var(--ink)',
-    display: 'block',
-    background: url ? `center/cover url(${url})` : 'var(--tone)',
-  };
-}
+// The widget's section label (redesign: 10px, tracked, uppercase, muted2).
+const label: React.CSSProperties = {
+  display: 'block',
+  fontSize: 10,
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
+  fontWeight: 700,
+  marginBottom: 7,
+};
 
 // ─── focus-trapped confirm dialog (reuses the NewConversationModal / BlockConfirmModal pattern) ──
 function ConfirmDialog({
@@ -87,29 +87,18 @@ function ConfirmDialog({
         aria-labelledby={titleId}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
-        style={{ width: 320, maxWidth: '100%', background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, boxShadow: '6px 6px 0 var(--shadow)', overflow: 'hidden' }}
+        style={{ width: 320, maxWidth: '100%', background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--ink)', borderRadius: 4, overflow: 'hidden' }}
       >
-        <div id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 17, textTransform: 'uppercase', lineHeight: 1, padding: '15px 16px 0' }}>
+        {/* Two buttons only (Annuler / confirm) so the focus trap cycles between them; Escape cancels. */}
+        <div id={titleId} style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
           {title}
         </div>
-        <p style={{ fontSize: 13, color: 'var(--ink2)', fontWeight: 700, margin: 0, padding: '10px 16px 16px' }}>{body}</p>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 16px', borderTop: '2px solid var(--border)', background: 'var(--paper)' }}>
-          <button
-            type="button"
-            onClick={onCancel}
-            className="ep-btn-secondary"
-            style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '8px 14px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit' }}
-          >
+        <p style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)', margin: 0, padding: '13px 14px' }}>{body}</p>
+        <div style={{ display: 'flex', gap: 7, padding: '11px 14px', borderTop: '1px solid var(--line)', background: 'var(--surface2)' }}>
+          <button type="button" onClick={onCancel} className="ep-btn-secondary msg-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
             Annuler
           </button>
-          <button
-            ref={confirmRef}
-            type="button"
-            onClick={onConfirm}
-            disabled={busy}
-            className="ep-btn-danger"
-            style={{ fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', padding: '8px 14px', minHeight: 44, cursor: busy ? 'not-allowed' : 'pointer', fontFamily: 'inherit', boxShadow: '2px 2px 0 var(--shadow)', opacity: busy ? 0.6 : 1 }}
-          >
+          <button ref={confirmRef} type="button" onClick={onConfirm} disabled={busy} className="ep-btn-danger msg-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
             {confirmLabel}
           </button>
         </div>
@@ -204,32 +193,34 @@ export default function GroupMembersPanel({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: 'min(460px, 60dvh)' }}>
       {/* Panel header — back to the conversation */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '10px 13px', borderBottom: '2px solid var(--border)', background: 'var(--paper)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '10px 13px', borderBottom: '1px solid var(--line)', background: 'var(--surface2)' }}>
         <button
           type="button"
           onClick={onBack}
           aria-label="Retour à la conversation"
-          style={{ cursor: 'pointer', border: 'none', background: 'none', color: 'var(--ink2)', display: 'inline-flex', padding: 4 }}
+          className="msg-tap"
+          style={{ cursor: 'pointer', border: 'none', background: 'none', color: 'var(--muted2)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, minWidth: 28, minHeight: 32 }}
         >
-          <ChevronLeftIcon size={20} />
+          <ChevronLeftIcon size={16} />
         </button>
+        <span aria-hidden="true" style={{ ...dotAvatar(32, null), border: '2px solid var(--ink)', boxSizing: 'border-box' }} />
         <div style={{ flex: 1, minWidth: 0 }}>
           <b style={{ fontSize: 13, color: 'var(--ink)', display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{conv.name}</b>
-          <div style={{ fontSize: 11, color: 'var(--ink2)' }}>{conv.participants.length} membres</div>
+          <div style={{ fontSize: 11, color: 'var(--muted2)' }}>{conv.participants.length} membres</div>
         </div>
       </div>
 
-      <div style={{ flex: 1, overflow: 'auto', background: 'var(--card)' }}>
+      <div style={{ flex: 1, overflow: 'auto', background: 'var(--surface)' }}>
         {error && (
-          <p role="alert" style={{ fontSize: 12, fontWeight: 700, color: 'var(--accent)', margin: 0, padding: '10px 13px' }}>
+          <p role="alert" style={{ fontSize: 12, fontWeight: 700, color: 'var(--red-text)', margin: 0, padding: '10px 13px' }}>
             {error}
           </p>
         )}
 
         {/* Nom du groupe — creator only (follow-up 5b: the name is optional at creation). */}
         {isCreator && (
-          <div style={{ padding: '12px 13px', borderBottom: '2px solid var(--border)' }}>
-            <label htmlFor="group-rename" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--ink2)', marginBottom: 6 }}>
+          <div style={{ padding: '12px 13px', borderBottom: '1px solid var(--line)' }}>
+            <label htmlFor="group-rename" style={label}>
               Nom du groupe
             </label>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -239,19 +230,20 @@ export default function GroupMembersPanel({
                 onChange={(e) => setName(e.target.value)}
                 maxLength={GROUP_NAME_MAX_LENGTH}
                 placeholder={conv.name}
-                style={{ flex: '1 1 140px', minWidth: 0, border: '2px solid var(--ink)', borderRadius: 8, padding: '9px 11px', fontSize: 13, fontFamily: 'inherit', background: 'var(--paper)', color: 'var(--ink)', boxSizing: 'border-box' }}
+                className="ep-input"
+                style={{ flex: '1 1 140px', width: 'auto', minWidth: 0, fontSize: 12 }}
               />
               <button
                 type="button"
                 onClick={() => void handleRename()}
                 disabled={busy === 'rename' || name.trim() === (conv.customName ?? '')}
-                className="ep-btn-primary"
-                style={{ flex: 'none', fontSize: 12, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 8, padding: '8px 14px', minHeight: 44, cursor: busy === 'rename' ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: busy === 'rename' || name.trim() === (conv.customName ?? '') ? 0.55 : 1 }}
+                className="ep-btn-compact ep-btn-compact--primary msg-tap"
+                style={{ flex: 'none' }}
               >
                 {busy === 'rename' ? 'Enregistrement…' : 'Enregistrer'}
               </button>
             </div>
-            <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--ink2)', lineHeight: 1.45 }}>
+            <p style={{ margin: '6px 0 0', fontSize: 11, color: 'var(--muted2)', lineHeight: 1.45 }}>
               Laissez vide pour utiliser les noms des membres.
             </p>
           </div>
@@ -259,11 +251,11 @@ export default function GroupMembersPanel({
 
         {/* Ajouter — creator only. MC-13: reachable-user search, direct add on pick. */}
         {isCreator && (
-          <div style={{ padding: '12px 13px', borderBottom: '2px solid var(--border)' }}>
-            <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', marginBottom: 6 }}>Ajouter un membre</div>
+          <div style={{ padding: '12px 13px', borderBottom: '1px solid var(--line)' }}>
+            <div style={label}>Ajouter un membre</div>
             <ReachableUserSearch label="Ajouter un membre" excludeIds={memberIds} onPick={(u) => void handlePick(u)} />
             {busy === 'add' && (
-              <p role="status" style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', margin: '8px 0 0' }}>
+              <p role="status" style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', margin: '8px 0 0' }}>
                 Ajout…
               </p>
             )}
@@ -278,18 +270,18 @@ export default function GroupMembersPanel({
             return (
               <li
                 key={p.userId}
-                style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 13px', borderBottom: '2px solid var(--border)', minHeight: 44 }}
+                style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 13px', borderBottom: '1px solid var(--line)', minHeight: 44 }}
               >
                 <Link
                   href={`/${p.slug}`}
                   aria-label={`Voir le profil de ${p.name}`}
                   style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, textDecoration: 'none', color: 'var(--ink)' }}
                 >
-                  <span aria-hidden="true" style={avatarDisc(p.avatarUrl)} />
+                  <span aria-hidden="true" style={dotAvatar(30, p.avatarUrl)} />
                   <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {p.name}
                     {p.userId === conv.createdBy && (
-                      <span style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink2)', marginLeft: 6 }}>· Créateur·rice</span>
+                      <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--muted2)', marginLeft: 6 }}>a créé le groupe</span>
                     )}
                   </span>
                 </Link>
@@ -299,8 +291,8 @@ export default function GroupMembersPanel({
                     onClick={() => setConfirm({ kind: 'kick', userId: p.userId, name: p.name })}
                     disabled={kicking}
                     aria-label={`Retirer ${p.name} du groupe`}
-                    className="ep-btn-danger-outline"
-                    style={{ fontSize: 12, fontWeight: 700, padding: '8px 12px', minHeight: 44, cursor: kicking ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: kicking ? 0.55 : 1, whiteSpace: 'nowrap' }}
+                    className="ep-btn-danger-outline msg-tap"
+                    style={{ fontSize: 11, padding: '6px 10px', whiteSpace: 'nowrap' }}
                   >
                     {kicking ? 'Retrait…' : 'Retirer'}
                   </button>
@@ -312,13 +304,13 @@ export default function GroupMembersPanel({
       </div>
 
       {/* Quitter le groupe — every member */}
-      <div style={{ padding: '12px 13px', borderTop: '2px solid var(--border)', background: 'var(--paper)' }}>
+      <div style={{ padding: '10px 13px', borderTop: '1px solid var(--line)', background: 'var(--surface2)' }}>
         <button
           type="button"
           onClick={() => setConfirm({ kind: 'leave' })}
           disabled={busy === 'leave'}
-          className="ep-btn-danger-outline"
-          style={{ width: '100%', fontSize: 13, fontWeight: 700, padding: '10px 14px', minHeight: 44, cursor: busy === 'leave' ? 'not-allowed' : 'pointer', fontFamily: 'inherit', opacity: busy === 'leave' ? 0.55 : 1 }}
+          className="ep-btn-danger-outline msg-tap"
+          style={{ width: '100%', fontSize: 12, padding: 9 }}
         >
           {busy === 'leave' ? 'Départ…' : 'Quitter le groupe'}
         </button>

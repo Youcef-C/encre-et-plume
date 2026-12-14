@@ -16,7 +16,7 @@ export default function ToastHost() {
   if (failing === 0) return null;
   return (
     <Toast
-      message="Connexion instable — nouvelle tentative…"
+      message="Connexion instable, nouvelle tentative…"
       action={{ label: 'Réessayer maintenant', onClick: retryAll }}
     />
   );

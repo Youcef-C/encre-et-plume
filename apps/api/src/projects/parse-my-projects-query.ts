@@ -1,8 +1,10 @@
 import { BadRequestException } from '@nestjs/common';
 import {
+  PROJECT_SORTS,
   PROJECT_STATUS_FILTERS,
   PROJECT_TYPE_FILTERS,
   PROJECTS_SEARCH_MAX,
+  type ProjectSort,
   type ProjectStatusFilter,
   type ProjectTypeFilter,
 } from '@encre-et-plume/shared';
@@ -14,6 +16,8 @@ export interface ParsedMyProjectsQuery {
   status: ProjectStatusFilter;
   type: ProjectTypeFilter;
   page: number;
+  sort: ProjectSort; // Studio 3A « Trier »
+  archived: boolean; // Studio 3A « Archivés » list
 }
 
 /**
@@ -39,5 +43,11 @@ export function parseMyProjectsQuery(raw: Record<string, unknown>): ParsedMyProj
 
   const page = Math.max(1, Math.trunc(Number(raw['page'])) || 1);
 
-  return { scope, q, status, type, page };
+  const sort = raw['sort'] === undefined ? 'activite' : (raw['sort'] as ProjectSort);
+  if (!PROJECT_SORTS.includes(sort)) {
+    throw new BadRequestException(`Tri inconnu : ${String(raw['sort'])}`);
+  }
+  const archived = raw['archived'] === '1' || raw['archived'] === 'true';
+
+  return { scope, q, status, type, page, sort, archived };
 }

@@ -1,9 +1,11 @@
 /**
  * CS-20 — « Passation du scénario » (scenario handoff pin) — scoped e2e acceptance suite.
  *
- * Real backend, real editor, real versions. The card is dragged out of Scénario (which stamps the
- * pin server-side), the scenarist then snapshots a new version, and the board/card modal must say so
- * without ever blocking anything.
+ * Real backend, real editor, real versions. The planche leaves Scénario from the Studio 1D Atelier's
+ * stage bar (which stamps the pin server-side), the scenarist then snapshots a new version, and the
+ * Atelier's « Scénario de la planche » panel must say so (« vN · figé », the stale marker) without ever
+ * blocking anything. The kanban and its card modal are retired (redesign 2026-12-13); « Retirer la
+ * passation » had no place in the Atelier and was dropped with them (CS20-E6 removed).
  *
  * Fixture: qa_e2e_cs12_owner@test.com creates its OWN fresh project (timestamped title) — the pin is
  * per card and this spec mutates the card's stage and its scenario's version chain, so sharing a
@@ -38,17 +40,22 @@ async function createProject(page: Page, title: string): Promise<string> {
   return page.url().split('/projet/')[1];
 }
 
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
+const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
+
+/** One planche in a fresh chapter, through the API (the kanban is gone). Returns its id. */
+async function addPlanche(page: Page, slug: string): Promise<string> {
+  let ws = await (await page.request.get(`${API}/projects/${slug}`)).json();
+  if (ws.chapters.length === 0) {
+    expect((await page.request.post(`${API}/projects/${slug}/chapters`, { data: {} })).status()).toBe(201);
+    ws = await (await page.request.get(`${API}/projects/${slug}`)).json();
+  }
+  const created = await page.request.post(`${API}/projects/${slug}/pages`, { data: { chapterId: ws.chapters[0].id } });
+  expect(created.status()).toBe(201);
+  return (await created.json()).id as string;
 }
 
-function kanbanCard(page: Page, title: string) {
-  return page.locator('div[draggable="true"]').filter({ hasText: title });
+function stageButton(page: Page, name: string) {
+  return page.getByRole('group', { name: 'Étape de la planche' }).getByRole('button', { name });
 }
 
 function caseBlock(page: Page, no: number) {
@@ -72,77 +79,53 @@ async function saveDoc(page: Page) {
   await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 10_000 });
 }
 
-async function openEditor(page: Page, slug: string, cardTitle: string) {
-  await page.goto(`/projet/${slug}`);
-  await kanbanCard(page, cardTitle).getByRole('link', { name: 'Éditer le scénario' }).click();
-  await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
-}
-
 test.describe('CS-20 — scenario handoff pin', () => {
   test.describe.configure({ mode: 'serial' });
 
   let slug = '';
+  let p1 = ''; // Planche 01 — the pinned one
+  let p2 = ''; // Planche 02 — no scenario at all
 
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage();
     await login(page, OWNER_EMAIL);
     slug = await createProject(page, `E2E CS20 Passation ${Date.now()}`);
-    await ensureChapter(page);
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    p1 = await addPlanche(page, slug);
+    p2 = await addPlanche(page, slug);
     await page.close();
   });
 
-  test('CS20-E1: a card with no scenario at all moves out of Scénario with no prompt and no pin', async ({ page }) => {
+  test('CS20-E1: a planche with no scenario at all leaves Scénario with no prompt and no pin', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 2', { exact: true })).toBeVisible({ timeout: 5_000 });
-
-    const card = kanbanCard(page, 'Page 2');
-    await card.getByRole('button', { name: 'Menu' }).click();
-    await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-    await page.getByRole('menuitem', { name: 'Nemu' }).click();
-
-    const nemuCol = page.getByRole('group').filter({ hasText: 'Nemu' });
-    await expect(nemuCol.getByText('Page 2', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await page.goto(`/projet/${slug}/revision/${p2}`);
+    await stageButton(page, 'Nemu').click();
+    await expect(stageButton(page, 'Nemu')).toHaveAttribute('aria-current', 'step', { timeout: 10_000 });
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     await expect(page.getByText(MARKER)).toHaveCount(0);
+    await expect(page.getByText(/· figé$/)).toHaveCount(0);
   });
 
   test('CS20-E2: an unsaved scenario offers « Créer une version »; « Passer sans version » still moves and pins the head', async ({ page }) => {
     await login(page, OWNER_EMAIL);
 
     // v1 — the first real content materializes the scenario asset.
-    await openEditor(page, slug, 'Page 1');
+    await page.goto(`/projet/${slug}/editeur/${p1}`);
     await typeIntoCase(page, 1, 'Rin pousse la porte du sanctuaire.');
     await saveDoc(page);
     await expect(page.getByRole('combobox', { name: 'Version affichée' })).toBeVisible({ timeout: 10_000 });
 
-    // A further save moves the draft AHEAD of v1 without creating a version → the offer's signal.
-    // The server ignores edits landing within 5s of a version write (the materialize path inserts the
-    // document row AFTER v1, so a bare `>` would flag every freshly-versioned card, and interrupting a
-    // move that has nothing to answer is the worse of the two errors). A human never types that fast;
-    // this test does.
+    // A further save moves the draft AHEAD of v1 without creating a version → the offer's signal (the
+    // server ignores edits landing within 5s of a version write).
     await page.waitForTimeout(5_500);
     await typeIntoCase(page, 1, ' Le vent claque derrière elle.');
     await saveDoc(page);
 
-    await page.goto(`/projet/${slug}`);
-    const card = kanbanCard(page, 'Page 1');
-    await card.getByRole('button', { name: 'Menu' }).click();
-    await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-    await page.getByRole('menuitem', { name: 'Nemu' }).click();
-
+    await page.goto(`/projet/${slug}/revision/${p1}`);
+    await stageButton(page, 'Nemu').click();
     const offer = page.getByRole('alertdialog');
     await expect(offer).toBeVisible({ timeout: 5_000 });
-    await expect(offer.getByRole('link', { name: 'Créer une version' })).toHaveAttribute(
-      'href',
-      new RegExp(`/projet/${slug}/editeur/`),
-    );
-    // Feedback 2026-09-01 — the three actions fit on ONE row (short labels + wider panel).
+    await expect(offer.getByRole('link', { name: 'Créer une version' })).toHaveAttribute('href', `/projet/${slug}/editeur/${p1}`);
+    // The three actions fit on ONE row.
     const boxes = await Promise.all(
       [
         offer.getByRole('button', { name: 'Annuler' }),
@@ -152,41 +135,31 @@ test.describe('CS-20 — scenario handoff pin', () => {
     );
     expect(new Set(boxes.map((b) => Math.round(b!.y))).size).toBe(1);
     await offer.getByRole('button', { name: 'Passer sans version' }).click();
+    await expect(stageButton(page, 'Nemu')).toHaveAttribute('aria-current', 'step', { timeout: 10_000 });
 
-    const nemuCol = page.getByRole('group').filter({ hasText: 'Nemu' });
-    await expect(nemuCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
-
-    // The pin is at head → the card modal states it, and no marker anywhere.
+    // The pin is at head → the cases panel states it, and no marker anywhere.
     await page.reload();
+    await expect(page.getByText('v1 · figé')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(MARKER)).toHaveCount(0);
-    await kanbanCard(page, 'Page 1').getByText('Page 1', { exact: true }).click();
-    await expect(page.getByText('dessiné d’après v1')).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: 'Fermer' }).first().click();
   });
 
-  test('CS20-E3: saving a NEW version raises the marker with the right pair on the board face and in the card modal', async ({ page }) => {
+  test('CS20-E3: saving a NEW version raises the marker with the right pair in the Atelier', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openEditor(page, slug, 'Page 1');
+    await page.goto(`/projet/${slug}/editeur/${p1}`);
     await typeIntoCase(page, 1, ' Une ombre bouge au fond.');
     await saveDoc(page);
     await page.getByRole('button', { name: 'Enregistrer une nouvelle version' }).click();
-    // Feedback 2026-09-01 — the version flow confirms through the base-preview modal.
     await page.getByRole('dialog', { name: 'Enregistrer une nouvelle version' }).getByRole('button', { name: 'Enregistrer' }).click();
     await expect(page.getByRole('combobox', { name: 'Version affichée' })).toContainText('v2', { timeout: 10_000 });
 
-    await page.goto(`/projet/${slug}`);
-    const card = kanbanCard(page, 'Page 1');
-    await expect(card.getByText(MARKER)).toBeVisible({ timeout: 10_000 });
-    await expect(card.getByText('v1 → v2')).toBeVisible();
-
-    // …and the same marker in the card modal, on the SCÉNARIO files block.
-    await card.getByText('Page 1', { exact: true }).click();
-    await expect(page.getByRole('dialog').getByText(MARKER)).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('dialog').getByText('v1 → v2')).toBeVisible();
-    await page.getByRole('button', { name: 'Fermer' }).first().click();
+    await page.goto(`/projet/${slug}/revision/${p1}`);
+    const left = page.getByRole('complementary', { name: 'Scénario de la planche' });
+    await expect(left.getByText('v1 · figé')).toBeVisible({ timeout: 10_000 });
+    await expect(left.getByText(MARKER)).toBeVisible();
+    await expect(left.getByText('v1 → v2')).toBeVisible();
   });
 
-  test('CS20-E4: responsive — 375 / 768 / 1280, the marker wraps and never overflows the board', async ({ page }) => {
+  test('CS20-E4: responsive — 375 / 768 / 1280, the marker wraps and never overflows', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     for (const [w, h, name] of [
       [375, 812, 'mobile-375'],
@@ -194,22 +167,20 @@ test.describe('CS-20 — scenario handoff pin', () => {
       [1280, 900, 'desktop-1280'],
     ] as [number, number, string][]) {
       await page.setViewportSize({ width: w, height: h });
-      await page.goto(`/projet/${slug}`);
-      const card = kanbanCard(page, 'Page 1');
-      await expect(card.getByText(MARKER)).toBeVisible({ timeout: 10_000 });
+      await page.goto(`/projet/${slug}/revision/${p1}`);
+      const left = page.getByRole('complementary', { name: 'Scénario de la planche' });
+      await expect(left.getByText(MARKER)).toBeVisible({ timeout: 10_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
-      // F7 — the marker WRAPS inside the card; it never widens it (the card would then push the
-      // column and the board's own scroller instead of reflowing).
-      const fits = await card.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
-      expect(fits).toBe(true);
+      // The marker WRAPS inside the panel; it never widens it.
+      expect(await left.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
       await page.screenshot({ path: `e2e/screenshots/cs20-handoff-${name}.png`, fullPage: true });
     }
   });
 
   test('CS20-E5: the marker opens the EXISTING compare modal on pinned ↔ head, and « J’ai pris connaissance » clears it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByText(MARKER).click();
+    await page.goto(`/projet/${slug}/revision/${p1}`);
+    await page.getByText(MARKER).click();
 
     const compare = page.getByRole('dialog', { name: /Comparer les versions/i });
     await expect(compare).toBeVisible({ timeout: 10_000 });
@@ -220,28 +191,9 @@ test.describe('CS-20 — scenario handoff pin', () => {
     await compare.getByRole('button', { name: 'J’ai pris connaissance' }).click();
     await expect(page.getByText(MARKER)).toHaveCount(0, { timeout: 10_000 });
 
-    // Persisted, not just optimistic.
+    // Persisted, not just optimistic: the pin moved to v2.
     await page.reload();
     await expect(page.getByText(MARKER)).toHaveCount(0);
-    await kanbanCard(page, 'Page 1').getByText('Page 1', { exact: true }).click();
-    await expect(page.getByText('dessiné d’après v2')).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: 'Fermer' }).first().click();
-  });
-
-  test('CS20-E6: « Retirer la passation » drops the pin behind a confirmation', async ({ page }) => {
-    await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByText('Page 1', { exact: true }).click();
-    await expect(page.getByText('dessiné d’après v2')).toBeVisible({ timeout: 10_000 });
-
-    await page.getByRole('button', { name: 'Retirer la passation' }).click();
-    const confirm = page.getByRole('alertdialog');
-    await expect(confirm).toBeVisible();
-    await confirm.getByRole('button', { name: 'Retirer' }).click();
-
-    await expect(page.getByText('dessiné d’après v2')).toHaveCount(0, { timeout: 10_000 });
-    await page.reload();
-    await kanbanCard(page, 'Page 1').getByText('Page 1', { exact: true }).click();
-    await expect(page.getByRole('dialog').getByRole('button', { name: 'Retirer la passation' })).toHaveCount(0, { timeout: 10_000 });
+    await expect(page.getByText('v2 · figé')).toBeVisible({ timeout: 10_000 });
   });
 });

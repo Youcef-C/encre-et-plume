@@ -56,4 +56,11 @@ export class UpdateCallDto {
   @IsOptional()
   @IsFutureIsoDate()
   deadline?: string;
+
+  // Owner 2026-12-14: pick which of the call's visuals is the card cover (visuals themselves stay
+  // create-only; this only reorders them).
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty({ message: 'Visuel invalide.' })
+  coverMediaId?: string;
 }

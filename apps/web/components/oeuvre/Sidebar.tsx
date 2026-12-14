@@ -1,124 +1,50 @@
 'use client';
 
-// DR-3 FE-7 — Work page sidebar: ÉQUIPE CRÉATIVE, DÉTAILS, support card, funding goals.
-// Replica of ŒUVRE lines 936-968. One file for four small, always-co-rendered sections (ponytail).
-import Link from 'next/link';
-import type { WorkCreatorDto, FundingGoalDto, AccountSummary } from '@encre-et-plume/shared';
+// DR-3 FE-7 — Work page aside. Replica of the redesign P2 aside: the ink « Soutenir l'œuvre » card,
+// « Détails », then (ShareReportBox) « Avertissements ». Funding goals are real data the redesign
+// does not draw — kept as one more surface card in the same idiom. One file for the small,
+// always-co-rendered sections (ponytail). The creative team moved to the hero credits.
+import type { FundingGoalDto, AccountSummary } from '@encre-et-plume/shared';
 import { usePersonalAction } from '../../lib/usePersonalAction';
-import { releaseYearLabel, formatEuros } from '../../lib/work';
-import { PenNibIcon, BrushIcon, StarIcon } from '../icons';
+import { sinceLabel, formatEuros } from '../../lib/work';
 
-const sidebarCard: React.CSSProperties = {
-  border: '3px solid var(--ink)',
-  borderRadius: 10,
-  boxShadow: '5px 5px 0 var(--shadow)',
-  background: 'var(--card)',
+export const asideCard: React.CSSProperties = { background: 'var(--surface)', borderRadius: 4, padding: 17 };
+export const asideEyebrow: React.CSSProperties = {
+  fontSize: 10,
+  letterSpacing: '.16em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
+  fontWeight: 700,
 };
 
-const ROLE_LABEL: Record<string, string> = {
-  scenariste: 'Scénariste',
-  dessinateur: 'Dessinateur',
-};
-
-function roleGlyph(role: string) {
-  return role === 'dessinateur' ? <BrushIcon size={12} /> : <PenNibIcon size={12} />;
+/** Halftone dot avatar (redesign idiom: a light #cfcfce disc with ink dots in BOTH themes, derived
+ *  from the never-inverting --thumb / --on-thumb) or the member's real avatar. */
+export function dotAvatar(size: number, avatar: string | null): React.CSSProperties {
+  const base: React.CSSProperties = { width: size, height: size, borderRadius: '50%', flex: 'none' };
+  return avatar
+    ? { ...base, backgroundImage: `url(${avatar})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+    : {
+        ...base,
+        backgroundColor: 'color-mix(in srgb, var(--thumb) 80%, var(--on-thumb))',
+        backgroundImage: 'radial-gradient(var(--on-thumb) 1.4px,transparent 1.5px)',
+        backgroundSize: '5px 5px',
+      };
 }
 
-export function TeamSidebar({ team, account }: { team: WorkCreatorDto[]; account: AccountSummary | null }) {
-  const { trigger, notice } = usePersonalAction(account);
-  if (team.length === 0) return null;
+export function DetailsSidebar({ format, publishedAt }: { format: string; publishedAt: string | null }) {
+  // The redesign also draws « Rythme » and « Langue »; the API carries neither, so only real rows show.
+  const rows: [string, string][] = [['Type', format]];
+  const since = sinceLabel(publishedAt);
+  if (since) rows.push(['Depuis', since]);
 
   return (
-    <div style={{ ...sidebarCard, overflow: 'hidden', marginBottom: 18 }}>
-      <div
-        aria-hidden="true"
-        style={{
-          height: 70,
-          background:
-            'radial-gradient(rgba(22,19,15,.35) 1.5px,transparent 1.6px), linear-gradient(110deg, var(--ink) 30%, var(--accent) 30%)',
-          backgroundSize: 'var(--dot) var(--dot), cover',
-          borderBottom: '3px solid var(--ink)',
-        }}
-      />
-      <div style={{ padding: '0 16px 16px' }}>
-        <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.06em', color: 'var(--ink2)', margin: '14px 0 10px' }}>
-          ÉQUIPE CRÉATIVE
-        </div>
-        {team.map((member) => (
-          <div key={member.id} style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-            <Link href={`/${member.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0, color: 'inherit', textDecoration: 'none' }}>
-              <span
-                aria-hidden="true"
-                style={{
-                  width: 42,
-                  height: 42,
-                  borderRadius: '50%',
-                  border: '2px solid var(--ink)',
-                  backgroundColor: 'var(--tone)',
-                  backgroundImage: 'radial-gradient(var(--ink) 1.3px,transparent 1.4px)',
-                  backgroundSize: '5px 5px',
-                  flex: 'none',
-                }}
-              />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{member.name}</div>
-                <div style={{ fontSize: 12, color: 'var(--ink2)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                  {roleGlyph(member.role)} {ROLE_LABEL[member.role] ?? member.role}
-                  {member.city ? ` · ${member.city}` : ''}
-                </div>
-              </div>
-            </Link>
-            <button
-              type="button"
-              onClick={trigger}
-              className="ep-btn-secondary"
-              style={{ fontSize: 11, fontWeight: 700, borderWidth: 2, borderRadius: 5, padding: '3px 9px', boxShadow: 'none' }}
-            >
-              Suivre
-            </button>
-          </div>
-        ))}
-        {notice && (
-          <p role="status" style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
-            Bientôt disponible
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function DetailsSidebar({
-  format,
-  complete,
-  chapterCount,
-  audienceRating,
-  publishedAt,
-}: {
-  format: string;
-  complete: boolean;
-  chapterCount: number;
-  audienceRating: string;
-  publishedAt: string | null;
-}) {
-  const rows: [string, string][] = [
-    ['Type', format],
-    ['Statut', complete ? 'Terminé' : 'En cours'],
-    ['Chapitres', String(chapterCount)],
-    ['Public', audienceRating],
-    ['Sortie', releaseYearLabel(publishedAt)],
-  ];
-
-  return (
-    <div style={{ ...sidebarCard, padding: 16, marginBottom: 18 }}>
-      <div style={{ fontSize: 10, fontWeight: 700, letterSpacing: '.06em', color: 'var(--ink2)', marginBottom: 10 }}>
-        DÉTAILS
-      </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
+    <div style={asideCard}>
+      <div style={{ ...asideEyebrow, marginBottom: 11 }}>Détails</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12, color: 'var(--muted)' }}>
         {rows.map(([label, value]) => (
-          <div key={label} style={{ display: 'flex', justifyContent: 'space-between' }}>
-            <span style={{ color: 'var(--ink2)' }}>{label}</span>
-            <b>{value}</b>
+          <div key={label} style={{ display: 'flex', justifyContent: 'space-between', gap: 10 }}>
+            <span>{label}</span>
+            <b style={{ color: 'var(--ink)', textAlign: 'right' }}>{value}</b>
           </div>
         ))}
       </div>
@@ -130,33 +56,21 @@ export function SupportCard({ account }: { account: AccountSummary | null }) {
   const { trigger, notice } = usePersonalAction(account);
 
   return (
-    <div style={{ border: '3px dashed var(--ink)', borderRadius: 10, padding: 14, fontSize: 13 }}>
-      <div style={{ fontWeight: 700, marginBottom: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
-        <StarIcon size={13} style={{ color: 'var(--accent)' }} /> Soutenez les auteurs
+    // id: the reader paywall's « Soutenir » deep-links here (/oeuvre/<slug>#soutenir).
+    <div
+      id="soutenir"
+      // Near-black in both redesign frames → the bar tokens, never --ink (which turns light in dark).
+      style={{ background: 'var(--bar)', color: 'var(--bar-text)', borderRadius: 4, padding: 17, display: 'flex', flexDirection: 'column', gap: 11 }}
+    >
+      <div style={{ ...asideEyebrow, color: 'var(--red-text)' }}>Soutenir l&apos;œuvre</div>
+      <div style={{ fontSize: 12, lineHeight: 1.5, color: 'color-mix(in srgb, var(--bar-text) 70%, var(--bar))' }}>
+        Débloqués grâce à vos soutiens : les chapitres 7 jours avant, et les planches de travail.
       </div>
-      <div style={{ color: 'var(--ink2)', lineHeight: 1.4 }}>
-        Un abonnement mensuel pour accéder aux planches en avant-première &amp; coulisses.
-      </div>
-      <button
-        type="button"
-        onClick={trigger}
-        className="ep-btn-primary"
-        style={{
-          marginTop: 10,
-          width: '100%',
-          textAlign: 'center',
-          fontWeight: 700,
-          border: '2px solid var(--ink)',
-          padding: 8,
-          cursor: 'pointer',
-          boxShadow: '2px 2px 0 var(--shadow)',
-          fontFamily: 'inherit',
-        }}
-      >
-        Soutenir · à partir de 3 €/mois
+      <button type="button" onClick={trigger} className="ep-btn-primary ep-oeuvre-tap" style={{ width: '100%', fontSize: 12, padding: 9 }}>
+        3 € / mois
       </button>
       {notice && (
-        <p role="status" style={{ marginTop: 6, fontSize: 12, color: 'var(--ink2)', fontWeight: 700, textAlign: 'center' }}>
+        <p role="status" style={{ margin: 0, fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
           Bientôt disponible
         </p>
       )}
@@ -168,17 +82,15 @@ export function FundingGoals({ goals }: { goals: FundingGoalDto[] }) {
   if (goals.length === 0) return null;
 
   return (
-    <div style={{ ...sidebarCard, marginTop: 16, padding: 16 }}>
-      <div style={{ fontFamily: 'var(--font-display)', fontSize: 16, textTransform: 'uppercase', lineHeight: 1 }}>
-        Objectifs de financement
-      </div>
-      <div style={{ fontSize: 12, color: 'var(--ink2)', margin: '4px 0 14px' }}>Débloqués grâce à vos soutiens</div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+    <div style={asideCard}>
+      <div style={asideEyebrow}>Objectifs de financement</div>
+      <div style={{ fontSize: 12, color: 'var(--muted)', margin: '6px 0 13px' }}>Débloqués grâce à vos soutiens</div>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
         {goals.map((goal) => (
           <div key={goal.id}>
-            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6 }}>
-              <b style={{ fontSize: 13 }}>{goal.title}</b>
-              <b style={{ marginLeft: 'auto', fontSize: 12, color: 'var(--accent)' }}>{goal.pct}%</b>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 6, fontSize: 12 }}>
+              <b>{goal.title}</b>
+              <b style={{ marginLeft: 'auto', color: 'var(--red-text)' }}>{goal.pct}%</b>
             </div>
             <div
               role="progressbar"
@@ -186,11 +98,11 @@ export function FundingGoals({ goals }: { goals: FundingGoalDto[] }) {
               aria-valuemin={0}
               aria-valuemax={100}
               aria-label={goal.title}
-              style={{ height: 11, border: '2px solid var(--ink)', borderRadius: 6, overflow: 'hidden', background: 'var(--paper)' }}
+              style={{ height: 3, background: 'var(--line)' }}
             >
-              <div style={{ height: '100%', background: 'var(--accent)', width: `${goal.pct}%` }} />
+              <div style={{ height: '100%', background: 'var(--red)', width: `${goal.pct}%` }} />
             </div>
-            <div style={{ fontSize: 11, color: 'var(--ink2)', marginTop: 5 }}>
+            <div style={{ fontSize: 11, color: 'var(--muted2)', marginTop: 5 }}>
               {formatEuros(goal.currentCents)} € / {formatEuros(goal.targetCents)} € par mois
             </div>
           </div>

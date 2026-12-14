@@ -4,7 +4,7 @@
 import ModifierIllustrationClient from '../../../../components/illustration/ModifierIllustrationClient';
 
 // F-24 F5: private surface — never indexed.
-export const metadata = { title: 'Modifier l’illustration — Encre & Plume', robots: { index: false, follow: false } };
+export const metadata = { title: 'Modifier l’illustration', robots: { index: false, follow: false } };
 
 type Props = { params: Promise<{ id: string }> };
 

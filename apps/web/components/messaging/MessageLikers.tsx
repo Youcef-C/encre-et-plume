@@ -13,35 +13,30 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MessageLikerDto } from '@encre-et-plume/shared';
 import { getMessageLikes } from '../../lib/api';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
+import { dotAvatar } from '../oeuvre/Sidebar';
 
-const WIDTH = 220;
+// Redesign P7 « Aimé par »: eyebrow, then a row per liker (24px halftone disc + bold name).
+const WIDTH = 236;
 type State = 'loading' | 'ready' | 'error';
-
-function avatarDisc(url: string | null): React.CSSProperties {
-  return {
-    width: 26,
-    height: 26,
-    flex: 'none',
-    borderRadius: '50%',
-    border: '2px solid var(--ink)',
-    display: 'block',
-    background: url
-      ? `center/cover url(${url})`
-      : 'radial-gradient(var(--ink) 1.4px, transparent 1.5px) 0 0/7px 7px, var(--tone)',
-  };
-}
 
 export default function MessageLikers({
   messageId,
   count,
   authorName,
+  open: openProp,
+  onOpenChange,
 }: {
   messageId: string;
   /** Shown as the button's label. D-8: visible from the FIRST like — it is the affordance. */
   count: number;
   authorName: string;
+  /** Controlled mode (the « ⋯ » menu's « Voir les mentions j'aime » opens the same list). */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = openProp ?? innerOpen;
+  const setOpen = (next: boolean) => (onOpenChange ? onOpenChange(next) : setInnerOpen(next));
   const [state, setState] = useState<State>('loading');
   const [items, setItems] = useState<MessageLikerDto[]>([]);
 
@@ -82,15 +77,14 @@ export default function MessageLikers({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={`Voir qui aime le message de ${authorName}, ${count} j’aime`}
-        onClick={() => setOpen((o) => !o)}
-        className="ep-like-count"
+        onClick={() => setOpen(!open)}
+        className="msg-hit"
         style={{
-          minWidth: 22,
-          minHeight: 44,
+          minWidth: 10,
           padding: 0,
           border: 'none',
           background: 'none',
-          color: 'var(--ink2)',
+          color: 'inherit',
           cursor: 'pointer',
           fontFamily: 'inherit',
           fontSize: 11,
@@ -110,41 +104,31 @@ export default function MessageLikers({
           <p
             style={{
               margin: 0,
-              padding: '8px 11px',
-              fontSize: 11,
+              padding: '10px 13px',
+              fontSize: 10,
               fontWeight: 700,
-              letterSpacing: '0.04em',
+              letterSpacing: '.14em',
               textTransform: 'uppercase',
-              color: 'var(--ink2)',
-              borderBottom: '2px solid var(--border)',
+              color: 'var(--muted2)',
+              borderBottom: '1px solid var(--line)',
             }}
           >
             Aimé par
           </p>
 
           {state === 'loading' && (
-            <p style={{ margin: 0, padding: '10px 11px', fontSize: 13, color: 'var(--ink2)' }}>Chargement…</p>
+            <p style={{ margin: 0, padding: '10px 13px', fontSize: 12, color: 'var(--muted2)' }}>Chargement…</p>
           )}
 
           {state === 'error' && (
-            <div style={{ padding: '10px 11px' }}>
-              <p role="alert" style={{ margin: '0 0 8px', fontSize: 13, fontWeight: 700, color: 'var(--accent)' }}>
+            <div style={{ padding: '10px 13px' }}>
+              <p role="alert" style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
                 Impossible de charger la liste.
               </p>
               <button
                 type="button"
                 onClick={load}
-                className="ep-btn-secondary"
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  border: '2px solid var(--ink)',
-                  borderRadius: 6,
-                  padding: '7px 12px',
-                  minHeight: 40,
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
+                className="ep-btn-compact ep-btn-compact--secondary msg-tap"
               >
                 Réessayer
               </button>
@@ -153,7 +137,7 @@ export default function MessageLikers({
 
           {state === 'ready' &&
             (items.length === 0 ? (
-              <p style={{ margin: 0, padding: '10px 11px', fontSize: 13, color: 'var(--ink2)' }}>
+              <p style={{ margin: 0, padding: '10px 13px', fontSize: 12, color: 'var(--muted2)' }}>
                 Personne pour le moment.
               </p>
             ) : (
@@ -161,20 +145,13 @@ export default function MessageLikers({
                 {items.map((u) => (
                   <li
                     key={u.accountId}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 9,
-                      padding: '7px 11px',
-                      borderBottom: '2px solid var(--border)',
-                      minHeight: 44,
-                    }}
+                    style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '8px 13px' }}
                   >
-                    <span aria-hidden="true" style={avatarDisc(u.avatar)} />
+                    <span aria-hidden="true" style={dotAvatar(24, u.avatar)} />
                     <span
                       style={{
                         minWidth: 0,
-                        fontSize: 13,
+                        fontSize: 12,
                         fontWeight: 700,
                         color: 'var(--ink)',
                         overflow: 'hidden',

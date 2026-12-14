@@ -7,11 +7,12 @@ import type { CatalogAudienceRating } from './catalog.js';
 import type { RevenueSplitEntry, SoutienGoalInput, SoutienTier } from './collections.js';
 import type { AssetType } from './assets.js';
 import type { CorrectionType } from './corrections.js';
+import type { NovelChapterState } from './manuscript.js';
 
 export interface ProjectSummary {
   id: string;
   title: string;
-  /** Server-composed meta line, e.g. "Manga · Seinen · en cours". */
+  /** Server-composed meta line, e.g. "Manga, Seinen, en cours". */
   meta: string;
   /** Cover image URL; null -> FE halftone placeholder. */
   cover: string | null;
@@ -28,8 +29,13 @@ export const PROJECTS_SEARCH_MAX = 100;
 export const PROJECT_STATUS_FILTERS = ['tous', 'en-cours', 'en-pause', 'publies'] as const;
 export type ProjectStatusFilter = (typeof PROJECT_STATUS_FILTERS)[number];
 
-export const PROJECT_TYPE_FILTERS = ['tous', 'manga', 'histoire', 'illustrations', 'collections', 'collaborations'] as const;
+// 'studio' = Studio 3A « Ce que tu produis »: projects + collections, no standalone illustrations.
+export const PROJECT_TYPE_FILTERS = ['tous', 'manga', 'histoire', 'illustrations', 'collections', 'collaborations', 'studio'] as const;
 export type ProjectTypeFilter = (typeof PROJECT_TYPE_FILTERS)[number];
+
+/** Studio 3A « Trier : activité ▾ » — activité = latest card change, else creation. */
+export const PROJECT_SORTS = ['activite', 'titre', 'creation'] as const;
+export type ProjectSort = (typeof PROJECT_SORTS)[number];
 
 export interface ProjectMemberRef {
   id: string;
@@ -53,6 +59,23 @@ export interface MyProjectItem extends ProjectSummary {
   nextReleaseAt?: string | null; // ISO — CS-9 writes it later
   kind?: 'project' | 'collection' | 'illustration'; // collection → /collection/:id/gerer; illustration → /illustration/:id
   illustrationCount?: number | null; // collections only
+  // ── Studio 3A « Ce que tu produis » (scope='all') ──
+  pageCount?: number; // board cards across every chapter; collection = illustrationCount; illustration = 1
+  validatedCount?: number; // cards at the terminal stage `valide` (collections/illustrations: = pageCount)
+  heldByMe?: number; // « N chez toi »: non-validated cards whose holder (first assignee, studio D3) is the caller
+  memberCount?: number; // owner ∪ WorkCreators
+  currentChapter?: { number: number; title: string | null } | null; // the latest chapter (in production)
+  publishedChapter?: number | null; // highest chapter number online (Work published + chapter published)
+  readyToPublish?: boolean; // every card validated and the latest chapter not online yet
+  online?: boolean; // publicly visible (project: some chapter online; collection/illustration: published)
+  archivedAt?: string | null; // ISO; archived rows come back only with `archived: true`
+  canManage?: boolean; // owner ∪ leader ∪ co-leader → Archiver / Restaurer
+  canWrite?: boolean; // « Écriture » → Renommer
+}
+
+/** POST / DELETE /projects/:slug/archive (Studio 3A Archiver / Restaurer). */
+export interface ArchiveProjectResponse {
+  archivedAt: string | null;
 }
 
 export interface MyProjectsSummary {
@@ -67,6 +90,8 @@ export interface MyProjectsQuery {
   status?: ProjectStatusFilter;
   type?: ProjectTypeFilter; // dashboard badge filter; composes (AND) with status + q
   page?: number; // 1-based, pageSize fixed PROJECTS_PAGE_SIZE
+  sort?: ProjectSort; // default 'activite'
+  archived?: boolean; // true → only archived projects (« Archivés »); default → only active rows
 }
 
 export interface MyProjectsResponse {
@@ -139,6 +164,11 @@ export type PageStage = (typeof PAGE_STAGES)[number];
 export const PAGE_FILE_TAGS = ['scenario', 'ref', 'nemu', 'double'] as const;
 export type PageFileTag = (typeof PAGE_FILE_TAGS)[number];
 
+/** Studio rework 1B « Type de page » — the kinds that had no home. A double page stays the `double`
+ *  file tag and the chapter cover stays `Chapter.hasCover`. */
+export const PAGE_KINDS = ['simple', 'pleine', 'intercalaire'] as const;
+export type PageKind = (typeof PAGE_KINDS)[number];
+
 // ── CS-2 card-modal extension: fixed on-brand label palette ──────────────────
 // User-created project labels pick a colour from THIS set only; the server rejects
 // any other value (400 «Couleur invalide»).
@@ -208,6 +238,9 @@ export interface PageCommentItem {
 export interface PageLinkedFileRef {
   assetId: string;
   type: AssetType;
+  /** Studio rework 5A — encrage | nemu | lettrage | annotations | scenario | references | ressource |
+   *  couverture; null on files imported before the rework (fall back to `type`). */
+  kind?: string | null;
   filename: string;
   version: number; // = Asset.currentVersion
 }
@@ -219,6 +252,8 @@ export interface WorkspacePage {
   chapterId: string;
   title: string;
   stage: PageStage;
+  /** Studio rework 1B — simple | pleine | intercalaire (double = `fileTags`, cover = chapter). */
+  kind: PageKind;
   /** R8-1 — the card's slot within its chapter (dense 0..n-1). The modal's PLACEMENT field reads it;
    *  displayed page numbers come from `chapterPageNumbers`, never from this raw value. */
   position: number;
@@ -263,6 +298,8 @@ export interface WorkspaceMember {
   displayName: string;
   avatar: string | null;
   roles: string[]; // member's active profile creatorRoles (scenariste/dessinateur) → one icon each
+  /** Studio 5C « Crédits affichés » — the credit on THIS work (`WorkCreator.role`), not the profile's. */
+  role?: string;
 }
 
 export interface WorkspaceChapter {
@@ -276,6 +313,23 @@ export interface WorkspaceChapter {
   /** CS-7 — done ÷ targetPages, clamped to 100. R3-2: never null, so every chip draws its bar. The
    *  board RECOMPUTES this locally from its own `pages` (R3-3) — this is the initial/SSR value. */
   progressPct: number;
+  // ── Studio 5E « La fiche du chapitre » (the server always sends these; optional for old fixtures) ──
+  resume?: string | null;
+  coverImage?: string | null; // chapter cover URL; null → « MANQUANTE », blocks publishing
+  warnings?: string[]; // chapter-only CONTENT_WARNINGS, ADDED to the work's
+  tags?: string[]; // « Étiquettes du chapitre »
+  endNote?: string | null; // « Mot de fin »
+  publishAt?: string; // ISO — « Sortie annoncée »
+  /** CS-6 — does the chapter open on a cover (its first page, alone in the reader). Studio 1E toggles it. */
+  hasCover?: boolean;
+  // ── Studio 5F « Publier » — release options + the reader pages already online ──
+  premium?: boolean;
+  allowComments?: boolean;
+  allowOffline?: boolean;
+  readingVersion?: boolean;
+  readerPageCount?: number; // reader `Planche` rows (« Dernière publication · N planches »)
+  /** Studio 6A/6B — a novel's chapter state (stage, la main, signes); null on manga projects. */
+  manuscript?: NovelChapterState | null;
 }
 
 export interface WorkspaceReview {
@@ -306,7 +360,10 @@ export interface ProjectWorkspaceResponse {
   collabOpen: boolean;
   visibility: ProjectVisibility;
   cover: string | null; // resolved URL; null → FE halftone placeholder
-  members: WorkspaceMember[];
+  members: WorkspaceMember[]; // the CURRENT team (assignees, presence, « Qui fait quoi »)
+  /** Studio 5C « Crédits affichés » — every creator ever credited on the work, retired ones included:
+   *  leaving the group never removes a credit (droit de paternité, CLAUDE.md). Optional for old fixtures. */
+  credits?: WorkspaceMember[];
   chapters: WorkspaceChapter[];
   pages: WorkspacePage[];
   labels: ProjectLabelItem[]; // CS-2: the project's label palette (filter row + modal picker)
@@ -314,7 +371,32 @@ export interface ProjectWorkspaceResponse {
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
   viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean };
+  // ── Studio 5C « La fiche publique » (the server always sends these; optional for old fixtures) ──
+  altTitle?: string | null;
+  rhythm?: string | null; // a PROJECT_RHYTHMS label
+  warnings?: string[]; // CONTENT_WARNINGS subset
+  genre?: string; // Work.genre (fr label)
+  audienceRating?: string; // Work.audienceRating (CATALOG_AUDIENCE_RATINGS)
+  language?: string; // Work.language (CATALOG_LANGUAGES)
+  readCount?: number; // « Lectures »
+  favoriteCount?: number; // « Abonnés » — the work page's « Suivre » count
+  /** Studio 6A/6B — a novel (« Histoire (illustrée) » / Roman): the unit of work is the chapter. */
+  novel?: boolean;
+  /** « 18 520 signes sur 200 000 visés » — the manuscript's target (`Project.targetChars`), null = none. */
+  targetChars?: number | null;
 }
+
+/** Studio 5C « Résumé » cap (N / 600 caractères). */
+export const PROJECT_SYNOPSIS_MAX = 600;
+/** Studio 5C « Rythme annoncé » — closed list, stored as the label. */
+export const PROJECT_RHYTHMS = [
+  'Un chapitre par semaine',
+  'Un chapitre toutes les deux semaines',
+  'Un chapitre par mois',
+  'Irrégulier',
+] as const;
+/** Studio 5C/5E « Avertissements de contenu » — closed vocabulary; a chapter can only ADD to the work's. */
+export const CONTENT_WARNINGS = ['Violence', 'Sexualité', 'Addictions', 'Automutilation', 'Noyade', 'Langage cru'] as const;
 
 /** PATCH /projects/{slug} — debounced field-level auto-save sends deltas (all optional). */
 export interface UpdateProjectInfoRequest {
@@ -323,6 +405,14 @@ export interface UpdateProjectInfoRequest {
   hashtags?: string[];
   collabOpen?: boolean;
   cover?: { mediaId: string } | null; // F-10 media reference — never bytes; null clears the cover
+  // Studio 5C
+  altTitle?: string | null;
+  rhythm?: string | null;
+  warnings?: string[];
+  genre?: string; // F-20 vocabulary id → written to Work.genre + Project.genre as its fr label
+  audienceRating?: string;
+  language?: string;
+  visibility?: ProjectVisibility; // leadership only (owner / leader / co-leader)
 }
 
 export interface UpdateProjectInfoResponse {
@@ -331,6 +421,13 @@ export interface UpdateProjectInfoResponse {
   hashtags: string[];
   collabOpen: boolean;
   cover: string | null;
+  altTitle: string | null;
+  rhythm: string | null;
+  warnings: string[];
+  genre: string;
+  audienceRating: string;
+  language: string;
+  visibility: ProjectVisibility;
 }
 
 export interface CreatePageRequest {
@@ -352,6 +449,8 @@ export interface UpdatePageRequest {
    */
   position?: number;
   fileTags?: PageFileTag[];
+  /** Studio rework 1B « Type de page ». */
+  kind?: PageKind;
   // NOTE: linkedFileIds is NOT writable here — link state is owned by CS-3's POST /assets/:id/link.
   // CS-2 card-modal extension (all optional; null clears where nullable):
   description?: string | null;
@@ -362,6 +461,34 @@ export interface UpdatePageRequest {
 
 export interface UpdatePageStageRequest {
   stage: PageStage;
+}
+
+// ── Studio 2C « Relais » — the journal of who handed which planche to whom ──
+/** handoff = passer la main · take = prendre / reprendre · release = laisser sans main · stage = changer
+ *  d'étape · freeze = figer le scénario · return = renvoyer en corrections · nudge = relancer. */
+export type RelayKind = 'handoff' | 'take' | 'release' | 'stage' | 'freeze' | 'return' | 'nudge';
+export const RELAY_PAGE_SIZE = 30;
+
+export interface RelayEventItem {
+  id: string;
+  kind: RelayKind;
+  pageId: string | null;
+  chapterId: string | null;
+  actorId: string | null; // null once the account is deleted
+  actorName: string | null;
+  toId: string | null;
+  toName: string | null;
+  stage: PageStage | null;
+  note: string | null;
+  createdAt: string; // ISO
+}
+
+/** GET /projects/:slug/relay?chapterId=&cursor= — newest first, RELAY_PAGE_SIZE per page. */
+export interface RelayJournalResponse {
+  events: RelayEventItem[];
+  nextCursor: string | null;
+  /** « DEPUIS » — pageId → ISO of that planche's latest handoff/take event. */
+  heldSince: Record<string, string>;
 }
 
 /** GET /pages/:id — full card detail for the modal. */

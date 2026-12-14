@@ -1,8 +1,8 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
-import type { ChapterDto, ChapterListResponse } from '@encre-et-plume/shared';
+import type { ChapterDto, ChapterListResponse, PublishChapterResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { ChaptersService } from './chapters.service';
-import { CreateChapterDto, UpdateChapterDto, UpdateChapterPageOrderDto } from './dto/chapter.dto';
+import { CreateChapterDto, PublishChapterDto, UpdateChapterDto, UpdateChapterPageOrderDto } from './dto/chapter.dto';
 
 /**
  * CS-7 project-scoped chapter routes (mirroring `POST /projects/:slug/pages`). Every route is
@@ -43,6 +43,13 @@ export class ChaptersController {
     @Body() dto: UpdateChapterPageOrderDto,
   ): Promise<ChapterDto> {
     return this.chapters.reorderPages(req.accountId, id, dto);
+  }
+
+  /** Studio 5F « Publier le chapitre » — leadership only; the checklist is re-checked server-side. */
+  @Post(':id/publish')
+  @HttpCode(200)
+  publish(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: PublishChapterDto): Promise<PublishChapterResponse> {
+    return this.chapters.publish(req.accountId, id, dto);
   }
 
   @Delete(':id')

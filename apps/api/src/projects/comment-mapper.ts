@@ -17,7 +17,7 @@ export type CommentRow = {
   anchorRelFrom?: Uint8Array | null;
   anchorRelTo?: Uint8Array | null;
   version?: number | null;
-  correction?: { id: string; status: CorrectionStatus; assigneeId: string | null } | null;
+  correction?: { id: string; status: CorrectionStatus; assigneeId: string | null; resolvedById?: string | null } | null;
 };
 
 export function toCommentDto(c: CommentRow): CaseCommentDto {

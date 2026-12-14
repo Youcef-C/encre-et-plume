@@ -57,7 +57,7 @@ export default function SnapshotConfirmModal({
             onCancel();
           }
         }}
-        style={{ width: 520, maxWidth: '100%', background: 'var(--card)', border: '3px solid var(--ink)', borderRadius: 12, boxShadow: '7px 7px 0 var(--shadow)', padding: 20, boxSizing: 'border-box' }}
+        style={{ width: 520, maxWidth: '100%', background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 4, padding: 20, boxSizing: 'border-box' }}
       >
         <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', marginBottom: 4 }}>
           Enregistrer une nouvelle version
@@ -68,7 +68,7 @@ export default function SnapshotConfirmModal({
         <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--ink2)', textTransform: 'uppercase', letterSpacing: '.03em', marginBottom: 4 }}>
           Contenu de la version
         </div>
-        <div style={{ maxHeight: '40vh', overflow: 'auto', border: '2px solid var(--ink)', borderRadius: 6, background: 'var(--paper)', padding: '8px 10px', fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap', color: 'var(--ink)', marginBottom: 12 }}>
+        <div style={{ maxHeight: '40vh', overflow: 'auto', border: '1px solid var(--line)', borderRadius: 4, background: 'var(--paper)', padding: '8px 10px', fontSize: 12, lineHeight: 1.5, whiteSpace: 'pre-wrap', color: 'var(--ink)', marginBottom: 12 }}>
           {previewText.trim() || '(Document vide)'}
         </div>
         {version > 0 && (
@@ -80,7 +80,7 @@ export default function SnapshotConfirmModal({
               onChange={(e) => setNote(e.target.value)}
               placeholder="Décrivez cette version…"
               rows={2}
-              style={{ width: '100%', marginTop: 4, marginBottom: 14, border: '2px solid var(--ink)', borderRadius: 6, padding: '6px 8px', fontSize: 12, fontFamily: 'inherit', resize: 'vertical', background: 'var(--card)', color: 'var(--ink)', boxSizing: 'border-box' }}
+              style={{ width: '100%', marginTop: 4, marginBottom: 14, border: '1px solid var(--line)', borderRadius: 4, padding: '6px 8px', fontSize: 12, fontFamily: 'inherit', resize: 'vertical', background: 'var(--card)', color: 'var(--ink)', boxSizing: 'border-box' }}
             />
           </>
         )}

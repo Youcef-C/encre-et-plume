@@ -14,6 +14,25 @@ type Props = {
   onBack: () => void;
 };
 
+const bodyStyle: React.CSSProperties = {
+  padding: 15,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 12,
+  fontSize: 12,
+  lineHeight: 1.55,
+  color: 'var(--muted)',
+};
+const footStyle: React.CSSProperties = {
+  padding: '12px 15px',
+  borderTop: '1px solid var(--line)',
+  background: 'var(--surface2)',
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 7,
+};
+const btnStyle: React.CSSProperties = { flex: '1 1 auto', fontSize: 12, padding: 9, minHeight: 40 };
+
 export default function AgeGate({ onBack }: Props) {
   const { account, refresh } = useSession();
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -92,11 +111,11 @@ export default function AgeGate({ onBack }: Props) {
       style={{
         // User-specified 2026-07-05: fullscreen viewport-fixed backdrop (not just the page's own
         // content wrapper) so it can never be scrolled past, but stopping below the sticky navbar
-        // (68px header + border, matching the `calc(100vh - 69px)` convention used elsewhere) so
+        // (the redesign's 60px site header, border included) so
         // it never overlays the nav — and the underlying page is scroll-locked (see the
         // document.body.style.overflow effect above).
         position: 'fixed',
-        top: 69,
+        top: 60,
         left: 0,
         right: 0,
         bottom: 0,
@@ -108,25 +127,26 @@ export default function AgeGate({ onBack }: Props) {
         // Presentation update (user-specified 2026-07-05): the page now shows BLURRED behind this
         // overlay (see OeuvreClient/Reader/IllustrationClient) instead of a flat dark backdrop, so
         // the scrim is lightened to let it show through while the dialog box stays fully opaque.
-        background: 'rgba(22,19,15,.45)',
+        background: 'rgba(22,19,15,.45)', // a scrim over the blurred page, same in both themes
         zIndex: 50,
       }}
     >
+      {/* P25 « modales globales » frame: 1px ink, Anton head over a 2px ink rule, grey footer with
+          Retour / the primary action. The copy stays the existing one (the drawn text is a proposal). */}
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="ep-age-gate-title"
         style={{
-          background: 'var(--card)',
+          background: 'var(--surface)',
           color: 'var(--ink)',
-          border: '3px solid var(--ink)',
-          borderRadius: 10,
-          boxShadow: '6px 6px 0 var(--shadow)',
-          padding: 24,
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
+          overflow: 'hidden',
           maxWidth: 380,
           width: '100%',
-          textAlign: 'center',
+          textAlign: 'left',
         }}
       >
         <h2
@@ -134,11 +154,14 @@ export default function AgeGate({ onBack }: Props) {
           ref={titleRef}
           tabIndex={-1}
           style={{
+            margin: 0,
+            padding: '12px 15px',
+            borderBottom: '2px solid var(--ink)',
             fontFamily: 'var(--font-display)',
-            fontSize: 22,
+            fontWeight: 400,
+            fontSize: 14,
+            lineHeight: 1.3,
             textTransform: 'uppercase',
-            margin: '4px 0 12px',
-            lineHeight: 1.1,
             outline: 'none',
           }}
         >
@@ -147,55 +170,61 @@ export default function AgeGate({ onBack }: Props) {
 
         {account === null && (
           <>
-            <p style={{ fontSize: 13, lineHeight: 1.5, margin: '0 0 18px', color: 'var(--ink2)' }}>
-              Ce contenu est réservé aux personnes majeures. Confirmez votre âge pour continuer.
-            </p>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button type="button" onClick={handleContinue} className="ep-btn-primary">
-                J&apos;ai 18 ans ou plus — continuer
-              </button>
-              <button type="button" onClick={onBack} className="ep-btn-secondary">
+            <div style={bodyStyle}>
+              <p style={{ margin: 0 }}>
+                Ce contenu est réservé aux personnes majeures. Confirmez votre âge pour continuer.
+              </p>
+              <p style={{ margin: 0, fontSize: 11, color: 'var(--muted2)' }}>
+                Vous avez un compte ?{' '}
+                <Link href="/connexion" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+                  Se connecter
+                </Link>
+              </p>
+            </div>
+            <div style={footStyle}>
+              <button type="button" onClick={onBack} className="ep-btn-secondary" style={btnStyle}>
                 Retour
               </button>
+              <button type="button" onClick={handleContinue} className="ep-btn-primary" style={btnStyle}>
+                J&apos;ai 18 ans ou plus, continuer
+              </button>
             </div>
-            <p style={{ fontSize: 13, marginTop: 16, color: 'var(--ink2)' }}>
-              Vous avez un compte ?{' '}
-              <Link href="/connexion" style={{ color: 'var(--accent)', fontWeight: 700 }}>
-                Se connecter
-              </Link>
-            </p>
           </>
         )}
 
         {account && isAdult === false && (
           <>
-            <p style={{ fontSize: 14, fontWeight: 700, margin: '0 0 18px' }}>
-              Ce contenu est réservé aux adultes.
-            </p>
-            <button type="button" onClick={onBack} className="ep-btn-secondary">
-              Retour
-            </button>
+            <div style={bodyStyle}>
+              <p style={{ margin: 0, fontWeight: 700, color: 'var(--ink)' }}>
+                Ce contenu est réservé aux adultes.
+              </p>
+            </div>
+            <div style={footStyle}>
+              <button type="button" onClick={onBack} className="ep-btn-secondary" style={btnStyle}>
+                Retour
+              </button>
+            </div>
           </>
         )}
 
         {account && isAdult === true && (
           <>
-            <p style={{ fontSize: 13, lineHeight: 1.5, margin: '0 0 14px', color: 'var(--ink2)' }}>
-              Ce contenu est réservé aux personnes majeures. Confirmez votre âge pour continuer.
-            </p>
-            <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
+            <div style={bodyStyle}>
+              <p style={{ margin: 0 }}>
+                Ce contenu est réservé aux personnes majeures. Confirmez votre âge pour continuer.
+              </p>
               <OnBrandCheckbox
                 checked={remember}
                 onChange={(e) => setRemember(e.target.checked)}
                 label="Ne plus me demander"
               />
             </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button type="button" onClick={handleContinue} className="ep-btn-primary">
-                J&apos;ai 18 ans ou plus — continuer
-              </button>
-              <button type="button" onClick={onBack} className="ep-btn-secondary">
+            <div style={footStyle}>
+              <button type="button" onClick={onBack} className="ep-btn-secondary" style={btnStyle}>
                 Retour
+              </button>
+              <button type="button" onClick={handleContinue} className="ep-btn-primary" style={btnStyle}>
+                J&apos;ai 18 ans ou plus, continuer
               </button>
             </div>
           </>
@@ -203,36 +232,36 @@ export default function AgeGate({ onBack }: Props) {
 
         {account && isAdult === null && (
           <form onSubmit={handleBirthdateSubmit}>
-            <p style={{ fontSize: 13, lineHeight: 1.5, margin: '0 0 14px', color: 'var(--ink2)' }}>
-              Indiquez votre date de naissance pour accéder à ce contenu.
-            </p>
-            <div style={{ textAlign: 'left', marginBottom: 14 }}>
-              <label htmlFor="age-gate-birthdate" className="ep-label">
-                Date de naissance
-              </label>
-              <input
-                id="age-gate-birthdate"
-                name="birthdate"
-                type="date"
-                autoComplete="bday"
-                value={birthdate}
-                onChange={(e) => setBirthdate(e.target.value)}
-                aria-invalid={!!birthdateError}
-                aria-describedby={birthdateError ? 'age-gate-birthdate-error' : undefined}
-                className="ep-input"
-              />
-              {birthdateError && (
-                <span id="age-gate-birthdate-error" className="ep-error" role="alert">
-                  {birthdateError}
-                </span>
-              )}
+            <div style={bodyStyle}>
+              <p style={{ margin: 0 }}>Indiquez votre date de naissance pour accéder à ce contenu.</p>
+              <div>
+                <label htmlFor="age-gate-birthdate" className="ep-label">
+                  Date de naissance
+                </label>
+                <input
+                  id="age-gate-birthdate"
+                  name="birthdate"
+                  type="date"
+                  autoComplete="bday"
+                  value={birthdate}
+                  onChange={(e) => setBirthdate(e.target.value)}
+                  aria-invalid={!!birthdateError}
+                  aria-describedby={birthdateError ? 'age-gate-birthdate-error' : undefined}
+                  className="ep-input"
+                />
+                {birthdateError && (
+                  <span id="age-gate-birthdate-error" className="ep-error" role="alert">
+                    {birthdateError}
+                  </span>
+                )}
+              </div>
             </div>
-            <div style={{ display: 'flex', gap: 10, justifyContent: 'center', flexWrap: 'wrap' }}>
-              <button type="submit" disabled={submitting} className="ep-btn-primary">
-                {submitting ? 'Vérification…' : 'Continuer'}
-              </button>
-              <button type="button" onClick={onBack} className="ep-btn-secondary">
+            <div style={footStyle}>
+              <button type="button" onClick={onBack} className="ep-btn-secondary" style={btnStyle}>
                 Retour
+              </button>
+              <button type="submit" disabled={submitting} className="ep-btn-primary" style={btnStyle}>
+                {submitting ? 'Vérification…' : 'Continuer'}
               </button>
             </div>
           </form>

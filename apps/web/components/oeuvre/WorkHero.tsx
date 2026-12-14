@@ -1,52 +1,62 @@
 'use client';
 
-// DR-3 FE-2 — Work page hero. Replica of prototype ŒUVRE lines 854-878 (back link, cover, badges,
-// title, stat row, action buttons, admin moderation bar).
-// DR-9 R3: ♥ "j'aime" is a real like toggle and "＋ Ma liste" is re-pointed to the real save
-// toggle (plan.md R3) — both reuse the shared `useReaction` hook; ★ favoris stays a display stat
-// mirroring the save toggle's live count.
+// DR-3 FE-2 — Work page hero. Replica of the redesign P2 « ŒUVRE » hero band (Plateforme - Ecrans,
+// #p2): cover, status/age/genre badges, title,
+// credits, stat row, actions (Lire/Reprendre · ＋ Ma liste · Soutenir · ⋯) and the « Votre lecture »
+// box. DR-9: « j'aime » is a real like toggle and « ＋ Ma liste » the real save toggle (useReaction).
+// MC-3 « Proposer une collab » lives in the ⋯ menu (the redesign draws no button for it).
+import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { resolveGenreId, type WorkDetail, type AccountSummary, type ReactionViewerState } from '@encre-et-plume/shared';
+import { resolveGenreId, type WorkDetail, type WorkCreatorDto, type AccountSummary, type ReactionViewerState } from '@encre-et-plume/shared';
 import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
 import { coverStyle } from '../../lib/cover';
 import { formatLikeCount } from '../../lib/home';
-import { ratingLabel } from '../../lib/work';
-import { isMatureContent } from '../../lib/mature';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useResumePosition } from '../../lib/useResumePosition';
 import { useReaction } from '../../lib/useReaction';
 import * as api from '../../lib/api';
-import { CheckIcon, HeartIcon, StarIcon, PlusIcon, FlagIcon, ShieldIcon, BanIcon, WarningIcon } from '../icons';
+import { CheckIcon, HeartIcon, PlusIcon, FlagIcon, ShieldIcon, BanIcon } from '../icons';
+import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ResumeProgress from './ResumeProgress';
+import { dotAvatar } from './Sidebar';
 import InviteModal from '../collab/InviteModal';
+import { CREDIT_ROLE } from '../../lib/credits';
+import './oeuvre.css';
 
-// Same French labels the team sidebar uses; fall back to the raw role string.
+// Same French labels the invite modal used; fall back to the raw role string.
 const ROLE_LABEL: Record<string, string> = { scenariste: 'Scénariste', dessinateur: 'Dessinateur' };
+// The redesign's lowercase credit roles (« Théo Lambert scénario »).
 
-const badgeStyle: React.CSSProperties = {
-  background: 'var(--card)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '2px 9px',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-};
+/** Credits row under the title: avatar · name (profile link) · muted role. */
+export function CreditsRow({ team }: { team: WorkCreatorDto[] }) {
+  if (team.length === 0) return null;
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px 20px', flexWrap: 'wrap', fontSize: 13, color: 'var(--bar-soft)' }}>
+      {team.map((m) => (
+        <Link key={m.id} href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
+          <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
+          {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
+        </Link>
+      ))}
+    </div>
+  );
+}
 
-const actionBase: React.CSSProperties = {
-  border: '3px solid var(--ink)',
-  borderRadius: 6,
-  padding: '12px 18px',
-  fontSize: 15,
+
+export const heroBadge: React.CSSProperties = {
+  fontSize: 11,
   fontWeight: 700,
-  cursor: 'pointer',
-  boxShadow: '3px 3px 0 var(--shadow)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 7,
-  fontFamily: 'inherit',
+  border: '1px solid var(--bar-line)',
+  color: 'var(--bar-soft)',
+  padding: '4px 9px',
+  borderRadius: 4,
+  textTransform: 'uppercase',
+  textDecoration: 'none',
 };
+
+const menuHint: React.CSSProperties = { marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)' };
+const menuRule = <div style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />;
 
 export default function WorkHero({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
   const { trigger, notice } = usePersonalAction(account);
@@ -103,64 +113,52 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
   });
 
   return (
-    <div>
-      <Link href="/decouvrir" style={{ cursor: 'pointer', fontSize: 13, fontWeight: 700, color: 'var(--ink2)' }}>
-        ‹ Catalogue
-      </Link>
-
-      <div style={{ display: 'flex', gap: 26, marginTop: 14, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+    <section className="ep-oeuvre-hero">
+      <div className="ep-oeuvre-hero-back">
+        <BackButton fallbackHref="/decouvrir" fallbackLabel="Retour au catalogue" />
+      </div>
+      <div className="ep-oeuvre-hero-inner">
         <div
-          aria-hidden="true"
+          className="ep-oeuvre-cover"
           style={{
-            width: 240,
-            height: 330,
-            flex: 'none',
-            border: '3px solid var(--ink)',
-            borderRadius: 10,
-            boxShadow: '7px 7px 0 var(--shadow)',
+            aspectRatio: '3 / 4',
+            border: '1px solid var(--line)',
+            borderRadius: 4,
             overflow: 'hidden',
+            position: 'relative',
             ...coverStyle(work.id, work.cover),
           }}
-        />
+        >
+        </div>
 
-        <div style={{ flex: 1, minWidth: 280 }}>
-          <div style={{ display: 'flex', gap: 7, marginBottom: 10, flexWrap: 'wrap', fontSize: 11, fontWeight: 700 }}>
-            {/* Series status. The prototype only draws "✓ Complet"; the "En cours" pill is an
-                induced deviation so an ongoing series is legible at a glance in the hero, not only
-                in the DÉTAILS box. */}
-            {work.complete ? (
-              <span style={badgeStyle}>
-                <CheckIcon size={11} /> Complet
-              </span>
-            ) : (
-              <span style={badgeStyle}>En cours</span>
-            )}
+        <div className="ep-oeuvre-hero-info" style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
+            {/* Series status — red is reserved for states (redesign « EN COURS »). */}
+            <span style={{ ...heroBadge, border: '1px solid var(--red)', background: 'var(--red)', color: '#fff' }}>
+              {work.complete ? 'Complet' : 'En cours'}
+            </span>
+            <span style={heroBadge}>{work.audienceRating}</span>
             {genreId ? (
               <Link
                 href={`/decouvrir?${filtersToQuery({ ...EMPTY_FILTERS, genre: [genreId] })}`}
                 aria-label={`Filtrer par ${work.genre}`}
                 className="ep-tag-chip"
-                style={{ ...badgeStyle, color: 'var(--ink)', textDecoration: 'none' }}
+                style={heroBadge}
               >
                 {work.genre}
               </Link>
             ) : (
-              <span style={badgeStyle}>{work.genre}</span>
-            )}
-            <span style={{ ...badgeStyle, background: 'var(--accent)', color: '#fff' }}>
-              {work.format.toUpperCase()}
-            </span>
-            {isMatureContent(work.genre, work.hashtags) && (
-              <span style={{ ...badgeStyle, background: 'var(--accent-soft)', color: 'var(--accent)' }}>
-                <WarningIcon size={11} /> Contenu mature
-              </span>
+              <span style={heroBadge}>{work.genre}</span>
             )}
           </div>
 
-          <h1 style={{ fontSize: 48, textTransform: 'uppercase', margin: 0, lineHeight: 0.95 }}>{work.title}</h1>
-          <div style={{ fontSize: 14, color: 'var(--ink2)', fontWeight: 500, margin: '8px 0 14px' }}>{work.meta}</div>
+          <h1 className="ep-oeuvre-title" style={{ fontFamily: 'var(--font-display)', lineHeight: 0.92, textTransform: 'uppercase', margin: 0 }}>
+            {work.title}
+          </h1>
 
-          <div style={{ display: 'flex', gap: 16, marginBottom: 16, fontSize: 14, flexWrap: 'wrap', alignItems: 'center' }}>
+          <CreditsRow team={work.team} />
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px 18px', fontSize: 13, color: 'var(--bar-soft)', flexWrap: 'wrap' }}>
             <button
               type="button"
               onClick={like.toggle}
@@ -170,39 +168,28 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 8,
+                gap: 6,
                 minHeight: 44,
-                padding: '10px 16px',
-                border: '3px solid var(--ink)',
-                borderRadius: 8,
-                boxShadow: '3px 3px 0 var(--shadow)',
+                padding: 0,
+                border: 'none',
+                background: 'none',
                 cursor: 'pointer',
                 font: 'inherit',
-                fontWeight: 700,
-                background: like.active ? 'var(--accent)' : 'var(--card)',
-                color: like.active ? '#fff' : 'var(--ink)',
+                color: 'inherit',
               }}
             >
-              <HeartIcon size={20} style={{ fill: like.active ? 'currentColor' : 'none' }} />
-              <b>{formatLikeCount(like.count)}</b>
-              <span style={{ fontWeight: 600 }}>j&apos;aime</span>
+              <HeartIcon size={16} filled={like.active} style={{ color: like.active ? 'var(--red)' : 'var(--bar-text)' }} />
+              <b style={{ color: 'var(--bar-text)', fontSize: 15 }}>{formatLikeCount(like.count)}</b> j&apos;aime
             </button>
             <span>
-              <b>{formatLikeCount(work.readCount)}</b> <span style={{ color: 'var(--ink2)', fontSize: 12 }}>lectures</span>
-            </span>
-            <span aria-label={`${formatLikeCount(save.count)} favoris`} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-              <b>{formatLikeCount(save.count)}</b>
-              <span style={{ color: 'var(--ink2)', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                <StarIcon size={12} style={{ color: 'var(--accent)' }} /> favoris
-              </span>
+              <b style={{ color: 'var(--bar-text)', fontSize: 15 }}>{formatLikeCount(work.readCount)}</b> lectures
             </span>
             <span>
-              <b>{ratingLabel(work.ratingAvg)}</b>{' '}
-              <span style={{ color: 'var(--ink2)', fontSize: 12 }}>/5 · {work.reviewCount} avis</span>
+              <b style={{ color: 'var(--bar-text)', fontSize: 15 }}>{work.chapterCount}</b> chapitre{work.chapterCount > 1 ? 's' : ''}
             </span>
           </div>
 
-          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 10, marginTop: 4, flexWrap: 'wrap' }}>
             <Link
               href={resume ? `/lecteur/${work.slug}?chapitre=${resume.chapterNumber}&page=${resume.page}` : `/lecteur/${work.slug}`}
               aria-label={
@@ -211,55 +198,61 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                   : undefined
               }
               className="ep-btn-primary"
-              style={{ ...actionBase, textDecoration: 'none' }}
+              style={{ padding: '12px 22px', textDecoration: 'none', whiteSpace: 'nowrap' }}
             >
-              {resume ? 'Reprendre la lecture' : 'Lire'}
+              {resume ? `Reprendre au ch. ${resume.chapterNumber}` : 'Lire'}
             </Link>
             <button
               type="button"
               onClick={save.toggle}
               aria-pressed={save.active}
               aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
-              style={{ ...actionBase, background: save.active ? 'var(--accent)' : 'var(--card)', color: save.active ? '#fff' : 'var(--ink)' }}
+              className="ep-oeuvre-ghost"
             >
               {save.active ? (
-                <CheckIcon key="check" size={14} className="ep-icon-pop" />
+                <CheckIcon key="check" size={13} className="ep-icon-pop" />
               ) : (
-                <PlusIcon key="plus" size={14} className="ep-icon-pop" />
-              )}{' '}
+                <PlusIcon key="plus" size={13} className="ep-icon-pop" />
+              )}
               {save.active ? 'Dans ma liste' : 'Ma liste'}
             </button>
-            <button type="button" onClick={trigger} className="ep-btn-secondary" style={actionBase}>
-              <StarIcon size={14} style={{ color: 'var(--accent)' }} /> Soutenir
+            <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+              Soutenir
             </button>
-            <button
-              type="button"
-              onClick={handleProposer}
-              className="ep-btn-dark"
-              style={{ ...actionBase, boxShadow: '3px 3px 0 var(--accent)' }}
+            <OverflowMenu
+              label="Plus d'actions sur l'œuvre"
+              width={246}
+              triggerStyle={{ background: 'transparent', color: 'var(--bar-soft)', border: '1px solid var(--bar-line)', padding: '12px 14px', minHeight: 44, fontSize: 13, fontWeight: 700 }}
             >
-              Proposer une collab
-            </button>
-            {/* "Partager" / "Signaler" moved to ShareReportBox above the "ÉQUIPE CRÉATIVE" sidebar (2026-07-09). */}
+              {(close) => (
+                <>
+                  <MenuItem onClick={() => { close(); trigger(); }}>Partager le lien</MenuItem>
+                  <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
+                  {menuRule}
+                  <MenuItem onClick={() => { close(); trigger(); }}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                      Suivre les sorties<span style={menuHint}>notification</span>
+                    </span>
+                  </MenuItem>
+                  <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
+                  {menuRule}
+                  <MenuItem onClick={() => { close(); trigger(); }}>Signaler l&apos;œuvre</MenuItem>
+                  <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
+                  {menuRule}
+                  <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
+                </>
+              )}
+            </OverflowMenu>
           </div>
 
-          {resume && (
-            <ResumeProgress
-              chapterNumber={resume.chapterNumber}
-              workTitle={resume.workTitle}
-              page={resume.page}
-              totalPages={resume.totalPages}
-            />
-          )}
-
           {notice && (
-            <p role="status" style={{ marginTop: 8, fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
+            <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--bar-soft)', fontWeight: 700 }}>
               Bientôt disponible
             </p>
           )}
 
           {(like.error || save.error) && (
-            <p role="alert" style={{ marginTop: 8, fontSize: 12, color: 'var(--accent)', fontWeight: 700 }}>
+            <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
               Une erreur est survenue, réessayez.
             </p>
           )}
@@ -267,17 +260,13 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
           {account?.role === 'admin' && (
             <div
               style={{
-                marginTop: 14,
                 display: 'flex',
                 alignItems: 'center',
                 gap: 9,
                 flexWrap: 'wrap',
-                border: '3px solid var(--ink)',
-                borderRadius: 10,
+                border: '1px solid var(--bar-line)',
+                borderRadius: 4,
                 padding: '10px 14px',
-                background: '#16130f',
-                color: '#f1ece1',
-                boxShadow: '4px 4px 0 var(--accent)',
               }}
             >
               <span
@@ -285,9 +274,9 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
                   fontSize: 11,
                   fontWeight: 700,
                   letterSpacing: '.05em',
-                  background: 'var(--accent)',
+                  background: 'var(--red)',
                   color: '#fff',
-                  borderRadius: 5,
+                  borderRadius: 4,
                   padding: '3px 9px',
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -296,63 +285,32 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               >
                 <ShieldIcon size={12} /> MODÉRATION
               </span>
-              <span style={{ fontSize: 12, color: '#cabfb2', fontWeight: 500 }}>
-                Visible par les admins uniquement
+              <span style={{ fontSize: 12, color: 'var(--bar-muted)' }}>Visible par les admins uniquement</span>
+              <span style={{ marginLeft: 'auto', display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+                <Link href="/admin" className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
+                  <FlagIcon size={12} /> Révoquer l&apos;œuvre
+                </Link>
+                <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
+                  <BanIcon size={12} /> Bannir l&apos;artiste
+                </button>
+                <Link href="/admin" className="ep-btn-primary" style={{ padding: '7px 12px', fontSize: 12, textDecoration: 'none' }}>
+                  ↪ Dashboard
+                </Link>
               </span>
-              <Link
-                href="/admin"
-                style={{
-                  marginLeft: 'auto',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  border: '2px solid #f1ece1',
-                  color: '#f1ece1',
-                  borderRadius: 6,
-                  padding: '7px 13px',
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                }}
-              >
-                <FlagIcon size={12} /> Révoquer l&apos;œuvre
-              </Link>
-              <button
-                type="button"
-                onClick={trigger}
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  border: '2px solid #f1ece1',
-                  color: '#f1ece1',
-                  background: 'transparent',
-                  borderRadius: 6,
-                  padding: '7px 13px',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontFamily: 'inherit',
-                }}
-              >
-                <BanIcon size={12} /> Bannir l&apos;auteur·rice
-              </button>
-              <Link
-                href="/admin"
-                className="ep-btn-primary"
-                style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  border: '2px solid #f1ece1',
-                  padding: '7px 13px',
-                  textDecoration: 'none',
-                }}
-              >
-                ↪ Dashboard
-              </Link>
             </div>
           )}
         </div>
+
+        {resume && (
+          <ResumeProgress
+            chapterNumber={resume.chapterNumber}
+            workTitle={resume.workTitle}
+            page={resume.page}
+            totalPages={resume.totalPages}
+            updatedAt={resume.updatedAt}
+            unit={work.format === 'Roman' ? 'page' : 'planche'}
+          />
+        )}
       </div>
 
       {inviteOpen && (
@@ -363,12 +321,12 @@ export default function WorkHero({ work, account }: { work: WorkDetail; account:
               userId: c.id,
               name: c.name,
               avatarUrl: c.avatar,
-              subtitle: [ROLE_LABEL[c.role] ?? c.role, c.city].filter(Boolean).join(' · '),
+              subtitle: [ROLE_LABEL[c.role] ?? c.role, c.city].filter(Boolean).join(', '),
             })),
           }}
           onClose={() => setInviteOpen(false)}
         />
       )}
-    </div>
+    </section>
   );
 }

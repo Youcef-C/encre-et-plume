@@ -4,13 +4,13 @@
 import { Suspense } from 'react';
 import ClassementClient from '../../components/classement/ClassementClient';
 
-export const metadata = { title: 'Classement — Encre & Plume' };
+export const metadata = { title: 'Classement' };
 
 export default function ClassementPage() {
   return (
     <Suspense
       fallback={
-        <div style={{ minHeight: 'calc(100dvh - 69px)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink2)' }}>
+        <div style={{ minHeight: 'calc(100dvh - 60px)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--muted)' }}>
           Chargement du classement…
         </div>
       }

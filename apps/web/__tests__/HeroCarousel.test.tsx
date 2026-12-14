@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { FeaturedWork } from '@encre-et-plume/shared';
+import type { FeaturedWork, ReadingHistoryEntry, WorkDetail } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
 const mockPush = vi.fn();
@@ -16,11 +16,22 @@ vi.mock('next/link', () => ({
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, getReactionState: vi.fn(), saveReaction: vi.fn(), unsaveReaction: vi.fn() };
+  return {
+    ...actual,
+    getReactionState: vi.fn(),
+    saveReaction: vi.fn(),
+    unsaveReaction: vi.fn(),
+    getWork: vi.fn(),
+    getWorkChapters: vi.fn(),
+  };
 });
 
 import * as api from '../lib/api';
 import HeroCarousel from '../components/HeroCarousel';
+
+// <Parts> lines render each part in its own span: match the whole line by its text content.
+const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
+  !!el?.classList.contains('ep-parts') && (typeof text === 'string' ? el.textContent === text : text.test(el.textContent ?? ''));
 
 const slides: FeaturedWork[] = [
   { id: '1', slug: 'neon-sutra', title: 'Néon Sutra', cover: null, meta: 'Léa B. × Hugo D. · 20 ch.', genre: 'Shōnen', is18plus: false },
@@ -29,20 +40,35 @@ const slides: FeaturedWork[] = [
 
 const slides18: FeaturedWork[] = [{ ...slides[0]!, is18plus: true }];
 
-function renderCarousel(account: null | { id: string } = null) {
+function renderCarousel(account: null | { id: string } = null, history: ReadingHistoryEntry[] = []) {
   return render(
     <SessionContext.Provider
       value={{ account: account as never, loading: false, refresh: vi.fn(), logout: vi.fn() }}
     >
-      <HeroCarousel slides={slides} />
+      <HeroCarousel slides={slides} history={history} />
     </SessionContext.Provider>,
   );
 }
+
+const neonDetail = {
+  slug: 'neon-sutra',
+  genre: 'Seinen',
+  themes: ['Thriller', 'Polar'],
+  chapterCount: 12,
+  synopsis: 'Aya attend sur le quai depuis trois heures.',
+  team: [
+    { id: 'u1', name: 'Maya Chen', slug: 'maya-chen', role: 'dessinateur', city: null, avatar: null },
+    { id: 'u2', name: 'Théo Lambert', slug: 'theo-lambert', role: 'scenariste', city: null, avatar: null },
+  ],
+} as unknown as WorkDetail;
 
 beforeEach(() => {
   mockPush.mockClear();
   window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.mocked(api.getReactionState).mockResolvedValue({});
+  // Details stay pending by default so the slide-only assertions see the fallback meta line.
+  vi.mocked(api.getWork).mockReturnValue(new Promise(() => {}));
+  vi.mocked(api.getWorkChapters).mockReset();
 });
 
 afterEach(() => {
@@ -50,40 +76,76 @@ afterEach(() => {
 });
 
 describe('HeroCarousel', () => {
-  it('renders the first slide title and meta', () => {
+  it('renders the first slide title and, until its details load, the slide meta', () => {
     renderCarousel();
     expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Néon Sutra');
     expect(screen.getByText('Léa B. × Hugo D. · 20 ch.')).toBeInTheDocument();
   });
 
-  it('arrows have French aria-labels and are keyboard operable', async () => {
-    const user = userEvent.setup();
-    renderCarousel();
-    const next = screen.getByRole('button', { name: /diapositive suivante/i });
-    const prev = screen.getByRole('button', { name: /diapositive précédente/i });
-    expect(next).toBeInTheDocument();
-    expect(prev).toBeInTheDocument();
-    await user.click(next);
-    expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Lames de Brume');
+  it('fills the redesign hero from the work: eyebrow, synopsis, genre – theme – chapters, credits bar', async () => {
+    vi.mocked(api.getWork).mockResolvedValue(neonDetail);
+    vi.mocked(api.getWorkChapters).mockResolvedValue({
+      items: [{ id: 'c12', number: 12, title: null, plancheCount: 20, publishedAt: '2026-01-02T10:00:00.000Z', likeCount: 0, locked: false, lockReason: null }],
+      total: 12,
+      page: 2,
+      pageSize: 10,
+      totalPages: 2,
+    });
+    const { container } = renderCarousel();
+    expect(await screen.findByText('Aya attend sur le quai depuis trois heures.')).toBeInTheDocument();
+    // 12 chapters, 10 per page → the latest chapter sits on page 2.
+    expect(api.getWorkChapters).toHaveBeenCalledWith('neon-sutra', 2);
+    expect(await screen.findByText(partsText(/^Chapitre 12 publié/))).toBeInTheDocument();
+    expect(screen.getByText(partsText('Seinen Thriller 12 chapitres'))).toBeInTheDocument();
+    expect(screen.queryByText('Polar')).not.toBeInTheDocument();
+    const credits = container.querySelector('.acc-hero-credits') as HTMLElement;
+    expect(within(credits).getByRole('link', { name: /Maya Chen dessin/ })).toHaveAttribute('href', '/maya-chen');
+    expect(within(credits).getByRole('link', { name: /Théo Lambert scénario/ })).toHaveAttribute('href', '/theo-lambert');
   });
 
-  it('next/prev change the active slide and dots reflect it', async () => {
-    const user = userEvent.setup();
+  it('offers « Reprendre au ch. N » into the reader when the viewer has progress on the slide', () => {
+    const entry: ReadingHistoryEntry = {
+      workSlug: 'neon-sutra', workTitle: 'Néon Sutra', chapterNumber: 9, chapterTitle: null, page: 14, totalPages: 22, updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+    renderCarousel({ id: 'a1' }, [entry]);
+    expect(screen.getByRole('link', { name: 'Reprendre au ch. 9' })).toHaveAttribute('href', '/lecteur/neon-sutra?chapitre=9&page=14');
+  });
+
+  it('shows no « Reprendre » without progress on the slide', () => {
     renderCarousel();
-    const dots = screen.getAllByRole('button', { name: /aller à la diapositive/i });
+    expect(screen.queryByRole('link', { name: /reprendre au ch/i })).not.toBeInTheDocument();
+  });
+
+  it('has no arrow buttons: the dots are the only slide control', () => {
+    renderCarousel();
+    expect(screen.queryByRole('button', { name: /diapositive (suivante|précédente)/i })).not.toBeInTheDocument();
+    const dots = screen.getAllByRole('button', { name: /^Diapositive \d sur 2$/ });
     expect(dots).toHaveLength(2);
+    expect(dots[0]).toHaveAccessibleName('Diapositive 1 sur 2');
     expect(dots[0]).toHaveAttribute('aria-current', 'true');
-
-    await user.click(screen.getByRole('button', { name: /diapositive suivante/i }));
-    expect(dots[1]).toHaveAttribute('aria-current', 'true');
   });
 
-  it('wraps around from the last slide back to the first', async () => {
+  it('clicking a dot shows its slide and marks it current', async () => {
     const user = userEvent.setup();
     renderCarousel();
-    await user.click(screen.getByRole('button', { name: /diapositive suivante/i }));
-    await user.click(screen.getByRole('button', { name: /diapositive suivante/i }));
+    await user.click(screen.getByRole('button', { name: 'Diapositive 2 sur 2' }));
+    expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Lames de Brume');
+    expect(screen.getByRole('button', { name: 'Diapositive 2 sur 2' })).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('←/→ on a focused dot move the slide (wrapping) and keep focus on the current dot', async () => {
+    const user = userEvent.setup();
+    renderCarousel();
+    const [first, second] = screen.getAllByRole('button', { name: /^Diapositive \d sur 2$/ });
+    first!.focus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Lames de Brume');
+    expect(second).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
     expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Néon Sutra');
+    expect(first).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(screen.getByTestId('hero-slide-title')).toHaveTextContent('Lames de Brume');
   });
 
   it('announces the active slide title politely', () => {

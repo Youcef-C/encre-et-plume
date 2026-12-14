@@ -7,7 +7,7 @@ export { search as fetchSearch } from './api';
 /** French group headings — single source of truth for the overlay. */
 export const SEARCH_GROUP_LABEL: Record<SearchResultType, string> = {
   works: 'Œuvres',
-  creators: 'Créateur·rices',
+  creators: 'Artistes',
   illustrations: 'Illustrations',
 };
 

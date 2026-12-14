@@ -23,7 +23,7 @@ test('FE: contact-info block shows support mailto, response window, abuse pointe
   const mailto = page.getByRole('link', { name: /support@encre-et-plume\.fr/i });
   await expect(mailto).toHaveAttribute('href', 'mailto:support@encre-et-plume.fr');
   await expect(page.getByText(/48 h ouvrées/i)).toBeVisible();
-  await expect(page.getByText(/bouton « Signaler »/i)).toBeVisible();
+  await expect(page.getByText(/bouton Signaler/i)).toBeVisible();
 });
 
 test('FE: "Signaler un bug" reveals the technical-context panel (url / UA / requestId)', async ({
@@ -35,8 +35,9 @@ test('FE: "Signaler un bug" reveals the technical-context panel (url / UA / requ
   await page.getByRole('option', { name: 'Signaler un bug' }).click();
   const panel = page.getByTestId('bug-context');
   await expect(panel).toBeVisible();
-  await expect(panel.getByText(/Page/i)).toBeVisible();
-  await expect(panel.getByText(/Navigateur/i)).toBeVisible();
+  // P15 « Joint automatiquement » chips
+  await expect(panel.getByText(/^Page : \//)).toBeVisible();
+  await expect(panel.getByText('Navigateur')).toBeVisible();
 });
 
 test('FE: full submit flow — fill bug report, submit, see success, reset with "Nouveau message"', async ({
@@ -58,7 +59,7 @@ test('FE: full submit flow — fill bug report, submit, see success, reset with 
   await submit.click();
 
   await expect(
-    page.getByText('Message envoyé — nous vous répondrons par e-mail.'),
+    page.getByText('Message envoyé. Nous vous répondrons par e-mail.'),
   ).toBeVisible({ timeout: 10_000 });
 
   await page.getByRole('button', { name: /nouveau message/i }).click();

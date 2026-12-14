@@ -87,18 +87,17 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await expect(tabs.getByRole('tab', { name: /demandes,\s*2 en attente/i })).toBeVisible();
     await expect(tabs.getByRole('tab', { name: 'Suggestions' })).toBeVisible();
 
-    // FE-2 / D8 — "＋ Ajouter un contact" focuses the labelled, verbatim-placeholder search field.
+    // FE-2 / redesign P13 — the labelled search field sits in the header (« ⌕ Chercher quelqu’un »);
+    // the old « ＋ Ajouter un contact » focus shortcut is gone with it.
     const search = page.getByRole('searchbox', { name: 'Rechercher des personnes' });
-    await expect(search).toHaveAttribute('placeholder', 'nom, rôle, genre, région…');
-    await page.getByRole('button', { name: '＋ Ajouter un contact' }).click();
-    await expect(search).toBeFocused();
-    await search.blur();
+    await expect(search).toHaveAttribute('placeholder', 'Chercher quelqu’un');
+    await expect(page.getByRole('button', { name: '＋ Ajouter un contact' })).toHaveCount(0);
 
     // FE-4 — Contacts tab (default) shows both accepted contacts with full row anatomy.
     const panel = contactsPanel(page);
     const lea = rowByName(panel, 'Léa B.');
     await expect(lea).toBeVisible();
-    await expect(lea.getByText('Scénariste')).toBeVisible();
+    await expect(lea.getByText('Scénario')).toBeVisible();
     await expect(lea.getByText(PRESENCE_RE)).toBeVisible();
     const leaMessage = lea.getByRole('button', { name: 'Message à Léa B.' });
     await expect(leaMessage).toBeVisible();
@@ -109,7 +108,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
 
     const hugo = rowByName(panel, 'Hugo D.');
     await expect(hugo).toBeVisible();
-    await expect(hugo.getByText('Dessinateur·rice')).toBeVisible();
+    await expect(hugo.getByText('Dessin', { exact: true })).toBeVisible();
     await expect(hugo.getByText(PRESENCE_RE)).toBeVisible();
     await expect(hugo.getByRole('button', { name: 'Message à Hugo D.' })).toBeEnabled();
   });
@@ -165,7 +164,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     const panel = demandesPanel(page);
     const noe = rowByName(panel, 'Noé P.');
     await expect(noe).toBeVisible();
-    await expect(noe.getByText('Scénariste')).toBeVisible();
+    await expect(noe.getByText('Scénario')).toBeVisible();
     await expect(noe.getByText('souhaite se connecter')).toBeVisible();
     const diego = rowByName(panel, 'Diego S.');
     await expect(diego).toBeVisible();
@@ -195,7 +194,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await expect(rowByName(contactsPanel(page), 'Noé P.')).toBeVisible();
   });
 
-  test('MC8-E4: overflow menu — "Voir le profil" navigates (Hugo); "Retirer le contact" removes with inline confirm (Noé, the full request→accept→remove lifecycle) (D7)', async ({
+  test('MC8-E4: overflow menu — "Voir le profil" navigates (Hugo); "Retirer de mes contacts" removes with inline confirm (Noé, the full request→accept→remove lifecycle) (D7)', async ({
     page,
   }) => {
     await gotoContacts(page);
@@ -214,7 +213,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 3' })).toBeVisible();
     const noe = rowByName(panel2, 'Noé P.');
     await noe.getByRole('button', { name: 'Actions pour Noé P.' }).click();
-    await noe.getByRole('menuitem', { name: 'Retirer le contact' }).click();
+    await noe.getByRole('menuitem', { name: 'Retirer de mes contacts' }).click();
     const confirmGroup = noe.getByRole('group', { name: 'Confirmer le retrait de Noé P.' });
     await expect(confirmGroup).toBeVisible();
     await confirmGroup.getByRole('button', { name: 'Confirmer' }).click();
@@ -230,7 +229,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await expect(rowByName(contactsPanel(page), 'Noé P.')).toHaveCount(0);
   });
 
-  test('MC8-E5: scoped people search finds an unconnected creator; "＋ Se connecter" sends a request that persists server-side (F-7, D12)', async ({
+  test('MC8-E5: scoped people search finds an unconnected creator; « Connecter » sends a request that persists server-side (F-7, D12)', async ({
     page,
   }) => {
     await gotoContacts(page);

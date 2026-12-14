@@ -93,7 +93,7 @@ export interface ActiveContest {
   id: string;
   category: string; // e.g. "CONCOURS"
   title: string; // "Prix du jeune mangaka 2026"
-  subtitle: string; // "Doté par un éditeur · clôture 30 j"
+  subtitle: string; // "Doté par un éditeur, clôture dans 30 j"
   ctaLabel: string; // "Participer"
   href: string; // PUB-7 route target (link/banner only for now)
 }

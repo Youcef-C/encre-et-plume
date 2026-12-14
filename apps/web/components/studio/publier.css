@@ -1,0 +1,78 @@
+/* Studio · Publier (5F « Mettre en ligne ») — layout + responsive. Desktop values are the redesign's
+   (1280 frame); narrower widths reflow mobile-first below. */
+.ep-pub { padding: 16px 14px 24px; display: flex; flex-direction: column; }
+.ep-pub-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; padding-bottom: 13px; }
+.ep-pub-title { font-family: var(--font-display); font-size: 28px; line-height: 0.94; text-transform: uppercase; margin: 0; font-weight: 400; }
+.ep-pub-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-left: auto; }
+.ep-pub-tap { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+/* No global border-box in this app: the 44px tap targets and the full-width date box include their padding. */
+.ep-pub-tap, .ep-pub-when, .ep-pub-export { box-sizing: border-box; }
+.ep-pub-body { display: flex; flex-direction: column; gap: 18px; }
+.ep-pub-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.ep-pub-aside { display: flex; flex-direction: column; gap: 14px; }
+.ep-pub-card { background: var(--surface); border-radius: 4px; }
+
+.ep-pub-cardhead { padding: 13px 18px; border-bottom: 2px solid var(--ink); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ep-pub-h { font-family: var(--font-display); font-size: 13px; letter-spacing: 0.14em; text-transform: uppercase; margin: 0; font-weight: 400; }
+.ep-pub-k { font-family: var(--font-body); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted2); font-weight: 700; }
+/* « Quand »: the redesign's 40px box (44px on phones, below). */
+.ep-pub-when { height: 41px; padding: 10px 12px; }
+.ep-pub-hint { font-size: 11px; color: var(--muted2); line-height: 1.45; }
+.ep-pub-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Checklist: square · label, then state + action under it on phones; the redesign's 4 columns above. */
+.ep-pub-checks { list-style: none; margin: 0; padding: 0; }
+.ep-pub-check {
+  display: grid; grid-template-columns: 26px 1fr; column-gap: 14px; row-gap: 6px; align-items: center;
+  padding: 12px 18px; border-bottom: 1px solid var(--line); font-size: 13px;
+}
+.ep-pub-check:last-child { border-bottom: 0; }
+.ep-pub-sq { width: 15px; height: 15px; justify-self: center; }
+.ep-pub-state { grid-column: 2; font-size: 12px; min-width: 0; }
+.ep-pub-act { grid-column: 2; display: flex; }
+
+.ep-pub-release { padding: 18px 16px; display: flex; flex-direction: column; gap: 18px; }
+.ep-pub-grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.ep-pub-grid > * { min-width: 0; }
+.ep-pub-split { display: flex; flex-direction: column; gap: 18px 24px; border-top: 1px solid var(--line); padding-top: 16px; }
+.ep-pub-set { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; border: 0; margin: 0; padding: 0; }
+.ep-pub-set legend { padding: 0; margin-bottom: 9px; }
+.ep-pub-set label { align-items: flex-start !important; line-height: 1.45; }
+.ep-pub-set .ep-checkbox-box { margin-top: 2px; }
+.ep-pub-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
+.ep-pub-foot-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+
+/* Export menu rows (anchored popover): label left, format right. */
+.ep-pub-export {
+  display: flex !important; align-items: baseline; gap: 10px; width: 100%; padding: 7px 14px !important; border: 0;
+  font: inherit; font-size: 13px; text-align: left; cursor: not-allowed;
+}
+
+/* Phones: every control reaches the 44px tap target. */
+@media (max-width: 767px) {
+  .ep-pub-tap, .ep-pub-set label, .ep-pub-export { min-height: 44px; }
+  .ep-pub-when { height: 44px; }
+  .ep-pub-actions { margin-left: 0; }
+  .ep-pub-foot-btns { width: 100%; }
+  .ep-pub-foot-btns > * { flex: 1 1 auto; }
+}
+
+@media (min-width: 768px) {
+  .ep-pub { padding: 20px 26px 24px; }
+  .ep-pub-title { font-size: 34px; }
+  .ep-pub-check { grid-template-columns: 26px 1fr 200px 150px; }
+  .ep-pub-state, .ep-pub-act { grid-column: auto; }
+  .ep-pub-act { justify-content: flex-end; }
+  .ep-pub-act .ep-pub-tap { min-height: 0; } /* the redesign's 11px row buttons; 44px on phones */
+  .ep-pub-release { padding: 20px 22px; }
+  .ep-pub-grid { grid-template-columns: 1fr 1fr; }
+  .ep-pub-split { flex-direction: row; align-items: flex-start; }
+  .ep-pub-aside { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
+
+@media (min-width: 1100px) {
+  .ep-pub-body { flex-direction: row; }
+  /* Resizable aside (--pub-aside); the checklist keeps its 1100px width (740px) as a floor. */
+  .ep-pub-main { min-width: 740px; }
+  .ep-pub-aside { position: relative; display: flex; align-items: stretch; width: var(--pub-aside, 290px); min-width: 200px; flex-shrink: 1; }
+}

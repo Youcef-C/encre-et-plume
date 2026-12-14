@@ -1,10 +1,11 @@
 'use client';
 
-// MC-4 — "Poster un appel" modal. On-brand dialog (InviteModal pattern: role=dialog, focus trap,
-// Esc/overlay close). Fields per story + ⚑4 description: direction toggle, titre, description,
-// genres (GenreSuggestInput + GenreChip — never free text), format toggle, ampleur, sample upload
-// (F-10 UploadControl), and a native date input for the deadline (the OnBrand rule bans native
-// checkboxes/selects, not date inputs). Client-validates then POST /calls; on 201 prepends the card.
+// MC-4 — "Poster un appel" modal, replica of the redesign P5 dialog: Postes recherchés (one − n ＋
+// stepper row per role, §8), Lier à un projet (facultatif), Titre, Description, Genres (GenreChip +
+// GenreSuggestInput — never free text), Format chips + the scope input, Clôture (native date input —
+// the OnBrand rule bans native checkboxes/selects, not date inputs). Plus the MC-4X visuals/documents
+// adder the drawn dialog omits. Client-validates then POST /calls; on 201 prepends the card. The same
+// form, pre-filled, is the owner's edit (PATCH /calls/:id).
 import { useEffect, useRef, useState } from 'react';
 import {
   CALL_FORMATS,
@@ -30,102 +31,77 @@ import {
 import { createCall, updateCall, getMyProjects } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { isDocumentType, ROLE_LABEL } from '../../lib/calls';
-import { XIcon, CheckIcon } from '../icons';
+import { FileTextIcon, XIcon } from '../icons';
 import GenreChip from '../GenreChip';
 import GenreSuggestInput from '../GenreSuggestInput';
 import OnBrandSelect from '../form/OnBrandSelect';
 import UploadControl from '../UploadControl';
+import { POST_LABEL } from './CallBoardCard';
+import {
+  ModalHeader,
+  bodyStyle,
+  errText,
+  focusTrap,
+  footerBtn,
+  footerStyle,
+  overlayStyle,
+  panelStyle,
+  sectionLabel,
+  toggleChip,
+} from './modalShell';
+import Parts from '../Parts';
 
-function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
-  if (e.key !== 'Tab' || !dialogRef.current) return;
-  const focusable = Array.from(
-    dialogRef.current.querySelectorAll<HTMLElement>(
-      'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ),
+// Field = label + control (+ error), stacked with the dialog body's 12px rhythm.
+const field: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 12 };
+
+/**
+ * Owner 2026-12-14 — the appel card shows its FIRST visual; with two or more, the author picks which.
+ * Posting: the pick moves that visual to the front of the upload list. Editing: it is sent as
+ * `coverMediaId` (the visuals themselves stay create-only).
+ */
+function CoverPicker({ items, coverId, onPick }: { items: { id: string; thumb: string }[]; coverId: string; onPick: (id: string) => void }) {
+  return (
+    <div style={{ ...field, gap: 8 }}>
+      <span style={sectionLabel} id="post-call-cover-label">
+        Couverture de la carte
+      </span>
+      <div className="ap-cover-picker" role="group" aria-labelledby="post-call-cover-label">
+        {items.map((s, i) => {
+          const on = s.id === coverId;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              className="ap-cover-option"
+              aria-pressed={on}
+              aria-label={on ? `Visuel ${i + 1}, couverture actuelle` : `Utiliser le visuel ${i + 1} en couverture`}
+              onClick={() => onPick(s.id)}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={s.thumb} alt="" />
+              {on && <span className="ap-cover-badge">Couverture</span>}
+            </button>
+          );
+        })}
+      </div>
+      <p style={{ fontSize: 11, color: 'var(--muted2)', margin: 0 }}>Ce visuel s’affiche en tête de la carte de l’appel.</p>
+    </div>
   );
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (e.shiftKey) {
-    if (document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    }
-  } else if (document.activeElement === last) {
-    e.preventDefault();
-    first.focus();
-  }
 }
 
-
-const label: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.02em',
-  display: 'block',
-  marginBottom: 6,
-};
-
-const inputStyle: React.CSSProperties = {
-  width: '100%',
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
-  padding: '10px 12px',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  background: 'var(--card)',
+// The redesign's small − / ＋ stepper square (≥44px on touch widths via .ap-stepper in appels.css).
+const stepBtn: React.CSSProperties = {
+  border: '1px solid var(--line)',
+  borderRadius: 4,
+  background: 'transparent',
   color: 'var(--ink)',
-  boxSizing: 'border-box',
-};
-
-const chipBase: React.CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
-  padding: '8px 13px',
-  minHeight: 44,
+  padding: '2px 8px',
+  minWidth: 28,
+  fontSize: 12,
+  lineHeight: 1.2,
   cursor: 'pointer',
   fontFamily: 'inherit',
 };
-
-function chipStyle(active: boolean): React.CSSProperties {
-  return active
-    ? { ...chipBase, background: 'var(--accent)', color: '#fff' }
-    : { ...chipBase, background: 'var(--card)', color: 'var(--ink)' };
-}
-
-// Compact − / ＋ seat stepper button.
-function stepBtn(disabled: boolean): React.CSSProperties {
-  return {
-    width: 44,
-    height: 44,
-    flex: 'none',
-    fontSize: 18,
-    fontWeight: 700,
-    lineHeight: 1,
-    border: '2px solid var(--ink)',
-    borderRadius: 6,
-    background: disabled ? 'var(--tone)' : 'var(--card)',
-    color: disabled ? 'var(--ink2)' : 'var(--ink)',
-    cursor: disabled ? 'not-allowed' : 'pointer',
-    fontFamily: 'inherit',
-  };
-}
-
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const field = { marginBottom: 14 };
 
 // Tomorrow (YYYY-MM-DD) for the date input min and the future-date rule.
 function tomorrowISO(): string {
@@ -181,6 +157,9 @@ export default function PostCallModal({
   const [samples, setSamples] = useState<{ id: string; thumb: string }[]>([]);
   const [documents, setDocuments] = useState<{ id: string; name: string }[]>([]);
   const [deadline, setDeadline] = useState(isoToDateInput(initial?.deadline ?? null));
+  // Edit mode: the existing visuals (ids aligned with their URLs) and the chosen cover.
+  const editVisuals = (initial?.sampleMediaIds ?? []).map((id, i) => ({ id, thumb: initial!.samples[i]! }));
+  const [coverId, setCoverId] = useState(editVisuals[0]?.id ?? '');
 
   // Edit-mode seat floor: cannot drop a role below its accepted-application count (mirror of the B3-2 server rule).
   const seatFloor = (r: CreatorRole): number => (isEdit ? (initial?.acceptedByRole[r] ?? 0) : 0);
@@ -250,6 +229,7 @@ export default function PostCallModal({
           ...(format ? { format } : {}),
           ...(scope.trim() ? { scope: scope.trim() } : {}),
           deadline: deadlineISO,
+          ...(coverId && coverId !== editVisuals[0]?.id ? { coverMediaId: coverId } : {}),
         };
         const card = await updateCall(edit.callId, body);
         onUpdated?.(card);
@@ -279,19 +259,7 @@ export default function PostCallModal({
   }
 
   return (
-    <div
-      onClick={onClose}
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 70,
-        background: 'rgba(22,19,15,.55)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 24,
-      }}
-    >
+    <div onClick={onClose} style={overlayStyle}>
       <div
         ref={dialogRef}
         role="dialog"
@@ -306,85 +274,56 @@ export default function PostCallModal({
           }
           focusTrap(e, dialogRef);
         }}
-        style={{
-          width: 520,
-          maxWidth: '100%',
-          maxHeight: 'calc(100dvh - 48px)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
-        }}
+        style={panelStyle(420)}
       >
-        {/* Header */}
-        <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 11,
-            padding: '15px 18px',
-            borderBottom: '3px solid var(--ink)',
-          }}
-        >
-          <h2
-            id={titleId}
-            style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}
-          >
-            {isEdit ? "Modifier l'appel" : 'Poster un appel'}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
-          >
-            <XIcon size={18} />
-          </button>
-        </div>
+        <ModalHeader id={titleId} title={isEdit ? "Modifier l'appel" : 'Poster un appel'} onClose={onClose} />
 
-        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '16px 18px' }}>
+        <div style={bodyStyle}>
           {/* Postes recherchés — per-role seat count (0..5, 0 = not sought; ≥1 total to submit). */}
           <div style={field}>
-            <span style={label} id="post-call-seats-label">
+            <span style={sectionLabel} id="post-call-seats-label">
               Postes recherchés
             </span>
-            <div role="group" aria-labelledby="post-call-seats-label" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {CREATOR_ROLES.map((r) => (
+            <div role="group" aria-labelledby="post-call-seats-label" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+              {(['dessinateur', 'scenariste'] as const).map((r) => (
                 <div
                   key={r}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, border: '2px solid var(--ink)', borderRadius: 8, padding: '6px 10px', background: 'var(--card)' }}
+                  className="ap-stepper"
+                  style={{ display: 'flex', alignItems: 'center', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '6px 10px', fontSize: 12 }}
                 >
-                  <span style={{ fontSize: 14, fontWeight: 700, flex: 1 }}>{ROLE_LABEL[r]}</span>
-                  <button
-                    type="button"
-                    onClick={() => setSeat(r, -1)}
-                    disabled={seats[r] <= seatFloor(r)}
-                    aria-label={`Retirer un poste ${ROLE_LABEL[r]}`}
-                    style={stepBtn(seats[r] <= seatFloor(r))}
-                  >
-                    −
-                  </button>
-                  <span aria-live="polite" style={{ minWidth: 20, textAlign: 'center', fontSize: 15, fontWeight: 700, fontFamily: 'var(--font-mono, monospace)' }}>
-                    {seats[r]}
+                  <b style={{ textTransform: 'capitalize' }}>{POST_LABEL[r]}</b>
+                  <span style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      type="button"
+                      onClick={() => setSeat(r, -1)}
+                      disabled={seats[r] <= seatFloor(r)}
+                      aria-label={`Retirer un poste ${ROLE_LABEL[r]}`}
+                      style={{ ...stepBtn, opacity: seats[r] <= seatFloor(r) ? 0.4 : 1, cursor: seats[r] <= seatFloor(r) ? 'not-allowed' : 'pointer' }}
+                    >
+                      −
+                    </button>
+                    <b aria-live="polite" style={{ minWidth: 14, textAlign: 'center' }}>
+                      {seats[r]}
+                    </b>
+                    <button
+                      type="button"
+                      onClick={() => setSeat(r, 1)}
+                      disabled={seats[r] >= CALL_MAX_SEATS_PER_ROLE}
+                      aria-label={`Ajouter un poste ${ROLE_LABEL[r]}`}
+                      style={{
+                        ...stepBtn,
+                        opacity: seats[r] >= CALL_MAX_SEATS_PER_ROLE ? 0.4 : 1,
+                        cursor: seats[r] >= CALL_MAX_SEATS_PER_ROLE ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      ＋
+                    </button>
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setSeat(r, 1)}
-                    disabled={seats[r] >= CALL_MAX_SEATS_PER_ROLE}
-                    aria-label={`Ajouter un poste ${ROLE_LABEL[r]}`}
-                    style={stepBtn(seats[r] >= CALL_MAX_SEATS_PER_ROLE)}
-                  >
-                    ＋
-                  </button>
                 </div>
               ))}
             </div>
             {errors.seats && (
-              <p role="alert" style={errText}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {errors.seats}
               </p>
             )}
@@ -393,14 +332,16 @@ export default function PostCallModal({
           {/* Optional link to one of the author's own projects. Hidden in edit mode (D13). */}
           {!isEdit && projects.length > 0 && (
             <div style={field}>
-              <label htmlFor="post-call-project" style={label}>
-                Lier à un projet <span style={{ color: 'var(--ink2)', fontWeight: 500 }}>(facultatif)</span>
+              <label htmlFor="post-call-project" style={sectionLabel}>
+                Lier à un projet{' '}
+                <span style={{ fontWeight: 400, letterSpacing: 0, textTransform: 'none' }}>(facultatif)</span>
               </label>
               <OnBrandSelect
                 id="post-call-project"
                 value={projectId}
                 onChange={(e) => setProjectId(e.target.value)}
                 aria-label="Lier à un projet"
+                style={{ background: 'var(--surface2)', fontWeight: 400 }}
               >
                 <option value="">Aucun projet lié</option>
                 {projects.map((p) => (
@@ -412,55 +353,54 @@ export default function PostCallModal({
             </div>
           )}
 
-          {/* Titre */}
           <div style={field}>
-            <label htmlFor="post-call-title-input" style={label}>
+            <label htmlFor="post-call-title-input" style={sectionLabel}>
               Titre
             </label>
             <input
               id="post-call-title-input"
+              className="ep-input"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               maxLength={120}
-              placeholder="« Lames de Brume » — récit long"
-              style={inputStyle}
+              placeholder="« Lames de Brume » récit long"
+              style={{ fontSize: 12 }}
               aria-invalid={!!errors.title}
             />
             {errors.title && (
-              <p role="alert" style={errText}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {errors.title}
               </p>
             )}
           </div>
 
-          {/* Description */}
           <div style={field}>
-            <label htmlFor="post-call-desc" style={label}>
+            <label htmlFor="post-call-desc" style={sectionLabel}>
               Description
             </label>
             <textarea
               id="post-call-desc"
+              className="ep-input"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={1000}
               rows={3}
-              placeholder="Décrivez le projet et le·la partenaire recherché·e…"
-              style={{ ...inputStyle, resize: 'vertical' }}
+              placeholder="Décrivez le projet et la personne que vous cherchez…"
+              style={{ fontSize: 12, lineHeight: 1.45, minHeight: 60, padding: 10, resize: 'vertical' }}
               aria-invalid={!!errors.description}
             />
             {errors.description && (
-              <p role="alert" style={errText}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {errors.description}
               </p>
             )}
           </div>
 
-          {/* Genres */}
           <div style={field}>
-            <span style={label} id="post-call-genres-label">
+            <span style={sectionLabel} id="post-call-genres-label">
               Genres
             </span>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
               {genres.map((g) => (
                 <GenreChip key={g} label={g} onRemove={() => removeGenre(g)} />
               ))}
@@ -474,50 +414,47 @@ export default function PostCallModal({
               />
             </div>
             {errors.genres && (
-              <p role="alert" style={errText}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {errors.genres}
               </p>
             )}
           </div>
 
-          {/* Format */}
+          {/* Format chips + the scope input under them (the redesign draws no label for it). */}
           <div style={field}>
-            <span style={label} id="post-call-format-label">
+            <span style={sectionLabel} id="post-call-format-label">
               Format
             </span>
-            <div role="group" aria-labelledby="post-call-format-label" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div role="group" aria-labelledby="post-call-format-label" style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
               {CALL_FORMATS.map((f) => (
                 <button
                   key={f}
                   type="button"
                   aria-pressed={format === f}
                   onClick={() => setFormat((cur) => (cur === f ? null : f))}
-                  style={chipStyle(format === f)}
+                  className="ap-tap"
+                  style={toggleChip(format === f)}
                 >
                   {CALL_FORMAT_LABELS[f]}
                 </button>
               ))}
             </div>
-          </div>
-
-          {/* Ampleur */}
-          <div style={field}>
-            <label htmlFor="post-call-scope" style={label}>
-              Ampleur
-            </label>
             <input
               id="post-call-scope"
+              className="ep-input"
+              aria-label="Ampleur"
               value={scope}
               onChange={(e) => setScope(e.target.value)}
               maxLength={60}
               placeholder="~120 planches"
-              style={inputStyle}
+              style={{ fontSize: 12 }}
             />
           </div>
 
           {/* Edit mode (D13): media + linked project are not editable — the contract carries no media ids. */}
+          {isEdit && editVisuals.length > 1 && <CoverPicker items={editVisuals} coverId={coverId} onPick={setCoverId} />}
           {isEdit && (
-            <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '0 0 14px' }}>
+            <p style={{ fontSize: 11, color: 'var(--muted2)', margin: 0 }}>
               Les visuels, les documents et le projet lié ne sont pas modifiables.
             </p>
           )}
@@ -525,176 +462,163 @@ export default function PostCallModal({
           {/* Visuels et documents — ONE combined box; images and PDF/text route by content-type,
               per-family caps (5 visuels, 3 documents) enforced via extraValidate. Create-only (D13). */}
           {!isEdit && (
-          <div style={field}>
-            <span style={label}>
-              Visuels et documents{' '}
-              <span style={{ color: 'var(--ink2)', fontWeight: 500 }}>
-                ({samples.length}/{CALL_MAX_SAMPLES} visuels · {documents.length}/{CALL_MAX_DOCUMENTS} documents)
+            <div style={field}>
+              <span style={sectionLabel}>
+                Visuels et documents{' '}
+                <span style={{ fontWeight: 400, letterSpacing: 0, textTransform: 'none' }}>
+                  <Parts
+                    peers
+                    items={[
+                      <>
+                        <b>
+                          {samples.length}/{CALL_MAX_SAMPLES}
+                        </b>{' '}
+                        visuels
+                      </>,
+                      <>
+                        <b>
+                          {documents.length}/{CALL_MAX_DOCUMENTS}
+                        </b>{' '}
+                        documents
+                      </>,
+                    ]}
+                  />
+                </span>
               </span>
-            </span>
 
-            {samples.length > 0 && (
-              <ul style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                {samples.map((s, i) => (
-                  <li key={s.id} style={{ position: 'relative', width: 48, height: 62, flex: 'none' }}>
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={s.thumb}
-                      alt={`Visuel d'exemple ${i + 1}`}
-                      width={48}
-                      height={62}
-                      style={{ width: 48, height: 62, objectFit: 'cover', border: '2px solid var(--ink)', borderRadius: 5, display: 'block' }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setSamples((cur) => cur.filter((x) => x.id !== s.id))}
-                      aria-label={`Retirer le visuel ${i + 1}`}
-                      style={{
-                        position: 'absolute',
-                        top: -8,
-                        right: -8,
-                        width: 22,
-                        height: 22,
-                        borderRadius: '50%',
-                        background: 'var(--card)',
-                        border: '2px solid var(--ink)',
-                        color: 'var(--ink)',
-                        cursor: 'pointer',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        padding: 0,
-                      }}
+              {(samples.length > 0 || documents.length > 0) && (
+                <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {samples.map((s, i) => (
+                    <li key={s.id} style={{ position: 'relative', width: 40, height: 52, flex: 'none' }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={s.thumb}
+                        alt={`Visuel d'exemple ${i + 1}`}
+                        width={40}
+                        height={52}
+                        style={{ width: 40, height: 52, objectFit: 'cover', border: '1px solid var(--line)', borderRadius: 4, display: 'block' }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSamples((cur) => cur.filter((x) => x.id !== s.id))}
+                        aria-label={`Retirer le visuel ${i + 1}`}
+                        style={{
+                          position: 'absolute',
+                          top: -6,
+                          right: -6,
+                          width: 18,
+                          height: 18,
+                          borderRadius: 4,
+                          background: 'var(--ink)',
+                          color: 'var(--paper)',
+                          border: 'none',
+                          padding: 0,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <XIcon size={10} />
+                      </button>
+                    </li>
+                  ))}
+                  {documents.map((d, i) => (
+                    <li
+                      key={d.id}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid var(--line)', borderRadius: 4, padding: '7px 9px', fontSize: 11, fontWeight: 700, maxWidth: 220 }}
                     >
-                      <XIcon size={12} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {documents.length > 0 && (
-              <ul style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {documents.map((d, i) => (
-                  <li key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 8, border: '2px solid var(--ink)', borderRadius: 6, padding: '6px 10px', background: 'var(--card)' }}>
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 13, fontWeight: 700, minWidth: 0 }}>
-                      <CheckIcon size={13} />
+                      <FileTextIcon size={13} style={{ color: 'var(--muted2)', flex: 'none' }} />
                       <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setDocuments((cur) => cur.filter((x) => x.id !== d.id))}
-                      aria-label={`Retirer le document ${i + 1}`}
-                      style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 2, display: 'inline-flex', flex: 'none' }}
-                    >
-                      <XIcon size={14} />
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
+                      <button
+                        type="button"
+                        onClick={() => setDocuments((cur) => cur.filter((x) => x.id !== d.id))}
+                        aria-label={`Retirer le document ${i + 1}`}
+                        style={{ background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 2, display: 'inline-flex', flex: 'none' }}
+                      >
+                        <XIcon size={12} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
 
-            {samples.length >= CALL_MAX_SAMPLES && documents.length >= CALL_MAX_DOCUMENTS ? (
-              <p style={{ fontSize: 12, color: 'var(--ink2)', margin: 0 }}>
-                Maximum {CALL_MAX_SAMPLES} visuels et {CALL_MAX_DOCUMENTS} documents.
-              </p>
-            ) : (
-              <UploadControl
-                key={`${samples.length}-${documents.length}`}
-                kind="call_sample"
-                documentKind="call_document"
-                label="Ajouter un fichier"
-                onUploaded={(m: MediaResponse, filename?: string) => {
-                  if (m.kind === 'call_document') {
-                    setDocuments((cur) => [...cur, { id: m.id, name: filename ?? 'Document' }]);
-                  } else {
-                    setSamples((cur) => [...cur, { id: m.id, thumb: (m.variants as MediaVariants).thumb }]);
+              {samples.length >= CALL_MAX_SAMPLES && documents.length >= CALL_MAX_DOCUMENTS ? (
+                <p style={{ fontSize: 11, color: 'var(--muted2)', margin: 0 }}>
+                  Maximum {CALL_MAX_SAMPLES} visuels et {CALL_MAX_DOCUMENTS} documents.
+                </p>
+              ) : (
+                <UploadControl
+                  key={`${samples.length}-${documents.length}`}
+                  kind="call_sample"
+                  documentKind="call_document"
+                  label="Ajouter un fichier"
+                  hideLabel
+                  onUploaded={(m: MediaResponse, filename?: string) => {
+                    if (m.kind === 'call_document') {
+                      setDocuments((cur) => [...cur, { id: m.id, name: filename ?? 'Document' }]);
+                    } else {
+                      setSamples((cur) => [...cur, { id: m.id, thumb: (m.variants as MediaVariants).thumb }]);
+                    }
+                  }}
+                  extraValidate={(file) =>
+                    isDocumentType(file.type)
+                      ? documents.length >= CALL_MAX_DOCUMENTS
+                        ? `Maximum ${CALL_MAX_DOCUMENTS} documents.`
+                        : null
+                      : samples.length >= CALL_MAX_SAMPLES
+                        ? `Maximum ${CALL_MAX_SAMPLES} visuels.`
+                        : null
                   }
-                }}
-                extraValidate={(file) =>
-                  isDocumentType(file.type)
-                    ? documents.length >= CALL_MAX_DOCUMENTS
-                      ? `Maximum ${CALL_MAX_DOCUMENTS} documents.`
-                      : null
-                    : samples.length >= CALL_MAX_SAMPLES
-                      ? `Maximum ${CALL_MAX_SAMPLES} visuels.`
-                      : null
-                }
-              />
-            )}
-          </div>
+                />
+              )}
+            </div>
+          )}
+          {!isEdit && samples.length > 1 && (
+            <CoverPicker
+              items={samples}
+              coverId={samples[0]!.id}
+              onPick={(id) => setSamples((cur) => [cur.find((x) => x.id === id)!, ...cur.filter((x) => x.id !== id)])}
+            />
           )}
 
-          {/* Date de clôture */}
           <div style={field}>
-            <label htmlFor="post-call-deadline" style={label}>
-              Date de clôture
+            <label htmlFor="post-call-deadline" style={sectionLabel}>
+              Clôture
             </label>
             <input
               id="post-call-deadline"
               type="date"
+              className="ep-input"
               value={deadline}
               min={tomorrowISO()}
               onChange={(e) => setDeadline(e.target.value)}
-              style={{ ...inputStyle, width: 'auto' }}
+              style={{ fontSize: 12 }}
               aria-invalid={!!errors.deadline}
             />
             {errors.deadline && (
-              <p role="alert" style={errText}>
+              <p role="alert" style={{ ...errText, margin: 0 }}>
                 {errors.deadline}
               </p>
             )}
           </div>
 
           {serverError && (
-            <p role="alert" style={{ ...errText, marginTop: 0 }}>
+            <p role="alert" style={{ ...errText, margin: 0 }}>
               {serverError}
             </p>
           )}
         </div>
 
-        {/* Footer */}
-        <div
-          style={{
-            flex: 'none',
-            display: 'flex',
-            justifyContent: 'flex-end',
-            gap: 10,
-            padding: '14px 18px',
-            borderTop: '3px solid var(--ink)',
-            background: 'var(--paper)',
-          }}
-        >
+        <div style={footerStyle}>
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
             Annuler
           </button>
-          <button
-            type="button"
-            onClick={() => void handleSubmit()}
-            disabled={pending}
-            className="ep-btn-primary"
-            style={{
-              ...footerBtn,
-              opacity: pending ? 0.6 : 1,
-            }}
-          >
-            {isEdit
-              ? pending
-                ? 'Enregistrement…'
-                : 'Enregistrer'
-              : pending
-                ? 'Publication…'
-                : "Publier l'appel"}
+          <button type="button" onClick={() => void handleSubmit()} disabled={pending} className="ep-btn-primary" style={footerBtn}>
+            {isEdit ? (pending ? 'Enregistrement…' : 'Enregistrer') : pending ? 'Publication…' : "Publier l'appel"}
           </button>
         </div>
       </div>
     </div>
   );
 }
-
-const errText: React.CSSProperties = {
-  fontSize: 13,
-  color: 'var(--accent)',
-  fontWeight: 700,
-  margin: '8px 0 0',
-};

@@ -1,12 +1,10 @@
-// DR-5 FE-9 — "Toutes les illustrations" results grid + loading/empty/error states.
-// Replica of prototype GALERIE lines 630-645: auto-fill grid, minmax(210px,1fr), gap 16.
-// Ponytail: the prototype's "masonry" is this uniform-height CSS auto-fill grid, no JS masonry lib.
+// DR-5 FE-9 — results grid + loading/empty/error states. Redesign P6: 6 columns at 1280, gap 14
+// (reflows 4 → 3 → 2 in galerie.css). Ponytail: uniform square tiles — the card DTO carries no
+// image dimensions, so the redesign's mixed 3:4 / 1:1 placeholders can't be honoured per image.
 import type { GalleryCategoryKey, GalleryIllustrationCard } from '@encre-et-plume/shared';
 import GalleryCard from './GalleryCard';
 
 export type GalleryGridState = 'loading' | 'empty' | 'error' | 'ready';
-
-const GRID_STYLE = { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 16 } as const;
 
 export default function GalleryGrid({
   state,
@@ -25,9 +23,9 @@ export default function GalleryGrid({
 }) {
   if (state === 'loading') {
     return (
-      <div role="status" aria-label="Chargement de la galerie…" className="ep-skeleton-delayed" style={GRID_STYLE}>
+      <div role="status" aria-label="Chargement de la galerie…" className="ep-skeleton-delayed ep-gal-grid">
         {Array.from({ length: 12 }).map((_, i) => (
-          <div key={i} style={{ height: 230, border: '3px solid var(--tone)', background: 'var(--tone)', borderRadius: 8, opacity: 0.5 }} />
+          <div key={i} style={{ aspectRatio: '1', background: 'var(--chip)', borderRadius: 4, opacity: 0.5 }} />
         ))}
       </div>
     );
@@ -36,21 +34,10 @@ export default function GalleryGrid({
   if (state === 'error') {
     return (
       <div role="alert" style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
           Impossible de charger la galerie. Veuillez réessayer.
         </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="ep-btn-primary"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '8px 16px',
-            cursor: 'pointer',
-          }}
-        >
+        <button type="button" onClick={onRetry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>
@@ -60,21 +47,10 @@ export default function GalleryGrid({
   if (state === 'empty' || items.length === 0) {
     return (
       <div style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 12 }}>
+        <p style={{ color: 'var(--muted)', fontSize: 14, marginBottom: 12 }}>
           {category ? 'Aucune illustration dans cette catégorie.' : 'Aucune illustration pour le moment.'}
         </p>
-        <button
-          type="button"
-          onClick={onReset}
-          className="ep-btn-dark"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '8px 16px',
-            cursor: 'pointer',
-          }}
-        >
+        <button type="button" onClick={onReset} className="ep-btn-dark">
           Tout voir
         </button>
       </div>
@@ -82,7 +58,7 @@ export default function GalleryGrid({
   }
 
   return (
-    <div style={GRID_STYLE} className="ep-gallery-grid">
+    <div className="ep-gal-grid">
       {items.map((item) => (
         <GalleryCard key={item.id} illustration={item} onQuickPreview={onQuickPreview} />
       ))}

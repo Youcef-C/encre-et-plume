@@ -95,7 +95,7 @@ const detail = {
   license: '© Tous droits réservés',
   likeCount: 3400,
   publishedAt: '2026-06-12T00:00:00.000Z',
-  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'Dessinateur·rice', city: 'Lyon', avatar: null },
+  artist: { id: 'a1', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'Dessin', city: 'Lyon', avatar: null },
 };
 
 const onibiOnly = [
@@ -141,8 +141,8 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
 
     await expect(page).toHaveURL('/decouvrir?genre=seinen');
     await expect(page.getByRole('button', { name: 'Retirer le filtre Seinen' })).toBeVisible();
-    await expect(page.locator('.ep-catalog-grid').getByText('Lames de Brume')).toBeVisible();
-    await expect(page.locator('.ep-catalog-grid').getByText('Néon Sutra')).not.toBeVisible();
+    await expect(page.locator('.ep-decouvrir-results').getByText('Lames de Brume')).toBeVisible();
+    await expect(page.locator('.ep-decouvrir-results').getByText('Néon Sutra')).not.toBeVisible();
   });
 
   test('2. clicking a genre chip on an illustration opens Galerie filtered to that genre', async ({ page, request }) => {
@@ -181,8 +181,9 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
     await page.goto('/galerie');
     await expect(page.getByText('Couverture · Néon Sutra')).toBeVisible();
 
-    const tagInput = page.getByLabel('#hashtag…');
-    await tagInput.fill('encre');
+    // Redesign P6: a `#tag` typed in the single "Titre, artiste, tag…" box commits on Enter.
+    const tagInput = page.getByLabel('Titre, artiste, tag…');
+    await tagInput.fill('#encre');
     await tagInput.press('Enter');
 
     await expect(page).toHaveURL(/tags=encre/, { timeout: 2000 });
@@ -190,7 +191,7 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
     await expect(page.getByText('Lames de Brume — Ch.2')).toBeVisible();
   });
 
-  test('5. an active search overrides the "Tendances cette semaine" feature with a "Résultats" heading', async ({ page }) => {
+  test('5. an active search overrides the "Tendance cette semaine" band with a "Résultats" heading', async ({ page }) => {
     await mockIllustrationAndGalleryFeeds(page);
     // Non-empty trending (last-registered route wins) so the feature would render when NOT searching.
     await page.route(`${API}/illustrations/trending`, (route) =>
@@ -203,21 +204,21 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
     );
 
     await page.goto('/galerie');
-    await expect(page.getByText('Tendances cette semaine', { exact: true })).toBeVisible();
-    await expect(page.getByText('Toutes les illustrations', { exact: true })).toBeVisible();
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toBeVisible();
+    // Redesign P6: the default grid carries no heading at all.
+    await expect(page.getByText(/^Résultats pour/)).toHaveCount(0);
 
-    const tagInput = page.getByLabel('#hashtag…');
-    await tagInput.fill('encre');
+    const tagInput = page.getByLabel('Titre, artiste, tag…');
+    await tagInput.fill('#encre');
     await tagInput.press('Enter');
     await expect(page).toHaveURL(/tags=encre/, { timeout: 2000 });
 
     // Trending is gone; the grid is relabelled "Résultats pour <search>".
     await expect(page.getByText('Résultats pour #encre', { exact: true })).toBeVisible();
-    await expect(page.getByText('Tendances cette semaine', { exact: true })).toHaveCount(0);
-    await expect(page.getByText('Toutes les illustrations', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toHaveCount(0);
   });
 
-  test('6. a category or a changed sort also overrides Tendances with a named Résultats heading', async ({ page }) => {
+  test('6. a category or a changed sort also overrides the trending band with a named Résultats heading', async ({ page }) => {
     await mockIllustrationAndGalleryFeeds(page);
     await page.route(`${API}/illustrations/trending`, (route) =>
       route.fulfill({
@@ -230,16 +231,16 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
 
     // Category chip → "Résultats pour Couvertures", trending hidden.
     await page.goto('/galerie');
-    await expect(page.getByText('Tendances cette semaine', { exact: true })).toBeVisible();
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Couvertures' }).click();
     await expect(page).toHaveURL(/category=couvertures/);
     await expect(page.getByText('Résultats pour Couvertures', { exact: true })).toBeVisible();
-    await expect(page.getByText('Tendances cette semaine', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toHaveCount(0);
 
     // A pure sort change also overrides → "Résultats pour Populaires".
     await page.goto('/galerie?tri=populaires');
     await expect(page.getByText('Résultats pour Populaires', { exact: true })).toBeVisible();
-    await expect(page.getByText('Tendances cette semaine', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Tendance cette semaine', { exact: true })).toHaveCount(0);
   });
 
   test('3b. at 375px, the hashtag chip is clickable and wraps without overflow', async ({ page, request }) => {

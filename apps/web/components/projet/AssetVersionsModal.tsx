@@ -9,6 +9,7 @@ import type { AssetItem, AssetVersionItem } from '@encre-et-plume/shared';
 import { getAssetVersions, addAssetVersion, setAssetActiveVersion } from '../../lib/api';
 import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { XIcon } from '../icons';
+import Parts from '../Parts';
 
 export interface AssetVersionsModalProps {
   slug: string;
@@ -136,13 +137,13 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, onCl
               {versions.map((v) => (
                 <li
                   key={v.version}
-                  style={{ display: 'flex', gap: 10, border: '2px solid var(--ink)', borderRadius: 8, padding: '10px 12px' }}
+                  style={{ display: 'flex', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}
                 >
                   <span style={versionBadge}>v{v.version}</span>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, color: 'var(--ink)' }}>{v.note || '—'}</div>
+                    <div style={{ fontSize: 13, color: 'var(--ink)' }}>{v.note || 'Sans note'}</div>
                     <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
-                      {v.authorName} · {dateFr(v.createdAt)}
+                      <Parts items={[v.authorName, dateFr(v.createdAt)]} />
                     </div>
                   </div>
                   {v.active ? (
@@ -191,7 +192,7 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, onCl
             style={{ display: 'none' }}
           />
           {phase.kind === 'error' && (
-            <div role="alert" style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700 }}>
+            <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>
               {phase.message}
             </div>
           )}
@@ -235,9 +236,9 @@ const panel: React.CSSProperties = {
   maxWidth: '100%',
   maxHeight: '88vh',
   background: 'var(--card)',
-  border: '3px solid var(--ink)',
-  borderRadius: 12,
-  boxShadow: '7px 7px 0 var(--shadow)',
+  border: '1px solid var(--line)',
+  borderRadius: 4,
+  boxShadow: 'none',
   overflow: 'hidden',
   boxSizing: 'border-box',
   display: 'flex',
@@ -250,7 +251,7 @@ const header: React.CSSProperties = {
   alignItems: 'center',
   gap: 6,
   padding: '15px 18px',
-  borderBottom: '3px solid var(--ink)',
+  borderBottom: '1px solid var(--line)',
 };
 
 const footer: React.CSSProperties = {
@@ -259,7 +260,7 @@ const footer: React.CSSProperties = {
   flexDirection: 'column',
   gap: 8,
   padding: '14px 18px',
-  borderTop: '3px solid var(--ink)',
+  borderTop: '1px solid var(--line)',
   background: 'var(--paper)',
 };
 
@@ -269,8 +270,8 @@ const versionBadge: React.CSSProperties = {
   fontSize: 12,
   fontWeight: 700,
   fontFamily: 'var(--font-mono, monospace)',
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '2px 8px',
   background: 'var(--card)',
 };
@@ -280,8 +281,8 @@ const activeBadge: React.CSSProperties = {
   alignSelf: 'flex-start',
   fontSize: 11,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 5,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '2px 8px',
   background: 'var(--accent-soft)',
   color: 'var(--ink)',
@@ -293,8 +294,8 @@ const makeActiveBtn: React.CSSProperties = {
   alignSelf: 'flex-start',
   fontSize: 12,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '5px 10px',
   cursor: 'pointer',
   fontFamily: 'inherit',
@@ -302,8 +303,8 @@ const makeActiveBtn: React.CSSProperties = {
 };
 
 const noteInput: React.CSSProperties = {
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   background: 'var(--card)',
   color: 'var(--ink)',
   padding: '9px 12px',
@@ -317,11 +318,11 @@ const primaryBtn: React.CSSProperties = {
   alignSelf: 'flex-start',
   fontSize: 14,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '9px 16px',
   cursor: 'pointer',
-  boxShadow: '2px 2px 0 var(--shadow)',
+  boxShadow: 'none',
   fontFamily: 'inherit',
   minHeight: 44,
 };
@@ -339,7 +340,7 @@ const closeBtn: React.CSSProperties = {
 const linkBtn: React.CSSProperties = {
   border: 'none',
   background: 'transparent',
-  color: 'var(--accent)',
+  color: 'var(--red-text)',
   fontWeight: 700,
   cursor: 'pointer',
   fontFamily: 'inherit',

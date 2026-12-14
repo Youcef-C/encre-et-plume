@@ -1,13 +1,19 @@
 'use client';
 
 // F-13: CNIL-compliant cookie banner.
-// - Fixed bottom sheet, non-focus-stealing (aria-modal="false"), keyboard-reachable.
+// - Fixed bottom bar, non-focus-stealing (aria-modal="false"), keyboard-reachable.
 // - Equal prominence: accept/refuse same class; Personnaliser for granular control.
 // - Never covers the full mobile viewport.
+// P14 redesign (« bannière de consentement en bas de page »): the near-black bar (--bar in both
+// themes), text left, Personnaliser / Tout refuser / Tout accepter right. Deviations kept on purpose:
+// « Tout refuser » keeps the SAME red class as « Tout accepter » (CNIL equal prominence — the drawing
+// outlines it), and the copy stays the current text (the drawn one presents audience measurement as
+// consent-based, which F-23 made false: it is cookieless and exempt).
 
 import { useState } from 'react';
 import { useCookieConsent } from '../lib/cookie-consent';
 import OnBrandCheckbox from './form/OnBrandCheckbox';
+import './CookieBanner.css';
 
 export default function CookieBanner() {
   const { isOpen, save } = useCookieConsent();
@@ -23,112 +29,62 @@ export default function CookieBanner() {
   const saveCustom = () => save({ audience: false, thirdParty });
 
   return (
-    <div
-      role="dialog"
-      aria-modal="false"
-      aria-label="Gestion des cookies"
-      style={{
-        position: 'fixed',
-        bottom: 0,
-        left: 0,
-        right: 0,
-        zIndex: 50,
-        background: 'var(--card)',
-        borderTop: '3px solid var(--border)',
-        boxShadow: '0 -4px 0 var(--shadow)',
-        padding: '20px 24px',
-        maxHeight: '50vh',
-        overflowY: 'auto',
-      }}
-    >
-      <div
-        style={{
-          maxWidth: 760,
-          margin: '0 auto',
-        }}
-      >
-        <p
-          style={{
-            margin: '0 0 16px',
-            fontSize: 14,
-            color: 'var(--ink)',
-            lineHeight: 1.5,
-          }}
-        >
-          Encre &amp; Plume utilise des cookies pour améliorer votre expérience.
-          Les cookies essentiels sont nécessaires au fonctionnement du site.
+    <div role="dialog" aria-modal="false" aria-label="Gestion des cookies" className="ep-cookiebar">
+      <div className="ep-cookiebar-row">
+        <p className="ep-cookiebar-text">
+          Encre &amp; Plume utilise des cookies pour améliorer votre expérience.{' '}
+          <b>Les cookies essentiels sont nécessaires au fonctionnement du site.</b>
         </p>
 
-        {/* Personalize panel */}
-        {showPanel && (
-          <div
-            style={{
-              background: 'var(--paper)',
-              border: '2px solid var(--border)',
-              borderRadius: 8,
-              padding: '16px',
-              marginBottom: 16,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 12,
-            }}
-          >
-            {/* Essentiels — always on */}
-            <OnBrandCheckbox
-              checked
-              disabled
-              aria-label="Essentiels"
-              label={
-                <>
-                  <span style={{ fontWeight: 700 }}>Essentiels</span>
-                  <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--ink2)', marginLeft: 8 }}>
-                    — toujours actifs
-                  </span>
-                </>
-              }
-            />
-
-            {/* Contenus tiers */}
-            <OnBrandCheckbox
-              checked={thirdParty}
-              onChange={(e) => setThirdParty(e.target.checked)}
-              label="Contenus tiers"
-            />
-
-            <button
-              onClick={saveCustom}
-              className="ep-btn-secondary"
-              style={{ alignSelf: 'flex-start', fontSize: 14, padding: '9px 18px', marginTop: 4 }}
-            >
-              Enregistrer mes choix
-            </button>
-          </div>
-        )}
-
         {/* Action buttons — equal prominence (same className) */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 10,
-            alignItems: 'center',
-          }}
-        >
-          <button onClick={acceptAll} className="ep-btn-primary" style={{ minHeight: 44, fontSize: 14 }}>
-            Tout accepter
-          </button>
-          <button onClick={refuseAll} className="ep-btn-primary" style={{ minHeight: 44, fontSize: 14 }}>
-            Tout refuser
-          </button>
+        <div className="ep-cookiebar-actions">
           <button
+            type="button"
             onClick={() => setShowPanel((v) => !v)}
-            className="ep-btn-secondary"
-            style={{ minHeight: 44, fontSize: 14 }}
+            aria-expanded={showPanel}
+            className="ep-cookiebar-ghost"
           >
             Personnaliser
           </button>
+          <button type="button" onClick={refuseAll} className="ep-btn-primary">
+            Tout refuser
+          </button>
+          <button type="button" onClick={acceptAll} className="ep-btn-primary">
+            Tout accepter
+          </button>
         </div>
       </div>
+
+      {/* Personalize panel — a light card inside the bar so the shared controls read in both themes. */}
+      {showPanel && (
+        <div className="ep-cookiebar-panel">
+          {/* Essentiels — always on */}
+          <OnBrandCheckbox
+            checked
+            disabled
+            aria-label="Essentiels"
+            label={
+              <>
+                <span style={{ fontWeight: 700 }}>Essentiels</span>
+                <span style={{ fontSize: 12, fontWeight: 400, color: 'var(--muted)', marginLeft: 8 }}>
+                  toujours actifs
+                </span>
+              </>
+            }
+          />
+
+          {/* Contenus tiers */}
+          <OnBrandCheckbox
+            checked={thirdParty}
+            onChange={(e) => setThirdParty(e.target.checked)}
+            label="Contenus tiers"
+          />
+
+          <button type="button" onClick={saveCustom} className="ep-btn-secondary" style={{ alignSelf: 'flex-start' }}>
+            Enregistrer mes choix
+          </button>
+        </div>
+      )}
     </div>
   );
 }

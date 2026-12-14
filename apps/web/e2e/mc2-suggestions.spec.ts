@@ -26,20 +26,21 @@ async function login(page: Page, email: string) {
   await expect(page).toHaveURL('/', { timeout: 10_000 });
 }
 
-const aside = (page: Page) => page.getByRole('complementary', { name: 'Suggestions — par affinité de style & genre' });
+const aside = (page: Page) => page.getByRole('complementary', { name: 'Suggestions par affinité de style & genre' });
 
 test.describe('MC-2 Suggestions aside — signed in (dr1-camille-roux)', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, CAMILLE_EMAIL);
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
   });
 
   test('MC2-E1: aside renders title/subtitle and Théo M. tops the ranking with score + reason', async ({ page }) => {
     const panel = aside(page);
     await expect(panel).toBeVisible();
     await expect(panel.getByText('Suggestions', { exact: true })).toBeVisible();
-    await expect(panel.getByText('par affinité de style & genre')).toBeVisible();
+    // Redesign P4 subtitle (the aria-label keeps the story's panel name).
+    await expect(panel.getByText("D'après vos genres et votre rythme")).toBeVisible();
 
     const cards = panel.locator('li');
     await expect(cards.first()).toBeVisible();
@@ -50,7 +51,7 @@ test.describe('MC-2 Suggestions aside — signed in (dr1-camille-roux)', () => {
     await expect(topCard.getByText('Théo M.', { exact: true })).toBeVisible();
     await expect(topCard.getByText('75%')).toBeVisible();
     await expect(topCard.getByText('même genre · rythme compatible')).toBeVisible();
-    await expect(topCard.getByText('Dessinateur·rice · Seinen')).toBeVisible();
+    await expect(topCard.getByText('Dessin Seinen')).toBeVisible();
 
     // Every card shows a percentage + non-empty reason line (generic shape, resilient to reseed drift).
     // Score text includes an sr-only "affinité " prefix in the same element — match the digits+% substring.
@@ -76,7 +77,7 @@ test.describe('MC-2 Suggestions aside — signed in (dr1-camille-roux)', () => {
     await expect(page.getByRole('dialog', { name: /Inviter Théo M\./ })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible();
   });
 
   test('MC2-E4: affinity percentage is announced with context (sr-only "affinité" prefix)', async ({ page }) => {
@@ -90,7 +91,7 @@ test('MC2-E5: sparse-profile viewer sees the "Complétez votre profil…" empty 
 }) => {
   await login(page, SPARSE_EMAIL);
   await page.goto('/trouver');
-  await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
 
   await expect(
     aside(page).getByText('Complétez votre profil pour recevoir des suggestions.'),
@@ -110,7 +111,7 @@ test.describe('MC-2 responsive', () => {
   test('MC2-E6a: 375px — aside stacks full-width below the grid, no horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 900 });
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
     await expect(aside(page)).toBeVisible({ timeout: 10_000 });
 
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
@@ -127,19 +128,19 @@ test.describe('MC-2 responsive', () => {
   test('MC2-E6b: 768px — aside stacks full-width below the grid, no horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 768, height: 1024 });
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
     await expect(aside(page)).toBeVisible({ timeout: 10_000 });
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);
   });
 
-  test('MC2-E6c: 1280px — aside is a fixed 264px right column, no horizontal overflow', async ({ page }) => {
+  test('MC2-E6c: 1280px — aside is a fixed 256px right column (redesign P4), no horizontal overflow', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto('/trouver');
-    await expect(page.getByRole('heading', { name: 'Trouver un·e partenaire' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('heading', { name: 'Trouver des partenaires' })).toBeVisible({ timeout: 10_000 });
     const asideBox = await aside(page).boundingBox();
     expect(asideBox).toBeTruthy();
-    expect(Math.round(asideBox!.width)).toBe(264);
+    expect(Math.round(asideBox!.width)).toBe(256);
 
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);

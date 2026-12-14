@@ -208,7 +208,7 @@ export class CorrectionsService {
     assertCanCorrect(page, accountId);
 
     if (correction.authorId !== accountId && correction.assigneeId !== accountId) {
-      throw new ForbiddenException("Réservé à l'auteur·rice ou à la personne assignée");
+      throw new ForbiddenException("Réservé à la personne qui a fait la demande ou à la personne assignée");
     }
 
     const data: Record<string, unknown> = {};
@@ -262,7 +262,7 @@ export class CorrectionsService {
     const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage;
     assertCanCorrect(page, accountId);
     // Filer only — the whole point of the loop is that the resolver cannot close it alone.
-    if (correction.authorId !== accountId) throw new ForbiddenException("Seul·e l'auteur·rice de la demande peut vérifier");
+    if (correction.authorId !== accountId) throw new ForbiddenException("Seule la personne qui a fait la demande peut vérifier");
     if (correction.status !== 'corrige') throw new ConflictException("La correction n'est pas marquée corrigée");
     if (correction.verifiedAt) return this.toDto(correction); // idempotent
 
@@ -300,7 +300,7 @@ export class CorrectionsService {
     if (!correction) throw new NotFoundException('Demande introuvable');
     const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage; // membership gate
     assertCanCorrect(page, accountId); // CS-10 — same gate as create/updateStatus/validate
-    if (correction.authorId !== accountId) throw new ForbiddenException("Seul·e l'auteur·rice peut supprimer cette demande");
+    if (correction.authorId !== accountId) throw new ForbiddenException("Seule la personne qui a fait la demande peut la supprimer");
     // Fb-2 — a scenario correction is a tagged comment: delete the COMMENT (the DB cascade removes this
     // correction) and fan the deletion out to open editors. Legacy comment-less rows delete directly.
     if (correction.commentId) {
@@ -347,7 +347,7 @@ export class CorrectionsService {
     if (unresolved > 0) throw new ConflictException({ message: 'Corrections non résolues', unresolved });
 
     await this.prisma.page.update({ where: { id: pageId }, data: { stage: 'propre' } });
-    await this.notifyMembers(page, accountId, `Corrections validées — « ${page.title} » passe en Propre`);
+    await this.notifyMembers(page, accountId, `Corrections validées : « ${page.title} » passe en Propre`);
     return { stage: 'propre' };
   }
 
@@ -362,13 +362,20 @@ export class CorrectionsService {
     const links = (await this.prisma.assetPageLink.findMany({
       where: { pageId },
       orderBy: { createdAt: 'asc' },
-      select: { asset: { select: { id: true, filename: true, type: true, currentVersion: true } } },
-    })) as unknown as { asset: { id: string; filename: string; type: string; currentVersion: number } }[];
+      select: { asset: { select: { id: true, filename: true, type: true, currentVersion: true, kind: true } } },
+    })) as unknown as { asset: { id: string; filename: string; type: string; currentVersion: number; kind?: string | null } }[];
 
     const files: ReviewFileItem[] = links
       .map((l) => l.asset)
       .filter((a) => surfaceOf(a.type) !== null)
-      .map((a) => ({ assetId: a.id, filename: a.filename, type: a.type, surface: surfaceOf(a.type)!, currentVersion: a.currentVersion }));
+      .map((a) => ({
+        assetId: a.id,
+        filename: a.filename,
+        type: a.type,
+        surface: surfaceOf(a.type)!,
+        currentVersion: a.currentVersion,
+        kind: (a.kind ?? null) as ReviewFileItem['kind'],
+      }));
 
     const corrections = await this.list(accountId, pageId, {});
     const base: Omit<ReviewPayload, 'selected'> = {
@@ -445,7 +452,7 @@ export class CorrectionsService {
       const open = (await this.prisma.correction.findMany({ where: { assetId, ...OPEN_CORRECTION_STATUS }, select: { authorId: true } })) as { authorId: string }[];
       const recipients = new Set(open.map((c) => c.authorId));
       recipients.delete(actorId);
-      await this.notifyUsers([...recipients], actorId, asset.projectId, `Nouvelle version de ${asset.filename} — corrections en attente`);
+      await this.notifyUsers([...recipients], actorId, asset.projectId, `Nouvelle version de ${asset.filename}, corrections en attente`);
     } catch (e) {
       this.logger.error(`CS-5 notifyNewVersion failed for asset ${assetId}: ${(e as Error).message}`);
     }

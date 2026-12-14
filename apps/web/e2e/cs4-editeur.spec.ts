@@ -59,30 +59,52 @@ async function createProject(page: Page, title: string): Promise<string> {
   return page.url().split('/projet/')[1];
 }
 
-/**
- * R2-1 (CS-7): a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES
- * the board (no « ＋ Ajouter une carte » at all), so create one before adding cards.
- */
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
+/** The project slug of the Studio route the page is on. */
+function slugOf(page: Page): string {
+  return page.url().split('/projet/')[1]!.split(/[/?#]/)[0]!;
 }
 
+type WsPage = { id: string; title: string; fileTags: string[]; linkedFiles: { type: string; version: number }[] };
+async function workspace(page: Page, slug = slugOf(page)): Promise<{ chapters: { id: string }[]; pages: WsPage[] }> {
+  const res = await page.request.get(`${API}/projects/${encodeURIComponent(slug)}`);
+  expect(res.ok()).toBeTruthy();
+  return res.json();
+}
+
+/**
+ * Studio rework: the CS-2 kanban (and its « ＋ Ajouter une carte ») is gone — the chemin de fer
+ * replaced it. Planches are created through the same API the Planches tab uses (a chapter first, R2-1),
+ * then the Studio is reloaded so its one workspace fetch sees them.
+ */
 async function addCard(page: Page, index = 1): Promise<string> {
   const title = `Page ${index}`;
-  await ensureChapter(page);
-  const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-  await expect(scenarioCol.getByText(title, { exact: true })).toBeVisible({ timeout: 5_000 });
+  const slug = slugOf(page);
+  let { chapters } = await workspace(page, slug);
+  if (chapters.length === 0) {
+    const ch = await page.request.post(`${API}/projects/${encodeURIComponent(slug)}/chapters`, { data: {} });
+    expect(ch.ok()).toBeTruthy();
+    chapters = [await ch.json()];
+  }
+  const res = await page.request.post(`${API}/projects/${encodeURIComponent(slug)}/pages`, { data: { chapterId: chapters[0]!.id, title } });
+  expect(res.ok()).toBeTruthy();
+  await page.reload();
   return title;
 }
 
-function kanbanCard(page: Page, title: string) {
-  return page.locator('div[draggable="true"]').filter({ hasText: title });
+async function wsPage(page: Page, title: string, slug = slugOf(page)): Promise<WsPage> {
+  const found = (await workspace(page, slug)).pages.find((p) => p.title === title);
+  expect(found, `planche ${title}`).toBeTruthy();
+  return found!;
+}
+
+/** « Cases · planche NN » — the planche's scenario editor (Studio 2B), opened by URL. */
+async function editorHref(page: Page, title: string, slug = slugOf(page)): Promise<string> {
+  return `/projet/${slug}/editeur/${(await wsPage(page, title, slug)).id}`;
+}
+async function openEditor(page: Page, title: string) {
+  const slug = slugOf(page);
+  await page.goto(await editorHref(page, title, slug));
+  await expect(page.getByRole('group', { name: 'Document' })).toBeVisible({ timeout: 10_000 });
 }
 
 function caseBlock(page: Page, no: number) {
@@ -95,7 +117,7 @@ function caseBlock(page: Page, no: number) {
 // div instead of the comment card, silently losing the sibling "case N" / quote / "voir dans le texte"
 // markup the test actually wants to assert on.
 function commentItem(page: Page, text: string) {
-  return page.locator('aside .ep-comments-scroll > div').filter({ hasText: text }).last();
+  return page.getByRole('complementary', { name: 'Commentaires' }).locator('.ep-comments-scroll > div').filter({ hasText: text }).last();
 }
 
 // R2-8 (critical author-identity regression) — the bold `<b>{authorName}</b>` element inside a
@@ -123,10 +145,16 @@ async function typeIntoCase(page: Page, no: number, text: string) {
 // the header to settle back on « Enregistré ». Nothing is pressed and nothing steals editor focus.
 async function saveDoc(page: Page) {
   await page.waitForResponse(
-    (r) => r.request().method() === 'PATCH' && /\/pages\/[^/]+\/document/.test(r.url()) && r.ok(),
+    (r) => r.request().method() === 'PATCH' && /\/(pages\/[^/]+\/document|chapters\/[^/]+\/scenario)/.test(r.url()) && r.ok(),
     { timeout: 20_000 },
   );
   await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 10_000 });
+}
+
+/** « Scénario · chapitre N » — the chapter's continuous scenario (Studio tab « Scénario du chapitre »). */
+async function openChapterScenario(page: Page) {
+  await page.goto(`/projet/${slugOf(page)}?tab=scenario`);
+  await expect(page.getByRole('group', { name: 'Document' })).toBeVisible({ timeout: 10_000 });
 }
 
 // The toolbar's version-switcher combobox (`aria-label="Version affichée"`, e.g. "v1") — a bare
@@ -149,20 +177,26 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     await page.close();
   });
 
-  test('CS4-E1: kanban ✎ opens the editor on a card with no scenario — shell replica, blank CASE 1, toolbar, disabled comment', async ({ page }) => {
+  test('CS4-E1: « Scénario de la planche » opens the 2B editor on a planche with no scenario — document bar, blank CASE 1, toolbar, disabled comment', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
 
-    const card = kanbanCard(page, 'Page 1');
-    await card.getByRole('link', { name: 'Éditer le scénario' }).click();
+    // Studio 1B entry point: right-click the vignette › « Scénario de la planche ».
+    await page.getByRole('link', { name: /^Planche 01/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Scénario de la planche/ }).click();
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
-    // Header replica: back link, project title, Partager. (Presence count is asserted separately in
-    // CS4-E1b — a known bug inflates it for a single connected user, see the qa-report.)
-    await expect(page.getByRole('link', { name: '‹ Projet' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('button', { name: 'Partager' })).toBeVisible();
+    // 2B document bar (the Studio bar + tab row come from the layout): the mode switch, the save-version
+    // action and the ⋯ menu (Comparer · Ouvrir un fichier · Copier le lien).
+    const doc = page.getByRole('group', { name: 'Document' });
+    await expect(doc.getByRole('link', { name: /Scénario · chapitre 1/ })).toBeVisible({ timeout: 10_000 });
+    await expect(doc.getByText('Cases · planche 01')).toHaveAttribute('aria-current', 'page');
+    await page.getByRole('button', { name: 'Plus d’actions' }).click();
+    await expect(page.getByRole('menuitem', { name: 'Ouvrir un fichier…' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Copier le lien' })).toBeVisible();
+    await page.keyboard.press('Escape');
 
-    // Toolbar: Style ▾ / B / I / U / align / • Liste / Ouvrir un fichier ▾ — no version chip yet
+    // Toolbar: ↶ ↷ · Style ▾ · B I U · lists · ＋ Ajouter une case · Rechercher — no version chip yet
     // (not materialized) and comments disabled until the first save.
     const toolbar = page.getByRole('toolbar', { name: 'Mise en forme' });
     await expect(toolbar.getByRole('button', { name: 'Style ▾' })).toBeVisible();
@@ -170,7 +204,8 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     await expect(toolbar.getByRole('button', { name: 'Italique' })).toBeVisible();
     await expect(toolbar.getByRole('button', { name: 'Souligné' })).toBeVisible();
     await expect(toolbar.getByRole('button', { name: 'Liste à puces' })).toBeVisible();
-    await expect(toolbar.getByRole('button', { name: /Ouvrir un fichier/ })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: '＋ Ajouter une case' })).toBeVisible();
+    await expect(toolbar.getByRole('button', { name: 'Rechercher' })).toBeVisible();
     await expect(page.getByText('v1')).toHaveCount(0);
     await expect(page.getByText('Enregistrez d’abord le scénario pour commenter.')).toBeVisible();
 
@@ -181,10 +216,10 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     await expect(page.locator('body')).not.toContainText('📄');
   });
 
-  test('CS4-E2: typing in CASE 1 autosaves in place and materializes a scenario asset — v1 chip + "scénario" tag on the kanban card', async ({ page }) => {
+  test('CS4-E2: typing in CASE 1 autosaves in place and materializes a scenario asset — v1 chip + the planche carries the scénario file', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await typeIntoCase(page, 1, 'Rin pénètre dans le sanctuaire abandonné.');
@@ -192,9 +227,9 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     await expect(page.getByText('v1')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('button', { name: 'Enregistrer une nouvelle version' })).toBeVisible();
 
-    await page.goto(`/projet/${slug}`);
-    await expect(kanbanCard(page, 'Page 1').getByText('scénario')).toBeVisible({ timeout: 10_000 });
-    await expect(kanbanCard(page, 'Page 1').getByLabel('Version 1')).toBeVisible();
+    // The kanban card face is gone (Studio rework): assert the planche's file tag + version on the workspace.
+    await expect.poll(async () => (await wsPage(page, 'Page 1', slug)).fileTags).toContain('scenario');
+    expect((await wsPage(page, 'Page 1', slug)).linkedFiles.find((f) => f.type === 'scenario')?.version).toBe(1);
   });
 
   // CS-21 (A2) — background compaction: typing then going idle ~5s persists on its own, exactly once,
@@ -203,7 +238,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
   test('CS4-E2b (A): typing then idling ~5 s compacts once by itself, and creates NO version', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     // The content-persist endpoint is `PATCH /pages/:id/document` (see `autosaveEditorDocument` in
@@ -236,18 +271,18 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
   test('CS4-E3: comment validation (empty rejected) + a valid per-case comment persists and anchors to the caret\'s case', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     // Comments are now enabled (materialized in CS4-E2).
-    const sidebar = page.locator('aside');
+    const sidebar = page.getByRole('complementary', { name: 'Commentaires' });
     const commentBox = page.getByLabel('Ajouter un commentaire');
     await expect(commentBox).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
     await expect(sidebar.getByRole('alert')).toHaveText('Le commentaire ne peut pas être vide');
 
     await commentBox.fill('On raccourcit la réplique ?');
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
     const posted = commentItem(page, 'On raccourcit la réplique ?');
     await expect(posted).toBeVisible({ timeout: 10_000 });
   });
@@ -255,7 +290,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
   test('CS4-E4: "Enregistrer une nouvelle version" snapshots vN explicitly; a further autosave does NOT bump it again', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     // Scoped to the toolbar (not a bare getByText): CS4-E3 already posted a plain comment, which
@@ -274,14 +309,13 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     await expect(toolbarVersion(page)).toContainText('v2');
     await expect(toolbarVersion(page)).not.toContainText('v3');
 
-    await page.goto(`/projet/${slug}`);
-    await expect(kanbanCard(page, 'Page 1').getByLabel('Version 2')).toBeVisible({ timeout: 10_000 });
+    await expect.poll(async () => (await wsPage(page, 'Page 1', slug)).linkedFiles.find((f) => f.type === 'scenario')?.version).toBe(2);
   });
 
   test('CS4-E5: reopening the editor loads the persisted draft (content survives a reload)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await expect(caseBlock(page, 1)).toContainText('Rin pénètre dans le sanctuaire abandonné.', { timeout: 10_000 });
@@ -292,10 +326,10 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
   // plain and correction-tagged rows. r4 (FR14, Option B) — a correction-comment's highlight is tagged
   // distinctly (`ep-correction-highlight`) and its status (à corriger→en cours→corrigé) is now stepped
   // from THIS panel (the revision page no longer lists scenario corrections at all).
-  test('CS4-E9 (r4 FR14/FR15): plain + correction comments coexist in ONE list (no version filter); the correction highlight is tagged; the panel status stepper moves it to Corrigé', async ({ page }) => {
+  test('CS4-E9 (r4 FR14/FR15): plain + correction comments coexist in ONE list (no version filter); the correction highlight is tagged; « Résoudre » moves it to Corrigé', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
     await expect(toolbarVersion(page)).toContainText('v2', { timeout: 10_000 }); // head is v2 (bumped in CS4-E4)
 
@@ -306,7 +340,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     const plainComment = commentItem(page, 'On raccourcit la réplique ?'); // filed in CS4-E3, while head was v1
     await expect(plainComment).toBeVisible({ timeout: 10_000 });
 
-    // File a scenario correction via "Demander une correction" — a tagged comment (FR14). This
+    // File a scenario correction via « Corriger » — a tagged comment (FR14). This
     // paragraph now holds THREE concatenated sentences (built up across CS4-E2/E2b/E4) — a triple-click
     // only selects the SENTENCE under the click point in this Chromium build, not the whole paragraph
     // (bug found while writing this test — matches CS4-E5it's own comment about relying on Home/Shift+End
@@ -319,7 +353,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     const createCorrectionResp = page.waitForResponse(
       (r) => r.url().includes('/corrections') && r.request().method() === 'POST',
     );
-    await page.getByRole('button', { name: 'Demander une correction' }).click();
+    await page.getByRole('button', { name: 'Corriger', exact: true }).click();
     expect((await createCorrectionResp).status()).toBe(201);
     await expect(page.getByText('Demande de correction envoyée')).toBeVisible({ timeout: 10_000 });
 
@@ -328,7 +362,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     // client here; give it a generous margin.
     const correctionComment = commentItem(page, 'Correction sur la v2.');
     await expect(correctionComment).toBeVisible({ timeout: 20_000 });
-    await expect(correctionComment.getByText('Correction · À corriger')).toBeVisible();
+    await expect(correctionComment.getByText('Correction', { exact: true })).toBeVisible(); // the 2B tag
 
     // File a genuine RANGE-ANCHORED plain comment on the DIALOGUE block (a separate leaf from the
     // description paragraph the correction just anchored to) so its highlight can be contrasted
@@ -350,7 +384,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     // file, where triple-click only grabs the sentence under the click point).
     await dialogue.click({ clickCount: 3 });
     await page.getByLabel('Commenter la sélection').fill('Simple commentaire ancré, pas une correction.');
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
     await expect(commentItem(page, 'Simple commentaire ancré, pas une correction.')).toBeVisible({ timeout: 10_000 });
     const plainHighlight = dialogue.locator('.ep-comment-highlight').first();
     await expect(plainHighlight).toBeVisible({ timeout: 5_000 });
@@ -368,30 +402,28 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     const correctionHighlight = caseBlock(page, 1).locator('[data-case-description] .ep-correction-highlight');
     await expect(correctionHighlight).toBeVisible({ timeout: 5_000 });
 
-    // FR14 (feedback round 2, 2026-09-01) — the author sets the status through the on-brand status
-    // DROPDOWN; the chip updates each time via PATCH /corrections/:id.
-    const statusSelect = correctionComment.getByRole('combobox', { name: 'Statut de la correction' });
-    await expect(statusSelect).toBeVisible();
-    await statusSelect.click();
-    await page.getByRole('option', { name: 'En cours' }).click();
-    await expect(correctionComment.getByText('Correction · En cours')).toBeVisible({ timeout: 10_000 });
-    await statusSelect.click();
-    await page.getByRole('option', { name: 'Corrigé' }).click();
-    await expect(correctionComment.getByText('Correction · Corrigé')).toBeVisible({ timeout: 10_000 });
+    // FR14 / Studio 2B — the author resolves it from the card (« Résoudre » → PATCH /corrections/:id,
+    // status corrige); the card then reads « Résolu par … » and the case loses its red outline.
+    await correctionComment.getByRole('button', { name: 'Résoudre' }).click();
+    await expect(correctionComment.getByText(/^Résolu/)).toBeVisible({ timeout: 10_000 });
+    await expect(correctionComment.getByRole('button', { name: 'Résoudre' })).toHaveCount(0);
   });
 
   // Item 1 (r5) — "Comparer les versions" side-by-side modal: both scenario versions on the A4 sheet,
   // default N-1↔N, pickers, Escape/backdrop close.
-  test('CS4-E10 (r5 Item 1): "Comparer" opens a modal with both versions on the A4 sheet, defaults N-1↔N, and closes on Escape', async ({ page }) => {
+  test('CS4-E10 (r5 Item 1): ⋯ › « Comparer les versions » opens a modal with both versions on the A4 sheet, defaults N-1↔N, and closes on Escape', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
     await expect(toolbarVersion(page)).toContainText('v2', { timeout: 10_000 }); // ≥2 versions exist (CS4-E4)
 
-    const compareBtn = page.getByRole('button', { name: 'Comparer' });
-    await expect(compareBtn).toBeVisible();
-    await compareBtn.click();
+    // Studio 2B — « Comparer les versions » lives in the document bar's ⋯ menu.
+    const openCompare = async () => {
+      await page.getByRole('button', { name: 'Plus d’actions' }).click();
+      await page.getByRole('menuitem', { name: 'Comparer les versions' }).click();
+    };
+    await openCompare();
 
     const modal = page.getByRole('dialog', { name: 'Comparer les versions' });
     await expect(modal).toBeVisible({ timeout: 5_000 });
@@ -412,12 +444,12 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     });
     expect(isBodyChild).toBe(true);
     const modalZ = await modal.evaluate((el) => Number(getComputedStyle(el.parentElement!).zIndex));
-    const navZ = await page.locator('banner, header').first().evaluate((el) => Number(getComputedStyle(el).zIndex) || 0);
+    const navZ = await page.getByRole('banner').first().evaluate((el) => Number(getComputedStyle(el).zIndex) || 0);
     expect(modalZ).toBeGreaterThan(navZ);
     // Visually: the title, at the very top of the panel, must not be covered by the nav banner —
     // its bounding box top must sit at/after the nav's own bottom edge (nothing overlapping above it).
     const titleBox = (await modal.getByText('Comparer les versions').boundingBox())!;
-    const navBox = (await page.locator('banner, header').first().boundingBox())!;
+    const navBox = (await page.getByRole('banner').first().boundingBox())!;
     expect(titleBox.y).toBeGreaterThanOrEqual(navBox.y + navBox.height - 2);
 
     // r6 C8 — diff highlighting: v2 appends text to the same paragraph as v1 (a "changed" leaf block),
@@ -438,7 +470,7 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     // Re-open, close via backdrop click (mousedown on the overlay itself, not the panel). Compute a
     // point definitely OUTSIDE the centered panel's bounding box (rather than guessing a fixed corner,
     // which can land inside the panel depending on the actual viewport/panel geometry).
-    await compareBtn.click();
+    await openCompare();
     const reopened = page.getByRole('dialog', { name: 'Comparer les versions' });
     await expect(reopened).toBeVisible({ timeout: 5_000 });
     const panelBox = (await reopened.boundingBox())!;
@@ -452,17 +484,18 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
   test('CS4-E11 (CS-21): no « Enregistrer » button; the header slot is a passive status that truncates at 375/768/1280', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await expect(page.getByRole('button', { name: 'Enregistrer', exact: true })).toHaveCount(0);
-    const status = page.getByText('Enregistré', { exact: true });
-    await expect(status).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 15_000 });
+    // « ● Enregistré · il y a 12 s » — the whole report is the status region.
+    const status = page.locator('.ep-ed-status');
     await expect(status).toHaveRole('status');
     // It reports; it is not an affordance.
     expect(await status.evaluate((el) => el.closest('button') !== null)).toBe(false);
 
-    const header = page.locator('.ep-editor-header');
+    const header = page.locator('.ep-ed-subbar'); // the 2B document bar
     for (const [w, h] of [[375, 800], [768, 900], [1280, 900]] as const) {
       await page.setViewportSize({ width: w, height: h });
       await expect(status).toBeVisible();
@@ -484,7 +517,7 @@ test.describe('CS-4 Éditeur — presence count (single connected user)', () => 
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS4 Présence ${Date.now()}`);
     await addCard(page);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 }); // editor mounted, awareness settled
@@ -509,7 +542,7 @@ test.describe('CS-4 Éditeur — bug fix: scenario version off-by-one (real cont
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS4 Versioning ${Date.now()}`);
     await addCard(page);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
     await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 });
 
@@ -561,7 +594,7 @@ test.describe('CS-4 Éditeur — bug fix: scenario version off-by-one (real cont
     // (the classic symptom was "v1 = v2, v2 = v3": re-reading v1 here would show the SUITE-V2 text too).
     await toolbarVersion(page).click();
     await page.getByRole('option', { name: 'v1' }).click();
-    await expect(page.getByText('Lecture seule — v1')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Lecture seule v1', { exact: true })).toBeVisible({ timeout: 10_000 });
     const v1Again = page.locator('.ep-version-sheet');
     await expect(v1Again).toContainText(v1Text, { timeout: 10_000 });
     await expect(v1Again).not.toContainText(v2Extra.trim());
@@ -579,28 +612,32 @@ test.describe('CS-4 Éditeur — edit an existing linked scenario file (no dupli
     await login(page, OWNER_EMAIL);
     slug = await createProject(page, `E2E CS4 Fichier existant ${Date.now()}`);
     await addCard(page);
+    // Studio 5A import (« Scénario » is a chapter type), then link it to Page 1 through the CS-3 link
+    // API — the 5A table draws no « Lier à une carte » action.
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await page.getByLabel('Importer des fichiers').setInputFiles(SCENARIO_TXT_FIXTURE);
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    const importDialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await importDialog.getByRole('radio', { name: 'Scénario', exact: true }).check({ force: true });
+    await importDialog.getByLabel('Fichiers à importer').setInputFiles(SCENARIO_TXT_FIXTURE);
+    await importDialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(importDialog).toHaveCount(0, { timeout: 30_000 });
     await expect(page.locator('[data-asset-card]').filter({ hasText: 'cs3-scenario-brief.txt' })).toBeVisible({ timeout: 30_000 });
-    await page.locator('[data-asset-card]').filter({ hasText: 'cs3-scenario-brief.txt' })
-      .getByRole('button', { name: /Lier cs3-scenario-brief\.txt à une carte/ }).click();
-    const linkDialog = page.getByRole('dialog');
-    await linkDialog.getByRole('button', { name: /Page 1/ }).click();
-    await expect(linkDialog.getByRole('button', { name: /Page 1/ })).toHaveAttribute('aria-pressed', 'true', { timeout: 10_000 });
-    await linkDialog.getByRole('button', { name: 'Terminé' }).click();
+    const assets = await (await page.request.get(`http://localhost:3001/projects/${slug}/assets?q=cs3-scenario-brief`)).json();
+    const workspace = await (await page.request.get(`http://localhost:3001/projects/${slug}`)).json();
+    const page1 = workspace.pages.find((p: { title: string }) => p.title === 'Page 1');
+    expect((await page.request.post(`http://localhost:3001/assets/${assets.items[0].id}/link`, { data: { pageId: page1.id } })).ok()).toBe(true);
     await page.close();
   });
 
-  test('CS4-E6: CardModal Scénario "Éditer" loads the linked .txt content; editing + autosave does not spawn a duplicate asset', async ({ page }) => {
+  test('CS4-E6: the planche editor opens the linked .txt (and ⋯ › Ouvrir un fichier lists it); editing + autosave does not spawn a duplicate asset', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await page.getByText('Page 1', { exact: true }).click();
-    const modal = page.getByRole('dialog');
-    await expect(modal).toBeVisible({ timeout: 5_000 });
-    await expect(modal.getByText('SCÉNARIO', { exact: true })).toBeVisible();
-    await modal.getByRole('link', { name: /Éditer cs3-scenario-brief\.txt/ }).click();
-
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
+    // The CS-2 card modal is gone (Studio rework): the planche editor resolves its linked scenario itself.
+    await openEditor(page, 'Page 1');
+    await page.getByRole('button', { name: 'Plus d’actions' }).click();
+    await page.getByRole('menuitem', { name: 'Ouvrir un fichier…' }).click();
+    await expect(page.getByRole('menuitem', { name: /cs3-scenario-brief\.txt/ })).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press('Escape');
     // .txt content is converted to <p> paragraphs and seeded into CASE 1's description.
     await expect(caseBlock(page, 1)).toContainText('Brief de scenario e2e CS-3.', { timeout: 10_000 });
 
@@ -612,16 +649,13 @@ test.describe('CS-4 Éditeur — edit an existing linked scenario file (no dupli
   });
 });
 
-test.describe('CS-4 Éditeur — entry point: "＋ Nouveau scénario" from an empty Scénario section', () => {
-  test('CS4-E7: an empty Scénario section shows "＋ Nouveau scénario", which opens a blank editor', async ({ page }) => {
+test.describe('CS-4 Éditeur — entry point: a planche with no scenario opens a blank editor', () => {
+  test('CS4-E7: « Scénario de la planche » on a fresh planche opens a blank CASE 1 (no version yet)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS4 Nouveau scénario ${Date.now()}`);
     await addCard(page);
-    await page.getByText('Page 1', { exact: true }).click();
-    const modal = page.getByRole('dialog');
-    await expect(modal).toBeVisible({ timeout: 5_000 });
-    await expect(modal.getByText('Aucun fichier lié').first()).toBeVisible();
-    await modal.getByRole('link', { name: 'Créer un nouveau scénario' }).click();
+    await page.getByRole('link', { name: /^Planche 01/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Scénario de la planche/ }).click();
 
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
     await expect(caseBlock(page, 1)).toBeVisible();
@@ -634,7 +668,7 @@ test.describe('CS-4 Éditeur — version-note split button (item 22)', () => {
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS4 Note version ${Date.now()}`);
     await addCard(page);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await typeIntoCase(page, 1, 'Kenji observe le quartier depuis le pont.');
@@ -670,12 +704,14 @@ test.describe('CS-4 Éditeur — version-note split button (item 22)', () => {
     await page.goto(`/projet/${slug}?tab=fichiers`);
     const scenarioCard = page.locator('[data-asset-card]').filter({ hasText: 'scenario-page-1' });
     await expect(scenarioCard).toBeVisible({ timeout: 10_000 });
-    await scenarioCard.getByText('v3').click();
+    await expect(scenarioCard.getByText('v3', { exact: true })).toBeVisible();
+    await scenarioCard.getByRole('button', { name: /^Actions pour scenario-page-1/ }).click();
+    await page.getByRole('menuitem', { name: /^Historique des versions de scenario-page-1/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Version stable pour relecture')).toBeVisible();
     // v1/v2 have no note ("—" placeholder).
-    await expect(dialog.locator('li').filter({ hasText: 'v1' }).getByText('—')).toBeVisible();
+    await expect(dialog.locator('li').filter({ hasText: 'v1' }).getByText('Sans note')).toBeVisible();
   });
 });
 
@@ -684,7 +720,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS4 Highlight ${Date.now()}`);
     await addCard(page);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await typeIntoCase(page, 1, 'Rin observe la ville depuis le toit.');
@@ -699,13 +735,13 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await page.keyboard.press('Home');
     await page.keyboard.press('Shift+End');
 
-    const sidebar = page.locator('aside');
+    const sidebar = page.getByRole('complementary', { name: 'Commentaires' });
     await expect(sidebar.getByText('Commenter la sélection')).toBeVisible({ timeout: 5_000 });
     await expect(sidebar.getByText('« Rin observe la ville depuis le toit. »')).toBeVisible();
 
     const commentBox = page.getByLabel('Commenter la sélection');
     await commentBox.fill('Préciser : quel toit ?');
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
 
     const posted = commentItem(page, 'Préciser : quel toit ?');
     await expect(posted).toBeVisible({ timeout: 10_000 });
@@ -729,7 +765,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await caseBlock(page, 1).locator('[data-case-dialogue] p').first().click();
     await expect(sidebar.getByText('Commentaire', { exact: true })).toBeVisible({ timeout: 5_000 });
     await page.getByLabel('Ajouter un commentaire').fill('Commentaire de case, pas de sélection.');
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
     const posted2 = commentItem(page, 'Commentaire de case, pas de sélection.');
     await expect(posted2).toBeVisible({ timeout: 10_000 });
     await expect(posted2.getByText('«', { exact: false })).toHaveCount(0); // no quote block for a case-level comment
@@ -742,7 +778,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await login(page, OWNER_EMAIL);
     const slug = await createProject(page, `E2E CS22 Anchor ${Date.now()}`);
     await addCard(page);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+    await openEditor(page, 'Page 1');
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
 
     await typeIntoCase(page, 1, 'Rin observe la ville depuis le toit.');
@@ -754,9 +790,9 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await caseBlock(page, 1).locator('[data-case-description] p').first().click();
     await page.keyboard.press('Home');
     for (let i = 0; i < ANCHORED.length; i++) await page.keyboard.press('Shift+ArrowRight');
-    await expect(page.locator('aside').getByText(`« ${ANCHORED} »`)).toBeVisible({ timeout: 5_000 });
+    await expect(page.getByRole('complementary', { name: 'Commentaires' }).getByText(`« ${ANCHORED} »`)).toBeVisible({ timeout: 5_000 });
     await page.getByLabel('Commenter la sélection').fill('Quel toit exactement ?');
-    await page.getByRole('button', { name: '＋ Commentaire' }).click();
+    await page.getByRole('button', { name: 'Commenter' }).click();
     await expect(commentItem(page, 'Quel toit exactement ?')).toBeVisible({ timeout: 10_000 });
     await expect(caseBlock(page, 1).locator('.ep-comment-highlight')).toHaveText(ANCHORED, { timeout: 5_000 });
 
@@ -842,7 +878,9 @@ async function expectMultiSheetReflow(page: Page) {
   expect(geo.contentInsideSheet).toBe(true);
 }
 
-test.describe('CS-4 Éditeur — A4 content reflow across bordered sheets (item 24)', () => {
+// Studio 2B — the continuous A4-paginated prose is the CHAPTER scenario now (« Scénario du chapitre »);
+// a planche is edited as short case cards. The reflow suite therefore runs on the chapter mode.
+test.describe('CS-4 Éditeur — A4 content reflow across bordered sheets (item 24, chapter scenario)', () => {
   test.describe.configure({ mode: 'serial' });
   let slug = '';
 
@@ -857,8 +895,7 @@ test.describe('CS-4 Éditeur — A4 content reflow across bordered sheets (item 
   test('CS4-E24: content past one A4 page reflows onto successive bordered sheets; caret stays put on Enter', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
+    await openChapterScenario(page);
     await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 });
 
     // Fill past one page — content must reflow onto a 2nd bordered sheet.
@@ -908,15 +945,19 @@ test.describe('CS-4 Éditeur — A4 pagination edge cases (caret + phantom-page 
     await page.close();
   });
 
-  // Each test gets a fresh blank card (the docs mutate), opened at 1280×900.
+  // Each test gets a fresh blank document (the docs mutate), opened at 1280×900. Studio 2B: the
+  // paginated prose is the CHAPTER scenario, so « fresh » = a new chapter (its scenario is created on
+  // first open).
   async function openFreshEditor(page: Page) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
     card += 1;
-    await addCard(page, card);
-    await kanbanCard(page, `Page ${card}`).getByRole('link', { name: 'Éditer le scénario' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
+    const res = await page.request.post(`${API}/projects/${encodeURIComponent(slug)}/chapters`, { data: { title: `Pagination ${card}` } });
+    expect(res.ok()).toBeTruthy();
+    const { number } = (await res.json()) as { number: number };
+    await page.goto(`/projet/${slug}?tab=scenario&ch=${number}`);
+    await expect(page.getByRole('group', { name: 'Document' })).toBeVisible({ timeout: 10_000 });
     await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 });
   }
 
@@ -1057,12 +1098,8 @@ test.describe('CS-4 Éditeur — realtime collaboration (two browser contexts)',
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${MULTI_SLUG}`);
     await addCard(page);
-    await page.getByText('Page 1', { exact: true }).click();
-    const modal = page.getByRole('dialog');
-    await expect(modal).toBeVisible({ timeout: 5_000 });
-    await page.keyboard.press('Escape');
-    // Grab the pageId from the kanban ✎ link href (avoids relying on the modal's own routing).
-    const href = await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).getAttribute('href');
+    // The planche's editor URL, from the workspace (the kanban ✎ link is gone).
+    const href = await editorHref(page, 'Page 1');
     pageId = href!.split('/editeur/')[1];
     await page.close();
   });
@@ -1139,7 +1176,7 @@ test.describe('CS-4 Éditeur — realtime collaboration (two browser contexts)',
 
     // Comments: A posts a comment → it appears live in B, anchored to the right case, no reload.
     await a.getByLabel('Ajouter un commentaire').fill('Yuki: on garde cette version ?');
-    await a.getByRole('button', { name: '＋ Commentaire' }).click();
+    await a.getByRole('button', { name: 'Commenter' }).click();
     await expect(a.getByText('Yuki: on garde cette version ?')).toBeVisible({ timeout: 10_000 });
     const postedInB = commentItem(b, 'Yuki: on garde cette version ?');
     await expect(postedInB).toBeVisible({ timeout: 10_000 });
@@ -1192,7 +1229,7 @@ test.describe('CS-4 Éditeur — realtime collaboration (two browser contexts)',
     await saveDoc(a);
     await caseBlock(a, 1).locator('[data-case-description] p').first().click();
     await a.getByLabel('Ajouter un commentaire').fill('Commentaire posté par A après la nouvelle version.');
-    await a.getByRole('button', { name: '＋ Commentaire' }).click();
+    await a.getByRole('button', { name: 'Commenter' }).click();
     const aComment = commentItem(a, 'Commentaire posté par A après la nouvelle version.');
     await expect(aComment).toBeVisible({ timeout: 10_000 });
     // Attribution check IN A's OWN VIEW — must read A, never B.
@@ -1202,7 +1239,7 @@ test.describe('CS-4 Éditeur — realtime collaboration (two browser contexts)',
     await typeIntoCase(b, 1, ' Ajout de B.');
     await saveDoc(b);
     await b.getByLabel('Ajouter un commentaire').fill('Commentaire posté par B.');
-    await b.getByRole('button', { name: '＋ Commentaire' }).click();
+    await b.getByRole('button', { name: 'Commenter' }).click();
     const bComment = commentItem(b, 'Commentaire posté par B.');
     await expect(bComment).toBeVisible({ timeout: 10_000 });
     await expect(commentAuthor(b, 'Commentaire posté par B.')).toHaveText('E2E CS12_COLLAB');
@@ -1223,7 +1260,7 @@ test.describe('CS-4 Éditeur — authorization (non-member)', () => {
     await login(ownerPage, OWNER_EMAIL);
     const slug = await createProject(ownerPage, `E2E CS4 Privé ${Date.now()}`);
     await addCard(ownerPage);
-    const href = await kanbanCard(ownerPage, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).getAttribute('href');
+    const href = await editorHref(ownerPage, 'Page 1');
     await ownerPage.close();
 
     await login(page, STRANGER_EMAIL);
@@ -1253,7 +1290,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await page.waitForLoadState('networkidle');
     const existing = await page.locator('div[draggable="true"]').filter({ hasText: /Page \d+/ }).count();
     const title = await addCard(page, existing + 1);
-    const href = await kanbanCard(page, title).getByRole('link', { name: 'Éditer le scénario' }).getAttribute('href');
+    const href = await editorHref(page, title);
     pageId = href!.split('/editeur/')[1];
     await page.close();
   });
@@ -1292,7 +1329,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await a.keyboard.press('Home');
     await a.keyboard.press('Shift+End');
     await a.getByLabel('Commenter la sélection').fill('Vérifier ce passage');
-    await a.getByRole('button', { name: '＋ Commentaire' }).click();
+    await a.getByRole('button', { name: 'Commenter' }).click();
     await expect(caseBlock(a, 1).locator('.ep-comment-highlight')).toHaveText('Le chat dort ici.', { timeout: 20_000 });
     await expect(caseBlock(b, 1).locator('.ep-comment-highlight')).toHaveText('Le chat dort ici.', { timeout: 20_000 });
 
@@ -1362,7 +1399,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await a.getByLabel(/Ajouter un commentaire/).fill('Note à supprimer');
     const [postResp] = await Promise.all([
       a.waitForResponse((r) => r.url().includes('/comments') && r.request().method() === 'POST'),
-      a.getByRole('button', { name: '＋ Commentaire' }).click(),
+      a.getByRole('button', { name: 'Commenter' }).click(),
     ]);
     const commentId = (await postResp.json()).id as string;
 
@@ -1423,7 +1460,7 @@ test.describe('CS-4 Éditeur — responsive sweep (375/768/1280)', () => {
       await page.setViewportSize({ width, height: 900 });
       await login(page, OWNER_EMAIL);
       await page.goto(`/projet/${slug}`);
-      await kanbanCard(page, 'Page 1').getByRole('link', { name: 'Éditer le scénario' }).click();
+      await openEditor(page, 'Page 1');
       await expect(page).toHaveURL(new RegExp(`/projet/${slug}/editeur/`), { timeout: 10_000 });
       await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 });
 
@@ -1431,7 +1468,7 @@ test.describe('CS-4 Éditeur — responsive sweep (375/768/1280)', () => {
       if (width === 375) {
         // The comments sidebar stacks below the canvas, still reachable (the aside is aria-label
         // "Commentaires" — the removed presence roster no longer renders an "En ligne" heading here).
-        await expect(page.locator('aside').getByText('Commentaires', { exact: true })).toBeVisible();
+        await expect(page.getByRole('complementary', { name: 'Commentaires' }).getByText('Commentaires', { exact: true })).toBeVisible();
         await page.screenshot({ path: `test-results/cs4-editeur-${width}.png`, fullPage: true });
       }
     });

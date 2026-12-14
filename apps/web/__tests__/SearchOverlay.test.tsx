@@ -50,7 +50,7 @@ describe('SearchOverlay', () => {
 
   it('shows idle state text when status is idle', () => {
     render(<SearchOverlay open={true} onClose={vi.fn()} />);
-    expect(screen.getByText(/recherchez une œuvre/i)).toBeInTheDocument();
+    expect(screen.getByText(/recherchez des œuvres, des artistes/i)).toBeInTheDocument();
   });
 
   it('shows loading text when status is loading', () => {
@@ -88,7 +88,7 @@ describe('SearchOverlay', () => {
   it('renders grouped headings only for non-empty groups', () => {
     vi.mocked(useSearch).mockReturnValue({ status: 'ready', results: WITH_CREATOR, error: null });
     render(<SearchOverlay open={true} onClose={vi.fn()} />);
-    expect(screen.getByText('Créateur·rices')).toBeInTheDocument();
+    expect(screen.getByText('Artistes')).toBeInTheDocument();
     expect(screen.queryByText('Œuvres')).not.toBeInTheDocument();
     expect(screen.queryByText('Illustrations')).not.toBeInTheDocument();
   });

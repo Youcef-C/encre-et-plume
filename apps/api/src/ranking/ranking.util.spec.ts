@@ -48,14 +48,14 @@ describe('ranking.util', () => {
     it('maps a work to a 1-based ranked row, mapping coverImage to cover and DERIVING meta', () => {
       const work = WORK_ROW();
 
-      expect(toRankingRow(work, 0)).toEqual({ id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval · 24 ch.', is18plus: false });
+      expect(toRankingRow(work, 0)).toEqual({ id: 'w1', slug: 'neon-sutra', rank: 1, title: 'Néon Sutra', cover: null, meta: 'Léa Bernard × Hugo Duval, 24 ch.', is18plus: false });
       expect(toRankingRow(work, 3)).toMatchObject({ rank: 4 });
     });
 
     it('derives meta from the row\'s own creators and chapterCount — never from a stored string', () => {
       const work = WORK_ROW({ creators: [{ account: { displayName: 'Sana K.' } }], chapterCount: 1 });
 
-      expect(toRankingRow(work, 0).meta).toBe('Sana K. · 1 ch.');
+      expect(toRankingRow(work, 0).meta).toBe('Sana K., 1 ch.');
     });
 
     it('falls back to the chapter count alone for a work with no creator row', () => {
@@ -86,7 +86,7 @@ describe('ranking.util', () => {
         rank: 1,
         id: 'w1',
         title: 'Néon Sutra',
-        meta: 'Léa Bernard × Hugo Duval · 24 ch.',
+        meta: 'Léa Bernard × Hugo Duval, 24 ch.',
         cover: null,
         href: '/oeuvre/neon-sutra',
         is18plus: false,
@@ -108,7 +108,7 @@ describe('ranking.util', () => {
         rank: 3,
         id: 'illus-1',
         title: 'Pluie de Néons',
-        meta: 'Yuki Moreau · Couvertures · 12401 ♥',
+        meta: 'Yuki Moreau, Couvertures, 12401 ♥',
         cover: 'https://cdn/illus.jpg',
         href: '/illustration/illus-1',
         is18plus: false,
@@ -130,17 +130,17 @@ describe('ranking.util', () => {
         rank: 1,
         id: 'acc-1',
         title: 'Yuki Moreau',
-        meta: 'Dessinateur·rice',
+        meta: 'Dessin',
         cover: 'https://cdn/avatar.jpg',
         href: '/dr1-yuki-moreau',
         is18plus: false,
       });
     });
 
-    it('joins multiple creator roles with " · "', () => {
+    it('joins multiple creator roles with ", "', () => {
       const row = { creatorRoles: ['scenariste', 'dessinateur'], account: { id: 'acc-2', displayName: 'Camille Roux', profileSlug: 'dr1-camille-roux', avatar: null } };
 
-      expect(toRankingEntryFromProfile(row, 0).meta).toBe('Scénariste · Dessinateur·rice');
+      expect(toRankingEntryFromProfile(row, 0).meta).toBe('Scénario, Dessin');
     });
   });
 });

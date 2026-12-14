@@ -27,10 +27,10 @@ function uniqueEmail(): string {
 /** Sign up via UI; lands on /verifier-email/envoye (no session). */
 async function signUpFresh(page: Page, email: string): Promise<void> {
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Vérif User');
+  await page.getByLabel(/nom affiché/i).fill('Vérif User');
   await page.getByLabel(/e-mail/i).fill(email);
   // Unique handle: UI-signup accounts persist across runs, a fixed suggestion would 409.
-  await page.getByLabel(/nom d'utilisateur/i).fill(email.split('@')[0].replace(/[^a-z0-9-]/g, '-'));
+  await page.getByLabel(/identifiant/i).fill(email.split('@')[0].replace(/[^a-z0-9-]/g, '-'));
   await page.getByLabel(/^mot de passe$/i).fill('password123');
   await page.getByLabel(/confirmer le mot de passe/i).fill('password123');
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -70,7 +70,7 @@ test('F-11: UI signup lands on /verifier-email/envoye with confirmation copy', a
   await signUpFresh(page, email);
 
   // Confirmation copy visible
-  await expect(page.getByText(/Un lien de confirmation vous a été envoyé à/i)).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByText(/Nous avons envoyé un lien à/i)).toBeVisible({ timeout: 6_000 });
   // Email interpolated in the page
   await expect(page.getByText(email, { exact: false })).toBeVisible();
   // No session: header shows "Se connecter"
@@ -91,7 +91,7 @@ test('F-11: login with unverified account → routed to link-sent page with reas
   // Routed to the link-sent page with reason=login
   await expect(page).toHaveURL(/\/verifier-email\/envoye/, { timeout: 10_000 });
   // Normal copy
-  await expect(page.getByText(/Un lien de confirmation vous a été envoyé à/i)).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByText(/Nous avons envoyé un lien à/i)).toBeVisible({ timeout: 6_000 });
   // Additional login-reason line
   await expect(page.getByText(/Confirmez votre e-mail pour continuer/i)).toBeVisible({ timeout: 4_000 });
 });
@@ -113,8 +113,9 @@ test('F-11: confirm valid token → "Adresse e-mail vérifiée !" → redirect t
   // Redirect to POST_VERIFICATION_REDIRECT (now '/onboarding')
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
 
-  // Session is live: header shows avatar (display name is "API Vérif")
-  await expect(page.getByRole('button', { name: /menu de api vérif/i })).toBeVisible({ timeout: 6_000 });
+  // Session is live: the onboarding greets the account (display name is "API Vérif"). The site header
+  // (and its avatar menu) steps aside on /onboarding — redesign P24 draws its own minimal bar.
+  await expect(page.getByRole('heading', { name: /bienvenue, api/i })).toBeVisible({ timeout: 6_000 });
 });
 
 // ── Invalid token recovery ────────────────────────────────────────────────────
@@ -126,7 +127,7 @@ test('F-11: invalid token → "Lien invalide ou expiré." with email input + res
 
   // Email input for public resend (no session required)
   await expect(page.getByLabel(/e-mail/i)).toBeVisible({ timeout: 4_000 });
-  await expect(page.getByRole('button', { name: /Renvoyer l'e-mail/i })).toBeVisible({ timeout: 4_000 });
+  await expect(page.getByRole('button', { name: /Renvoyer le lien/i })).toBeVisible({ timeout: 4_000 });
 });
 
 // ── Resend from link-sent page ────────────────────────────────────────────────
@@ -136,8 +137,8 @@ test('F-11: "Renvoyer l\'e-mail" on /verifier-email/envoye → shows "E-mail env
   await signUpFresh(page, email);
 
   // Button visible on the link-sent page
-  await expect(page.getByRole('button', { name: /Renvoyer l'e-mail/i })).toBeVisible({ timeout: 6_000 });
-  await page.getByRole('button', { name: /Renvoyer l'e-mail/i }).click();
+  await expect(page.getByRole('button', { name: /Renvoyer le lien/i })).toBeVisible({ timeout: 6_000 });
+  await page.getByRole('button', { name: /Renvoyer le lien/i }).click();
 
   // Success feedback
   await expect(page.getByText(/E-mail envoyé/i)).toBeVisible({ timeout: 8_000 });
@@ -153,7 +154,7 @@ test('F-11: /verifier-email/envoye has role="status" for feedback announcements'
   const statusRegion = page.getByRole('status');
   await expect(statusRegion).toBeVisible({ timeout: 6_000 });
   // Button inside the status region is keyboard-reachable
-  await expect(page.getByRole('button', { name: /Renvoyer l'e-mail/i })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Renvoyer le lien/i })).toBeVisible();
 });
 
 // Success-state role="status" is already checked in the happy path test above.
@@ -180,7 +181,7 @@ for (const [label, width, height] of [
     const email = uniqueEmail();
     await signUpFresh(page, email);
 
-    await expect(page.getByText(/Un lien de confirmation vous a été envoyé à/i)).toBeVisible({ timeout: 6_000 });
+    await expect(page.getByText(/Nous avons envoyé un lien à/i)).toBeVisible({ timeout: 6_000 });
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     expect(overflow).toBe(false);
   });

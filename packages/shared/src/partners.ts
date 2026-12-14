@@ -1,4 +1,4 @@
-// MC-1 — partner directory "Trouver un·e partenaire". Shared FE/BE contract for
+// MC-1 — partner directory "Trouver des partenaires". Shared FE/BE contract for
 // GET /partners (paginated portfolios) and the embedded GET /calls preview block.
 import type { CreatorRole } from './onboarding.js'; // 'scenariste' | 'dessinateur' — reused, NOT redefined
 
@@ -29,7 +29,7 @@ export type PartnerRegion = (typeof PARTNER_REGIONS)[number];
 /** key → French label for the "Dispo ▾" dropdown. */
 export const PARTNER_AVAILABILITIES = [
   { key: 'disponible', fr: 'Disponible' },
-  { key: 'ouvert', fr: 'Ouvert·e aux propositions' },
+  { key: 'ouvert', fr: "À l'écoute des propositions" },
   { key: 'indisponible', fr: 'Indisponible' },
 ] as const;
 export type PartnerAvailability = (typeof PARTNER_AVAILABILITIES)[number]['key'];

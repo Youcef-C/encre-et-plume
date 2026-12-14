@@ -1,0 +1,284 @@
+/* Studio · Tout le tome (redesign 1E « Table de montage »). Mobile-first: rows stack under 768px, the
+   table gets its columns at 768px, and from 1100px the side column sits on the right as in the frame. */
+.ep-tome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 52px - 46px);
+  color: var(--ink);
+}
+
+/* ── Header ── */
+.ep-tome-head {
+  padding: 20px 16px 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 22px;
+}
+.ep-tome-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 700;
+}
+.ep-tome-chip {
+  padding: 7px 12px;
+  min-height: 44px;
+  border: none;
+  border-radius: 4px;
+  background: var(--chip);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ep-tome-chip:not([aria-pressed='true']):hover { box-shadow: inset 0 0 0 1px var(--line); }
+.ep-tome-chip[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.ep-tome-chip--red { background: var(--red-soft); color: var(--red-text); }
+.ep-tome-chip--red[aria-pressed='true'] { background: var(--red); color: #fff; }
+.ep-tome-chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+.ep-tome-error {
+  margin: 0 16px 12px;
+  padding: 9px 12px;
+  border-left: 3px solid var(--red);
+  background: var(--red-soft);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red-text);
+}
+
+/* ── Body: table + side column ── */
+.ep-tome-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 0 16px 24px;
+}
+.ep-tome-table {
+  min-width: 0;
+  background: var(--surface);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Rows — mobile: number on the left, title / stage bar / holder + échéance stacked. */
+.ep-tome-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'num title files'
+    'num stage stage'
+    'num who due';
+  gap: 6px 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  align-items: center;
+  color: var(--ink);
+  text-decoration: none;
+}
+a.ep-tome-row:hover { background: var(--surface2); }
+a.ep-tome-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.ep-tome-row.is-corrections { background: var(--red-soft); }
+.ep-tome-row.is-corrections .ep-tome-num { color: var(--red-text); }
+.ep-tome-row.is-quiet .ep-tome-num { color: var(--muted2); }
+.ep-tome-row.is-quiet .ep-tome-title-text { color: var(--muted); }
+.ep-tome-colhead { display: none; }
+
+.ep-tome-num { grid-area: num; align-self: start; font-family: var(--font-display); font-size: 15px; white-space: nowrap; }
+.ep-tome-title {
+  grid-area: title;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 700;
+}
+.ep-tome-title-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-tome-tag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.ep-tome-tag--red { background: var(--red); color: #fff; }
+.ep-tome-tag--ink { background: var(--ink); color: var(--paper); }
+.ep-tome-tag--line { border: 1px solid var(--ink); padding: 1px 5px; }
+
+.ep-tome-stage { grid-area: stage; min-width: 0; display: flex; align-items: center; gap: 3px; }
+.ep-tome-seg { flex: 1; height: 6px; }
+.ep-tome-stage-label {
+  flex: 0 0 auto;
+  width: 84px;
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-tome-who { grid-area: who; font-size: 12px; color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-tome-due { grid-area: due; font-size: 12px; color: var(--muted); white-space: nowrap; text-align: right; }
+.ep-tome-files {
+  grid-area: files;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+
+/* Chapter group row */
+.ep-tome-chapter + .ep-tome-chapter .ep-tome-group { border-top: 1px solid var(--line); }
+.ep-tome-group { display: flex; align-items: stretch; background: var(--rail); }
+.ep-tome-group-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 16px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.ep-tome-group-meta { font-family: var(--font-body); font-size: 11px; font-weight: 700; letter-spacing: 0; color: var(--muted2); }
+.ep-tome-group-bar { width: 110px; height: 3px; background: var(--line); display: block; }
+.ep-tome-group-bar > span { display: block; height: 100%; background: var(--red); }
+.ep-tome-group-more {
+  flex: 0 0 auto;
+  width: 44px;
+  border: none;
+  background: transparent;
+  color: var(--muted2);
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ep-tome-group-more:hover,
+.ep-tome-group-more[aria-expanded='true'] { color: var(--ink); }
+.ep-tome-group-toggle:focus-visible,
+.ep-tome-group-more:focus-visible,
+.ep-tome-add:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+.ep-tome-list { list-style: none; margin: 0; padding: 0; }
+.ep-tome-add {
+  min-height: 44px;
+  padding: 11px 16px;
+  border: none;
+  background: none;
+  text-align: left;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted2);
+  cursor: pointer;
+}
+.ep-tome-add:hover { color: var(--ink); }
+.ep-tome-add:disabled { opacity: 0.5; cursor: progress; }
+.ep-tome-empty { margin: 0; padding: 18px 16px; font-size: 13px; color: var(--muted); }
+
+/* ── Side column ── */
+.ep-tome-side {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ep-tome-card { background: var(--surface); border-radius: 4px; padding: 16px; }
+/* Near-black in BOTH redesign frames → the bar tokens, never --ink (it turns light in dark mode). */
+.ep-tome-card--dark { background: var(--bar); color: var(--bar-text); --red-text: var(--red-on-bar); --muted2: var(--bar-muted); --parts-lead: var(--bar-text); }
+.ep-tome-card-head {
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: 10px;
+  line-height: 1.4;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+.ep-tome-meter { height: 3px; background: var(--line); }
+.ep-tome-meter > div { height: 100%; }
+.ep-tome-blocked-list { display: flex; flex-direction: column; font-size: 12px; line-height: 1.45; }
+/* Mobile: each line is a 44px tap target; desktop gets the frame's 9px rhythm back. */
+.ep-tome-blocked { display: block; min-height: 44px; padding: 13px 0; color: inherit; text-decoration: none; }
+.ep-tome-blocked:hover { text-decoration: underline; }
+.ep-tome-blocked:focus-visible { outline: 2px solid var(--bar-text); outline-offset: 2px; }
+.ep-tome-density { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2px; }
+.ep-tome-dot { aspect-ratio: 1; }
+
+/* ── Tablet: the table gets its columns ── */
+@media (min-width: 768px) {
+  .ep-tome-head { padding: 20px 28px 13px; }
+  .ep-tome-error { margin: 0 28px 12px; }
+  .ep-tome-body { padding: 0 28px 24px; }
+  .ep-tome-row {
+    grid-template-columns: 48px minmax(0, 1fr) 210px 90px 84px 56px;
+    grid-template-areas: none;
+    gap: 0;
+    min-height: 44px; /* tablets are touch too; the 1280 frame's 9px rows come back below */
+    padding: 9px 18px;
+  }
+  .ep-tome-row > span { grid-area: auto; }
+  .ep-tome-title { flex-wrap: nowrap; padding-right: 12px; }
+  .ep-tome-num { align-self: center; }
+  .ep-tome-due { text-align: left; }
+  .ep-tome-files-icon { display: none; }
+  .ep-tome-colhead {
+    display: grid;
+    padding: 11px 18px;
+    border-bottom: 2px solid var(--ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted2);
+  }
+  .ep-tome-group-toggle { padding: 8px 18px; }
+  .ep-tome-add { padding: 11px 18px; }
+  .ep-tome-empty { padding: 18px; }
+}
+
+/* ── Desktop: the 1280 frame ── */
+@media (min-width: 1100px) {
+  .ep-tome-body { flex-direction: row; }
+  .ep-tome-table { flex: 1; }
+  .ep-tome-row { grid-template-columns: 62px minmax(0, 1fr) 290px 122px 104px 88px; min-height: 0; }
+  .ep-tome-chip,
+  .ep-tome-group-toggle,
+  .ep-tome-add { min-height: 0; }
+  .ep-tome-group-more { width: 36px; }
+  /* Resizable side column (--tome-side); the table keeps its 1100px width (784px) as a floor. */
+  .ep-tome-table { min-width: 784px; }
+  .ep-tome-side { position: relative; width: var(--tome-side, 242px); min-width: 200px; flex-shrink: 1; display: flex; flex-direction: column; align-items: stretch; }
+  .ep-tome-card--grow { flex: 1; }
+  .ep-tome-blocked-list { gap: 9px; }
+  .ep-tome-blocked { min-height: 0; padding: 0; }
+}

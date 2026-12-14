@@ -37,12 +37,12 @@ export function workMetaLine(work: {
   if (work.format === WORK_FORMAT_ILLUSTRATIONS) return collectionMetaLine(work.itemCount ?? 0);
   const names = work.creatorNames.filter((n) => n && n.trim()).join(' × ');
   const chapters = `${work.chapterCount} ch.`;
-  return names ? `${names} · ${chapters}` : chapters;
+  return names ? `${names}, ${chapters}` : chapters; // no « · » separator (owner 2026-12-13)
 }
 
 /** The collection variant of the line, on its own — the cards/grids that only ever show a count. */
 export function collectionMetaLine(count: number): string {
-  return `${count} illustration${count === 1 ? '' : 's'} · collection`;
+  return `Collection de ${count} illustration${count === 1 ? '' : 's'}`;
 }
 
 export interface FundingGoalDto {

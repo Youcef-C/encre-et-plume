@@ -1,29 +1,34 @@
 'use client';
 
-// DR-1 — "Accueil" showroom composition. Fetches all six /home/* feeds in parallel;
-// each section owns its own loading/error state independently (F-h) — one rejected
-// feed never blanks the sibling sections. Replica of prototype ACCUEIL lines 385-495.
+// 4A — public home « Accueil ». Replica of the redesign Accueil (Studio - Directions, #4a), between
+// the site header and footer, all in ONE centred column (owner: every section shares the same
+// edges): « À la une » hero · main column (Reprendre la lecture, Sorties de la
+// semaine, Œuvres populaires, Artistes populaires) + rail (Classement · cette semaine, Galerie du
+// jour) · dark « Côté création » band. Every feed loads independently (F-h): one rejected feed never
+// blanks its siblings; a transient failure keeps the skeleton and retries (DR-14 useFetchState).
+// The old « ANNONCES » ribbon is gone — the redesign no longer draws it, and every announcement
+// target (actualités) stays reachable from the header.
 import * as api from '../lib/api';
+import { useSession } from '../lib/session';
 import { useFetchState } from '../lib/useFetchState';
 import HeroCarousel from './HeroCarousel';
-import AnnouncementRibbon from './AnnouncementRibbon';
-import TrendingGrid from './TrendingGrid';
-import TopCreators from './TopCreators';
 import ScheduledReleases from './ScheduledReleases';
+import TopCreators, { artistsFromRanking, artistsFromTopCreators } from './TopCreators';
 import CommunityBand from './CommunityBand';
 import RankingSidebar from './RankingSidebar';
+import ContinueReading from './accueil/ContinueReading';
+import PopularWorks from './accueil/PopularWorks';
+import GalleryOfTheDay from './accueil/GalleryOfTheDay';
+import './accueil/accueil.css';
 
-// DR-14 F13: the private `useHomeSection` (a hand-rolled loading/error effect with its own
-// `cancelled` flag) was the first caller retired in favour of the shared `useFetchState` — same
-// per-section independence, but a transient failure now keeps the skeleton and retries.
 interface SectionState<T> {
   loading: boolean;
   error: boolean;
   data: T | null;
 }
 
-function useHomeSection<T>(fetcher: () => Promise<T>): SectionState<T> {
-  const { state, data } = useFetchState(fetcher, []);
+function useHomeSection<T>(fetcher: () => Promise<T>, deps: unknown[] = []): SectionState<T> {
+  const { state, data } = useFetchState(fetcher, deps);
   return { loading: state === 'loading', error: state === 'error', data };
 }
 
@@ -42,13 +47,13 @@ function Section<T>({
         role="status"
         aria-label="Chargement…"
         className="ep-skeleton-delayed"
-        style={{ height: skeletonHeight, borderRadius: 8, border: '3px solid var(--tone)', background: 'var(--tone)', opacity: 0.5 }}
+        style={{ height: skeletonHeight, borderRadius: 4, background: 'var(--surface)', opacity: 0.6 }}
       />
     );
   }
   if (state.error) {
     return (
-      <p role="alert" style={{ color: 'var(--accent)', fontSize: 14, padding: '12px 0', fontWeight: 600 }}>
+      <p role="alert" style={{ color: 'var(--red-text)', fontSize: 14, padding: '12px 0', fontWeight: 600, margin: 0 }}>
         Section indisponible. Veuillez réessayer plus tard.
       </p>
     );
@@ -57,29 +62,60 @@ function Section<T>({
 }
 
 export default function AccueilClient() {
+  const { account, loading: sessionLoading } = useSession();
+  const viewer = sessionLoading ? 'pending' : (account?.id ?? null);
+
   const featured = useHomeSection(api.getFeatured);
-  const announcements = useHomeSection(api.getAnnouncements);
-  const trending = useHomeSection(api.getTrending);
-  const topCreators = useHomeSection(api.getTopCreators);
-  const scheduled = useHomeSection(api.getScheduledReleases);
-  const ranking = useHomeSection(api.getRankingAllTime);
+  // Signed-in only feeds resolve to null for a visitor (and while the session is still loading).
+  const history = useHomeSection(() => (account ? api.getReadingHistory(1) : Promise.resolve(null)), [viewer]);
+  const releases = useHomeSection(api.getScheduledReleases);
+  const popular = useHomeSection(() => api.getCatalog(new URLSearchParams()));
+  const artists = useHomeSection(async () => {
+    const ranked = await api.getRankingByCategory('createurs');
+    // A young platform has no trending score yet: fall back to the home's top artist + scénariste.
+    return ranked.length > 0 ? artistsFromRanking(ranked) : artistsFromTopCreators(await api.getTopCreators());
+  });
+  const ranking = useHomeSection(api.getTrending);
+  const gallery = useHomeSection(() => api.getGallery(new URLSearchParams()));
+  const band = useHomeSection(
+    async () => {
+      if (!account) return null;
+      const [open, seekingIllustrator] = await Promise.all([
+        api.getCallsBoard({ status: 'open' }),
+        api.getCallsBoard({ status: 'open', role: 'dessinateur' }),
+      ]);
+      return { calls: open.items, missingIllustrators: seekingIllustrator.total };
+    },
+    [viewer],
+  );
 
   return (
-    <div style={{ maxWidth: 1320, margin: '0 auto', padding: '26px 28px 80px' }}>
-      <Section state={featured} skeletonHeight={400} render={(data) => <HeroCarousel slides={data} />} />
-      <Section state={announcements} skeletonHeight={54} render={(data) => <AnnouncementRibbon items={data} />} />
+    <div className="acc-page">
+      <h1 className="sr-only">Encre &amp; Plume, accueil</h1>
+      <Section
+        state={featured}
+        skeletonHeight={450}
+        render={(data) => <HeroCarousel slides={data} history={history.data?.items ?? []} />}
+      />
 
-      <div className="ep-accueil-columns" style={{ display: 'flex', gap: 28, alignItems: 'flex-start', marginTop: 30, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <Section state={trending} skeletonHeight={330} render={(data) => <TrendingGrid items={data} />} />
-          <Section state={topCreators} skeletonHeight={160} render={(data) => <TopCreators data={data} />} />
-          <Section state={scheduled} skeletonHeight={200} render={(data) => <ScheduledReleases items={data} />} />
-          <CommunityBand />
+      <div className="acc-body">
+        <div className="acc-main">
+          <Section
+            state={history}
+            skeletonHeight={98}
+            render={(data) => (data ? <ContinueReading items={data.items} total={data.total} /> : null)}
+          />
+          <Section state={releases} skeletonHeight={260} render={(data) => (data.length > 0 ? <ScheduledReleases items={data} /> : null)} />
+          <Section state={popular} skeletonHeight={130} render={(data) => <PopularWorks items={data.items} />} />
+          <Section state={artists} skeletonHeight={200} render={(data) => (data.length > 0 ? <TopCreators artists={data} /> : null)} />
         </div>
-        <div className="ep-accueil-sidebar" style={{ width: 300, flex: 'none', display: 'flex', flexDirection: 'column', gap: 18, position: 'sticky', top: 88 }}>
-          <Section state={ranking} skeletonHeight={400} render={(data) => <RankingSidebar items={data} />} />
-        </div>
+        <aside className="acc-rail" aria-label="Classement et galerie">
+          <Section state={ranking} skeletonHeight={420} render={(data) => <RankingSidebar items={data} />} />
+          <Section state={gallery} skeletonHeight={260} render={(data) => <GalleryOfTheDay items={data.items} />} />
+        </aside>
       </div>
+
+      <Section state={band} skeletonHeight={300} render={(data) => <CommunityBand data={data} />} />
     </div>
   );
 }

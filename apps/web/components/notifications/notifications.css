@@ -1,0 +1,69 @@
+/* P9 Notifications — redesign (Plateforme - Ecrans #p9), mobile-first.
+   Desktop keeps the 1280 frame's 26px/24px gutters; touch widths (<1024px) get 44px tap targets. */
+.ep-notif {
+  padding: 20px 16px 24px;
+}
+.ep-notif-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  transition: background 0.1s;
+}
+.ep-notif-row:hover {
+  background: var(--surface2);
+}
+.ep-notif-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 11px 14px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+/* The row paints its own hover band (the trigger sits outside this button). */
+.ep-notif-open:hover {
+  filter: none;
+}
+.ep-notif-open:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.ep-notif-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  background: var(--chip);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+.ep-notif-menu {
+  flex: 0 0 auto;
+  padding-right: 8px;
+}
+
+@media (max-width: 1023px) {
+  .ep-notif-chip,
+  .ep-notif-markall {
+    min-height: 44px;
+  }
+  /* OverflowMenu sets a 36px inline minimum on its trigger. */
+  .ep-notif-menu [aria-haspopup='menu'] {
+    min-width: 44px !important;
+    min-height: 44px !important;
+  }
+}
+
+@media (min-width: 768px) {
+  .ep-notif {
+    padding: 26px 24px 24px;
+  }
+}

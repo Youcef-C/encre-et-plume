@@ -4,11 +4,12 @@
  * Acceptance criteria covered:
  *   - POST_VERIFICATION_REDIRECT = '/onboarding' (email confirmation triggers the wizard)
  *   - Already-onboarded (seeded) accounts visiting /onboarding → bounced to /
- *   - Full creator flow: Step 1 (Scénariste) → Step 2 (genre chips) → Step 3 (looking-for) → C'est parti ! → home
+ *   - Full creator flow (redesign P24, four question cards): Scénariste → Vos genres → Votre
+ *     disponibilité (looking-for) → Votre profil → C'est parti ! → « C'est prêt » matches band
  *     Profile page reflects seeded data (tags chip, seeking banner)
- *   - Reader path: "Je suis là pour lire" → Step 2 only → C'est parti ! → home
- *   - Skip path (Passer × N) → home; revisiting /onboarding bounces back to /
- *   - Creator skip (Passer on all 3 steps) → home
+ *   - Reader path: "Lecture" → three questions → C'est parti ! → home
+ *   - Skip path (« Passer » in the bar skips the whole flow) → home; revisiting /onboarding bounces back to /
+ *   - Creator skip (role picked, then Passer) → home
  *   - Idempotence: POST /me/onboarding twice → no error, onboarded stays true
  *   - Authorization: 401 without auth
  *   - Validation: 400 on invalid creatorRole / lookingFor / tag
@@ -55,9 +56,9 @@ function uniqueUsername(email: string): string {
 /** Sign up via UI → lands on /verifier-email/envoye (no session yet). */
 async function signUpFresh(page: Page, email: string): Promise<void> {
   await page.goto('/inscription');
-  await page.getByLabel(/nom d'affichage/i).fill('Onboard User');
+  await page.getByLabel(/nom affiché/i).fill('Onboard User');
   await page.getByLabel(/e-mail/i).fill(email);
-  await page.getByLabel(/nom d'utilisateur/i).fill(uniqueUsername(email));
+  await page.getByLabel(/identifiant/i).fill(uniqueUsername(email));
   await page.getByLabel(/^mot de passe$/i).fill(PASSWORD);
   await page.getByLabel(/confirmer le mot de passe/i).fill(PASSWORD);
   await page.getByLabel(/date de naissance/i).fill('1990-01-01');
@@ -133,7 +134,7 @@ test('F17: email confirmation redirects to /onboarding — wizard is shown', asy
 
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
 });
 
 // ── ALREADY-ONBOARDED: seeded accounts never see the wizard ──────────────────
@@ -153,7 +154,7 @@ test('F17: already-onboarded seeded account visiting /onboarding is bounced to /
 
 // ── FULL CREATOR FLOW ─────────────────────────────────────────────────────────
 
-test("F17 creator flow: Scénariste → genre chips → looking-for → C'est parti ! → home → profile shows data", async ({
+test("F17 creator flow: Scénariste → genre chips → looking-for → C'est parti ! → « C'est prêt » → profile shows data", async ({
   page,
   request,
 }) => {
@@ -164,35 +165,37 @@ test("F17 creator flow: Scénariste → genre chips → looking-for → C'est pa
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
 
-  // Step 1: pick "Scénariste"
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
-  const scenaChip = page.getByRole('button', { name: /scénariste/i });
+  // Step 1: pick "Scénario"
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
+  const scenaChip = page.getByRole('button', { name: 'Scénario', exact: true });
   await expect(scenaChip).toHaveAttribute('aria-pressed', 'false');
   await scenaChip.click();
   await expect(scenaChip).toHaveAttribute('aria-pressed', 'true');
-  // Creator path: "Étape 1 sur 3"
-  await expect(page.getByRole('status')).toContainText('Étape 1 sur 3');
-  await page.getByRole('button', { name: /suivant/i }).click();
+  // Creator path: a creator role adds « Votre disponibilité » → four questions
+  await expect(page.getByRole('status')).toContainText('Étape 1 sur 4');
+  await expect(page.getByRole('heading', { name: 'Votre disponibilité' })).toBeVisible();
+  await page.getByRole('button', { name: /^continuer$/i }).click();
 
-  // Step 2: pick "Seinen" and "Thriller"
-  await expect(page.getByText('Vos genres & affinités')).toBeVisible({ timeout: 6_000 });
-  await expect(page.getByRole('status')).toContainText('Étape 2 sur 3');
+  // Card 2: pick "Seinen" and "Thriller"
+  await expect(page.getByRole('status')).toContainText('Étape 2 sur 4');
   await page.getByRole('button', { name: /seinen/i }).click();
   await page.getByRole('button', { name: /thriller/i }).click();
-  await page.getByRole('button', { name: /suivant/i }).click();
+  await page.getByRole('button', { name: /^continuer$/i }).click();
 
-  // Step 3: pick "Je cherche un·e scénariste"
-  await expect(page.getByText('Que cherchez-vous ?')).toBeVisible({ timeout: 6_000 });
-  await expect(page.getByRole('status')).toContainText('Étape 3 sur 3');
-  const lf = page.getByRole('button', { name: /je cherche un·e scénariste/i });
+  // Card 3: pick "Je cherche quelqu’un au scénario" (radio)
+  await expect(page.getByRole('status')).toContainText('Étape 3 sur 4');
+  const lf = page.getByRole('radio', { name: /je cherche quelqu’un au scénario/i });
   await lf.click();
-  await expect(lf).toHaveAttribute('aria-pressed', 'true');
+  await expect(lf).toHaveAttribute('aria-checked', 'true');
+  await page.getByRole('button', { name: /^continuer$/i }).click();
 
-  // Primary button is "C'est parti !"
+  // Card 4 (last): primary button is "C'est parti !"
+  await expect(page.getByRole('status')).toContainText('Étape 4 sur 4');
   await page.getByRole('button', { name: /c'est parti/i }).click();
 
-  // Lands on home
-  await expect(page).toHaveURL('/', { timeout: 10_000 });
+  // Creators finish on the « C'est prêt » band (first matches) with « Voir les profils » → /trouver
+  await expect(page.getByText(/c'est prêt/i)).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('link', { name: 'Voir les profils' })).toHaveAttribute('href', '/trouver');
 
   // Verify profile via the page's session
   const authMe = await page.request.get(`${API}/auth/me`);
@@ -206,12 +209,12 @@ test("F17 creator flow: Scénariste → genre chips → looking-for → C'est pa
   await expect(page.getByText('Genres & affinités')).toBeVisible();
   await expect(page.getByText('Seinen')).toBeVisible();
   await expect(page.getByText('Thriller')).toBeVisible();
-  await expect(page.getByText(/Cherche actuellement un·e scénariste/i)).toBeVisible();
+  await expect(page.getByText(/Cherche actuellement une personne au scénario/i)).toBeVisible();
 });
 
 // ── READER PATH (2 steps only) ───────────────────────────────────────────────
 
-test("F17 reader path: 'Je suis là pour lire' → 2 steps → C'est parti ! → home", async ({
+test("F17 reader path: 'Lecture' → 3 questions → C'est parti ! → home", async ({
   page,
   request,
 }) => {
@@ -222,17 +225,17 @@ test("F17 reader path: 'Je suis là pour lire' → 2 steps → C'est parti ! →
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
 
-  // Step 1: pick "Je suis là pour lire"
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
-  await page.getByRole('button', { name: /je suis là pour lire/i }).click();
-  await page.getByRole('button', { name: /suivant/i }).click();
+  // Card 1: pick "Lecture"
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
+  await page.getByRole('button', { name: 'Lecture', exact: true }).click();
+  await page.getByRole('button', { name: /^continuer$/i }).click();
+  await expect(page.getByRole('status')).toContainText('Étape 2 sur 3');
+  await page.getByRole('button', { name: /^continuer$/i }).click();
 
-  // Step 2: reader path → primary button is "C'est parti !" (no step 3)
-  await expect(page.getByText('Vos genres & affinités')).toBeVisible({ timeout: 6_000 });
-  // Reader path: only 2 steps total
-  await expect(page.getByRole('status')).toContainText('Étape 2 sur 2');
+  // Reader path: three questions, no « Votre disponibilité »; the last one carries "C'est parti !"
+  await expect(page.getByRole('status')).toContainText('Étape 3 sur 3');
   await expect(page.getByRole('button', { name: /c'est parti/i })).toBeVisible();
-  await expect(page.getByText('Que cherchez-vous ?')).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Votre disponibilité' })).toHaveCount(0);
 
   await page.getByRole('button', { name: /seinen/i }).click();
   await page.getByRole('button', { name: /c'est parti/i }).click();
@@ -241,7 +244,7 @@ test("F17 reader path: 'Je suis là pour lire' → 2 steps → C'est parti ! →
 
 // ── SKIP PATH (Passer × N) ───────────────────────────────────────────────────
 
-test('F17 skip path: Passer through all steps → home; revisiting /onboarding bounces to /', async ({
+test('F17 skip path: Passer → home; revisiting /onboarding bounces to /', async ({
   page,
   request,
 }) => {
@@ -251,12 +254,9 @@ test('F17 skip path: Passer through all steps → home; revisiting /onboarding b
 
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
 
-  // Passer step 1 (clears selection, reader path)
-  await page.getByRole('button', { name: /passer/i }).click();
-  // Passer step 2 (reader path last step → submits {} → onboardedAt set)
-  await expect(page.getByText('Vos genres & affinités')).toBeVisible({ timeout: 6_000 });
+  // « Passer » in the bar skips the whole flow → submits {} → onboardedAt set
   await page.getByRole('button', { name: /passer/i }).click();
 
   await expect(page).toHaveURL('/', { timeout: 10_000 });
@@ -268,7 +268,7 @@ test('F17 skip path: Passer through all steps → home; revisiting /onboarding b
 
 // ── CREATOR SKIP (Passer on step 1 clears roles → reader path) ───────────────
 
-test('F17 creator skip: Passer on step 1 clears roles → 2 steps → home', async ({
+test('F17 creator skip: a role picked, then Passer → empty body → home', async ({
   page,
   request,
 }) => {
@@ -279,16 +279,13 @@ test('F17 creator skip: Passer on step 1 clears roles → 2 steps → home', asy
   await page.goto(`/verifier-email?token=${encodeURIComponent(token)}`);
   await expect(page).toHaveURL('/onboarding', { timeout: 10_000 });
 
-  // Select Scénariste then Passer (Passer clears selection + advances)
-  await page.getByRole('button', { name: /scénariste/i }).click();
+  // Select Scénario then « Passer »: the whole flow is skipped, nothing is written
+  await page.getByRole('button', { name: 'Scénario', exact: true }).click();
   await page.getByRole('button', { name: /passer/i }).click();
-
-  // Passer on step 1 clears creatorRoles → reader path: step 2 shows "C'est parti !"
-  await expect(page.getByText('Vos genres & affinités')).toBeVisible({ timeout: 6_000 });
-  await expect(page.getByRole('button', { name: /c'est parti/i })).toBeVisible();
-  await page.getByRole('button', { name: /passer/i }).click();
-
   await expect(page).toHaveURL('/', { timeout: 10_000 });
+
+  const me = (await (await page.request.get(`${API}/auth/me`)).json()) as { slug: string; onboarded: boolean };
+  expect(me.onboarded).toBe(true);
 });
 
 // ── IDEMPOTENCE (API-level double submit) ────────────────────────────────────
@@ -417,7 +414,7 @@ test('F17 a11y: role="status" aria-live progress, role="dialog" aria-labelledby,
   // Log in as wizardAccount (not yet onboarded) and navigate to /onboarding
   await loginBrowser(page, wizardEmail);
   await page.goto('/onboarding');
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
 
   // role="status" aria-live region announces current step
   const status = page.getByRole('status');
@@ -431,11 +428,11 @@ test('F17 a11y: role="status" aria-live progress, role="dialog" aria-labelledby,
   // aria-labelledby points to step heading
   const labelId = await dialog.getAttribute('aria-labelledby');
   expect(labelId).toBeTruthy();
-  const heading = page.locator(`#${labelId}`);
-  await expect(heading).toContainText('Qui êtes-vous ?');
+  const heading = page.locator(`[id="${labelId}"]`);
+  await expect(heading).toContainText('Vous êtes');
 
   // Chips have aria-pressed attribute
-  const scenaChip = page.getByRole('button', { name: /scénariste/i });
+  const scenaChip = page.getByRole('button', { name: 'Scénario', exact: true });
   await expect(scenaChip).toHaveAttribute('aria-pressed', 'false');
   await scenaChip.click();
   await expect(scenaChip).toHaveAttribute('aria-pressed', 'true');
@@ -445,16 +442,16 @@ test('F17 a11y: role="status" aria-live progress, role="dialog" aria-labelledby,
   // Do NOT complete onboarding — account stays unboarded for subsequent wizard tests
 });
 
-test('F17 a11y: "Passer" and "Suivant" buttons have min-height ≥ 44px', async ({ page }) => {
+test('F17 a11y: "Passer" and "Continuer" buttons have min-height ≥ 44px', async ({ page }) => {
   await loginBrowser(page, wizardEmail);
   await page.goto('/onboarding');
-  await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
+  await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
 
   const passerHeight = await page
     .getByRole('button', { name: /passer/i })
     .evaluate((el) => (el as HTMLElement).offsetHeight);
   const suivantHeight = await page
-    .getByRole('button', { name: /suivant/i })
+    .getByRole('button', { name: /^continuer$/i })
     .evaluate((el) => (el as HTMLElement).offsetHeight);
 
   expect(passerHeight).toBeGreaterThanOrEqual(44);
@@ -474,7 +471,7 @@ for (const [label, width, height] of [
     await page.setViewportSize({ width, height });
     await loginBrowser(page, wizardEmail);
     await page.goto('/onboarding');
-    await expect(page.getByText('Qui êtes-vous ?')).toBeVisible({ timeout: 6_000 });
+    await expect(page.getByRole('heading', { name: 'Vous êtes' })).toBeVisible({ timeout: 6_000 });
 
     // Relative screenshot path (CI-safe)
     await page.screenshot({ path: `e2e/screenshots/onboarding-${width}.png` });

@@ -32,7 +32,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     title: illustration.title,
     description: seoDescription(
       illustration.description,
-      `${illustration.title} par ${illustration.artist.name} — illustration publiée sur Encre & Plume.`,
+      `${illustration.title} par ${illustration.artist.name}, illustration publiée sur Encre & Plume.`,
     ),
     path,
     image: illustration.image,

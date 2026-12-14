@@ -3,10 +3,12 @@
 // DR-5 FE-4 — "Galerie" illustration gallery page composition. Mirror of DecouvrirClient (DR-2):
 // URL is the source of truth for category/tri/page; pagination ("Afficher plus de résultats") is
 // local state layered on top, same *Inferred* on-brand control DR-2 uses. Trending is an
-// independent feed (one failing feed never blanks the grid — DR-1 pattern).
+// independent feed (one failing feed never blanks the grid — DR-1 pattern). Redesign P6: title row,
+// filter row (search + Genre ▾ + Tri ▾), category chips, trending band, 6-col grid; responsive
+// reflow lives in galerie.css.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { catalogGenreLabel, galleryCategoryLabel } from '@encre-et-plume/shared';
+import { GENRES, catalogGenreLabel, galleryCategoryLabel } from '@encre-et-plume/shared';
 import type { CollectionCard, GalleryIllustrationCard, GalleryFeatureCard, GalleryPreview, GallerySummary } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { parseGalleryFilters, filtersToGalleryQuery, EMPTY_GALLERY_FILTERS, TRI_LABELS, type GalerieFilters } from '../../lib/gallery';
@@ -16,14 +18,18 @@ import GalerieHeader from './GalerieHeader';
 import CategoryChips from './CategoryChips';
 import SortSelect from './SortSelect';
 import GallerySearchInput from './GallerySearchInput';
-import GalleryTagFilter from './GalleryTagFilter';
-import GalleryGenreFilter from './GalleryGenreFilter';
+import OnBrandMultiSelect from '../form/OnBrandMultiSelect';
+import GenreChip from '../GenreChip';
 import TrendingFeature from './TrendingFeature';
 import GalleryGrid, { type GalleryGridState } from './GalleryGrid';
 import CollectionCardsGrid from './CollectionCardsGrid';
 import QuickPreview, { type QuickPreviewState } from './QuickPreview';
+import './galerie.css';
+import Parts from '../Parts';
 
 const EMPTY_SUMMARY: GallerySummary = { illustrationCount: 0, artistCount: 0 };
+// Redesign P6 "Genre ▾": a multi-select over the full F-20 vocabulary (same control as /appels).
+const GENRE_OPTIONS = GENRES.map((g) => ({ value: g.id, label: g.fr }));
 
 export default function GalerieClient() {
   const router = useRouter();
@@ -197,44 +203,55 @@ export default function GalerieClient() {
     triggerRef.current?.focus();
   }, []);
 
+  const resultsHeading = collectionsMode ? (
+    collectionSearchTerms.length ? (
+      <>
+        Résultats pour <Parts peers items={[...collectionSearchTerms, 'Collections']} />
+      </>
+    ) : (
+      'Collections'
+    )
+  ) : isFiltered ? (
+    <>
+      Résultats pour <Parts peers items={activeTerms} />
+    </>
+  ) : null;
+
   return (
-    <div style={{ maxWidth: 1320, margin: '0 auto', padding: '28px 28px 80px' }}>
+    <div style={{ maxWidth: 1280, margin: '0 auto', padding: '26px 24px 48px', display: 'flex', flexDirection: 'column', gap: 18 }}>
       <GalerieHeader summary={summary} />
 
-      <div className="ep-gallery-filters" style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 26 }}>
-        {/* Round 2: search + genre facets (Inferred, no prototype drawing) — same DR-2 layout
-            conventions (GallerySearchInput mirrors FilterSidebar's debounced search box;
-            GalleryGenreFilter is the same GenreChip/GenreSuggestInput picker). */}
-        <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-          <GallerySearchInput
-            value={filters.q ?? ''}
-            onChange={(q) => navigate({ ...filters, q, page: 1 })}
-          />
-          <GalleryTagFilter tags={filters.tags} onChange={(tags) => navigate({ ...filters, tags, page: 1 })} />
-          <GalleryGenreFilter genre={filters.genre} onChange={(genre) => navigate({ ...filters, genre, page: 1 })} />
-        </div>
-        <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap', alignItems: 'center' }}>
-          <CategoryChips filters={filters} onChange={navigate} />
-          <div style={{ flex: 1 }} />
-          {/* D11: the sort control is meaningless for collections (fixed publishedAt desc) — hide it. */}
-          {!collectionsMode && <SortSelect filters={filters} onChange={navigate} />}
-        </div>
+      {/* Redesign P6 filter row: "⌕ Titre, artiste, tag…" (q + #hashtags), "Genre ▾", "Tri ▾". */}
+      <div className="ep-gal-filters" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <GallerySearchInput
+          value={filters.q ?? ''}
+          onChange={(q) => navigate({ ...filters, q, page: 1 })}
+          onAddTag={(tag) => !filters.tags.includes(tag) && navigate({ ...filters, tags: [...filters.tags, tag], page: 1 })}
+        />
+        <OnBrandMultiSelect
+          label="Genre"
+          options={GENRE_OPTIONS}
+          values={filters.genre}
+          onChange={(genre) => navigate({ ...filters, genre, page: 1 })}
+          searchable
+        />
+        {/* D11: the sort control is meaningless for collections (fixed publishedAt desc) — hide it. */}
+        {!collectionsMode && <SortSelect filters={filters} onChange={navigate} />}
+        {/* F-22: validated hashtags render outside the box, as removable chips. */}
+        {filters.tags.map((t) => (
+          <GenreChip key={t} label={`#${t}`} onRemove={() => navigate({ ...filters, tags: filters.tags.filter((x) => x !== t), page: 1 })} />
+        ))}
       </div>
+
+      <CategoryChips filters={filters} onChange={navigate} />
 
       {/* Trending is a default-view-only feature — collections mode counts as non-default. */}
       {!collectionsMode && !isFiltered && <TrendingFeature items={trending} onQuickPreview={openQuickPreview} />}
 
-      <div style={{ display: 'flex', alignItems: 'center', gap: 9, marginBottom: 14 }}>
-        <span style={{ fontFamily: 'var(--font-display)', fontSize: 22, textTransform: 'uppercase' }}>
-          {collectionsMode
-            ? collectionSearchTerms.length
-              ? `Résultats pour ${[...collectionSearchTerms, 'Collections'].join(' · ')}`
-              : 'Collections'
-            : isFiltered
-              ? `Résultats pour ${activeTerms.join(' · ')}`
-              : 'Toutes les illustrations'}
-        </span>
-      </div>
+      {/* The redesign draws no heading over the default grid; a filtered view names its terms. */}
+      {resultsHeading && (
+        <h2 style={{ fontFamily: 'var(--font-display)', fontSize: 22, textTransform: 'uppercase', margin: 0 }}>{resultsHeading}</h2>
+      )}
 
       {collectionsMode ? (
         <CollectionCardsGrid state={collState} items={collections} onRetry={collectionsFeed.retry} />
@@ -250,24 +267,11 @@ export default function GalerieClient() {
       )}
 
       {hasMore && (
-        <div style={{ textAlign: 'center', marginTop: 24 }}>
+        <div style={{ textAlign: 'center', marginTop: 6 }}>
           {/* Auto-load sentinel — the observer fires the load-more handler when it enters view; the
               button below stays as an accessible / no-JS fallback. */}
           <div ref={sentinelRef} aria-hidden="true" style={{ height: 1 }} />
-          <button
-            type="button"
-            onClick={collectionsMode ? collLoadMore : loadMore}
-            style={{
-              fontSize: 13,
-              fontWeight: 700,
-              background: 'var(--card)',
-              border: '2px solid var(--ink)',
-              borderRadius: 6,
-              padding: '10px 20px',
-              cursor: 'pointer',
-              boxShadow: '2px 2px 0 var(--shadow)',
-            }}
-          >
+          <button type="button" onClick={collectionsMode ? collLoadMore : loadMore} className="ep-btn-secondary" style={{ padding: '10px 20px' }}>
             Afficher plus de résultats
           </button>
         </div>

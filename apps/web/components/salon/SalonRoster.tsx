@@ -1,13 +1,15 @@
 'use client';
 
-// MC-13 (Inferred, reworked 2026-07-10) — the Comptoir presence roster. Presence = salon MEMBERSHIP
-// (people who clicked "＋ Rejoindre le salon" until "Quitter"), persisting through widget-collapse and
-// disconnect — NOT WS-room presence, NOT app-online.
+// MC-13 — the Comptoir presence roster. Presence = salon MEMBERSHIP (people who clicked "＋ Rejoindre
+// le salon" until "Quitter"), persisting through widget-collapse and disconnect — NOT WS-room presence,
+// NOT app-online.
 //
-// Trigger (user-specified): a small user-icon button that sits to the RIGHT of the dock, OUTSIDE the
-// thread/widget area, carrying the member count as a badge. Clicking it toggles the roster — a right-side
-// panel on wide screens, a bottom overlay-drawer on narrow (the `.ep-salon-roster-panel` class carries the
-// responsive positioning). Open/closed state is remembered per session (sessionStorage).
+// Redesign P9 « Bouton Présents »: the red « Présents » button in the open dock's bar toggles a list
+// anchored to it (« N au comptoir », a row per member, the adhesion note). It is the shared anchored
+// popover (fixed + top layer), but it stays open while you chat — only the button or Escape closes it —
+// so the live joins/leaves stay in view. Open/closed state is remembered per session (sessionStorage).
+// Deviations: no « Voir les N présents » row (the list already holds everyone, scrollable) and no role
+// beside each name (the roster DTO carries none).
 //
 // Data from GET /salon/presence, kept live off the shared MC-9 socket (salon:member:joined / :left). The
 // count comes straight from the response (server already excludes self + blocked) and is nudged by the
@@ -29,24 +31,13 @@ import { useSession } from '../../lib/session';
 import { useMessaging } from '../../lib/messaging';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
-import { UsersIcon, XIcon } from '../icons';
+import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 
 const STORAGE_KEY = 'ep-salon-roster-open';
+const WIDTH = 246;
 type RosterState = 'loading' | 'ready' | 'error';
 
-function avatarDisc(url: string | null, size = 30): React.CSSProperties {
-  return {
-    width: size,
-    height: size,
-    flex: 'none',
-    borderRadius: '50%',
-    border: '2px solid var(--ink)',
-    display: 'block',
-    background: url
-      ? `center/cover url(${url})`
-      : 'radial-gradient(var(--ink) 1.4px, transparent 1.5px) 0 0/7px 7px, var(--tone)',
-  };
-}
+const row: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 9, padding: '4px 8px 4px 13px', minHeight: 36, fontSize: 13 };
 
 const NO_MEMBERS: SalonRosterItem[] = [];
 
@@ -131,6 +122,18 @@ export default function SalonRoster({
     if (typeof window !== 'undefined') sessionStorage.setItem(STORAGE_KEY, '0');
   }, []);
 
+  // The shared anchored layer (fixed, top layer, re-placed on scroll/resize). An outside click does NOT
+  // dismiss it — the list stays up while you chat; Escape closes it and hands focus back.
+  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
+    open,
+    (restoreFocus) => {
+      if (!restoreFocus) return;
+      close();
+      triggerRef.current?.focus();
+    },
+    { width: WIDTH },
+  );
+
   const handleBlocked = useCallback(
     (userId: string) => {
       setItems((list) => list.filter((x) => x.id !== userId));
@@ -145,78 +148,52 @@ export default function SalonRoster({
   // could race a block). The caller's own row (self:true) is kept and shown as "· vous".
   const visible = items.filter((u) => !blockedIds.has(u.id));
   const others = visible.filter((u) => !u.self);
-  const badge = count > 99 ? '99+' : String(count);
   // aria-label deliberately omits "Le Comptoir" so it can't collide with the dock header button
   // (mc11 `getByRole('button', {name:/Le Comptoir/})`).
   const triggerLabel = `Voir les membres présents${state === 'ready' ? `, ${count} en ligne` : ''}`;
 
-  // Collapsed → the user-icon button; open → the SAME slot morphs into the members list. Both are the
-  // one toggle (labelled + aria-expanded), sitting to the right of the dock, outside the thread.
-  if (!open) {
-    return (
-      <button
-        type="button"
-        className="ep-salon-roster-trigger"
-        onClick={toggle}
-        aria-expanded={false}
-        aria-label={triggerLabel}
-      >
-        <UsersIcon size={20} />
-        {state === 'ready' && count > 0 && (
-          <span aria-hidden="true" className="ep-salon-roster-badge">
-            {badge}
-          </span>
-        )}
-      </button>
-    );
-  }
-
   return (
-    <>
+    <div ref={rootRef} style={{ flex: 'none', display: 'flex' }}>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        aria-label={triggerLabel}
+        className="ep-btn-compact ep-btn-compact--primary msg-tap"
+        style={{ fontSize: 11, padding: '5px 9px', minHeight: 26, whiteSpace: 'nowrap' }}
+      >
+        Présents
+      </button>
+
+      {open && (
         <div
-          className="ep-salon-roster-panel"
+          ref={panelRef}
           role="region"
           aria-label={`Membres présents dans ${SALON_NAME}`}
+          style={{ ...anchoredPanelStyle(pos, WIDTH), maxWidth: 'calc(100vw - 16px)', color: 'var(--ink)', display: 'flex', flexDirection: 'column', maxHeight: 'min(420px, 70dvh)' }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 13px', borderBottom: '2px solid var(--ink)', background: 'var(--paper)' }}>
-            <span aria-hidden="true" style={{ display: 'inline-flex', color: 'var(--ink)' }}>
-              <UsersIcon size={16} />
-            </span>
-            <b style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: 'var(--ink)' }}>
-              {count} en ligne dans {SALON_NAME}
-            </b>
-            <button
-              type="button"
-              onClick={close}
-              aria-expanded={true}
-              aria-label="Fermer la liste des membres"
-              style={{ background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex', minWidth: 32, minHeight: 32, justifyContent: 'center', alignItems: 'center' }}
-            >
-              <XIcon size={16} />
-            </button>
-          </div>
+          <b style={{ display: 'block', padding: '8px 13px 4px', fontSize: 10, letterSpacing: '.14em', textTransform: 'uppercase', color: 'var(--muted2)' }}>
+            {count} au comptoir
+          </b>
 
-          <div style={{ overflow: 'auto', flex: 1, background: 'var(--card)' }}>
+          <div style={{ overflow: 'auto', flex: 1 }}>
             {state === 'loading' &&
               [0, 1, 2].map((i) => (
                 <span
                   key={i}
                   aria-hidden="true"
                   className="ep-skeleton-delayed"
-                  style={{ display: 'block', margin: '10px 13px', height: 34, borderRadius: 8, background: 'var(--tone)', opacity: 0.5 }}
+                  style={{ display: 'block', margin: '9px 13px', height: 16, maxWidth: 150, borderRadius: 4, background: 'var(--chip)' }}
                 />
               ))}
 
             {state === 'error' && (
-              <div style={{ padding: '16px 13px', textAlign: 'center' }}>
-                <p role="alert" style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', margin: '0 0 10px' }}>
+              <div style={{ padding: '10px 13px' }}>
+                <p role="alert" style={{ fontSize: 12, fontWeight: 700, color: 'var(--red-text)', margin: '0 0 8px' }}>
                   Impossible de charger la liste.
                 </p>
-                <button
-                  type="button"
-                  onClick={feed.retry}
-                  style={{ fontSize: 13, fontWeight: 700, color: 'var(--accent)', background: 'var(--card)', border: '2px solid var(--accent)', borderRadius: 6, padding: '8px 16px', minHeight: 44, cursor: 'pointer', fontFamily: 'inherit' }}
-                >
+                <button type="button" onClick={feed.retry} className="ep-btn-compact ep-btn-compact--secondary msg-tap">
                   Réessayer
                 </button>
               </div>
@@ -225,29 +202,25 @@ export default function SalonRoster({
             {state === 'ready' && visible.length > 0 && (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {visible.map((u) => (
-                  <li key={u.id} style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '7px 11px 7px 13px', borderBottom: '2px solid var(--border)', minHeight: 48 }}>
+                  <li key={u.id} style={row}>
                     {u.self ? (
                       // Your own row: shown + flagged, but no actions (can't DM/block yourself).
-                      <span style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, color: 'var(--ink)' }}>
-                        <span aria-hidden="true" style={avatarDisc(u.avatarUrl, 30)} />
-                        <span style={{ minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {u.name}
-                        </span>
-                        <span style={{ flex: 'none', fontSize: 12, fontWeight: 700, color: 'var(--ink2)' }}>· vous</span>
+                      <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {u.name} <span style={{ fontSize: 11, color: 'var(--muted2)' }}>vous</span>
                       </span>
                     ) : (
                       <>
                         <Link
                           href={`/${u.slug}`}
                           aria-label={`Voir le profil de ${u.name}`}
-                          style={{ display: 'flex', alignItems: 'center', gap: 9, flex: 1, minWidth: 0, textDecoration: 'none', color: 'var(--ink)' }}
+                          style={{ flex: 1, minWidth: 0, color: 'var(--ink)', textDecoration: 'none', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
                         >
-                          <span aria-hidden="true" style={avatarDisc(u.avatarUrl, 30)} />
-                          <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {u.name}
-                          </span>
+                          {u.name}
                         </Link>
-                        <OverflowMenu label={`Actions sur ${u.name}`} triggerStyle={{ fontSize: 15, minWidth: 40, minHeight: 40 }}>
+                        <OverflowMenu
+                          label={`Actions sur ${u.name}`}
+                          triggerStyle={{ border: 'none', background: 'none', color: 'var(--muted2)', fontSize: 13, minWidth: 28, minHeight: 28, padding: 0 }}
+                        >
                           {(dismiss) => (
                             <>
                               <MenuItem
@@ -267,7 +240,6 @@ export default function SalonRoster({
                                 Envoyer un message
                               </MenuItem>
                               <MenuItem
-                                accent
                                 ariaLabel={`Bloquer ${u.name}`}
                                 onClick={() => {
                                   dismiss();
@@ -287,12 +259,17 @@ export default function SalonRoster({
             )}
 
             {state === 'ready' && others.length === 0 && (
-              <p style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink2)', textAlign: 'center', padding: '18px 13px', margin: 0 }}>
+              <p style={{ fontSize: 12, color: 'var(--muted2)', padding: '8px 13px', margin: 0 }}>
                 Personne d&apos;autre pour le moment
               </p>
             )}
           </div>
+
+          <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
+            La liste suit l’adhésion au salon, pas la simple connexion au site.
+          </div>
         </div>
+      )}
 
       {blocking && (
         <BlockConfirmModal
@@ -301,6 +278,6 @@ export default function SalonRoster({
           onBlocked={() => handleBlocked(blocking.id)}
         />
       )}
-    </>
+    </div>
   );
 }

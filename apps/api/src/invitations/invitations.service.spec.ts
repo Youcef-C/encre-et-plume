@@ -52,6 +52,7 @@ describe('InvitationsService', () => {
       findFirst: jest.Mock;
       count: jest.Mock;
       create: jest.Mock;
+      update: jest.Mock;
     };
     conversation: { findUnique: jest.Mock };
     conversationParticipant: { createMany: jest.Mock };
@@ -94,6 +95,7 @@ describe('InvitationsService', () => {
         findFirst: jest.fn().mockResolvedValue(null),
         count: jest.fn().mockResolvedValue(1),
         create: jest.fn().mockResolvedValue({}),
+        update: jest.fn().mockResolvedValue({}),
       },
       // R2-1b: the accepter also joins the project's Discussion thread (Conversation.projectId).
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
@@ -427,6 +429,20 @@ describe('InvitationsService', () => {
       prisma.workCreator.findFirst.mockResolvedValue({ id: 'wc-existing' });
       await service.respond('acc-to', 'inv-1', { status: 'accepted' });
       expect(prisma.workCreator.create).not.toHaveBeenCalled();
+    });
+
+    // A removed member's row is RETIRED, never deleted (one row per work × account, the credit kept):
+    // re-joining reactivates that row as a fresh plain member — default toggles, 0 % — and the thread.
+    it('a former (retired) member re-joins on the same row: reactivated, never a duplicate', async () => {
+      prisma.invitation.findUnique.mockResolvedValue(INV({ projectId: 'proj-1' }));
+      prisma.workCreator.findFirst.mockResolvedValue({ id: 'wc-old', retiredAt: new Date('2026-12-01T10:00:00.000Z') });
+      await service.respond('acc-to', 'inv-1', { status: 'accepted' });
+      expect(prisma.workCreator.create).not.toHaveBeenCalled();
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({
+        where: { id: 'wc-old' },
+        data: { retiredAt: null, groupRole: 'member', permissions: ['ecriture', 'corrections'], sharePct: 0 },
+      });
+      expect(prisma.conversationParticipant.createMany).toHaveBeenCalled();
     });
 
     it('accepts a connection-only invite (projectId null): no WorkCreator write', async () => {

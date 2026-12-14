@@ -626,3 +626,14 @@ export function DownloadIcon(p: IconProps) {
     </Svg>
   );
 }
+
+// P7/P9 — « Le Comptoir » glyph (replaces the redesign's ☕): a cup with a handle, two steam lines.
+export function CupIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M4.5 10h12v5a5 5 0 0 1-5 5h-2a5 5 0 0 1-5-5z" />
+      <path d="M16.5 11.5h1.5a2.5 2.5 0 0 1 0 5h-1.8" />
+      <path d="M9 3.5c-.8 1 .8 2-0 3M13 3.5c-.8 1 .8 2 0 3" />
+    </Svg>
+  );
+}

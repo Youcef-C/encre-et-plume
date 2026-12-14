@@ -5,12 +5,13 @@ import { CookieConsentContext } from '../lib/cookie-consent';
 import type { CookieConsent } from '../lib/cookie-consent';
 import CookiesSettings from '../components/settings/CookiesSettings';
 
-function renderWithConsent(consent: CookieConsent | null, reopen = vi.fn()) {
+function renderWithConsent(consent: CookieConsent | null, reopen = vi.fn(), save = vi.fn()) {
   return {
     reopen,
+    save,
     ...render(
       <CookieConsentContext.Provider
-        value={{ consent, isSet: consent !== null, isOpen: false, save: vi.fn(), reopen }}
+        value={{ consent, isSet: consent !== null, isOpen: false, save, reopen }}
       >
         <CookiesSettings />
       </CookieConsentContext.Provider>
@@ -19,10 +20,19 @@ function renderWithConsent(consent: CookieConsent | null, reopen = vi.fn()) {
 }
 
 describe('CookiesSettings', () => {
-  it('shows Essentiels as always active', () => {
+  it('shows the necessary cookies as always active', () => {
     renderWithConsent({ version: 1, audience: true, thirdParty: false });
-    expect(screen.getByText(/essentiels/i)).toBeInTheDocument();
+    expect(screen.getByText('Nécessaires')).toBeInTheDocument();
     expect(screen.getByText(/toujours actifs/i)).toBeInTheDocument();
+  });
+
+  it('the « Contenus tiers » switch writes the consent (keeping the audience flag)', async () => {
+    const user = userEvent.setup();
+    const { save } = renderWithConsent({ version: 1, audience: true, thirdParty: false });
+    const sw = screen.getByRole('switch', { name: 'Contenus tiers' });
+    expect(sw).toHaveAttribute('aria-checked', 'false');
+    await user.click(sw);
+    expect(save).toHaveBeenCalledWith({ audience: true, thirdParty: true });
   });
 
   it('shows Activés / Désactivés for thirdParty per consent', () => {
@@ -64,10 +74,10 @@ describe('CookiesSettings', () => {
     expect(link).toHaveAttribute('href', '/confidentialite');
   });
 
-  it('calls reopen when clicking "Gérer les cookies"', async () => {
+  it('calls reopen when clicking « Rouvrir » (Revoir la bannière de consentement)', async () => {
     const user = userEvent.setup();
     const { reopen } = renderWithConsent({ version: 1, audience: false, thirdParty: false });
-    await user.click(screen.getByRole('button', { name: /gérer les cookies/i }));
+    await user.click(screen.getByRole('button', { name: 'Rouvrir' }));
     expect(reopen).toHaveBeenCalled();
   });
 });

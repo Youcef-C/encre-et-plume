@@ -1,0 +1,76 @@
+/* Layout breakpoints are CONTAINER queries on the tab area (.ep-studio-split-main): the chapter list on
+   the left (owner 2026-12-14) takes width, so the space — not the window — decides the columns. */
+/* Studio · Infos (5C « La fiche publique », 5E « La fiche du chapitre ») — layout + responsive.
+   Desktop values are the redesign's (1280 frame); narrower widths reflow mobile-first below. */
+.ep-infos { padding: 16px 14px 24px; display: flex; flex-direction: column; }
+.ep-infos-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; padding-bottom: 13px; }
+/* « ‹ Retour aux planches » — the way back from either fiche, top-left above the eyebrow. */
+.ep-infos-back {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  margin: 0 0 6px -8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: none;
+}
+.ep-infos-back:hover { color: var(--ink); background: var(--surface); }
+.ep-infos-back:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+@media (pointer: coarse) { .ep-infos-back { min-height: 44px; } }
+.ep-infos-title { font-family: var(--font-display); font-size: 28px; line-height: 0.94; text-transform: uppercase; margin: 0; font-weight: 400; }
+.ep-infos-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 20px; margin-left: auto; }
+/* Header buttons: one line each; links styled as buttons need flex to centre their label. */
+.ep-infos-actions .ep-infos-tap { white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; }
+.ep-infos-body { display: flex; flex-direction: column; gap: 18px; }
+.ep-infos-main { flex: 1; min-width: 0; background: var(--surface); border-radius: 4px; padding: 18px 16px; display: flex; flex-direction: column; gap: 20px; }
+.ep-infos-aside { display: flex; flex-direction: column; gap: 14px; }
+.ep-infos-top { display: flex; flex-direction: column; gap: 20px; align-items: flex-start; }
+.ep-infos-grid { flex: 1; min-width: 0; width: 100%; display: grid; grid-template-columns: 1fr; gap: 16px; }
+.ep-infos-split { display: flex; flex-direction: column; gap: 20px; align-items: stretch; }
+.ep-infos-side { display: flex; flex-direction: column; gap: 8px; }
+.ep-infos-section { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line); padding-top: 18px; }
+.ep-infos-cover { align-self: center; }
+
+.ep-infos-add {
+  font-size: 12px; font-weight: 700; border: 1px dashed var(--line); border-radius: 4px; padding: 6px 11px;
+  color: var(--muted2); background: transparent; font-family: inherit; cursor: pointer;
+}
+.ep-infos-add:hover { color: var(--ink); border-color: var(--ink); }
+.ep-infos-chip-x { display: inline-flex; border: 0; background: transparent; padding: 0; color: var(--muted); cursor: pointer; }
+.ep-infos-chip-x:hover { color: var(--ink); }
+
+/* Visibilité radios + Chapitres rows: text rows that are real buttons. */
+.ep-infos-row {
+  display: flex; align-items: center; gap: 9px; border: 0; background: transparent; padding: 0; width: 100%;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.ep-infos-row:disabled { cursor: default; }
+
+/* Phones: every control reaches the 44px tap target. */
+@container studio-main (max-width: 767px) {
+  .ep-infos-tap, .ep-infos-row, .ep-infos-add, .ep-infos-checks label { min-height: 44px; }
+  .ep-infos-actions { margin-left: 0; width: 100%; }
+}
+
+@container studio-main (min-width: 768px) {
+  .ep-infos { padding: 20px 26px 24px; }
+  .ep-infos-title { font-size: 34px; }
+  .ep-infos-main { padding: 20px 22px; }
+  .ep-infos-top { flex-direction: row; }
+  .ep-infos-cover { align-self: flex-start; }
+  .ep-infos-grid { grid-template-columns: 1fr 1fr; }
+  .ep-infos-split { flex-direction: row; align-items: flex-start; }
+  .ep-infos-split > :first-child { flex: 1; min-width: 0; }
+  .ep-infos-side { width: var(--side-w, 280px); flex-shrink: 0; }
+  .ep-infos-aside { display: grid; grid-template-columns: 1fr 1fr; align-items: start; }
+}
+
+@container studio-main (min-width: 1100px) {
+  .ep-infos-body { flex-direction: row; }
+  /* Resizable aside (--infos-aside, 5C and 5E share it); the form keeps its 1100px width (756px) as a floor. */
+  .ep-infos-main { min-width: 756px; }
+  .ep-infos-aside { position: relative; display: flex; align-items: stretch; width: var(--infos-aside, 274px); min-width: 200px; flex-shrink: 1; }
+}

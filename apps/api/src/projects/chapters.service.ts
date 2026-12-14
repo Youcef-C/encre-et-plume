@@ -2,7 +2,9 @@ import { uuidv7 } from '../prisma/uuid.util'; // the raw INSERT must supply its 
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
@@ -12,14 +14,29 @@ import type {
   ChapterPageRef,
   CreateChapterRequest,
   PageFileTag,
+  PublishChapterRequest,
+  PublishChapterResponse,
   UpdateChapterRequest,
 } from '@encre-et-plume/shared';
-import { DEFAULT_TARGET_PAGES, PAGE_STAGES, chapterProgressPct } from '@encre-et-plume/shared';
+import {
+  CONTENT_WARNINGS,
+  DEFAULT_TARGET_PAGES,
+  PAGE_STAGES,
+  canPublishChapter,
+  chapterProgressPct,
+  chapterPublishBlockers,
+  normalizeHashtags,
+  plancheArt,
+} from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { AssetsService } from './assets.service';
-import { isMemberOf } from './projects.service';
-import { GROUP_GATE_SELECT, assertCanWrite, hasGroupPermission } from './members.service';
+import { isMemberOf, resolveCoverMedia } from './projects.service';
+import { MediaService } from '../media/media.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
+import { QueueService } from '../queue/queue.service';
+import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
+import { CHAPTER_RELEASE_JOB, type ChapterReleaseJob } from './chapter-release';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -37,6 +54,7 @@ type UpdateChapterBody = Omit<UpdateChapterRequest, 'targetPages'> & { targetPag
 type ProjectRow = {
   id: string;
   ownerId: string;
+  archivedAt?: Date | null;
   visibility: string;
   workId: string;
   work: { creators: { accountId: string; groupRole: string; permissions: string[] }[] } | null;
@@ -52,6 +70,11 @@ type ChapterRow = {
   likeCount: number;
   targetPages: number;
   hasCover: boolean;
+  coverImage: string | null;
+  warnings: string[];
+  tags: string[];
+  endNote: string | null;
+  publishAt: Date;
 };
 
 type PageRow = {
@@ -65,7 +88,29 @@ type PageRow = {
   assetLinks: { asset: { mediaId: string } | null }[];
 };
 
-const PROJECT_GATE_INCLUDE = { work: { include: { creators: { select: GROUP_GATE_SELECT } } } } as const;
+const PROJECT_GATE_INCLUDE = { work: { include: { creators: GROUP_GATE_CREATORS } } } as const;
+
+/** Studio 5F — CS-10 « Publier un chapitre » is the group's leadership (redesign 5D: Fondation only). */
+const PUBLISH_FORBIDDEN = 'Seule la direction du groupe peut publier un chapitre.';
+const RELEASE_OPTIONS = ['premium', 'allowComments', 'allowOffline', 'readingVersion'] as const;
+
+/** What the publish gate reads per board page: stage, files (for `plancheArt`) and the open
+ *  corrections on the current version — the same against-current rule the board card counts. */
+const PUBLISH_PAGE_SELECT = {
+  id: true,
+  title: true,
+  stage: true,
+  assetLinks: { select: { asset: { select: { kind: true, type: true, filename: true, mediaId: true } } } },
+  corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true, asset: { select: { currentVersion: true } } } },
+} as const;
+
+type PublishPageRow = {
+  id: string;
+  title: string;
+  stage: string;
+  assetLinks: { asset: { kind: string | null; type: string; filename: string; mediaId: string } }[];
+  corrections: OpenCorrectionRow[];
+};
 
 const CHAPTER_SELECT = {
   id: true,
@@ -77,6 +122,12 @@ const CHAPTER_SELECT = {
   likeCount: true,
   targetPages: true,
   hasCover: true, // CS-6 — rides the row already fetched; no extra query for the cover toggle
+  // Studio 5E « La fiche du chapitre »
+  coverImage: true,
+  warnings: true,
+  tags: true,
+  endNote: true,
+  publishAt: true,
 } as const;
 
 const PAGE_REF_SELECT = {
@@ -114,7 +165,13 @@ export class ChaptersService {
     private readonly prisma: PrismaService,
     // R6-1b — thumbnails go through CS-3's ONE public/signed resolution (F-10: no bytes from the API).
     private readonly assets: AssetsService,
+    // Studio 5E — the chapter cover resolves through the SAME F-10 check as the project cover.
+    private readonly media: MediaService,
+    // Studio 5F — a scheduled release + the follower fan-out run off the request path (F-8).
+    private readonly queue: QueueService,
   ) {}
+
+  private readonly logger = new Logger(ChaptersService.name);
 
   // ── GET /projects/:slug/chapters ───────────────────────────────────────────
   async list(accountId: string, slug: string): Promise<ChapterListResponse> {
@@ -199,7 +256,22 @@ export class ChaptersService {
   async update(accountId: string, chapterId: string, body: UpdateChapterBody): Promise<ChapterDto> {
     const { chapter, project } = await this.loadWritableChapter(accountId, chapterId);
 
-    const data: { title?: string; number?: number; resume?: string | null; targetPages?: number; hasCover?: boolean } = {};
+    const data: {
+      title?: string;
+      number?: number;
+      resume?: string | null;
+      targetPages?: number;
+      hasCover?: boolean;
+      coverImage?: string | null;
+      warnings?: string[];
+      tags?: string[];
+      endNote?: string | null;
+      publishAt?: Date;
+      premium?: boolean;
+      allowComments?: boolean;
+      allowOffline?: boolean;
+      readingVersion?: boolean;
+    } = {};
     if (body.title !== undefined) data.title = assertTitle(body.title);
     if (body.number !== undefined) {
       data.number = assertNumber(body.number);
@@ -211,6 +283,27 @@ export class ChaptersService {
     if (body.hasCover !== undefined) data.hasCover = Boolean(body.hasCover);
     // R3-2: the planned length can no longer be cleared — `null` is a 400, like any non-positive value.
     if (body.targetPages !== undefined) data.targetPages = assertTargetPages(body.targetPages);
+    // Studio 5E — the chapter sheet.
+    if (body.warnings !== undefined) data.warnings = assertWarnings(body.warnings);
+    if (body.tags !== undefined) data.tags = normalizeHashtags(body.tags);
+    if (body.endNote !== undefined) data.endNote = body.endNote?.trim() ? body.endNote.trim() : null;
+    if (body.publishAt !== undefined) {
+      // An online chapter's release date is history, not an announcement.
+      if (chapter.status === 'published') {
+        throw new ConflictException('Ce chapitre est déjà en ligne : sa date de sortie ne se modifie plus.');
+      }
+      data.publishAt = assertPublishAt(body.publishAt);
+    }
+    // Studio 5F « Enregistrer le brouillon » — the release options are a publishing decision, so they
+    // carry the « Publier un chapitre » gate (leadership), not « Écriture ».
+    const options = RELEASE_OPTIONS.filter((k) => body[k] !== undefined);
+    if (options.length > 0) {
+      if (!canManageProject(project, accountId)) throw new ForbiddenException(PUBLISH_FORBIDDEN);
+      for (const k of options) data[k] = Boolean(body[k]);
+    }
+    if (body.coverImage !== undefined) {
+      data.coverImage = body.coverImage === null ? null : await resolveCoverMedia(this.media, accountId, body.coverImage.mediaId);
+    }
 
     const updated =
       Object.keys(data).length > 0
@@ -262,6 +355,102 @@ export class ChaptersService {
     return toChapterDto(chapter, project.id, pages.get(chapterId) ?? []);
   }
 
+  // ── POST /chapters/:id/publish ─────────────────────────────────────────────
+  /**
+   * Studio 5F « Publier le chapitre ». The « Avant de publier » checklist is re-run HERE on the
+   * database (`chapterPublishBlockers`, the same rule the screen draws) — the client's view of it is
+   * never trusted. On success, in ONE transaction:
+   *  - the reader `Planche` rows (what DR-4 reads) are rebuilt from the board pages, in slot order, each
+   *    with its publishable file (`plancheArt`: lettrage › encrage › pre-rework page) — re-publishing a
+   *    scheduled chapter refreshes them;
+   *  - the chapter goes `published` (date not in the future) or `scheduled` + the release options;
+   *  - the œuvre enters the catalog with its first chapter (`Work.publishedAt`, only when unset).
+   * A scheduled release and the follower fan-out are queued AFTER the commit (F-8).
+   */
+  async publish(accountId: string, chapterId: string, body: PublishChapterRequest): Promise<PublishChapterResponse> {
+    const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
+    if (!chapter) throw new NotFoundException('Chapitre introuvable');
+    const project = (await this.prisma.project.findFirst({
+      where: { workId: chapter.workId },
+      include: PROJECT_GATE_INCLUDE,
+    })) as unknown as ProjectRow | null;
+    if (!project) throw new NotFoundException('Chapitre introuvable');
+    assertMember(project, accountId);
+    if (!canManageProject(project, accountId)) throw new ForbiddenException(PUBLISH_FORBIDDEN);
+    if (project.archivedAt) throw new ConflictException('Ce projet est archivé : restaurez-le pour publier.');
+    if (chapter.status === 'published') throw new ConflictException('Ce chapitre est déjà en ligne.');
+
+    const now = new Date();
+    const asked = body.publishAt ? new Date(body.publishAt) : now;
+    if (Number.isNaN(asked.getTime())) throw new BadRequestException('La date de sortie est invalide.');
+    const live = asked.getTime() <= now.getTime();
+    const publishAt = live ? now : asked;
+
+    const pages = (await this.prisma.page.findMany({
+      where: { chapterId },
+      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      select: PUBLISH_PAGE_SELECT,
+    })) as unknown as PublishPageRow[];
+    const checked = pages.map((p) => {
+      const art = plancheArt(p.assetLinks.map((l) => l.asset));
+      return { page: p, art, stage: p.stage, openCorrectionCount: tallyAgainstCurrent(p.corrections), hasArt: art !== null };
+    });
+    const blockers = chapterPublishBlockers({ pages: checked, coverImage: chapter.coverImage, resume: chapter.resume });
+    if (!canPublishChapter(blockers, body.readingVersion, pages.length)) {
+      throw new ConflictException({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.', blockers });
+    }
+
+    // The reader keeps the media KEY (private asset → signed at read time by DR-4, public → its URL).
+    const media = (await this.prisma.media.findMany({
+      where: { id: { in: checked.map((c) => c.art!.mediaId) } },
+      select: { id: true, bucketKey: true, variants: true },
+    })) as unknown as { id: string; bucketKey: string; variants: Record<string, string> | null }[];
+    const imageOf = new Map(media.map((m) => [m.id, m.variants?.['web'] ?? m.variants?.['orig'] ?? m.bucketKey]));
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.planche.deleteMany({ where: { chapterId } });
+      await tx.planche.createMany({
+        data: checked.map((c, i) => ({
+          workId: chapter.workId,
+          chapterId,
+          image: imageOf.get(c.art!.mediaId) ?? null,
+          caption: c.page.title,
+          order: i,
+        })),
+      });
+      await tx.chapter.update({
+        where: { id: chapterId },
+        data: {
+          status: live ? 'published' : 'scheduled',
+          publishAt,
+          premium: Boolean(body.premium),
+          allowComments: Boolean(body.allowComments),
+          allowOffline: Boolean(body.allowOffline),
+          readingVersion: Boolean(body.readingVersion),
+        },
+      });
+      await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
+    });
+    if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
+
+    // A live chapter needs a job only to tell its followers; a scheduled one always needs its release.
+    if (!live || body.notifyFollowers) {
+      const job: ChapterReleaseJob = { chapterId, publishAt: publishAt.toISOString(), notifyFollowers: Boolean(body.notifyFollowers) };
+      try {
+        await this.queue.enqueue('maintenance', CHAPTER_RELEASE_JOB, job, {
+          ...(live ? {} : { delayMs: publishAt.getTime() - now.getTime() }),
+          idempotencyKey: `chapter-release-${chapterId}-${publishAt.getTime()}`,
+        });
+      } catch (e) {
+        // The publish is committed; a queue outage must not turn it into an error. A scheduled chapter
+        // left without its job is re-published from the Studio (see chapter-release.ts).
+        this.logger.error(`chapter-release enqueue failed for ${chapterId}: ${(e as Error).message}`);
+      }
+    }
+
+    return { status: live ? 'published' : 'scheduled', publishAt: publishAt.toISOString(), planches: checked.length };
+  }
+
   // ── DELETE /chapters/:id ───────────────────────────────────────────────────
   async remove(accountId: string, chapterId: string): Promise<void> {
     const { chapter } = await this.loadWritableChapter(accountId, chapterId);
@@ -274,7 +463,7 @@ export class ChaptersService {
     const held = await this.prisma.page.count({ where: { chapterId } });
     if (held > 0) {
       throw new ConflictException(
-        `Ce chapitre contient ${held} carte${held > 1 ? 's' : ''} — déplacez-les ou supprimez-les d’abord.`,
+        `Ce chapitre contient ${held} carte${held > 1 ? 's' : ''}. Déplacez-les ou supprimez-les d’abord.`,
       );
     }
     await this.prisma.chapter.delete({ where: { id: chapterId } });
@@ -439,5 +628,31 @@ function toChapterDto(c: ChapterRow, projectId: string, pages: ChapterPageRef[])
     likeCount: c.likeCount,
     pages,
     hasCover: c.hasCover,
+    // The quick-create RETURNING list predates these columns → fall back to their defaults.
+    coverImage: c.coverImage ?? null,
+    warnings: c.warnings ?? [],
+    tags: c.tags ?? [],
+    endNote: c.endNote ?? null,
+    publishAt: c.publishAt ? new Date(c.publishAt).toISOString() : undefined,
   };
+}
+
+const WARNING_SET = new Set<string>(CONTENT_WARNINGS);
+
+/** Studio 5E — chapter-only warnings: CONTENT_WARNINGS only, deduped (order kept). */
+function assertWarnings(list: string[]): string[] {
+  for (const w of list) if (!WARNING_SET.has(w)) throw new BadRequestException(`Avertissement inconnu : ${w}`);
+  return [...new Set(list)];
+}
+
+/** « Sortie annoncée »: a real 'YYYY-MM-DD' date, today or later (UTC) — or (5F « Quand ») a full ISO
+ *  date + time, not already past. */
+function assertPublishAt(value: string): Date {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(value);
+  const d = day ? new Date(`${value}T00:00:00.000Z`) : /^\d{4}-\d{2}-\d{2}T/.test(value) ? new Date(value) : new Date(NaN);
+  if (Number.isNaN(d.getTime())) throw new BadRequestException('La sortie annoncée doit être une date (AAAA-MM-JJ).');
+  const floor = new Date();
+  if (day) floor.setUTCHours(0, 0, 0, 0);
+  if (d < floor) throw new BadRequestException('La sortie annoncée ne peut pas être dans le passé.');
+  return d;
 }

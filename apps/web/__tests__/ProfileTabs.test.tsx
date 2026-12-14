@@ -16,59 +16,78 @@ vi.mock('../lib/api', () => ({
 
 import ProfileTabs from '../components/ProfileTabs';
 
+// The page fetches the DR-12 payload once and hands the feed down (tab counts + panels).
+const works = {
+  state: 'ready' as const,
+  data: { collections: [], illustrations: [] },
+  error: null,
+  retry: () => {},
+};
+const props = { slug: 'yuki', bio: null, works, ownerName: 'Yuki' };
+
 describe('ProfileTabs', () => {
   beforeEach(() => vi.clearAllMocks());
 
   it('has role="tablist" with aria-label="Sections du profil"', () => {
-    render(<ProfileTabs slug="yuki" bio={null} />);
+    render(<ProfileTabs {...props} />);
     expect(
       screen.getByRole('tablist', { name: /sections du profil/i })
     ).toBeInTheDocument();
   });
 
-  it('renders 4 tabs', () => {
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(4);
+  it('renders the 5 redesign tabs, with the published counts on Illustrations / Collections', () => {
+    render(<ProfileTabs {...props} />);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
+      'Œuvres publiées',
+      'Illustrations 0',
+      'Collections 0',
+      'À propos',
+      'Avis',
+    ]);
   });
 
-  it('Portfolio tab is selected by default', () => {
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    expect(screen.getByRole('tab', { name: 'Portfolio' })).toHaveAttribute('aria-selected', 'true');
+  it('Œuvres publiées tab is selected by default', () => {
+    render(<ProfileTabs {...props} />);
+    expect(screen.getByRole('tab', { name: 'Œuvres publiées' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('other tabs are not selected by default', () => {
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    const oeuvresTab = screen.getByRole('tab', { name: /œuvres publiées/i });
+    render(<ProfileTabs {...props} />);
+    const illustrationsTab = screen.getByRole('tab', { name: /illustrations/i });
     const avisTab = screen.getByRole('tab', { name: /avis/i });
-    expect(oeuvresTab).toHaveAttribute('aria-selected', 'false');
+    expect(illustrationsTab).toHaveAttribute('aria-selected', 'false');
     expect(avisTab).toHaveAttribute('aria-selected', 'false');
   });
 
   it('clicking a tab selects it', async () => {
     const user = userEvent.setup();
-    render(<ProfileTabs slug="yuki" bio={null} />);
+    render(<ProfileTabs {...props} />);
     const avisTab = screen.getByRole('tab', { name: /avis/i });
     await user.click(avisTab);
     expect(avisTab).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('tab', { name: 'Portfolio' })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('tab', { name: 'Œuvres publiées' })).toHaveAttribute('aria-selected', 'false');
   });
 
   it('ArrowRight moves to next tab', async () => {
     const user = userEvent.setup();
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    const portfolioTab = screen.getByRole('tab', { name: 'Portfolio' });
-    portfolioTab.focus();
+    render(<ProfileTabs {...props} />);
+    screen.getByRole('tab', { name: 'Œuvres publiées' }).focus();
     await user.keyboard('{ArrowRight}');
-    const oeuvresTab = screen.getByRole('tab', { name: /œuvres publiées/i });
-    expect(oeuvresTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: /illustrations/i })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the F-5 portfolio lives in the Illustrations tab', async () => {
+    const user = userEvent.setup();
+    render(<ProfileTabs {...props} />);
+    await user.click(screen.getByRole('tab', { name: /illustrations/i }));
+    expect(screen.getByRole('heading', { name: 'Portfolio' })).toBeInTheDocument();
+    expect(await screen.findByText("Aucune œuvre pour l'instant.")).toBeInTheDocument();
   });
 
   it('ArrowLeft wraps around to last tab from first', async () => {
     const user = userEvent.setup();
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    const portfolioTab = screen.getByRole('tab', { name: 'Portfolio' });
-    portfolioTab.focus();
+    render(<ProfileTabs {...props} />);
+    screen.getByRole('tab', { name: 'Œuvres publiées' }).focus();
     await user.keyboard('{ArrowLeft}');
     const avisTab = screen.getByRole('tab', { name: /avis/i });
     expect(avisTab).toHaveAttribute('aria-selected', 'true');
@@ -76,15 +95,18 @@ describe('ProfileTabs', () => {
 
   it('renders "À propos" tab content with bio when provided', async () => {
     const user = userEvent.setup();
-    render(<ProfileTabs slug="yuki" bio="Ma biographie de test." />);
+    render(<ProfileTabs {...props} bio="Ma biographie de test." />);
     await user.click(screen.getByRole('tab', { name: /à propos/i }));
     expect(screen.getByText('Ma biographie de test.')).toBeInTheDocument();
   });
 
   it('renders "Œuvres publiées" tab with the DR-12 grouping (empty copy when nothing published)', async () => {
-    const user = userEvent.setup();
-    render(<ProfileTabs slug="yuki" bio={null} />);
-    await user.click(screen.getByRole('tab', { name: /œuvres publiées/i }));
+    render(<ProfileTabs {...props} />);
     expect(await screen.findByText("Aucune œuvre publiée pour l'instant.")).toBeInTheDocument();
+  });
+
+  it('is controllable — the ⋯ menu switches the tab through `tab`', () => {
+    render(<ProfileTabs {...props} tab="Collections" />);
+    expect(screen.getByRole('tab', { name: /collections/i })).toHaveAttribute('aria-selected', 'true');
   });
 });

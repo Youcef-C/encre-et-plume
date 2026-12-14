@@ -28,7 +28,7 @@ export interface InviteRecipient {
   userId: string;
   name: string;
   avatarUrl: string | null;
-  subtitle: string | null; // role · location line, composed by each trigger
+  subtitle: string | null; // « role, location » line, composed by each trigger
 }
 
 // From-work launch (DR-3): the work's title + its creators (viewer excluded), so the proposer can
@@ -70,7 +70,7 @@ const avatarDisc = (avatarUrl: string | null): React.CSSProperties => ({
   width: 34,
   height: 34,
   borderRadius: '50%',
-  border: '2px solid var(--ink)',
+  border: '1px solid var(--line)',
   flex: 'none',
   background: avatarUrl ? `center/cover url(${avatarUrl})` : 'var(--tone)',
 });
@@ -79,7 +79,7 @@ const avatarDisc = (avatarUrl: string | null): React.CSSProperties => ({
 const coverThumb = (cover: string | null): React.CSSProperties => ({
   width: 36,
   height: 46,
-  border: '2px solid var(--ink)',
+  border: '1px solid var(--line)',
   borderRadius: 4,
   flex: 'none',
   ...(cover
@@ -105,8 +105,8 @@ const choiceRow: React.CSSProperties = {
   display: 'flex',
   alignItems: 'center',
   gap: 11,
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '10px 12px',
   marginBottom: 9,
 };
@@ -114,8 +114,8 @@ const choiceRow: React.CSSProperties = {
 const footerBtn: React.CSSProperties = {
   fontSize: 14,
   fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '9px 18px',
   minHeight: 44,
   cursor: 'pointer',
@@ -218,7 +218,7 @@ export default function InviteModal({
   async function handleSend() {
     if (sending || locked) return;
     if (multiMode && selected.length === 0) {
-      setError('Sélectionnez au moins un·e destinataire.');
+      setError('Sélectionnez au moins une personne.');
       return;
     }
     setSending(true);
@@ -294,9 +294,9 @@ export default function InviteModal({
           flexDirection: 'column',
           overflow: 'hidden',
           background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
+          border: '1px solid var(--line)',
+          borderRadius: 4,
+          boxShadow: 'none',
         }}
       >
         {/* Header — in prefilled mode this IS the read-only recipient field. */}
@@ -307,7 +307,7 @@ export default function InviteModal({
             alignItems: 'center',
             gap: 11,
             padding: '15px 18px',
-            borderBottom: '3px solid var(--ink)',
+            borderBottom: '1px solid var(--line)',
           }}
         >
           {recipient && <span aria-hidden="true" style={avatarDisc(recipient.avatarUrl)} />}
@@ -359,7 +359,7 @@ export default function InviteModal({
                       fontWeight: 700,
                       border: `2px solid ${r.status === 'sent' ? '#1f8a5b' : 'var(--ink2)'}`,
                       color: r.status === 'sent' ? '#1f8a5b' : 'var(--ink2)',
-                      borderRadius: 5,
+                      borderRadius: 4,
                       padding: '2px 9px',
                     }}
                   >
@@ -391,7 +391,7 @@ export default function InviteModal({
                     style={{ ...choiceRow, opacity: 0.55, cursor: 'not-allowed' }}
                   >
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <b style={{ fontSize: 14 }}>Rejoindre ce projet — «&nbsp;{fromWork.title}&nbsp;»</b>
+                      <b style={{ fontSize: 14 }}>Rejoindre ce projet «&nbsp;{fromWork.title}&nbsp;»</b>
                       <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>Bientôt disponible</div>
                     </div>
                   </div>
@@ -451,8 +451,8 @@ export default function InviteModal({
                             style={{
                               width: 20,
                               height: 20,
-                              borderRadius: 5,
-                              border: '2px solid var(--ink)',
+                              borderRadius: 4,
+                              border: '1px solid var(--line)',
                               flex: 'none',
                               background: sel ? 'var(--accent)' : 'var(--card)',
                               display: 'flex',
@@ -472,20 +472,20 @@ export default function InviteModal({
                 ) : (
                   <div style={{ marginBottom: 16 }}>
                     <ReachableUserSearch
-                      label="Ajouter un·e destinataire"
+                      label="Ajouter des destinataires"
                       placeholder="Rechercher un contact ou un nom…"
                       excludeIds={selected}
                       onPick={(u) => setPicked((cur) => (cur.some((p) => p.id === u.id) ? cur : [...cur, u]))}
                     />
                     {picked.length > 0 && (
                       <ul
-                        aria-label="Destinataires sélectionnés"
+                        aria-label="Personnes sélectionnées"
                         style={{ display: 'flex', flexWrap: 'wrap', gap: 8, listStyle: 'none', margin: '10px 0 0', padding: 0 }}
                       >
                         {picked.map((p) => (
                           <li
                             key={p.id}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, border: '2px solid var(--ink)', borderRadius: 999, padding: '4px 6px 4px 12px', background: 'var(--paper)', minHeight: 36 }}
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, border: '1px solid var(--line)', borderRadius: 999, padding: '4px 6px 4px 12px', background: 'var(--paper)', minHeight: 36 }}
                           >
                             {p.name}
                             <button
@@ -516,13 +516,13 @@ export default function InviteModal({
 
             {projects.status === 'error' && pickerProjects.length === 0 && (
               <p style={{ fontSize: 13, color: 'var(--ink2)', margin: '0 0 14px' }}>
-                Impossible de charger vos projets — vous pouvez envoyer la proposition sans projet joint.
+                Impossible de charger vos projets. Vous pouvez envoyer la proposition sans projet joint.
               </p>
             )}
 
             {projects.status === 'ready' && pickerProjects.length === 0 && (
               <p style={{ fontSize: 13, color: 'var(--ink2)', margin: '0 0 14px', lineHeight: 1.5 }}>
-                Aucun projet pour l&apos;instant — vous pouvez envoyer la proposition sans projet joint.
+                Aucun projet pour l&apos;instant. Vous pouvez envoyer la proposition sans projet joint.
               </p>
             )}
 
@@ -552,7 +552,7 @@ export default function InviteModal({
                         alignItems: 'center',
                         gap: 11,
                         border: `2px solid ${selected ? 'var(--accent)' : 'var(--ink)'}`,
-                        borderRadius: 8,
+                        borderRadius: 4,
                         padding: '10px 12px',
                         marginBottom: 9,
                         cursor: 'pointer',
@@ -570,7 +570,7 @@ export default function InviteModal({
                           width: 20,
                           height: 20,
                           borderRadius: '50%',
-                          border: '2px solid var(--ink)',
+                          border: '1px solid var(--line)',
                           flex: 'none',
                           background: selected ? 'var(--accent)' : 'var(--card)',
                           display: 'flex',
@@ -601,8 +601,8 @@ export default function InviteModal({
               rows={3}
               style={{
                 width: '100%',
-                border: '2px solid var(--ink)',
-                borderRadius: 8,
+                border: '1px solid var(--line)',
+                borderRadius: 4,
                 padding: '10px 12px',
                 fontSize: 13,
                 fontFamily: 'inherit',
@@ -618,7 +618,7 @@ export default function InviteModal({
               <p
                 id={errorId}
                 role="alert"
-                style={{ fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '10px 0 0' }}
+                style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, margin: '10px 0 0' }}
               >
                 {error}
               </p>
@@ -635,7 +635,7 @@ export default function InviteModal({
             justifyContent: 'flex-end',
             gap: 10,
             padding: '14px 18px',
-            borderTop: '3px solid var(--ink)',
+            borderTop: '1px solid var(--line)',
             background: 'var(--paper)',
           }}
         >

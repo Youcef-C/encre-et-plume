@@ -26,6 +26,8 @@ import HashtagChipsInput from '../form/HashtagChipsInput';
 import UploadControl from '../UploadControl';
 import { COVER_FRAME_HEIGHT } from '../../lib/cover';
 import SoutienFields, { EMPTY_SOUTIEN, soutienToRequest, type SoutienValue } from '../creer/SoutienFields';
+import './collections.css';
+import Parts from '../Parts';
 
 function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivElement | null>) {
   if (e.key !== 'Tab' || !dialogRef.current) return;
@@ -48,37 +50,32 @@ function focusTrap(e: React.KeyboardEvent, dialogRef: React.RefObject<HTMLDivEle
   }
 }
 
+// Redesign form idiom (P18/P20): 10px tracked uppercase labels, --surface2 inputs, 12px buttons.
 const label: React.CSSProperties = {
-  fontSize: 12,
+  fontSize: 10,
   fontWeight: 700,
-  color: 'var(--ink2)',
-  letterSpacing: '.02em',
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--muted2)',
   display: 'block',
   marginBottom: 6,
 };
 const inputStyle: React.CSSProperties = {
   width: '100%',
-  border: '2px solid var(--ink)',
-  borderRadius: 8,
+  border: '1px solid var(--line)',
+  borderRadius: 4,
   padding: '10px 12px',
-  fontSize: 14,
+  fontSize: 13,
   fontFamily: 'inherit',
-  background: 'var(--card)',
+  background: 'var(--surface2)',
   color: 'var(--ink)',
   boxSizing: 'border-box',
 };
-const footerBtn: React.CSSProperties = {
-  fontSize: 14,
-  fontWeight: 700,
-  border: '2px solid var(--ink)',
-  borderRadius: 6,
-  padding: '9px 18px',
-  minHeight: 44,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
+// OnBrandSelect triggers read as the same --surface2 field as the inputs (P18 « Catégorie »).
+const selectStyle: React.CSSProperties = { background: 'var(--surface2)', padding: '10px 12px', fontSize: 13, fontWeight: 400 };
+const footerBtn: React.CSSProperties = { fontSize: 12, padding: '9px 14px' };
 const field = { marginBottom: 14 };
-const errText: React.CSSProperties = { fontSize: 13, color: 'var(--accent)', fontWeight: 700, margin: '8px 0 0' };
+const errText: React.CSSProperties = { fontSize: 12, color: 'var(--red-text)', fontWeight: 700, margin: '8px 0 0' };
 
 export default function NewCollectionForm({
   onClose,
@@ -199,27 +196,26 @@ export default function NewCollectionForm({
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
-          background: 'var(--card)',
-          border: '3px solid var(--ink)',
-          borderRadius: 12,
-          boxShadow: '7px 7px 0 var(--shadow)',
+          background: 'var(--surface)',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
         }}
       >
-        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 11, padding: '15px 18px', borderBottom: '3px solid var(--ink)' }}>
-          <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 22, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
+        <div style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 11, padding: '12px 15px', borderBottom: '2px solid var(--ink)' }}>
+          <h2 id={titleId} style={{ fontFamily: 'var(--font-display)', fontSize: 15, fontWeight: 400, textTransform: 'uppercase', margin: 0, lineHeight: 1 }}>
             ＋ Nouvelle collection
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
+            style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4, display: 'inline-flex' }}
           >
-            <XIcon size={18} />
+            <XIcon size={14} />
           </button>
         </div>
 
-        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: '16px 18px' }}>
+        <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 15 }}>
           {/* Titre */}
           <div style={field}>
             <label htmlFor="new-collection-title-input" style={label}>
@@ -302,6 +298,7 @@ export default function NewCollectionForm({
             </label>
             <OnBrandSelect
               id="new-collection-contest"
+              style={selectStyle}
               value={contestId}
               onChange={(e) => setContestId(e.target.value)}
               aria-label="Lié à un concours"
@@ -309,18 +306,20 @@ export default function NewCollectionForm({
               <option value="">Aucun concours</option>
               {contest && (
                 <option value={contest.id}>
-                  {contest.category} · {contest.title}
+                  {contest.category} : {contest.title}
                 </option>
               )}
             </OnBrandSelect>
             {!contest && (
-              <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '6px 0 0' }}>Aucun concours ouvert</p>
+              <p style={{ fontSize: 12, color: 'var(--muted2)', margin: '6px 0 0' }}>Aucun concours ouvert</p>
             )}
           </div>
 
           {/* Soutien · optionnel — shared SoutienFields (same style as the illustration soutien block). */}
-          <fieldset style={{ border: '2px solid var(--ink)', borderRadius: 8, padding: '12px 14px', margin: '0 0 14px' }}>
-            <legend style={{ fontSize: 12, fontWeight: 700, padding: '0 6px' }}>Soutien · optionnel</legend>
+          <fieldset style={{ border: 'none', borderTop: '1px solid var(--line)', padding: '14px 0 0', margin: '0 0 14px' }}>
+            <legend style={{ fontSize: 13, fontWeight: 700, padding: '0 8px 0 0' }}>
+              <Parts items={['Soutien', <span style={{ color: 'var(--red-text)' }}>optionnel</span>]} />
+            </legend>
             <SoutienFields value={soutien} onChange={setSoutien} />
           </fieldset>
 
@@ -331,16 +330,16 @@ export default function NewCollectionForm({
           )}
         </div>
 
-        <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', gap: 10, padding: '14px 18px', borderTop: '3px solid var(--ink)', background: 'var(--paper)' }}>
-          <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
+        <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', gap: 9, padding: '12px 15px', borderTop: '2px solid var(--ink)', background: 'var(--surface2)' }}>
+          <button type="button" onClick={onClose} className="ep-btn-secondary ep-tap44" style={footerBtn}>
             Annuler
           </button>
           <button
             type="button"
             onClick={() => void handleSubmit()}
             disabled={pending || coverBusy}
-            className="ep-btn-primary"
-            style={{ ...footerBtn, opacity: pending || coverBusy ? 0.6 : 1 }}
+            className="ep-btn-primary ep-tap44"
+            style={footerBtn}
           >
             {pending ? 'Création…' : 'Créer la collection'}
           </button>

@@ -52,8 +52,8 @@ interface RefRow {
 
 // D6/F-7 role-label folding: a free-text query term → creatorRoles it matches.
 const ROLE_LABELS: { role: CreatorRole; labels: string[] }[] = [
-  { role: 'scenariste', labels: ['scenariste', 'scénariste'] },
-  { role: 'dessinateur', labels: ['dessinateur', 'dessinateur·rice', 'dessinatrice'] },
+  { role: 'scenariste', labels: ['scenariste', 'scénariste', 'scénario'] },
+  { role: 'dessinateur', labels: ['dessinateur', 'dessinatrice'] },
 ];
 
 function fold(s: string): string {
@@ -359,7 +359,7 @@ export class ConnectionsService {
     const mutual = workIds.length
       ? await this.prisma.workCreator.count({ where: { accountId: toId, workId: { in: workIds } } })
       : 0;
-    if (mutual > 0) return `${mutual} ${mutual > 1 ? 'projets' : 'projet'} en commun · souhaite se connecter`;
+    if (mutual > 0) return `${mutual} ${mutual > 1 ? 'projets' : 'projet'} en commun, souhaite se connecter`;
 
     const illus = await this.prisma.illustration.findMany({ where: { artistId: toId }, select: { id: true } });
     const illusIds = illus.map((i) => i.id);

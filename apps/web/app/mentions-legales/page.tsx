@@ -8,14 +8,14 @@ import { getLegalDocument } from '../../lib/api';
 import LegalPage from '../../components/LegalPage';
 
 export const metadata: Metadata = {
-  title: 'Mentions légales — Encre & Plume',
+  title: 'Mentions légales',
 };
 
 export default async function MentionsLegalesPage() {
   try {
     const doc = await getLegalDocument('mentions');
-    return <LegalPage doc={doc} />;
+    return <LegalPage kind="mentions" doc={doc} />;
   } catch {
-    return <LegalPage error="Contenu indisponible pour le moment." />;
+    return <LegalPage kind="mentions" error="Contenu indisponible pour le moment." />;
   }
 }

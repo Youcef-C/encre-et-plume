@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { PARTNER_AVAILABILITIES } from '@encre-et-plume/shared';
 import type { AccountSummary, ProfileResponse } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
@@ -12,6 +13,8 @@ vi.mock('../lib/api', () => ({
   getMyProjects: vi.fn().mockResolvedValue({ items: [] }),
   createInvitation: vi.fn(),
   getProfilePortfolio: vi.fn().mockResolvedValue([]),
+  // P8: the page fetches the DR-12 works once (tab counts + aside « Œuvres »).
+  getProfileCollections: vi.fn().mockResolvedValue({ collections: [], illustrations: [] }),
   updateMyProfile: vi.fn().mockResolvedValue({}),
   signup: vi.fn(),
   login: vi.fn(),
@@ -81,7 +84,7 @@ const mockProfile: ProfileResponse = {
     targetRole: 'scénariste',
     genres: ['Seinen', 'Thriller'],
     projectLength: 'projet long',
-    text: 'Cherche actuellement un·e scénariste — Seinen / Thriller, projet long',
+    text: 'Cherche actuellement une personne au scénario : Seinen / Thriller, projet long',
   },
   tags: ['Seinen', 'Thriller'],
   counters: { followers: 0, likes: 0, works: 0, supporters: 0 },
@@ -181,7 +184,7 @@ describe('ProfilePageClient — loaded', () => {
     renderProfile('yuki-moreau');
     await screen.findByText('Yuki Moreau');
     expect(
-      screen.getByText(/cherche actuellement un·e scénariste/i)
+      screen.getByText(/cherche actuellement une personne au scénario/i)
     ).toBeInTheDocument();
   });
 
@@ -227,7 +230,7 @@ describe('ProfilePageClient — visitor view', () => {
     renderProfile('yuki-moreau', null);
     await screen.findByText('Yuki Moreau');
     expect(screen.getByRole('button', { name: /suivre/i })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /soutenir/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^message$/i })).toBeInTheDocument();
   });
 
   it('does not show "Modifier le profil" for visitor', async () => {
@@ -279,8 +282,8 @@ describe('ProfilePageClient — owner view', () => {
     renderProfile('yuki-moreau', mockAccount);
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    // The UploadControl drop zone should appear with its label
-    expect(screen.getByText('Photo de profil')).toBeInTheDocument();
+    // The UploadControl drop zone should appear with its label (P10: « Avatar »)
+    expect(screen.getByText('Avatar')).toBeInTheDocument();
     expect(screen.getByText(/Glissez une image/i)).toBeInTheDocument();
   });
 
@@ -413,24 +416,46 @@ describe('ProfilePageClient — edit form ergonomics pass (on-brand controls + s
     expect(screen.getByRole('group', { name: 'Recherche de partenaire' })).toBeInTheDocument();
   });
 
-  it('the "Recherche un·e" select uses the on-brand platform select styling (bold, ink border, matching FilterSidebar)', async () => {
+  it('« Je cherche » is a single-choice pill group (native radios) holding the saved target role', async () => {
     const user = userEvent.setup();
     await openEdit(user);
-    const select = screen.getByRole('combobox', { name: /recherche un/i }) as HTMLSelectElement;
-    expect(select.style.fontWeight).toBe('700');
-    expect(select.style.border).toBe('2px solid var(--ink)');
+    const group = within(screen.getByRole('group', { name: 'Je cherche' }));
+    expect(group.getByRole('radio', { name: 'Scénario' })).toBeChecked();
+    await user.click(group.getByRole('radio', { name: 'Dessin' }));
+    await user.click(screen.getByRole('button', { name: /enregistrer/i }));
+    await waitFor(() => expect(updateMyProfile).toHaveBeenCalled());
+    expect(vi.mocked(updateMyProfile).mock.calls[0][0].seeking?.targetRole).toBe('dessinateur·rice');
+  });
+
+  it('« Disponibilité » edits the MC-1 availability and saves it', async () => {
+    const user = userEvent.setup();
+    await openEdit(user);
+    const group = within(screen.getByRole('group', { name: 'Disponibilité' }));
+    expect(group.getByRole('radio', { name: PARTNER_AVAILABILITIES[1].fr })).toBeChecked();
+    await user.click(group.getByRole('radio', { name: 'Indisponible' }));
+    await user.click(screen.getByRole('button', { name: /enregistrer/i }));
+    await waitFor(() => expect(updateMyProfile).toHaveBeenCalled());
+    expect(vi.mocked(updateMyProfile).mock.calls[0][0].availability).toBe('indisponible');
+  });
+
+  it('replaces the profile with the full-width form (no profile shell while editing)', async () => {
+    const user = userEvent.setup();
+    await openEdit(user);
+    expect(screen.getByRole('heading', { level: 1, name: 'Modifier mon profil' })).toBeInTheDocument();
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
   });
 
   it('the "Recherche active" control is a real checkbox with an accessible name, keyboard-toggleable', async () => {
     const user = userEvent.setup();
     await openEdit(user);
-    const checkbox = screen.getByRole('checkbox', { name: /recherche active/i });
+    const checkbox = screen.getByRole('checkbox', { name: /je cherche des partenaires/i });
     expect(checkbox).toBeChecked(); // mock profile has seeking.active: true
     checkbox.focus();
     await user.keyboard(' ');
     expect(checkbox).not.toBeChecked();
-    // Sub-fields (role select, genres, project length) hide once inactive.
-    expect(screen.queryByRole('combobox', { name: /recherche un/i })).not.toBeInTheDocument();
+    // Sub-fields (target role, genres, project length) hide once inactive.
+    expect(screen.queryByRole('group', { name: 'Je cherche' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Longueur de projet')).not.toBeInTheDocument();
   });
 
   it('anchors Enregistrer/Annuler at the end of the form, after the last section', async () => {
@@ -450,7 +475,7 @@ describe('ProfilePageClient — blocked-by-target disclosure (MC-10 round 2, F9)
     vi.mocked(getProfile).mockResolvedValue({ ...mockProfile, blockedByTarget: true });
     renderProfile('yuki-moreau', { ...mockAccount, slug: 'camille-r' } as AccountSummary);
     expect(await screen.findByText('Profil indisponible')).toBeInTheDocument();
-    expect(screen.getByText('Cet utilisateur vous a bloqué·e.')).toBeInTheDocument();
+    expect(screen.getByText('Cette personne vous bloque.')).toBeInTheDocument();
     // No profile shell: no tabs, no action buttons, no stats.
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /suivre/i })).not.toBeInTheDocument();
@@ -519,31 +544,31 @@ describe('ProfilePageClient — avatar delete (F-10 enhancement)', () => {
     URL.revokeObjectURL = vi.fn();
   });
 
-  it('does not show "Supprimer la photo" when avatar is null', async () => {
+  it('does not show "Retirer" when avatar is null', async () => {
     vi.mocked(getProfile).mockResolvedValue({ ...mockProfile, avatar: null });
     renderProfile('yuki-moreau', mockAccount);
     const user = userEvent.setup();
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    expect(screen.queryByRole('button', { name: /supprimer la photo/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /retirer l'avatar/i })).not.toBeInTheDocument();
   });
 
-  it('shows "Supprimer la photo" button in edit mode when owner has avatar', async () => {
+  it('shows "Retirer" button in edit mode when owner has avatar', async () => {
     renderOwnerWithAvatar();
     const user = userEvent.setup();
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    expect(screen.getByRole('button', { name: /supprimer la photo/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retirer l'avatar/i })).toBeInTheDocument();
   });
 
-  it('clicking "Supprimer la photo" shows confirm dialog', async () => {
+  it('clicking "Retirer" shows confirm dialog', async () => {
     renderOwnerWithAvatar();
     const user = userEvent.setup();
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    await user.click(screen.getByRole('button', { name: /supprimer la photo/i }));
-    expect(screen.getByText(/supprimer la photo de profil/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /oui, supprimer/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /retirer l'avatar/i }));
+    expect(screen.getByText(/retirer l'avatar \?/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /oui, retirer/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Non$/i })).toBeInTheDocument();
   });
 
@@ -552,27 +577,27 @@ describe('ProfilePageClient — avatar delete (F-10 enhancement)', () => {
     const user = userEvent.setup();
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    await user.click(screen.getByRole('button', { name: /supprimer la photo/i }));
+    await user.click(screen.getByRole('button', { name: /retirer l'avatar/i }));
     await user.click(screen.getByRole('button', { name: /^Non$/i }));
-    expect(screen.getByRole('button', { name: /supprimer la photo/i })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /oui, supprimer/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /retirer l'avatar/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /oui, retirer/i })).not.toBeInTheDocument();
     expect(deleteAvatar).not.toHaveBeenCalled();
   });
 
-  it('"Oui, supprimer" calls deleteAvatar, clears avatar, and refreshes session', async () => {
+  it('"Oui, retirer" calls deleteAvatar, clears avatar, and refreshes session', async () => {
     renderOwnerWithAvatar();
     const user = userEvent.setup();
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    await user.click(screen.getByRole('button', { name: /supprimer la photo/i }));
-    await user.click(screen.getByRole('button', { name: /oui, supprimer/i }));
+    await user.click(screen.getByRole('button', { name: /retirer l'avatar/i }));
+    await user.click(screen.getByRole('button', { name: /oui, retirer/i }));
 
     await waitFor(() => expect(deleteAvatar).toHaveBeenCalledOnce());
     await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
 
-    // After deletion, "Supprimer la photo" button should disappear (avatar is null now)
+    // After deletion, "Retirer" button should disappear (avatar is null now)
     await waitFor(() =>
-      expect(screen.queryByRole('button', { name: /supprimer la photo/i })).not.toBeInTheDocument(),
+      expect(screen.queryByRole('button', { name: /retirer l'avatar/i })).not.toBeInTheDocument(),
     );
   });
 
@@ -778,7 +803,7 @@ describe('ProfilePageClient — MC-1 §9 creator type(s)', () => {
 
   it('shows the creator role(s) in read mode', async () => {
     renderProfile('yuki-moreau', null);
-    expect(await screen.findByText('Dessinateur·rice')).toBeInTheDocument();
+    expect(await screen.findByText('Dessin')).toBeInTheDocument();
   });
 
   it('lets the owner add a second creator type via toggle buttons and PATCHes both', async () => {
@@ -786,7 +811,7 @@ describe('ProfilePageClient — MC-1 §9 creator type(s)', () => {
     renderProfile('yuki-moreau', mockAccount);
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    const scenariste = screen.getByRole('button', { name: 'Scénariste' });
+    const scenariste = screen.getByRole('button', { name: 'Scénario' });
     expect(scenariste).toHaveAttribute('aria-pressed', 'false');
     await user.click(scenariste);
     expect(scenariste).toHaveAttribute('aria-pressed', 'true');
@@ -816,7 +841,7 @@ describe('ProfilePageClient — MC-1 §9 creator type(s)', () => {
     renderProfile('yuki-moreau', mockAccount);
     await screen.findByText('Yuki Moreau');
     await user.click(screen.getByRole('button', { name: /modifier le profil/i }));
-    await user.click(screen.getByRole('button', { name: 'Scénariste' }));
+    await user.click(screen.getByRole('button', { name: 'Scénario' }));
     await user.click(screen.getByRole('button', { name: /enregistrer/i }));
     await waitFor(() => expect(updateMyProfile).toHaveBeenCalled());
     const body = vi.mocked(updateMyProfile).mock.calls[0][0];

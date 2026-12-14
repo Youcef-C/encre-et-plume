@@ -70,7 +70,8 @@ test.describe('MC-10 — block from profile, neutral doors, unblock', () => {
     const overflow = page.getByRole('button', { name: "Plus d'actions sur le profil de E2E MC10_B" });
     await expect(overflow).toBeVisible();
     await overflow.click();
-    await page.getByRole('menuitem', { name: 'Bloquer' }).click();
+    // P8 redesign: the item names its target (« Bloquer Maya Chen »).
+    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B' }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Bloquer E2E MC10_B ?' });
     await expect(dialog).toBeVisible();
@@ -153,8 +154,8 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
 
     const overflow = page.getByRole('button', { name: "Plus d'actions sur le profil de E2E MC10_B" });
     await overflow.click();
-    await expect(page.getByRole('menuitem', { name: 'Débloquer' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'Bloquer', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Débloquer E2E MC10_B' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /^Bloquer/ })).toHaveCount(0);
     // Close without unblocking — E6 owns the unblock action.
     await page.keyboard.press('Escape');
   });
@@ -164,7 +165,7 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
     await page.goto('/e2e-mc10-a');
 
     await expect(page.getByRole('heading', { name: 'Profil indisponible' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Cet utilisateur vous a bloqué·e.')).toBeVisible();
+    await expect(page.getByText('Cette personne vous bloque.')).toBeVisible();
 
     // Nothing else renders: no action buttons, no tabs, no portfolio shell.
     await expect(page.getByRole('button', { name: /Se connecter/i })).toHaveCount(0);
@@ -184,7 +185,7 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
       await expect(pageB.getByRole('heading', { name: 'Œuvre introuvable' })).toBeVisible({ timeout: 10_000 });
 
       await pageB.goto('/galerie');
-      const searchB = pageB.getByLabel('Titre, artiste…');
+      const searchB = pageB.getByLabel('Titre, artiste, tag…');
       // Wait for the actual debounced /illustrations?q= fetch to resolve (GallerySearchInput
       // debounces 350ms then GalerieClient re-fetches) instead of racing a fixed sleep.
       const searchRespB = pageB.waitForResponse((r) => r.url().includes('/illustrations?') && r.url().includes('q='));
@@ -201,7 +202,7 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
       await expect(pageAnon.getByRole('heading', { name: 'E2E MC10 Œuvre A' })).toBeVisible({ timeout: 10_000 });
 
       await pageAnon.goto('/galerie');
-      const searchAnon = pageAnon.getByLabel('Titre, artiste…');
+      const searchAnon = pageAnon.getByLabel('Titre, artiste, tag…');
       const searchRespAnon = pageAnon.waitForResponse((r) => r.url().includes('/illustrations?') && r.url().includes('q='));
       await searchAnon.fill('E2E MC10 Illustration A');
       await searchRespAnon;
@@ -229,7 +230,8 @@ test.describe('MC-10 — "Comptes bloqués" settings list + unblock', () => {
     const row = page.locator('li').filter({ hasText: 'E2E MC10_B' });
     await expect(row).toBeVisible({ timeout: 10_000 });
     await expect(row.getByText('Bloqué', { exact: true })).toBeVisible();
-    await expect(row.getByText(/Depuis le \d{2}\/\d{2}\/\d{4}/)).toBeVisible();
+    // P14 row hint: « Bloqué le 12 août »
+    await expect(row.getByText(/le \d{1,2} \S+/)).toBeVisible();
     const unblockBtn = row.getByRole('button', { name: 'Débloquer E2E MC10_B' });
     await expect(unblockBtn).toBeVisible();
     await unblockBtn.click();
@@ -278,7 +280,7 @@ test.describe('MC-10 — mute a review author (deviation D2: rides the work-page
 
       // Reload — server-side filtering (GET /works/lames-de-brume), not just local state.
       await pageA.reload();
-      await expect(pageA.getByRole('heading', { name: 'Avis des lecteur·rices' })).toBeVisible({ timeout: 10_000 });
+      await expect(pageA.getByRole('heading', { name: 'Avis du lectorat' })).toBeVisible({ timeout: 10_000 });
       await expect(pageA.getByText('Une plume incroyable, hâte de lire la suite.')).toHaveCount(0);
 
       // Anonymous viewer: content stays public, per-viewer filtering only affects the muter.
@@ -324,7 +326,8 @@ test.describe('MC-10 — responsive (375px)', () => {
     await page.goto('/e2e-mc10-b');
     await expect(page.getByRole('heading', { name: 'E2E MC10_B' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: "Plus d'actions sur le profil de E2E MC10_B" }).click();
-    await page.getByRole('menuitem', { name: 'Bloquer' }).click();
+    // P8 redesign: the item names its target (« Bloquer Maya Chen »).
+    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B' }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Bloquer E2E MC10_B ?' });
     await expect(dialog).toBeVisible();

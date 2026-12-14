@@ -1,0 +1,164 @@
+/* Layout breakpoints are CONTAINER queries on the tab area (.ep-studio-split-main): the chapter list on
+   the left (owner 2026-12-14) takes width, so the space — not the window — decides the columns. */
+/* Studio · Fichiers (redesign 5A « Ce qui pèse »). Desktop = the 1280 frame; mobile-first below it. */
+.ep-fichiers { color: var(--ink); }
+
+.ep-fichiers-head {
+  padding: 20px 16px 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 20px;
+}
+.ep-fichiers-head-title { display: flex; flex-direction: column; gap: 4px; flex: 1 1 100%; }
+.ep-fichiers-head-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.ep-fichiers-head .ep-select,
+.ep-fichiers-import-btn { min-height: 44px; }
+
+.ep-fichiers-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 0 16px 24px;
+}
+.ep-fichiers-table {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Rows — mobile: name + actions on line 1, the meta cells on line 2. */
+.ep-fichiers-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  align-items: center;
+}
+.ep-fichiers-row[data-hl='true'] { background: var(--surface2); }
+.ep-fichiers-name { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.ep-fichiers-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  padding-left: 42px;
+  font-size: 12px;
+}
+.ep-fichiers-meta > * { white-space: nowrap; }
+.ep-fichiers-planche:not([data-empty='true'])::before {
+  content: 'pl. ';
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--muted);
+}
+.ep-fichiers-planche[data-empty='true'] { display: none; }
+.ep-fichiers-actions { display: flex; gap: 6px; justify-content: flex-end; grid-column: 2; grid-row: 1; }
+.ep-fichiers-actions button { min-height: 44px !important; min-width: 44px; }
+.ep-fichiers-headrow { display: none; }
+
+.ep-fichiers-group {
+  padding: 9px 14px;
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.ep-fichiers-group-hint {
+  margin-left: auto;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  letter-spacing: 0;
+}
+
+.ep-fichiers-aside { display: flex; flex-direction: column; gap: 14px; }
+
+/* Tablet+ : the two side cards sit side by side under the table. */
+@container studio-main (min-width: 768px) {
+  .ep-fichiers-head { padding: 20px 26px 13px; }
+  .ep-fichiers-head-title { flex: 1 1 auto; }
+  .ep-fichiers-body { padding: 0 26px 24px; }
+  .ep-fichiers-aside { flex-direction: row; }
+  .ep-fichiers-aside > * { flex: 1 1 0; }
+}
+
+/* Desktop table (the frame): 7 columns, header row, meta cells join the grid. */
+@container studio-main (min-width: 1024px) {
+  .ep-fichiers-row {
+    grid-template-columns: minmax(0, 1fr) 132px 96px 128px 116px 96px 128px;
+    column-gap: 16px;
+    padding: 11px 18px;
+  }
+  .ep-fichiers-meta { display: contents; }
+  .ep-fichiers-planche::before { content: none !important; }
+  .ep-fichiers-planche[data-empty='true'] { display: block; }
+  .ep-fichiers-actions { grid-column: auto; grid-row: auto; }
+  .ep-fichiers-actions button { min-height: 30px !important; min-width: 0; }
+  .ep-fichiers-headrow {
+    display: grid;
+    border-bottom: 2px solid var(--ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted2);
+  }
+  .ep-fichiers-group { padding: 9px 18px; }
+  .ep-fichiers-head .ep-select,
+  .ep-fichiers-import-btn { min-height: 0; }
+}
+
+@container studio-main (min-width: 1280px) {
+  .ep-fichiers-body { flex-direction: row; align-items: flex-start; }
+  /* Resizable aside (--fichiers-aside); the table keeps its 1280px width (948px) as a floor — its seven
+     columns need it — so the aside only grows on wider windows. */
+  .ep-fichiers-table { min-width: 948px; }
+  .ep-fichiers-aside { position: relative; width: var(--fichiers-aside, 262px); min-width: 200px; flex-shrink: 1; flex-direction: column; align-self: stretch; }
+  .ep-fichiers-aside > * { flex: 0 0 auto; }
+  .ep-fichiers-aside > .ep-fichiers-rules { flex: 1 1 auto; }
+}
+
+/* Import modal */
+.ep-fichiers-kinds { display: grid; grid-template-columns: 1fr; gap: 2px; border: 1px solid var(--line); }
+@media (min-width: 420px) {
+  .ep-fichiers-kinds { grid-template-columns: 1fr 1fr; }
+}
+@media (min-width: 768px) {
+  .ep-fichiers-kind { min-height: 33px; }
+}
+.ep-fichiers-kind {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 12px;
+  padding: 7px 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.ep-fichiers-kind[data-on='true'] { background: var(--paper); font-weight: 700; }
+.ep-fichiers-kind[data-disabled='true'] { opacity: 0.45; cursor: not-allowed; }
+.ep-fichiers-kind input:focus-visible + .ep-fichiers-dot { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ep-fichiers-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1px solid var(--ink);
+  flex: 0 0 auto;
+}
+.ep-fichiers-kind[data-on='true'] .ep-fichiers-dot { background: var(--red); border-color: var(--red); }
+.ep-fichiers-drop[data-over='true'] { border-color: var(--red) !important; background: var(--red-soft); }

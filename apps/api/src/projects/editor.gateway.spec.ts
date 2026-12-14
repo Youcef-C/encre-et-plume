@@ -295,3 +295,56 @@ describe('EditorGateway broadcasts', () => {
     expect(() => gateway.emitCommentDeleted('a', 'c')).not.toThrow();
   });
 });
+
+// Studio 2B — the chapter's continuous scenario joins by chapterId: chapter → project (via the work)
+// for the membership + « Écriture » gates, and the room is the chapter-scoped scenario asset's.
+describe('EditorGateway.handleJoin — chapter scenario', () => {
+  const PROJECT = MEMBER_PAGE.project;
+  function chapterPrisma(asset: { id: string } | null = { id: 'asset-ch' }) {
+    return {
+      page: { findUnique: jest.fn() },
+      chapter: { findUnique: jest.fn().mockResolvedValue({ id: 'chap-2', workId: 'work-1' }) },
+      project: { findFirst: jest.fn().mockResolvedValue({ id: 'proj-1', ...PROJECT }) },
+      assetPageLink: { findFirst: jest.fn() },
+      asset: { findFirst: jest.fn().mockResolvedValue(asset) },
+      scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ id: 'doc-ch', ydocState: Buffer.from([1, 2]), updates: [] }) },
+      scenarioUpdate: { create: jest.fn() },
+    };
+  }
+
+  it('joins the chapter scenario asset room and syncs its state', async () => {
+    const prisma = chapterPrisma();
+    const { gateway } = build({ prisma });
+    serverOf(gateway);
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-writer';
+    await gateway.handleJoin(socket as never, { chapterId: 'chap-2' });
+    expect(prisma.asset.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { chapterId: 'chap-2', kind: 'scenario' } }));
+    expect(socket.join).toHaveBeenCalledWith('editor:asset:asset-ch');
+    expect(socket.emit).toHaveBeenCalledWith('editor:sync', expect.objectContaining({ ydocState: 'AQI=', canWrite: true }));
+  });
+
+  it('a reader joins read-only; a non-member never joins', async () => {
+    const prisma = chapterPrisma();
+    const { gateway } = build({ prisma });
+    serverOf(gateway);
+    const reader = makeSocket('ep_session=good');
+    reader.data['accountId'] = 'acc-reader';
+    await gateway.handleJoin(reader as never, { chapterId: 'chap-2' });
+    expect(reader.emit).toHaveBeenCalledWith('editor:sync', expect.objectContaining({ canWrite: false }));
+    const stranger = makeSocket('ep_session=good');
+    stranger.data['accountId'] = 'stranger';
+    await gateway.handleJoin(stranger as never, { chapterId: 'chap-2' });
+    expect(stranger.join).not.toHaveBeenCalled();
+  });
+
+  it('drops the join when the chapter has no scenario yet (no page room to fall back to)', async () => {
+    const prisma = chapterPrisma(null);
+    const { gateway } = build({ prisma });
+    serverOf(gateway);
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-me';
+    await gateway.handleJoin(socket as never, { chapterId: 'chap-2' });
+    expect(socket.join).not.toHaveBeenCalled();
+  });
+});

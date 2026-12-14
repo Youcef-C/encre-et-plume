@@ -1,0 +1,354 @@
+/* Studio · romans — 6B « Chemin de fer · romans » and 6A « Éditeur · romans ». Desktop = the 1280
+   frames; mobile-first reflow down to 375. The À toi bar, legend, view toggle and error strip reuse the
+   1B classes (planches.css); the editor reuses the 2B editor (editeur.css) with the overrides below. */
+
+/* ── 6B · chemin de fer ─────────────────────────────────────────────────────────────────────── */
+.ep-romans {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 52px - 46px);
+  color: var(--ink);
+}
+.ep-romans-head {
+  padding: 20px 16px 13px;
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+}
+.ep-romans-heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ep-romans-eyebrow { font-size: 11px; letter-spacing: 0.18em; }
+.ep-romans-title { font-size: 34px; line-height: 0.94; margin: 0; }
+.ep-romans-sub { font-size: 12px; color: var(--muted); }
+.ep-romans-legend { padding: 0 16px 14px; }
+.ep-romans-error { margin: 0 16px 12px; }
+
+.ep-romans-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0 16px 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.ep-romans-card {
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ep-romans-card.is-corrections { outline: 2px solid var(--red); outline-offset: -2px; }
+.ep-romans-card.is-dragging { opacity: 0.4; }
+.ep-romans-card[draggable='true'] { cursor: grab; }
+.ep-romans-band { height: 5px; }
+.ep-romans-body { padding: 15px 16px; display: flex; flex-direction: column; gap: 11px; }
+.ep-romans-top { display: flex; align-items: flex-start; gap: 12px; }
+.ep-romans-num { font-family: var(--font-display); font-size: 30px; line-height: 0.9; flex: 0 0 auto; }
+.ep-romans-names { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.ep-romans-names b { font-size: 16px; line-height: 1.15; overflow-wrap: anywhere; }
+.ep-romans-stage { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted2); }
+.ep-romans-count { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+.ep-romans-count b { font-family: var(--font-display); font-size: 19px; font-weight: 400; color: var(--ink); }
+.ep-romans-progress { display: flex; align-items: center; gap: 9px; }
+.ep-romans-bar { flex: 1; min-width: 0; height: 4px; background: var(--line); border-radius: 4px; }
+.ep-romans-bar > span { display: block; height: 100%; border-radius: 4px; }
+.ep-romans-pct { font-size: 10px; font-weight: 700; color: var(--muted2); flex: 0 0 auto; }
+.ep-romans-foot { display: flex; align-items: center; gap: 9px; border-top: 1px solid var(--line); padding-top: 11px; font-size: 12px; }
+.ep-romans-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  overflow: hidden;
+  /* the same light halftone screen in both themes (tokens, like .ep-ed-dot-avatar) */
+  background: color-mix(in srgb, var(--thumb) 82%, var(--on-thumb)) radial-gradient(var(--on-thumb) 1.4px, transparent 1.5px) 0 0 / 5px 5px;
+}
+.ep-romans-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-romans-who { min-width: 0; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-romans-who b { color: var(--ink); }
+.ep-romans-cta {
+  margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 11px;
+  padding: 6px 11px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ep-romans-addcell { display: flex; }
+.ep-romans-add {
+  width: 100%;
+  min-height: 150px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  padding: 22px;
+  background: transparent;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted2);
+  cursor: pointer;
+}
+.ep-romans-add:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
+.ep-romans-menubtn { flex: 1; padding: 7px 10px; font-size: 12px; }
+
+/* Table view */
+.ep-romans-tablewrap { padding: 0 16px 22px; overflow-x: auto; }
+.ep-romans-table { width: 100%; border-collapse: collapse; background: var(--surface); font-size: 13px; min-width: 560px; }
+.ep-romans-table th {
+  text-align: left;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  padding: 10px 14px;
+  border-bottom: 2px solid var(--ink);
+}
+.ep-romans-table td { padding: 11px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ep-romans-table a { color: var(--ink); font-weight: 700; text-decoration: none; }
+.ep-romans-table a:hover { text-decoration: underline; }
+.ep-romans-table-num { font-family: var(--font-display); font-size: 16px; }
+.ep-romans-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+
+@media (min-width: 640px) {
+  .ep-romans-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 769px) {
+  .ep-romans-head { padding: 20px 24px 13px; }
+  .ep-romans-legend { padding: 0 24px 14px; }
+  .ep-romans-error { margin: 0 24px 12px; }
+  .ep-romans-grid, .ep-romans-tablewrap { padding: 0 24px 22px; }
+  .ep-romans-cta { min-height: 0; }
+}
+@media (min-width: 1024px) {
+  .ep-romans-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* ── 6A · éditeur ───────────────────────────────────────────────────────────────────────────── */
+.ep-romans-editor { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+
+/* The chapters rail: a scrolling strip on top until 1180, then the redesign's 212px column. */
+.ep-ed-left .ep-ed-sidepanel.ep-novel-rail { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; }
+.ep-novel-rail-head { padding: 0 16px 10px; }
+.ep-novel-rail-list { display: flex; overflow-x: auto; scrollbar-width: none; }
+.ep-novel-rail-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 16px;
+  min-width: 160px;
+  min-height: 44px;
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--muted);
+  cursor: pointer;
+}
+.ep-novel-rail-item:hover { color: var(--ink); }
+.ep-novel-rail-item[aria-current='page'] { background: var(--surface); border-left-color: var(--red); color: var(--ink); }
+.ep-novel-rail-line { display: flex; align-items: baseline; gap: 7px; font-size: 13px; font-weight: 700; min-width: 0; }
+.ep-novel-rail-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-novel-rail-sub { font-size: 11px; color: var(--muted2); }
+.ep-novel-rail-new {
+  padding: 11px 16px 0;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted2);
+  background: none;
+  border: 0;
+  text-align: left;
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+.ep-novel-rail-new:hover:not(:disabled) { color: var(--ink); }
+.ep-novel-rail-total {
+  display: none;
+  margin: 0 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.ep-novel-rail-total b { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted2); }
+.ep-novel-rail-bar { height: 3px; background: var(--line); border-radius: 4px; display: block; }
+.ep-novel-rail-bar > span { display: block; height: 100%; background: var(--red); border-radius: 4px; }
+
+@media (min-width: 1180px) {
+  .ep-ed.ep-ed--novel .ep-ed-body { grid-template-columns: minmax(160px, var(--ed-left, 212px)) minmax(560px, 1fr) minmax(200px, var(--ed-right, 268px)); }
+  .ep-novel-rail-list { flex-direction: column; overflow: visible; }
+  .ep-novel-rail-item { min-width: 0; min-height: 0; }
+  .ep-novel-rail-new { min-height: 0; }
+  .ep-novel-rail-total { display: flex; }
+}
+@media (min-width: 900px) and (max-width: 1179px) {
+  .ep-ed.ep-ed--novel .ep-ed-body { grid-template-columns: minmax(560px, 1fr) minmax(200px, var(--ed-right, 268px)); }
+}
+
+/* The white manuscript page: eyebrow, Anton title, prose at 15/1.85 — one continuous page (no A4 breaks). */
+.ep-ed.ep-ed--novel .ep-ed-sheet { max-width: 620px; }
+.ep-ed.ep-ed--novel .ep-ed-canvas { padding: 26px 12px 40px; }
+.ep-novel-page { background: var(--surface); color: var(--ink); padding: 28px 20px; display: flex; flex-direction: column; gap: 18px; }
+.ep-novel-eyebrow { font-family: var(--font-display); font-size: 13px; letter-spacing: 0.2em; text-transform: uppercase; color: var(--muted2); }
+.ep-novel-title { font-family: var(--font-display); font-weight: 400; font-size: 30px; line-height: 1.02; text-transform: uppercase; margin: 0; overflow-wrap: anywhere; }
+.ep-ed.ep-ed--novel .ep-planche-canvas .ep-case-block {
+  min-height: 0;
+  margin: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1.85;
+}
+.ep-ed.ep-ed--novel .ep-planche-canvas .ep-case-content { padding: 0; }
+.ep-ed.ep-ed--novel .ep-planche-canvas .ep-page-spacer { display: none; }
+.ep-ed.ep-ed--novel .ep-planche-canvas .ProseMirror p { margin: 0 0 18px; }
+@media (min-width: 769px) {
+  .ep-novel-page { padding: 44px 56px; }
+}
+
+/* « Illustration d'appui » (node view) */
+.ep-illus {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 18px;
+  padding: 14px;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  background: var(--surface2);
+  user-select: none;
+}
+.ep-illus.ProseMirror-selectednode { outline: 2px solid var(--ink); }
+.ep-illus-thumb {
+  width: 56px;
+  height: 74px;
+  flex: 0 0 auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background-color: var(--thumb);
+  background-image: var(--hatch-fill);
+}
+.ep-illus-text { min-width: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
+.ep-illus-text b { display: block; color: var(--ink); font-size: 12px; }
+.ep-illus-btn { margin-left: auto; flex: 0 0 auto; font-size: 11px; padding: 6px 10px; min-height: 32px; }
+
+/* The panel's « Commentaires · N | Versions · N » tabs, « Ouverts d'abord », the version footer. */
+.ep-ed-tabs { display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+.ep-ed-tabs > button {
+  flex: 1;
+  padding: 11px 6px;
+  min-height: 44px;
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ep-ed-tabs > button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--red); }
+.ep-ed-right-head.ep-ed-right-head--novel { border-bottom: 0; padding: 11px 16px 9px; min-height: 0; }
+.ep-ed-open-first { font-size: 11px; font-weight: 700; color: var(--muted); }
+.ep-ed-commenter { font-size: 11px; padding: 4px 9px; min-height: 28px; white-space: nowrap; }
+.ep-ed.ep-ed--novel .ep-ed-cards { padding: 0 16px 14px; gap: 12px; }
+.ep-ed.ep-ed--novel .ep-ed-card { padding: 11px; border-radius: 4px; }
+.ep-novel-versions { list-style: none; margin: 0; padding: 14px 16px; }
+.ep-novel-version {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-left: 3px solid var(--line);
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.ep-novel-version[aria-current='true'] { border-left-color: var(--ink); }
+.ep-novel-version:hover { background: var(--surface2); }
+.ep-novel-foot { margin-top: auto; padding: 11px 16px; border-top: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+.ep-novel-foot-v {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: none;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ep-novel-foot-v b { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.ep-novel-foot-v span { font-size: 10px; color: var(--muted2); }
+.ep-novel-foot-btn { margin-left: auto; font-size: 11px; padding: 7px 10px; white-space: nowrap; }
+.ep-romans-bar-ghost { background: transparent; font-family: var(--font-body); cursor: pointer; }
+.ep-romans-bar-ghost:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Illustration picker (modal) */
+.ep-romans-overlay { position: fixed; inset: 0; z-index: 90; background: rgba(22, 19, 15, 0.55); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ep-romans-dialog {
+  width: 520px;
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+}
+.ep-romans-dialog-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.ep-romans-dialog-body { padding: 14px 16px; overflow-y: auto; }
+.ep-romans-dialog-body a { color: var(--ink); font-weight: 700; }
+.ep-romans-picks { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.ep-romans-pick {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: left;
+  font-family: var(--font-body);
+  color: var(--ink);
+  cursor: pointer;
+}
+.ep-romans-pick-thumb {
+  display: block;
+  aspect-ratio: 3 / 4;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background-color: var(--thumb);
+  background-image: var(--hatch-fill);
+  background-size: cover;
+  background-position: center;
+}
+.ep-romans-pick:hover .ep-romans-pick-thumb,
+.ep-romans-pick:focus-visible .ep-romans-pick-thumb { outline: 2px solid var(--ink); }
+.ep-romans-pick-name { font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-romans-pick-by { font-size: 11px; color: var(--muted2); }
+/* One text: the planche schema's dialogue field is not part of a manuscript (SingleField keeps the caret out). */
+.ep-ed.ep-ed--novel .ep-planche-canvas .ep-case-dialogue { display: none; }

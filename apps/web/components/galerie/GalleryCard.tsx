@@ -1,14 +1,13 @@
 'use client';
 
-// DR-5 FE-9 — gallery grid card. Replica of prototype GALERIE grid cards (lines 632-645):
-// 230px halftone tile with a top-right "Aperçu rapide" eye button, title + artist/♥ meta line.
+// DR-5 FE-9 — gallery grid card. Redesign P6: hatched/real square tile (1px line, 4px radius), title
+// 12px bold, artist 11px muted2. Clicking the tile opens the quick preview (redesign: "Clic sur une
+// vignette, aperçu rapide"); the title links to the illustration page, the artist to their profile.
 import Link from 'next/link';
 import type { GalleryIllustrationCard } from '@encre-et-plume/shared';
-import { formatLikeCount } from '../../lib/home';
 import { coverStyle } from '../../lib/cover';
 import { useSession } from '../../lib/session';
 import { useAgeCleared } from '../../lib/ageGate';
-import { EyeIcon, HeartIcon } from '../icons';
 import Cover18Overlay from '../age/Cover18Overlay';
 
 export default function GalleryCard({
@@ -18,78 +17,43 @@ export default function GalleryCard({
   illustration: GalleryIllustrationCard;
   onQuickPreview: (id: string) => void;
 }) {
-  const { id, title, artistName, artistSlug, likeCount, thumbnail, is18plus } = illustration;
+  const { id, title, artistName, artistSlug, thumbnail, is18plus } = illustration;
   const { account } = useSession();
   const cleared = useAgeCleared(account);
 
   return (
-    <div style={{ position: 'relative' }}>
-      {/* The eye button sits as a sibling of the Link (not nested inside it) — a <button>
-          nested inside an <a> is invalid HTML and breaks keyboard/AT behavior. Both share the
-          outer div's position:relative coordinate space. */}
-      <Link href={`/illustration/${id}`} style={{ color: 'inherit', textDecoration: 'none', cursor: 'pointer' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 7, minWidth: 0 }}>
+      <div className="ep-gal-tile" style={{ position: 'relative' }}>
         <div
           data-testid="gallery-cover"
-          style={{
-            position: 'relative',
-            height: 230,
-            border: '3px solid var(--ink)',
-            borderRadius: 8,
-            overflow: 'hidden',
-            boxShadow: '4px 4px 0 var(--shadow)',
-            ...coverStyle(id, thumbnail),
-          }}
           role="img"
           aria-label={title}
+          className="ep-gal-cover"
+          style={{ position: 'relative', aspectRatio: '1', border: '1px solid var(--line)', borderRadius: 4, overflow: 'hidden', ...coverStyle(id, thumbnail) }}
         >
           <Cover18Overlay is18plus={is18plus} cleared={cleared} label="Illustration 18+" />
         </div>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 9 }}>
-          <b style={{ fontSize: 14 }}>{title}</b>
-        </div>
+        {/* Sibling overlay button (not a wrapper) so the 18+ badge stays an exposed role="img". */}
+        <button
+          type="button"
+          onClick={() => onQuickPreview(id)}
+          aria-label={`Aperçu rapide de ${title}`}
+          title="Aperçu rapide"
+          style={{ position: 'absolute', inset: 0, zIndex: 3, background: 'transparent', border: 'none', borderRadius: 4, cursor: 'zoom-in', padding: 0 }}
+        />
+      </div>
+      <Link href={`/illustration/${id}`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)', textDecoration: 'none', overflowWrap: 'anywhere' }}>
+        {title}
       </Link>
-      <button
-        type="button"
-        onClick={() => onQuickPreview(id)}
-        title="Aperçu rapide"
-        aria-label={`Aperçu rapide de ${title}`}
-        className="ep-gallery-eye"
-        style={{
-          position: 'absolute',
-          top: 8,
-          right: 8,
-          zIndex: 3,
-          width: 30,
-          height: 30,
-          borderRadius: 6,
-          border: '2px solid var(--ink)',
-          background: 'var(--card)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          boxShadow: '2px 2px 0 var(--shadow)',
-        }}
-      >
-        <EyeIcon size={15} />
-      </button>
-      <div style={{ fontSize: 12, color: 'var(--ink2)' }}>
+      <span style={{ fontSize: 11, color: 'var(--muted2)' }}>
         {artistSlug ? (
-          <Link href={`/${artistSlug}`} style={{ color: 'inherit', fontWeight: 600, textDecoration: 'none' }}>
+          <Link href={`/${artistSlug}`} style={{ color: 'inherit', textDecoration: 'none' }}>
             {artistName}
           </Link>
         ) : (
           artistName
-        )}{' '}
-        ·{' '}
-        <span
-          aria-label={`${formatLikeCount(likeCount)} j'aime`}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 3, verticalAlign: 'middle' }}
-        >
-          <HeartIcon size={11} style={{ color: 'var(--accent)' }} />
-          {formatLikeCount(likeCount)}
-        </span>
-      </div>
+        )}
+      </span>
     </div>
   );
 }

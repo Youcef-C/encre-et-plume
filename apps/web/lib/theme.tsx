@@ -9,21 +9,20 @@ interface ThemeCtx {
 }
 
 export const ThemeContext = createContext<ThemeCtx>({
-  theme: 'light',
+  theme: 'system',
   setTheme: () => {},
 });
 
-// ponytail: theme picker disabled for now — light mode forced everywhere.
-// The full picker (light/dark/system, cross-device sync via account preferences)
-// lives in git history (F-6 / F-19); restore it from there when re-enabling.
+// The app follows the system light/dark setting (owner, 2026-12-13). There is no picker: the redesign
+// draws none. The old picker (light/dark/system, account sync) lives in git history (F-6 / F-19).
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    // Pin light even if a stale ep_theme cookie or account preference says otherwise.
-    document.documentElement.dataset.theme = 'light';
+    // Pin "system" even if a stale ep_theme cookie or account preference says otherwise.
+    document.documentElement.dataset.theme = 'system';
   }, []);
 
   return (
-    <ThemeContext.Provider value={{ theme: 'light', setTheme: () => {} }}>
+    <ThemeContext.Provider value={{ theme: 'system', setTheme: () => {} }}>
       {children}
     </ThemeContext.Provider>
   );

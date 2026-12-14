@@ -104,6 +104,12 @@ export interface ChapterDto {
   /** CS-6 — does the chapter OPEN on a cover? Toggled from « Réorganiser les pages ». When true the
    *  first page IS the cover and the reader shows it alone; when false it is an ordinary page. */
   hasCover: boolean;
+  // ── Studio 5E (the server always sends these; optional for old fixtures) ──
+  coverImage?: string | null;
+  warnings?: string[];
+  tags?: string[];
+  endNote?: string | null;
+  publishAt?: string; // ISO
 }
 
 /**
@@ -166,4 +172,103 @@ export interface UpdateChapterRequest {
   hasCover?: boolean;
   /** R3-2 — a positive integer. It can no longer be CLEARED: the column is NOT NULL. */
   targetPages?: number;
+  // ── Studio 5E « La fiche du chapitre » ──
+  /** F-10 media reference (kind `cover`) — never bytes; null clears the chapter cover. */
+  coverImage?: { mediaId: string } | null;
+  /** CONTENT_WARNINGS subset — the chapter-only ones; the work's always apply on top. */
+  warnings?: string[];
+  tags?: string[];
+  endNote?: string | null;
+  /** « Sortie annoncée », 'YYYY-MM-DD' (or a full ISO datetime, 5F « Quand »), not in the past. Refused on
+   *  a published chapter (409). */
+  publishAt?: string;
+  // ── Studio 5F « Enregistrer le brouillon » — the release options, saved without publishing ──
+  premium?: boolean; // « Accès »: true = soutiens seulement (DR-4 locks it for every reader today)
+  allowComments?: boolean;
+  allowOffline?: boolean;
+  readingVersion?: boolean;
+}
+
+/** Studio 5E caps / thresholds. */
+export const CHAPTER_RESUME_MAX = 400;
+export const CHAPTER_END_NOTE_MAX = 600;
+
+// ── Studio 5F « Publier » ─────────────────────────────────────────────────────────────────────────
+
+/** « Résumé du chapitre » — the minimum length to publish (« 78 caractères sur 120 minimum »). */
+export const CHAPTER_RESUME_MIN = 120;
+
+/** What blocks « Publier le chapitre ». `planches` = a planche is not validated (or there is none). */
+export type PublishBlocker = 'planches' | 'corrections' | 'couverture' | 'resume' | 'fichiers';
+
+export interface PublishCheckPage {
+  stage: string;
+  openCorrectionCount: number;
+  /** The planche has a file it can be published with (`plancheArt`). */
+  hasArt: boolean;
+}
+
+/**
+ * The « Avant de publier » checklist — ONE rule for the screen and the server gate (POST
+ * /chapters/:id/publish re-runs it on the database, never trusting the client).
+ */
+export function chapterPublishBlockers(c: {
+  pages: PublishCheckPage[];
+  coverImage: string | null | undefined;
+  resume: string | null | undefined;
+}): PublishBlocker[] {
+  const out: PublishBlocker[] = [];
+  if (c.pages.length === 0 || c.pages.some((p) => p.stage !== 'valide')) out.push('planches');
+  if (c.pages.some((p) => p.openCorrectionCount > 0)) out.push('corrections');
+  if (!c.coverImage) out.push('couverture');
+  if ((c.resume ?? '').trim().length < CHAPTER_RESUME_MIN) out.push('resume');
+  if (c.pages.some((p) => !p.hasArt)) out.push('fichiers');
+  return out;
+}
+
+/** « Marquer comme version de lecture » lifts ONLY the non-validated-planches blocker — never on an
+ *  empty chapter, never over an open correction, a missing cover, résumé or file. */
+export function canPublishChapter(blockers: PublishBlocker[], readingVersion: boolean, pageCount: number): boolean {
+  if (blockers.length === 0) return true;
+  return readingVersion && pageCount > 0 && blockers.every((b) => b === 'planches');
+}
+
+/** A reader displays web images only — a .psd / .clip / .tiff source is not a publishable planche. */
+const PUBLISHABLE_IMAGE = /\.(png|jpe?g|webp)$/i;
+
+/** The file a planche is published with: lettrage › encrage › a pre-rework (kind-less) page or dessin
+ *  file, in a web image format (« Fichiers au bon format »). A nemu is a sketch, never published. */
+export function plancheArt<T extends { kind?: string | null; type: string; filename: string }>(files: T[]): T | null {
+  const rank = (f: T) =>
+    !PUBLISHABLE_IMAGE.test(f.filename)
+      ? -1
+      : f.kind === 'lettrage'
+        ? 0
+        : f.kind === 'encrage'
+          ? 1
+          : !f.kind && f.type === 'page'
+            ? 2
+            : !f.kind && f.type === 'dessin'
+              ? 3
+              : -1;
+  return files.filter((f) => rank(f) >= 0).sort((a, b) => rank(a) - rank(b))[0] ?? null;
+}
+
+/** POST /chapters/{id}/publish — leadership only (CS-10 « Publier un chapitre »). */
+export interface PublishChapterRequest {
+  /** ISO datetime. Omitted or not in the future → online now; future → scheduled (`status: scheduled`,
+   *  released by the maintenance worker at that time). */
+  publishAt?: string;
+  premium: boolean;
+  allowComments: boolean;
+  allowOffline: boolean;
+  readingVersion: boolean;
+  /** « Prévenir les abonnés de l'œuvre » — a `release` notification to every follower when it goes live. */
+  notifyFollowers: boolean;
+}
+
+export interface PublishChapterResponse {
+  status: 'published' | 'scheduled';
+  publishAt: string; // ISO
+  planches: number; // reader pages created
 }

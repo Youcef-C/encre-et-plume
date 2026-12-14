@@ -25,7 +25,7 @@ describe('ToastHost (DR-14 FE-4 · F7/F8/F9/F10)', () => {
     act(() => {
       fail();
     });
-    expect(screen.getByText('Connexion instable — nouvelle tentative…')).toBeInTheDocument();
+    expect(screen.getByText('Connexion instable, nouvelle tentative…')).toBeInTheDocument();
   });
 
   it('merges several simultaneous failures into ONE toast, never a stack (F8)', () => {
@@ -35,7 +35,7 @@ describe('ToastHost (DR-14 FE-4 · F7/F8/F9/F10)', () => {
       fail();
       fail();
     });
-    expect(screen.getAllByText('Connexion instable — nouvelle tentative…')).toHaveLength(1);
+    expect(screen.getAllByText('Connexion instable, nouvelle tentative…')).toHaveLength(1);
     expect(screen.getAllByRole('status')).toHaveLength(1);
   });
 

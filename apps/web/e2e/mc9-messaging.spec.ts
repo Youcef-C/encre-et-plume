@@ -27,7 +27,7 @@
  * are only used here as connection-request SENDERS (their role is irrelevant to that); MSG_FRESH is
  * the dedicated (not roles.spec.ts-shared) recipient whose "zero pending requests" baseline must hold
  * regardless of what roles.spec.ts does to the shared FRESH account concurrently.
- * The "＋ Conversation" contact and the /contacts "Message" seam target both use the dedicated MSG_CONTACT
+ * The « Nouveau » (new conversation) contact and the /contacts "Message" seam target both use the dedicated MSG_CONTACT
  * account (connected to MSG_A) instead of the shared ADMIN2, so neither reads state ADMIN2's other
  * consumers (roles.spec.ts mutates its role) could disturb.
  */
@@ -133,11 +133,11 @@ test.describe('MC-9 widget anatomy — MSG_A (seeded unread fixtures)', () => {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Messages', { exact: true })).toBeVisible();
     await expect(dialog.getByText('3', { exact: true })).toBeVisible(); // header count chip
-    // MC-9 amendment (2026-07-10) + follow-up 5b (2026-07-26): ONE general accent-red
-    // "＋ Conversation" starter replaces the group-only "＋ Groupe"; the minimize "Réduire" (▁)
-    // button is removed — only "Fermer" (X) remains.
+    // MC-9 amendment (2026-07-10) + follow-up 5b (2026-07-26): ONE general red starter (labelled
+    // « Nouveau » since the redesign P7) replaces the group-only "＋ Groupe"; the minimize "Réduire"
+    // (▁) button is removed — only "Fermer" (X) remains.
     await expect(dialog.getByRole('button', { name: '＋ Groupe' })).toHaveCount(0);
-    const groupBtn = dialog.getByRole('button', { name: '＋ Conversation' });
+    const groupBtn = dialog.getByRole('button', { name: 'Nouveau', exact: true });
     await expect(groupBtn).toBeVisible();
     await expect(groupBtn).toHaveCSS('background-color', 'rgb(232, 38, 28)'); // var(--accent) #e8261c
     await expect(dialog.getByRole('button', { name: 'Réduire' })).toHaveCount(0);
@@ -370,7 +370,7 @@ test.describe('MC-9 realtime messaging — context A (MSG_A) + context B (MSG_B)
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ＋ Conversation creation + the MC-8 contacts "Message" seam (needs an accepted connection first).
+// « Nouveau » conversation creation + the MC-8 contacts "Message" seam (needs an accepted connection first).
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONTACT)', () => {
@@ -378,7 +378,7 @@ test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONT
 
   test.beforeAll(async ({ playwright }) => {
     // Establish an accepted connection MSG_A ⇄ MSG_CONTACT so MSG_CONTACT appears as a selectable
-    // contact in the "＋ Conversation" picker and as a Contacts-tab row for the MC-8 seam test.
+    // contact in the « Nouveau » picker and as a Contacts-tab row for the MC-8 seam test.
     const uCtx = await playwright.request.newContext();
     const aCtx = await playwright.request.newContext();
     try {
@@ -399,12 +399,12 @@ test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONT
     }
   });
 
-  test('MC9-E8: "＋ Conversation" — 2 people via the MC-13 reachable-user search → an UNNAMED group opens, titled by its members, send works', async ({
+  test('MC9-E8: « Nouveau » — 2 people via the MC-13 reachable-user search → an UNNAMED group opens, titled by its members, send works', async ({
     page,
   }) => {
     await login(page, ACCOUNTS.MSG_A.email, /menu de e2e msg_a/i);
     await fab(page).click();
-    await panel(page).getByRole('button', { name: '＋ Conversation' }).click();
+    await panel(page).getByRole('button', { name: 'Nouveau', exact: true }).click();
 
     const modal = page
       .getByRole('dialog', { name: 'Nouvelle conversation' })
@@ -460,7 +460,7 @@ test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONT
     await expect(dialog.getByLabel('Écrire un message')).toBeVisible({ timeout: 10_000 });
   });
 
-  test('MC9-C2: the panel search filters the contact LIST; reaching a non-contact is "＋ Conversation"', async ({
+  test('MC9-C2: the panel search filters the contact LIST; reaching a non-contact is « Nouveau »', async ({
     page,
   }) => {
     await login(page, ACCOUNTS.MSG_A.email, /menu de e2e msg_a/i);
@@ -477,7 +477,7 @@ test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONT
     await expect(dialog.getByRole('button', { name: 'Message à E2E MSG_CONTACT' })).toBeVisible();
 
     // A NON-contact is reached from the general starter, routed by the recipient's dmPolicy.
-    await dialog.getByRole('button', { name: '＋ Conversation' }).click();
+    await dialog.getByRole('button', { name: 'Nouveau', exact: true }).click();
     const modal = page.getByRole('dialog').filter({ hasText: 'Nouvelle conversation' });
     await modal.getByRole('combobox', { name: 'Ajouter une personne' }).fill('MSG_C');
     await modal.getByRole('option', { name: /E2E MSG_C$/ }).click();
@@ -504,7 +504,7 @@ test.describe('MC-9 group creation + MC-8 « Message » seam (MSG_A ⇄ MSG_CONT
       const rowBox = await rowBtn.boundingBox();
       expect(rowBox!.height).toBeGreaterThanOrEqual(44); // tap target
       // The header keeps its single starter unclipped at every width.
-      await expect(dialog.getByRole('button', { name: '＋ Conversation' })).toBeVisible();
+      await expect(dialog.getByRole('button', { name: 'Nouveau', exact: true })).toBeVisible();
       const noOverflow = await page.evaluate(
         () => document.scrollingElement!.scrollWidth <= window.innerWidth + 1,
       );
@@ -773,9 +773,9 @@ test.describe('MC-9 delta — DM requests + dmPolicy (MSG_C ⇄ MSG_FRESH)', () 
       await expect(rowByName(recipientPage, 'E2E MSG_C')).toBeVisible({ timeout: 10_000 });
       await rowByName(recipientPage, 'E2E MSG_C').click();
 
-      // Recipient sees the opening message, a "Demande de message" bar INSTEAD of the composer.
+      // Recipient sees the opening message, an « Accepter cette demande pour répondre. » bar INSTEAD of the composer.
       await expect(panel(recipientPage).getByText(opening)).toBeVisible({ timeout: 10_000 });
-      await expect(panel(recipientPage).getByText('Demande de message')).toBeVisible();
+      await expect(panel(recipientPage).getByText('Accepter cette demande pour répondre.')).toBeVisible();
       await expect(panel(recipientPage).getByLabel('Écrire un message')).toHaveCount(0);
 
       await panel(recipientPage).getByRole('button', { name: 'Accepter' }).click();
@@ -825,7 +825,7 @@ test.describe('MC-9 delta — DM requests + dmPolicy (MSG_C ⇄ MSG_FRESH)', () 
       await panel(recipientPage).getByRole('button', { name: 'Refuser' }).click();
 
       // Back to the list, row gone.
-      await expect(panel(recipientPage).getByText('Demande de message')).toHaveCount(0);
+      await expect(panel(recipientPage).getByText('Accepter cette demande pour répondre.')).toHaveCount(0);
       await panel(recipientPage).getByRole('tab', { name: /Demandes/ }).click();
       await expect(rowByName(recipientPage, 'E2E MSG_B')).toHaveCount(0);
 
@@ -854,7 +854,7 @@ test.describe('MC-9 delta — DM requests + dmPolicy (MSG_C ⇄ MSG_FRESH)', () 
   }) => {
     await login(page, ACCOUNTS.MSG_FRESH.email, /menu de e2e msg_fresh/i);
     await page.goto('/parametres');
-    const combobox = page.getByRole('combobox', { name: "Qui peut m'envoyer des messages" });
+    const combobox = page.getByRole('combobox', { name: 'Qui peut m’écrire' });
     await combobox.click();
     await page.getByRole('option', { name: 'Contacts uniquement' }).click();
     await expect(page.getByText('Préférence enregistrée.')).toBeVisible({ timeout: 10_000 });

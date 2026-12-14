@@ -7,7 +7,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 
-/** MC-1 "Trouver un·e partenaire": authenticated GET /partners (paginated creator directory). */
+/** MC-1 "Trouver des partenaires": authenticated GET /partners (paginated creator directory). */
 @Module({
   imports: [
     JwtModule.register({

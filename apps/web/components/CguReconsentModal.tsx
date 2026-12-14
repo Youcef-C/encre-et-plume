@@ -73,17 +73,18 @@ export default function CguReconsentModal() {
         style={{
           position: 'fixed',
           inset: 0,
-          background: 'rgba(22, 19, 15, 0.6)',
+          background: 'rgba(22, 19, 15, 0.65)',
           zIndex: 60,
         }}
       />
 
-      {/* Modal */}
+      {/* Modal — P25 « modales globales » frame: 1px ink, Anton head over a 2px ink rule, grey footer.
+          Blocking by design: the drawn « Plus tard » is not offered (accept is the only way out). */}
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Mise à jour de nos conditions"
+        aria-labelledby="cgu-reconsent-title"
         onKeyDown={handleKeyDown}
         style={{
           position: 'fixed',
@@ -91,63 +92,88 @@ export default function CguReconsentModal() {
           left: '50%',
           transform: 'translate(-50%, -50%)',
           zIndex: 61,
-          width: 'min(540px, calc(100vw - 32px))',
-          background: 'var(--card)',
-          border: '3px solid var(--border)',
-          borderRadius: 8,
-          boxShadow: '6px 6px 0 var(--shadow)',
-          padding: '32px 36px',
+          width: 'min(400px, calc(100vw - 32px))',
+          maxHeight: 'calc(100dvh - 48px)',
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+          background: 'var(--surface)',
+          color: 'var(--ink)',
+          border: '1px solid var(--ink)',
+          borderRadius: 4,
         }}
       >
         <h2
+          id="cgu-reconsent-title"
           style={{
+            flex: 'none',
+            margin: 0,
+            padding: '12px 15px',
+            borderBottom: '2px solid var(--ink)',
             fontFamily: 'var(--font-display)',
-            fontSize: 22,
-            margin: '0 0 16px',
-            color: 'var(--ink)',
+            fontWeight: 400,
+            fontSize: 14,
+            lineHeight: 1.3,
+            textTransform: 'uppercase',
           }}
         >
           Mise à jour de nos conditions
         </h2>
 
-        <p style={{ fontSize: 14, color: 'var(--ink)', lineHeight: 1.6, margin: '0 0 20px' }}>
-          Nos{' '}
-          <Link
-            href="/cgu"
-            target="_blank"
-            rel="noopener"
-            style={{ color: 'var(--accent)', fontWeight: 700 }}
-          >
-            Conditions générales d&apos;utilisation
-          </Link>{' '}
-          (dont la{' '}
-          {/* One acceptance covers both — the Charte is an integral part of the CGU. */}
-          <Link
-            href="/charte"
-            target="_blank"
-            rel="noopener"
-            style={{ color: 'var(--accent)', fontWeight: 700 }}
-          >
-            Charte de la communauté
-          </Link>
-          ) ont été mises à jour. Veuillez les accepter pour continuer à utiliser Encre &amp; Plume.
-        </p>
-
-        {error && (
-          <p role="alert" style={{ color: 'var(--accent)', fontSize: 13, margin: '0 0 16px' }}>
-            {error}
-          </p>
-        )}
-
-        <button
-          ref={acceptBtnRef}
-          onClick={handleAccept}
-          disabled={loading}
-          className="ep-btn-primary"
-          style={{ width: '100%', fontSize: 15 }}
+        <div
+          style={{
+            flex: '1 1 auto',
+            overflowY: 'auto',
+            padding: 15,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            fontSize: 12,
+            lineHeight: 1.55,
+            color: 'var(--muted)',
+          }}
         >
-          {loading ? 'Enregistrement…' : "J'accepte"}
-        </button>
+          <p style={{ margin: 0 }}>
+            Nos{' '}
+            <Link href="/cgu" target="_blank" rel="noopener" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+              Conditions générales d&apos;utilisation
+            </Link>{' '}
+            (dont la{' '}
+            {/* One acceptance covers both — the Charte is an integral part of the CGU. */}
+            <Link href="/charte" target="_blank" rel="noopener" style={{ color: 'var(--red-text)', fontWeight: 700 }}>
+              Charte de la communauté
+            </Link>
+            ) ont été mises à jour.
+          </p>
+          <p style={{ margin: 0, fontWeight: 700, color: 'var(--ink)' }}>
+            Veuillez les accepter pour continuer à utiliser Encre &amp; Plume.
+          </p>
+          {error && (
+            <p role="alert" style={{ margin: 0, color: 'var(--red-text)', fontWeight: 700 }}>
+              {error}
+            </p>
+          )}
+        </div>
+
+        <div
+          style={{
+            flex: 'none',
+            display: 'flex',
+            padding: '12px 15px',
+            borderTop: '1px solid var(--line)',
+            background: 'var(--surface2)',
+          }}
+        >
+          <button
+            ref={acceptBtnRef}
+            onClick={handleAccept}
+            disabled={loading}
+            className="ep-btn-primary"
+            style={{ flex: 1, fontSize: 12, padding: 9, minHeight: 40 }}
+          >
+            {loading ? 'Enregistrement…' : "J'accepte"}
+          </button>
+        </div>
       </div>
     </>
   );

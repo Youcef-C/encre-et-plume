@@ -8,7 +8,7 @@
 // one control.
 //
 // The look is the PROTOTYPE's permission pill (GROUPE & PERMISSIONS, .dc.html 2280–2292) — a 34×20
-// track, bold `2px solid var(--ink)` border, ACCENT RED when on with a white knob to the right,
+// track, bold `1px solid var(--line)` border, ACCENT RED when on with a white knob to the right,
 // paper when off with an ink knob to the left. That pill is the only switch the prototype actually
 // draws, so it is the on-brand one; the settings page's muted grey-track version was the odd one out.
 //
@@ -67,8 +67,8 @@ export default function OnBrandSwitch({
             width: 34,
             height: 20,
             borderRadius: 999,
-            border: '2px solid var(--ink)',
-            background: checked ? 'var(--accent)' : 'var(--card)',
+            border: checked ? '1px solid var(--ink)' : '1px solid var(--line)',
+            background: checked ? 'var(--ink)' : 'var(--chip)',
             position: 'relative',
             transition: 'background 0.15s',
             flexShrink: 0,
@@ -77,14 +77,14 @@ export default function OnBrandSwitch({
           <span
             style={{
               position: 'absolute',
-              top: 1,
+              top: 2,
               width: 14,
               height: 14,
               borderRadius: '50%',
               // White (not --card) on purpose: the knob sits on the accent red when on and must stay
               // light in either theme. This is the prototype's own value.
-              background: checked ? '#fff' : 'var(--ink)',
-              left: checked ? 'calc(100% - 17px)' : '1px',
+              background: checked ? 'var(--paper)' : 'var(--surface)',
+              left: checked ? 'calc(100% - 17px)' : '2px',
               transition: 'left 0.15s, background 0.15s',
             }}
           />
@@ -95,7 +95,7 @@ export default function OnBrandSwitch({
       {!hideLabel && (
         <span aria-hidden="true" style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.2 }}>
           <span style={{ fontSize: 12, fontWeight: 700 }}>{label}</span>
-          {description && <span style={{ fontSize: 10, color: 'var(--ink2)', fontWeight: 500 }}>{description}</span>}
+          {description && <span style={{ fontSize: 10, color: 'var(--muted2)', fontWeight: 500 }}>{description}</span>}
         </span>
       )}
     </div>

@@ -18,10 +18,11 @@ export function chapterDateLabel(iso: string): string {
   }).format(new Date(iso));
 }
 
-/** ISO date -> year only, e.g. "2024". '' when null (unknown release date — DÉTAILS "Sortie"). */
-export function releaseYearLabel(iso: string | null): string {
+/** ISO date -> capitalised month + year, e.g. "Mars 2024" (DÉTAILS « Depuis »). '' when null. */
+export function sinceLabel(iso: string | null): string {
   if (!iso) return '';
-  return new Intl.DateTimeFormat('fr-FR', { year: 'numeric', timeZone: 'UTC' }).format(new Date(iso));
+  const label = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(iso));
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 /** Cents -> whole-euro French label, e.g. 45000 -> "450" (funding goal current/target). */

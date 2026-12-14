@@ -1,50 +1,29 @@
-// DR-2 FE-6 — 3-col catalog results grid + loading/empty/error states.
+// DR-2 FE-6 — catalog results (redesign p1): a cover grid (5 columns at the 1280 frame, fewer on
+// narrow screens — see catalog.css) or the « Liste » rows, plus loading/empty/error states.
 import type { CatalogWorkCard } from '@encre-et-plume/shared';
 import CatalogCard from './CatalogCard';
 
 export type CatalogGridState = 'loading' | 'empty' | 'error' | 'ready';
-
-function ResetButton({ onReset }: { onReset: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onReset}
-      className="ep-btn-dark"
-      style={{
-        marginTop: 12,
-        fontSize: 13,
-        fontWeight: 700,
-        border: '2px solid var(--ink)',
-        padding: '8px 16px',
-        cursor: 'pointer',
-      }}
-    >
-      Réinitialiser
-    </button>
-  );
-}
+export type CatalogView = 'grid' | 'list';
 
 export default function CatalogGrid({
   state,
   items,
+  view = 'grid',
   onReset,
   onRetry,
 }: {
   state: CatalogGridState;
   items: CatalogWorkCard[];
+  view?: CatalogView;
   onReset: () => void;
   onRetry: () => void;
 }) {
   if (state === 'loading') {
     return (
-      <div
-        role="status"
-        aria-label="Chargement du catalogue…"
-        className="ep-skeleton-delayed ep-catalog-grid"
-        style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 20 }}
-      >
-        {Array.from({ length: 6 }).map((_, i) => (
-          <div key={i} style={{ height: 212, border: '3px solid var(--tone)', background: 'var(--tone)', borderRadius: 8, opacity: 0.5 }} />
+      <div role="status" aria-label="Chargement du catalogue…" className="ep-skeleton-delayed ep-decouvrir-grid">
+        {Array.from({ length: 10 }).map((_, i) => (
+          <div key={i} style={{ aspectRatio: '3 / 4', background: 'var(--chip)', borderRadius: 4, opacity: 0.6 }} />
         ))}
       </div>
     );
@@ -53,21 +32,10 @@ export default function CatalogGrid({
   if (state === 'error') {
     return (
       <div role="alert" style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--accent)', fontWeight: 600, marginBottom: 12 }}>
+        <p style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, marginBottom: 12 }}>
           Impossible de charger le catalogue. Veuillez réessayer.
         </p>
-        <button
-          type="button"
-          onClick={onRetry}
-          className="ep-btn-primary"
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            border: '2px solid var(--ink)',
-            padding: '8px 16px',
-            cursor: 'pointer',
-          }}
-        >
+        <button type="button" onClick={onRetry} className="ep-btn-primary">
           Réessayer
         </button>
       </div>
@@ -76,15 +44,27 @@ export default function CatalogGrid({
 
   if (state === 'empty' || items.length === 0) {
     return (
-      <div style={{ padding: '30px 0', textAlign: 'center' }}>
-        <p style={{ color: 'var(--ink2)', fontSize: 15, marginBottom: 12 }}>Aucun résultat pour ces filtres.</p>
-        <ResetButton onReset={onReset} />
+      <div className="ep-card" style={{ padding: '30px 18px', textAlign: 'center' }}>
+        <p style={{ color: 'var(--muted)', fontSize: 14, margin: '0 0 12px' }}>Aucun résultat pour ces filtres.</p>
+        <button type="button" onClick={onReset} className="ep-btn-dark">
+          Réinitialiser
+        </button>
+      </div>
+    );
+  }
+
+  if (view === 'list') {
+    return (
+      <div className="ep-decouvrir-results ep-card" style={{ overflow: 'hidden' }}>
+        {items.map((work) => (
+          <CatalogCard key={work.id} work={work} layout="list" />
+        ))}
       </div>
     );
   }
 
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: 20 }} className="ep-catalog-grid">
+    <div className="ep-decouvrir-results ep-decouvrir-grid">
       {items.map((work) => (
         <CatalogCard key={work.id} work={work} />
       ))}

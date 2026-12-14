@@ -11,7 +11,7 @@
  *   F18-E2E-3  Opt-in regression: non-2FA account login is byte-identical single-step
  *   F18-E2E-4  Password change: session rotated (current alive), old sessions dead, old pw fails
  *   F18-E2E-5  E-mail change: request → dev-latest confirm → new email works, old fails
- *   F18-E2E-6  Sessions: "Session actuelle" badge, revoke-others keeps current alive
+ *   F18-E2E-6  Sessions: « Voir » modal flags « cet appareil », revoke-others keeps current alive
  *   F18-E2E-7  Responsive: /parametres Sécurité section at 375/768/1280 — no overflow
  */
 
@@ -462,8 +462,9 @@ test('F18-E2E-4: password change — current session lives, other session killed
     const me2Before = await page2.request.get(`${API}/auth/me`);
     expect(me2Before.status()).toBe(200);
 
-    // Main session: change password from /parametres
+    // Main session: change password from /parametres (P14: « Changer » unfolds the form)
     await goToSecurite(page);
+    await page.getByRole('button', { name: 'Changer', exact: true }).click();
     // Two forms share the "Mot de passe actuel" label — scope to id to avoid strict-mode violation
     await page.locator('#current-password').fill(PASSWORD);
     await page.locator('#new-password').fill(newPassword);
@@ -510,8 +511,9 @@ test('F18-E2E-5: email change — request → dev-latest confirm → new email w
   const newEmail = freshEmail('f18-em-new');
   await signUpVerifyAndLogin(page, email, 'F18 Email Change');
 
-  // Submit email change from /parametres
+  // Submit email change from /parametres (P14: « Modifier » unfolds the form)
   await goToSecurite(page);
+  await page.getByRole('button', { name: 'Modifier', exact: true }).click();
   await page.getByLabel(/nouvelle adresse e-mail/i).fill(newEmail);
   // Email-change form has "Mot de passe actuel" label
   const emailFormSection = page.locator('[aria-label="Modifier l\'adresse e-mail"]');
@@ -563,7 +565,7 @@ test('F18-E2E-5: email change — request → dev-latest confirm → new email w
 // D-3 (multiple SessionGuard instances never sharing the wired session store) is fixed:
 // the store is now a module-scoped variable, so every guard instance sees it. This test
 // asserts the real behavior, not a tolerant fallback: the session list is populated with
-// both sessions, "Session actuelle" is correctly flagged, and revoke-others genuinely
+// both sessions, the current one is flagged « cet appareil », and revoke-others genuinely
 // invalidates the other session (not just a 204 with no real effect).
 
 test('F18-E2E-6: sessions list shows both sessions; revoke-others actually kills the other session', async ({
@@ -593,12 +595,16 @@ test('F18-E2E-6: sessions list shows both sessions; revoke-others actually kills
     expect(sessBody.sessions.length).toBe(2);
     expect(sessBody.sessions.filter((s) => s.current).length).toBe(1);
 
-    // Sessions section + "Session actuelle" badge render in the UI
+    // Sessions row counts both devices; « Voir » opens the modal that flags « cet appareil »
     await goToSecurite(page);
     await expect(page.getByRole('heading', { name: /sessions actives/i })).toBeVisible({
       timeout: 8_000,
     });
-    await expect(page.getByText(/session actuelle/i)).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('2 appareils connectés')).toBeVisible({ timeout: 8_000 });
+    await page.getByRole('button', { name: 'Voir', exact: true }).click();
+    const sessionsDialog = page.getByRole('dialog', { name: 'Sessions actives' });
+    await expect(sessionsDialog.getByText('cet appareil')).toBeVisible({ timeout: 8_000 });
+    await sessionsDialog.getByRole('button', { name: 'Fermer' }).last().click();
 
     // Revoke-others via API: current session stays alive, second session is genuinely dead
     const revokeRes = await page.request.delete(`${API}/me/sessions`);
@@ -648,9 +654,10 @@ for (const vp of VIEWPORTS) {
     const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);
     expect(scrollWidth).toBeLessThanOrEqual(clientWidth + 2);
 
-    // Key controls are visible and within viewport
+    // Key controls are visible and within viewport (P14: « Modifier » unfolds the e-mail form)
+    await page.getByRole('button', { name: 'Modifier', exact: true }).click();
     await expect(page.getByLabel(/nouvelle adresse e-mail/i)).toBeVisible();
-    await expect(page.getByText(/session actuelle|sessions actives/i).first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Sessions actives' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Activer', exact: true })).toBeVisible();
 
     // Screenshot for evidence (relative path — CI-safe)

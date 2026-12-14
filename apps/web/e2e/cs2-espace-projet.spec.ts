@@ -146,41 +146,46 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
     await expect(correctionsColAfter.getByText('Page 1', { exact: true })).toBeVisible();
   });
 
-  test('CS2-E4: INFOS — edit TITRE/SYNOPSIS/HASHTAGS, "Enregistré" appears, values persist on reload; header title updates', async ({ page }) => {
+  // Studio 5C « La fiche publique ». Labels are exact: « Titre » would also match « Titre alternatif ».
+  test('CS2-E4: INFOS — edit Titre / Résumé / Étiquettes, "Enregistré" appears, values persist on reload; header title updates', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=infos`);
 
     const newTitle = `${baseTitle} — modifié`;
-    await page.getByLabel('TITRE').fill(newTitle);
-    await page.getByLabel('SYNOPSIS').fill('Un synopsis e2e CS-2.');
-    await page.getByLabel(/HASHTAGS/).fill('mangaqa e2e');
+    await page.getByLabel('Titre', { exact: true }).fill(newTitle);
+    await page.getByLabel('Résumé', { exact: true }).fill('Un synopsis e2e CS-2.');
+    // Étiquettes come from the F-20 vocabulary (never free text).
+    await page.getByRole('button', { name: '＋ ajouter' }).click();
+    await page.getByRole('combobox', { name: 'Ajouter une étiquette' }).fill('drame');
+    await page.getByRole('combobox', { name: 'Ajouter une étiquette' }).press('Enter');
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
 
     await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 5_000 });
-    await expect(page.getByText('#mangaqa')).toBeVisible();
-    await expect(page.getByText('#e2e')).toBeVisible();
-    // Header title in the workspace shell updates live from the save response.
-    await expect(page.getByText(newTitle, { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Retirer drame' })).toBeVisible();
+    // The Studio bar's title updates live from the save response.
+    await expect(page.getByText(newTitle, { exact: true }).first()).toBeVisible();
 
     await page.reload();
     await page.goto(`/projet/${slug}?tab=infos`);
-    await expect(page.getByLabel('TITRE')).toHaveValue(newTitle);
-    await expect(page.getByLabel('SYNOPSIS')).toHaveValue('Un synopsis e2e CS-2.');
-    await expect(page.getByText(newTitle, { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Titre', { exact: true })).toHaveValue(newTitle);
+    await expect(page.getByLabel('Résumé', { exact: true })).toHaveValue('Un synopsis e2e CS-2.');
+    await expect(page.getByRole('button', { name: 'Retirer drame' })).toBeVisible();
 
     currentTitle = newTitle;
   });
 
-  test('CS2-E5: COVER — upload via the drop slot shows "Enregistré" and the cover persists on reload (Work.coverImage write)', async ({ page }) => {
+  test('CS2-E5: COVER — « Changer » uploads the cover, shows "Enregistré" and it persists on reload (Work.coverImage write)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=infos`);
 
-    await expect(page.getByText('Déposez la couverture').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Changer' })).toBeVisible();
+    await expect(page.getByText('Couverture de l’œuvre manquante')).toBeVisible(); // « À compléter » list
     const fileInput = page.locator('input[type="file"]').first();
     await fileInput.setInputFiles(COVER_FIXTURE);
 
     await expect(page.getByText('Enregistré', { exact: true })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByAltText("Couverture de l'œuvre")).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Retirer la couverture' })).toBeVisible();
+    await expect(page.getByText('Couverture de l’œuvre manquante')).toHaveCount(0);
 
     // Reload: `GET /projects/:slug` returns `cover: work.coverImage` (projects.service.ts getWorkspace) —
     // so a persisted cover after reload proves the write landed on Work.coverImage, the same field
@@ -195,8 +200,14 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
   test('CS2-E6: deep-link ?tab=infos opens on INFOS; tab click updates the URL', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=infos`);
-    await expect(page.getByRole('tab', { name: 'Infos' })).toHaveAttribute('aria-selected', 'true');
-    await expect(page.getByLabel('TITRE')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Infos' })).toHaveAttribute('aria-current', 'page');
+    await expect(page.getByLabel('Titre', { exact: true })).toBeVisible();
+    // ?view=chapitre opens 5E « La fiche du chapitre » (this project has a chapter since CS2-E2);
+    // « ‹ Fiche de l’œuvre » comes back to 5C.
+    await page.goto(`/projet/${slug}?tab=infos&view=chapitre`);
+    await expect(page.getByRole('heading', { name: 'La fiche du chapitre' })).toBeVisible();
+    await page.getByRole('link', { name: '‹ Fiche de l’œuvre' }).click();
+    await expect(page.getByRole('heading', { name: 'La fiche publique' })).toBeVisible();
 
     await page.getByRole('tab', { name: 'Chapitres' }).click();
     await expect(page).toHaveURL(/\?tab=chapitres/);
@@ -205,8 +216,8 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
 
     await page.getByRole('tab', { name: 'Fichiers' }).click();
     await expect(page).toHaveURL(/\?tab=fichiers/);
-    // The CS-2 placeholder was replaced by the real CS-3 "Importer dessins & textes" panel.
-    await expect(page.getByText('Importer dessins & textes')).toBeVisible();
+    // The CS-3 panel is now the Studio 5A « Fichiers · Ce qui pèse » table.
+    await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible();
 
     await page.getByRole('tab', { name: 'Discussion' }).click();
     await expect(page).toHaveURL(/\?tab=discussion/);
@@ -254,13 +265,14 @@ test.describe('CS-2 Espace projet — authorization (non-member)', () => {
     await expect(page.getByRole('button', { name: '＋ Ajouter une carte' })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Ajouter un chapitre' })).toHaveCount(0);
 
-    await page.getByRole('tab', { name: 'Infos' }).click();
-    await expect(page.getByLabel('TITRE')).toHaveAttribute('readonly', '');
-    // The 240×330 cover frame still shows its "Déposez la couverture" empty-state placeholder (no cover
-    // set) for a read-only viewer — that's expected copy, not the control. The interactive drop control
-    // (UploadControl's hidden file input) must be entirely absent for a non-member.
+    await page.getByRole('link', { name: 'Infos' }).click();
+    await expect(page.getByLabel('Titre', { exact: true })).toHaveAttribute('readonly', '');
+    // 5C read-only: the hatched cover frame stays, but « Changer » (and its hidden file input),
+    // « Enregistrer » and « ＋ ajouter » are absent for a non-member.
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Retirer la couverture' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Changer' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Enregistrer' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '＋ ajouter' })).toHaveCount(0);
   });
 });
 
@@ -293,8 +305,8 @@ test.describe('CS-2 Espace projet — responsive sweep (375/768/1280)', () => {
       expect(await noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `test-results/cs2-tableau-${width}.png`, fullPage: true });
 
-      await page.getByRole('tab', { name: 'Infos' }).click();
-      await expect(page.getByLabel('TITRE')).toBeVisible();
+      await page.getByRole('link', { name: 'Infos' }).click();
+      await expect(page.getByLabel('Titre', { exact: true })).toBeVisible();
       expect(await noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `test-results/cs2-infos-${width}.png`, fullPage: true });
     });
