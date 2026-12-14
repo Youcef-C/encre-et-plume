@@ -15,6 +15,11 @@ export interface ReleasesQuery {
 
 const MAX_ITEMS = 500; // 6 weeks of a very busy platform; the window is the pagination
 const DAY_MS = 86_400_000;
+/** The works a public release may belong to: public content, project not deleted/archived (a work without a project stays). */
+export const RELEASABLE_WORK = {
+  ...PUBLIC_CONTENT,
+  NOT: { project: { OR: [{ deletedAt: { not: null } }, { archivedAt: { not: null } }] } },
+} satisfies Prisma.WorkWhereInput;
 const list = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Boolean);
 
 /** DR-15: the release calendar. A release is a Chapter (`scheduled` or `published`) whose `publishAt` falls in the window. */
@@ -22,21 +27,29 @@ const list = (v?: string) => (v ?? '').split(',').map((x) => x.trim()).filter(Bo
 export class ReleasesService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(q: ReleasesQuery, viewerId?: string): Promise<ReleaseItem[]> {
+  /** The next scheduled releases (the home « Sorties programmées »): same visibility as the calendar. */
+  upcoming(take: number) {
+    return this.prisma.chapter.findMany({
+      where: { status: 'scheduled', publishAt: { gt: new Date() }, work: RELEASABLE_WORK },
+      orderBy: { publishAt: 'asc' },
+      take,
+      include: { work: true },
+    });
+  }
+
+  async list(q: ReleasesQuery, viewerId?: string): Promise<{ items: ReleaseItem[]; truncated: boolean }> {
     const from = new Date(q.from ?? '');
     const to = new Date(q.to ?? '');
     if (Number.isNaN(+from) || Number.isNaN(+to) || to <= from) throw new BadRequestException('Période invalide.');
     // + 2 h: a 6-week local-midnight grid spans 42 days plus a DST hour
     if (+to - +from > RELEASES_MAX_RANGE_DAYS * DAY_MS + 2 * 3_600_000) throw new BadRequestException(`La période ne peut pas dépasser ${RELEASES_MAX_RANGE_DAYS} jours.`);
     const mine = q.scope === 'mine';
-    if (mine && !viewerId) return [];
+    if (mine && !viewerId) return { items: [], truncated: false };
     const genres = list(q.genre);
     const formats = list(q.format).filter((f): f is CatalogFormat => (CATALOG_FORMATS as readonly string[]).includes(f));
 
     const work: Prisma.WorkWhereInput = {
-      ...PUBLIC_CONTENT,
-      // CS-16 / archive: a deleted or archived project is gone from every public read (a work without a project stays).
-      NOT: { project: { OR: [{ deletedAt: { not: null } }, { archivedAt: { not: null } }] } },
+      ...RELEASABLE_WORK,
       ...(genres.length ? { genre: { in: genres } } : {}),
       ...(formats.length ? { format: { in: formats } } : {}),
       ...(mine ? { releaseFollows: { some: { accountId: viewerId } } } : {}),
@@ -44,18 +57,20 @@ export class ReleasesService {
     const rows = await this.prisma.chapter.findMany({
       where: { status: { in: ['scheduled', 'published'] }, publishAt: { gte: from, lt: to }, work },
       orderBy: [{ publishAt: 'asc' }, { id: 'asc' }],
-      take: MAX_ITEMS,
+      take: MAX_ITEMS + 1, // one extra row tells the window was cut
       select: {
         id: true, number: true, title: true, status: true, publishAt: true, premium: true,
         work: { select: { id: true, slug: true, title: true, coverImage: true, genre: true, format: true, audienceRating: true } },
       },
     });
+    const truncated = rows.length > MAX_ITEMS;
+    if (truncated) rows.pop();
     const followed = new Set<string>();
     if (viewerId && rows.length) {
       const f = await this.prisma.releaseFollow.findMany({ where: { accountId: viewerId, workId: { in: [...new Set(rows.map((r) => r.work.id))] } }, select: { workId: true } });
       for (const r of f) followed.add(r.workId);
     }
-    return rows.map((c) => ({
+    const items = rows.map((c) => ({
       chapterId: c.id,
       chapterNumber: c.number,
       chapterTitle: c.title ?? '',
@@ -71,6 +86,7 @@ export class ReleasesService {
       status: c.status as 'scheduled' | 'published',
       isFollowed: followed.has(c.work.id),
     }));
+    return { items, truncated };
   }
 
   /** Unknown, unpublished and moderation-hidden works answer the same 404. */

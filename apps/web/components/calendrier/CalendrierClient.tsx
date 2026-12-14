@@ -36,7 +36,7 @@ function ReleaseCard({ item, followed, onFollow }: { item: ReleaseItem; followed
   const label = `${item.workTitle}, chapitre ${item.chapterNumber}${item.chapterTitle ? `, ${item.chapterTitle}` : ''}, ${out ? 'sorti le' : 'le'} ${fr(when, { day: 'numeric', month: 'long' })} à ${time(item.releaseAt)}${item.premium ? ', chapitre premium verrouillé' : ''}`;
   return (
     <li className="ep-cal-item">
-      <Link href={out ? `/lecteur/${item.workSlug}?chapitre=${item.chapterNumber}` : `/oeuvre/${item.workSlug}`} aria-label={label} className="ep-cal-link">
+      <Link href={out && !item.premium ? `/lecteur/${item.workSlug}?chapitre=${item.chapterNumber}` : `/oeuvre/${item.workSlug}`} aria-label={label} className="ep-cal-link">
         <span className="ep-cal-cover" style={coverStyle(item.workId, item.cover)}>
           <Cover18Overlay is18plus={item.is18plus} cleared={cleared} label="Œuvre 18+" />
         </span>
@@ -49,8 +49,8 @@ function ReleaseCard({ item, followed, onFollow }: { item: ReleaseItem; followed
           {out && !item.premium && <span style={{ fontWeight: 700 }}>Lire</span>}
         </span>
       </Link>
-      <button type="button" className="ep-btn-compact ep-btn-compact--secondary ep-cal-follow" aria-pressed={followed} aria-label={`Suivre les sorties de ${item.workTitle}`} onClick={() => onFollow(item)}>
-        {followed ? 'Sorties suivies' : 'Suivre les sorties'}
+      <button type="button" className={`ep-btn-compact ${followed ? 'ep-btn-compact--dark' : 'ep-btn-compact--secondary'} ep-cal-follow`} aria-pressed={followed} aria-label={`Suivre les sorties de ${item.workTitle}`} onClick={() => onFollow(item)}>
+        Suivre les sorties
       </button>
     </li>
   );
@@ -65,6 +65,7 @@ export default function CalendrierClient() {
   const [genre, setGenre] = useState<string[]>([]);
   const [format, setFormat] = useState<string[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [followError, setFollowError] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
 
   const period = useMemo(() => periodRange(view, anchor), [view, anchor]);
@@ -86,11 +87,13 @@ export default function CalendrierClient() {
   async function follow(i: ReleaseItem) {
     if (!account) return router.push('/connexion');
     const on = !isFollowed(i);
+    setFollowError(false);
     setOverrides((o) => ({ ...o, [i.workId]: on }));
     try {
       await api.setReleaseFollow(i.workSlug, on);
     } catch {
       setOverrides((o) => ({ ...o, [i.workId]: !on }));
+      setFollowError(true);
     }
   }
   const list = (ds: ReleaseItem[]) => (
@@ -139,6 +142,9 @@ export default function CalendrierClient() {
         {genre.map((g) => <GenreChip key={g} label={g} onRemove={() => setGenre(genre.filter((x) => x !== g))} />)}
         {format.map((f) => <GenreChip key={f} label={f} onRemove={() => setFormat(format.filter((x) => x !== f))} />)}
       </div>
+
+      {followError && <p role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 700, color: 'var(--red-text)' }}>Impossible de modifier le suivi, réessayez.</p>}
+      {feed.data?.truncated && <p role="status" style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Trop de sorties sur cette période, la liste est incomplète. Choisissez une période plus courte ou ajoutez un filtre.</p>}
 
       <div aria-live="polite">
         {feed.state === 'loading' && <div role="status" aria-label="Chargement du calendrier…" className="ep-skeleton-delayed ep-card" style={{ minHeight: 240 }} />}

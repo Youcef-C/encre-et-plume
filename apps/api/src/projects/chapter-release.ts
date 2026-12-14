@@ -34,7 +34,7 @@ export async function syncNextRelease(prisma: Pick<PrismaService, 'chapter' | 'p
   await prisma.project.updateMany({ where: { workId }, data: { nextReleaseAt: next?.publishAt ?? null } });
 }
 
-type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'project' | 'workCreator'>;
+type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'releaseFollow' | 'project' | 'workCreator'>;
 
 /** PUB-1/PUB-4: who hears about a release besides the work's favorites: the creators' followers. */
 export type ReleaseAudience = Pick<FollowsService, 'followerIds'> & Pick<BlocksService, 'blockedPairIds'>;
@@ -130,18 +130,21 @@ async function fanOutRelease(
     );
   };
 
-  let cursor: string | null = null;
-  for (;;) {
-    const rows: { id: string; accountId: string }[] = await prisma.favorite.findMany({
-      where: { workId, account: { deletedAt: null } },
-      select: { id: true, accountId: true },
-      orderBy: { id: 'asc' },
-      take: FOLLOWER_PAGE,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-    });
-    for (const r of rows) await send(r.accountId);
-    if (rows.length < FOLLOWER_PAGE) break;
-    cursor = rows[rows.length - 1]!.id;
+  // Favorites (DR-9) and explicit release follows (DR-15): same paging, deduplicated by `send`.
+  for (const model of ['favorite', 'releaseFollow'] as const) {
+    let cursor: string | null = null;
+    for (;;) {
+      const rows: { id: string; accountId: string }[] = await (prisma[model] as typeof prisma.favorite).findMany({
+        where: { workId, account: { deletedAt: null } },
+        select: { id: true, accountId: true },
+        orderBy: { id: 'asc' },
+        take: FOLLOWER_PAGE,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const r of rows) await send(r.accountId);
+      if (rows.length < FOLLOWER_PAGE) break;
+      cursor = rows[rows.length - 1]!.id;
+    }
   }
   for (const creatorId of creators) {
     let next: string | null | undefined;

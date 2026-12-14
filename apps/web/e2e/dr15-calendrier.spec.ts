@@ -12,7 +12,7 @@ const ITEM = {
 
 test.describe('DR-15 calendrier', () => {
   test.beforeEach(async ({ page }) => {
-    await page.route(`${API}/releases**`, (route) => route.fulfill({ json: { items: [ITEM] } }));
+    await page.route(`${API}/releases**`, (route) => route.fulfill({ json: { items: [ITEM], truncated: false } }));
   });
 
   test('header link opens the week view with a release, month view counts it', async ({ page }) => {
@@ -26,7 +26,7 @@ test.describe('DR-15 calendrier', () => {
   });
 
   test('empty period offers Découvrir', async ({ page }) => {
-    await page.route(`${API}/releases**`, (route) => route.fulfill({ json: { items: [] } }));
+    await page.route(`${API}/releases**`, (route) => route.fulfill({ json: { items: [], truncated: false } }));
     await page.goto('/calendrier');
     await expect(page.getByText('Aucune sortie programmée cette semaine')).toBeVisible();
     await expect(page.getByRole('link', { name: 'Découvrir' }).last()).toHaveAttribute('href', '/decouvrir');

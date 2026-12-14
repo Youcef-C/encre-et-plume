@@ -28,7 +28,7 @@ describe('CalendrierClient (DR-15)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.account = null;
-    vi.mocked(api.getReleases).mockResolvedValue({ items: [item()] });
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [item()], truncated: false });
     vi.mocked(api.setReleaseFollow).mockResolvedValue(undefined);
   });
 
@@ -44,18 +44,19 @@ describe('CalendrierClient (DR-15)', () => {
     expect(q.scope).toBe('all');
   });
 
-  it('a released chapter opens the reader; a premium one is shown locked, never as a reader link', async () => {
+  it('a released chapter opens the reader; a premium one is shown locked and links to the work page, never the reader', async () => {
     vi.mocked(api.getReleases).mockResolvedValue({
       items: [item({ status: 'published', releaseAt: at(0) }), item({ chapterId: 'c2', workId: 'w2', workSlug: 'onibi', workTitle: 'Onibi', premium: true, status: 'published', releaseAt: at(0) })],
+      truncated: false,
     });
     render(<CalendrierClient />);
     expect(await screen.findByRole('link', { name: /Lames de Brume, chapitre 13/ })).toHaveAttribute('href', '/lecteur/lames-de-brume?chapitre=13');
-    expect(screen.getByRole('link', { name: /Onibi.*premium verrouillé/ })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Onibi.*premium verrouillé/ })).toHaveAttribute('href', '/oeuvre/onibi');
     expect(screen.getByText('Sorti, verrouillé')).toBeInTheDocument();
   });
 
   it('empty period names the week and links to Découvrir', async () => {
-    vi.mocked(api.getReleases).mockResolvedValue({ items: [] });
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [], truncated: false });
     render(<CalendrierClient />);
     expect(await screen.findByText('Aucune sortie programmée cette semaine')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Découvrir' })).toHaveAttribute('href', '/decouvrir');
@@ -81,8 +82,21 @@ describe('CalendrierClient (DR-15)', () => {
     await waitFor(() => expect(vi.mocked(api.getReleases).mock.calls.at(-1)![0].scope).toBe('mine'));
   });
 
+  it('shows a notice when the window was cut, and an alert when a follow fails (state rolled back)', async () => {
+    session.account = { id: 'me' };
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [item()], truncated: true });
+    vi.mocked(api.setReleaseFollow).mockRejectedValue(new Error('x'));
+    const user = userEvent.setup();
+    render(<CalendrierClient />);
+    expect(await screen.findByText(/la liste est incomplète/)).toBeInTheDocument();
+    const btn = screen.getByRole('button', { name: 'Suivre les sorties de Lames de Brume' });
+    await user.click(btn);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de modifier le suivi');
+    expect(btn).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('month view: a count per day, choosing a day lists its releases', async () => {
-    vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ releaseAt: at(0) })] }); // today is always in the grid
+    vi.mocked(api.getReleases).mockResolvedValue({ items: [item({ releaseAt: at(0) })], truncated: false }); // today is always in the grid
     const user = userEvent.setup();
     render(<CalendrierClient />);
     await screen.findByRole('link', { name: /Lames de Brume/ });

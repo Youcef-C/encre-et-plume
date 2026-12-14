@@ -25,14 +25,28 @@ describe('ReleasesService.list', () => {
     expect(arg.where.status).toEqual({ in: ['scheduled', 'published'] });
     expect(arg.where.publishAt).toEqual({ gte: new Date(q.from), lt: new Date(q.to) });
     expect(arg.where.work).toMatchObject({ publishedAt: { not: null }, moderationStatus: 'visible', NOT: { project: { OR: expect.any(Array) } } });
-    expect(arg.take).toBe(500);
+    expect(arg.take).toBe(501);
   });
 
   it('maps an item: premium only flagged, 18+ flagged, untitled chapter, per-viewer isFollowed', async () => {
-    const [it] = await svc.list(q, 'me');
+    const [it] = (await svc.list(q, 'me')).items;
     expect(it).toMatchObject({ chapterTitle: '', premium: true, is18plus: true, status: 'scheduled', isFollowed: true, releaseAt: '2026-12-20T17:00:00.000Z' });
     expect(Object.keys(it)).not.toContain('pages');
-    expect((await svc.list(q))[0]!.isFollowed).toBe(false);
+    expect((await svc.list(q)).items[0]!.isFollowed).toBe(false);
+  });
+
+  it('flags a window cut at 500 rows and drops the probe row', async () => {
+    prisma.chapter.findMany.mockResolvedValue(Array.from({ length: 501 }, (_, i) => row({ id: `c${i}` })));
+    const r = await svc.list(q);
+    expect(r.truncated).toBe(true);
+    expect(r.items).toHaveLength(500);
+    prisma.chapter.findMany.mockResolvedValue([row()]);
+    expect((await svc.list(q)).truncated).toBe(false);
+  });
+
+  it('upcoming (home) uses the same releasable-work filter as the calendar', async () => {
+    await svc.upcoming(4);
+    expect(prisma.chapter.findMany.mock.calls[0][0]).toMatchObject({ take: 4, where: { status: 'scheduled', work: { moderationStatus: 'visible', NOT: { project: { OR: expect.any(Array) } } } } });
   });
 
   it('rejects a bad, inverted or over-6-weeks window', async () => {
@@ -42,7 +56,7 @@ describe('ReleasesService.list', () => {
   });
 
   it('scope=mine is the viewer follows; nothing when signed out; genre/format filters apply (unknown format ignored)', async () => {
-    expect(await svc.list({ ...q, scope: 'mine' })).toEqual([]);
+    expect((await svc.list({ ...q, scope: 'mine' })).items).toEqual([]);
     await svc.list({ ...q, scope: 'mine', genre: 'Shōnen,Seinen', format: 'Roman,Nope' }, 'me');
     expect(prisma.chapter.findMany.mock.calls[0][0].where.work).toMatchObject({
       releaseFollows: { some: { accountId: 'me' } }, genre: { in: ['Shōnen', 'Seinen'] }, format: { in: ['Roman'] },

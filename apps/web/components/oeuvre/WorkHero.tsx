@@ -120,6 +120,7 @@ export default function WorkHero({
 
   // DR-15: « Suivre les sorties » (ReleaseFollow), shared with the calendar's per-work toggle.
   const [followsReleases, setFollowsReleases] = useState(false);
+  const [followError, setFollowError] = useState(false);
   useEffect(() => {
     setFollowsReleases(false);
     if (!account) return;
@@ -133,7 +134,11 @@ export default function WorkHero({
     if (!account) return trigger(); // signed out: the shared redirect to sign-in
     const next = !followsReleases;
     setFollowsReleases(next);
-    api.setReleaseFollow(work.slug, next).catch(() => setFollowsReleases(!next));
+    setFollowError(false);
+    api.setReleaseFollow(work.slug, next).catch(() => {
+      setFollowsReleases(!next);
+      setFollowError(true);
+    });
   };
 
   const like = useReaction({
@@ -293,6 +298,12 @@ export default function WorkHero({
           {notice && (
             <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--bar-soft)', fontWeight: 700 }}>
               Bientôt disponible
+            </p>
+          )}
+
+          {followError && (
+            <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
+              Impossible de modifier le suivi des sorties, réessayez.
             </p>
           )}
 
