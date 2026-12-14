@@ -22,6 +22,7 @@ function makePrisma() {
     scenarioUpdate: tokenModel(),
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ ydocState: null }), update: jest.fn().mockResolvedValue({}) },
     event: tokenModel(), // F-23 B14
+    project: tokenModel(), // CS-16 purge scan
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   return prisma;

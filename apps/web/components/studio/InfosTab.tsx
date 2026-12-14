@@ -28,6 +28,7 @@ import { updateProjectInfo } from '../../lib/api';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
 import ChapterSheet from './ChapterSheet';
+import DeleteProject from './DeleteProject';
 import {
   CHAPTER_RESUME_MIN,
   CoverColumn,
@@ -470,6 +471,8 @@ function WorkSheet() {
               </ul>
             )}
           </div>
+
+          <DeleteProject />
         </aside>
       </div>
     </div>

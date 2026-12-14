@@ -1012,6 +1012,20 @@ async function main() {
       await prisma.project.upsert({ where: { id: p.id }, create: { id: p.id, ...data }, update: data });
     }
 
+    // CS-16: a project Camille deleted five days ago, still inside its 30-day grace window, so
+    // « Mes projets » shows a « Supprimés » row with « Restaurer ».
+    {
+      const slug = 'carnets-de-la-maree';
+      const work = await prisma.work.upsert({ where: { slug }, create: { slug, title: 'Carnets de la marée', genre: 'Seinen' }, update: {} });
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId: camille.id } },
+        create: { workId: work.id, accountId: camille.id, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+        update: { groupRole: 'leader' },
+      });
+      const data = { ownerId: camille.id, title: 'Carnets de la marée', kind: 'Manga', genre: 'Seinen', status: 'en cours', cover: null, slug, workId: work.id, deletedAt: new Date(Date.now() - 5 * 86_400_000), deletedById: camille.id };
+      await prisma.project.upsert({ where: { slug }, create: data, update: { deletedAt: data.deletedAt, deletedById: camille.id } });
+    }
+
     // Remove the duplicate Work left behind by the old `spectres-avril` project fixture. Best-effort
     // and only when nothing points at it — a work still owned by a project is never touched.
     for (const slug of DUPLICATE_WORK_SLUGS) {

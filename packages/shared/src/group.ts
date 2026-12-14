@@ -51,7 +51,7 @@ export interface GroupPendingInviteDto {
 
 /** The append-only group history (`GroupEvent.kind`): every consequential membership change.
  *  `role_changed` = craft or permission toggles (the « Rôle » menu); `leader_changed` = groupRole. */
-export type GroupEventKind = 'removed' | 'left' | 'role_changed' | 'leader_changed' | 'share_changed';
+export type GroupEventKind = 'removed' | 'left' | 'role_changed' | 'leader_changed' | 'share_changed' | 'project_deleted' | 'project_restored';
 
 /** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
  *  group history (removals, departures, role / leadership / share changes). */
