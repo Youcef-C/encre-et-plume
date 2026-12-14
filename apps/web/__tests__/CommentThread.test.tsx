@@ -99,7 +99,7 @@ describe('CommentThread (PUB-2)', () => {
   });
 
   it('renders a placeholder for a hidden comment, with no hearts or reply', async () => {
-    vi.mocked(api.getComments).mockResolvedValue(page([c({ hidden: true, body: '' })]));
+    vi.mocked(api.getComments).mockResolvedValue(page([c({ hidden: true, body: '', canRestore: true })]));
     renderThread();
     expect(await screen.findByText('Commentaire masqué')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Répondre' })).not.toBeInTheDocument();
@@ -167,12 +167,19 @@ describe('CommentThread (PUB-2)', () => {
     });
 
     it('Rétablir reloads the thread so the text comes back from the server', async () => {
-      vi.mocked(api.getComments).mockResolvedValueOnce(modPage([c({ hidden: true, body: '' })])).mockResolvedValueOnce(modPage([c()]));
+      vi.mocked(api.getComments).mockResolvedValueOnce(modPage([c({ hidden: true, body: '', canRestore: true })])).mockResolvedValueOnce(modPage([c()]));
       vi.mocked(api.moderateComment).mockResolvedValue({ id: 'c1', status: 'visible' });
       renderThread();
       await userEvent.click(await screen.findByRole('button', { name: 'Rétablir le commentaire de Aya' }));
       expect(api.moderateComment).toHaveBeenCalledWith('c1', 'unhide');
       expect(await screen.findByText('Superbe planche')).toBeInTheDocument();
+    });
+
+    it('no « Rétablir » on an item the server marks as not restorable by this viewer', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c({ hidden: true, body: '', canRestore: false })]));
+      renderThread();
+      expect(await screen.findByText('Commentaire masqué')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Rétablir/ })).not.toBeInTheDocument();
     });
 
     it('Supprimer asks first, and cancelling changes nothing', async () => {

@@ -68,3 +68,6 @@ export async function findCommentTarget(
   });
   return i && { title: i.title, path: `/illustration/${id}`, ownerIds: i.artistId ? [i.artistId] : [], allowComments: true, is18plus: hasPlus18Genre(i.genres), premium: false };
 }
+
+/** Replies under a deleted (AD-5) parent are unreachable: they are not counted, hearted, reported or replied to. */
+export const parentNotDeleted = { OR: [{ parentId: null }, { parent: { status: { not: 'deleted' as const } } }] };

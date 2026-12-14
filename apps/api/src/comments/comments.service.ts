@@ -13,8 +13,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
-import { canModerate, moderate } from '../moderation/moderation';
-import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from './comment-target';
+import { canRestoreItem, moderate, moderationViewer, staffLockedIds } from '../moderation/moderation';
+import { assertMayAccessTarget, findCommentTarget, parentNotDeleted, type CommentTarget } from './comment-target';
 
 const REPLIES_CAP = 500; // ponytail: replies of one page of threads fit; paginate per thread if it ever doesn't.
 const SHOWN = { in: ['visible', 'hidden'] as ('visible' | 'hidden')[] }; // `deleted` (AD-5) is never read back
@@ -75,9 +75,7 @@ export class CommentsService {
           include: { author: AUTHOR },
         })) as CommentRow[])
       : [];
-    const total = await this.prisma.comment.count({
-      where: on,
-    });
+    const total = await this.prisma.comment.count({ where: { ...on, ...parentNotDeleted } });
 
     const hearted = new Set<string>();
     if (viewerId && page.length) {
@@ -88,13 +86,14 @@ export class CommentsService {
       rows.forEach((r) => hearted.add(r.commentId));
     }
 
-    const items = page.map((c) => ({
-      ...toDto(c, hearted.has(c.id)),
-      replies: replies.filter((r) => r.parentId === c.id).map((r) => toDto(r, hearted.has(r.id))),
-    }));
+    const viewer = await moderationViewer(this.prisma, viewerId, target.ownerIds);
+    const hiddenIds = viewer.can ? [...page, ...replies].filter((c) => c.status === 'hidden').map((c) => c.id) : [];
+    const locked = await staffLockedIds(this.prisma, 'comment', hiddenIds);
+    const dto = (c: CommentRow) => ({ ...toDto(c, hearted.has(c.id)), canRestore: c.status === 'hidden' && canRestoreItem(viewer, locked, c.id) });
+    const items = page.map((c) => ({ ...dto(c), replies: replies.filter((r) => r.parentId === c.id).map(dto) }));
     return { items, total, nextCursor: more ? page[page.length - 1].id : null,
       allowComments: target.allowComments,
-      canModerate: await canModerate(this.prisma, viewerId, target.ownerIds),
+      canModerate: viewer.can,
     };
   }
 
@@ -128,7 +127,7 @@ export class CommentsService {
 
   async heart(accountId: string, commentId: string, on: boolean): Promise<CommentHeartResponse> {
     const c = await this.prisma.comment.findFirst({
-      where: { id: commentId, status: 'visible', author: { deletedAt: null } },
+      where: { id: commentId, status: 'visible', author: { deletedAt: null }, ...parentNotDeleted },
       select: { authorId: true, targetType: true, targetId: true },
     });
     const target = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
@@ -151,10 +150,10 @@ export class CommentsService {
 
   /** AD-5: hide, delete or restore. Staff, or an owner of the work the comment belongs to. */
   async moderate(actorId: string, id: string, action: ModerationAction): Promise<ModerationResponse> {
-    const c = await this.prisma.comment.findUnique({ where: { id }, select: { targetType: true, targetId: true, moderatedBy: { select: { role: true } } } });
+    const c = await this.prisma.comment.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
     if (!c) throw new NotFoundException('Commentaire introuvable.');
     const target = await findCommentTarget(this.prisma, c.targetType, c.targetId);
-    return moderate(this.prisma, 'comment', id, c, target?.ownerIds ?? [], actorId, action);
+    return moderate(this.prisma, 'comment', id, target?.ownerIds ?? [], actorId, action);
   }
 
   /** A reply tells the parent's author; a top-level comment tells the creators. Best-effort, never blocks the post. */

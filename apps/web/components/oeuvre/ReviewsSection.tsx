@@ -282,7 +282,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
                     <p style={{ fontSize: 12, color: 'var(--muted)', fontStyle: 'italic', margin: 0 }}>
                       Avis de <b style={{ fontStyle: 'normal' }}>{review.authorName}</b> masqué par la modération.
                     </p>
-                    {canModerate && (
+                    {canModerate && review.canRestore && (
                       <button
                         type="button"
                         data-adminctl

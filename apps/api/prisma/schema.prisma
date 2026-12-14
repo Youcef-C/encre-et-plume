@@ -1638,15 +1638,15 @@ model Report {
   updatedAt  DateTime         @updatedAt
 
   // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
-  targetTitle       String?
-  targetOwnerName   String?
-  targetPath        String? // web path of the target at report time, e.g. /oeuvre/<slug>
-  resolvedById      String?            @db.Uuid
-  resolvedBy        Account?           @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
-  resolvedAt        DateTime?
-  resolutionAction  String? // dismiss | resolve
-  resolutionNote    String?
-  actions           ReportAction[]
+  targetTitle      String?
+  targetOwnerName  String?
+  targetPath       String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById     String?        @db.Uuid
+  resolvedBy       Account?       @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt       DateTime?
+  resolutionAction String? // dismiss | resolve
+  resolutionNote   String?
+  actions          ReportAction[]
   moderationActions ModerationAction[]
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
@@ -1677,6 +1677,7 @@ model ModerationAction {
   targetType String // comment | review
   targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
   action     String // hide | unhide | delete
+  actorWasStaff Boolean @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
   actorId    String?  @db.Uuid
   actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
   reportId   String?  @db.Uuid // set when a report decision triggered it (AD-2)

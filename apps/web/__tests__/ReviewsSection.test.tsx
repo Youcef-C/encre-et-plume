@@ -151,8 +151,15 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
       expect(await screen.findByText('Avis masqué.')).toBeInTheDocument();
     });
 
-    it('a hidden review offers Rétablir to staff only', async () => {
+    it('no Rétablir on a hidden review the server marks as not restorable by this viewer', async () => {
       vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews, { canModerate: true }));
+      render(<ReviewsSection work={work} account={account} />);
+      await screen.findByText(/masqué par la modération/);
+      expect(screen.queryByRole('button', { name: /Rétablir/ })).not.toBeInTheDocument();
+    });
+
+    it('a hidden review offers Rétablir when the server says the viewer may restore it', async () => {
+      vi.mocked(api.listReviews).mockResolvedValue(asResponse(reviews.map((r) => (r.hidden ? { ...r, canRestore: true } : r)), { canModerate: true }));
       vi.mocked(api.moderateReview).mockResolvedValue({ id: 'r2', status: 'visible' });
       render(<ReviewsSection work={work} account={account} />);
       await userEvent.click(await screen.findByRole('button', { name: "Rétablir l'avis de Hugo D." }));

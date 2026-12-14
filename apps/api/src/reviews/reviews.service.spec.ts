@@ -3,6 +3,7 @@ import { ReviewsService } from './reviews.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { BlocksService } from '../blocks/blocks.service';
 import type { AgeGateService } from '../age-gate/age-gate.service';
+import type { RedisService } from '../redis/redis.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 
 const W = '0193a000-0000-7000-8000-000000000001';
@@ -26,7 +27,7 @@ function make() {
       findFirstOrThrow: jest.fn().mockResolvedValue(row()),
     },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya', role: 'utilisateur' }) },
-    moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((fn: (t: typeof prisma) => unknown) => fn(prisma));
@@ -36,8 +37,9 @@ function make() {
   };
   const notifications = { create: jest.fn().mockResolvedValue(null) };
   const ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
-  const svc = new ReviewsService(prisma as unknown as PrismaService, blocks as unknown as BlocksService, notifications as unknown as NotificationsService, ageGate as unknown as AgeGateService);
-  return { svc, prisma, blocks, notifications, ageGate };
+  const redis = { del: jest.fn().mockResolvedValue(undefined) };
+  const svc = new ReviewsService(prisma as unknown as PrismaService, blocks as unknown as BlocksService, notifications as unknown as NotificationsService, ageGate as unknown as AgeGateService, redis as unknown as RedisService);
+  return { svc, prisma, blocks, notifications, ageGate, redis };
 }
 
 describe('ReviewsService.list', () => {
@@ -170,15 +172,32 @@ describe('ReviewsService moderation (AD-5)', () => {
 
   it('a creator hides a review of their work and the audit row is written', async () => {
     const { svc, prisma } = make();
-    prisma.review.findUnique.mockResolvedValue({ workId: W, moderatedBy: null });
+    prisma.review.findUnique.mockResolvedValue({ workId: W, work: { slug: 'brume' } });
     prisma.review.updateMany.mockResolvedValue({ count: 1 });
     expect(await svc.moderate('owner', 'r1', 'hide')).toEqual({ id: 'r1', status: 'hidden' });
     expect(prisma.moderationAction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ targetType: 'review', targetId: 'r1', action: 'hide' }) });
   });
 
+  it('drops the cached work page after a moderation, so the count and the average do not lag', async () => {
+    const { svc, prisma, redis } = make();
+    prisma.review.findUnique.mockResolvedValue({ workId: W, work: { slug: 'brume' } });
+    prisma.review.updateMany.mockResolvedValue({ count: 1 });
+    await svc.moderate('owner', 'r1', 'delete');
+    expect(redis.del).toHaveBeenCalledWith('work:brume');
+  });
+
+  it('canRestore is false for an owner on a staff-hidden review, true for staff', async () => {
+    const { svc, prisma } = make();
+    prisma.review.findMany.mockResolvedValue([row({ id: 'r2', status: 'hidden' })]);
+    prisma.moderationAction.findMany.mockResolvedValue([{ targetId: 'r2', action: 'hide', actorWasStaff: true }]);
+    expect((await svc.list('owner', W, undefined)).reviews[0].canRestore).toBe(false);
+    prisma.account.findUnique.mockResolvedValue({ role: 'maintainer' });
+    expect((await svc.list('staff', W, undefined)).reviews[0].canRestore).toBe(true);
+  });
+
   it('another reader gets a 403', async () => {
     const { svc, prisma } = make();
-    prisma.review.findUnique.mockResolvedValue({ workId: W, moderatedBy: null });
+    prisma.review.findUnique.mockResolvedValue({ workId: W, work: { slug: 'brume' } });
     await expect(svc.moderate('reader', 'r1', 'delete')).rejects.toThrow(ForbiddenException);
   });
 });

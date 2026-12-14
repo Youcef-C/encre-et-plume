@@ -205,7 +205,7 @@ function CommentItem({
         {c.hidden ? (
           <div aria-busy={moderation?.pending === c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <p style={{ margin: '4px 0 0', fontSize: 13, fontStyle: 'italic', color: 'var(--cm-muted)' }}>Commentaire masqué</p>
-            {moderation && (
+            {moderation && c.canRestore && (
               <button
                 type="button"
                 data-adminctl
@@ -353,7 +353,7 @@ export default function CommentThread({
       const res = await api.moderateComment(c.id, action);
       if (res.status === 'visible') await load();
       else {
-        const hide = (x: CommentDto) => (x.id === c.id ? { ...x, hidden: true, body: '' } : x);
+        const hide = (x: CommentDto) => (x.id === c.id ? { ...x, hidden: true, body: '', canRestore: true } : x);
         const gone = res.status === 'deleted';
         const drop = (list: CommentDto[]) => list.filter((x) => x.id !== c.id).map((x) => ({ ...x, replies: x.replies.filter((r) => r.id !== c.id) }));
         setItems((prev) => (gone ? drop(prev) : prev.map((x) => ({ ...hide(x), replies: x.replies.map(hide) }))));

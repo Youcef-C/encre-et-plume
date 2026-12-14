@@ -11,6 +11,8 @@ export interface ReviewDto {
   artRating: number; // 1..5
   text: string; // '' when hidden by moderation
   hidden: boolean;
+  /** AD-5: the viewer may restore this hidden review (server-computed: staff always, an owner unless staff moderated it). */
+  canRestore?: boolean;
   createdAt: string;
   updatedAt: string;
 }

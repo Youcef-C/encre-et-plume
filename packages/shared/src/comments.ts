@@ -16,6 +16,8 @@ export interface CommentDto {
   /** Empty when `hidden` (the text of a hidden comment never leaves the server). */
   body: string;
   hidden: boolean;
+  /** AD-5: the viewer may restore this hidden item (server-computed: staff always, an owner unless staff moderated it). */
+  canRestore?: boolean;
   heartCount: number;
   viewerHearted: boolean;
   createdAt: string;

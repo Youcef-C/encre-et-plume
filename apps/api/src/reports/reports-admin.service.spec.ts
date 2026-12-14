@@ -27,6 +27,7 @@ function make() {
     comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
     review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
     moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }) },
   };
   const prisma = {
     report: {
@@ -106,7 +107,7 @@ describe('ReportsAdminService', () => {
       await svc.act('r1', 'staff1', { action: 'hide', note: 'Insultes' });
       expect(tx.report.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'resolved', resolutionAction: 'hide', resolutionNote: 'Insultes' });
       expect(tx.comment.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'hidden', moderatedById: 'staff1' }) }));
-      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'staff1', reportId: 'r1' } });
+      expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'staff1', actorWasStaff: true, reportId: 'r1' } });
       expect(tx.reportAction.create).toHaveBeenCalledWith({ data: { reportId: 'r1', actorId: 'staff1', action: 'hide', note: 'Insultes' } });
     });
 
