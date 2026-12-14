@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { assertMayAccessTarget, findCommentTarget } from '../comments/comment-target';
 
 /**
  * PUB-6 « Signaler ». One report model for every reportable target; AD-2 builds the moderation queue
@@ -8,14 +10,17 @@ import { PrismaService } from '../prisma/prisma.service';
  */
 @Injectable()
 export class ReportsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ageGate: AgeGateService,
+  ) {}
 
   async create(reporterId: string, dto: CreateReportRequest): Promise<CreateReportResponse> {
     const { targetType, targetId } = dto;
     if (targetType === 'profile' && targetId === reporterId) {
       throw new BadRequestException('Vous ne pouvez pas signaler votre propre profil.');
     }
-    const snapshot = await this.resolveTarget(targetType, targetId);
+    const snapshot = await this.resolveTarget(targetType, targetId, reporterId);
     if (!snapshot) throw new NotFoundException('Ce contenu est introuvable.');
 
     const findOpen = () =>
@@ -42,7 +47,7 @@ export class ReportsService {
   }
 
   /** The target if it is reportable, as the snapshot AD-2's queue keeps after the target is deleted. */
-  private async resolveTarget(type: CreateReportRequest['targetType'], id: string): Promise<TargetSnapshot | null> {
+  private async resolveTarget(type: CreateReportRequest['targetType'], id: string, reporterId: string): Promise<TargetSnapshot | null> {
     switch (type) {
       case 'work': {
         const w = await this.prisma.work.findFirst({
@@ -62,8 +67,19 @@ export class ReportsService {
         const a = await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select: { id: true, displayName: true, profileSlug: true } });
         return a && { targetTitle: a.displayName, targetPath: `/${a.profileSlug}`, targetOwnerName: null };
       }
+      case 'comment': {
+        // Reportable while it is visible on a public target; the snapshot keeps an excerpt for the queue.
+        const c = await this.prisma.comment.findFirst({
+          where: { id, status: 'visible', author: { deletedAt: null } },
+          select: { body: true, targetType: true, targetId: true, author: { select: { displayName: true } } },
+        });
+        const t = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
+        if (!c || !t) return null;
+        await assertMayAccessTarget(t, this.ageGate, reporterId);
+        const excerpt = c.body.length > 80 ? `${c.body.slice(0, 80)}…` : c.body;
+        return { targetTitle: excerpt, targetPath: t.path, targetOwnerName: c.author.displayName };
+      }
       default:
-        // ponytail: comments (PUB-2) have no model yet, so nothing can be reported; PUB-2 adds its lookup here.
         return null;
     }
   }

@@ -50,3 +50,4 @@ export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';
 export * from './news.js';
+export * from './comments.js';

@@ -8,13 +8,14 @@ import { ReportsController } from './reports.controller';
 import { ReportsAdminController } from './reports-admin.controller';
 import { ReportsAdminService } from './reports-admin.service';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { AgeGateService } from '../age-gate/age-gate.service';
 import { ReportsService } from './reports.service';
 
 /** PUB-6: POST /reports. AD-2 adds the staff queue (/admin/reports) on the same model. */
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } })],
   controllers: [ReportsController, ReportsAdminController],
-  providers: [ReportsService, ReportsAdminService, RolesGuard, PrismaService, RedisService, SessionGuard],
+  providers: [ReportsService, AgeGateService, ReportsAdminService, RolesGuard, PrismaService, RedisService, SessionGuard],
   exports: [ReportsService],
 })
 export class ReportsModule {}

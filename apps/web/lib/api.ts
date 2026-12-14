@@ -1487,3 +1487,18 @@ export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {})
 };
 
 export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
+
+// ─── PUB-2 comments ───────────────────────────────────────────────────────────
+import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
+
+export const getComments = (targetType: CommentTargetType, targetId: string, cursor?: string): Promise<CommentsResponse> => {
+  const q = new URLSearchParams({ targetType, targetId });
+  if (cursor) q.set('cursor', cursor);
+  return request<CommentsResponse>(`/comments?${q}`);
+};
+
+export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
+  request<CommentDto>('/comments', { method: 'POST', body: JSON.stringify(body) });
+
+export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
+  request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
