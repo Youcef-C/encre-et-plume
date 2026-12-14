@@ -6,6 +6,7 @@ function makePrisma() {
   return {
     work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1', title: 'Néon Sutra', slug: 'neon-sutra', creators: [{ account: { displayName: 'Aya' } }] }) },
     illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1', title: 'Aube', artistName: 'Mei' }) },
+    comment: { findFirst: jest.fn().mockResolvedValue({ body: 'Un avis', targetType: 'illustration', targetId: 'i1', author: { displayName: 'Léa' } }) },
     account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1', displayName: 'Théo M.', profileSlug: 'theo-m' }) },
     report: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -57,11 +58,22 @@ describe('ReportsService.create', () => {
     ).rejects.toThrow(BadRequestException);
   });
 
-  it('comments are not reportable until PUB-2 lands (no target can exist)', async () => {
+  it('reports a visible comment, snapshotting an excerpt, its target path and its author', async () => {
     const p = makePrisma();
-    await expect(
-      build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' }),
-    ).rejects.toThrow(NotFoundException);
+    await build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' });
+    expect(p.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c1', status: 'visible' } }));
+    expect(p.report.create.mock.calls[0][0].data).toMatchObject({
+      targetType: 'comment', targetTitle: 'Un avis', targetPath: '/illustration/i1', targetOwnerName: 'Léa',
+    });
+  });
+
+  it('404s on a hidden or missing comment, or one on an unpublished target', async () => {
+    const p = makePrisma();
+    p.comment.findFirst.mockResolvedValue(null);
+    await expect(build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' })).rejects.toThrow(NotFoundException);
+    p.comment.findFirst.mockResolvedValue({ body: 'x', targetType: 'illustration', targetId: 'i1', author: { displayName: 'Léa' } });
+    p.illustration.findFirst.mockResolvedValue(null);
+    await expect(build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' })).rejects.toThrow(NotFoundException);
   });
 
   it('returns the existing open report instead of duplicating', async () => {

@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { findCommentTarget } from '../comments/comment-target';
 
 /**
  * PUB-6 « Signaler ». One report model for every reportable target; AD-2 builds the moderation queue
@@ -62,8 +63,18 @@ export class ReportsService {
         const a = await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select: { id: true, displayName: true, profileSlug: true } });
         return a && { targetTitle: a.displayName, targetPath: `/${a.profileSlug}`, targetOwnerName: null };
       }
+      case 'comment': {
+        // Reportable while it is visible on a public target; the snapshot keeps an excerpt for the queue.
+        const c = await this.prisma.comment.findFirst({
+          where: { id, status: 'visible' },
+          select: { body: true, targetType: true, targetId: true, author: { select: { displayName: true } } },
+        });
+        const t = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
+        if (!c || !t) return null;
+        const excerpt = c.body.length > 80 ? `${c.body.slice(0, 80)}…` : c.body;
+        return { targetTitle: excerpt, targetPath: t.path, targetOwnerName: c.author.displayName };
+      }
       default:
-        // ponytail: comments (PUB-2) have no model yet, so nothing can be reported; PUB-2 adds its lookup here.
         return null;
     }
   }

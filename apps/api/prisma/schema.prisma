@@ -176,6 +176,9 @@ model Account {
   roleChangesMade            RoleChangeAudit[]         @relation("RoleAuditActor") // AD-1
   reportsMade                Report[]                  @relation("ReportsMade") // PUB-6
   reportsResolved            Report[]                  @relation("ReportsResolved")
+  comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
+  commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
+  commentHearts              CommentHeart[] // PUB-2
   reportActions              ReportAction[]            @relation("ReportActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
 
@@ -1583,4 +1586,54 @@ model ReportAction {
 
   @@index([reportId, createdAt])
   @@index([actorId])
+}
+
+// ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────
+enum CommentTargetType {
+  work
+  chapter
+  illustration
+}
+
+// visible | hidden (AD-5: placeholder, restorable) | deleted (AD-5: soft delete, never a hard delete)
+enum CommentStatus {
+  visible
+  hidden
+  deleted
+}
+
+model Comment {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  targetType    CommentTargetType
+  targetId      String            @db.Uuid // polymorphic (Work | Chapter | Illustration id): no FK
+  authorId      String            @db.Uuid
+  author        Account           @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body          String
+  parentId      String?           @db.Uuid // replies are one level deep
+  parent        Comment?          @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]         @relation("CommentReplies")
+  heartCount    Int               @default(0) // denormalized, written with the CommentHeart row in one transaction
+  status        CommentStatus     @default(visible)
+  // AD-5 reads these: who moderated and when (null while the comment was never moderated).
+  moderatedById String?           @db.Uuid
+  moderatedBy   Account?          @relation("CommentModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  hearts        CommentHeart[]
+
+  @@index([targetType, targetId, parentId, id]) // paged thread read (id is time-ordered, UUIDv7)
+  @@index([parentId])
+  @@index([authorId])
+  @@index([moderatedById])
+}
+
+model CommentHeart {
+  commentId String   @db.Uuid
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([commentId, accountId])
+  @@index([accountId])
 }

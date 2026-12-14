@@ -136,7 +136,7 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
               }}
             />
           )}
-          <IllustrationComments account={account} />
+          <IllustrationComments illustrationId={detail.id} account={account} />
         </div>
 
         <ArtistSidebar

@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     getIllustration: vi.fn(),
     getIllustrationMore: vi.fn(),
     updateIllustration: vi.fn(),
+    getComments: vi.fn().mockResolvedValue({ items: [], total: 0, nextCursor: null, allowComments: true }),
   };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));

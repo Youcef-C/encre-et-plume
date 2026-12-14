@@ -1,0 +1,44 @@
+// PUB-2 — comments on works, chapters and illustrations.
+export const COMMENT_TARGET_TYPES = ['work', 'chapter', 'illustration'] as const;
+export type CommentTargetType = (typeof COMMENT_TARGET_TYPES)[number];
+
+export const COMMENT_MAX = 2000;
+export const COMMENTS_PAGE_SIZE = 20;
+
+export type CommentStatus = 'visible' | 'hidden' | 'deleted';
+
+export interface CommentDto {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorSlug: string;
+  authorAvatar: string | null;
+  /** Empty when `hidden` (the text of a hidden comment never leaves the server). */
+  body: string;
+  hidden: boolean;
+  heartCount: number;
+  viewerHearted: boolean;
+  createdAt: string;
+  replies: CommentDto[];
+}
+
+/** GET /comments. `total` counts every comment and reply on the target that is not deleted. */
+export interface CommentsResponse {
+  items: CommentDto[];
+  total: number;
+  nextCursor: string | null;
+  /** False when the chapter owner turned comments off: the thread stays readable, the composer goes. */
+  allowComments: boolean;
+}
+
+export interface CreateCommentRequest {
+  targetType: CommentTargetType;
+  targetId: string;
+  body: string;
+  parentId?: string;
+}
+
+export interface CommentHeartResponse {
+  heartCount: number;
+  viewerHearted: boolean;
+}

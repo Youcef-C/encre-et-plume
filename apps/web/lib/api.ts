@@ -1466,3 +1466,18 @@ export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
 
 export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+// ─── PUB-2 comments ───────────────────────────────────────────────────────────
+import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
+
+export const getComments = (targetType: CommentTargetType, targetId: string, cursor?: string): Promise<CommentsResponse> => {
+  const q = new URLSearchParams({ targetType, targetId });
+  if (cursor) q.set('cursor', cursor);
+  return request<CommentsResponse>(`/comments?${q}`);
+};
+
+export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
+  request<CommentDto>('/comments', { method: 'POST', body: JSON.stringify(body) });
+
+export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
+  request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
