@@ -48,6 +48,8 @@ describe('payment provider seam', () => {
       expect(url.searchParams.get('libelle')).toBe('Soutien libre (Lames de Brume)');
       expect(url.searchParams.get('ok')).toBe('/soutenir/oeuvre/lames-de-brume?don=ok');
       expect(url.searchParams.get('annule')).toBe('/soutenir/oeuvre/lames-de-brume?don=annule');
+      expect(url.searchParams.get('frequence')).toBe('unique'); // the page must not say « par mois »
+      expect(new URL((await provider.createSubscriptionCheckout(CHECKOUT)).url).searchParams.has('frequence')).toBe(false);
     });
 
     it('signs events the way the webhook verifies them (same flow as Stripe)', () => {

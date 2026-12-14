@@ -28,6 +28,12 @@ describe('SimulatedCheckout (MR-1 « paiement simulé », no provider key)', () 
     expect(screen.getByText('12 € par mois')).toBeInTheDocument();
   });
 
+  it('MR-3: a one-off donation checkout says so, never « par mois »', () => {
+    render(<SimulatedCheckout {...PARAMS} montant="2000" libelle="Soutien libre (Lames de Brume)" frequence="unique" />);
+    expect(screen.getByText('20 €, paiement unique')).toBeInTheDocument();
+    expect(screen.queryByText(/par mois/)).not.toBeInTheDocument();
+  });
+
   it('« Simuler le paiement » confirms through the API, then returns to the support page', async () => {
     vi.mocked(api.paySimulated).mockResolvedValue(undefined);
     const user = userEvent.setup();

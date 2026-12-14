@@ -5,7 +5,8 @@
 // radius, the 2px ink rule under the list head). Four stat cards over the current calendar month
 // (« Dons ce mois », « Nombre de dons », « Don moyen », the dark « Plus gros don »), then « Derniers dons »:
 // halftone avatar, name, relative time, the work it went to (« Profil » for the creator's own page), the
-// amount, the quoted message and « Remercier » (a composer; the API sends it as an MC-9 direct message).
+// amount, the quoted message and « Remercier » (a composer; the API sends it as an MC-9 direct message),
+// then « Merci envoyé » (neutral: the donor's gender is unknown).
 // The prototype's « Anonyme » row is a deleted or hidden donor: no message, no thanks.
 // Recorded deviations: the tab row holds « Dons » only until MR-5 (Aperçu, Ma page de soutien) and MR-6
 // (Versements) add theirs; the header's summary line and actions are MR-5's; the eyebrow « Espace
@@ -27,7 +28,7 @@ import Parts from '../Parts';
 import './revenus.css';
 
 const euros = (cents: number) => `${formatEuros(cents)} €`;
-const THANKS = 'Merci beaucoup pour votre don et votre message !';
+const thanksFor = (d: DonationItem) => (d.message ? 'Merci beaucoup pour votre don et votre message !' : 'Merci beaucoup pour votre don !');
 
 const STATS: { key: keyof DonationStats; label: string; money: boolean }[] = [
   { key: 'thisMonthTotalCents', label: 'Dons ce mois', money: true },
@@ -39,7 +40,7 @@ const STATS: { key: keyof DonationStats; label: string; money: boolean }[] = [
 export default function DonsClient() {
   const { account, loading: sessionLoading } = useSession();
   const feed = useFetchState(() => (account ? api.getDonations() : Promise.resolve(null)), [account?.id]);
-  // The next pages and the « Remercié » edits layer over the fetched page; a refetch drops them.
+  // The next pages and the « Merci envoyé » edits layer over the fetched page; a refetch drops them.
   const [data, setData] = useOverride(feed.data);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState(false);
@@ -183,7 +184,7 @@ function DonationRow({ donation: d, onThank }: { donation: DonationItem; onThank
           (d.thankedAt ? (
             <span style={{ marginTop: 6, fontSize: 12, fontWeight: 700, color: 'var(--green-text)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <CheckIcon size={12} />
-              Remercié
+              Merci envoyé
             </span>
           ) : (
             <button
@@ -191,7 +192,7 @@ function DonationRow({ donation: d, onThank }: { donation: DonationItem; onThank
               onClick={onThank}
               aria-label={`Remercier ${name}`}
               className="ep-btn-compact ep-btn-compact--secondary"
-              style={{ alignSelf: 'flex-start', marginTop: 6, minHeight: 36 }}
+              style={{ alignSelf: 'flex-start', marginTop: 6, minHeight: 44 }}
             >
               Remercier
             </button>
@@ -214,7 +215,7 @@ function ThankDialog({
 }) {
   useScrollLock();
   const dialogRef = useRef<HTMLDivElement>(null);
-  const [text, setText] = useState(THANKS);
+  const [text, setText] = useState(thanksFor(donation));
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => dialogRef.current?.focus(), []);

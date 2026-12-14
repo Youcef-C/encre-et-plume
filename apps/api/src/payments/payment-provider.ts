@@ -131,7 +131,7 @@ function simulatedProvider(env: Env): PaymentProvider {
     const u = new URL(url);
     return u.pathname + u.search;
   };
-  const checkout = async (i: { amountCents: number; label: string; successUrl: string; cancelUrl: string }) => {
+  const checkout = async (i: { amountCents: number; label: string; successUrl: string; cancelUrl: string }, oneOff = false) => {
     const sessionId = `cs_sim_${randomUUID()}`;
     const q = new URLSearchParams({
       session: sessionId,
@@ -139,13 +139,14 @@ function simulatedProvider(env: Env): PaymentProvider {
       libelle: i.label,
       ok: pathOf(i.successUrl),
       annule: pathOf(i.cancelUrl),
+      ...(oneOff && { frequence: 'unique' }),
     });
     return { url: `${webOrigin(env)}/soutenir/paiement-simule?${q}`, sessionId };
   };
   return {
     simulated: true,
-    createSubscriptionCheckout: checkout,
-    createDonationCheckout: checkout,
+    createSubscriptionCheckout: (i) => checkout(i),
+    createDonationCheckout: (i) => checkout(i, true),
     // Nothing to close here: the simulated confirm pays only the row's CURRENT checkoutRef, so replacing
     // it on the row is what retires the old « paiement simulé » page.
     expireCheckout: async () => undefined,

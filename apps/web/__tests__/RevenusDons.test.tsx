@@ -79,7 +79,7 @@ describe('DonsClient (MR-3 « Revenus » › « Dons »)', () => {
     expect(within(rows[1]).queryByRole('button')).not.toBeInTheDocument();
 
     // Already thanked: the acknowledged state instead of the action.
-    expect(within(rows[2]).getByText('Remercié')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('Merci envoyé')).toBeInTheDocument();
     expect(within(rows[2]).queryByRole('button', { name: /Remercier/ })).not.toBeInTheDocument();
   });
 
@@ -97,8 +97,18 @@ describe('DonsClient (MR-3 « Revenus » › « Dons »)', () => {
     expect(api.thankDonation).toHaveBeenCalledWith('d1', 'Merci Mira, la suite arrive vite !');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     const row = screen.getAllByRole('listitem').find((li) => li.textContent?.includes('Mira Kato'))!;
-    expect(within(row).getByText('Remercié')).toBeInTheDocument();
+    expect(within(row).getByText('Merci envoyé')).toBeInTheDocument();
     expect(within(row).queryByRole('button', { name: 'Remercier Mira Kato' })).not.toBeInTheDocument();
+  });
+
+  it('the suggested thanks only mention a message when the donor left one; « Remercier » is a full tap target', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDonations).mockResolvedValue(res({ items: [donation({ message: null })] }));
+    render(<DonsClient />);
+    const remercier = await screen.findByRole('button', { name: 'Remercier Mira Kato' });
+    expect(remercier.style.minHeight).toBe('44px');
+    await user.click(remercier);
+    expect(within(screen.getByRole('dialog')).getByLabelText('Votre message')).toHaveValue('Merci beaucoup pour votre don !');
   });
 
   it('a thank-you that cannot be sent stays in the composer with the reason', async () => {

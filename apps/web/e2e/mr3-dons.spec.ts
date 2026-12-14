@@ -68,6 +68,7 @@ test.describe('MR-3 « Soutien libre » and « Dons »', () => {
     await libre.getByRole('button', { name: 'Faire un don' }).click();
     await expect(page).toHaveURL(/\/soutenir\/paiement-simule/);
     await expect(page.getByText(/aucun paiement réel/)).toBeVisible();
+    await expect(page.getByText('15 €, paiement unique')).toBeVisible(); // one-off, never « par mois »
     await page.getByRole('button', { name: 'Annuler' }).click();
     await expect(page).toHaveURL(`/soutenir/profil/${OWNER_SLUG}?don=annule`);
     await expect(page.getByText("Paiement annulé : aucun montant n'a été prélevé.")).toBeVisible();
@@ -115,7 +116,7 @@ test.describe('MR-3 « Soutien libre » and « Dons »', () => {
     await composer.getByLabel('Votre message').fill('Merci infiniment, la suite arrive bientôt !');
     await composer.getByRole('button', { name: 'Envoyer' }).click();
     await expect(composer).toBeHidden();
-    await expect(row.getByText('Remercié')).toBeVisible();
+    await expect(row.getByText('Merci envoyé')).toBeVisible();
     await expect(row.getByRole('button', { name: `Remercier ${FAN_NAME}` })).toHaveCount(0);
 
     // Once per donation, server-side; and no donation to oneself.
