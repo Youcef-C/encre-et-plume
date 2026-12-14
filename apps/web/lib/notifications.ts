@@ -32,6 +32,8 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
   // AD-4: fallback when the message override (with the title and the motif) is absent
   moderation:       () => "L'équipe éditoriale a modéré l'un de vos contenus",
+  // MR-3: a one-off donation (the server's message names the amount and the work)
+  donation:         (n) => `${n} vous a fait un don`,
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -61,6 +63,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   review:           PenIcon,
   editor_verification: PenIcon,
   moderation:       WarningIcon,
+  donation:         StarIcon, // MR-3: « Soutien libre »
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -93,6 +96,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   editor_verification: '/espace-editeur',
   // AD-4: the refId does not say work or illustration; the creators keep their content in their projects.
   moderation:       '/projets',
+  donation:         '/revenus/dons', // MR-3: the creator's « Dons » tab
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

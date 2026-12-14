@@ -9,6 +9,9 @@
 // Flow: choose a tier → confirm → the provider's hosted payment page (or « paiement simulé » with no
 // key) → back here. Activation is asynchronous (webhook → queue → worker), so « ok » polls a bounded
 // number of times until the subscription is active.
+// MR-3 « Soutien libre »: a one-off donation section (the chooser's drawn option, as a section here: the
+// profile scope has no chooser), back with ?don=ok|annule. The provider only sends the donor back to
+// « ok » once it accepted the payment, so the thanks need no poll.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { SupportScope, SupportTierDto, SupportTierInput, SupportTiersResponse } from '@encre-et-plume/shared';
@@ -23,6 +26,7 @@ import { PerkList, TierCard, tierPrice } from './TierCard';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import TierEditorModal from './TierEditorModal';
 import GoalsSection from './GoalsSection';
+import { DonationFields, parseDonation } from './DonationFields';
 
 export type SupportPageScope = 'oeuvre' | 'profil';
 const API_SCOPE: Record<SupportPageScope, SupportScope> = { oeuvre: 'project', profil: 'profile' };
@@ -41,17 +45,40 @@ const eyebrow: React.CSSProperties = {
   fontWeight: 700,
 };
 const panel: React.CSSProperties = { background: 'var(--surface)', borderRadius: 4, padding: 17 };
+const okDisc: React.CSSProperties = {
+  width: 30,
+  height: 30,
+  borderRadius: '50%',
+  background: 'var(--green)',
+  color: '#fff',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flex: 'none',
+};
+const sectionTitle: React.CSSProperties = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 22, textTransform: 'uppercase', margin: 0 };
+const sectionHead: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 10,
+  flexWrap: 'wrap',
+  borderBottom: '2px solid var(--ink)',
+  paddingBottom: 9,
+};
 
 export default function SupportPageClient({
   scope,
   slug,
   paiement,
+  don,
   pollMs = 1500,
 }: {
   scope: SupportPageScope;
   slug: string;
   /** The provider's return: `ok` (paid, confirmation pending) or `annule`. */
   paiement?: string;
+  /** MR-3: the provider's return from a donation checkout: `ok` or `annule`. */
+  don?: string;
   /** Test seam: the confirmation poll interval. */
   pollMs?: number;
 }) {
@@ -113,11 +140,10 @@ export default function SupportPageClient({
   const chosen = tiers.find((t) => t.id === selected) ?? null;
   const canSubscribe = !!page && !page.canEdit && !active;
 
+  const signIn = () => router.push(`/connexion?redirect=${encodeURIComponent(`/soutenir/${scope}/${slug}`)}`);
+
   function subscribe() {
-    if (!account) {
-      router.push(`/connexion?redirect=${encodeURIComponent(`/soutenir/${scope}/${slug}`)}`);
-      return;
-    }
+    if (!account) return signIn();
     setConfirming(true);
   }
 
@@ -154,10 +180,22 @@ export default function SupportPageClient({
         </p>
       </header>
 
-      {paiement === 'annule' && !active && (
+      {((paiement === 'annule' && !active) || don === 'annule') && (
         <p role="status" style={{ ...panel, margin: 0, fontSize: 13, fontWeight: 700 }}>
           Paiement annulé : aucun montant n&apos;a été prélevé.
         </p>
+      )}
+
+      {don === 'ok' && (
+        <div role="status" style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span aria-hidden="true" style={okDisc}>
+              <CheckIcon size={15} />
+            </span>
+            <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, textTransform: 'uppercase' }}>Merci pour votre don !</b>
+          </div>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Votre paiement a bien été accepté.</p>
+        </div>
       )}
 
       {paiement === 'ok' && page && (
@@ -165,7 +203,7 @@ export default function SupportPageClient({
           {active && myTier ? (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <span aria-hidden="true" style={{ width: 30, height: 30, borderRadius: '50%', background: 'var(--green)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }}>
+                <span aria-hidden="true" style={okDisc}>
                   <CheckIcon size={15} />
                 </span>
                 <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, textTransform: 'uppercase' }}>Merci pour votre soutien !</b>
@@ -192,8 +230,8 @@ export default function SupportPageClient({
       )}
 
       <section aria-labelledby="ep-tiers-title" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', borderBottom: '2px solid var(--ink)', paddingBottom: 9 }}>
-          <h2 id="ep-tiers-title" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 22, textTransform: 'uppercase', margin: 0 }}>
+        <div style={sectionHead}>
+          <h2 id="ep-tiers-title" style={sectionTitle}>
             Paliers &amp; récompenses
           </h2>
           <span style={{ fontSize: 13, color: 'var(--muted2)' }}>ce que reçoivent les personnes abonnées</span>
@@ -251,6 +289,8 @@ export default function SupportPageClient({
         )}
       </section>
 
+      {page && !page.canEdit && page.acceptsDonations && <LibreSection page={page} signedIn={!!account} onSignIn={signIn} />}
+
       {page && <GoalsSection scope={page.scope} scopeId={page.scopeId} />}
 
       {canSubscribe && chosen && (
@@ -289,6 +329,66 @@ export default function SupportPageClient({
 
       {editing && <TierEditorModal initial={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSave={saveTier} />}
     </main>
+  );
+}
+
+/** MR-3 « Soutien libre »: amount + optional message, then the provider's one-off payment page. */
+function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse; signedIn: boolean; onSignIn: () => void }) {
+  const [amount, setAmount] = useState('');
+  const [message, setMessage] = useState('');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function give() {
+    if (!signedIn) return onSignIn();
+    const don = parseDonation(amount);
+    if ('error' in don) return setError(don.error);
+    setPending(true);
+    setError(null);
+    try {
+      const { checkoutUrl } = await api.createDonation({
+        scope: page.scope,
+        scopeId: page.scopeId,
+        amountCents: don.cents,
+        message: message.trim() || undefined,
+      });
+      window.location.assign(checkoutUrl);
+    } catch (e) {
+      setError(apiErrorMessage(e, "Le paiement n'a pas pu démarrer. Réessayez."));
+      setPending(false);
+    }
+  }
+
+  return (
+    <section aria-labelledby="ep-libre-title" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={sectionHead}>
+        <h2 id="ep-libre-title" style={sectionTitle}>
+          Soutien libre
+        </h2>
+        <span style={{ fontSize: 13, color: 'var(--muted2)' }}>une fois, du montant que vous voulez</span>
+      </div>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          void give();
+        }}
+        style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 520 }}
+      >
+        <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={!!error} />
+        <p style={{ margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' }}>
+          Un paiement unique, sur la page sécurisée de notre prestataire : vos coordonnées bancaires ne passent jamais par Encre &amp; Plume.
+        </p>
+        {error && (
+          <p role="alert" style={{ ...errText, margin: 0 }}>
+            {error}
+          </p>
+        )}
+        {/* Dark, not red: the sticky « S'abonner » stays the page's one red CTA. */}
+        <button type="submit" disabled={pending} className="ep-btn-dark" style={{ alignSelf: 'flex-start', minHeight: 44, padding: '10px 22px' }}>
+          Faire un don
+        </button>
+      </form>
+    </section>
   );
 }
 

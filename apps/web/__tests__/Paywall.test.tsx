@@ -20,6 +20,7 @@ const tiersPage = {
   scopeId: 'w1',
   canEdit: false,
   mySubscription: null,
+  acceptsDonations: true,
   tiers: [
     { id: 't2', name: 'Équipage', priceCents: 800, perks: ['Le salon privé'], popular: false, order: 1, subscriberCount: 0 },
     { id: 't1', name: 'Marin', priceCents: 300, perks: ['Les chapitres 7 jours avant leur sortie'], popular: false, order: 0, subscriberCount: 0 },

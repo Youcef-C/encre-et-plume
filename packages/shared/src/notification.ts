@@ -20,7 +20,8 @@ export type NotifType =
   | 'contest' // PUB-7: contest entry received
   | 'review' // PUB-3: a new review on your work
   | 'editor_verification' // AD-3: decision on your editor-account verification
-  | 'moderation'; // AD-4: your work or illustration was revoked or restored
+  | 'moderation' // AD-4: your work or illustration was revoked or restored
+  | 'donation'; // MR-3: someone sent you a one-off donation
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

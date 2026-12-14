@@ -9,14 +9,10 @@ export interface Share {
   pct: number;
 }
 
-/** What the processor needs after commit to tell the creator (first activation only). */
-export interface Activation {
-  supporterId: string;
-  supporterName: string;
-  tierName: string;
-  scope: string;
-  scopeId: string;
-}
+/** What the processor needs after commit to tell the creator: a first activation, or a paid donation. */
+export type Notice =
+  | { kind: 'subscription'; supporterId: string; supporterName: string; tierName: string; scope: string; scopeId: string }
+  | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -95,13 +91,14 @@ interface InvoiceObject {
 const logger = new Logger('PaymentLedger');
 
 /**
- * Applies one verified provider event inside the caller's transaction. MR-1 handles `invoice.paid`
- * (the first charge and every renewal): one Earning per invoice against the split in force when it was
- * earned, and the subscription active on the tier the checkout was for, until the paid period ends.
+ * Applies one verified provider event inside the caller's transaction. Logs carry ids only (RGPD).
+ * - `invoice.paid` (MR-1: the first charge and every renewal): one Earning per invoice against the split
+ *   in force when it was earned, and the subscription active on the tier the checkout was for.
+ * - a one-off checkout (MR-3 donation): paid → the donation and its Earning; expired / failed → failed.
  * Other events are acknowledged and ignored until the story that needs them (MR-4) handles them.
- * Logs carry ids only (RGPD).
  */
-export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<Activation | null> {
+export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+  if (event.type.startsWith('checkout.session.')) return applyDonationEvent(tx, event);
   if (event.type !== 'invoice.paid') return null;
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;
@@ -164,5 +161,84 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<A
   if (sub.status === 'active') return null;
 
   const tier = await tx.supportTier.findUnique({ where: { id: tierId }, select: { name: true } });
-  return { supporterId: sub.supporterId, supporterName: sub.supporter.displayName, tierName: tier?.name ?? '', scope: sub.scope, scopeId: sub.scopeId };
+  return {
+    kind: 'subscription',
+    supporterId: sub.supporterId,
+    supporterName: sub.supporter.displayName,
+    tierName: tier?.name ?? '',
+    scope: sub.scope,
+    scopeId: sub.scopeId,
+  };
+}
+
+interface CheckoutSessionObject {
+  id: string;
+  mode?: string;
+  payment_status?: string;
+  amount_total?: number | null;
+  currency?: string | null;
+  metadata?: { donationId?: string } | null;
+  payment_intent?: string | null;
+}
+
+const DONATION_PAID = ['checkout.session.completed', 'checkout.session.async_payment_succeeded'];
+const DONATION_FAILED = ['checkout.session.expired', 'checkout.session.async_payment_failed'];
+
+/**
+ * MR-3: a one-off checkout of ours (payment mode, tagged with a donation id). The status claim
+ * (anything but paid → paid) is the second idempotency key after the event claim: whichever of
+ * `completed` / `async_payment_succeeded` / a redelivery arrives first records the money, the rest
+ * match nothing. A `completed` session that is not paid yet (a delayed method) waits for the async event.
+ */
+async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+  const session = event.data.object as unknown as CheckoutSessionObject;
+  const donationId = session.metadata?.donationId;
+  if (session.mode !== 'payment' || !donationId) return null; // MR-1 subscription checkouts complete too
+
+  if (DONATION_FAILED.includes(event.type)) {
+    await tx.donation.updateMany({ where: { id: donationId, status: 'pending' }, data: { status: 'failed', checkoutRef: null } });
+    return null;
+  }
+  if (!DONATION_PAID.includes(event.type) || session.payment_status !== 'paid') return null;
+
+  const providerRef = session.payment_intent ?? session.id;
+  const donation = await tx.donation.findUnique({ where: { id: donationId }, include: { donor: { select: { displayName: true } } } });
+  if (!donation) {
+    logger.warn(`payment for unknown donation ${donationId}: event ${event.id}, payment ${providerRef}`);
+    return null;
+  }
+  const earnedAt = new Date(event.created * 1000);
+  const claimed = await tx.donation.updateMany({
+    where: { id: donationId, status: { not: 'paid' } },
+    data: { status: 'paid', paidAt: earnedAt, providerRef, checkoutRef: null },
+  });
+  if (claimed.count === 0) return null; // already paid: counted once
+
+  const amountCents = session.amount_total ?? donation.amountCents;
+  if (amountCents !== donation.amountCents) {
+    logger.warn(`donation ${donationId} paid ${amountCents} for ${donation.amountCents} asked: event ${event.id}, payment ${providerRef}`);
+  }
+  const split = await splitAt(tx, donation.scope, donation.scopeId, earnedAt);
+  await tx.earning.create({
+    data: {
+      kind: 'donation',
+      scope: donation.scope,
+      scopeId: donation.scopeId,
+      amountCents, // what was actually received
+      currency: session.currency ?? 'eur',
+      earnedAt,
+      providerRef,
+      donationId,
+      splitId: split.id,
+    },
+  });
+  return {
+    kind: 'donation',
+    donationId,
+    donorId: donation.donorId,
+    donorName: donation.donor.displayName,
+    amountCents: donation.amountCents,
+    scope: donation.scope,
+    scopeId: donation.scopeId,
+  };
 }

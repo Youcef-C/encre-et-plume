@@ -206,6 +206,20 @@ async function main() {
     await prisma.supportTier.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, subscriptions: { none: {} } } });
   }
 
+  // 4k. MR-3: donations by or to the throwaway accounts, and the TEST earnings behind them (Earning →
+  // Donation is RESTRICT and Earning has no Account FK). The split versions of their profiles go once no
+  // earning points at them (polymorphic scopeId, no FK). Test data only: real earnings are never deleted.
+  if (accountIds.length > 0) {
+    const dons = await prisma.donation.findMany({
+      where: { OR: [{ donorId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }] },
+      select: { id: true },
+    });
+    const donationIds = dons.map((d) => d.id);
+    await prisma.earning.deleteMany({ where: { donationId: { in: donationIds } } });
+    await prisma.donation.deleteMany({ where: { id: { in: donationIds } } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, earnings: { none: {} } } });
+  }
+
   // 4z. Safety net for every OTHER table that FK-restricts Account deletion.
   //
   // The explicit steps above were written once and never revisited, so each new table with a

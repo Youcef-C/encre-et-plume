@@ -35,6 +35,38 @@ const SUB = {
   supporter: { displayName: 'Théo Lambert' },
 };
 
+/** MR-3: the provider's paid one-off checkout for our donation `don-1` (Stripe and the fake send the same). */
+function donationPaid(overrides: { eventId?: string; type?: string; paymentStatus?: string; amount?: number } = {}) {
+  return {
+    id: overrides.eventId ?? 'evt_d1',
+    type: overrides.type ?? 'checkout.session.completed',
+    created: 1_765_000_000,
+    data: {
+      object: {
+        id: 'cs_1',
+        object: 'checkout.session',
+        mode: 'payment',
+        payment_status: overrides.paymentStatus ?? 'paid',
+        amount_total: overrides.amount ?? 2000,
+        currency: 'eur',
+        client_reference_id: 'don-1',
+        metadata: { donationId: 'don-1' },
+        payment_intent: 'pi_1',
+      },
+    },
+  };
+}
+
+const DONATION = {
+  id: 'don-1',
+  donorId: 'acc-fan',
+  scope: 'project',
+  scopeId: 'work-1',
+  amountCents: 2000,
+  status: 'pending',
+  donor: { displayName: 'Théo Lambert' },
+};
+
 function makeDb(payload: unknown) {
   const tx = {
     paymentEvent: {
@@ -61,6 +93,10 @@ function makeDb(payload: unknown) {
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: `split-v${data.version}`, ...data })),
     },
     supportTier: { findUnique: jest.fn().mockResolvedValue({ name: 'Mécène' }) },
+    donation: {
+      findUnique: jest.fn().mockResolvedValue(DONATION),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -303,5 +339,111 @@ describe('StripeEventsProcessor', () => {
     // Money we cannot attribute is loud, with ids only.
     expect(warn).toHaveBeenCalledWith('invoice.paid for unknown subscription sub-1: event evt_1, invoice in_1');
     warn.mockRestore();
+  });
+
+  describe('MR-3 donations (checkout.session.completed, payment mode)', () => {
+    it('marks the donation paid (the claim is the second idempotency key) and records ONE donation earning against the split at earned time', async () => {
+      const { tx, prisma } = makeDb(donationPaid());
+      await run(prisma, 'evt_d1');
+      const earnedAt = new Date(1_765_000_000 * 1000);
+      expect(tx.donation.updateMany).toHaveBeenCalledWith({
+        where: { id: 'don-1', status: { not: 'paid' } },
+        data: { status: 'paid', paidAt: earnedAt, providerRef: 'pi_1', checkoutRef: null },
+      });
+      expect(tx.revenueSplit.findFirst).toHaveBeenCalledWith({
+        where: { scope: 'project', scopeId: 'work-1', createdAt: { lte: earnedAt } },
+        orderBy: { version: 'desc' },
+      });
+      expect(tx.earning.create).toHaveBeenCalledWith({
+        data: {
+          kind: 'donation',
+          scope: 'project',
+          scopeId: 'work-1',
+          amountCents: 2000,
+          currency: 'eur',
+          earnedAt,
+          providerRef: 'pi_1',
+          donationId: 'don-1',
+          splitId: 'split-v1',
+        },
+      });
+      expect(tx.subscription.update).not.toHaveBeenCalled();
+    });
+
+    it('ATTRIBUTED WHEN EARNED: a donation picks the version in force at its payment time, never the live split', async () => {
+      const { tx, prisma } = makeDb(donationPaid());
+      tx.revenueSplit.findFirst.mockResolvedValueOnce({ id: 'split-v2', version: 2 });
+      await run(prisma, 'evt_d1');
+      expect(tx.workCreator.findMany).not.toHaveBeenCalled(); // the live members were never read
+      expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'donation', splitId: 'split-v2' }) });
+    });
+
+    it('IDEMPOTENT: an already-paid donation (redelivery, or completed + async_payment_succeeded) writes no second earning nor notice', async () => {
+      const { tx, prisma } = makeDb(donationPaid({ type: 'checkout.session.async_payment_succeeded' }));
+      tx.donation.updateMany.mockResolvedValue({ count: 0 });
+      await run(prisma, 'evt_d1');
+      expect(tx.earning.create).not.toHaveBeenCalled();
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('a completed session not paid yet (a delayed method) writes nothing; async_payment_succeeded pays it later', async () => {
+      const pending = makeDb(donationPaid({ paymentStatus: 'unpaid' }));
+      await run(pending.prisma, 'evt_d1');
+      expect(pending.tx.donation.updateMany).not.toHaveBeenCalled();
+      expect(pending.tx.earning.create).not.toHaveBeenCalled();
+
+      const later = makeDb(donationPaid({ type: 'checkout.session.async_payment_succeeded' }));
+      await run(later.prisma, 'evt_d1');
+      expect(later.tx.earning.create).toHaveBeenCalledTimes(1);
+    });
+
+    it('an expired session or a failed delayed payment marks a still-pending donation failed, no money', async () => {
+      for (const type of ['checkout.session.expired', 'checkout.session.async_payment_failed']) {
+        const { tx, prisma } = makeDb(donationPaid({ type, paymentStatus: 'unpaid' }));
+        await run(prisma, 'evt_d1');
+        expect(tx.donation.updateMany).toHaveBeenCalledWith({ where: { id: 'don-1', status: 'pending' }, data: { status: 'failed', checkoutRef: null } });
+        expect(tx.earning.create).not.toHaveBeenCalled();
+      }
+    });
+
+    it('a subscription-mode session (MR-1 checkouts complete too) is not a donation: ignored', async () => {
+      const sub = donationPaid();
+      Object.assign(sub.data.object, { mode: 'subscription', metadata: {} });
+      const { tx, prisma } = makeDb(sub);
+      await run(prisma, 'evt_d1');
+      expect(tx.donation.findUnique).not.toHaveBeenCalled();
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('money for an unknown donation is acknowledged but loud (ids only)', async () => {
+      const { tx, prisma } = makeDb(donationPaid());
+      tx.donation.findUnique.mockResolvedValue(null);
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await run(prisma, 'evt_d1');
+      expect(tx.earning.create).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith('payment for unknown donation don-1: event evt_d1, payment pi_1');
+      warn.mockRestore();
+    });
+
+    it('tells the scope owner after commit, with the amount (a profile donation says « vous »)', async () => {
+      const { prisma } = makeDb(donationPaid());
+      await run(prisma, 'evt_d1');
+      expect(notifications.create).toHaveBeenCalledWith({
+        recipientId: 'acc-a',
+        type: 'donation',
+        refId: 'don-1',
+        sourceUserId: 'acc-fan',
+        message: 'Théo Lambert a fait un don de 20 € à « Lames de Brume »',
+      });
+
+      notifications.create.mockClear();
+      const profile = makeDb(donationPaid());
+      profile.tx.donation.findUnique.mockResolvedValue({ ...DONATION, scope: 'profile', scopeId: 'acc-yuki' });
+      profile.prisma.account.findFirst.mockResolvedValue({ displayName: 'Yuki Moreau', profileSlug: 'dr1-yuki-moreau' });
+      await run(profile.prisma, 'evt_d1');
+      expect(notifications.create).toHaveBeenCalledWith(
+        expect.objectContaining({ recipientId: 'acc-yuki', type: 'donation', message: 'Théo Lambert vous a fait un don de 20 €' }),
+      );
+    });
   });
 });

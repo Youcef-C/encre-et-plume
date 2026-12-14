@@ -90,6 +90,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (dbAvailable && ids.work) {
     await prisma.earning.deleteMany({ where: { scopeId: ids.work } });
+    await prisma.donation.deleteMany({ where: { scopeId: ids.work } });
     await prisma.revenueSplit.deleteMany({ where: { scopeId: ids.work } });
     await prisma.paymentEvent.deleteMany({ where: { eventId: { in: eventIds } } });
     await prisma.subscription.deleteMany({ where: { scopeId: ids.work } });
@@ -168,5 +169,60 @@ describe('MR-1 money path (real Postgres)', () => {
     await expect(
       prisma.subscription.create({ data: { supporterId: ids.coauthor, scope: 'project', scopeId: ids.work, tierId: ids.tier } }),
     ).rejects.toThrow();
+  });
+});
+
+describe('MR-3 donations on the same money path (real Postgres)', () => {
+  function sessionEvent(type: string, donationId: string, paymentIntent: string) {
+    const id = `evt_it_${randomUUID()}`;
+    eventIds.push(id);
+    return {
+      id,
+      object: 'event',
+      type,
+      created: Math.ceil(Date.now() / 1000) + 3, // after the MR-1 revocation above: split v2 is in force
+      data: {
+        object: {
+          id: `cs_it_${tag}`,
+          object: 'checkout.session',
+          mode: 'payment',
+          payment_status: 'paid',
+          amount_total: 2000,
+          currency: 'eur',
+          metadata: { donationId },
+          payment_intent: paymentIntent,
+        },
+      },
+    };
+  }
+
+  it('completed + async_payment_succeeded + a redelivery, processed concurrently: ONE donation earning on the version in force when paid', async () => {
+    if (!dbAvailable) return;
+    const donation = await prisma.donation.create({
+      data: { donorId: ids.fan, scope: 'project', scopeId: ids.work, amountCents: 2000, message: 'Merci pour la planche de la pluie !' },
+    });
+    const completed = sessionEvent('checkout.session.completed', donation.id, `pi_it_${tag}`);
+    const async = sessionEvent('checkout.session.async_payment_succeeded', donation.id, `pi_it_${tag}`);
+    await deliver(completed);
+    await deliver(completed);
+    await deliver(async);
+    await Promise.all([
+      processor.process({ eventId: completed.id }, {} as never),
+      processor.process({ eventId: completed.id }, {} as never),
+      processor.process({ eventId: async.id }, {} as never),
+    ]);
+
+    const earnings = await prisma.earning.findMany({ where: { donationId: donation.id }, include: { split: true } });
+    expect(earnings).toHaveLength(1);
+    expect(earnings[0]).toMatchObject({ kind: 'donation', amountCents: 2000, providerRef: `pi_it_${tag}`, scopeId: ids.work });
+    expect(earnings[0].split.version).toBe(2);
+    const paid = await prisma.donation.findUniqueOrThrow({ where: { id: donation.id } });
+    expect(paid).toMatchObject({ status: 'paid', providerRef: `pi_it_${tag}`, checkoutRef: null });
+    expect(paid.paidAt).not.toBeNull();
+  });
+
+  it('the database refuses a donation of 0 €', async () => {
+    if (!dbAvailable) return;
+    await expect(prisma.donation.create({ data: { donorId: ids.fan, scope: 'project', scopeId: ids.work, amountCents: 0 } })).rejects.toThrow();
   });
 });

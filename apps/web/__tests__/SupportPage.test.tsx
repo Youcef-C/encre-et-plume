@@ -19,6 +19,7 @@ vi.mock('../lib/api', () => ({
   getProfile: vi.fn(),
   getSupportTiers: vi.fn(),
   createSubscription: vi.fn(),
+  createDonation: vi.fn(),
   createSupportTier: vi.fn(),
   updateSupportTier: vi.fn(),
   deleteSupportTier: vi.fn(),
@@ -49,6 +50,7 @@ const page = (over: Partial<SupportTiersResponse> = {}): SupportTiersResponse =>
   scopeId: 'work-1',
   canEdit: false,
   mySubscription: null,
+  acceptsDonations: true,
   tiers: TIERS,
   ...over,
 });
@@ -174,6 +176,67 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     expect(await screen.findByText('Merci pour votre soutien !')).toBeInTheDocument();
     const perks = screen.getByRole('list', { name: 'Vos récompenses' });
     expect(within(perks).getByText('Récompense Mécène')).toBeInTheDocument();
+  });
+
+  describe('MR-3 « Soutien libre » (a one-off donation)', () => {
+    it('a creator\'s page offers it: amount + optional message → the one-off payment page, returning with ?don=', async () => {
+      session.account = fan;
+      vi.mocked(api.getSupportTiers).mockResolvedValue(page({ scope: 'profile', scopeId: 'acc-yuki' }));
+      vi.mocked(api.createDonation).mockResolvedValue({ donation: { id: 'd1', status: 'pending', amountCents: 1500 }, checkoutUrl: 'https://pay.example/cs_d' });
+      const user = userEvent.setup();
+      render(<SupportPageClient scope="profil" slug="yuki-moreau" />);
+      const section = await screen.findByRole('region', { name: 'Soutien libre' });
+      expect(within(section).getByText('une fois, du montant que vous voulez')).toBeInTheDocument();
+      await user.type(within(section).getByLabelText('Montant en euros'), '15');
+      await user.type(within(section).getByLabelText('Message (facultatif)'), 'Merci pour les timelapses');
+      await user.click(within(section).getByRole('button', { name: 'Faire un don' }));
+      expect(api.createDonation).toHaveBeenCalledWith({ scope: 'profile', scopeId: 'acc-yuki', amountCents: 1500, message: 'Merci pour les timelapses' });
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example/cs_d'));
+    });
+
+    it('validation and payment errors show in the section; a visitor signs in first', async () => {
+      const user = userEvent.setup();
+      const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      const section = await screen.findByRole('region', { name: 'Soutien libre' });
+      await user.type(within(section).getByLabelText('Montant en euros'), '5');
+      await user.click(within(section).getByRole('button', { name: 'Faire un don' }));
+      expect(push).toHaveBeenCalledWith('/connexion?redirect=%2Fsoutenir%2Foeuvre%2Flames-de-brume');
+      unmount();
+
+      session.account = fan;
+      vi.mocked(api.createDonation).mockRejectedValue({ statusCode: 502, message: "Le paiement n'a pas pu démarrer. Réessayez dans un instant." });
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      const again = await screen.findByRole('region', { name: 'Soutien libre' });
+      await user.type(within(again).getByLabelText('Montant en euros'), '600');
+      await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
+      expect(within(again).getByRole('alert')).toHaveTextContent('Le don ne peut pas dépasser 500 €.');
+      expect(api.createDonation).not.toHaveBeenCalled();
+      await user.clear(within(again).getByLabelText('Montant en euros'));
+      await user.type(within(again).getByLabelText('Montant en euros'), '6');
+      await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
+      expect(await within(again).findByRole('alert')).toHaveTextContent("Le paiement n'a pas pu démarrer. Réessayez dans un instant.");
+      expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('not offered to the owner, nor where nobody can receive it', async () => {
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ canEdit: true }));
+      const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      await screen.findByRole('heading', { name: 'Paliers & récompenses' });
+      expect(screen.queryByRole('region', { name: 'Soutien libre' })).not.toBeInTheDocument();
+      unmount();
+      vi.mocked(api.getSupportTiers).mockResolvedValueOnce(page({ acceptsDonations: false }));
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      await screen.findByRole('heading', { name: 'Paliers & récompenses' });
+      expect(screen.queryByRole('region', { name: 'Soutien libre' })).not.toBeInTheDocument();
+    });
+
+    it('back from the payment page: thanks on success, nothing charged on cancel', async () => {
+      const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="ok" />);
+      expect(await screen.findByText('Merci pour votre don !')).toBeInTheDocument();
+      unmount();
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="annule" />);
+      expect(await screen.findByText("Paiement annulé : aucun montant n'a été prélevé.")).toBeInTheDocument();
+    });
   });
 
   describe('owner tier editor', () => {

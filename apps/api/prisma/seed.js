@@ -615,6 +615,23 @@ const SUPPORT_SUBSCRIPTIONS = [
   { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
 ];
 
+// MR-3 « Soutien libre »: paid one-off donations, each with its Earning against the split in force (Camille
+// Roux 100 % on « Lames de Brume », Yuki Moreau 100 % on her profile), so the « Dons » tab and MR-5 agree.
+// No emoji in the messages (the prototype's ☕ / 🙌 are dropped, CLAUDE.md).
+const DONATIONS = [
+  { id: '00000000-0000-7000-8000-000000001821', donorSlug: 'mc1-lea-b', scope: 'project', target: 'lames-de-brume', amountCents: 2000, hoursAgo: 5,
+    message: 'La planche de la pluie au chapitre 2 est sublime, continue !' },
+  { id: '00000000-0000-7000-8000-000000001822', donorSlug: 'mc1-noe-p', scope: 'project', target: 'lames-de-brume', amountCents: 5000, hoursAgo: 26, thanked: true,
+    message: "Pour un café et beaucoup d'encre." },
+  { id: '00000000-0000-7000-8000-000000001823', donorSlug: 'mc1-diego-s', scope: 'project', target: 'lames-de-brume', amountCents: 800, hoursAgo: 50,
+    message: 'Hâte du prochain chapitre !' },
+  { id: '00000000-0000-7000-8000-000000001824', donorSlug: 'mc1-sora-t', scope: 'project', target: 'lames-de-brume', amountCents: 1500, hoursAgo: 74,
+    message: "Merci pour le making-of, c'est passionnant." },
+  { id: '00000000-0000-7000-8000-000000001825', donorSlug: 'mc1-marta-l', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 1000, hoursAgo: 98,
+    message: "Tes timelapses m'aident à progresser, merci !" },
+  { id: '00000000-0000-7000-8000-000000001826', donorSlug: 'mc1-theo-m', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 500, hoursAgo: 220, message: null },
+];
+
 // MC-2: a loginable creator with an EMPTY tag/genre profile — exercises the minimum-data guard
 // (GET /matches/suggestions → { items: [], incompleteProfile: true }, "Complétez votre profil…").
 const MC2_SPARSE_ACCOUNT = {
@@ -1492,6 +1509,37 @@ async function main() {
         const earning = { kind: 'subscription', scope: 'project', scopeId: work.id, amountCents: tier.priceCents, currency: 'eur', earnedAt: startedAt, subscriptionId: s.id, splitId: split.id };
         await prisma.earning.upsert({ where: { providerRef: `in_seed_${s.id.slice(-4)}` }, create: { providerRef: `in_seed_${s.id.slice(-4)}`, ...earning }, update: {} });
       }
+    }
+  }
+
+  // MR-3: paid donations + their earnings (see DONATIONS). Idempotent: fixed ids, upserts; the scope's
+  // version 1 split is reused (created here for Yuki's profile, by the MR-1 block for the work).
+  {
+    const HOUR_MS = 3600 * 1000;
+    for (const d of DONATIONS) {
+      const scopeId =
+        d.scope === 'project'
+          ? (await prisma.work.findUnique({ where: { slug: d.target }, select: { id: true } }))?.id
+          : (await prisma.account.findUnique({ where: { profileSlug: d.target }, select: { id: true } }))?.id;
+      const donor = await prisma.account.findUnique({ where: { profileSlug: d.donorSlug }, select: { id: true } });
+      const owner = d.scope === 'project'
+        ? (await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } }))?.id
+        : scopeId;
+      if (!scopeId || !donor || !owner) continue;
+      const split = await prisma.revenueSplit.upsert({
+        where: { scope_scopeId_version: { scope: d.scope, scopeId, version: 1 } },
+        create: { scope: d.scope, scopeId, version: 1, shares: [{ accountId: owner, pct: 100 }] },
+        update: {},
+      });
+      const paidAt = new Date(Date.now() - d.hoursAgo * HOUR_MS);
+      const providerRef = `pi_seed_${d.id.slice(-4)}`;
+      const data = {
+        donorId: donor.id, scope: d.scope, scopeId, amountCents: d.amountCents, message: d.message, status: 'paid',
+        providerRef, paidAt, thankedAt: d.thanked ? new Date(paidAt.getTime() + 2 * HOUR_MS) : null, createdAt: paidAt,
+      };
+      await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: data });
+      const earning = { kind: 'donation', scope: d.scope, scopeId, amountCents: d.amountCents, currency: 'eur', earnedAt: paidAt, donationId: d.id, splitId: split.id };
+      await prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: {} });
     }
   }
 

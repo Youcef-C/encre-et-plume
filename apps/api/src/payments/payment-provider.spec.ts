@@ -10,6 +10,14 @@ const CHECKOUT = {
   cancelUrl: 'http://localhost:3000/soutenir/oeuvre/lames-de-brume?paiement=annule',
 };
 
+const DONATION = {
+  donationId: 'don-1',
+  amountCents: 2000,
+  label: 'Soutien libre (Lames de Brume)',
+  successUrl: 'http://localhost:3000/soutenir/oeuvre/lames-de-brume?don=ok',
+  cancelUrl: 'http://localhost:3000/soutenir/oeuvre/lames-de-brume?don=annule',
+};
+
 describe('payment provider seam', () => {
   describe('without STRIPE_SECRET_KEY (dev, CI, e2e): the local fake', () => {
     const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
@@ -28,6 +36,20 @@ describe('payment provider seam', () => {
       expect(url.searchParams.get('libelle')).toBe('Mécène (Lames de Brume)');
       expect(url.searchParams.get('ok')).toBe('/soutenir/oeuvre/lames-de-brume?paiement=ok');
       expect(url.searchParams.get('annule')).toBe('/soutenir/oeuvre/lames-de-brume?paiement=annule');
+    });
+
+    it('MR-3: a one-off checkout is the same « paiement simulé » page, with its own session', async () => {
+      const checkout = await provider.createDonationCheckout(DONATION);
+      const url = new URL(checkout.url);
+      expect(url.origin + url.pathname).toBe('http://localhost:3000/soutenir/paiement-simule');
+      expect(checkout.sessionId).toMatch(/^cs_sim_[0-9a-f-]{36}$/);
+      expect(url.searchParams.get('session')).toBe(checkout.sessionId);
+      expect(url.searchParams.get('montant')).toBe('2000');
+      expect(url.searchParams.get('libelle')).toBe('Soutien libre (Lames de Brume)');
+      expect(url.searchParams.get('ok')).toBe('/soutenir/oeuvre/lames-de-brume?don=ok');
+      expect(url.searchParams.get('annule')).toBe('/soutenir/oeuvre/lames-de-brume?don=annule');
+      expect(url.searchParams.get('frequence')).toBe('unique'); // the page must not say « par mois »
+      expect(new URL((await provider.createSubscriptionCheckout(CHECKOUT)).url).searchParams.has('frequence')).toBe(false);
     });
 
     it('signs events the way the webhook verifies them (same flow as Stripe)', () => {
@@ -58,6 +80,7 @@ describe('payment provider seam', () => {
     const provider = createPaymentProvider({ NODE_ENV: 'production' });
     expect(provider.simulated).toBe(false);
     await expect(provider.createSubscriptionCheckout(CHECKOUT)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    await expect(provider.createDonationCheckout(DONATION)).rejects.toBeInstanceOf(ServiceUnavailableException);
     expect(() => provider.verifyEvent(Buffer.from('{}'), 't=1,v1=x')).toThrow();
   });
 
@@ -90,6 +113,24 @@ describe('payment provider seam', () => {
       subscription_data: { metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } },
       success_url: CHECKOUT.successUrl,
       cancel_url: CHECKOUT.cancelUrl,
+    });
+  });
+
+  it('MR-3 with a key: a hosted Stripe Checkout in PAYMENT mode (one-off, EUR), tagged with our donation id', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'cs_test_2', url: 'https://checkout.stripe.com/c/pay/cs_test_2' });
+    const provider = stripeProvider({ checkout: { sessions: { create } } } as never, 'whsec_1');
+    await expect(provider.createDonationCheckout(DONATION)).resolves.toEqual({
+      url: 'https://checkout.stripe.com/c/pay/cs_test_2',
+      sessionId: 'cs_test_2',
+    });
+    expect(create).toHaveBeenCalledWith({
+      mode: 'payment',
+      line_items: [{ quantity: 1, price_data: { currency: 'eur', unit_amount: 2000, product_data: { name: 'Soutien libre (Lames de Brume)' } } }],
+      client_reference_id: 'don-1',
+      metadata: { donationId: 'don-1' },
+      payment_intent_data: { metadata: { donationId: 'don-1' } },
+      success_url: DONATION.successUrl,
+      cancel_url: DONATION.cancelUrl,
     });
   });
 
