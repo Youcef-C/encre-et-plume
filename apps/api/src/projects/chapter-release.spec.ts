@@ -21,7 +21,7 @@ describe('releaseChapter', () => {
         findMany: jest.fn().mockResolvedValue([]),
       },
       project: { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-      work: { update: jest.fn().mockResolvedValue({}) },
+      work: { update: jest.fn().mockResolvedValue({}), findFirst: jest.fn().mockResolvedValue({ id: 'work-1' }) },
       favorite: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'cr-1' }]) },
     };
@@ -36,6 +36,15 @@ describe('releaseChapter', () => {
       data: { status: 'published' },
     });
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 4 } });
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('AD-4: a moderation-hidden work still flips online but is not announced nor auto-scheduled', async () => {
+    prisma.work.findFirst.mockResolvedValue(null);
+    await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }));
+    expect(prisma.work.findFirst).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: { not: null }, moderationStatus: 'visible' }, select: { id: true } });
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(1); // the flip only: no announce claim
+    expect(prisma.favorite.findMany).not.toHaveBeenCalled();
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 

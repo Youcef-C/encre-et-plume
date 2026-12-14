@@ -2,6 +2,7 @@ import type { QueueService } from '../queue/queue.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import { Logger } from '@nestjs/common';
 import { nextReleaseSlot } from '@encre-et-plume/shared';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { commitChapterPublish } from './chapter-publish';
 import type { FollowsService } from '../follows/follows.service';
@@ -86,6 +87,8 @@ export async function releaseChapter(
   }
 
   if (!online || !chapter.notifyFollowers || chapter.announceDoneAt) return;
+  // AD-4: a moderation-hidden work is not announced (the chapter may be online); the sweep announces it after a restore.
+  if (!(await prisma.work.findFirst({ where: { id: chapter.workId, ...PUBLIC_CONTENT }, select: { id: true } }))) return;
   // Claim = a timestamp; a claim older than STALE_CLAIM_MS that never completed (crash mid fan-out) is retaken.
   const { count: claimed } = await prisma.chapter.updateMany({
     where: {
@@ -164,7 +167,7 @@ export async function scheduleNextRelease(
   from: Date,
 ): Promise<void> {
   const project = await prisma.project.findFirst({
-    where: { workId, deletedAt: null, archivedAt: null }, // same conditions as the manual publish
+    where: { workId, deletedAt: null, archivedAt: null, work: PUBLIC_CONTENT }, // same conditions as the manual publish, and never while moderation-hidden
     select: { id: true, ownerId: true, rhythm: true, work: { select: { creators: { where: { retiredAt: null, groupRole: { in: ['leader', 'coleader'] } }, select: { accountId: true } } } } },
   });
   const slot = nextReleaseSlot(from, project?.rhythm);
@@ -216,7 +219,7 @@ export async function releaseDueChapters(prisma: ReleasePrisma, queue: Pick<Queu
       work: { project: { deletedAt: null } },
       OR: [
         { status: 'scheduled', publishAt: { lte: now } },
-        { status: 'published', notifyFollowers: true, announceDoneAt: null, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
+        { status: 'published', notifyFollowers: true, announceDoneAt: null, work: PUBLIC_CONTENT, publishAt: { lte: now, gt: new Date(now.getTime() - UNANNOUNCED_WINDOW_MS) } },
       ],
     },
     select: { id: true, publishAt: true, notifyFollowers: true },
