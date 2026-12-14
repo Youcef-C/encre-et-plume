@@ -6,6 +6,7 @@ import { GoalsController } from './goals.controller';
 import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
 import { DonationsController } from './donations.controller';
+import { SubscribersController } from './subscribers.controller';
 
 const guardsOf = (proto: object, method: string) =>
   (Reflect.getMetadata(GUARDS_METADATA, (proto as Record<string, unknown>)[method] as object) ?? []) as unknown[];
@@ -63,6 +64,30 @@ describe('payments controllers', () => {
     expect(donations.list).toHaveBeenCalledWith('v', { scope: 'profile', id: 'acc-1' });
     await ctrl.thank('don-1', { message: 'Merci !' }, req);
     expect(donations.thank).toHaveBeenCalledWith('v', 'don-1', 'Merci !');
+  });
+
+  it('MR-4 authorization: managing a subscription and the roster need a session; the caller reaches the service', async () => {
+    for (const m of ['create', 'mine', 'changeTier', 'cancel', 'resume']) expect(guardsOf(SubscriptionsController.prototype, m)).toContain(SessionGuard);
+    for (const m of ['roster', 'metrics']) expect(guardsOf(SubscribersController.prototype, m)).toContain(SessionGuard);
+    const req = { accountId: 'v', identityDegraded: true } as never;
+
+    const subs = { listMine: jest.fn(), changeTier: jest.fn(), cancel: jest.fn(), resume: jest.fn() };
+    const ctrl = new SubscriptionsController(subs as never);
+    await ctrl.mine({ cursor: 'sub-9' }, req);
+    expect(subs.listMine).toHaveBeenCalledWith('v', 'sub-9');
+    await ctrl.changeTier('sub-1', { tierId: 'tier-3' }, req);
+    expect(subs.changeTier).toHaveBeenCalledWith('v', 'sub-1', 'tier-3', true);
+    await ctrl.cancel('sub-1', req);
+    expect(subs.cancel).toHaveBeenCalledWith('v', 'sub-1');
+    await ctrl.resume('sub-1', req);
+    expect(subs.resume).toHaveBeenCalledWith('v', 'sub-1');
+
+    const roster = { roster: jest.fn(), metrics: jest.fn() };
+    const sctrl = new SubscribersController(roster as never);
+    await sctrl.roster({ scope: 'project', id: 'work-1', filter: 'at_risk', sort: 'contribution', cursor: '30' }, req);
+    expect(roster.roster).toHaveBeenCalledWith('v', { scope: 'project', id: 'work-1', filter: 'at_risk', cursor: '30' });
+    await sctrl.metrics({ scope: 'project', id: 'work-1' }, req);
+    expect(roster.metrics).toHaveBeenCalledWith('v', 'project', 'work-1');
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {

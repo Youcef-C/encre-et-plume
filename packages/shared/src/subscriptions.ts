@@ -6,8 +6,12 @@ import type { FundingGoalDto } from './work.js';
 export const SUPPORT_SCOPES = ['project', 'profile'] as const;
 export type SupportScope = (typeof SUPPORT_SCOPES)[number];
 
-/** MR-1 owns pending → active; MR-4 adds the cancel / payment-failure states. */
-export type SubscriptionStatus = 'pending' | 'active';
+/**
+ * pending (checkout open) → active (paid, renews monthly) → past_due (MR-4: a renewal failed, the provider
+ * retries) | cancelled (MR-4: no further renewal; access runs until `currentPeriodEnd`, then it is over).
+ * Access is never the status alone: a subscription is LIVE while its paid period runs (API entitlement.ts).
+ */
+export type SubscriptionStatus = 'pending' | 'active' | 'past_due' | 'cancelled';
 
 /** Bound on tiers per scope: keeps the unpaginated tier list owner-bounded. */
 export const MAX_SUPPORT_TIERS = 12;
@@ -33,7 +37,7 @@ export interface SupportTiersResponse {
   scope: SupportScope;
   scopeId: string;
   canEdit: boolean; // the viewer owns the scope (tier editor)
-  mySubscription: MySubscriptionDto | null; // the viewer's pending/active subscription on this scope
+  mySubscription: MySubscriptionDto | null; // the viewer's subscription holding this scope (MR-4: a held one over an open checkout)
   /** MR-3: the scope has someone to receive a « Soutien libre » (a work with no project has nobody). */
   acceptsDonations: boolean;
   tiers: SupportTierDto[];
@@ -162,4 +166,75 @@ export interface DonationsResponse {
 /** POST /donations/:id/thank — the message goes to the donor as a direct message (MC-9 limits). */
 export interface ThankDonationRequest {
   message: string;
+}
+
+// MR-4: subscriptions management: the owner's roster « Abonnements du projet » and the supporter's
+// « Mes abonnements ».
+
+/** The roster's segments: « Tous », « Nouveaux », « Mécènes », « À risque ». */
+export const SUBSCRIBER_FILTERS = ['all', 'new', 'patrons', 'at_risk'] as const;
+export type SubscriberFilter = (typeof SUBSCRIBER_FILTERS)[number];
+
+/** « Nouveaux »: started within this many days. Retention and churn are measured over the same window. */
+export const NEW_SUBSCRIBER_DAYS = 30;
+
+/** GET /subscribers — one row per current subscription (a failed renewal still shows, flagged). */
+export interface SubscriberRow {
+  id: string;
+  /** null: a deleted account, or a supporter hidden from the owner (MC-10), shown as « Anonyme ». */
+  supporter: { id: string; displayName: string; slug: string; avatar: string | null } | null;
+  tierName: string;
+  /** The « Mécène » tier and above (« Mécènes »). */
+  patron: boolean;
+  since: string;
+  monthlyCents: number;
+  /** Started within NEW_SUBSCRIBER_DAYS. */
+  isNew: boolean;
+  /** « À risque »: the last payment failed, or the supporter cancelled (access runs to the period end). */
+  atRisk: 'payment_failed' | 'cancelling' | null;
+}
+
+export interface SubscribersResponse {
+  /** Every segment's size, for the chips. */
+  counts: Record<SubscriberFilter, number>;
+  /** Sorted by contribution (€ / mois), highest first. */
+  items: SubscriberRow[];
+  nextCursor: string | null;
+}
+
+/** GET /subscribers/metrics — the per-tier distribution and retention over NEW_SUBSCRIBER_DAYS. */
+export interface SubscriberMetrics {
+  total: number;
+  tiers: { id: string; name: string; priceCents: number; count: number }[];
+  /** Percentages with one decimal; null while nobody was subscribed at the start of the window. */
+  retentionRate: number | null;
+  churnRate: number | null;
+  periodDays: number;
+}
+
+/** GET /me/subscriptions — the supporter's own subscriptions (current and past), newest first. */
+export interface MySubscriptionItem {
+  id: string;
+  scope: SupportScope;
+  scopeId: string;
+  /** The work's title, or the creator's name. */
+  scopeTitle: string;
+  /** The scope's support page on the web; null when the work is gone (the subscription still lists, to be cancelled). */
+  scopePath: string | null;
+  tier: { id: string; name: string; priceCents: number };
+  status: Exclude<SubscriptionStatus, 'pending'>;
+  startedAt: string | null;
+  /** Paid until: the next renewal while active, the end of access once cancelled. */
+  currentPeriodEnd: string | null;
+  cancelledAt: string | null;
+}
+
+export interface MySubscriptionsResponse {
+  items: MySubscriptionItem[];
+  nextCursor: string | null;
+}
+
+/** PATCH /subscriptions/:id — an upgrade is charged pro rata at once, a downgrade applies at once, unprorated. */
+export interface ChangeSubscriptionTierRequest {
+  tierId: string;
 }

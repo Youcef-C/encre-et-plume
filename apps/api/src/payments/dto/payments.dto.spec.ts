@@ -1,7 +1,10 @@
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
+  ChangeSubscriptionTierDto,
   CreateDonationDto,
+  MySubscriptionsQueryDto,
+  SubscribersQueryDto,
   CreateFundingGoalDto,
   CreateSubscriptionDto,
   CreateSupportTierDto,
@@ -18,7 +21,7 @@ async function messages(cls: new () => object, payload: object): Promise<string[
   return errors.flatMap((e) => Object.values(e.constraints ?? {}));
 }
 
-const BROKEN = { scope: 'work', scopeId: 'x', tierId: 'y', id: 'z', name: 42, priceCents: 'cher', perks: 'tout', popular: 'oui', order: 'premier', title: 42, description: 7, targetCents: 'beaucoup', amountCents: 'dix', message: 42, cursor: 'apres' };
+const BROKEN = { filter: 'vip', sort: 'nom', scope: 'work', scopeId: 'x', tierId: 'y', id: 'z', name: 42, priceCents: 'cher', perks: 'tout', popular: 'oui', order: 'premier', title: 42, description: 7, targetCents: 'beaucoup', amountCents: 'dix', message: 42, cursor: 'apres' };
 
 describe('payments DTOs answer in French (shown as-is by the support UI)', () => {
   it.each([
@@ -31,6 +34,9 @@ describe('payments DTOs answer in French (shown as-is by the support UI)', () =>
     ['CreateDonationDto', CreateDonationDto],
     ['DonationsQueryDto', DonationsQueryDto],
     ['ThankDonationDto', ThankDonationDto],
+    ['ChangeSubscriptionTierDto', ChangeSubscriptionTierDto],
+    ['SubscribersQueryDto', SubscribersQueryDto],
+    ['MySubscriptionsQueryDto', MySubscriptionsQueryDto],
   ])('%s: no class-validator English default', async (_name, cls) => {
     const all = await messages(cls as new () => object, BROKEN);
     expect(all.length).toBeGreaterThan(0);
@@ -64,5 +70,20 @@ describe('MR-3 donation amounts and messages (server-side bounds)', () => {
     expect((await messages(DonationsQueryDto, { scope: 'profile' })).length).toBeGreaterThan(0);
     // An id names a scope only with its kind: alone it is refused (400), never silently ignored.
     expect(await messages(DonationsQueryDto, { id: ok.scopeId })).toContain('Soutien introuvable');
+  });
+});
+
+describe('MR-4 queries', () => {
+  const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  it('the roster: a scope, an optional segment, the one sort (contribution) and a numeric page offset', async () => {
+    expect(await messages(SubscribersQueryDto, { scope: 'project', id })).toEqual([]);
+    expect(await messages(SubscribersQueryDto, { scope: 'project', id, filter: 'at_risk', sort: 'contribution', cursor: '30' })).toEqual([]);
+    expect(await messages(SubscribersQueryDto, { scope: 'project', id, filter: 'vip' })).toContain('Segment inconnu.');
+    expect((await messages(SubscribersQueryDto, { scope: 'project', id, cursor: '-1' })).length).toBeGreaterThan(0);
+  });
+
+  it('a tier change names a tier', async () => {
+    expect(await messages(ChangeSubscriptionTierDto, { tierId: id })).toEqual([]);
+    expect(await messages(ChangeSubscriptionTierDto, {})).toContain('Palier introuvable');
   });
 });

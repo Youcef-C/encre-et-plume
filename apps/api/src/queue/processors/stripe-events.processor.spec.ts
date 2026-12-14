@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { StripeEventsProcessor } from './stripe-events.processor';
+import { StripeEventsProcessor, SUBSCRIPTION_LAPSE_JOB } from './stripe-events.processor';
 import { snapshotSplit } from '../../payments/ledger';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../../notifications/notifications.service';
@@ -20,6 +20,34 @@ function invoicePaid(overrides: { eventId?: string; invoiceId?: string; amount?:
         lines: { data: [{ period: { end: 1_767_600_000 } }] },
       },
     },
+  };
+}
+
+/** MR-4: a renewal (or a proration) the provider could not charge. */
+function invoiceFailed(periodEnd: number, subscription = 'sub_stripe_1') {
+  return {
+    id: 'evt_f1',
+    type: 'invoice.payment_failed',
+    created: 1_767_700_000,
+    data: {
+      object: {
+        id: 'in_f1',
+        amount_paid: 0,
+        currency: 'eur',
+        parent: { subscription_details: { subscription, metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
+        lines: { data: [{ period: { end: periodEnd } }] },
+      },
+    },
+  };
+}
+
+/** MR-4: the provider ended a subscription (the period of a cancelled one ran out, or its retries did). */
+function subscriptionDeleted(canceledAt: number | null = 1_767_600_000) {
+  return {
+    id: 'evt_del1',
+    type: 'customer.subscription.deleted',
+    created: 1_767_600_100,
+    data: { object: { id: 'sub_stripe_1', object: 'subscription', canceled_at: canceledAt, metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
   };
 }
 
@@ -76,6 +104,7 @@ function makeDb(payload: unknown) {
     subscription: {
       findUnique: jest.fn().mockResolvedValue(SUB),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     earning: {
       findUnique: jest.fn().mockResolvedValue(null),
@@ -104,6 +133,7 @@ function makeDb(payload: unknown) {
       findFirst: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-a' } }),
     },
     account: { findFirst: jest.fn() },
+    subscription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
   };
   return { tx, prisma };
 }
@@ -444,6 +474,97 @@ describe('StripeEventsProcessor', () => {
       expect(notifications.create).toHaveBeenCalledWith(
         expect.objectContaining({ recipientId: 'acc-yuki', type: 'donation', message: 'Théo Lambert vous a fait un don de 20 €' }),
       );
+    });
+  });
+  describe('MR-4 lifecycle (renewal, payment failure, end), idempotent in the event transaction', () => {
+    const PAID_THROUGH = new Date(1_767_600_000 * 1000);
+
+    it('a renewal that failed: the row goes past_due (« À risque »), nothing else moves', async () => {
+      const { tx, prisma } = makeDb(invoiceFailed(1_770_200_000));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(prisma, 'evt_f1');
+      expect(tx.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active' }, data: { status: 'past_due' } });
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('a failed charge for the PAID period (an upgrade\'s proration) or of another provider subscription leaves the row alone', async () => {
+      const proration = makeDb(invoiceFailed(1_767_600_000));
+      proration.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(proration.prisma, 'evt_f1');
+      expect(proration.tx.subscription.updateMany).not.toHaveBeenCalled();
+
+      const other = makeDb(invoiceFailed(1_770_200_000, 'sub_stripe_OTHER'));
+      other.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+      await run(other.prisma, 'evt_f1');
+      expect(other.tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('the retry succeeded: past_due → active with the new paid period, the earning recorded, no « new supporter » notice', async () => {
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_r', invoiceId: 'in_r' }));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'past_due', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: new Date('2025-12-01') });
+      await run(prisma, 'evt_r');
+      expect(tx.earning.create).toHaveBeenCalled();
+      expect(tx.subscription.update).toHaveBeenCalledWith({
+        where: { id: 'sub-1' },
+        data: expect.objectContaining({ status: 'active', currentPeriodEnd: PAID_THROUGH, startedAt: new Date('2026-06-01') }),
+      });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('a charge landing on a CANCELLED row (an upgrade paid after the cancel) records the money but never revives it, nor moves its end back', async () => {
+      const later = new Date(1_769_000_000 * 1000);
+      const { tx, prisma } = makeDb(invoicePaid({ eventId: 'evt_p', invoiceId: 'in_p', amount: 400 }));
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'cancelled', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: later });
+      await run(prisma, 'evt_p');
+      expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 400, providerRef: 'in_p' }) });
+      const { data } = tx.subscription.update.mock.calls[0][0];
+      expect(data.status).toBe('cancelled');
+      expect(data).not.toHaveProperty('currentPeriodEnd'); // the later paid-through date stays
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('the provider ended the subscription: active / past_due → cancelled at the provider\'s time; a cancelled row keeps its own cancel time', async () => {
+      const { tx, prisma } = makeDb(subscriptionDeleted());
+      await run(prisma, 'evt_del1');
+      expect(tx.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: 'sub-1', providerRef: 'sub_stripe_1', status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: new Date(1_767_600_000 * 1000) },
+      });
+
+      const noTime = makeDb(subscriptionDeleted(null));
+      await run(noTime.prisma, 'evt_del1');
+      expect(noTime.tx.subscription.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { status: 'cancelled', cancelledAt: new Date(1_767_600_100 * 1000) } }),
+      );
+    });
+
+    it('a subscription event that is not ours (no subscription id in its metadata) writes nothing', async () => {
+      const { tx, prisma } = makeDb({ ...subscriptionDeleted(), data: { object: { id: 'sub_x', metadata: {} } } });
+      await run(prisma, 'evt_del1');
+      expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('the fake provider\'s clock: the lapse job ends every lapsed renewing subscription, with no event to wait for', async () => {
+      const { prisma } = makeDb(null);
+      await new StripeEventsProcessor(prisma as never, notifications as never).process({} as never, { name: SUBSCRIPTION_LAPSE_JOB } as Job);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { status: { in: ['active', 'past_due'] }, currentPeriodEnd: { lte: expect.any(Date) } },
+        data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+      });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('…and does nothing with a real provider (its events end subscriptions), even if the job outlived a switch', async () => {
+      const key = process.env['STRIPE_SECRET_KEY'];
+      process.env['STRIPE_SECRET_KEY'] = 'sk_test_1';
+      try {
+        const { prisma } = makeDb(null);
+        await new StripeEventsProcessor(prisma as never, notifications as never).process({} as never, { name: SUBSCRIPTION_LAPSE_JOB } as Job);
+        expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+      } finally {
+        if (key === undefined) delete process.env['STRIPE_SECRET_KEY'];
+        else process.env['STRIPE_SECRET_KEY'] = key;
+      }
     });
   });
 });

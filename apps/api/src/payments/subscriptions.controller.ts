@@ -1,17 +1,43 @@
-import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
-import type { CreateSubscriptionResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { CreateSubscriptionResponse, MySubscriptionItem, MySubscriptionsResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { SubscriptionsService } from './subscriptions.service';
-import { CreateSubscriptionDto } from './dto/payments.dto';
+import { ChangeSubscriptionTierDto, CreateSubscriptionDto, MySubscriptionsQueryDto } from './dto/payments.dto';
 
-/** MR-1: start a monthly subscription; MR-4 adds PATCH (tier change) and cancel. */
-@Controller('subscriptions')
+/** MR-1: start a monthly subscription. MR-4: the supporter's own list, tier change, cancel and resume (owner checked in the service). */
+@Controller()
 export class SubscriptionsController {
   constructor(private readonly subscriptions: SubscriptionsService) {}
 
-  @Post()
+  @Post('subscriptions')
   @UseGuards(SessionGuard)
   create(@Body() dto: CreateSubscriptionDto, @Req() req: AuthRequest): Promise<CreateSubscriptionResponse> {
     return this.subscriptions.create(req.accountId, dto, req.identityDegraded);
+  }
+
+  @Get('me/subscriptions')
+  @UseGuards(SessionGuard)
+  mine(@Query() q: MySubscriptionsQueryDto, @Req() req: AuthRequest): Promise<MySubscriptionsResponse> {
+    return this.subscriptions.listMine(req.accountId, q.cursor);
+  }
+
+  @Patch('subscriptions/:id')
+  @UseGuards(SessionGuard)
+  changeTier(@Param('id', ParseUUIDPipe) id: string, @Body() dto: ChangeSubscriptionTierDto, @Req() req: AuthRequest): Promise<MySubscriptionItem> {
+    return this.subscriptions.changeTier(req.accountId, id, dto.tierId, req.identityDegraded);
+  }
+
+  @Post('subscriptions/:id/cancel')
+  @HttpCode(200)
+  @UseGuards(SessionGuard)
+  cancel(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest): Promise<MySubscriptionItem> {
+    return this.subscriptions.cancel(req.accountId, id);
+  }
+
+  @Post('subscriptions/:id/resume')
+  @HttpCode(200)
+  @UseGuards(SessionGuard)
+  resume(@Param('id', ParseUUIDPipe) id: string, @Req() req: AuthRequest): Promise<MySubscriptionItem> {
+    return this.subscriptions.resume(req.accountId, id);
   }
 }

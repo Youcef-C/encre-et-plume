@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   Max,
   MaxLength,
   Min,
@@ -19,7 +20,9 @@ import {
   DONATION_MESSAGE_MAX,
   DONATION_MIN_CENTS,
   MESSAGE_MAX_LENGTH,
+  SUBSCRIBER_FILTERS,
   SUPPORT_SCOPES,
+  type SubscriberFilter,
   type SupportScope,
 } from '@encre-et-plume/shared';
 
@@ -227,4 +230,41 @@ export class ThankDonationDto {
   @IsNotEmpty(THANKS_EMPTY)
   @MaxLength(MESSAGE_MAX_LENGTH, THANKS_MAX)
   message!: string;
+}
+
+// MR-4: subscriptions management.
+
+/** PATCH /subscriptions/:id */
+export class ChangeSubscriptionTierDto {
+  @IsUUID('all', TIER)
+  tierId!: string;
+}
+
+/** GET /me/subscriptions */
+export class MySubscriptionsQueryDto {
+  @IsOptional()
+  @IsUUID('all', CURSOR)
+  cursor?: string;
+}
+
+/** GET /subscribers — one scope's roster; « contribution » (€ / mois, highest first) is the one sort. */
+export class SubscribersQueryDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  id!: string;
+
+  @IsOptional()
+  @IsIn([...SUBSCRIBER_FILTERS], { message: 'Segment inconnu.' })
+  filter?: SubscriberFilter;
+
+  @IsOptional()
+  @IsIn(['contribution'], { message: 'Tri inconnu.' })
+  sort?: 'contribution';
+
+  /** The next page's offset, as handed back in `nextCursor`. */
+  @IsOptional()
+  @Matches(/^\d{1,6}$/, CURSOR)
+  cursor?: string;
 }

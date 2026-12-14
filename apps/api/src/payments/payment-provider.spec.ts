@@ -152,6 +152,69 @@ describe('payment provider seam', () => {
     await expect(provider.expireCheckout('cs_1')).rejects.toBeInstanceOf(ConflictException);
   });
 
+  describe('MR-4 subscription changes', () => {
+    const CHANGE = { providerRef: 'sub_stripe_1', subscriptionId: 'sub-1', tierId: 'tier-4', amountCents: 2500, label: 'Atelier (Lames de Brume)', prorate: true };
+
+    it('the fake has no provider-side state: cancel, resume and change are no-ops (the row is the record)', async () => {
+      const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
+      await expect(provider.cancelSubscription('sub_sim_1', { atPeriodEnd: true })).resolves.toBeUndefined();
+      await expect(provider.resumeSubscription('sub_sim_1')).resolves.toBeUndefined();
+      await expect(provider.changeSubscriptionTier(CHANGE)).resolves.toBeUndefined();
+    });
+
+    it('production without a key: unavailable (503), never the fake', async () => {
+      const provider = createPaymentProvider({ NODE_ENV: 'production' });
+      await expect(provider.cancelSubscription('sub_1', { atPeriodEnd: true })).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(provider.resumeSubscription('sub_1')).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    it('with a key: cancel at the period end (access runs on), or now; resume undoes a cancel at the period end', async () => {
+      const update = jest.fn().mockResolvedValue({});
+      const cancel = jest.fn().mockResolvedValue({});
+      const provider = stripeProvider({ subscriptions: { update, cancel } } as never, 'whsec_1');
+      await provider.cancelSubscription('sub_stripe_1', { atPeriodEnd: true });
+      expect(update).toHaveBeenCalledWith('sub_stripe_1', { cancel_at_period_end: true });
+      expect(cancel).not.toHaveBeenCalled();
+      await provider.cancelSubscription('sub_stripe_1', { atPeriodEnd: false });
+      expect(cancel).toHaveBeenCalledWith('sub_stripe_1');
+      await provider.resumeSubscription('sub_stripe_1');
+      expect(update).toHaveBeenLastCalledWith('sub_stripe_1', { cancel_at_period_end: false });
+    });
+
+    it('with a key: a tier change swaps the price on the same item and product, retags the tier, renames the product', async () => {
+      const retrieve = jest.fn().mockResolvedValue({ items: { data: [{ id: 'si_1', price: { product: 'prod_1' } }] } });
+      const update = jest.fn().mockResolvedValue({});
+      const products = { update: jest.fn().mockResolvedValue({}) };
+      const provider = stripeProvider({ subscriptions: { retrieve, update }, products } as never, 'whsec_1');
+
+      await provider.changeSubscriptionTier(CHANGE);
+      expect(update).toHaveBeenCalledWith('sub_stripe_1', {
+        items: [{ id: 'si_1', price_data: { currency: 'eur', product: 'prod_1', unit_amount: 2500, recurring: { interval: 'month' } } }],
+        metadata: { subscriptionId: 'sub-1', tierId: 'tier-4' },
+        // Upgrade: the difference for the rest of the paid period is invoiced and charged now, or nothing changes.
+        proration_behavior: 'always_invoice',
+        payment_behavior: 'error_if_incomplete',
+      });
+      expect(products.update).toHaveBeenCalledWith('prod_1', { name: 'Atelier (Lames de Brume)' });
+
+      await provider.changeSubscriptionTier({ ...CHANGE, prorate: false });
+      expect(update).toHaveBeenLastCalledWith('sub_stripe_1', expect.objectContaining({ proration_behavior: 'none' }));
+    });
+
+    it('with a key: a refused card leaves the subscription unchanged and answers a French 402', async () => {
+      const retrieve = jest.fn().mockResolvedValue({ items: { data: [{ id: 'si_1', price: { product: { id: 'prod_1' } } }] } });
+      const update = jest.fn().mockRejectedValue(Object.assign(new Error('Your card was declined.'), { type: 'StripeCardError' }));
+      const products = { update: jest.fn() };
+      const provider = stripeProvider({ subscriptions: { retrieve, update }, products } as never, 'whsec_1');
+      await expect(provider.changeSubscriptionTier(CHANGE)).rejects.toMatchObject({
+        status: 402,
+        message: 'Le paiement du complément a été refusé : votre palier ne change pas.',
+      });
+      expect(products.update).not.toHaveBeenCalled();
+    });
+  });
+
   it('webOrigin takes the first configured web origin', () => {
     expect(webOrigin({ WEB_ORIGIN: 'https://encre.example, https://preview.example' })).toBe('https://encre.example');
     expect(webOrigin({})).toBe('http://localhost:3000');

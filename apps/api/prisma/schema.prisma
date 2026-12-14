@@ -1717,11 +1717,12 @@ model Subscription {
   scopeId          String      @db.Uuid
   tierId           String      @db.Uuid
   tier             SupportTier @relation(fields: [tierId], references: [id])
-  status           String      @default("pending") // pending (checkout open) | active; MR-4 adds the rest
+  status           String      @default("pending") // pending (checkout open) | active | past_due (renewal failed) | cancelled (MR-4)
   providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
   checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
   startedAt        DateTime?
-  currentPeriodEnd DateTime?
+  currentPeriodEnd DateTime? // paid until: access runs to here, a cancelled subscription included
+  cancelledAt      DateTime? // MR-4: stopped renewing (the supporter's cancel, or the provider ended it)
   createdAt        DateTime    @default(now())
   earnings         Earning[]
 

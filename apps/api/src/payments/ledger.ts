@@ -90,15 +90,29 @@ interface InvoiceObject {
 
 const logger = new Logger('PaymentLedger');
 
+interface SubscriptionObject {
+  id: string;
+  canceled_at?: number | null;
+  metadata?: { subscriptionId?: string } | null;
+}
+
 /**
  * Applies one verified provider event inside the caller's transaction. Logs carry ids only (RGPD).
- * - `invoice.paid` (MR-1: the first charge and every renewal): one Earning per invoice against the split
- *   in force when it was earned, and the subscription active on the tier the checkout was for.
+ * - `invoice.paid` (MR-1: the first charge and every renewal; MR-4: an upgrade's proration): one Earning
+ *   per invoice against the split in force when it was earned, and the subscription active on the tier
+ *   that invoice paid for.
+ * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »).
+ * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
+ *   retries did) → cancelled.
  * - a one-off checkout (MR-3 donation): paid → the donation and its Earning; expired / failed → failed.
- * Other events are acknowledged and ignored until the story that needs them (MR-4) handles them.
+ * Everything else is acknowledged and ignored. User-initiated changes (cancel, resume, tier) are written
+ * by the API once the provider confirmed them, so `customer.subscription.updated` is not mirrored: no
+ * other writer exists (drift is MR-6's reconciliation).
  */
 export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
   if (event.type.startsWith('checkout.session.')) return applyDonationEvent(tx, event);
+  if (event.type === 'invoice.payment_failed') return applyPaymentFailed(tx, event);
+  if (event.type === 'customer.subscription.deleted') return applySubscriptionEnded(tx, event);
   if (event.type !== 'invoice.paid') return null;
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;
@@ -134,31 +148,36 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     });
   }
 
-  // A second provider subscription paid on a row that is already active elsewhere (two checkouts that
+  // A second provider subscription paid on a row that is already running elsewhere (two checkouts that
   // both completed): the money is recorded above, the row is left alone, reconciliation sorts it out.
   const providerRef = details?.subscription ?? null;
-  if (sub.status === 'active' && sub.providerRef && providerRef && sub.providerRef !== providerRef) {
+  if (sub.status !== 'pending' && sub.providerRef && providerRef && sub.providerRef !== providerRef) {
     logger.warn(
       `second provider subscription ${providerRef} paid for active subscription ${sub.id} (${sub.providerRef}): event ${event.id}, invoice ${invoice.id}`,
     );
     return null;
   }
 
-  // The tier THIS checkout was for (the pending row may have been re-pointed by a later checkout).
+  // The tier THIS invoice paid for (the pending row may have been re-pointed by a later checkout; an
+  // upgrade's proration carries the new tier).
   const tierId = details?.metadata?.tierId ?? sub.tierId;
   const periodEnd = invoice.lines?.data?.[0]?.period?.end;
+  // Paid-through only ever moves forward, whatever order the provider's events arrive in.
+  const paidThrough = periodEnd !== undefined ? new Date(periodEnd * 1000) : null;
   await tx.subscription.update({
     where: { id: sub.id },
     data: {
-      status: 'active',
+      // MR-4: a charge never revives a cancelled subscription (an upgrade paid after the cancel); a
+      // retried renewal that went through brings a past_due one back.
+      status: sub.status === 'cancelled' ? 'cancelled' : 'active',
       tierId,
       providerRef: providerRef ?? sub.providerRef,
       checkoutRef: null,
       startedAt: sub.startedAt ?? earnedAt,
-      ...(periodEnd !== undefined && { currentPeriodEnd: new Date(periodEnd * 1000) }),
+      ...(paidThrough && (!sub.currentPeriodEnd || paidThrough > sub.currentPeriodEnd) && { currentPeriodEnd: paidThrough }),
     },
   });
-  if (sub.status === 'active') return null;
+  if (sub.status !== 'pending') return null; // the creator hears of a NEW supporter only
 
   const tier = await tx.supportTier.findUnique({ where: { id: tierId }, select: { name: true } });
   return {
@@ -169,6 +188,39 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     scope: sub.scope,
     scopeId: sub.scopeId,
   };
+}
+
+/**
+ * MR-4: a charge failed. Only a renewal for a period not paid yet makes a running subscription past_due;
+ * a refused upgrade proration (its period is the one already paid) changes nothing, nor does a charge of
+ * another provider subscription.
+ */
+async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<null> {
+  const invoice = event.data.object as unknown as InvoiceObject;
+  const details = invoice.parent?.subscription_details;
+  const subscriptionId = details?.metadata?.subscriptionId;
+  if (!subscriptionId) return null;
+  const sub = await tx.subscription.findUnique({ where: { id: subscriptionId } });
+  const periodEnd = invoice.lines?.data?.[0]?.period?.end;
+  if (!sub || sub.status !== 'active' || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return null;
+  if (sub.currentPeriodEnd && new Date(periodEnd * 1000) <= sub.currentPeriodEnd) return null;
+  await tx.subscription.updateMany({ where: { id: sub.id, status: 'active' }, data: { status: 'past_due' } });
+  return null;
+}
+
+/**
+ * MR-4: the provider ended the subscription. A running one becomes cancelled at the provider's time; one
+ * the supporter had cancelled keeps its own cancel time. Only the row's own provider subscription counts.
+ */
+async function applySubscriptionEnded(tx: Tx, event: ProviderEvent): Promise<null> {
+  const s = event.data.object as unknown as SubscriptionObject;
+  const id = s.metadata?.subscriptionId;
+  if (!id) return null;
+  await tx.subscription.updateMany({
+    where: { id, providerRef: s.id, status: { in: ['active', 'past_due'] } },
+    data: { status: 'cancelled', cancelledAt: new Date((s.canceled_at ?? event.created) * 1000) },
+  });
+  return null;
 }
 
 interface CheckoutSessionObject {

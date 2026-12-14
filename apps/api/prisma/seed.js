@@ -607,12 +607,22 @@ const SUPPORT_TIERS = [
   { id: '00000000-0000-7000-8000-000000001807', scope: 'profile', target: 'dr1-yuki-moreau', order: 2, name: 'Mécène', priceCents: 1500, popular: false,
     perks: ['Tout le palier Atelier', 'Une petite commande chaque mois', 'Votre nom au générique de mes œuvres'] },
 ];
-// Active supporters of « Lames de Brume », each with their first month in the earnings ledger against
-// the split in force (Camille Roux 100 %), so subscriber counts and MR-5's revenue agree.
+// Supporters of « Lames de Brume » (and one of Yuki Moreau's page), each with their latest paid month in
+// the earnings ledger against the split in force (Camille Roux 100 %, Yuki 100 % on her page), so
+// subscriber counts and MR-5's revenue agree. MR-4 adds the roster's other cases: long-time supporters,
+// a renewal the bank refused (past_due, « À risque : paiement échoué »), a cancel whose paid month still
+// runs (« À risque : annulation demandée ») and one that ended ten days ago (the 30-day churn).
+// `periodEndInDays` defaults to the first month (30 - startedDaysAgo).
 const SUPPORT_SUBSCRIPTIONS = [
   { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20 },
   { id: '00000000-0000-7000-8000-000000001812', supporterSlug: 'mc1-ines-k', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 12 },
   { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
+  { id: '00000000-0000-7000-8000-000000001814', supporterSlug: 'mc1-lea-b', tierId: '00000000-0000-7000-8000-000000001804', startedDaysAgo: 426, periodEndInDays: 10 },
+  { id: '00000000-0000-7000-8000-000000001815', supporterSlug: 'mc1-noe-p', tierId: '00000000-0000-7000-8000-000000001801', startedDaysAgo: 150, periodEndInDays: 18 },
+  { id: '00000000-0000-7000-8000-000000001816', supporterSlug: 'mc1-diego-s', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 335, periodEndInDays: -1, status: 'past_due' },
+  { id: '00000000-0000-7000-8000-000000001817', supporterSlug: 'mc1-sora-t', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 270, periodEndInDays: 8, status: 'cancelled', cancelledDaysAgo: 3 },
+  { id: '00000000-0000-7000-8000-000000001818', supporterSlug: 'mc1-marta-l', tierId: '00000000-0000-7000-8000-000000001801', startedDaysAgo: 200, periodEndInDays: -10, status: 'cancelled', cancelledDaysAgo: 40 },
+  { id: '00000000-0000-7000-8000-000000001819', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001806', startedDaysAgo: 60, periodEndInDays: 25 },
 ];
 
 // MR-3 « Soutien libre »: paid one-off donations, each with its Earning against the split in force (Camille
@@ -1490,25 +1500,38 @@ async function main() {
       const data = { scope: t.scope, scopeId, name: t.name, priceCents: t.priceCents, perks: t.perks, popular: t.popular, order: t.order, deletedAt: null };
       await prisma.supportTier.upsert({ where: { id: t.id }, create: { id: t.id, ...data }, update: data });
     }
-    const work = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    // Owner of each scope (the work's project owner, a profile's account) → its version 1 split, 100 %.
     const owner = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
-    if (work && owner) {
-      const shares = [{ accountId: owner.id, pct: 100 }];
-      const split = await prisma.revenueSplit.upsert({
-        where: { scope_scopeId_version: { scope: 'project', scopeId: work.id, version: 1 } },
-        create: { scope: 'project', scopeId: work.id, version: 1, shares },
-        update: {},
-      });
-      for (const s of SUPPORT_SUBSCRIPTIONS) {
-        const supporter = await prisma.account.findUnique({ where: { profileSlug: s.supporterSlug }, select: { id: true } });
-        const tier = SUPPORT_TIERS.find((t) => t.id === s.tierId);
-        if (!supporter || !tier) continue;
-        const startedAt = inDays(-s.startedDaysAgo);
-        const data = { supporterId: supporter.id, scope: 'project', scopeId: work.id, tierId: s.tierId, status: 'active', providerRef: `sub_seed_${s.id.slice(-4)}`, startedAt, currentPeriodEnd: inDays(30 - s.startedDaysAgo) };
-        await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
-        const earning = { kind: 'subscription', scope: 'project', scopeId: work.id, amountCents: tier.priceCents, currency: 'eur', earnedAt: startedAt, subscriptionId: s.id, splitId: split.id };
-        await prisma.earning.upsert({ where: { providerRef: `in_seed_${s.id.slice(-4)}` }, create: { providerRef: `in_seed_${s.id.slice(-4)}`, ...earning }, update: {} });
+    const splits = new Map();
+    const splitOf = async (scope, scopeId, ownerId) => {
+      if (!splits.has(scopeId)) {
+        splits.set(scopeId, await prisma.revenueSplit.upsert({
+          where: { scope_scopeId_version: { scope, scopeId, version: 1 } },
+          create: { scope, scopeId, version: 1, shares: [{ accountId: ownerId, pct: 100 }] },
+          update: {},
+        }));
       }
+      return splits.get(scopeId);
+    };
+    for (const s of SUPPORT_SUBSCRIPTIONS) {
+      const supporter = await prisma.account.findUnique({ where: { profileSlug: s.supporterSlug }, select: { id: true } });
+      const tier = SUPPORT_TIERS.find((t) => t.id === s.tierId);
+      const scopeId = tier && (await scopeIdOf(tier));
+      const ownerId = tier?.scope === 'profile' ? scopeId : owner?.id;
+      if (!supporter || !tier || !scopeId || !ownerId) continue;
+      const split = await splitOf(tier.scope, scopeId, ownerId);
+      const startedAt = inDays(-s.startedDaysAgo);
+      const periodEnd = inDays(s.periodEndInDays ?? 30 - s.startedDaysAgo);
+      const data = {
+        supporterId: supporter.id, scope: tier.scope, scopeId, tierId: s.tierId, status: s.status ?? 'active',
+        providerRef: `sub_seed_${s.id.slice(-4)}`, startedAt, currentPeriodEnd: periodEnd,
+        cancelledAt: s.cancelledDaysAgo === undefined ? null : inDays(-s.cancelledDaysAgo),
+      };
+      await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
+      // The month that paid up to `periodEnd` (a refused renewal: the month before it).
+      const earnedAt = new Date(Math.max(startedAt.getTime(), periodEnd.getTime() - 30 * DAY_MS));
+      const earning = { kind: 'subscription', scope: tier.scope, scopeId, amountCents: tier.priceCents, currency: 'eur', earnedAt, subscriptionId: s.id, splitId: split.id };
+      await prisma.earning.upsert({ where: { providerRef: `in_seed_${s.id.slice(-4)}` }, create: { providerRef: `in_seed_${s.id.slice(-4)}`, ...earning }, update: {} });
     }
   }
 

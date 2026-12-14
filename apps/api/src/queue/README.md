@@ -31,6 +31,13 @@ StripeEventsProcessor
   MR-3 donations: a payment-mode `checkout.session.completed` / `async_payment_succeeded` claims the
   Donation (pending → paid) and records its Earning (kind 'donation'); `expired` / `async_payment_failed`
   mark it failed.
+  MR-4 lifecycle: `invoice.paid` also brings a past_due subscription back (never a cancelled one) and
+  only moves `currentPeriodEnd` forward; `invoice.payment_failed` for an unpaid period → past_due;
+  `customer.subscription.deleted` → cancelled. Cancel / resume / tier change are API calls to the
+  provider; the API writes the row once the provider confirmed (no `customer.subscription.updated`
+  mirror: no other writer exists).
+  MR-4 `subscription-lapse` job (same queue, every 5 min, registered by PaymentsModule with the fake
+  only): the fake never renews, so lapsed active / past_due rows are ended (cancelled).
 ```
 
 Attribution: `applyPaymentEvent` records the RevenueSplit version in force WHEN the money was earned

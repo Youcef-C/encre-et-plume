@@ -5,8 +5,15 @@ import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { applyPaymentEvent, type Notice } from '../../payments/ledger';
-import type { ProviderEvent } from '../../payments/payment-provider';
+import { paymentsSimulated, type ProviderEvent } from '../../payments/payment-provider';
 import { resolveSupportScope } from '../../payments/scope';
+import { endLapsedSubscriptions } from '../../payments/entitlement';
+
+/**
+ * MR-4: the fake provider's clock, a repeatable job on this queue (registered by PaymentsModule while the
+ * fake is in use). ponytail: a job name beats a second queue + processor for one updateMany.
+ */
+export const SUBSCRIPTION_LAPSE_JOB = 'subscription-lapse';
 
 /**
  * MR-1 / MR-3: applies a stored provider event (PaymentEvent) — the money write of CLAUDE.md « Payments are
@@ -25,7 +32,16 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     private readonly notifications: NotificationsService,
   ) {}
 
-  async process({ eventId }: StripeEventJob, _job: Job): Promise<void> {
+  async process(data: StripeEventJob, job: Job): Promise<void> {
+    if (job?.name === SUBSCRIPTION_LAPSE_JOB) {
+      // A real provider ends subscriptions with its own events; a repeatable left over from a fake era is inert.
+      if (paymentsSimulated()) {
+        const ended = await endLapsedSubscriptions(this.prisma);
+        if (ended) this.logger.log(`subscription-lapse: ended=${ended}`);
+      }
+      return;
+    }
+    const { eventId } = data;
     const notice = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.paymentEvent.updateMany({ where: { eventId, processedAt: null }, data: { processedAt: new Date() } });
       if (claimed.count === 0) return null; // already applied

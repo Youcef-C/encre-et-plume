@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Inject, Module, OnModuleInit } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,10 +19,16 @@ import { SubscriptionsController } from './subscriptions.controller';
 import { WebhooksController } from './webhooks.controller';
 import { DonationsService } from './donations.service';
 import { DonationsController } from './donations.controller';
+import { SubscribersService } from './subscribers.service';
+import { SubscribersController } from './subscribers.controller';
+import { QueueService } from '../queue/queue.service';
+import { SUBSCRIPTION_LAPSE_JOB } from '../queue/processors/stripe-events.processor';
+import type { PaymentProvider } from './payment-provider';
 
 /**
- * MR-1 payments: support tiers, subscriptions, the provider seam and the webhook; MR-2 goals; MR-3 donations. The money write
- * itself is the `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
+ * MR-1 payments: support tiers, subscriptions, the provider seam and the webhook; MR-2 goals; MR-3 donations;
+ * MR-4 subscriptions management (« Mes abonnements », the owner's roster). The money write itself is the
+ * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
  * QueueService comes from the @Global QueueModule.
  */
 @Module({
@@ -31,7 +37,7 @@ import { DonationsController } from './donations.controller';
     BlocksModule, // MC-10 visibility gate on support pages / subscribing
     MessagingModule, // MR-3: « Remercier » is an MC-9 direct message
   ],
-  controllers: [TiersController, GoalsController, SubscriptionsController, DonationsController, WebhooksController],
+  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     PaymentEventsService,
@@ -39,6 +45,7 @@ import { DonationsController } from './donations.controller';
     GoalsService,
     SubscriptionsService,
     DonationsService,
+    SubscribersService,
     PrismaService,
     RedisService,
     SessionGuard,
@@ -46,4 +53,24 @@ import { DonationsController } from './donations.controller';
     AgeGateService, // DR-10 visibility gate (18+ works)
   ],
 })
-export class PaymentsModule {}
+export class PaymentsModule implements OnModuleInit {
+  constructor(
+    private readonly queue: QueueService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+  ) {}
+
+  /**
+   * MR-4: the fake provider never renews nor ends a subscription, so its clock is a repeatable job that
+   * ends the lapsed ones (BullMQ dedupes the repeatable, API and worker both register it). A real
+   * provider's own events do that instead.
+   */
+  async onModuleInit(): Promise<void> {
+    if (!this.provider.simulated) return;
+    try {
+      await this.queue.schedule('stripe-events', SUBSCRIPTION_LAPSE_JOB, {}, { pattern: '*/5 * * * *' });
+    } catch {
+      // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy end on the
+      // supporter's own reads and new checkouts still applies.
+    }
+  }
+}

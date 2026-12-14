@@ -1,4 +1,4 @@
-import { ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 
@@ -41,6 +41,21 @@ export interface DonationCheckoutInput {
   cancelUrl: string;
 }
 
+/** MR-4: move a running subscription to another tier's monthly price. */
+export interface TierChangeInput {
+  providerRef: string; // the provider's subscription id
+  subscriptionId: string;
+  tierId: string;
+  amountCents: number; // the new monthly price
+  label: string;
+  /**
+   * Upgrade: the difference for the rest of the paid period is invoiced and charged NOW (or nothing
+   * changes: a refused card is a 402). Downgrade: no proration at all, the paid period is neither refunded
+   * nor credited and the next renewal bills the new price.
+   */
+  prorate: boolean;
+}
+
 export interface PaymentProvider {
   /** The local fake: no money moves. */
   readonly simulated: boolean;
@@ -53,6 +68,12 @@ export interface PaymentProvider {
    * Already expired: fine. Already PAID: a ConflictException, the payment is on its way.
    */
   expireCheckout(sessionId: string): Promise<void>;
+  /** MR-4: stop renewing at the end of the paid period (access runs on), or end it now (nothing paid left). */
+  cancelSubscription(providerRef: string, opts: { atPeriodEnd: boolean }): Promise<void>;
+  /** MR-4: undo a cancel at the period end, while that period still runs. */
+  resumeSubscription(providerRef: string): Promise<void>;
+  /** MR-4: the tier change (see TierChangeInput.prorate); the upgrade's charge comes back as `invoice.paid`. */
+  changeSubscriptionTier(input: TierChangeInput): Promise<void>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
   /** Fake only: signs a payload the way the provider does, so it can enter the real webhook path. */
@@ -112,6 +133,34 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
       if (session.status === 'complete') throw paymentInFlight();
       if (session.status === 'open') await stripe.checkout.sessions.expire(sessionId);
     },
+    async cancelSubscription(ref, { atPeriodEnd }) {
+      if (atPeriodEnd) await stripe.subscriptions.update(ref, { cancel_at_period_end: true });
+      else await stripe.subscriptions.cancel(ref);
+    },
+    async resumeSubscription(ref) {
+      await stripe.subscriptions.update(ref, { cancel_at_period_end: false });
+    },
+    async changeSubscriptionTier(i) {
+      // Our checkouts hold one item, priced inline on a product of its own: swap the price on that item.
+      const sub = await stripe.subscriptions.retrieve(i.providerRef);
+      const item = sub.items.data[0];
+      const product = typeof item.price.product === 'string' ? item.price.product : item.price.product.id;
+      try {
+        await stripe.subscriptions.update(i.providerRef, {
+          items: [{ id: item.id, price_data: { currency: 'eur', product, unit_amount: i.amountCents, recurring: { interval: 'month' } } }],
+          // Copied onto every later invoice: the next renewal (and this upgrade's charge) carry the new tier.
+          metadata: { subscriptionId: i.subscriptionId, tierId: i.tierId },
+          proration_behavior: i.prorate ? 'always_invoice' : 'none',
+          payment_behavior: 'error_if_incomplete',
+        });
+      } catch (e) {
+        if ((e as { type?: string }).type === 'StripeCardError') {
+          throw new HttpException('Le paiement du complément a été refusé : votre palier ne change pas.', HttpStatus.PAYMENT_REQUIRED);
+        }
+        throw e;
+      }
+      await stripe.products.update(product, { name: i.label }); // the invoices name the tier now paid for
+    },
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', webhookSecret) as unknown as ProviderEvent,
     signEvent: () => {
       throw new Error('only the simulated provider signs events');
@@ -150,6 +199,11 @@ function simulatedProvider(env: Env): PaymentProvider {
     // Nothing to close here: the simulated confirm pays only the row's CURRENT checkoutRef, so replacing
     // it on the row is what retires the old « paiement simulé » page.
     expireCheckout: async () => undefined,
+    // MR-4: the fake keeps no subscription of its own, the row is the record. The charge an upgrade
+    // triggers is sent by SubscriptionsService (like paySimulated); the end of a period by the lapse job.
+    cancelSubscription: async () => undefined,
+    resumeSubscription: async () => undefined,
+    changeSubscriptionTier: async () => undefined,
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
     signEvent: (payload) => stripe.webhooks.generateTestHeaderString({ payload, secret }),
   };
@@ -164,10 +218,16 @@ function unavailableProvider(): PaymentProvider {
     createSubscriptionCheckout: async () => off(),
     createDonationCheckout: async () => off(),
     expireCheckout: async () => off(),
+    cancelSubscription: async () => off(),
+    resumeSubscription: async () => off(),
+    changeSubscriptionTier: async () => off(),
     verifyEvent: off,
     signEvent: off,
   };
 }
+
+/** The local fake is in use: no key, and never in production. */
+export const paymentsSimulated = (env: Env = process.env) => !env['STRIPE_SECRET_KEY'] && env['NODE_ENV'] !== 'production';
 
 export function createPaymentProvider(env: Env = process.env): PaymentProvider {
   const key = env['STRIPE_SECRET_KEY'];
@@ -176,5 +236,5 @@ export function createPaymentProvider(env: Env = process.env): PaymentProvider {
     if (!secret) throw new Error('STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is set');
     return stripeProvider(new Stripe(key), secret);
   }
-  return env['NODE_ENV'] === 'production' ? unavailableProvider() : simulatedProvider(env);
+  return paymentsSimulated(env) ? simulatedProvider(env) : unavailableProvider();
 }
