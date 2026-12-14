@@ -294,8 +294,11 @@ export class AssetsService {
     media: MediaRow,
     note?: string,
   ): Promise<AssetItem> {
-    const nextVersion = asset.currentVersion + 1;
-    await this.prisma.$transaction(async (tx) => {
+    const nextVersion = await this.prisma.$transaction(async (tx) => {
+      // max + 1, never currentVersion + 1: deleting the head repoints currentVersion, and a reused number
+      // would make Correction.filedAgainstVersion point at unrelated content (the past is never rewritten).
+      const max = await tx.assetVersion.aggregate({ where: { assetId: asset.id }, _max: { version: true } });
+      const nextVersion = Math.max(max._max.version ?? 0, asset.currentVersion) + 1;
       await tx.assetVersion.create({
         data: { assetId: asset.id, version: nextVersion, mediaId: media.id, size: media.size, note: note ?? null, authorId: accountId },
       });
@@ -303,6 +306,7 @@ export class AssetsService {
         where: { id: asset.id },
         data: { currentVersion: nextVersion, mediaId: media.id, size: media.size },
       });
+      return nextVersion;
     });
     // CS-5 B5: a new version lands → notify authors of this file's open corrections (never throws).
     await this.corrections?.notifyNewVersion(asset.id, accountId);
@@ -368,13 +372,17 @@ export class AssetsService {
     if (row.authorId !== accountId && !canManageProject(asset.project as never, accountId)) {
       throw new ForbiddenException('Seuls l’auteur de la version et les responsables du projet peuvent la supprimer.');
     }
-    // 5F — same rule as a whole-file delete: a published reader planche may still display this file.
-    const media = await this.prisma.media.findMany({ where: { id: row.mediaId }, select: { bucketKey: true, variants: true } });
-    const keys = media.flatMap((m) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)]).filter(Boolean);
-    if (keys.length > 0 && (await this.prisma.planche.count({ where: { image: { in: keys } } })) > 0) {
-      throw new ConflictException('Cette version illustre un chapitre publié : elle ne peut pas être supprimée.');
-    }
     const blobStillUsed = await this.prisma.$transaction(async (tx) => {
+      // A correction still open against this number would silently point at nothing: refuse, the past stays readable.
+      if ((await tx.correction.count({ where: { assetId, filedAgainstVersion: version, ...OPEN_CORRECTION_STATUS } })) > 0) {
+        throw new ConflictException('Des corrections ouvertes portent sur cette version : elle ne peut pas être supprimée.');
+      }
+      // 5F — same rule as a whole-file delete, inside the transaction so a publish cannot slip in between.
+      const media = await tx.media.findMany({ where: { id: row.mediaId }, select: { bucketKey: true, variants: true } });
+      const keys = media.flatMap((m) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)]).filter(Boolean);
+      if (keys.length > 0 && (await tx.planche.count({ where: { image: { in: keys } } })) > 0) {
+        throw new ConflictException('Cette version illustre un chapitre publié : elle ne peut pas être supprimée.');
+      }
       if ((await tx.assetVersion.count({ where: { assetId } })) <= 1) throw new ConflictException('Impossible de supprimer la seule version du fichier.');
       const rest = await tx.assetVersion.findMany({ where: { assetId, version: { not: version } }, orderBy: { version: 'asc' }, select: { version: true, mediaId: true, size: true } });
       if (version === asset.currentVersion) {

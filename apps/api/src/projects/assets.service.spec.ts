@@ -72,6 +72,7 @@ describe('AssetsService', () => {
         create: jest.fn().mockResolvedValue({}),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
+        aggregate: jest.fn().mockResolvedValue({ _max: { version: null } }), // falls back to currentVersion
       },
       assetPageLink: {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -739,6 +740,7 @@ describe('AssetsService', () => {
       prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me'), row(3)]); // remaining after the delete
       prisma.assetVersion.count = jest.fn().mockResolvedValue(3);
       prisma.assetVersion.delete = jest.fn().mockResolvedValue({});
+      prisma.correction = { count: jest.fn().mockResolvedValue(0) };
       prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'media-2', bucketKey: 'k2', variants: null })]);
     });
 
@@ -788,6 +790,25 @@ describe('AssetsService', () => {
       prisma.planche.count.mockResolvedValue(1);
       await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(ConflictException);
       expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('409 while an open correction was filed against that version, nothing deleted', async () => {
+      prisma.correction.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toThrow(/corrections ouvertes/);
+      expect(prisma.correction.count).toHaveBeenCalledWith({ where: { assetId: 'asset-1', filedAgainstVersion: 2, status: { not: 'corrige' } } });
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('a version number is never reused: after deleting the head, the next upload is max + 1', async () => {
+      // v3 (head) was deleted and the head repointed to v2; the chain now holds v1, v2 but v3 was filed against.
+      prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ currentVersion: 2 }), project: PROJECT() });
+      prisma.assetVersion.aggregate.mockResolvedValue({ _max: { version: 4 } }); // v4 still exists
+      prisma.asset.findFirst.mockResolvedValue(ASSET({ currentVersion: 2 }));
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-new' }));
+      await service.addVersion('acc-me', 'proj', 'asset-1', { mediaId: 'media-new' } as never);
+      const created = prisma.assetVersion.create.mock.calls.at(-1)[0].data.version;
+      expect(created).toBe(5);
+      expect(created).not.toBe(2 + 1);
     });
 
     it('never serves a soft-deleted project’s asset (404)', async () => {

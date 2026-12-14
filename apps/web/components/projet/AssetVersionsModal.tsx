@@ -161,66 +161,66 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
             <div style={{ fontSize: 14, color: 'var(--ink2)' }}>Chargement…</div>
           ) : (
             <>
-            {comparable && versions.length < 2 && (
-              <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 10 }}>Une seule version : rien à comparer.</div>
-            )}
-            {deleteError && (
-              <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
-                {deleteError}
-              </div>
-            )}
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {versions.map((v, i) => (
-                <li
-                  key={v.version}
-                  style={{ display: 'flex', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}
-                >
-                  <span style={versionBadge}>v{v.version}</span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, color: 'var(--ink)' }}>{v.note || 'Sans note'}</div>
-                    <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
-                      <Parts items={[v.authorName, dateFr(v.createdAt)]} />
+              {comparable && versions.length < 2 && (
+                <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 10 }}>Une seule version : rien à comparer.</div>
+              )}
+              {deleteError && (
+                <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
+                  {deleteError}
+                </div>
+              )}
+              <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {versions.map((v, i) => (
+                  <li
+                    key={v.version}
+                    style={{ display: 'flex', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}
+                  >
+                    <span style={versionBadge}>v{v.version}</span>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontSize: 13, color: 'var(--ink)' }}>{v.note || 'Sans note'}</div>
+                      <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
+                        <Parts items={[v.authorName, dateFr(v.createdAt)]} />
+                      </div>
                     </div>
-                  </div>
-                  {v.active ? (
-                    <span style={activeBadge}>Version active</span>
-                  ) : !readOnly ? (
-                    <button
-                      type="button"
-                      onClick={() => void makeActive(v.version)}
-                      disabled={switching !== null}
-                      aria-label={`Rendre active la version ${v.version}`}
-                      className="ep-btn-secondary"
-                      style={makeActiveBtn}
-                    >
-                      {switching === v.version ? 'Activation…' : 'Rendre active'}
-                    </button>
-                  ) : null}
-                  {comparable && versions[i + 1] && (
-                    <button
-                      type="button"
-                      onClick={() => setComparing(v.version)}
-                      aria-label={`Comparer la version ${v.version} avec la précédente`}
-                      className="ep-btn-secondary"
-                      style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44 }}
-                    >
-                      <CompareIcon size={14} /> Comparer
-                    </button>
-                  )}
-                  {canDelete(v) && (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDelete(v.version)}
-                      aria-label={`Supprimer la version ${v.version}`}
-                      className="ep-btn-danger-outline"
-                      style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center' }}
-                    >
-                      <TrashIcon size={14} />
-                    </button>
-                  )}
-                </li>
-              ))}
-            </ul>
+                    {v.active ? (
+                      <span style={activeBadge}>Version active</span>
+                    ) : !readOnly ? (
+                      <button
+                        type="button"
+                        onClick={() => void makeActive(v.version)}
+                        disabled={switching !== null}
+                        aria-label={`Rendre active la version ${v.version}`}
+                        className="ep-btn-secondary"
+                        style={makeActiveBtn}
+                      >
+                        {switching === v.version ? 'Activation…' : 'Rendre active'}
+                      </button>
+                    ) : null}
+                    {comparable && versions[i + 1] && (
+                      <button
+                        type="button"
+                        onClick={() => setComparing(v.version)}
+                        aria-label={`Comparer la version ${v.version} avec la précédente`}
+                        className="ep-btn-secondary"
+                        style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44 }}
+                      >
+                        <CompareIcon size={14} /> Comparer
+                      </button>
+                    )}
+                    {canDelete(v) && (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(v.version)}
+                        aria-label={`Supprimer la version ${v.version}`}
+                        className="ep-btn-danger-outline"
+                        style={{ ...makeActiveBtn, display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44, justifyContent: 'center' }}
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </>
           )}
         </div>
