@@ -62,6 +62,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         // accountId = null are aggregate-only and belong to nobody, so they are not exportable.
         this.prisma.event.findMany({ where: { accountId }, orderBy: { at: 'desc' } }),
       ]);
+      const more = await this.gatherSinceF14(accountId);
 
       // account.json — never include passwordHash
       const accountData = {
@@ -93,9 +94,22 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  media-manifest.json : métadonnées des médias (pas les fichiers bruts)',
         '  support-tickets.json : messages au support',
         '  events.json : évènements de mesure d\'audience associés à votre compte',
+        '  comments.json : vos commentaires',
+        '  reviews.json : vos avis',
+        '  reports.json : vos signalements et leur issue',
+        '  follows.json : les profils que vous suivez',
+        '  release-follows.json : les œuvres dont vous suivez les sorties',
+        '  shortlist.json : votre liste de talents (Espace édition)',
+        '  contracts.json : les propositions de contrat dont vous êtes partie, avec leur historique',
+        '  subscriptions.json : vos abonnements de soutien (montants, dates)',
+        '  donations.json : vos dons (montants, dates, message)',
+        '  earnings.json : les revenus reçus, avec votre part en vigueur à la date du gain',
+        '  contest-entries.json : vos participations aux concours',
+        '  contest-votes.json : vos votes aux concours',
+        '  moderation.json : les décisions de modération sur vos contenus',
         '',
-        // seam: future files (works, chapters, comments, reviews, messages, subscriptions,
-        // donations, action-log) added as their epics land — no placeholders emitted.
+        // seam: future files (works, chapters, messages, action-log, AD-6 sanctions) added as their
+        // epics land — no placeholders emitted.
       ].join('\n');
 
       // ── Build zip ─────────────────────────────────────────────────────────
@@ -108,6 +122,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       zip.file('media-manifest.json', JSON.stringify(mediaManifest, null, 2));
       zip.file('support-tickets.json', JSON.stringify(supportTickets, null, 2)); // F-21
       zip.file('events.json', JSON.stringify(events, null, 2)); // F-23
+      for (const [file, rows] of Object.entries(more)) zip.file(file, JSON.stringify(rows, null, 2));
       zip.file('README.txt', README);
 
       const buffer = await zip.generateAsync({ type: 'nodebuffer' });
@@ -144,5 +159,79 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       });
       throw err; // rethrow so WorkerRunner dead-letters on final attempt
     }
+  }
+
+  /**
+   * RGPD follow-up (2026-12-14): the personal data that landed after F-14, one file each. Own rows only,
+   * and never a third party's identity beyond an id (no staff actor, no other member's revenue share).
+   * ponytail: unpaged findMany like the files above; a background job, page it if one account's rows
+   * outgrow the worker's memory.
+   */
+  private async gatherSinceF14(accountId: string): Promise<Record<string, unknown[]>> {
+    const p = this.prisma;
+    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation] =
+      await Promise.all([
+        p.comment.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, parentId: true, body: true, status: true, createdAt: true } }),
+        p.review.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, workId: true, storyRating: true, artRating: true, text: true, status: true, createdAt: true, updatedAt: true } }),
+        // Its own notices and their outcome; not the staff snapshot (another person's name / text) nor the staff note.
+        p.report.findMany({ where: { reporterId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, reason: true, details: true, status: true, createdAt: true, resolvedAt: true, resolutionAction: true } }),
+        p.follow.findMany({ where: { followerId: accountId }, orderBy: { createdAt: 'desc' }, select: { creatorId: true, createdAt: true } }),
+        p.releaseFollow.findMany({ where: { accountId }, orderBy: { createdAt: 'desc' }, select: { workId: true, createdAt: true } }),
+        // PE-3: the list it keeps as an editor. Being on someone's shortlist is never exposed to the talent.
+        p.shortlistEntry.findMany({ where: { editorId: accountId }, orderBy: { addedAt: 'desc' }, select: { talentId: true, addedAt: true } }),
+        p.contractProposal.findMany({
+          where: { OR: [{ editorId: accountId }, { talentId: accountId }] },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true, editorId: true, talentId: true, houseName: true, scope: true, contractType: true, amountCents: true, royaltyBps: true,
+            currency: true, message: true, status: true, createdAt: true, signedAt: true,
+            events: { orderBy: { at: 'asc' }, select: { status: true, actorId: true, at: true } },
+          },
+        }),
+        // Money: amounts and dates (card data never reaches us), no provider references.
+        p.subscription.findMany({ where: { supporterId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, scope: true, scopeId: true, status: true, startedAt: true, currentPeriodEnd: true, createdAt: true, tier: { select: { name: true, priceCents: true } } } }),
+        p.donation.findMany({ where: { donorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, scope: true, scopeId: true, amountCents: true, message: true, status: true, paidAt: true, thankedAt: true, createdAt: true } }),
+        // Received = it holds a share in the split version the earning was recorded under (never the live split).
+        p.earning.findMany({
+          where: { split: { shares: { array_contains: [{ accountId }] } } },
+          orderBy: { earnedAt: 'desc' },
+          select: { id: true, kind: true, scope: true, scopeId: true, amountCents: true, currency: true, earnedAt: true, split: { select: { version: true, shares: true } } },
+        }),
+        p.contestEntry.findMany({ where: { participantId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, contestId: true, workId: true, illustrationId: true, accepted: true, rank: true, scores: true, createdAt: true, contest: { select: { resultsPublishedAt: true } } } }),
+        p.contestVote.findMany({ where: { voterId: accountId }, orderBy: { createdAt: 'desc' }, select: { entryId: true, createdAt: true, entry: { select: { contestId: true } } } }),
+        // AD-4 / AD-5 decisions about its comments, reviews, credited works and illustrations; the staff actor stays out.
+        p.$queryRaw<unknown[]>`
+          SELECT m."targetType", m."targetId", m."action", m."note", m."createdAt" FROM "ModerationAction" m
+          WHERE (m."targetType" = 'comment' AND m."targetId" IN (SELECT id FROM "Comment" WHERE "authorId" = ${accountId}::uuid))
+             OR (m."targetType" = 'review' AND m."targetId" IN (SELECT id FROM "Review" WHERE "authorId" = ${accountId}::uuid))
+             OR (m."targetType" = 'work' AND m."targetId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid))
+             OR (m."targetType" = 'illustration' AND m."targetId" IN (SELECT id FROM "Illustration" WHERE "artistId" = ${accountId}::uuid))
+          ORDER BY m."createdAt" DESC`,
+      ]);
+
+    return {
+      'comments.json': comments,
+      'reviews.json': reviews,
+      'reports.json': reports,
+      'follows.json': follows,
+      'release-follows.json': releaseFollows,
+      'shortlist.json': shortlist,
+      'contracts.json': contracts,
+      'subscriptions.json': subscriptions,
+      'donations.json': donations,
+      'earnings.json': earnings.map(({ split, ...e }) => ({
+        ...e,
+        splitVersion: split.version,
+        sharePct: (split.shares as { accountId: string; pct: number }[]).find((s) => s.accountId === accountId)?.pct ?? 0,
+      })),
+      // AD-9: rank and scores are its own only once the results are public.
+      'contest-entries.json': entries.map(({ contest, rank, scores, ...e }) => ({
+        ...e,
+        rank: contest.resultsPublishedAt ? rank : null,
+        scores: contest.resultsPublishedAt ? scores : null,
+      })),
+      'contest-votes.json': votes.map((v) => ({ entryId: v.entryId, contestId: v.entry.contestId, createdAt: v.createdAt })),
+      'moderation.json': moderation,
+    };
   }
 }
