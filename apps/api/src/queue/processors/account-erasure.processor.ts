@@ -69,6 +69,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
+    // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
@@ -82,11 +83,14 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // 3. Profile
       await p.profile.deleteMany({ where: { accountId } });
 
-      // 4. Notifications: delete received (purge), null sent (anonymize)
+      // 4. Notifications: delete received (purge); sent ones keep their slot in the other person's inbox,
+      //    anonymised. The stored text bakes the sender's name (« X vous a fait un don de 5 € », « X a
+      //    laissé un avis… », replies, contracts, invitations, CS-16): it goes too, and the web falls back
+      //    to the per-type label with no name (notificationLabel → « Quelqu'un … »).
       await p.notification.deleteMany({ where: { recipientId: accountId } });
       await p.notification.updateMany({
         where: { sourceUserId: accountId },
-        data: { sourceUserId: null },
+        data: { sourceUserId: null, message: null },
       });
 
       // 5. Media rows (S3 bytes already deleted above)
@@ -104,11 +108,94 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // already unidentifiable once accountId is null (the daily salt killed the visitorId link).
       await p.event.updateMany({ where: { accountId }, data: { accountId: null } });
 
-      // 7. Tokens
+      // 7. Tokens and credentials (F-18: the TOTP secret, and a pending new e-mail address)
       await p.emailVerificationToken.deleteMany({ where: { accountId } });
       await p.passwordResetToken.deleteMany({ where: { accountId } });
+      await p.twoFactorCredential.deleteMany({ where: { accountId } });
+      await p.emailChangeToken.deleteMany({ where: { accountId } });
 
-      // 7. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
+      // 8. RGPD follow-up (2026-12-14): personal data that landed after F-14. Model → action → reason.
+      //    Rule of thumb: what others or the law rely on is KEPT and dissociated (actor null, the
+      //    tombstone id, the personal free text erased); a personal relation with no remaining purpose
+      //    is DELETED; money and credits are never touched (CLAUDE.md « never rewrites the past »).
+
+      // Comment (PUB-2) → KEEP, body erased. Reads already drop a tombstoned author's comments; the row
+      //   stays because others' replies hang off it (parentId CASCADE would delete them) and reports /
+      //   moderation audit point at it. The body is the person's free text with no remaining purpose.
+      // CommentHeart → KEEP. Feeds the denormalised Comment.heartCount on other people's comments; tied
+      //   to the tombstone id it identifies nobody, deleting it would rewrite those counts.
+      await p.comment.updateMany({ where: { authorId: accountId }, data: { body: '' } });
+      // Review (PUB-3) → KEEP, authorName tombstoned, text erased. Same reasons (reads and rating
+      //   aggregates already exclude a tombstoned author; reports / moderation audit point at it).
+      await p.review.updateMany({ where: { authorId: accountId }, data: { authorName: ANONYMIZED_DISPLAY_NAME, text: '' } });
+      // Illustration.artistName (DR-5), ProjectCall.authorName (MC-4) → denormalised copies of the
+      //   display name follow the tombstone. The credit (artistId) is KEPT: droit de paternité, CPI L121-1.
+      await p.illustration.updateMany({ where: { artistId: accountId }, data: { artistName: ANONYMIZED_DISPLAY_NAME } });
+      await p.projectCall.updateMany({ where: { authorId: accountId }, data: { authorName: ANONYMIZED_DISPLAY_NAME } });
+
+      // Report it filed (PUB-6) → KEEP, reporter dissociated, details erased. The report is about someone
+      //   else's content and the moderation record outlives the reporter (DSA art. 16-17); its free text
+      //   is its own. Staff still judge the target itself.
+      await p.report.updateMany({ where: { reporterId: accountId }, data: { reporterId: null, details: null } });
+      // Report ABOUT its content (AD-2 staff snapshot) → KEEP, the snapshot loses its name, its old
+      //   profile path and the excerpt of its (now erased) comment / review. A work's snapshot lists up to
+      //   two credited names: only its own is replaced. One statement, keyed by its content.
+      // ponytail: array_replace on ', ' — a display name that itself contains ', ' is left as is.
+      const name = row['displayName'] as string;
+      await p.$executeRaw`
+        UPDATE "Report" SET
+          "targetOwnerName" = CASE
+            WHEN "targetType" = 'work' THEN array_to_string(array_replace(string_to_array("targetOwnerName", ', '), ${name}, ${ANONYMIZED_DISPLAY_NAME}), ', ')
+            WHEN "targetType" = 'profile' THEN "targetOwnerName"
+            ELSE ${ANONYMIZED_DISPLAY_NAME} END,
+          "targetTitle" = CASE "targetType"
+            WHEN 'profile' THEN ${ANONYMIZED_DISPLAY_NAME}
+            WHEN 'comment' THEN NULL
+            WHEN 'review' THEN NULL
+            ELSE "targetTitle" END,
+          "targetPath" = CASE WHEN "targetType" = 'profile' THEN NULL ELSE "targetPath" END
+        WHERE ("targetType" = 'profile' AND "targetId" = ${accountId}::uuid)
+           OR ("targetType" = 'comment' AND "targetId" IN (SELECT id FROM "Comment" WHERE "authorId" = ${accountId}::uuid))
+           OR ("targetType" = 'review' AND "targetId" IN (SELECT id FROM "Review" WHERE "authorId" = ${accountId}::uuid))
+           OR ("targetType" = 'work' AND "targetId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid))
+           OR ("targetType" = 'illustration' AND "targetId" IN (SELECT id FROM "Illustration" WHERE "artistId" = ${accountId}::uuid))`;
+
+      // Audit rows where it ACTED (staff) → KEEP, actor id set null: the record of what happened stays,
+      //   append-only, without the person. ModerationAction.actorWasStaff keeps the staff lock without it.
+      //   Decisions ABOUT its content (ModerationAction by staff) are untouched: the moderation record.
+      await p.report.updateMany({ where: { resolvedById: accountId }, data: { resolvedById: null } });
+      await p.reportAction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      await p.moderationAction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      await p.comment.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
+      await p.review.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
+      await p.roleChangeAudit.updateMany({ where: { changedBy: accountId }, data: { changedBy: null } });
+      await p.editorVerificationRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
+
+      // Follow (PUB-4), both directions → DELETE. A personal relation with no remaining purpose; follower
+      //   lists and counts already ignore a tombstone.
+      await p.follow.deleteMany({ where: { OR: [{ followerId: accountId }, { creatorId: accountId }] } });
+      // ReleaseFollow (DR-15) → DELETE. A personal subscription to release notices.
+      await p.releaseFollow.deleteMany({ where: { accountId } });
+      // ShortlistEntry (PE-3), both directions → DELETE. Its own private list as an editor; as a talent,
+      //   data about it on an editor's list it can no longer be contacted from.
+      await p.shortlistEntry.deleteMany({ where: { OR: [{ editorId: accountId }, { talentId: accountId }] } });
+
+      // ContestVote (PUB-7) → DELETE. A personal choice; tallies already exclude a tombstoned voter.
+      await p.contestVote.deleteMany({ where: { voterId: accountId } });
+      // ContestEntry → DELETE while the results are unpublished (a withdrawal: frees the work for a
+      //   co-creator, its votes and jury notes cascade); KEEP once published (the ranking is a public
+      //   record others rely on; public reads already hide a tombstoned participant).
+      await p.contestEntry.deleteMany({ where: { participantId: accountId, contest: { resultsPublishedAt: null } } });
+
+      // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
+      //   the message is personal free text and goes.
+      await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
+      // Subscription (MR-1), Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
+      //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
+      //   which names the tombstone id. Cancelling an active subscription at the PSP is MR-4's seam.
+      // ContractProposal / ContractEvent (PE-4) → KEEP untouched (see the checklist above).
+
+      // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)
       await p.account.update({
         where: { id: accountId },
@@ -118,6 +205,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
           profileSlug: `deleted-${accountId}`,
           passwordHash: tombstoneHash,
           avatar: null,
+          birthdate: null, // DR-10 PII: no purpose once the account is gone
           deletedAt: (row['deletedAt'] as Date | null) ?? new Date(),
         },
       });
