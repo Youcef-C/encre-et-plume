@@ -255,6 +255,9 @@ export default function EspaceEditeurClient() {
           <Link href="/espace-editeur/tendances" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
             Tendances
           </Link>
+          <Link href="/espace-editeur/concours" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
+            Concours
+          </Link>
           <Link href="/espace-editeur/contrats" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '9px 13px', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center' }}>
             Contrats
           </Link>

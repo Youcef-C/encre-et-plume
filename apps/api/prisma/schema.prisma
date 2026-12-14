@@ -182,6 +182,7 @@ model Account {
   contestEntries             ContestEntry[]            @relation("ContestParticipant") // PUB-7
   contestVotes               ContestVote[]             @relation("ContestVoter") // PUB-7
   organizedContests          Contest[]                 @relation("ContestOrganizer") // PUB-7 / PE-6
+  contestAudits              ContestEntryAudit[]       @relation("ContestAuditActor")
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -1101,10 +1102,41 @@ model Contest {
   publicVoting       Boolean        @default(false)
   publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
   entries            ContestEntry[]
+  // ── PE-6: the organizer's brief ──
+  contentTypes    String[]  @default([])
+  lengthTypes     String[]  @default([])
+  genres          String[]  @default([])
+  level           String    @default("ouvert")
+  participation   String    @default("solo")
+  maxTeamSize     Int?
+  startAt         DateTime?
+  resultsAt       DateTime?
+  winnerCount     Int       @default(1)
+  judgingCriteria String[]  @default([])
+  scoreScale      Int       @default(10)
+  audit           ContestEntryAudit[]
 
   @@index([active])
   @@index([organizerId])
+}
+
+// PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
+model ContestEntryAudit {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  contestId String   @db.Uuid
+  contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  entryId   String?  @db.Uuid // null = a decision on the whole contest (results published)
+  actorId   String   @db.Uuid
+  actor     Account  @relation("ContestAuditActor", fields: [actorId], references: [id])
+  action    String
+  detail    Json?
+  createdAt DateTime @default(now())
+
+  @@index([contestId, createdAt])
+  @@index([entryId])
+  @@index([actorId])
 }
 
 // One entry per participant per contest; the submission is a published work OR illustration.
@@ -1119,7 +1151,7 @@ model ContestEntry {
   illustrationId String?               @db.Uuid
   illustration   Illustration?         @relation(fields: [illustrationId], references: [id], onDelete: Cascade)
   accepted       Boolean               @default(true) // AD-9 can reject an entry
-  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set
+  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set. PE-6 migration: partial UNIQUE (contestId, rank) WHERE rank IS NOT NULL (not expressible here)
   scores         Json? // AD-9: { criterion: score }, same rule
   createdAt      DateTime              @default(now())
   votes          ContestVote[]

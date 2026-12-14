@@ -52,6 +52,29 @@ function makePrisma() {
     media: { findMany: jest.fn().mockResolvedValue([]) },
     supportTicket: { findMany: jest.fn().mockResolvedValue([{ id: 'tkt-1', category: 'general' }]) }, // F-21
     event: { findMany: jest.fn().mockResolvedValue([{ id: 'ev-1', kind: 'visit', at: new Date('2026-08-25'), path: '/' }]) }, // F-23
+    // RGPD follow-up (2026-12-14): models that landed after F-14
+    comment: { findMany: jest.fn().mockResolvedValue([{ id: 'c-1', body: 'Superbe planche' }]) },
+    review: { findMany: jest.fn().mockResolvedValue([]) },
+    report: { findMany: jest.fn().mockResolvedValue([]) },
+    follow: { findMany: jest.fn().mockResolvedValue([]) },
+    releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
+    shortlistEntry: { findMany: jest.fn().mockResolvedValue([]) },
+    contractProposal: { findMany: jest.fn().mockResolvedValue([]) },
+    subscription: { findMany: jest.fn().mockResolvedValue([]) },
+    donation: { findMany: jest.fn().mockResolvedValue([]) },
+    earning: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'e-1', amountCents: 1000, split: { version: 3, shares: [{ accountId: 'acc-2', pct: 40 }, { accountId: ACCOUNT_ID, pct: 60 }] } },
+      ]),
+    },
+    contestEntry: {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 'ce-open', rank: 2, scores: { dessin: 8 }, contest: { resultsPublishedAt: null } },
+        { id: 'ce-done', rank: 1, scores: { dessin: 9 }, contest: { resultsPublishedAt: new Date('2026-11-01') } },
+      ]),
+    },
+    contestVote: { findMany: jest.fn().mockResolvedValue([{ entryId: 'ce-x', createdAt: new Date('2026-10-01'), entry: { contestId: 'k-1' } }]) },
+    $queryRaw: jest.fn().mockResolvedValue([{ targetType: 'comment', targetId: 'c-1', action: 'hide' }]),
   };
 }
 
@@ -219,5 +242,47 @@ describe('DataExportProcessor', () => {
 
     const readme = await zip.files['README.txt']!.async('string');
     expect(readme).toContain('events.json');
+  });
+
+  // ── RGPD follow-up (2026-12-14): the data that landed after F-14 ────────────
+  // rgpd.integration.spec.ts proves the queries on Postgres; this pins the shaping when the DB is absent.
+
+  const archived = async () => {
+    await processor.process({ accountId: ACCOUNT_ID, exportId: EXPORT_ID }, {} as never);
+    const [, buffer] = media.createPrivateArchive.mock.calls[0] as [string, Buffer, string];
+    return JSZip.loadAsync(buffer);
+  };
+  const json = async (zip: JSZip, file: string) => JSON.parse(await zip.files[file]!.async('string')) as Record<string, unknown>[];
+
+  it('every new file lands in the archive and the README lists it', async () => {
+    const zip = await archived();
+    const readme = await zip.files['README.txt']!.async('string');
+    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json']) {
+      expect(zip.files[f]).toBeDefined();
+      expect(readme).toContain(f);
+    }
+    expect(await json(zip, 'comments.json')).toEqual([{ id: 'c-1', body: 'Superbe planche' }]);
+  });
+
+  it('own rows only: authored, filed, followed, made; the shortlist as editor, never as talent', async () => {
+    await archived();
+    expect(prisma.comment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { authorId: ACCOUNT_ID } }));
+    expect(prisma.report.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { reporterId: ACCOUNT_ID } }));
+    expect(prisma.follow.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { followerId: ACCOUNT_ID } }));
+    expect(prisma.shortlistEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { editorId: ACCOUNT_ID } }));
+    expect(prisma.contractProposal.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } }));
+  });
+
+  it('earnings: its own share of the recorded split version, never the other members\' shares', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'earnings.json')).toEqual([{ id: 'e-1', amountCents: 1000, splitVersion: 3, sharePct: 60 }]);
+  });
+
+  it('contest entries: rank and scores only once results are published; votes carry their contest', async () => {
+    const zip = await archived();
+    const entries = await json(zip, 'contest-entries.json');
+    expect(entries.find((e) => e['id'] === 'ce-open')).toEqual({ id: 'ce-open', rank: null, scores: null });
+    expect(entries.find((e) => e['id'] === 'ce-done')).toEqual({ id: 'ce-done', rank: 1, scores: { dessin: 9 } });
+    expect(await json(zip, 'contest-votes.json')).toEqual([{ entryId: 'ce-x', contestId: 'k-1', createdAt: '2026-10-01T00:00:00.000Z' }]);
   });
 });
