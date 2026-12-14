@@ -3,13 +3,20 @@
 // PE-1: what an editor whose maison is not verified yet sees instead of the space. Never renders the
 // space itself; the API's RolesGuard refuses the data regardless. The request is what AD-3's admin
 // queue lists and decides on.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ApiError, EditorVerificationRequestDto } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
+import { useSession } from '../../lib/session';
 
 export default function EditorVerificationGuard() {
+  const { refresh } = useSession();
   const access = useFetchState(() => api.getEditorAccess(), []);
+  // The DB wins over a stale session flag: once verified there, reload the session so the gate opens.
+  const verifiedInDb = access.data?.verified === true;
+  useEffect(() => {
+    if (verifiedInDb) void refresh();
+  }, [verifiedInDb, refresh]);
   const [created, setCreated] = useState<EditorVerificationRequestDto | null>(null);
   const [houseName, setHouseName] = useState('');
   const [website, setWebsite] = useState('');
@@ -17,11 +24,25 @@ export default function EditorVerificationGuard() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (access.state === 'loading') return <div aria-busy="true" style={{ minHeight: 300 }} />;
+  if (access.state === 'loading' || verifiedInDb) {
+    // The hook keeps 'loading' (and retries on its own) for transient failures.
+    return <main role="status" aria-label="Chargement" className="ep-skeleton-delayed" style={{ maxWidth: 640, margin: '48px auto', padding: '0 20px' }}>
+      <div style={{ height: 36, width: '60%', marginBottom: 14, borderRadius: 4, background: 'var(--line)' }} />
+      <div style={{ height: 160, borderRadius: 4, border: '1px solid var(--line)', background: 'var(--surface)' }} />
+    </main>;
+  }
   if (access.state === 'error' || !access.data) {
+    const forbidden = (access.error as { statusCode?: number } | null)?.statusCode === 403;
     return (
       <div role="alert" style={{ maxWidth: 640, margin: '60px auto', padding: '0 20px', textAlign: 'center' }}>
-        <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>403, accès réservé aux éditeurs vérifiés</h1>
+        <h1 className="ep-page-title" style={{ fontSize: 32, marginBottom: 10 }}>
+          {forbidden ? '403, accès réservé aux éditeurs vérifiés' : 'Impossible de charger votre statut de vérification'}
+        </h1>
+        {!forbidden && (
+          <button type="button" className="ep-btn-secondary" onClick={access.retry} style={{ minHeight: 44, padding: '10px 20px' }}>
+            Réessayer
+          </button>
+        )}
       </div>
     );
   }

@@ -17,9 +17,10 @@ const account = (over: Partial<AccountSummary>): AccountSummary => ({
   slug: 'k', avatar: null, createdAt: new Date().toISOString(), preferences: { theme: 'system', dmPolicy: 'requests' },
   needsCguReconsent: false, onboarded: true, isAdult: true, ...over,
 });
+const refresh = vi.fn();
 const wrap = (a: AccountSummary) =>
   render(
-    <SessionContext.Provider value={{ account: a, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+    <SessionContext.Provider value={{ account: a, loading: false, refresh, logout: vi.fn() }}>
       <RoleSimulationProvider>
         <EditorGate><p>espace</p></EditorGate>
       </RoleSimulationProvider>
@@ -58,5 +59,34 @@ describe('EditorGate (PE-1)', () => {
     wrap(account({ role: 'utilisateur' }));
     expect(screen.queryByText('espace')).not.toBeInTheDocument();
     expect(api.getEditorAccess).not.toHaveBeenCalled();
+  });
+
+  it('shows the 403 state on a 403, and a retry (not 403) on another terminal error', async () => {
+    vi.mocked(api.getEditorAccess).mockRejectedValueOnce({ statusCode: 403, message: 'Forbidden' });
+    const { unmount } = wrap(account({}));
+    expect(await screen.findByText(/403, accès réservé aux éditeurs vérifiés/)).toBeInTheDocument();
+    unmount();
+    vi.mocked(api.getEditorAccess).mockRejectedValueOnce({ statusCode: 404, message: 'Not found' });
+    wrap(account({}));
+    expect(await screen.findByText(/Impossible de charger/)).toBeInTheDocument();
+    expect(screen.queryByText(/403/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
+  });
+
+  it('shows the rejection and lets a rejected editor resubmit', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: false, request: { ...req, status: 'rejected', decisionNote: 'Site introuvable' } });
+    vi.mocked(api.requestEditorVerification).mockResolvedValue({ ...req, id: 'r2' });
+    wrap(account({}));
+    expect(await screen.findByText(/a été refusée : Site introuvable/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Nom de la maison/), 'Maison K');
+    await userEvent.click(screen.getByRole('button', { name: 'Demander la vérification' }));
+    expect(await screen.findByText('Demande envoyée')).toBeInTheDocument();
+  });
+
+  it('trusts the DB flag over a stale session: refreshes the session instead of showing the form', async () => {
+    vi.mocked(api.getEditorAccess).mockResolvedValue({ verified: true, request: { ...req, status: 'approved' } });
+    wrap(account({ verified: false }));
+    await waitFor(() => expect(refresh).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Demander la vérification' })).not.toBeInTheDocument();
   });
 });
