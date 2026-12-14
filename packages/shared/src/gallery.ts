@@ -156,6 +156,6 @@ export interface IllustrationDetail {
   is18plus: boolean;
   /** DR-12: collections this illustration belongs to (chips -> /oeuvre/:slug). */
   collections: CollectionChip[];
-  /** AD-4: set while revoked (then only its artist and the staff are served the illustration). */
-  moderation: ContentModeration | null;
+  /** AD-4: set while revoked (only its artist and the staff are then served it); absent or null when visible. */
+  moderation?: ContentModeration | null;
 }

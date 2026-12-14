@@ -11,7 +11,7 @@ import {
   breadcrumbJsonLd,
   getIllustrationSeo,
   illustrationJsonLd,
-  notFoundOn404,
+  notFoundUnlessViewerSees,
   seoDescription,
 } from '../../../lib/seo';
 
@@ -22,10 +22,10 @@ const DEFAULT_DESCRIPTION = 'Illustration publiée sur Encre & Plume.';
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { id } = await params;
   const { data: illustration, status } = await getIllustrationSeo(id);
-  notFoundOn404(status);
+  await notFoundUnlessViewerSees(status, `/illustrations/${encodeURIComponent(id)}`); // AD-4: a revoked item still opens for its creators and the staff
   const path = `/illustration/${id}`;
   if (!illustration) {
-    return buildMetadata({ title: 'Illustration', description: DEFAULT_DESCRIPTION, path, noindex: status === 403 });
+    return buildMetadata({ title: 'Illustration', description: DEFAULT_DESCRIPTION, path, noindex: status === 403 || status === 404 });
   }
 
   return buildMetadata({
@@ -44,7 +44,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function IllustrationPage({ params }: Props) {
   const { id } = await params;
   const { data: illustration, status } = await getIllustrationSeo(id);
-  notFoundOn404(status);
+  await notFoundUnlessViewerSees(status, `/illustrations/${encodeURIComponent(id)}`); // AD-4: a revoked item still opens for its creators and the staff
 
   return (
     <>

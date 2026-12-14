@@ -94,8 +94,8 @@ export interface WorkDetail {
   reviews: WorkReviewDto[]; // read-only preview list (PUB-3 owns write)
   // DR-12: ordered member illustrations when format === 'Illustration(s)' (a collection); null otherwise.
   collectionItems: CollectionItemDto[] | null;
-  /** AD-4: set while revoked (then only its creators and the staff are served the work). */
-  moderation: ContentModeration | null;
+  /** AD-4: set while revoked (only its creators and the staff are then served the work); absent or null when visible. */
+  moderation?: ContentModeration | null;
 }
 
 export interface WorkChapterDto {

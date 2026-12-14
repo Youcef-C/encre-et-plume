@@ -12,6 +12,7 @@
 //    server result is passed down as an `initialData` prop instead of replacing the component.
 
 import { notFound } from 'next/navigation';
+import { cookies } from 'next/headers';
 import type { Metadata } from 'next';
 import type { IllustrationDetail, ProfileResponse, WorkDetail } from '@encre-et-plume/shared';
 import { isWork18Plus } from '@encre-et-plume/shared';
@@ -63,6 +64,26 @@ export const getIllustrationSeo = (id: string): Promise<PublicResource<Illustrat
  */
 export function notFoundOn404(status: number): void {
   if (status === 404) notFound();
+}
+
+/**
+ * AD-4: a revoked work or illustration answers the anonymous fetch with a 404, yet its creators and the
+ * staff still open its page (read-only, with the notice). On a 404 only, ask the API once more AS the
+ * viewer: their own session cookie, `no-store`, so the answer is never cached or shared (trap 2 holds for
+ * the cached fetch). A visitor without a session, a crawler included, gets the real 404 at once.
+ */
+export async function notFoundUnlessViewerSees(status: number, path: string): Promise<void> {
+  if (status !== 404) return;
+  const session = (await cookies()).get('ep_session');
+  if (session) {
+    try {
+      const res = await fetch(`${API}${path}`, { headers: { cookie: `ep_session=${session.value}` }, cache: 'no-store' });
+      if (res.status !== 404) return;
+    } catch {
+      return; // the API being unreachable is not a 404 (same rule as load())
+    }
+  }
+  notFound();
 }
 
 const MAX_DESCRIPTION = 160;

@@ -226,4 +226,15 @@ describe('OeuvreClient (DR-3 FE-1)', () => {
     await waitFor(() => expect(screen.getByText('Ce contenu est réservé aux adultes.')).toBeInTheDocument());
     expect(screen.queryByRole('button', { name: 'Réessayer' })).not.toBeInTheDocument();
   });
+
+  // AD-4: a revoked work reaches its creators and the staff only, read-only, with the notice.
+  it('a revoked work shows the notice and fetches no chapter, planche or review list', async () => {
+    mockReady();
+    vi.mocked(api.getWork).mockResolvedValue({ ...work, moderation: { motif: 'Planches copiées', at: '2026-12-10T10:00:00.000Z' } });
+    render(<OeuvreClient slug="lames-de-brume" />);
+    expect(await screen.findByRole('status', { name: 'Œuvre révoquée' })).toHaveTextContent('Motif : Planches copiées');
+    expect(api.getWorkChapters).not.toHaveBeenCalled();
+    expect(api.getWorkPlanches).not.toHaveBeenCalled();
+    expect(screen.queryByRole('heading', { name: /avis/i })).not.toBeInTheDocument();
+  });
 });

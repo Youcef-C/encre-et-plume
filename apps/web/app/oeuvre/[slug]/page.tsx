@@ -13,7 +13,7 @@ import {
   buildMetadata,
   breadcrumbJsonLd,
   getWorkSeo,
-  notFoundOn404,
+  notFoundUnlessViewerSees,
   seoDescription,
   workJsonLd,
 } from '../../../lib/seo';
@@ -25,10 +25,10 @@ const DEFAULT_DESCRIPTION = 'Découvrez cette œuvre sur Encre & Plume.';
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const { data: work, status } = await getWorkSeo(slug);
-  notFoundOn404(status);
+  await notFoundUnlessViewerSees(status, `/works/${encodeURIComponent(slug)}`); // AD-4: a revoked item still opens for its creators and the staff
   const path = `/oeuvre/${slug}`;
   // 403 = DR-10's 18+/private gate. The page still renders the gate; it must not be indexed (D-2).
-  if (!work) return buildMetadata({ title: 'Œuvre', description: DEFAULT_DESCRIPTION, path, noindex: status === 403 });
+  if (!work) return buildMetadata({ title: 'Œuvre', description: DEFAULT_DESCRIPTION, path, noindex: status === 403 || status === 404 });
 
   return buildMetadata({
     title: work.title,
@@ -43,7 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function OeuvrePage({ params }: Props) {
   const { slug } = await params;
   const { data: work, status } = await getWorkSeo(slug);
-  notFoundOn404(status);
+  await notFoundUnlessViewerSees(status, `/works/${encodeURIComponent(slug)}`); // AD-4: a revoked item still opens for its creators and the staff
 
   return (
     <>

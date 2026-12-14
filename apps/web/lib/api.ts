@@ -1517,6 +1517,15 @@ export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts>
 export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Promise<AdminEditorAccountItem> =>
   request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
+// AD-4: revoke / restore a work or an illustration (staff; RolesGuard on the API) and the « Contenus » console.
+import type { AdminContentResponse, ContentStatusRequest, ContentStatusResponse, ContentType, ContentVisibilityFilter } from '@encre-et-plume/shared';
+
+export const setContentStatus = (type: ContentType, id: string, body: ContentStatusRequest): Promise<ContentStatusResponse> =>
+  request<ContentStatusResponse>(`/admin/content/${type}/${encodeURIComponent(id)}/status`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const getAdminContent = (q: { type: ContentType; visibility: ContentVisibilityFilter; page: number }): Promise<AdminContentResponse> =>
+  request<AdminContentResponse>(`/admin/content?${new URLSearchParams({ type: q.type, visibility: q.visibility, page: String(q.page) })}`);
+
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
   request<ShareMeta>(`/share/${targetType}/${encodeURIComponent(id)}`);

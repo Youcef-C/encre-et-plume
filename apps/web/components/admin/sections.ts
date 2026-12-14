@@ -14,6 +14,7 @@ export interface AdminSection {
 
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/signalements', label: 'Signalements', roles: ['admin', 'maintainer'], badge: 'reports' },
+  { href: '/admin/contenus', label: 'Contenus', roles: ['admin', 'maintainer'] },
   { href: '/admin/comptes-editeurs', label: 'Comptes éditeurs', roles: ['admin'], badge: 'editors' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', roles: ['admin'] },
   { href: '/admin/queues', label: "Files d'attente", roles: ['admin'] },
