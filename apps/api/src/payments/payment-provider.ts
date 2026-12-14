@@ -322,7 +322,8 @@ export function createPaymentProvider(env: Env = process.env): PaymentProvider {
   if (key) {
     const secret = env['STRIPE_WEBHOOK_SECRET'];
     if (!secret) throw new Error('STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is set');
-    return stripeProvider(new Stripe(key), secret);
+    // A bounded call: a provider brownout fails a request in ~30 s instead of the SDK's 80 s default x 2 retries.
+    return stripeProvider(new Stripe(key, { timeout: 15_000, maxNetworkRetries: 1 }), secret);
   }
   return paymentsSimulated(env) ? simulatedProvider(env) : unavailableProvider();
 }

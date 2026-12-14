@@ -499,7 +499,7 @@ describe('SubscriptionsService', () => {
         expect(redis.delIfEquals).toHaveBeenCalledTimes(1); // only the cancel, which held it
         const [key, token] = redis.setNx.mock.calls[1];
         expect(key).toBe('sub-change:sub-1');
-        expect(redis.setNx.mock.calls[1][2]).toBe(30);
+        expect(redis.setNx.mock.calls[1][2]).toBeGreaterThanOrEqual(7 * 2 * 15); // outlives an upgrade's 7 provider calls x (1 + 1 retry) x 15 s
         expect(redis.delIfEquals).toHaveBeenCalledWith(key, token);
 
         redis.delIfEquals.mockClear();

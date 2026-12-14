@@ -41,8 +41,12 @@ const OWNED_INCLUDE = { tier: TIER, nextTier: TIER } as const;
 const UNREACHABLE = 'Le prestataire de paiement ne répond pas. Réessayez dans un instant.';
 /** How long a previewed amount stays the one charged (Stripe's `proration_date` must be recent). */
 const PRORATION_WINDOW_S = 15 * 60;
-/** A change's mutex outlives a slow provider call; the guarded row update still protects past it. */
-const MUTEX_S = 30;
+/**
+ * A change's mutex outlives the longest section's worst case: an upgrade makes 7 provider calls (preview: 2,
+ * change: 5), each up to 2 attempts x 15 s (the client's timeout + 1 retry) ≈ 220 s, plus the database. The
+ * release is token-checked, so the long TTL only matters if the process dies holding it.
+ */
+const MUTEX_S = 300;
 const STALE = 'Le montant a changé depuis votre vérification : vérifiez-le à nouveau.';
 
 type Db = Prisma.TransactionClient;
