@@ -1,6 +1,6 @@
 import type { ComponentType, CSSProperties } from 'react';
 import type { NotifType, NotificationItem } from '@encre-et-plume/shared';
-import { CheckIcon, DiamondIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
+import { CheckIcon, DiamondIcon, FileTextIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
 
 // French label composer per notification type (single source of truth on web)
 export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
@@ -30,6 +30,9 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   // PUB-3: new review (fallback when the message override is absent)
   review:           (n) => `${n} a laissé un avis sur votre œuvre`,
   editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
+  // PE-4: fallbacks; the server names the house (to the talent) or the talent (to the editor) per move
+  contract:         (n) => `${n} vous propose un contrat`,
+  contract_reply:   (n) => `${n} a répondu à votre proposition de contrat`,
   // AD-4: fallback when the message override (with the title and the motif) is absent
   moderation:       () => "L'équipe éditoriale a modéré l'un de vos contenus",
   // MR-3: a one-off donation (the server's message names the amount and the work)
@@ -62,6 +65,8 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   contest:          StarIcon,
   review:           PenIcon,
   editor_verification: PenIcon,
+  contract:         FileTextIcon,
+  contract_reply:   FileTextIcon,
   moderation:       WarningIcon,
   donation:         StarIcon, // MR-3: « Soutien libre »
 };
@@ -94,6 +99,8 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   contest:          '/concours',
   review:           '/notifications',
   editor_verification: '/espace-editeur',
+  contract:         '/contrats',
+  contract_reply:   '/espace-editeur/contrats',
   // AD-4: the refId does not say work or illustration; the creators keep their content in their projects.
   moderation:       '/projets',
   donation:         '/revenus/dons', // MR-3: the creator's « Dons » tab

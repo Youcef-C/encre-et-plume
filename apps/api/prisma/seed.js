@@ -1642,6 +1642,36 @@ async function seedEditorAccounts() {
     const followers = await prisma.account.findMany({ where: { profileSlug: { in: followerSlugs } }, select: { id: true } });
     if (creator) await prisma.follow.createMany({ data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id, createdAt: new Date(Date.now() - ago * day) })), skipDuplicates: true });
   }
+
+  // PE-4: Maison Tsubaki's proposals, one in negotiation and one signed, each with its who/when history.
+  // Idempotent: skipped once the house has a proposal for that talent.
+  if (!tsubaki) return;
+  const contracts = [
+    {
+      talentSlug: 'dr1-yuki-moreau', scope: 'Lames de Brume, édition papier des tomes 1 et 2', contractType: 'edition', amountCents: 400000, royaltyBps: 800,
+      message: 'Votre trait sur Lames de Brume correspond à notre nouvelle collection seinen. Nous aimerions en publier une édition papier en librairie.',
+      steps: [['proposed', 'editor', 12], ['negotiation', 'talent', 9]],
+    },
+    {
+      talentSlug: 'dr1-camille-roux', scope: 'Vertige, scénario d\'un tome inédit', contractType: 'commande', amountCents: 250000, royaltyBps: null,
+      message: 'Nous cherchons une plume pour un tome inédit de Vertige, à paraître au printemps.',
+      steps: [['proposed', 'editor', 30], ['negotiation', 'editor', 25], ['signed', 'talent', 20]],
+    },
+  ];
+  for (const c of contracts) {
+    const talent = await prisma.account.findUnique({ where: { profileSlug: c.talentSlug }, select: { id: true } });
+    if (!talent || (await prisma.contractProposal.findFirst({ where: { editorId: tsubaki.id, talentId: talent.id }, select: { id: true } }))) continue;
+    const at = (ago) => new Date(Date.now() - ago * day);
+    const [last] = c.steps.slice(-1);
+    await prisma.contractProposal.create({
+      data: {
+        editorId: tsubaki.id, talentId: talent.id, houseName: 'Maison Tsubaki', scope: c.scope, contractType: c.contractType,
+        amountCents: c.amountCents, royaltyBps: c.royaltyBps, message: c.message, status: last[0],
+        createdAt: at(c.steps[0][2]), signedAt: last[0] === 'signed' ? at(last[2]) : null,
+        events: { create: c.steps.map(([status, side, ago]) => ({ status, actorId: side === 'editor' ? tsubaki.id : talent.id, at: at(ago) })) },
+      },
+    });
+  }
 }
 
 // PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).

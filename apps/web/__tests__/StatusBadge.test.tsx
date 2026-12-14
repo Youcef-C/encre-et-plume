@@ -23,4 +23,14 @@ describe('StatusBadge', () => {
     render(<StatusBadge status="pending" />);
     expect(screen.getByText('● En attente')).toBeInTheDocument();
   });
+
+  it('PE-4: reads the contract statuses as text, signed and declined with their pictograms', () => {
+    const labels = { proposed: 'Proposé', negotiation: 'En négociation', signed: 'Signé', declined: 'Refusé' } as const;
+    for (const [status, label] of Object.entries(labels)) {
+      const { container, unmount } = render(<StatusBadge status={status as keyof typeof labels} />);
+      expect(screen.getByText(label)).toBeInTheDocument();
+      expect(!!container.querySelector('svg')).toBe(status === 'signed' || status === 'declined');
+      unmount();
+    }
+  });
 });

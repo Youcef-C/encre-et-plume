@@ -1,0 +1,106 @@
+// PE-4: a verified editor proposes a contract to a talent; the talent answers in-app (no e-signature
+// provider). CS-11 builds on these: parties, scope, terms, and an append-only status history.
+export const CONTRACT_STATUSES = ['proposed', 'negotiation', 'signed', 'declined'] as const;
+export type ContractStatus = (typeof CONTRACT_STATUSES)[number];
+export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
+  proposed: 'Proposé',
+  negotiation: 'En négociation',
+  signed: 'Signé',
+  declined: 'Refusé',
+};
+
+export const CONTRACT_TYPES = ['edition', 'commande', 'licence'] as const;
+export type ContractType = (typeof CONTRACT_TYPES)[number];
+export const CONTRACT_TYPE_LABEL: Record<ContractType, string> = {
+  edition: "Contrat d'édition",
+  commande: 'Contrat de commande',
+  licence: "Licence d'exploitation",
+};
+
+/** Which party acts: the proposing editor or the talent the proposal is addressed to. */
+export type ContractSide = 'editor' | 'talent';
+
+/**
+ * The only moves, and who may make each (the server enforces this, the UI only offers these).
+ * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral.
+ * Either side may decline before signature (the editor withdrawing is a decline too). Terminal: signed, declined.
+ */
+export const CONTRACT_TRANSITIONS: Record<ContractStatus, Partial<Record<ContractStatus, readonly ContractSide[]>>> = {
+  proposed: { negotiation: ['editor', 'talent'], declined: ['editor', 'talent'] },
+  negotiation: { signed: ['talent'], declined: ['editor', 'talent'] },
+  signed: {},
+  declined: {},
+};
+
+export const CONTRACT_SCOPE_MAX = 200;
+export const CONTRACT_MESSAGE_MAX = 2000;
+/** 1 000 000 € in cents: a sanity cap on the guaranteed amount, not a business rule. */
+export const CONTRACT_AMOUNT_MAX_CENTS = 100_000_000;
+export const CONTRACTS_PAGE_SIZE = 20;
+
+/** The offer, fixed once proposed: a changed offer is a new proposal. */
+export interface ContractTerms {
+  /** The work or the perimeter the contract covers, in the editor's words. */
+  scope: string;
+  contractType: ContractType;
+  /** Guaranteed amount in euro cents (an à-valoir, or the fee of a commande); null when none. */
+  amountCents: number | null;
+  /** Royalty rate in percent (up to two decimals); null when none. */
+  royaltyPct: number | null;
+  /** The editor's note to the creator. */
+  message: string | null;
+}
+
+/** POST /editeur/contracts body. At least one of amountCents / royaltyPct is required. */
+export interface CreateContractRequest {
+  talentId: string;
+  terms: ContractTerms;
+}
+
+/** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */
+export interface UpdateContractStatusRequest {
+  status: ContractStatus;
+}
+
+export interface ContractParty {
+  id: string;
+  /** « Utilisateur supprimé » once the account is deleted. */
+  name: string;
+  /** null once the account is deleted. */
+  slug: string | null;
+  avatar: string | null;
+}
+
+/** One entry of the append-only history: the status entered, when, and by which party. */
+export interface ContractEventDto {
+  status: ContractStatus;
+  at: string;
+  side: ContractSide;
+}
+
+export interface ContractDto {
+  id: string;
+  /** The house the proposal was sent under (snapshot at proposal time). */
+  houseName: string;
+  editor: ContractParty;
+  talent: ContractParty;
+  terms: ContractTerms;
+  status: ContractStatus;
+  createdAt: string;
+  signedAt: string | null;
+  /** Oldest first; starts with the proposal itself. */
+  history: ContractEventDto[];
+}
+
+/** POST /editeur/contracts response: the proposal, plus the conversation it was posted in (null when the
+ *  talent's message settings refused it; the notification still reached them). */
+export interface CreateContractResponse extends ContractDto {
+  conversationId: string | null;
+}
+
+export interface ContractsResponse {
+  items: ContractDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+}

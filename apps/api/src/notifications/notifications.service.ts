@@ -38,6 +38,9 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   support: 'autres',
   contest: 'autres', // PUB-7
   editor_verification: 'autres', // AD-3
+  // PE-4: informational here (the 'demandes' badge counts call applicants and connection requests).
+  contract: 'autres',
+  contract_reply: 'autres',
   moderation: 'autres', // AD-4: your work or illustration was revoked or restored
   donation: 'autres', // MR-3: a one-off donation, informational like a new supporter
 };

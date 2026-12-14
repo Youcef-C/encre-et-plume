@@ -66,6 +66,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ SupportTicket (accountId, nullable) — deleteMany (F-21)
     // ✓ Event (accountId, nullable) — updateMany accountId=null (anonymize) (F-23)
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
+    // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
+    //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
 
     await this.prisma.$transaction(async (tx) => {
