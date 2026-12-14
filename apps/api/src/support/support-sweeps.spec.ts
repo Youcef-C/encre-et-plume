@@ -11,12 +11,12 @@ describe('AD-14 sweeps', () => {
         update: jest.fn().mockResolvedValue({}),
       },
     };
-    const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
-    expect(await resendPendingReplies(prisma, queue, now)).toBe(1);
+    const email = { send: jest.fn().mockResolvedValue(undefined) };
+    expect(await resendPendingReplies(prisma, email, now)).toBe(1);
     const where = prisma.supportTicketEvent.findMany.mock.calls[0][0].where;
     expect(where).toMatchObject({ kind: 'reply', detail: { path: ['delivery'], equals: 'pending' } });
     expect(where.createdAt.lt.getTime()).toBe(now.getTime() - 10 * 60_000);
-    expect(queue.enqueue).toHaveBeenCalledWith('email', 'support_reply', { to: 'y@example.com', template: 'support_reply', params: { name: 'Yuki', reply: 'Merci', original: 'm' } }, { idempotencyKey: 'support-reply-ev1' });
+    expect(email.send).toHaveBeenCalledWith('support_reply', 'y@example.com', { name: 'Yuki', reply: 'Merci', original: 'm' }, { idempotencyKey: 'support-reply-ev1' });
     expect(prisma.supportTicketEvent.update).toHaveBeenCalledWith({ where: { id: 'ev1' }, data: { detail: { delivery: 'sent' } } });
   });
 

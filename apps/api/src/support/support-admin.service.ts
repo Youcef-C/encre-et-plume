@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { Logger, BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { SUPPORT_TRANSITIONS } from '@encre-et-plume/shared';
 import type {
@@ -26,6 +26,8 @@ const subjectOf = (message: string) => message.trim().split('\n')[0].slice(0, 12
  */
 @Injectable()
 export class SupportAdminService {
+  private readonly logger = new Logger(SupportAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly email: EmailService,
@@ -134,7 +136,8 @@ export class SupportAdminService {
     } catch {
       throw new ServiceUnavailableException("Réponse non envoyée : elle est enregistrée sur le ticket, renvoyez-la.");
     }
-    await markReplySent(this.prisma, eventId);
+    // The e-mail is queued: a failed mark must not 500. The reply stays pending and the sweep/resend re-queues it (same key).
+    await markReplySent(this.prisma, eventId).catch(() => this.logger.warn(`support reply ${eventId}: queued but not marked sent`));
   }
 
   async note(actorId: string, id: string, body: string): Promise<AdminSupportTicketDetail> {

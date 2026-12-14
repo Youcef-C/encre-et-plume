@@ -160,6 +160,12 @@ describe('SupportAdminService (AD-14)', () => {
       expect(prisma.supportTicketEvent.update).not.toHaveBeenCalled();
     });
 
+    it('a failed mark-as-sent after a successful enqueue does not 500: the reply stays pending for the sweep', async () => {
+      prisma.supportTicketEvent.update.mockRejectedValue(new Error('db blip'));
+      await expect(svc.reply(STAFF, T, 'Merci')).resolves.toBeDefined();
+      expect(email.send).toHaveBeenCalledTimes(1);
+    });
+
     it('resend queues it again with the same key, then marks it sent; a sent one is left alone', async () => {
       const ev = { id: 'ev1', body: 'Merci', detail: { delivery: 'pending' }, ticket: { name: 'Yuki', email: 'yuki@example.com', message: 'm' } };
       prisma.supportTicketEvent.findFirst.mockResolvedValue(ev);

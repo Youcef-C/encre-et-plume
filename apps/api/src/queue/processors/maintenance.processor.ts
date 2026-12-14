@@ -11,6 +11,7 @@ import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, release
 import { FollowsService } from '../../follows/follows.service';
 import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
+import { EmailService } from '../../email/email.service';
 import { purgeAnonymousTickets, resendPendingReplies } from '../../support/support-sweeps';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
@@ -33,6 +34,8 @@ const EVENT_RETENTION_D = EVENT_RETENTION_DAYS;
 export const COMPACTION_JOB = 'scenario-compaction';
 /** PE-6 — every 10 minutes: re-queue contest results that were published but never announced. */
 export const CONTEST_RESULTS_SWEEP_JOB = 'contest-results-sweep';
+/** AD-14 — every 10 minutes: send again the staff replies whose e-mail was never queued. */
+export const SUPPORT_REPLY_SWEEP_JOB = 'support-reply-sweep';
 const SWEEP_BUCKET_MS = 10 * 60_000;
 
 /** One sweep = a name and something that deletes garbage and says how much. Not a framework. */
@@ -56,6 +59,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly follows: FollowsService,
     private readonly blocks: BlocksService,
     @Optional() private readonly redis?: RedisService, // AD-6: the ban-flag reconciliation (absent in unit specs that predate it)
+    @Optional() private readonly email?: EmailService, // AD-14: pending support replies
   ) {}
 
   /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
@@ -91,6 +95,10 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    if (job?.name === SUPPORT_REPLY_SWEEP_JOB) {
+      if (this.email) await resendPendingReplies(this.prisma, this.email);
+      return;
+    }
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
       await this.reannounceContestClosures();
@@ -115,7 +123,6 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
-      { name: 'support-replies', run: () => resendPendingReplies(this.prisma, this.queueService) }, // AD-14
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),

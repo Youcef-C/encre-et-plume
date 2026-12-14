@@ -3,7 +3,7 @@
  * the assertions are on the exact `where` filters and cutoffs the sweeps issue.
  */
 import type { Job } from 'bullmq';
-import { MaintenanceProcessor } from './maintenance.processor';
+import { MaintenanceProcessor, SUPPORT_REPLY_SWEEP_JOB } from './maintenance.processor';
 import { SWEEP_PAGE, SWEEP_RUN_CAP } from '../../maintenance/sweep';
 import * as Y from 'yjs';
 
@@ -100,6 +100,20 @@ describe('MaintenanceProcessor (F-25)', () => {
   });
 
   // ── B5/B8 + B11 · delegation, never a second implementation ─────────────────
+
+  it('AD-14 · the pending support replies run on their own 10-minute job, through EmailService; the nightly gc only purges anonymous tickets', async () => {
+    const email = { send: jest.fn().mockResolvedValue(undefined) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never, undefined, email as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    prisma.supportTicketEvent.findMany.mockResolvedValueOnce([{ id: 'ev1', body: 'Merci', ticket: { name: 'Yuki', email: 'y@example.com', message: 'm' } }]);
+    prisma.supportTicketEvent.update = jest.fn().mockResolvedValue({});
+    await p.process({}, { name: SUPPORT_REPLY_SWEEP_JOB } as Job);
+    expect(email.send).toHaveBeenCalledWith('support_reply', 'y@example.com', expect.any(Object), { idempotencyKey: 'support-reply-ev1' });
+    prisma.supportTicketEvent.findMany.mockClear();
+    await processor.process({}, {} as Job);
+    expect(prisma.supportTicketEvent.findMany).not.toHaveBeenCalled();
+    expect(prisma.supportTicket.findMany).toHaveBeenCalled();
+  });
 
   it('B8 · delegates the data-exports sweep to the existing PrivacyService.purgeExpiredExports()', async () => {
     await processor.process({}, {} as Job);
