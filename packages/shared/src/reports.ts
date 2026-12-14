@@ -24,8 +24,8 @@ export interface CreateReportRequest {
   details?: string;
 }
 
-/** POST /reports response. Re-reporting a target with an open report returns that report. */
+/** POST /reports response. Re-reporting a target with an open report returns that report and its current status. */
 export interface CreateReportResponse {
   reportId: string;
-  status: 'queued';
+  status: ReportStatus;
 }

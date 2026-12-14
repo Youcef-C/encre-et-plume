@@ -1537,4 +1537,5 @@ model Report {
   @@index([status, createdAt]) // AD-2: open reports, newest first
   @@index([targetType, targetId]) // all reports about one target
   @@index([reporterId, targetType, targetId]) // de-dup lookup + FK index
+  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 }

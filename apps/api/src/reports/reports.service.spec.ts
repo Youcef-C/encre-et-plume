@@ -4,12 +4,12 @@ import type { PrismaService } from '../prisma/prisma.service';
 
 function makePrisma() {
   return {
-    work: { findUnique: jest.fn().mockResolvedValue({ id: 'w1' }) },
-    illustration: { findUnique: jest.fn().mockResolvedValue({ id: 'i1' }) },
+    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }) },
+    illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }) },
     account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1' }) },
     report: {
       findFirst: jest.fn().mockResolvedValue(null),
-      create: jest.fn().mockResolvedValue({ id: 'r1' }),
+      create: jest.fn().mockResolvedValue({ id: 'r1', status: 'queued' }),
     },
   };
 }
@@ -25,13 +25,13 @@ describe('ReportsService.create', () => {
     });
     expect(p.report.create).toHaveBeenCalledWith({
       data: { targetType: 'work', targetId: 'w1', reporterId: 'acc-a', reason: 'spam', details: 'texte' },
-      select: { id: true },
+      select: { id: true, status: true },
     });
   });
 
   it('404s when the target does not exist', async () => {
     const p = makePrisma();
-    p.work.findUnique.mockResolvedValue(null);
+    p.work.findFirst.mockResolvedValue(null);
     await expect(build(p).create('acc-a', dto)).rejects.toThrow(NotFoundException);
     expect(p.report.create).not.toHaveBeenCalled();
   });
@@ -40,7 +40,10 @@ describe('ReportsService.create', () => {
     const p = makePrisma();
     await build(p).create('acc-a', { targetType: 'illustration', targetId: 'i1', reason: 'spam' });
     await build(p).create('acc-a', { targetType: 'profile', targetId: 'p1', reason: 'usurpation' });
-    expect(p.illustration.findUnique).toHaveBeenCalled();
+    expect(p.illustration.findFirst).toHaveBeenCalledWith({
+      where: { id: 'i1', publishedAt: { not: null } },
+      select: { id: true },
+    });
     expect(p.account.findFirst).toHaveBeenCalledWith({ where: { id: 'p1', deletedAt: null }, select: { id: true } });
   });
 
@@ -60,12 +63,28 @@ describe('ReportsService.create', () => {
 
   it('returns the existing open report instead of duplicating', async () => {
     const p = makePrisma();
-    p.report.findFirst.mockResolvedValue({ id: 'r0' });
-    await expect(build(p).create('acc-a', dto)).resolves.toEqual({ reportId: 'r0', status: 'queued' });
+    p.report.findFirst.mockResolvedValue({ id: 'r0', status: 'reviewing' });
+    await expect(build(p).create('acc-a', dto)).resolves.toEqual({ reportId: 'r0', status: 'reviewing' });
     expect(p.report.create).not.toHaveBeenCalled();
     expect(p.report.findFirst).toHaveBeenCalledWith({
       where: { reporterId: 'acc-a', targetType: 'work', targetId: 'w1', status: { in: ['queued', 'reviewing'] } },
+      select: { id: true, status: true },
+    });
+  });
+
+  it('only public works are reportable', async () => {
+    const p = makePrisma();
+    await build(p).create('acc-a', dto);
+    expect(p.work.findFirst).toHaveBeenCalledWith({
+      where: { id: 'w1', publishedAt: { not: null } },
       select: { id: true },
     });
+  });
+
+  it('a double submit losing the unique-index race returns the winner', async () => {
+    const p = makePrisma();
+    p.report.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'r9', status: 'queued' });
+    p.report.create.mockRejectedValue(Object.assign(new Error('dup'), { code: 'P2002' }));
+    await expect(build(p).create('acc-a', dto)).resolves.toEqual({ reportId: 'r9', status: 'queued' });
   });
 });

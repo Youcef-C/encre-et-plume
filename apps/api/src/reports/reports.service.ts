@@ -19,26 +19,36 @@ export class ReportsService {
       throw new NotFoundException('Ce contenu est introuvable.');
     }
 
-    const open = await this.prisma.report.findFirst({
-      where: { reporterId, targetType, targetId, status: { in: ['queued', 'reviewing'] } },
-      select: { id: true },
-    });
-    if (open) return { reportId: open.id, status: 'queued' };
+    const findOpen = () =>
+      this.prisma.report.findFirst({
+        where: { reporterId, targetType, targetId, status: { in: ['queued', 'reviewing'] } },
+        select: { id: true, status: true },
+      });
+    const open = await findOpen();
+    if (open) return { reportId: open.id, status: open.status };
 
-    const row = await this.prisma.report.create({
-      data: { targetType, targetId, reporterId, reason: dto.reason, details: dto.details?.trim() || null },
-      select: { id: true },
-    });
-    return { reportId: row.id, status: 'queued' };
+    try {
+      const row = await this.prisma.report.create({
+        data: { targetType, targetId, reporterId, reason: dto.reason, details: dto.details?.trim() || null },
+        select: { id: true, status: true },
+      });
+      return { reportId: row.id, status: row.status };
+    } catch (e) {
+      // A double submit lost the race on the partial unique index: return the winner.
+      if ((e as { code?: string }).code !== 'P2002') throw e;
+      const winner = await findOpen();
+      if (!winner) throw e;
+      return { reportId: winner.id, status: winner.status };
+    }
   }
 
   private async targetExists(type: CreateReportRequest['targetType'], id: string): Promise<boolean> {
     const select = { id: true };
     switch (type) {
       case 'work':
-        return !!(await this.prisma.work.findUnique({ where: { id }, select }));
+        return !!(await this.prisma.work.findFirst({ where: { id, publishedAt: { not: null } }, select }));
       case 'illustration':
-        return !!(await this.prisma.illustration.findUnique({ where: { id }, select }));
+        return !!(await this.prisma.illustration.findFirst({ where: { id, publishedAt: { not: null } }, select }));
       case 'profile':
         return !!(await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select }));
       default:

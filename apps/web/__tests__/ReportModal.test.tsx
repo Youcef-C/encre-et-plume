@@ -54,6 +54,19 @@ describe('ReportModal', () => {
     expect(onSent).not.toHaveBeenCalled();
   });
 
+  it('reasons are one tab stop and arrow keys move and select', async () => {
+    render(<ReportModal target={target} onClose={vi.fn()} onSent={vi.fn()} />);
+    const radios = screen.getAllByRole('radio');
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1, -1, -1]);
+    radios[0].focus();
+    await userEvent.keyboard('{ArrowDown}');
+    expect(radios[1]).toHaveFocus();
+    expect(radios[1]).toHaveAttribute('aria-checked', 'true');
+    expect(radios.map((r) => r.tabIndex)).toEqual([-1, 0, -1, -1]);
+    await userEvent.keyboard('{ArrowUp}{ArrowUp}');
+    expect(radios[3]).toHaveAttribute('aria-checked', 'true');
+  });
+
   it('Annuler closes without calling the API', async () => {
     const onClose = vi.fn();
     render(<ReportModal target={target} onClose={onClose} onSent={vi.fn()} />);

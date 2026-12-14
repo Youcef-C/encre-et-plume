@@ -122,13 +122,23 @@ export default function ReportModal({
             <div role="radiogroup" aria-labelledby="report-reason-label" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               {REPORT_REASONS.map((r) => {
                 const on = reason === r;
+                const i = REPORT_REASONS.indexOf(r);
                 return (
                   <button
                     key={r}
                     type="button"
                     role="radio"
                     aria-checked={on}
+                    tabIndex={on || (!reason && i === 0) ? 0 : -1}
                     onClick={() => setReason(r)}
+                    onKeyDown={(e) => {
+                      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+                      if (!step) return;
+                      e.preventDefault();
+                      const next = REPORT_REASONS[(i + step + REPORT_REASONS.length) % REPORT_REASONS.length];
+                      setReason(next);
+                      (e.currentTarget.parentElement?.children[REPORT_REASONS.indexOf(next)] as HTMLElement).focus();
+                    }}
                     style={{ display: 'flex', alignItems: 'center', gap: 9, minHeight: 44, padding: '0 10px', border: '1px solid var(--line)', borderRadius: 4, background: on ? 'var(--surface2)' : 'none', color: 'inherit', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, textAlign: 'left' }}
                   >
                     <span aria-hidden="true" style={{ width: 14, height: 14, flex: 'none', borderRadius: 4, ...(on ? { background: 'var(--red)' } : { border: '1px solid var(--ink)' }) }} />
