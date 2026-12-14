@@ -26,6 +26,7 @@ export class WorksService {
     return this.cached(`work:${slug}`, async () => {
       // AD-4: not PUBLIC_CONTENT on purpose: a revoked work keeps reaching its creators and the staff (with the
       // notice); the controller answers the public 404 through mayViewHidden. The payload is viewer-agnostic.
+      // `moderation` is set iff the STORED status is hidden (revokeNotices gives every hidden id a notice).
       const work = await this.prisma.work.findFirst({
         where: { slug, publishedAt: { not: null } },
         include: {
@@ -112,7 +113,7 @@ export class WorksService {
 
   /** MR-1: may this viewer read the work's premium chapters (the chapter-access decision)? Never cached. */
   async isSupporter(accountId: string, slug: string): Promise<boolean> {
-    const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } }, select: { id: true } });
+    const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT }, select: { id: true } });
     return !!work && mayReadPremium(this.prisma, work.id, accountId);
   }
 

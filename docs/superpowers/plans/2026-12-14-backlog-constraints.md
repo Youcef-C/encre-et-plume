@@ -58,7 +58,7 @@ comment or message applies ALL of these, through the existing helpers (never a c
   non-public both answer the same 404;
 - not revoked by moderation (AD-4): never write `publishedAt: { not: null }` by hand for a work or an
   illustration, spread `PUBLIC_CONTENT` from `apps/api/src/moderation/visibility.ts` into the `where`
-  (a chapter: `work: PUBLIC_CONTENT`; a row already loaded: `isPublicContent(row)`). Only the work page
+  (a chapter: `work: PUBLIC_CONTENT`; a row already loaded: `isPublicContent(row)`; raw SQL: `publicContentSql(alias)`). Only the work page
   and the illustration detail read a revoked row, for its current creators and the staff
   (`mayViewHidden`, with the notice), plus the staff console `GET /admin/content`;
 - the DR-10 18+ gate: `AgeGateService.assertMayView18Plus(accountId, req.identityDegraded)` when the

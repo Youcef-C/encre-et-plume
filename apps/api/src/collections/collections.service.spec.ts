@@ -51,7 +51,7 @@ describe('CollectionsService', () => {
         update: jest.fn().mockResolvedValue(WORK_ROW()),
         delete: jest.fn().mockResolvedValue(WORK_ROW()),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn() },
+      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
       fundingGoal: { create: jest.fn(), deleteMany: jest.fn() },
       illustration: {
         findUnique: jest.fn().mockResolvedValue({ id: 'illuX', artistId: 'acc1', image: 'http://img/x.webp' }),
@@ -211,6 +211,11 @@ describe('CollectionsService', () => {
       expect(await service.getById('w1', 'someone')).toBeNull();
       prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
       expect(await service.getById('w1', 'acc1')).not.toBeNull();
+      // A retired creator keeps the credit, not the access (current creators only).
+      prisma.workCreator.findMany.mockResolvedValue([]);
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'acc1')).toBeNull();
+      expect(prisma.workCreator.findMany).toHaveBeenCalledWith({ where: { workId: 'w1', retiredAt: null }, select: { accountId: true } });
     });
 
     it('returns null for a non-collection format (controller 404s)', async () => {

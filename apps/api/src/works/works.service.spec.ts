@@ -98,6 +98,12 @@ describe('WorksService', () => {
       expect((await service.getWork('lames-de-brume'))?.moderation).toEqual({ motif: 'Plagiat', at: at.toISOString() });
     });
 
+    it('AD-4: hidden without any revoke row is still hidden (the stored status decides, never the audit)', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      prisma.moderationAction.findMany.mockResolvedValue([]);
+      expect((await service.getWork('lames-de-brume'))?.moderation).toEqual({ motif: null, at: null });
+    });
+
     it('AD-4: the chapter and planche lists of a revoked work are public reads (PUBLIC_CONTENT)', async () => {
       await service.getChapters('lames-de-brume', 1);
       await service.getPlanches('lames-de-brume');
@@ -479,6 +485,7 @@ describe('WorksService', () => {
 
       prisma.work.findFirst.mockResolvedValue(null);
       await expect(service.isSupporter('acc-fan', 'inconnu')).resolves.toBe(false);
+      expect(prisma.work.findFirst.mock.calls.at(-1)[0].where).toEqual({ slug: 'inconnu', ...PUBLIC_CONTENT }); // AD-4
     });
   });
 });

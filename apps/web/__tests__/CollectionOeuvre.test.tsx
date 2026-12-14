@@ -156,4 +156,13 @@ describe('CollectionOeuvre (DR-12 V3)', () => {
     expect(screen.getByRole('button', { name: /Partager/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Signaler/ })).toBeInTheDocument();
   });
+
+  // AD-4: a revoked collection opens read-only for its owner and the staff: no like, save, share or report.
+  it('a revoked collection shows the notice and disables like and save, without the share box', () => {
+    render(<CollectionOeuvre work={makeWork({ moderation: { motif: 'Plagiat', at: null } })} account={owner} />);
+    expect(screen.getByRole('status', { name: 'Œuvre révoquée' })).toHaveTextContent('Motif : Plagiat');
+    expect(screen.getByRole('button', { name: "J'aime" })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ajouter à ma liste' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Signaler/ })).not.toBeInTheDocument();
+  });
 });

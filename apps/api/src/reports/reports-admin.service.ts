@@ -143,8 +143,9 @@ export class ReportsAdminService {
     }
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
     if (kind === 'review') {
-      // Same as PATCH /reviews: the work page caches the review count and the average for 60 s (fail-open in del).
-      const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } });
+      // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit
+      // and best-effort (del is fail-open): the decision stands, the cache expires on its own.
+      const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } }).catch(() => null);
       if (r) await this.redis.del(`work:${r.work.slug}`);
     }
     return this.detail(id);

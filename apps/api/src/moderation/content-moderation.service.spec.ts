@@ -12,12 +12,13 @@ function make() {
   };
   const prisma = {
     work: {
-      findUnique: jest.fn().mockResolvedValue({ title: 'Néon Sutra', slug: 'neon-sutra' }),
+      findFirst: jest.fn().mockResolvedValue({ title: 'Néon Sutra', slug: 'neon-sutra' }),
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
     },
     illustration: {
-      findUnique: jest.fn().mockResolvedValue({ title: 'Aube', artistId: 'artist' }),
+      findFirst: jest.fn().mockResolvedValue({ title: 'Aube' }),
+      findUnique: jest.fn().mockResolvedValue({ artistId: 'artist' }),
       findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0),
     },
@@ -36,9 +37,9 @@ describe('ContentModerationService.setStatus (AD-4)', () => {
   it('revoke: one transaction (state + audit row with the motif), then the notice comes back', async () => {
     const { svc, tx } = make();
     const res = await svc.setStatus('staff', 'work', 'w1', { action: 'revoke', motif: ' Plagiat ' });
-    expect(tx.work.updateMany).toHaveBeenCalledWith({ where: { id: 'w1', moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+    expect(tx.work.updateMany).toHaveBeenCalledWith({ where: { id: 'w1', moderationStatus: 'visible', publishedAt: { not: null } }, data: { moderationStatus: 'hidden' } });
     expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: 'work', targetId: 'w1', action: 'hide', actorId: 'staff', note: 'Plagiat' });
-    expect(res).toEqual({ id: 'w1', type: 'work', moderation: { motif: 'Plagiat', at: AT.toISOString() } });
+    expect(res).toEqual({ id: 'w1', type: 'work', moderation: { motif: 'Plagiat', at: expect.any(String) } });
   });
 
   it('revoke requires a motif, and writes nothing without one', async () => {
@@ -48,9 +49,26 @@ describe('ContentModerationService.setStatus (AD-4)', () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
+  it('a draft is never revoked: the target must be published (404 like an unknown id)', async () => {
+    const { svc, prisma } = make();
+    prisma.work.findFirst.mockResolvedValueOnce(null);
+    await expect(svc.setStatus('staff', 'work', 'draft', { action: 'revoke', motif: 'x' })).rejects.toThrow(NotFoundException);
+    expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ id: 'draft', publishedAt: { not: null } });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('after the commit, a failing side effect is logged, never a 500 (the decision stands)', async () => {
+    const { svc, prisma, notifications } = make();
+    prisma.workCreator.findMany.mockRejectedValue(new Error('db down'));
+    const res = await svc.setStatus('staff', 'work', 'w1', { action: 'revoke', motif: 'Plagiat' });
+    expect(res).toEqual({ id: 'w1', type: 'work', moderation: { motif: 'Plagiat', at: expect.any(String) } });
+    expect(notifications.create).not.toHaveBeenCalled();
+    await expect(svc.afterChange('work', 'w1', false, null)).resolves.toBeUndefined();
+  });
+
   it('404s on an unknown target, 409s on a stale action', async () => {
     const { svc, prisma, tx } = make();
-    prisma.work.findUnique.mockResolvedValueOnce(null);
+    prisma.work.findFirst.mockResolvedValueOnce(null);
     await expect(svc.setStatus('staff', 'work', 'nope', { action: 'restore' })).rejects.toThrow(NotFoundException);
     tx.work.updateMany.mockResolvedValue({ count: 0 });
     await expect(svc.setStatus('staff', 'work', 'w1', { action: 'restore' })).rejects.toThrow(ConflictException);

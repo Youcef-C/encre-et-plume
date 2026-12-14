@@ -30,8 +30,8 @@ export interface ContentStatusRequest {
 /** The notice on a revoked work or illustration, served to its creators and the staff only. */
 export interface ContentModeration {
   motif: string | null;
-  /** ISO 8601, when it was revoked. */
-  at: string;
+  /** ISO 8601, when it was revoked; null when the history holds no revoke (the stored status still decides). */
+  at: string | null;
 }
 
 export interface ContentStatusResponse {

@@ -103,6 +103,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               <button
                 type="button"
                 onClick={like.toggle}
+                disabled={!!work.moderation} // AD-4: read-only while revoked
                 aria-pressed={like.active}
                 aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
                 className="ep-like-btn ep-oeuvre-ghost"
@@ -114,6 +115,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               <button
                 type="button"
                 onClick={save.toggle}
+                disabled={!!work.moderation}
                 aria-pressed={save.active}
                 aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
                 className="ep-oeuvre-ghost"
@@ -170,7 +172,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               )}
             </div>
           </div>
-          <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />
+          {!work.moderation && <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />}
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>

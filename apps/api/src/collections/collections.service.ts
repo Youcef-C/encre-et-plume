@@ -25,7 +25,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
-import { PUBLIC_CONTENT, isPublicContent } from '../moderation/visibility';
+import { PUBLIC_CONTENT, contentOwnerIds, isPublicContent } from '../moderation/visibility';
 
 const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genres
 
@@ -175,8 +175,8 @@ export class CollectionsService {
       },
     });
     if (!work) return null;
-    // AD-4: a revoked collection keeps reaching its owner's manage view, never the public.
-    if (!isPublicContent(work) && !work.creators.some((c) => c.accountId === viewerId)) return null;
+    // AD-4: a revoked collection keeps reaching its current creators' manage view, never the public.
+    if (!isPublicContent(work) && !(viewerId && (await contentOwnerIds(this.prisma, 'work', work.id)).includes(viewerId))) return null;
     return this.mapDetail(work, viewerId);
   }
 

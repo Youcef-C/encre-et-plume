@@ -185,6 +185,7 @@ export default function WorkHero({
             <button
               type="button"
               onClick={like.toggle}
+              disabled={!!revoked} // AD-4: read-only while revoked (the API refuses reactions on it anyway)
               aria-pressed={like.active}
               aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
               className="ep-like-btn"
@@ -196,7 +197,7 @@ export default function WorkHero({
                 padding: 0,
                 border: 'none',
                 background: 'none',
-                cursor: 'pointer',
+                cursor: revoked ? 'default' : 'pointer',
                 font: 'inherit',
                 color: 'inherit',
               }}

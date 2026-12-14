@@ -131,6 +131,13 @@ describe('ReportsAdminService', () => {
       expect(redis.del).toHaveBeenCalledWith('work:neon-sutra');
     });
 
+    it('a failing cache lookup after the commit never turns the decision into a 500', async () => {
+      const { svc, prisma } = make();
+      prisma.report.findUnique.mockResolvedValue(comment({ targetType: 'review', targetId: 'v1' }));
+      prisma.review.findUnique.mockRejectedValueOnce(new Error('db down'));
+      await expect(svc.act('r1', 'staff1', { action: 'hide', note: 'x' })).resolves.toBeDefined();
+    });
+
     it('a comment decision touches no work cache', async () => {
       const { svc, prisma, redis } = make();
       prisma.report.findUnique.mockResolvedValue(comment());
@@ -179,7 +186,7 @@ describe('ReportsAdminService', () => {
       prisma.report.findUnique.mockResolvedValue(row());
       await svc.act('r1', 'staff1', { action: 'hide', note: 'Plagiat avéré' });
       expect(tx.report.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'resolved', resolutionAction: 'hide' });
-      expect(tx.work.updateMany).toHaveBeenCalledWith({ where: { id: 'w1', moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+      expect(tx.work.updateMany).toHaveBeenCalledWith({ where: { id: 'w1', moderationStatus: 'visible', publishedAt: { not: null } }, data: { moderationStatus: 'hidden' } });
       expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: { targetType: 'work', targetId: 'w1', action: 'hide', actorId: 'staff1', actorWasStaff: true, reportId: 'r1', note: 'Plagiat avéré' } });
       expect(content.afterChange).toHaveBeenCalledWith('work', 'w1', true, 'Plagiat avéré');
     });

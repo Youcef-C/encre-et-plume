@@ -23,7 +23,9 @@ async function write(tx: Prisma.TransactionClient, kind: ModerationKind, id: str
     // Revocation is reversible and never touches credits or earned revenue (CLAUDE.md): there is no delete.
     if (action === 'delete') throw new BadRequestException('Une œuvre ou une illustration se révoque, elle ne se supprime pas.');
     const hide = action === 'hide';
-    const args = { where: { id, moderationStatus: hide ? ('visible' as const) : ('hidden' as const) }, data: { moderationStatus: hide ? ('hidden' as const) : ('visible' as const) } };
+    // A draft is never revoked: only published content (restore stays possible whatever happened since).
+    const where = hide ? { id, moderationStatus: 'visible' as const, publishedAt: { not: null } } : { id, moderationStatus: 'hidden' as const };
+    const args = { where, data: { moderationStatus: hide ? ('hidden' as const) : ('visible' as const) } };
     return (kind === 'work' ? await tx.work.updateMany(args) : await tx.illustration.updateMany(args)).count;
   }
   const args = { where: { id, status: { in: FROM[action] } }, data: { status: TO[action], moderatedById: actorId, moderatedAt: new Date() } };
@@ -41,10 +43,12 @@ export async function applyModeration(
 ): Promise<ModerationStatus> {
   const actor = await tx.account.findUnique({ where: { id: actorId }, select: { role: true } });
   const staff = isStaff(actor?.role);
-  if (!(await write(tx, kind, id, action, actorId))) throw new ConflictException("Ce contenu n'est plus dans un état compatible avec cette action.");
+  const written = await write(tx, kind, id, action, actorId);
   // The staff lock is read AFTER the conditional write, which holds the row: a concurrent staff decision
-  // is either already in the history or waits for this transaction. Throwing rolls the write back.
+  // is either already in the history or waits for this transaction. Throwing rolls the write back. It
+  // also wins over a state mismatch: an owner acting on staff-moderated content hears why (403, not 409).
   if (!staff && (await staffLockedIds(tx, kind, [id])).has(id)) throw new ForbiddenException("Ce contenu a été modéré par l'équipe éditoriale.");
+  if (!written) throw new ConflictException("Ce contenu n'est plus dans un état compatible avec cette action.");
   await tx.moderationAction.create({ data: { targetType: kind, targetId: id, action, actorId, actorWasStaff: staff, reportId, note } });
   return TO[action];
 }

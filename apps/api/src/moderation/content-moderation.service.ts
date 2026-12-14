@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
   AdminContentItem,
   AdminContentResponse,
@@ -43,6 +43,8 @@ interface Row {
  */
 @Injectable()
 export class ContentModerationService {
+  private readonly logger = new Logger(ContentModerationService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
@@ -56,14 +58,24 @@ export class ContentModerationService {
     if (!(await this.target(type, id))) throw new NotFoundException(NOT_FOUND[type]);
     await this.prisma.$transaction((tx) => applyModeration(tx, type, id, hide ? 'hide' : 'unhide', actorId, { note: motif }));
     await this.afterChange(type, id, hide, motif);
-    return { id, type, moderation: hide ? ((await revokeNotices(this.prisma, type, [id])).get(id) ?? null) : null };
+    // Built from what was just committed: no read after the commit that could turn it into a 500.
+    return { id, type, moderation: hide ? { motif, at: new Date().toISOString() } : null };
   }
 
   /**
    * After a committed revoke or restore (here or from a report): drop the caches that would keep serving the
-   * old state, then tell the creators. Nothing consequential is silent; a failed notification never undoes it.
+   * old state, then tell the creators. Nothing consequential is silent; the decision is committed and audited,
+   * so a failure here is logged (ids only) and never answers 500.
    */
   async afterChange(type: ContentType, id: string, hidden: boolean, motif: string | null): Promise<void> {
+    try {
+      await this.sideEffects(type, id, hidden, motif);
+    } catch (e) {
+      this.logger.error(`moderation side effects failed for ${type} ${id}: ${(e as Error).message}`);
+    }
+  }
+
+  private async sideEffects(type: ContentType, id: string, hidden: boolean, motif: string | null): Promise<void> {
     const target = await this.target(type, id);
     if (!target) return;
     for (const slug of target.pageSlugs) await this.redis.del(`work:${slug}`);
@@ -130,13 +142,17 @@ export class ContentModerationService {
     return { items, total, page, pageSize: PAGE_SIZE };
   }
 
-  /** Title + the page caches to drop: the work's own page, or every collection an illustration belongs to. */
+  /**
+   * A published work or illustration (a draft is never moderated: nothing public to take down) with its title
+   * and the page caches to drop: the work's own page, or every collection an illustration belongs to.
+   */
   private async target(type: ContentType, id: string): Promise<{ title: string; pageSlugs: string[] } | null> {
+    const where = { id, publishedAt: { not: null } };
     if (type === 'work') {
-      const w = await this.prisma.work.findUnique({ where: { id }, select: { title: true, slug: true } });
+      const w = await this.prisma.work.findFirst({ where, select: { title: true, slug: true } });
       return w && { title: w.title, pageSlugs: [w.slug] };
     }
-    const i = await this.prisma.illustration.findUnique({ where: { id }, select: { title: true } });
+    const i = await this.prisma.illustration.findFirst({ where, select: { title: true } });
     if (!i) return null;
     const memberships = await this.prisma.illustrationCollection.findMany({ where: { illustrationId: id }, select: { work: { select: { slug: true } } } });
     return { title: i.title, pageSlugs: memberships.map((m) => m.work.slug) };

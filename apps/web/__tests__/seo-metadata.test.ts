@@ -7,11 +7,6 @@ const { notFound } = vi.hoisted(() => ({
     throw new Error('NEXT_NOT_FOUND');
   }),
 }));
-// AD-4: the server reads the viewer's session cookie only to retry a 404 (a revoked work stays open to its creators).
-const { cookieJar } = vi.hoisted(() => ({ cookieJar: new Map<string, string>() }));
-vi.mock('next/headers', () => ({
-  cookies: async () => ({ get: (name: string) => (cookieJar.has(name) ? { name, value: cookieJar.get(name) } : undefined) }),
-}));
 vi.mock('next/navigation', () => ({
   notFound,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
@@ -158,35 +153,17 @@ describe('generateMetadata on the content routes', () => {
   // from `beforeEach` as the test's teardown, which would fire `notFound()` after every test.
   beforeEach(() => {
     notFound.mockClear();
-    cookieJar.clear();
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  describe('AD-4: a revoked work or illustration', () => {
-    const sequence = (...statuses: number[]) => {
-      const f = vi.fn();
-      for (const status of statuses) f.mockResolvedValueOnce({ ok: status === 200, status, json: async () => work });
-      vi.stubGlobal('fetch', f);
-      return f;
-    };
-
-    it('still opens for its creators and the staff: on a 404 only, one uncached retry as the viewer', async () => {
-      cookieJar.set('ep_session', 'jwt-1');
-      const f = sequence(404, 200);
-      const m = await workMeta(params({ slug: 'lames-de-brume' }));
-      expect(notFound).not.toHaveBeenCalled();
-      expect(m.robots).toEqual({ index: false, follow: false });
-      expect(f.mock.calls[1]).toEqual([expect.stringContaining('/works/lames-de-brume'), { headers: { cookie: 'ep_session=jwt-1' }, cache: 'no-store' }]);
-    });
-
-    it('is a real 404 for everyone else: no session, or the retry 404s too', async () => {
-      const anon = sequence(404);
-      await expect(workMeta(params({ slug: 'x' }))).rejects.toThrow('NEXT_NOT_FOUND');
-      expect(anon).toHaveBeenCalledTimes(1);
-      cookieJar.set('ep_session', 'jwt-2');
-      sequence(404, 404);
-      await expect(illustrationMeta({ params: Promise.resolve({ id: 'nope' }) })).rejects.toThrow('NEXT_NOT_FOUND');
-    });
+  // AD-4: the API's session cookie is host-only, so the Next server never sees it: a revoked work's 404 is
+  // decided with no session at all (one anonymous fetch); the segment's not-found page asks from the browser.
+  it('AD-4: a 404 needs no server-side session: one anonymous fetch, then the real 404', async () => {
+    respond(404, { message: 'Œuvre introuvable' });
+    await expect(workMeta(params({ slug: 'revoquee' }))).rejects.toThrow('NEXT_NOT_FOUND');
+    const f = fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(f).toHaveBeenCalledTimes(1);
+    expect(f.mock.calls[0][1]).toEqual({ next: { revalidate: 60 } });
   });
 
   it('gives a work its real title, description, canonical and card', async () => {

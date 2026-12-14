@@ -43,5 +43,7 @@ describe('AD-4 public visibility', () => {
     expect(notices.get('w1')).toEqual({ motif: 'Plagiat', at: at.toISOString() });
     expect(p.moderationAction.findMany.mock.calls[0][0].where).toEqual({ targetType: 'work', targetId: { in: ['w1'] }, action: 'hide' });
     expect((await revokeNotices(p as never, 'work', [])).size).toBe(0);
+    // Hidden without any revoke in the history (a direct DB fix): the stored status still decides, undated.
+    expect((await revokeNotices(prismaWith() as never, 'work', ['w9'])).get('w9')).toEqual({ motif: null, at: null });
   });
 });

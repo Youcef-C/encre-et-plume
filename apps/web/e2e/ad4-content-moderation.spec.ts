@@ -77,6 +77,23 @@ test('restoring a revoked work asks for confirmation', async ({ page }) => {
   await expect(page.getByRole('status', { name: 'Œuvre révoquée' })).toHaveCount(0);
 });
 
+test('the server 404s a revoked work, its creators still open it from the browser', async ({ page }) => {
+  // The server render asks the real API anonymously: an unknown slug there plays the revoked work (404).
+  await as(page, 'utilisateur');
+  const slug = 'ad4-oeuvre-revoquee';
+  await page.route(`${API}/works/${slug}`, (route) => route.fulfill({ json: { ...WORK, slug, moderation: NOTICE } }));
+  const response = await page.goto(`/oeuvre/${slug}`);
+  expect(response?.status()).toBe(404); // crawlers keep the real 404
+  await expect(page.getByRole('status', { name: 'Œuvre révoquée' })).toContainText('Motif : Planches copiées sans autorisation');
+  await expect(page.getByRole('button', { name: 'Rétablir' })).toHaveCount(0);
+});
+
+test('a signed-out visitor gets the normal 404 page', async ({ page }) => {
+  await page.route('**/auth/me', (route) => route.fulfill({ status: 401, json: { statusCode: 401, message: 'Non authentifié', error: 'UNAUTHORIZED' } }));
+  await page.goto('/oeuvre/ad4-oeuvre-revoquee');
+  await expect(page.getByRole('heading', { name: 'Page introuvable' })).toBeVisible();
+});
+
 test('a reader never sees the moderation bar', async ({ page }) => {
   await as(page, 'utilisateur');
   await mockWork(page, null);

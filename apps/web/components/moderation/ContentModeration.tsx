@@ -227,7 +227,7 @@ export function RevokedBanner({
       <WarningIcon size={18} style={{ color: 'var(--red-text)', flex: 'none' }} />
       <div style={{ flex: '1 1 220px', minWidth: 0, overflowWrap: 'anywhere' }}>
         <div style={{ fontSize: 14, color: 'var(--red-text)' }}>
-          <Parts items={[copy.revoked, `le ${fmt(moderation.at)}`]} />
+          <Parts items={[copy.revoked, moderation.at && `le ${fmt(moderation.at)}`]} />
         </div>
         <div style={{ fontSize: 13, color: 'var(--muted)' }}>
           Invisible pour le public, non supprimée.{moderation.motif ? ` Motif : ${moderation.motif}` : ''}

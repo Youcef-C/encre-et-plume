@@ -95,6 +95,19 @@ describe('AD-4 moderation bar (work page)', () => {
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(null));
   });
 
+  it('a revoked work: the like toggle is disabled', () => {
+    render(<WorkHero work={{ ...work, moderation: NOTICE }} account={as('utilisateur')} />);
+    expect(screen.getByRole('button', { name: "J'aime" })).toBeDisabled();
+  });
+
+  it('a revoked work with no revoke in the history: an undated notice, still revoked', () => {
+    render(<WorkHero work={{ ...work, moderation: { motif: null, at: null } }} account={as('utilisateur')} />);
+    const banner = screen.getByRole('status', { name: 'Œuvre révoquée' });
+    expect(banner).toHaveTextContent('Œuvre révoquée');
+    expect(banner).not.toHaveTextContent(/le \d/); // no date
+    expect(banner).not.toHaveTextContent('Motif');
+  });
+
   it('a creator sees the notice, without the bar or « Rétablir »', () => {
     render(<WorkHero work={{ ...work, moderation: NOTICE }} account={as('utilisateur')} />);
     expect(screen.getByRole('status', { name: 'Œuvre révoquée' })).toBeInTheDocument();

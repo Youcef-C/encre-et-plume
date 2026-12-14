@@ -36,7 +36,8 @@ describe('applyModeration', () => {
   it.each(['work', 'illustration'] as const)('AD-4: revokes and restores a %s through its moderation status, the motif on the audit row', async (kind) => {
     const tx = mkTx();
     expect(await applyModeration(tx as never, kind, 'x1', 'hide', 'staff', { note: 'Plagiat' })).toBe('hidden');
-    expect(tx[kind].updateMany).toHaveBeenCalledWith({ where: { id: 'x1', moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+    // A draft is never revoked: only published content (the public rule's first half).
+    expect(tx[kind].updateMany).toHaveBeenCalledWith({ where: { id: 'x1', moderationStatus: 'visible', publishedAt: { not: null } }, data: { moderationStatus: 'hidden' } });
     expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: kind, targetId: 'x1', action: 'hide', note: 'Plagiat', actorWasStaff: true });
     expect(await applyModeration(tx as never, kind, 'x1', 'unhide', 'staff')).toBe('visible');
     expect(tx[kind].updateMany).toHaveBeenLastCalledWith({ where: { id: 'x1', moderationStatus: 'hidden' }, data: { moderationStatus: 'visible' } });
@@ -128,6 +129,12 @@ describe('moderate (authorization + transaction)', () => {
     await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'unhide')).rejects.toThrow(ForbiddenException);
     await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'delete')).rejects.toThrow(ForbiddenException);
     expect(tx.moderationAction.create).not.toHaveBeenCalled();
+  });
+
+  it('the staff lock answers 403 before a state mismatch (an owner re-hiding staff-hidden content)', async () => {
+    const { prisma, tx } = prismaWith('utilisateur', [{ targetId: 'c1', action: 'hide', actorWasStaff: true }]);
+    tx.comment.updateMany.mockResolvedValue({ count: 0 });
+    await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'hide')).rejects.toThrow("Ce contenu a été modéré par l'équipe éditoriale.");
   });
 
   it('reads the staff lock inside the transaction, after the conditional write holds the row', async () => {
