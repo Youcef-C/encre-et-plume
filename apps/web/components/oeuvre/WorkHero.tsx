@@ -350,8 +350,8 @@ export default function WorkHero({
                     <FlagIcon size={12} /> Révoquer l&apos;œuvre
                   </button>
                 )}
-                {canBan(account) && work.team.length > 0 && (
-                  <button type="button" onClick={() => ban.open(work.team.map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
+                {canBan(account) && work.team.some((c) => c.id !== account?.id) && (
+                  <button type="button" onClick={() => ban.open(work.team.filter((c) => c.id !== account?.id).map((c) => ({ id: c.id, name: c.name })), work.id)} className="ep-oeuvre-ghost" style={{ padding: '7px 12px', fontSize: 12 }}>
                     <BanIcon size={12} /> Bannir ce compte
                   </button>
                 )}

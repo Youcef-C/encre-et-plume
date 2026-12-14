@@ -139,7 +139,7 @@ export class ReportsAdminService {
       if (!kind) throw new BadRequestException('Cette action ne concerne pas ce type de contenu.');
       targetId = r.targetId;
     }
-    // AD-6: « Bannir l'auteur » on any report: the note is the ban reason, the target is the author of the reported thing.
+    // AD-6: « Bannir ce compte » on any report: the note is the ban reason, the target is the author of the reported thing.
     let banTarget = '';
     let banContext: BanContext | undefined;
     let banSource = '';
@@ -147,7 +147,7 @@ export class ReportsAdminService {
       const r = await this.prisma.report.findUnique({ where: { id }, select: { targetType: true, targetId: true } });
       if (!r) throw new NotFoundException('Signalement introuvable.');
       const author = await this.author(r.targetType, r.targetId);
-      if (!author) throw new BadRequestException("Ce signalement n'a pas un auteur unique à bannir : utilisez la liste des utilisateurs.");
+      if (!author) throw new BadRequestException("Ce contenu n'a pas une seule personne à bannir : utilisez la liste des utilisateurs.");
       banTarget = author;
       banContext = BAN_CONTEXT[r.targetType];
       banSource = r.targetId;

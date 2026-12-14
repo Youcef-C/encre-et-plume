@@ -404,7 +404,7 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
       {confirmBan && (
         <ConfirmDialog
           title="Bannir ce compte ?"
-          message="Le compte de l'auteur est banni, ses sessions s'arrêtent et ses contenus publics sont masqués. La note est envoyée comme motif à la personne. Le signalement est clos."
+          message="Le compte de la personne est banni, ses sessions s'arrêtent et ses contenus publics sont masqués. La note est envoyée comme motif à la personne. Le signalement est clos."
           confirmLabel="Bannir"
           zIndex={70}
           onCancel={() => setConfirmBan(false)}

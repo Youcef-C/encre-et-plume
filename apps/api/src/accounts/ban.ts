@@ -55,7 +55,7 @@ async function flip(tx: Prisma.TransactionClient, kind: Kind, ids: string[], hid
     rows = await tx.$queryRaw`UPDATE ${t} SET "moderationStatus" = ${Prisma.raw(`'${to}'`)} WHERE ${list} AND "moderationStatus" = ${Prisma.raw(`'${from}'`)} ${published} RETURNING id`;
   } else {
     const [to, from] = hide ? ['hidden', 'visible'] : ['visible', 'hidden'];
-    rows = await tx.$queryRaw`UPDATE ${t} SET status = ${Prisma.raw(`'${to}'`)}, "moderatedById" = ${actorId}::uuid, "moderatedAt" = now() WHERE ${list} AND status = ${Prisma.raw(`'${from}'`)} RETURNING id`;
+    rows = await tx.$queryRaw`UPDATE ${t} SET status = ${Prisma.raw(`'${to}'`)}, "moderatedById" = ${actorId}::uuid, "moderatedAt" = ${new Date()} WHERE ${list} AND status = ${Prisma.raw(`'${from}'`)} RETURNING id`;
   }
   return rows.map((r) => r.id);
 }

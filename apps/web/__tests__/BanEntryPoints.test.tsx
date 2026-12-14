@@ -36,6 +36,28 @@ const as = (role: AccountSummary['role']) => ({ id: 'u1', slug: 'u1', displayNam
 beforeEach(() => vi.mocked(api.banUser).mockClear());
 
 describe('AD-6 ban entry points', () => {
+  it('an admin creator is bannable from a surface that does not know the role: the API asks, the checkbox appears', async () => {
+    vi.mocked(api.banUser).mockRejectedValueOnce({ message: 'Bannir un compte admin demande une confirmation explicite.' });
+    const user = userEvent.setup();
+    render(<WorkHero work={work} account={as('admin')} />);
+    await user.click(screen.getByRole('button', { name: 'Bannir ce compte' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Bannir ce compte' });
+    await user.type(within(dialog).getByLabelText('Motif du bannissement'), 'Abus');
+    await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
+    await user.click(await within(dialog).findByLabelText('Je confirme vouloir bannir un compte admin'));
+    await user.click(within(dialog).getByRole('button', { name: 'Bannir' }));
+    await waitFor(() => expect(api.banUser).toHaveBeenLastCalledWith('a1', expect.objectContaining({ confirmAdmin: true })));
+  });
+
+  it('the acting admin is never offered as a candidate (no button on their own work or illustration)', () => {
+    const me = { ...as('admin'), id: 'a1' };
+    const { unmount } = render(<WorkHero work={work} account={me} />);
+    expect(screen.queryByRole('button', { name: 'Bannir ce compte' })).not.toBeInTheDocument();
+    unmount();
+    render(<IllustrationViewer detail={illustration} account={{ ...me, id: 'a9' }} />);
+    expect(screen.queryByRole('button', { name: 'Bannir ce compte' })).not.toBeInTheDocument();
+  });
+
   it('work bar: an admin bans the credited account with the oeuvre context', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={as('admin')} />);

@@ -8,7 +8,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import type { IllustrationDetail, AccountSummary, ContentModeration } from '@encre-et-plume/shared';
 import { coverStyle } from '../../lib/cover';
-import { usePersonalAction } from '../../lib/usePersonalAction';
 import { FlagIcon, ShieldIcon, BanIcon } from '../icons';
 import IllustrationFullscreen from './IllustrationFullscreen';
 import { canBan, useBan } from '../moderation/BanDialog';
@@ -24,7 +23,6 @@ export default function IllustrationViewer({
   /** AD-4: a revoke or restore from the moderation bar; the page owns the state. */
   onModerationChange?: (moderation: ContentModeration | null) => void;
 }) {
-  const { trigger, notice } = usePersonalAction(account);
   const revoked = detail.moderation ?? null;
   const staff = isModerationStaff(account);
   const moderation = useContentModeration('illustration', (m) => onModerationChange?.(m));
@@ -97,10 +95,10 @@ export default function IllustrationViewer({
               <FlagIcon size={12} /> Révoquer l&apos;illustration
             </button>
           )}
-          {canBan(account) && detail.artist.id && (
+          {canBan(account) && detail.artist.id && detail.artist.id !== account?.id && (
             <button
               type="button"
-              onClick={() => ban.open([{ id: detail.artist.id!, name: detail.artist.name }], detail.id)}
+              onClick={() => ban.open([{ id: detail.artist.id!, name: detail.artist.name }].filter((c) => c.id !== account?.id), detail.id)}
               className="ep-btn-compact ep-btn-compact--secondary"
               style={{ marginLeft: revoked ? 'auto' : undefined, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
@@ -120,12 +118,6 @@ export default function IllustrationViewer({
           onRestore={staff ? () => moderation.restore(detail.id) : undefined}
           busy={moderation.busyId === detail.id}
         />
-      )}
-
-      {notice && (
-        <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--muted)', fontWeight: 700 }}>
-          Bientôt disponible
-        </p>
       )}
 
       {moderation.element}{ban.element}

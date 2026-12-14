@@ -73,11 +73,12 @@ function BanDialog({ candidates, context, sourceId, onCancel, onDone, onError }:
   const [reason, setReason] = useState('');
   const [needReason, setNeedReason] = useState(false);
   const [confirmAdmin, setConfirmAdmin] = useState(false);
+  const [adminAsked, setAdminAsked] = useState(false); // the surface does not know the role: the API says when it is an admin
   const [busy, setBusy] = useState(false);
   useModalDialog(dialogRef, onCancel, busy, cancelRef);
 
   const user = candidates.find((c) => c.id === pick) ?? candidates[0];
-  const isAdmin = !!user.isAdmin;
+  const isAdmin = !!user.isAdmin || adminAsked;
   const submit = async () => {
     if (busy) return;
     if (!reason.trim()) return setNeedReason(true);
@@ -87,7 +88,9 @@ function BanDialog({ candidates, context, sourceId, onCancel, onDone, onError }:
       await banUser(user.id, { reason: reason.trim(), sourceContext: context, sourceId, confirmAdmin: isAdmin || undefined });
       onDone(user.name);
     } catch (err) {
-      onError((err as { message?: string }).message ?? 'Le bannissement a échoué.');
+      const message = (err as { message?: string }).message ?? 'Le bannissement a échoué.';
+      if (message.includes('confirmation explicite')) setAdminAsked(true); // shows the elevation checkbox, nothing is lost
+      else onError(message);
       setBusy(false);
     }
   };
@@ -112,7 +115,7 @@ function BanDialog({ candidates, context, sourceId, onCancel, onDone, onError }:
             <label htmlFor="ban-who" style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
               Compte à bannir
             </label>
-            <OnBrandSelect id="ban-who" value={pick} onChange={(e) => { setPick(e.target.value); setConfirmAdmin(false); }} style={{ minHeight: 44, width: '100%' }}>
+            <OnBrandSelect id="ban-who" value={pick} onChange={(e) => { setPick(e.target.value); setConfirmAdmin(false); setAdminAsked(false); }} style={{ minHeight: 44, width: '100%' }}>
               {candidates.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}

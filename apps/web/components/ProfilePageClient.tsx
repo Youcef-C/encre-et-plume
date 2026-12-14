@@ -952,7 +952,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
           )}
           {/* AD-6: the admin entry point (the API re-checks the role). */}
           {!isOwner && canBan(account) && (
-            <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir le compte de ${profile.displayName}`} onClick={() => ban.open([{ id: profile.userId, name: profile.displayName }], profile.userId)} style={{ fontSize: 12, padding: '10px 14px' }}>
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Bannir ce compte, ${profile.displayName}`} onClick={() => ban.open([{ id: profile.userId, name: profile.displayName }], profile.userId)} style={{ fontSize: 12, padding: '10px 14px' }}>
               Bannir ce compte
             </button>
           )}
