@@ -8,7 +8,8 @@ import {
   CONTEST_STATUS_ACTIONS,
   type AddReviewerRequest,
   type ContestStatusRequest,
-  type ScoresRequest,
+  type AddEntryRequest,
+  type ContestVotingRequest,
   type CommentEntryRequest,
   type ContestBriefRequest,
   type DecideEntryRequest,
@@ -67,10 +68,13 @@ export class AddReviewerDto implements AddReviewerRequest {
   @IsUUID() accountId!: string;
 }
 
-class ScoreDto {
-  @IsString() @MaxLength(60) criterion!: string;
-  @IsInt() @Min(0) @Max(100) value!: number;
+export class AddEntryDto implements AddEntryRequest {
+  @IsUUID() creatorId!: string;
+  @IsOptional() @IsUUID() workId?: string;
+  @IsOptional() @IsUUID() illustrationId?: string;
 }
-export class ScoresDto implements ScoresRequest {
-  @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => ScoreDto) scores!: ScoreDto[];
+
+export class VotingDto implements ContestVotingRequest {
+  @IsBoolean() publicVoting!: boolean;
+  @IsInt() @Min(0) @Max(100) publicWeight!: number;
 }

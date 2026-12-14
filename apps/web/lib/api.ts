@@ -1743,6 +1743,8 @@ import type {
   ContestRankingResponse,
   ContestReviewersResponse,
   ContestStatusAction,
+  AddEntryRequest,
+  ContestVotingRequest,
 } from '@encre-et-plume/shared';
 export const getMyContests = (cursor?: string) => request<OrganizerContestsResponse>(`/editeur/contests${cursor ? `?cursor=${cursor}` : ''}`);
 export const getMyContest = (id: string) => request<OrganizerContestDto>(`/editeur/contests/${id}`);
@@ -1776,6 +1778,9 @@ export const decideJudgingEntry = (id: string, entryId: string, b: DecideEntryRe
 export const commentJudgingEntry = (id: string, entryId: string, b: CommentEntryRequest) =>
   request<void>(`/contests/${id}/judging/entries/${entryId}/comments`, { method: 'POST', body: JSON.stringify(b) });
 export const rankJudgingEntries = (id: string, b: RankingRequest) => request<void>(`/contests/${id}/judging/ranking`, { method: 'PUT', body: JSON.stringify(b) });
+export const getJudgingSubmissionOptions = (id: string, creatorId: string) => request<ContestSubmissionOptions>(`/contests/${id}/judging/submission-options?creatorId=${creatorId}`);
+export const addJudgingEntry = (id: string, b: AddEntryRequest) => request<void>(`/contests/${id}/judging/entries`, { method: 'POST', body: JSON.stringify(b) });
+export const setContestVoting = (id: string, b: ContestVotingRequest) => request<void>(`/contests/${id}/judging/voting`, { method: 'PATCH', body: JSON.stringify(b) });
 export const getContestRanking = (id: string) => request<ContestRankingResponse>(`/contests/${id}/judging/ranking`);
 export const getContestReviewers = (id: string) => request<ContestReviewersResponse>(`/contests/${id}/reviewers`);
 export const addContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers`, { method: 'POST', body: JSON.stringify({ accountId }) });

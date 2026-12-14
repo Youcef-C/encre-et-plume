@@ -82,15 +82,16 @@ export class ContestsService {
 
   async get(id: string, viewerId: string | undefined, identityDegraded = false): Promise<ContestDetail> {
     const c = await this.find(id);
-    const [counts, mine] = await Promise.all([
+    const [counts, mine, juror] = await Promise.all([
       this.entryCounts([id], await this.hidesAdult(viewerId, identityDegraded)),
       viewerId ? this.prisma.contestEntry.findFirst({ where: { contestId: id, participantId: viewerId }, select: { id: true } }) : null,
+      viewerId ? this.prisma.contestReviewer.findUnique({ where: { contestId_accountId: { contestId: id, accountId: viewerId } }, select: { id: true } }) : null,
     ]);
     return {
       id: c.id, title: c.title, description: c.description, theme: c.theme,
       deadline: c.endsAt?.toISOString() ?? null, entryCount: counts.get(id) ?? 0, status: statusOf(c),
       rules: c.rules, prizes: c.prizes, publicVoting: c.publicVoting,
-      resultsPublished: !!c.resultsPublishedAt, myEntryId: mine?.id ?? null,
+      resultsPublished: !!c.resultsPublishedAt, myEntryId: mine?.id ?? null, isJuror: !!juror,
     };
   }
 

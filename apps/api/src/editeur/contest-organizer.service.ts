@@ -7,7 +7,10 @@ import {
   resolveGenre,
   type CommentEntryRequest,
   type ContestBrief,
+  type AddEntryRequest,
   type ContestRankingResponse,
+  type ContestVotingRequest,
+  type EntryScoresResponse,
   type DecideEntryRequest,
   type OrganizerContestDto,
   type OrganizerContestState,
@@ -20,7 +23,7 @@ import { QueueService } from '../queue/queue.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
-import { CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -34,7 +37,8 @@ export interface ContestActor {
 
 const COMMENT_MAX = 2000;
 const isOpen = (c: { active: boolean; endsAt: Date | null }) => c.active && (!c.endsAt || c.endsAt > new Date());
-const RANKING_MAX = 500; // ponytail: one capped read, a contest past this many entries pages the leaderboard
+const RANKING_MAX = 500; // the leaderboard returns the best RANKING_MAX entries and says when it truncated
+const round1 = (n: number) => Math.round(n * 10) / 10;
 export const bad = (m: string) => new BadRequestException(m);
 
 export type Row = Prisma.ContestGetPayload<object>;
@@ -169,10 +173,16 @@ export class ContestOrganizerService {
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'close' } });
     });
     if (c.organizerId && c.organizerId !== a.accountId) await this.notify(c.organizerId, id, `Votre concours « ${c.title} » a été clôturé par l'équipe.`, `close-${id}`);
+    // Participants are told through the fan-out queue (one job per entrant, expanded by the worker).
+    try {
+      await this.queue.enqueue('notifications-fanout', CONTEST_CLOSED_JOB, { contestId: id }, { idempotencyKey: `${CONTEST_CLOSED_JOB}-${id}` });
+    } catch {
+      this.logger.warn(`Closure fan-out enqueue failed for contest ${id}`);
+    }
   }
 
   async entries(a: ContestActor, id: string, q: { cursor?: string; type?: string; accepted?: string }, identityDegraded = false): Promise<OrganizerEntriesResponse> {
-    await this.owned(a, id);
+    const c = await this.owned(a, id);
     // The contest's declared content types, as entry filters (the level is the contest's, entries carry none).
     const type: Prisma.ContestEntryWhereInput =
       q.type === 'manga' ? { work: { format: { in: ['Manga', 'One-shot'] } } }
@@ -189,33 +199,32 @@ export class ContestOrganizerService {
       ...(q.cursor ? { cursor: { id: q.cursor }, skip: 1 } : {}),
       select: {
         id: true, accepted: true, rank: true, scores: true, createdAt: true,
-        participant: { select: { id: true, displayName: true, profileSlug: true, deletedAt: true } },
-        work: { select: { id: true, slug: true, title: true, audienceRating: true } },
-        illustration: { select: { id: true, title: true, genres: true } },
+        participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } },
+        work: { select: { id: true, slug: true, title: true, audienceRating: true, coverImage: true } },
+        illustration: { select: { id: true, title: true, genres: true, image: true } },
         juryScores: { where: { reviewerId: a.accountId }, select: { criterion: true, value: true } },
         comments: { orderBy: { id: 'asc' }, take: 50, select: { id: true, body: true, visibleToApplicant: true, createdAt: true } },
       },
     });
     const more = rows.length > CONTEST_PAGE_SIZE;
     let page = rows.slice(0, CONTEST_PAGE_SIZE);
-    // DR-10: a known minor (or an unreadable identity) never sees 18+ entries.
-    const is18 = (r: (typeof page)[number]) => (r.work ? isWork18Plus(r.work.audienceRating) : hasPlus18Genre(r.illustration?.genres ?? []));
-    if (page.some(is18)) {
-      try {
-        await this.ageGate.assertMayView18Plus(a.accountId, identityDegraded);
-      } catch (e) {
-        if (!(e instanceof ForbiddenException)) throw e;
-        page = page.filter((r) => !is18(r));
-      }
-    }
+    page = await this.filter18(a, page, identityDegraded);
+    const ids = page.map((r) => r.id);
+    // The jury mean is computed on read from the per-reviewer rows; the results publication freezes it on the entry.
+    const [means, tally] = await Promise.all([
+      c.resultsPublishedAt ? null : this.means(ids),
+      c.publicVoting ? this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids } }, _count: { _all: true } }) : [],
+    ]);
+    const votes = new Map(tally.map((t) => [t.entryId, t._count._all]));
     return {
       items: page.map((r) => ({
         id: r.id,
-        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug },
+        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug, avatar: r.participant.avatar },
         submission: r.work
-          ? { type: 'work', id: r.work.id, title: r.work.title, href: `/oeuvre/${r.work.slug}` }
-          : { type: 'illustration', id: r.illustration!.id, title: r.illustration!.title, href: `/illustration/${r.illustration!.id}` },
-        accepted: r.accepted, rank: r.rank, scores: r.scores as Record<string, number> | null,
+          ? { type: 'work', id: r.work.id, title: r.work.title, href: `/oeuvre/${r.work.slug}`, image: r.work.coverImage }
+          : { type: 'illustration', id: r.illustration!.id, title: r.illustration!.title, href: `/illustration/${r.illustration!.id}`, image: r.illustration!.image },
+        publicVotes: votes.get(r.id) ?? 0,
+        accepted: r.accepted, rank: r.rank, scores: means ? (means.get(r.id) ?? null) : (r.scores as Record<string, number> | null),
         myScores: r.juryScores.length ? Object.fromEntries(r.juryScores.map((j) => [j.criterion, j.value])) : null,
         comments: r.comments.map((m) => ({ ...m, createdAt: m.createdAt.toISOString() })),
         createdAt: r.createdAt.toISOString(),
@@ -231,8 +240,8 @@ export class ContestOrganizerService {
     if (dto.scores) this.validateScores(c, dto.scores);
     const reason = dto.reason?.trim();
     if (dto.accepted !== undefined) {
-      // Disqualifying someone else's contest entry is a consequential decision: it carries a reason, recorded in the audit.
-      if (!dto.accepted && c.organizerId !== a.accountId && !reason) throw bad('Indiquez le motif de la disqualification.');
+      // Disqualifying is a consequential decision: it always carries a reason, recorded in the audit.
+      if (!dto.accepted && !reason) throw bad('Indiquez le motif de la disqualification.');
       data.accepted = dto.accepted;
       if (!dto.accepted) data.rank = null; // a rejected entry cannot stay on the podium
     }
@@ -249,11 +258,6 @@ export class ContestOrganizerService {
     }
   }
 
-  /** AD-9: upserts THIS reviewer's scores (one row per reviewer, entry and criterion) and refreshes the jury mean. */
-  async score(a: ContestActor, id: string, entryId: string, scores: Record<string, number>): Promise<void> {
-    await this.decide(a, id, entryId, { scores });
-  }
-
   private validateScores(c: Row, scores: Record<string, number>) {
     for (const [k, v] of Object.entries(scores)) {
       if (!c.judgingCriteria.includes(k)) throw bad(`Critère inconnu : ${k}.`);
@@ -261,53 +265,137 @@ export class ContestOrganizerService {
     }
   }
 
-  /** The per-reviewer rows are the truth; `ContestEntry.scores` (what PUB-7 shows) is their mean per criterion, refreshed in the same transaction. */
+  /** The per-reviewer rows are the truth (one writer per row, so concurrent jurors never overwrite each other). */
   private async writeScores(tx: Prisma.TransactionClient, entryId: string, reviewerId: string, scores: Record<string, number>) {
     for (const [criterion, value] of Object.entries(scores)) {
       await tx.contestEntryScore.upsert({ where: { entryId_reviewerId_criterion: { entryId, reviewerId, criterion } }, create: { entryId, reviewerId, criterion, value }, update: { value } });
     }
-    const all = await tx.contestEntryScore.findMany({ where: { entryId }, select: { criterion: true, value: true } });
-    const sums = new Map<string, { sum: number; n: number }>();
-    for (const r of all) sums.set(r.criterion, { sum: (sums.get(r.criterion)?.sum ?? 0) + r.value, n: (sums.get(r.criterion)?.n ?? 0) + 1 });
-    await tx.contestEntry.update({ where: { id: entryId }, data: { scores: Object.fromEntries([...sums].map(([k, v]) => [k, Math.round((v.sum / v.n) * 10) / 10])) } });
+  }
+
+  /** Jury mean per criterion for these entries, from the per-reviewer rows. */
+  private async means(entryIds: string[]): Promise<Map<string, Record<string, number>>> {
+    const out = new Map<string, Record<string, number>>();
+    if (!entryIds.length) return out;
+    const rows = await this.prisma.contestEntryScore.groupBy({ by: ['entryId', 'criterion'], where: { entryId: { in: entryIds } }, _avg: { value: true } });
+    for (const r of rows) out.set(r.entryId, { ...out.get(r.entryId), [r.criterion]: round1(r._avg.value ?? 0) });
+    return out;
+  }
+
+  /** DR-10: a known minor (or an unreadable identity) never sees 18+ entries; a degraded identity is a 503. */
+  private async filter18<T extends { work: { audienceRating: string } | null; illustration: { genres: string[] } | null }>(a: ContestActor, rows: T[], identityDegraded: boolean): Promise<T[]> {
+    const is18 = (r: T) => (r.work ? isWork18Plus(r.work.audienceRating) : hasPlus18Genre(r.illustration?.genres ?? []));
+    if (!rows.some(is18)) return rows;
+    try {
+      await this.ageGate.assertMayView18Plus(a.accountId, identityDegraded);
+      return rows;
+    } catch (e) {
+      if (!(e instanceof ForbiddenException)) throw e;
+      return rows.filter((r) => !is18(r));
+    }
+  }
+
+  /** What each juror gave this entry, and the mean (organizer and staff only: plain jurors never see others' scores). */
+  async entryScores(a: ContestActor, id: string, entryId: string): Promise<EntryScoresResponse> {
+    await this.owned(a, id);
+    await this.entry(a, id, entryId);
+    const rows = await this.prisma.contestEntryScore.findMany({
+      where: { entryId }, orderBy: { id: 'asc' }, take: 1000,
+      select: { criterion: true, value: true, reviewer: { select: { id: true, displayName: true } } },
+    });
+    const byReviewer = new Map<string, { accountId: string; name: string; scores: Record<string, number> }>();
+    for (const r of rows) {
+      const e = byReviewer.get(r.reviewer.id) ?? { accountId: r.reviewer.id, name: r.reviewer.displayName, scores: {} };
+      e.scores[r.criterion] = r.value;
+      byReviewer.set(r.reviewer.id, e);
+    }
+    return { reviewers: [...byReviewer.values()], mean: (await this.means([entryId])).get(entryId) ?? {} };
   }
 
   /**
    * AD-9: the live leaderboard. Jury = mean per criterion, as a percentage of the maximum; public = votes against the
    * most-voted entry; blended with the contest's weighting when public voting is on. Stable tiebreak: oldest entry first.
-   * Winners are then designated from it through `setRanking`.
+   * Every entry is scored (two aggregate queries over the whole contest) BEFORE the cap, so the best RANKING_MAX are
+   * returned whatever their id; `truncated` says when more exist. Winners are then designated through `setRanking`.
    */
-  async leaderboard(a: ContestActor, id: string): Promise<ContestRankingResponse> {
+  async leaderboard(a: ContestActor, id: string, identityDegraded = false): Promise<ContestRankingResponse> {
     const c = await this.owned(a, id);
-    const entries = await this.prisma.contestEntry.findMany({
-      where: { contestId: id, accepted: true, ...(await this.visible(a)) },
-      orderBy: { id: 'asc' }, take: RANKING_MAX,
-      select: { id: true, rank: true, participant: { select: { id: true, displayName: true } }, work: { select: { title: true } }, illustration: { select: { title: true } } },
-    });
-    const ids = entries.map((e) => e.id);
-    const [avgs, votes] = ids.length
-      ? await Promise.all([
-          this.prisma.contestEntryScore.groupBy({ by: ['entryId', 'criterion'], where: { entryId: { in: ids } }, _avg: { value: true } }),
-          this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entryId: { in: ids } }, _count: { _all: true } }),
-        ])
-      : [[], []];
+    const scope = { contestId: id, accepted: true };
+    const [avgs, votes] = await Promise.all([
+      this.prisma.contestEntryScore.groupBy({ by: ['entryId', 'criterion'], where: { entry: scope }, _avg: { value: true } }),
+      this.prisma.contestVote.groupBy({ by: ['entryId'], where: { entry: scope }, _count: { _all: true } }),
+    ]);
     const total = new Map<string, number>();
     for (const r of avgs) if (c.judgingCriteria.includes(r.criterion)) total.set(r.entryId, (total.get(r.entryId) ?? 0) + (r._avg.value ?? 0));
     const tally = new Map(votes.map((v) => [v.entryId, v._count._all]));
     const maxVotes = Math.max(0, ...tally.values());
     const max = Math.max(1, c.judgingCriteria.length * c.scoreScale);
     const w = c.publicVoting ? c.publicWeight / 100 : 0;
-    const round = (n: number) => Math.round(n * 10) / 10;
-    const items = entries.map((e) => {
-      const jury = ((total.get(e.id) ?? 0) / max) * 100;
-      const pub = maxVotes ? ((tally.get(e.id) ?? 0) / maxVotes) * 100 : 0;
-      return {
-        entryId: e.id, participant: { id: e.participant.id, name: e.participant.displayName }, title: (e.work ?? e.illustration)?.title ?? '',
-        juryScore: round(jury), publicVotes: tally.get(e.id) ?? 0, score: round((1 - w) * jury + w * pub), rank: e.rank,
-      };
+    const scoreOf = (eid: string) => {
+      const jury = ((total.get(eid) ?? 0) / max) * 100;
+      const pub = maxVotes ? ((tally.get(eid) ?? 0) / maxVotes) * 100 : 0;
+      return { jury, score: (1 - w) * jury + w * pub };
+    };
+    // Entries with a score or a vote, best first; the visibility and 18+ filters then thin the list (2x slack for the hidden ones).
+    const scored = [...new Set([...total.keys(), ...(w ? tally.keys() : [])])].sort((x, y) => scoreOf(y).score - scoreOf(x).score || (x < y ? -1 : 1));
+    const select = {
+      id: true, rank: true, participant: { select: { id: true, displayName: true } },
+      work: { select: { title: true, audienceRating: true } }, illustration: { select: { title: true, genres: true } },
+    } as const;
+    const where = { ...scope, ...(await this.visible(a)) };
+    let rows = scored.length ? await this.prisma.contestEntry.findMany({ where: { ...where, id: { in: scored.slice(0, RANKING_MAX * 2) } }, select }) : [];
+    if (rows.length < RANKING_MAX && scored.length <= RANKING_MAX * 2) {
+      // Fewer scored entries than the cap: fill with the unscored ones (score 0), oldest first.
+      const fill = await this.prisma.contestEntry.findMany({ where: { ...where, id: { notIn: scored.slice(0, RANKING_MAX * 2) } }, orderBy: { id: 'asc' }, take: RANKING_MAX - rows.length, select });
+      rows = [...rows, ...fill];
+    }
+    rows = await this.filter18(a, rows, identityDegraded);
+    const items = rows
+      .map((e) => {
+        const { jury, score } = scoreOf(e.id);
+        return { entryId: e.id, participant: { id: e.participant.id, name: e.participant.displayName }, title: (e.work ?? e.illustration)?.title ?? '', juryScore: round1(jury), publicVotes: tally.get(e.id) ?? 0, score: round1(score), rank: e.rank };
+      })
+      .sort((x, y) => y.score - x.score || (x.entryId < y.entryId ? -1 : 1)) // UUIDv7 ids order by creation
+      .slice(0, RANKING_MAX);
+    const visibleTotal = await this.prisma.contestEntry.count({ where });
+    return { items, publicWeight: c.publicWeight, publicVoting: c.publicVoting, winnerCount: c.winnerCount, truncated: visibleTotal > items.length };
+  }
+
+  /** AD-9: staff add an existing public work or illustration of a named creator. Same gates as a participation (public, not hidden, creator's own, 18+, blocks). */
+  async addEntry(a: ContestActor, id: string, dto: AddEntryRequest, identityDegraded = false): Promise<void> {
+    const c = await this.openForDecisions(a, id);
+    if (!!dto.workId === !!dto.illustrationId) throw bad('Choisissez une œuvre ou une illustration.');
+    const notFound = new NotFoundException('Cette participation est introuvable.');
+    const creator = await this.prisma.account.findFirst({ where: { id: dto.creatorId, deletedAt: null }, select: { id: true } });
+    if (!creator || (await this.blocks.hiddenAuthorIds(a.accountId)).has(creator.id)) throw notFound;
+    const target = dto.workId
+      ? await this.prisma.work.findFirst({ where: { id: dto.workId, ...PUBLIC_CONTENT, creators: { some: { accountId: creator.id, retiredAt: null } } }, select: { audienceRating: true } })
+      : await this.prisma.illustration.findFirst({ where: { id: dto.illustrationId, artistId: creator.id, ...PUBLIC_CONTENT }, select: { genres: true } });
+    if (!target) throw notFound;
+    const row = { work: dto.workId ? { audienceRating: (target as { audienceRating: string }).audienceRating } : null, illustration: dto.illustrationId ? { genres: (target as { genres: string[] }).genres } : null };
+    if (!(await this.filter18(a, [row], identityDegraded)).length) throw notFound;
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const e = await tx.contestEntry.create({ data: { contestId: id, participantId: creator.id, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null }, select: { id: true } });
+        await tx.contestEntryAudit.create({ data: { contestId: id, entryId: e.id, actorId: a.accountId, action: 'add-entry', detail: { creatorId: creator.id, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null } } });
+      });
+    } catch (e) {
+      if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Cette personne participe déjà à ce concours, ou cette œuvre y est déjà présentée.');
+      throw e;
+    }
+    await this.notify(creator.id, id, `Une participation a été ajoutée en votre nom au concours « ${c.title} ».`, `added-${id}-${dto.workId ?? dto.illustrationId}`);
+  }
+
+  /** AD-9: public voting (and its weight in the ranking) can change while the contest is live; every change is audited. */
+  async setVoting(a: ContestActor, id: string, dto: ContestVotingRequest): Promise<void> {
+    const c = await this.openForDecisions(a, id);
+    if (!Number.isInteger(dto.publicWeight) || dto.publicWeight < 0 || dto.publicWeight > 100) throw bad('La part du vote public doit être comprise entre 0 et 100.');
+    const publicWeight = dto.publicVoting ? dto.publicWeight : 0;
+    await this.prisma.$transaction(async (tx) => {
+      await tx.contest.update({ where: { id }, data: { publicVoting: dto.publicVoting, publicWeight } });
+      await tx.contestEntryAudit.create({
+        data: { contestId: id, actorId: a.accountId, action: 'voting', detail: { from: { publicVoting: c.publicVoting, publicWeight: c.publicWeight }, to: { publicVoting: dto.publicVoting, publicWeight } } },
+      });
     });
-    items.sort((x, y) => y.score - x.score || (x.entryId < y.entryId ? -1 : 1)); // UUIDv7 ids order by creation
-    return { items, publicWeight: c.publicWeight, publicVoting: c.publicVoting, winnerCount: c.winnerCount };
   }
 
   async comment(a: ContestActor, id: string, entryId: string, dto: CommentEntryRequest): Promise<void> {
@@ -331,6 +419,7 @@ export class ContestOrganizerService {
     const ids = dto.ranks.map((r) => r.entryId);
     if (new Set(ids).size !== ids.length) throw bad('Chaque participation ne peut apparaître qu’une fois.');
     if (dto.ranks.some((r) => r.rank !== null && (!Number.isInteger(r.rank) || r.rank < 1))) throw bad('Les rangs commencent à 1.');
+    if (dto.ranks.some((r) => r.rank !== null && r.rank > c.winnerCount)) throw new ConflictException(`Ce concours ne désigne que ${c.winnerCount} ${c.winnerCount > 1 ? 'places' : 'place'}.`);
     if (ids.length) {
       const ok = await this.prisma.contestEntry.count({ where: { id: { in: ids }, contestId: id, accepted: true, ...(await this.visible(a)) } });
       if (ok !== ids.length) throw new NotFoundException('Participation introuvable.');
@@ -363,6 +452,12 @@ export class ContestOrganizerService {
     }
     await this.prisma.$transaction(async (tx) => {
       await tx.contest.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
+      // The jury mean becomes the entry's own record: from here the public score cannot move with the rows.
+      await tx.$executeRaw`UPDATE "ContestEntry" e SET scores = s.agg FROM (
+        SELECT "entryId", jsonb_object_agg(criterion, m) AS agg FROM (
+          SELECT "entryId", criterion, ROUND(AVG(value)::numeric, 1) AS m FROM "ContestEntryScore"
+          WHERE "entryId" IN (SELECT id FROM "ContestEntry" WHERE "contestId" = ${id}::uuid) GROUP BY "entryId", criterion
+        ) t GROUP BY "entryId") s WHERE e.id = s."entryId"`;
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'results' } });
     });
     // After the commit, so the worker always sees published results. If this enqueue is lost (Redis down, crash),
@@ -420,7 +515,7 @@ export class ContestOrganizerService {
     try {
       await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type: 'contest', refId: contestId, message }, { idempotencyKey: `contest-${key}` });
     } catch {
-      /* best-effort: the decision is already recorded */
+      this.logger.warn(`Notification enqueue failed for contest ${contestId}`); // best-effort: the decision is already recorded; no recipient data in the log
     }
   }
 

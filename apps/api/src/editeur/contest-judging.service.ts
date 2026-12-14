@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   CONTEST_PAGE_SIZE,
   type AdminContestDto,
@@ -13,6 +13,8 @@ import { QueueService } from '../queue/queue.service';
 import { ContestOrganizerService, toDto, type ContestActor } from './contest-organizer.service';
 
 const REVIEWERS_MAX = 100;
+/** `judge` any juror; `operate` the owning editor or staff; `manage` appoint jurors (owner, admin, maintainer on platform contests); `staff` staff only. */
+export type JudgingMode = 'judge' | 'operate' | 'manage' | 'staff';
 const isStaff = (role: string) => role === 'admin' || role === 'maintainer';
 
 /**
@@ -23,14 +25,16 @@ const isStaff = (role: string) => role === 'admin' || role === 'maintainer';
  */
 @Injectable()
 export class ContestJudgingService {
+  private readonly logger = new Logger(ContestJudgingService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: QueueService,
     private readonly organizer: ContestOrganizerService,
   ) {}
 
-  /** Who may judge this contest (and, with `manage`, appoint reviewers). Role and verification are read from the DB. */
-  async actorFor(accountId: string, contestId: string, manage = false): Promise<ContestActor> {
+  /** Who may act on this contest, per `mode`. Role and verification are read from the DB. */
+  async actorFor(accountId: string, contestId: string, mode: JudgingMode = 'judge'): Promise<ContestActor> {
     const [c, acc] = await Promise.all([
       this.prisma.contest.findUnique({ where: { id: contestId }, select: { organizerId: true, publishedAt: true } }),
       this.prisma.account.findUnique({ where: { id: accountId }, select: { role: true, verified: true, deletedAt: true } }),
@@ -41,10 +45,11 @@ export class ContestJudgingService {
     if (!staff && !owner) {
       const row = c.publishedAt ? await this.prisma.contestReviewer.findUnique({ where: { contestId_accountId: { contestId, accountId } }, select: { id: true } }) : null;
       if (!row) throw new NotFoundException('Ce concours est introuvable.');
-      if (manage) throw new ForbiddenException();
+      if (mode !== 'judge') throw new ForbiddenException();
     }
+    if (mode === 'staff' && !staff) throw new ForbiddenException();
     // Appointing: the owning editor, an admin, or (for the platform's own contests) a maintainer.
-    if (manage && staff && acc.role !== 'admin' && c.organizerId !== null) throw new ForbiddenException();
+    if (mode === 'manage' && staff && acc.role !== 'admin' && c.organizerId !== null) throw new ForbiddenException();
     return { accountId, organizerId: c.organizerId };
   }
 
@@ -63,10 +68,10 @@ export class ContestJudgingService {
   }
 
   async adminGet(id: string): Promise<AdminContestDto> {
-    const c = await this.prisma.contest.findUnique({ where: { id }, select: { organizerId: true, organizer: { select: { displayName: true } } } });
+    const c = await this.prisma.contest.findUnique({ where: { id }, include: { organizer: { select: { displayName: true } } } });
     if (!c) throw new NotFoundException('Ce concours est introuvable.');
-    const dto = await this.organizer.get({ accountId: '', organizerId: c.organizerId }, id);
-    return { ...dto, owner: c.organizer?.displayName ?? null };
+    const entryCount = await this.prisma.contestEntry.count({ where: { contestId: id } });
+    return { ...toDto(c, entryCount), owner: c.organizer?.displayName ?? null };
   }
 
   /** A platform contest: no organizer account, the staff member is the audited actor. */
@@ -95,24 +100,28 @@ export class ContestJudgingService {
 
   async reviewers(accountId: string, contestId: string): Promise<ContestReviewersResponse> {
     const actor = await this.actorFor(accountId, contestId);
-    const canManage = await this.actorFor(accountId, contestId, true).then(() => true, () => false);
+    const canManage = await this.actorFor(accountId, contestId, 'manage').then(() => true, () => false);
+    // Progress is for the owner and staff: a plain juror does not see how far the others got.
+    const seesProgress = await this.actorFor(accountId, contestId, 'operate').then(() => true, () => false);
     const [rows, owner, entryCount, scored] = await Promise.all([
       this.prisma.contestReviewer.findMany({ where: { contestId }, orderBy: { id: 'asc' }, take: REVIEWERS_MAX, select: { account: { select: { id: true, displayName: true, profileSlug: true } } } }),
-      actor.organizerId ? this.prisma.account.findUnique({ where: { id: actor.organizerId }, select: { displayName: true } }) : null,
+      actor.organizerId ? this.prisma.account.findUnique({ where: { id: actor.organizerId }, select: { id: true, displayName: true } }) : null,
       this.prisma.contestEntry.count({ where: { contestId, accepted: true } }),
-      // One row per (reviewer, entry) already scored: the progress of each juror.
-      this.prisma.contestEntryScore.groupBy({ by: ['reviewerId', 'entryId'], where: { entry: { contestId, accepted: true } } }),
+      // Entries each reviewer already scored (distinct, not criterion rows), counted in SQL.
+      seesProgress
+        ? this.prisma.$queryRaw<{ reviewerId: string; n: number }[]>`SELECT s."reviewerId", COUNT(DISTINCT s."entryId")::int AS n FROM "ContestEntryScore" s JOIN "ContestEntry" e ON e.id = s."entryId" WHERE e."contestId" = ${contestId}::uuid AND e.accepted GROUP BY s."reviewerId"`
+        : [],
     ]);
-    const progress = new Map<string, number>();
-    for (const s of scored) progress.set(s.reviewerId, (progress.get(s.reviewerId) ?? 0) + 1);
+    const progress = new Map(scored.map((s) => [s.reviewerId, s.n]));
+    const mine = (id: string) => (seesProgress ? (progress.get(id) ?? 0) : null);
     return {
-      items: rows.map((r) => ({ accountId: r.account.id, name: r.account.displayName, slug: r.account.profileSlug, scored: progress.get(r.account.id) ?? 0 })),
-      entryCount, owner: owner ? { name: owner.displayName } : null, canManage,
+      items: rows.map((r) => ({ accountId: r.account.id, name: r.account.displayName, slug: r.account.profileSlug, scored: mine(r.account.id) })),
+      entryCount, owner: owner ? { name: owner.displayName, scored: mine(owner.id) } : null, canManage,
     };
   }
 
   async addReviewer(accountId: string, contestId: string, targetId: string): Promise<void> {
-    await this.actorFor(accountId, contestId, true);
+    await this.actorFor(accountId, contestId, 'manage');
     const [target, count] = await Promise.all([
       this.prisma.account.findFirst({ where: { id: targetId, deletedAt: null }, select: { id: true } }),
       this.prisma.contestReviewer.count({ where: { contestId } }),
@@ -120,21 +129,23 @@ export class ContestJudgingService {
     if (!target) throw new NotFoundException('Personne introuvable.');
     if (count >= REVIEWERS_MAX) throw new ConflictException(`Un jury compte ${REVIEWERS_MAX} membres au plus.`);
     const title = (await this.prisma.contest.findUniqueOrThrow({ where: { id: contestId }, select: { title: true } })).title;
+    let appointment: string;
     try {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.contestReviewer.create({ data: { contestId, accountId: targetId, addedById: accountId } });
+      appointment = await this.prisma.$transaction(async (tx) => {
+        const row = await tx.contestReviewer.create({ data: { contestId, accountId: targetId, addedById: accountId }, select: { id: true } });
         await tx.contestEntryAudit.create({ data: { contestId, actorId: accountId, action: 'reviewer-add', detail: { accountId: targetId } } });
+        return row.id;
       });
     } catch (e) {
       if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Cette personne fait déjà partie du jury.');
       throw e;
     }
-    await this.notify(targetId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `reviewer-${contestId}-${targetId}`);
+    await this.notify(targetId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `reviewer-${appointment}`); // the new row's id: a later re-appointment is a new notice
   }
 
   /** The roster changes for the future only: the scores and comments a juror already gave stay on the record. */
   async removeReviewer(accountId: string, contestId: string, targetId: string): Promise<void> {
-    await this.actorFor(accountId, contestId, true);
+    await this.actorFor(accountId, contestId, 'manage');
     await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.contestReviewer.deleteMany({ where: { contestId, accountId: targetId } });
       if (!count) throw new NotFoundException('Cette personne ne fait pas partie du jury.');
@@ -144,9 +155,9 @@ export class ContestJudgingService {
 
   private async notify(recipientId: string, contestId: string, message: string, key: string) {
     try {
-      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type: 'contest', refId: contestId, message }, { idempotencyKey: `contest-${key}` });
+      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type: 'contest_jury', refId: contestId, message }, { idempotencyKey: `contest-jury-${key}` });
     } catch {
-      /* best-effort: the appointment is already recorded */
+      this.logger.warn(`Jury notification enqueue failed for contest ${contestId}`); // best-effort: the appointment is already recorded; no recipient data in the log
     }
   }
 }

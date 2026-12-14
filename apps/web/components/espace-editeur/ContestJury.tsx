@@ -15,6 +15,7 @@ export default function ContestJury({ id }: { id: string }) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState<PeopleSearchItem[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null); // two-step: the juror whose removal awaits confirmation
   const jury = feed.data;
 
   useEffect(() => {
@@ -45,16 +46,21 @@ export default function ContestJury({ id }: { id: string }) {
       {jury && (
         <>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {jury.owner && <li className="ed-row" style={{ fontSize: 13 }}><Parts items={[jury.owner.name, 'Organisation du concours']} /></li>}
+            {jury.owner && <li className="ed-row" style={{ fontSize: 13 }}><Parts items={[jury.owner.name, 'Organisation du concours', ...(jury.owner.scored !== null ? [`${jury.owner.scored} sur ${jury.entryCount} notées`] : [])]} /></li>}
             {jury.items.length === 0 && <li className="ed-row" style={{ fontSize: 13, color: 'var(--muted)' }}>Aucune personne désignée.</li>}
             {jury.items.map((r) => (
               <li key={r.accountId} className="ed-row" style={{ fontSize: 13, justifyContent: 'space-between', gap: 10 }}>
-                <span><Parts items={[r.name, `${r.scored} sur ${jury.entryCount} notées`]} /></span>
-                {jury.canManage && (
-                  <button type="button" className="ep-btn-danger-outline ed-tap" aria-label={`Retirer ${r.name} du jury`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => run(() => api.removeContestReviewer(id, r.accountId))}>
+                <span><Parts items={[r.name, ...(r.scored !== null ? [`${r.scored} sur ${jury.entryCount} notées`] : [])]} /></span>
+                {jury.canManage && (removing === r.accountId ? (
+                  <span style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="ep-btn-secondary ed-tap" style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => setRemoving(null)}>Annuler</button>
+                    <button type="button" className="ep-btn-danger ed-tap" aria-label={`Confirmer le retrait de ${r.name}`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => run(async () => { await api.removeContestReviewer(id, r.accountId); setRemoving(null); })}>Confirmer le retrait</button>
+                  </span>
+                ) : (
+                  <button type="button" className="ep-btn-danger-outline ed-tap" aria-label={`Retirer ${r.name} du jury`} style={{ fontSize: 12, padding: '8px 12px' }} onClick={() => setRemoving(r.accountId)}>
                     <XIcon size={12} /> Retirer
                   </button>
-                )}
+                ))}
               </li>
             ))}
           </ul>

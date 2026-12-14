@@ -4,6 +4,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-results-job';
 import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
 
 const RESULTS_BATCH = 500;
@@ -29,7 +30,8 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   ) {}
 
   async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
-    if (job.name === 'contest-results') return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === CONTEST_RESULTS_JOB) return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === CONTEST_CLOSED_JOB) return this.contestClosed(data as ContestResultsFanoutJob);
     if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
     const d = data as NotificationsFanoutJob;
     await this.notifications.create({
@@ -55,6 +57,20 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
   private async contestResults({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
     const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true, resultsAnnouncedAt: true } });
     if (!c?.resultsPublishedAt || c.resultsAnnouncedAt) return; // not published (or already announced): nothing to do
+    await this.tellEntrants(contestId, `Les résultats de « ${c.title} » sont publiés.`, `contest-results-%-${bucket ?? 'first'}`);
+    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
+    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
+  }
+
+  /** AD-9: the contest was closed; each accepted entrant is told once (per-entrant keys make a retry harmless). */
+  private async contestClosed({ contestId }: ContestResultsFanoutJob): Promise<void> {
+    const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true } });
+    if (!c) return;
+    await this.tellEntrants(contestId, `Le concours « ${c.title} » est clôturé : les participations ne changent plus.`, 'contest-closed-%');
+  }
+
+  /** One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. */
+  private async tellEntrants(contestId: string, message: string, key: string): Promise<void> {
     for (let cursor: string | undefined; ; ) {
       const batch = await this.prisma.contestEntry.findMany({
         where: { contestId, accepted: true, participant: { deletedAt: null } },
@@ -62,16 +78,10 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       for (const e of batch) {
-        await this.queues.enqueue(
-          'notifications-fanout', 'contest-result',
-          { recipientId: e.participantId, type: 'contest', refId: contestId, message: `Les résultats de « ${c.title} » sont publiés.` },
-          { idempotencyKey: `contest-results-${e.id}-${bucket ?? 'first'}` },
-        );
+        await this.queues.enqueue('notifications-fanout', 'contest-result', { recipientId: e.participantId, type: 'contest', refId: contestId, message }, { idempotencyKey: key.replace('%', e.id) });
       }
       if (batch.length < RESULTS_BATCH) break;
       cursor = batch[batch.length - 1].id;
     }
-    // Done: the sweep stops re-enqueuing it. A crash before this line just means a re-run, harmless (per-entrant keys).
-    await this.prisma.contest.updateMany({ where: { id: contestId, resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: new Date() } });
   }
 }

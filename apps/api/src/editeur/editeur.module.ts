@@ -15,6 +15,7 @@ import { ContestOrganizerController } from './contest-organizer.controller';
 import { ContestOrganizerService } from './contest-organizer.service';
 import { ContestJudgingController } from './contest-judging.controller';
 import { ContestJudgingService } from './contest-judging.service';
+import { ContestsService } from '../contests/contests.service';
 import { AdminContestsController } from './admin-contests.controller';
 import { BlocksModule } from '../blocks/blocks.module';
 import { AgeGateService } from '../age-gate/age-gate.service';
@@ -28,6 +29,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule, BlocksModule],
   controllers: [EditeurController, EditorAccountsAdminController, MyContractsController, ContestOrganizerController, ContestJudgingController, AdminContestsController],
-  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  providers: [EditeurService, TalentsService, TrendsService, ContractsService, ContestOrganizerService, ContestJudgingService, ContestsService, AgeGateService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
 })
 export class EditeurModule {}

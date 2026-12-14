@@ -13,7 +13,7 @@ const CONTEST = {
   state: 'live', publishedAt: '2026-12-01T00:00:00Z', resultsPublishedAt: null, entryCount: 1, owner: null,
 };
 const ENTRY = {
-  id: '33333333-3333-4333-8333-333333333333', participant: { id: 'p1', name: 'Artiste', slug: null }, submission: { type: 'work', id: 'w1', title: 'Une ombre', href: '/oeuvre/une-ombre' },
+  id: '33333333-3333-4333-8333-333333333333', participant: { id: 'p1', name: 'Artiste', slug: 'artiste', avatar: null }, submission: { type: 'work', id: 'w1', title: 'Une ombre', href: '/oeuvre/une-ombre', image: null }, publicVotes: 2,
   accepted: true, rank: null, scores: null, myScores: null, comments: [], createdAt: '2026-12-02T00:00:00Z',
 };
 
@@ -55,11 +55,11 @@ test('staff close a contest, disqualify with a reason, appoint a juror and desig
   });
   await page.route(`${API}/contests/${ID}/judging/ranking`, (route) => {
     if (route.request().method() === 'PUT') { calls.push(JSON.stringify(route.request().postDataJSON())); return route.fulfill({ status: 204, body: '' }); }
-    return route.fulfill({ json: { items: [{ entryId: ENTRY.id, participant: { id: 'p1', name: 'Artiste' }, title: 'Une ombre', juryScore: 80, publicVotes: 2, score: 71, rank: null }], publicWeight: 30, publicVoting: true, winnerCount: 1 } });
+    return route.fulfill({ json: { items: [{ entryId: ENTRY.id, participant: { id: 'p1', name: 'Artiste' }, title: 'Une ombre', juryScore: 80, publicVotes: 2, score: 71, rank: null }], publicWeight: 30, publicVoting: true, winnerCount: 1, truncated: false } });
   });
   await page.route(`${API}/contests/${ID}/reviewers`, (route) => {
     if (route.request().method() === 'POST') { calls.push(JSON.stringify(route.request().postDataJSON())); return route.fulfill({ status: 204, body: '' }); }
-    return route.fulfill({ json: { items: [], entryCount: 1, owner: null, canManage: true } });
+    return route.fulfill({ json: { items: [], entryCount: 1, owner: { name: 'Staff', scored: 0 }, canManage: true } });
   });
   await page.route(`${API}/people/search**`, (route) =>
     route.fulfill({ json: { items: [{ userId: '55555555-5555-4555-8555-555555555555', slug: 'kenji', name: 'Kenji', avatarUrl: null, role: null, location: null, connectionState: 'none' }] } }),
@@ -80,6 +80,6 @@ test('staff close a contest, disqualify with a reason, appoint a juror and desig
   await page.getByRole('button', { name: 'Ajouter Kenji au jury' }).click();
   expect(calls).toContain('{"accountId":"55555555-5555-4555-8555-555555555555"}');
 
-  await page.getByRole('button', { name: 'Marquer Une ombre gagnant' }).click();
+  await page.getByRole('button', { name: 'Attribuer une place à Une ombre' }).click();
   expect(calls).toContain('{"ranks":[{"entryId":"33333333-3333-4333-8333-333333333333","rank":1}]}');
 });

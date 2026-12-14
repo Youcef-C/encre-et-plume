@@ -54,6 +54,7 @@ enum NotifType {
   contract_reply // PE-4: the talent answered your contract proposal
   moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
   donation // MR-3: someone sent you a one-off donation
+  contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────

@@ -56,12 +56,14 @@ export interface OrganizerContestsResponse {
 
 export interface OrganizerEntryDto {
   id: string;
-  participant: { id: string; name: string; slug: string | null };
-  submission: { type: 'work' | 'illustration'; id: string; title: string; href: string };
+  participant: { id: string; name: string; slug: string | null; avatar: string | null };
+  submission: { type: 'work' | 'illustration'; id: string; title: string; href: string; image: string | null };
+  /** Public votes received (0 when the contest has no public voting). */
+  publicVotes: number;
   accepted: boolean;
   rank: number | null;
   scores: Record<string, number> | null;
-  /** AD-9: this reviewer's own scores (`scores` is the jury mean). */
+  /** AD-9: this reviewer's own scores (`scores` is the jury mean, computed on read until the results freeze it). */
   myScores: Record<string, number> | null;
   comments: { id: string; body: string; visibleToApplicant: boolean; createdAt: string }[];
   createdAt: string;
@@ -110,14 +112,14 @@ export interface ContestReviewerDto {
   accountId: string;
   name: string;
   slug: string | null;
-  /** Entries this person scored, out of `ContestReviewersResponse.entryCount`. */
-  scored: number;
+  /** Entries this person scored, out of `ContestReviewersResponse.entryCount`. Null for a plain juror: progress is for the owner and staff. */
+  scored: number | null;
 }
 export interface ContestReviewersResponse {
   items: ContestReviewerDto[];
   entryCount: number;
   /** The owning editor, a reviewer by default (staff are too, and are not listed). */
-  owner: { name: string } | null;
+  owner: { name: string; scored: number | null } | null;
   /** True when the caller may appoint or remove reviewers. */
   canManage: boolean;
 }
@@ -125,8 +127,23 @@ export interface AddReviewerRequest {
   accountId: string;
 }
 
-export interface ScoresRequest {
-  scores: { criterion: string; value: number }[];
+/** GET judging/entries/:entryId/scores (organizer and staff): what each juror gave, and the mean. */
+export interface EntryScoresResponse {
+  reviewers: { accountId: string; name: string; scores: Record<string, number> }[];
+  mean: Record<string, number>;
+}
+
+/** Staff add an existing public work or illustration of a named creator as an entry. */
+export interface AddEntryRequest {
+  creatorId: string;
+  workId?: string;
+  illustrationId?: string;
+}
+
+/** Changes the public vote while the contest is live (audited). */
+export interface ContestVotingRequest {
+  publicVoting: boolean;
+  publicWeight: number;
 }
 
 export interface ContestRankingItem {
@@ -146,4 +163,6 @@ export interface ContestRankingResponse {
   publicWeight: number;
   publicVoting: boolean;
   winnerCount: number;
+  /** More entries exist than the leaderboard returns (it keeps the best scores). */
+  truncated: boolean;
 }

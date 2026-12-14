@@ -1,9 +1,10 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import type { ContestRankingResponse, ContestReviewersResponse, OrganizerContestDto, OrganizerEntriesResponse } from '@encre-et-plume/shared';
+import type { ContestRankingResponse, ContestReviewersResponse, ContestSubmissionOptions, EntryScoresResponse, OrganizerContestDto, OrganizerEntriesResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { ContestJudgingService } from './contest-judging.service';
 import { ContestOrganizerService } from './contest-organizer.service';
-import { AddReviewerDto, CommentEntryDto, DecideEntryDto, RankingDto, ScoresDto } from './dto/contest-organizer.dto';
+import { ContestsService } from '../contests/contests.service';
+import { AddEntryDto, AddReviewerDto, CommentEntryDto, DecideEntryDto, RankingDto, VotingDto } from './dto/contest-organizer.dto';
 
 /**
  * AD-9: judging, for anyone who judges THIS contest (owning editor, staff, appointed reviewer). The guard is the
@@ -16,6 +17,7 @@ export class ContestJudgingController {
   constructor(
     private readonly judging: ContestJudgingService,
     private readonly organizer: ContestOrganizerService,
+    private readonly contests: ContestsService,
   ) {}
 
   @Get('judging')
@@ -47,17 +49,36 @@ export class ContestJudgingController {
     return this.organizer.comment(await this.judging.actorFor(req.accountId, id), id, entryId, dto);
   }
 
-  /** Upserts this reviewer's scores only. */
-  @Put('judging/entries/:entryId/scores')
+  /** Per-juror scores and the mean: the owning editor and staff only. */
+  @Get('judging/entries/:entryId/scores')
+  async scores(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('entryId', ParseUUIDPipe) entryId: string): Promise<EntryScoresResponse> {
+    return this.organizer.entryScores(await this.judging.actorFor(req.accountId, id, 'operate'), id, entryId);
+  }
+
+  /** Staff only: the public works and illustrations a named creator could be entered with. */
+  @Get('judging/submission-options')
+  async options(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Query('creatorId', ParseUUIDPipe) creatorId: string): Promise<ContestSubmissionOptions> {
+    await this.judging.actorFor(req.accountId, id, 'staff');
+    return this.contests.submissionOptions(creatorId);
+  }
+
+  /** Staff only: add an existing public work or illustration of a named creator as an entry. */
+  @Post('judging/entries')
   @HttpCode(204)
-  async score(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('entryId', ParseUUIDPipe) entryId: string, @Body() dto: ScoresDto): Promise<void> {
-    const scores = Object.fromEntries(dto.scores.map((s) => [s.criterion, s.value]));
-    return this.organizer.score(await this.judging.actorFor(req.accountId, id), id, entryId, scores);
+  async addEntry(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AddEntryDto): Promise<void> {
+    return this.organizer.addEntry(await this.judging.actorFor(req.accountId, id, 'staff'), id, dto, req.identityDegraded ?? false);
+  }
+
+  /** Public voting on or off, and its weight in the ranking, while the contest is live (audited). */
+  @Patch('judging/voting')
+  @HttpCode(204)
+  async voting(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: VotingDto): Promise<void> {
+    return this.organizer.setVoting(await this.judging.actorFor(req.accountId, id, 'operate'), id, dto);
   }
 
   @Get('judging/ranking')
   async ranking(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<ContestRankingResponse> {
-    return this.organizer.leaderboard(await this.judging.actorFor(req.accountId, id), id);
+    return this.organizer.leaderboard(await this.judging.actorFor(req.accountId, id), id, req.identityDegraded ?? false);
   }
 
   /** Designate winners from the ranking (the organizer's PE-6 rank assignment). */

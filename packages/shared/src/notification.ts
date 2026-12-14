@@ -23,7 +23,8 @@ export type NotifType =
   | 'moderation' // AD-4: your work or illustration was revoked or restored
   | 'contract' // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
   | 'contract_reply' // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
-  | 'donation'; // MR-3: someone sent you a one-off donation
+  | 'donation' // MR-3: someone sent you a one-off donation
+  | 'contest_jury'; // AD-9: you were appointed to a contest's jury
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

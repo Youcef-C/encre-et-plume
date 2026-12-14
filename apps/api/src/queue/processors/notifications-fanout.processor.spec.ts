@@ -29,6 +29,16 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
     expect(prisma.contest.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', resultsAnnouncedAt: null }, data: { resultsAnnouncedAt: expect.any(Date) } });
   });
 
+  it('AD-9: a closed contest tells each accepted entrant once, without touching the results announcement', async () => {
+    const { p, queues, prisma } = setup(null);
+    await p.process({ contestId: 'c1' }, { name: 'contest-closed' } as never);
+    expect(queues.enqueue.mock.calls.map((c) => [c[1], c[2].recipientId, c[3].idempotencyKey])).toEqual([
+      ['contest-result', 'p1', 'contest-closed-e1'], ['contest-result', 'p2', 'contest-closed-e2'],
+    ]);
+    expect(queues.enqueue.mock.calls[0][2].message).toContain('clôturé');
+    expect(prisma.contest.updateMany).not.toHaveBeenCalled();
+  });
+
   it('does nothing once announced', async () => {
     const { p, queues } = setup(new Date(), new Date());
     await p.process({ contestId: 'c1' }, { name: 'contest-results' } as never);

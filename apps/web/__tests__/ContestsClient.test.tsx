@@ -89,7 +89,7 @@ describe('ContestDetailClient (PE-6)', () => {
   });
 
   const entry = (n: number, over: Partial<OrganizerEntryDto> = {}): OrganizerEntryDto => ({
-    id: `e${n}`, participant: { id: `p${n}`, name: `Artiste ${n}`, slug: null }, submission: { type: 'work', id: `w${n}`, title: `Titre ${n}`, href: `/oeuvre/w${n}` },
+    id: `e${n}`, participant: { id: `p${n}`, name: `Artiste ${n}`, slug: null, avatar: null }, submission: { type: 'work', id: `w${n}`, title: `Titre ${n}`, href: `/oeuvre/w${n}`, image: null }, publicVotes: 0,
     accepted: true, rank: null, scores: null, myScores: null, comments: [], createdAt: '2026-12-01T00:00:00Z', ...over,
   });
   const live = () => contest({ state: 'closed', publishedAt: '2026-12-01T00:00:00Z' });
@@ -116,7 +116,7 @@ describe('ContestDetailClient (PE-6)', () => {
     render(<ContestDetailClient id="c1" />);
     await screen.findByRole('link', { name: 'Titre 1' });
     expect(screen.getByRole('button', { name: 'Enregistrer le classement' })).toBeDisabled();
-    const [r1, r2] = screen.getAllByLabelText('Rang');
+    const [r1, r2] = screen.getAllByLabelText(/^Rang, /);
     await user.clear(r1); // clearing an existing rank is sent as null
     await user.type(r2, '1');
     await user.click(screen.getByRole('button', { name: 'Enregistrer le classement' }));

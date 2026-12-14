@@ -37,6 +37,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   moderation:       () => "L'équipe éditoriale a modéré l'un de vos contenus",
   // MR-3: a one-off donation (the server's message names the amount and the work)
   donation:         (n) => `${n} vous a fait un don`,
+  contest_jury:     () => 'Vous faites partie du jury d\'un concours',
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -69,6 +70,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   contract_reply:   FileTextIcon,
   moderation:       WarningIcon,
   donation:         StarIcon, // MR-3: « Soutien libre »
+  contest_jury:     StarIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -104,6 +106,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   // AD-4: the refId does not say work or illustration; the creators keep their content in their projects.
   moderation:       '/projets',
   donation:         '/revenus/dons', // MR-3: the creator's « Dons » tab
+  contest_jury:     '/concours',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {
@@ -113,6 +116,7 @@ export function notificationHref(type: NotifType, refId: string | null): string 
   // exact destination those notifications have today — when it is not a correction.
   if (type === 'project_activity' && refId) return `/revision/c/${refId}`;
   if (type === 'contest' && refId) return `/concours/${refId}`;
+  if (type === 'contest_jury' && refId) return `/concours/${refId}/jury`; // AD-9: the judging view
   return NOTIF_HREF[type];
 }
 
