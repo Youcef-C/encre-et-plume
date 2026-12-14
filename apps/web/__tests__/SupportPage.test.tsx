@@ -210,11 +210,14 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
       await user.type(within(again).getByLabelText('Montant en euros'), '600');
       await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
       expect(within(again).getByRole('alert')).toHaveTextContent('Le don ne peut pas dépasser 500 €.');
+      expect(within(again).getByLabelText('Montant en euros')).toHaveAttribute('aria-invalid', 'true');
       expect(api.createDonation).not.toHaveBeenCalled();
       await user.clear(within(again).getByLabelText('Montant en euros'));
       await user.type(within(again).getByLabelText('Montant en euros'), '6');
       await user.click(within(again).getByRole('button', { name: 'Faire un don' }));
       expect(await within(again).findByRole('alert')).toHaveTextContent("Le paiement n'a pas pu démarrer. Réessayez dans un instant.");
+      // A payment error is not the amount's fault: the field is not flagged invalid.
+      expect(within(again).getByLabelText('Montant en euros')).not.toHaveAttribute('aria-invalid');
       expect(assign).not.toHaveBeenCalled();
     });
 
@@ -233,6 +236,8 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     it('back from the payment page: thanks on success, nothing charged on cancel', async () => {
       const { unmount } = render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="ok" />);
       expect(await screen.findByText('Merci pour votre don !')).toBeInTheDocument();
+      // A delayed method (bank transfer, SEPA) is taken into account, not yet accepted.
+      expect(screen.getByText('Votre paiement a bien été pris en compte.')).toBeInTheDocument();
       unmount();
       render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" don="annule" />);
       expect(await screen.findByText("Paiement annulé : aucun montant n'a été prélevé.")).toBeInTheDocument();

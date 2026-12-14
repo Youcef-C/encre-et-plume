@@ -62,5 +62,7 @@ describe('MR-3 donation amounts and messages (server-side bounds)', () => {
     expect(await messages(DonationsQueryDto, {})).toEqual([]);
     expect(await messages(DonationsQueryDto, { scope: 'profile', id: ok.scopeId, cursor: ok.scopeId })).toEqual([]);
     expect((await messages(DonationsQueryDto, { scope: 'profile' })).length).toBeGreaterThan(0);
+    // An id names a scope only with its kind: alone it is refused (400), never silently ignored.
+    expect(await messages(DonationsQueryDto, { id: ok.scopeId })).toContain('Soutien introuvable');
   });
 });

@@ -208,7 +208,8 @@ export class CreateDonationDto {
 
 /** GET /donations — every scope the viewer owns, or one (`scope` + `id`). */
 export class DonationsQueryDto {
-  @IsOptional()
+  // Required as soon as an id is given: an id alone is refused, never silently read as « every scope ».
+  @ValidateIf((q: DonationsQueryDto) => q.scope !== undefined || q.id !== undefined)
   @IsIn([...SUPPORT_SCOPES], SCOPE)
   scope?: SupportScope;
 

@@ -58,7 +58,7 @@ export function DonationFields({
   message: string;
   onAmount: (v: string) => void;
   onMessage: (v: string) => void;
-  /** The amount was refused: the field says so to assistive tech. */
+  /** The AMOUNT was refused (not a payment error): the field says so to assistive tech. */
   invalid?: boolean;
 }) {
   const boundsId = useId();

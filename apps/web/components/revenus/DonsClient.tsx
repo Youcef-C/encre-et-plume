@@ -13,7 +13,7 @@
 // créateur·rice » becomes the neutral « Espace création ».
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import type { DonationItem, DonationStats } from '@encre-et-plume/shared';
+import { MESSAGE_MAX_LENGTH, type DonationItem, type DonationStats } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
@@ -258,7 +258,7 @@ function ThankDialog({
           </p>
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <span style={sectionLabel}>Votre message</span>
-            <textarea className="ep-input" rows={4} value={text} maxLength={4000} onChange={(e) => setText(e.target.value)} style={{ resize: 'vertical', lineHeight: 1.5 }} />
+            <textarea className="ep-input" rows={4} value={text} maxLength={MESSAGE_MAX_LENGTH} onChange={(e) => setText(e.target.value)} style={{ resize: 'vertical', lineHeight: 1.5 }} />
           </label>
           {error && (
             <p role="alert" style={errText}>
@@ -267,10 +267,10 @@ function ThankDialog({
           )}
         </form>
         <div style={footerStyle}>
-          <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
+          <button type="button" onClick={onClose} className="ep-btn-secondary" style={{ ...footerBtn, minHeight: 44 }}>
             Annuler
           </button>
-          <button type="submit" form="ep-thank-form" disabled={pending} className="ep-btn-primary" style={footerBtn}>
+          <button type="submit" form="ep-thank-form" disabled={pending} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
             Envoyer
           </button>
         </div>

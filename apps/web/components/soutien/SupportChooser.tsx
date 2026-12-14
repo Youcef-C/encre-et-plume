@@ -44,6 +44,8 @@ export default function SupportChooser({
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Only a refused amount flags the field; a payment error is not the amount's fault.
+  const [amountInvalid, setAmountInvalid] = useState(false);
 
   useEffect(() => dialogRef.current?.focus(), []);
   useEffect(() => {
@@ -78,6 +80,7 @@ export default function SupportChooser({
       return;
     }
     const don = libre ? parseDonation(amount) : null;
+    setAmountInvalid(!!don && 'error' in don);
     if (don && 'error' in don) {
       setError(don.error);
       return;
@@ -138,7 +141,7 @@ export default function SupportChooser({
             </div>
           )}
 
-          {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={!!error} />}
+          {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={amountInvalid} />}
 
           {page?.canEdit && (
             <Link href={`/soutenir/oeuvre/${work.slug}`} style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>

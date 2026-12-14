@@ -194,7 +194,7 @@ export default function SupportPageClient({
             </span>
             <b style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, textTransform: 'uppercase' }}>Merci pour votre don !</b>
           </div>
-          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Votre paiement a bien été accepté.</p>
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--muted)' }}>Votre paiement a bien été pris en compte.</p>
         </div>
       )}
 
@@ -338,10 +338,13 @@ function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Only a refused amount flags the field; a payment error is not the amount's fault.
+  const [amountInvalid, setAmountInvalid] = useState(false);
 
   async function give() {
     if (!signedIn) return onSignIn();
     const don = parseDonation(amount);
+    setAmountInvalid('error' in don);
     if ('error' in don) return setError(don.error);
     setPending(true);
     setError(null);
@@ -374,7 +377,7 @@ function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse
         }}
         style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 520 }}
       >
-        <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={!!error} />
+        <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={amountInvalid} />
         <p style={{ margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' }}>
           Un paiement unique, sur la page sécurisée de notre prestataire : vos coordonnées bancaires ne passent jamais par Encre &amp; Plume.
         </p>

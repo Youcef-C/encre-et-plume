@@ -1537,7 +1537,8 @@ async function main() {
         donorId: donor.id, scope: d.scope, scopeId, amountCents: d.amountCents, message: d.message, status: 'paid',
         providerRef, paidAt, thankedAt: d.thanked ? new Date(paidAt.getTime() + 2 * HOUR_MS) : null, createdAt: paidAt,
       };
-      await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: data });
+      // update: {} so a reseed never moves paidAt away from its Earning's earnedAt (both written once).
+      await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: {} });
       const earning = { kind: 'donation', scope: d.scope, scopeId, amountCents: d.amountCents, currency: 'eur', earnedAt: paidAt, donationId: d.id, splitId: split.id };
       await prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: {} });
     }
