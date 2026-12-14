@@ -16,6 +16,8 @@ export interface CommentDto {
   /** Empty when `hidden` (the text of a hidden comment never leaves the server). */
   body: string;
   hidden: boolean;
+  /** AD-5: the viewer may restore this hidden item (server-computed: staff always, an owner unless staff moderated it). */
+  canRestore?: boolean;
   heartCount: number;
   viewerHearted: boolean;
   createdAt: string;
@@ -29,6 +31,8 @@ export interface CommentsResponse {
   nextCursor: string | null;
   /** False when the chapter owner turned comments off: the thread stays readable, the composer goes. */
   allowComments: boolean;
+  /** AD-5: the viewer is staff or an owner of the work, so per-item moderation controls show. */
+  canModerate: boolean;
 }
 
 export interface CreateCommentRequest {

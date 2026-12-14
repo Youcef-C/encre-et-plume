@@ -11,6 +11,8 @@ export interface ReviewDto {
   artRating: number; // 1..5
   text: string; // '' when hidden by moderation
   hidden: boolean;
+  /** AD-5: the viewer may restore this hidden review (server-computed: staff always, an owner unless staff moderated it). */
+  canRestore?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -29,6 +31,8 @@ export interface ReviewsResponse extends ReviewAggregates {
   nextCursor: string | null;
   /** The viewer's own review (always present when they wrote one, even outside the page). */
   mine: ReviewDto | null;
+  /** AD-5: the viewer is staff or a creator of the work, so per-item moderation controls show. */
+  canModerate: boolean;
 }
 
 /** POST /works/:workId/reviews (create or update the viewer's review). */

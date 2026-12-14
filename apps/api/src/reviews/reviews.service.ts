@@ -1,9 +1,11 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { REVIEWS_PAGE_SIZE, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
+import { REVIEWS_PAGE_SIZE, type ModerationAction, type ModerationResponse, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
+import { canRestoreItem, moderate, moderationViewer, staffLockedIds } from '../moderation/moderation';
+import { RedisService } from '../redis/redis.service';
 import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from '../comments/comment-target';
 
 interface ReviewRow {
@@ -34,6 +36,7 @@ export class ReviewsService {
     private readonly blocks: BlocksService,
     private readonly notifications: NotificationsService,
     private readonly ageGate: AgeGateService,
+    private readonly redis: RedisService,
   ) {}
 
   /** The public work as a comment target (published, creators), after the age gate and the block-pair 404. */
@@ -46,7 +49,7 @@ export class ReviewsService {
   }
 
   async list(viewerId: string | undefined, workId: string, cursor: string | undefined, identityDegraded = false): Promise<ReviewsResponse> {
-    await this.gate(workId, viewerId, identityDegraded);
+    const target = await this.gate(workId, viewerId, identityDegraded);
     const hiddenAuthors = viewerId ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
     const rows = (await this.prisma.review.findMany({
       where: { workId, status: { in: ['visible', 'hidden'] }, OR: shown(hiddenAuthors), ...(cursor ? { id: { lt: cursor } } : {}) },
@@ -59,7 +62,11 @@ export class ReviewsService {
     const mine = viewerId
       ? ((await this.prisma.review.findFirst({ where: { workId, authorId: viewerId, status: { in: ['visible', 'hidden'] } }, include: { author: AUTHOR } })) as ReviewRow | null)
       : null;
-    return { ...(await this.aggregates(workId)), reviews: page.map(toDto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && toDto(mine) };
+    const viewer = await moderationViewer(this.prisma, viewerId, target.ownerIds);
+    const hiddenIds = viewer.can ? [...page, ...(mine ? [mine] : [])].filter((r) => r.status === 'hidden').map((r) => r.id) : [];
+    const locked = await staffLockedIds(this.prisma, 'review', hiddenIds);
+    const dto = (r: ReviewRow) => ({ ...toDto(r), canRestore: r.status === 'hidden' && canRestoreItem(viewer, locked, r.id) });
+    return { ...(await this.aggregates(workId)), reviews: page.map(dto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && dto(mine), canModerate: viewer.can };
   }
 
   async upsert(authorId: string, workId: string, dto: CreateReviewRequest, identityDegraded = false): Promise<CreateReviewResponse> {
@@ -85,6 +92,16 @@ export class ReviewsService {
 
     if (created) await this.notify(authorId, row.authorName, target, row.id);
     return { ...(await this.aggregates(workId)), review: toDto(row) };
+  }
+
+  /** AD-5: hide, delete or restore. Staff, or a creator of the work the review is about. */
+  async moderate(actorId: string, id: string, action: ModerationAction): Promise<ModerationResponse> {
+    const r = await this.prisma.review.findUnique({ where: { id }, select: { workId: true, work: { select: { slug: true } } } });
+    if (!r) throw new NotFoundException('Avis introuvable.');
+    const target = await findCommentTarget(this.prisma, 'work', r.workId);
+    const res = await moderate(this.prisma, 'review', id, target?.ownerIds ?? [], actorId, action);
+    await this.redis.del(`work:${r.work.slug}`); // the work page caches the count and the average for 60 s (fail-open in del)
+    return res;
   }
 
   private async aggregates(workId: string): Promise<ReviewAggregates> {

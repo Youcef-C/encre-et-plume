@@ -1,8 +1,9 @@
-import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { CreateReviewResponse, ReviewsResponse } from '@encre-et-plume/shared';
+import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { CreateReviewResponse, ModerationResponse, ReviewsResponse } from '@encre-et-plume/shared';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RedisService } from '../redis/redis.service';
+import { ModerationDto } from '../comments/dto/comments.dto';
 import { CreateReviewDto, ListReviewsQueryDto } from './dto/reviews.dto';
 import { ReviewsService } from './reviews.service';
 
@@ -44,5 +45,17 @@ export class ReviewsController {
     if (count > RL_LIMIT) {
       throw new HttpException({ statusCode: 429, message: 'Trop d’avis envoyés. Réessayez plus tard.', error: 'RATE_LIMITED' }, 429);
     }
+  }
+}
+
+/** AD-5: staff or a creator of the work (checked in the service from the DB, never a client claim). */
+@Controller('reviews')
+export class ReviewModerationController {
+  constructor(private readonly service: ReviewsService) {}
+
+  @Patch(':id')
+  @UseGuards(SessionGuard)
+  moderate(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ModerationDto): Promise<ModerationResponse> {
+    return this.service.moderate(req.accountId, id, dto.action);
   }
 }

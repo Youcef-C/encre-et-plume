@@ -1,3 +1,4 @@
+import type { ModerationStatus } from './moderation.js';
 // PUB-6 — « Signaler ». MC-10 extends REPORT_TARGET_TYPES with 'message'.
 export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile', 'review'] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
@@ -53,8 +54,12 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
   review: 'Avis',
 };
 
-/** claim = « Prendre en charge », dismiss = « Rejeter », resolve = « Marquer comme traité » (note required). */
-export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve'] as const;
+/**
+ * claim = « Prendre en charge », dismiss = « Rejeter », resolve = « Marquer comme traité » (note required).
+ * AD-5, comment and review targets only: hide = « Masquer le contenu » and remove = « Supprimer le contenu »
+ * (both close the report, note required), restore = « Rétablir le contenu » (any status, report unchanged).
+ */
+export const REPORT_ACTIONS = ['claim', 'dismiss', 'resolve', 'hide', 'remove', 'restore'] as const;
 export type ReportAction = (typeof REPORT_ACTIONS)[number];
 export const REPORT_NOTE_MAX = 1000;
 
@@ -91,6 +96,8 @@ export interface AdminReportDetail extends AdminReportItem {
   resolvedByName: string | null;
   resolvedAt: string | null;
   resolutionNote: string | null;
+  /** AD-5: current state of a reported comment or review (null for other targets, or when it is gone). */
+  targetStatus: ModerationStatus | null;
   history: AdminReportHistoryEntry[];
 }
 export interface ReportActionRequest {

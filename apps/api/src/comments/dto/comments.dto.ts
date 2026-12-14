@@ -1,5 +1,5 @@
 import { IsIn, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
-import { COMMENT_MAX, COMMENT_TARGET_TYPES, type CommentTargetType, type CreateCommentRequest } from '@encre-et-plume/shared';
+import { COMMENT_MAX, MODERATION_ACTIONS, type ModerationAction, type ModerationRequest, COMMENT_TARGET_TYPES, type CommentTargetType, type CreateCommentRequest } from '@encre-et-plume/shared';
 
 export class ListCommentsQueryDto {
   @IsIn(COMMENT_TARGET_TYPES)
@@ -28,4 +28,9 @@ export class CreateCommentDto implements CreateCommentRequest {
   @IsOptional()
   @IsUUID()
   parentId?: string;
+}
+
+export class ModerationDto implements ModerationRequest {
+  @IsIn(MODERATION_ACTIONS)
+  action!: ModerationAction;
 }

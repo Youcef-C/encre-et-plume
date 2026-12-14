@@ -64,7 +64,7 @@ describe('ReportsService.create', () => {
   it('reports a visible comment, snapshotting an excerpt, its target path and its author', async () => {
     const p = makePrisma();
     await build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' });
-    expect(p.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c1', status: 'visible', author: { deletedAt: null } } }));
+    expect(p.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c1', status: 'visible', author: { deletedAt: null }, OR: [{ parentId: null }, { parent: { status: { not: 'deleted' } } }] } }));
     expect(p.report.create.mock.calls[0][0].data).toMatchObject({
       targetType: 'comment', targetTitle: 'Un avis', targetPath: '/illustration/i1', targetOwnerName: 'Léa',
     });

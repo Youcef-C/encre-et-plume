@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
-import { assertMayAccessTarget, findCommentTarget } from '../comments/comment-target';
+import { assertMayAccessTarget, findCommentTarget, parentNotDeleted } from '../comments/comment-target';
 
 /**
  * PUB-6 « Signaler ». One report model for every reportable target; AD-2 builds the moderation queue
@@ -70,7 +70,7 @@ export class ReportsService {
       case 'comment': {
         // Reportable while it is visible on a public target; the snapshot keeps an excerpt for the queue.
         const c = await this.prisma.comment.findFirst({
-          where: { id, status: 'visible', author: { deletedAt: null } },
+          where: { id, status: 'visible', author: { deletedAt: null }, ...parentNotDeleted },
           select: { body: true, targetType: true, targetId: true, author: { select: { displayName: true } } },
         });
         const t = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));

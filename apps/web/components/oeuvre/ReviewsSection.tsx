@@ -10,6 +10,7 @@ import {
   REVIEW_TEXT_MAX,
   type AccountSummary,
   type ApiError,
+  type ModerationAction,
   type ReviewAggregates,
   type ReviewDto,
   type WorkDetail,
@@ -18,7 +19,8 @@ import { ratingLabel } from '../../lib/work';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { radioArrowKeys } from '../../lib/radioKeys';
 import { useReport } from '../../lib/useReport';
-import { createBlock, listReviews, saveReview } from '../../lib/api';
+import { createBlock, listReviews, moderateReview, saveReview } from '../../lib/api';
+import ConfirmDialog from '../projet/ConfirmDialog';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import { XIcon } from '../icons';
 import { sectionTitle } from './SynopsisBlock';
@@ -154,6 +156,9 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
   const [mine, setMine] = useState<ReviewDto | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [canModerate, setCanModerate] = useState(false);
+  const [acting, setActing] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<ReviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const report = useReport(account);
   const router = useRouter();
@@ -165,6 +170,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
           setReviews((prev) => (cursor ? [...prev, ...res.reviews] : res.reviews));
           setStats({ global: res.global, story: res.story, art: res.art, count: res.count });
           setMine(res.mine);
+          setCanModerate(res.canModerate);
           setNext(res.nextCursor);
         })
         .catch((e) => setNotice(messageOf(e)))
@@ -194,6 +200,22 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
         setNotice('Commentaires masqués.');
       })
       .catch(() => setNotice('Impossible de masquer ce compte. Réessayez.'));
+  }
+
+  // AD-5. Delete asks first. A failure keeps the review as it was and says so; a restore reloads (the average and a hidden text only come from the server).
+  async function moderate(review: ReviewDto, action: ModerationAction) {
+    if (acting) return;
+    setActing(review.id);
+    setNotice(null);
+    try {
+      const res = await moderateReview(review.id, action);
+      await load(); // the list and the average change with every state
+      setNotice({ visible: 'Avis rétabli.', hidden: 'Avis masqué.', deleted: 'Avis supprimé.' }[res.status]);
+    } catch (e) {
+      setNotice(messageOf(e));
+    } finally {
+      setActing(null);
+    }
   }
 
   const isCreator = !!account && work.team.some((m) => m.id === account.id);
@@ -256,9 +278,25 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
             return (
               <div key={review.id} style={{ background: 'var(--surface)', borderRadius: 4, padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {review.hidden ? (
-                  <p style={{ fontSize: 12, color: 'var(--muted)', fontStyle: 'italic', margin: 0 }}>
-                    Avis de <b style={{ fontStyle: 'normal' }}>{review.authorName}</b> masqué par la modération.
-                  </p>
+                  <>
+                    <p style={{ fontSize: 12, color: 'var(--muted)', fontStyle: 'italic', margin: 0 }}>
+                      Avis de <b style={{ fontStyle: 'normal' }}>{review.authorName}</b> masqué par la modération.
+                    </p>
+                    {canModerate && review.canRestore && (
+                      <button
+                        type="button"
+                        data-adminctl
+                        className="ep-btn-secondary ep-oeuvre-tap"
+                        disabled={acting === review.id}
+                        aria-busy={acting === review.id}
+                        aria-label={`Rétablir l'avis de ${review.authorName}`}
+                        onClick={() => void moderate(review, 'unhide')}
+                        style={{ alignSelf: 'flex-start', fontSize: 12, padding: '8px 13px' }}
+                      >
+                        {acting === review.id ? 'Rétablissement…' : 'Rétablir'}
+                      </button>
+                    )}
+                  </>
                 ) : (
                   <>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -267,11 +305,11 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
                       <span style={{ marginLeft: 'auto', fontSize: 11, fontWeight: 700, color: 'var(--red-text)' }}>
                         <Parts items={[`Histoire ${review.storyRating} / 5`, `Dessin ${review.artRating} / 5`]} />
                       </span>
-                      {!own && (
+                      {(!own || canModerate) && (
                         <OverflowMenu label={`Actions sur l'avis de ${review.authorName}`} width={260} triggerStyle={{ minWidth: 28, minHeight: 28, padding: '2px 8px', fontSize: 13 }}>
                           {(close) => (
                             <>
-                              {account && review.authorId && (
+                              {account && review.authorId && !own && (
                                 <MenuItem
                                   accent
                                   onClick={() => {
@@ -282,14 +320,37 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
                                   Masquer les commentaires de ce compte
                                 </MenuItem>
                               )}
-                              <MenuItem
-                                onClick={() => {
-                                  close();
-                                  report.open({ type: 'review', id: review.id });
-                                }}
-                              >
-                                Signaler
-                              </MenuItem>
+                              {!own && (
+                                <MenuItem
+                                  onClick={() => {
+                                    close();
+                                    report.open({ type: 'review', id: review.id });
+                                  }}
+                                >
+                                  Signaler
+                                </MenuItem>
+                              )}
+                              {canModerate && (
+                                <>
+                                  <MenuItem
+                                    onClick={() => {
+                                      close();
+                                      void moderate(review, 'hide');
+                                    }}
+                                  >
+                                    Masquer
+                                  </MenuItem>
+                                  <MenuItem
+                                    accent
+                                    onClick={() => {
+                                      close();
+                                      setToDelete(review);
+                                    }}
+                                  >
+                                    Supprimer
+                                  </MenuItem>
+                                </>
+                              )}
                             </>
                           )}
                         </OverflowMenu>
@@ -310,6 +371,19 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
         </button>
       )}
 
+      {toDelete && (
+        <ConfirmDialog
+          title="Supprimer cet avis ?"
+          message="L'avis disparaît de la page et de la note moyenne. Il reste conservé et l'équipe éditoriale peut le rétablir."
+          confirmLabel="Supprimer"
+          onCancel={() => setToDelete(null)}
+          onConfirm={() => {
+            const r = toDelete;
+            setToDelete(null);
+            void moderate(r, 'delete');
+          }}
+        />
+      )}
       {modalOpen && <ReviewModal workId={work.id} mine={mine} onClose={() => setModalOpen(false)} onSaved={saved} />}
       {report.element}
     </div>
