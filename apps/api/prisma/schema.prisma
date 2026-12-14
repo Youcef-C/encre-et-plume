@@ -147,6 +147,7 @@ model Account {
   twoFactor                  TwoFactorCredential? // F-18: TOTP credential (optional; 1-to-1)
   emailChangeTokens          EmailChangeToken[] // F-18: pending email-change requests
   workCredits                WorkCreator[] // DR-3: works this account is credited on
+  releaseFollows             ReleaseFollow[] // DR-15
   favorites                  Favorite[] // DR-4: favorited works (reads only; DR-9 owns the toggle write)
   readingProgress            ReadingProgress[] // DR-4: per-chapter reading position (feeds DR-8)
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
@@ -676,6 +677,7 @@ model Work {
   reviews        Review[]
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
+  releaseFollows  ReleaseFollow[] // DR-15
   favoritedBy     Favorite[] // DR-4 reads this list; DR-9 owns the toggle write + favoriteCount increment
   readingProgress ReadingProgress[]
 
@@ -818,6 +820,20 @@ model Favorite {
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
+  @@index([workId])
+}
+
+// DR-15: « Suivre les sorties », an explicit follow of a work's releases (the calendar's « Mes séries »
+// and the release notification audience). Distinct from Favorite (DR-9) on purpose: no « Ma liste » coupling.
+model ReleaseFollow {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([accountId, workId])
   @@index([workId])
 }
 
