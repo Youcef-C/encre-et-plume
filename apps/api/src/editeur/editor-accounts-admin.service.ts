@@ -56,7 +56,11 @@ export class EditorAccountsAdminService {
       });
       if (!count) return null;
       const req = await tx.editorVerificationRequest.findUnique({ where: { id }, select: { accountId: true } });
-      if (verify) await tx.account.update({ where: { id: req!.accountId }, data: { verified: true } });
+      if (verify) {
+        // only a live editor account can be verified; a throw here rolls the request decision back too
+        const ok = await tx.account.updateMany({ where: { id: req!.accountId, role: 'editor', deletedAt: null }, data: { verified: true } });
+        if (!ok.count) throw new ConflictException('Ce compte n’est plus un compte éditeur actif.');
+      }
       return req!.accountId;
     });
     if (!accountId) {

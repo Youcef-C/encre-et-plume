@@ -1547,6 +1547,22 @@ async function seedEditorAccounts() {
       data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },
     });
   }
+
+  // PE-2 radar: the verified house declares its editorial line (its profile tags), and a few seed
+  // creators gain readers 40 and 5 days ago so « abonnés » and « croissance » read like a real month.
+  const tsubaki = await prisma.account.findUnique({ where: { email: 'maison.tsubaki@seed.encre-et-plume.local' }, select: { id: true } });
+  if (tsubaki) await prisma.profile.upsert({ where: { accountId: tsubaki.id }, create: { accountId: tsubaki.id, tags: ['Seinen', 'Josei', 'Fantastique'] }, update: { tags: ['Seinen', 'Josei', 'Fantastique'] } });
+  const day = 86_400_000;
+  const gains = [
+    ['dr1-yuki-moreau', ['mc1-theo-m', 'mc1-lea-b'], 40],
+    ['dr1-yuki-moreau', ['mc1-hugo-d'], 5],
+    ['dr1-camille-roux', ['mc1-theo-m'], 40],
+  ];
+  for (const [creatorSlug, followerSlugs, ago] of gains) {
+    const creator = await prisma.account.findUnique({ where: { profileSlug: creatorSlug }, select: { id: true } });
+    const followers = await prisma.account.findMany({ where: { profileSlug: { in: followerSlugs } }, select: { id: true } });
+    if (creator) await prisma.follow.createMany({ data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id, createdAt: new Date(Date.now() - ago * day) })), skipDuplicates: true });
+  }
 }
 
 // PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).

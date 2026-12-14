@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { EditeurController } from './editeur.controller';
 import { EditeurService } from './editeur.service';
+import { TalentsService } from './talents.service';
 import { EditorAccountsAdminController } from './editor-accounts-admin.controller';
 import { EditorAccountsAdminService } from './editor-accounts-admin.service';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -15,6 +16,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule],
   controllers: [EditeurController, EditorAccountsAdminController],
-  providers: [EditeurService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  providers: [EditeurService, TalentsService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
 })
 export class EditeurModule {}
