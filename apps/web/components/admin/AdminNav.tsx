@@ -3,18 +3,21 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { getAdminReportCounts } from '../../lib/api';
+import { getAdminEditorAccountCounts, getAdminReportCounts } from '../../lib/api';
 import { useEffectiveRole } from '../../lib/role';
 import { ADMIN_SECTIONS } from './sections';
 import { REPORTS_CHANGED } from './reportsEvents';
+import { EDITOR_ACCOUNTS_CHANGED } from './editorAccountsEvents';
 
 export default function AdminNav() {
   const pathname = usePathname();
   const { effectiveRole } = useEffectiveRole();
   const sections = ADMIN_SECTIONS.filter((s) => s.roles.includes(effectiveRole));
-  // « Signalements [n] »: the open (à traiter) count. A failed fetch just hides the badge.
+  // « Signalements [n] » / « Comptes éditeurs [n] »: the open (à traiter) counts. A failed fetch just hides the badge.
   const [pending, setPending] = useState<number | null>(null);
+  const [pendingEditors, setPendingEditors] = useState<number | null>(null);
   const wantsReports = sections.some((s) => s.badge === 'reports');
+  const wantsEditors = sections.some((s) => s.badge === 'editors');
   useEffect(() => {
     if (!wantsReports) return;
     let live = true;
@@ -26,6 +29,17 @@ export default function AdminNav() {
       window.removeEventListener(REPORTS_CHANGED, load);
     };
   }, [wantsReports, pathname]);
+  useEffect(() => {
+    if (!wantsEditors) return;
+    let live = true;
+    const load = () => getAdminEditorAccountCounts().then((c) => live && setPendingEditors(c.pending)).catch(() => {});
+    void load();
+    window.addEventListener(EDITOR_ACCOUNTS_CHANGED, load);
+    return () => {
+      live = false;
+      window.removeEventListener(EDITOR_ACCOUNTS_CHANGED, load);
+    };
+  }, [wantsEditors, pathname]);
   return (
     <nav
       aria-label="Sections de l'administration"
@@ -52,9 +66,9 @@ export default function AdminNav() {
             }}
           >
             {label}
-            {badge === 'reports' && pending ? (
+            {(badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : 0) ? (
               <span style={{ marginLeft: 8, fontSize: 11 }}>
-                <b>{pending}</b>
+                <b>{badge === 'reports' ? pending : pendingEditors}</b>
                 <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{' à traiter'}</span>
               </span>
             ) : null}

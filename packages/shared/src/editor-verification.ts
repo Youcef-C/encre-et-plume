@@ -24,3 +24,45 @@ export interface CreateEditorVerificationRequest {
   website?: string;
   message?: string;
 }
+
+// AD-3: the admin queue over those requests. `id` is the REQUEST id (an account may have several rows).
+export const EDITOR_VERIFICATION_STATUS_LABEL: Record<EditorVerificationStatus, string> = {
+  pending: 'En attente',
+  approved: 'Vérifié',
+  rejected: 'Rejeté',
+};
+export const EDITOR_DECISIONS = ['verify', 'reject'] as const;
+export type EditorDecision = (typeof EDITOR_DECISIONS)[number];
+export const EDITOR_DECISION_REASON_MAX = 500;
+export const ADMIN_EDITOR_ACCOUNTS_PAGE_SIZE = 20;
+
+export interface AdminEditorAccountItem {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountEmail: string;
+  houseName: string;
+  website: string | null;
+  message: string | null;
+  status: EditorVerificationStatus;
+  createdAt: string;
+  decidedAt: string | null;
+  decidedByName: string | null;
+  decisionNote: string | null;
+}
+
+export interface AdminEditorAccountsResponse {
+  items: AdminEditorAccountItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export interface AdminEditorAccountCounts {
+  pending: number;
+}
+
+export interface EditorDecisionRequest {
+  decision: EditorDecision;
+  reason?: string;
+}

@@ -35,6 +35,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   // CS-2: @name mention in a card comment — informational.
   mention: 'autres',
   contest: 'autres', // PUB-7
+  editor_verification: 'autres', // AD-3
 };
 
 /**

@@ -1462,6 +1462,30 @@ async function seedReports() {
   }
 }
 
+// AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
+// and one already approved, idempotent (a request per account is only created when it has none).
+async function seedEditorAccounts() {
+  const hash = bcrypt.hashSync('password123', 10);
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  const editors = [
+    { email: 'editions.kodama@seed.encre-et-plume.local', displayName: 'Mathilde Vasseur', slug: 'ad3-mathilde-vasseur', house: 'Éditions Kodama', website: 'https://editions-kodama.example.fr', message: "Maison indépendante spécialisée dans le manga d'auteur, nous lançons une collection seinen et cherchons de nouveaux talents francophones.", status: 'pending' },
+    { email: 'atelier.hoshi@seed.encre-et-plume.local', displayName: 'Antoine Lefèvre', slug: 'ad3-antoine-lefevre', house: 'Atelier Hoshi', website: null, message: 'Petite structure de bande dessinée numérique, nous souhaitons repérer des séries courtes à adapter en recueil.', status: 'pending' },
+    { email: 'maison.tsubaki@seed.encre-et-plume.local', displayName: 'Sophie Marchand', slug: 'ad3-sophie-marchand', house: 'Maison Tsubaki', website: 'https://maison-tsubaki.example.fr', message: null, status: 'approved' },
+  ];
+  for (const e of editors) {
+    const approved = e.status === 'approved';
+    const account = await prisma.account.upsert({
+      where: { email: e.email },
+      create: { email: e.email, displayName: e.displayName, passwordHash: hash, profileSlug: e.slug, role: 'editor', verified: approved, birthdate: new Date('1985-03-20'), emailVerifiedAt: new Date() },
+      update: {},
+    });
+    if (await prisma.editorVerificationRequest.findFirst({ where: { accountId: account.id }, select: { id: true } })) continue;
+    await prisma.editorVerificationRequest.create({
+      data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },
+    });
+  }
+}
+
 // PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).
 async function seedComments() {
   const authors = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux', 'mc1-theo-m'] } }, orderBy: { profileSlug: 'asc' } });
@@ -1486,6 +1510,7 @@ async function seedComments() {
 
 main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
+  .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {

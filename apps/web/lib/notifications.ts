@@ -27,6 +27,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   contest:          ()  => 'Votre participation au concours a bien été reçue',
   // PUB-3: new review (fallback when the message override is absent)
   review:           (n) => `${n} a laissé un avis sur votre œuvre`,
+  editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -52,6 +53,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   mention:          PenIcon,
   contest:          StarIcon,
   review:           PenIcon,
+  editor_verification: PenIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -79,6 +81,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   mention:          '/projets',
   contest:          '/concours',
   review:           '/notifications',
+  editor_verification: '/espace-editeur',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

@@ -1483,6 +1483,11 @@ import type {
   AdminReportFilter,
   AdminReportsResponse,
   ReportActionRequest,
+  AdminEditorAccountCounts,
+  AdminEditorAccountItem,
+  AdminEditorAccountsResponse,
+  EditorDecisionRequest,
+  EditorVerificationStatus,
 } from '@encre-et-plume/shared';
 
 export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
@@ -1498,6 +1503,19 @@ export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
 
 export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+// AD-3: admin editor-account verification queue (`id` = the verification request id).
+export const getAdminEditorAccounts = (q: { status: EditorVerificationStatus; page?: number }): Promise<AdminEditorAccountsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminEditorAccountsResponse>(`/admin/editor-accounts?${params}`);
+};
+
+export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts> =>
+  request<AdminEditorAccountCounts>('/admin/editor-accounts/counts');
+
+export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Promise<AdminEditorAccountItem> =>
+  request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
