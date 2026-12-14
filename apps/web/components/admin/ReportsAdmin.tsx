@@ -22,6 +22,7 @@ import { actOnReport, getAdminReport, getAdminReports } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
+import ConfirmDialog from '../projet/ConfirmDialog';
 import Parts from '../Parts';
 import Toast from '../Toast';
 import { REPORTS_CHANGED } from './reportsEvents';
@@ -29,7 +30,14 @@ import { REPORTS_CHANGED } from './reportsEvents';
 const TOAST_MS = 4000;
 
 const STATUS_LABEL: Record<ReportStatus, string> = { queued: 'à traiter', reviewing: 'en cours', resolved: 'résolu', dismissed: 'résolu' };
-const ACTION_LABEL: Record<ReportAction, string> = { claim: 'Prise en charge', dismiss: 'Rejeté', resolve: 'Traité' };
+const ACTION_LABEL: Record<ReportAction, string> = {
+  claim: 'Prise en charge',
+  dismiss: 'Rejeté',
+  resolve: 'Traité',
+  hide: 'Contenu masqué',
+  remove: 'Contenu supprimé',
+  restore: 'Contenu rétabli',
+};
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -184,15 +192,18 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   const [note, setNote] = useState('');
   const [needNote, setNeedNote] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const { state, data, retry } = useFetchState(() => getAdminReport(id), [id]);
   const report = saved ?? data;
   useModalDialog(dialogRef, onClose, busy);
 
   const open = report && (report.status === 'queued' || report.status === 'reviewing');
+  // AD-5: a reported comment or review can be hidden, deleted or brought back from here, whatever the report's status.
+  const content = report?.targetStatus ?? null;
 
   const run = async (action: ReportAction) => {
     if (busy) return;
-    if (action === 'resolve' && !note.trim()) return setNeedNote(true);
+    if ((action === 'resolve' || action === 'hide' || action === 'remove') && !note.trim()) return setNeedNote(true);
     setNeedNote(false);
     setBusy(true);
     try {
@@ -324,6 +335,27 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
               <Spinner /> Enregistrement en cours
             </span>
           )}
+          {content && content !== 'visible' && (
+            <button type="button" className="ep-btn-secondary" aria-disabled={busy} onClick={() => void run('restore')} style={{ minHeight: 44, padding: '0 16px', marginRight: 'auto' }}>
+              Rétablir le contenu
+            </button>
+          )}
+          {open && content === 'visible' && (
+            <>
+              <button type="button" className="ep-btn-dark" aria-disabled={busy} onClick={() => void run('hide')} style={{ minHeight: 44, padding: '0 16px' }}>
+                Masquer le contenu
+              </button>
+              <button
+                type="button"
+                className="ep-btn-danger-outline"
+                aria-disabled={busy}
+                onClick={() => (note.trim() ? setConfirmRemove(true) : setNeedNote(true))}
+                style={{ minHeight: 44, padding: '0 16px' }}
+              >
+                Supprimer le contenu
+              </button>
+            </>
+          )}
           {open && (
             <>
               {report.status === 'queued' && (
@@ -344,6 +376,19 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           </button>
         </div>
       </div>
+      {confirmRemove && (
+        <ConfirmDialog
+          title="Supprimer ce contenu ?"
+          message="Le contenu disparaît du site et le signalement est clos. Il reste conservé et peut être rétabli depuis ce panneau."
+          confirmLabel="Supprimer"
+          zIndex={70}
+          onCancel={() => setConfirmRemove(false)}
+          onConfirm={() => {
+            setConfirmRemove(false);
+            void run('remove');
+          }}
+        />
+      )}
     </>
   );
 }

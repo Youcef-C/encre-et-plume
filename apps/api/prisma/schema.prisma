@@ -47,6 +47,9 @@ enum NotifType {
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
   support // MR-1: someone started supporting your work / profile
+  contest // PUB-7: your contest entry was received
+  review // PUB-3: a new review on your work
+  editor_verification // AD-3: decision on your editor-account verification
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -147,8 +150,11 @@ model Account {
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
   watchlist                  WatchlistItem[] // DR-8: saved "Ma liste" works (reads + remove only; DR-9 owns the add)
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
+  editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
+  editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
+  projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]              @relation("InvitationsSent") // MC-3: collab invites sent
   invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
   applications               Application[] // MC-5: call applications this account submitted
@@ -156,6 +162,9 @@ model Account {
   following                  Follow[]                  @relation("Following") // PUB-4: creators this account follows
   followers                  Follow[]                  @relation("Followers") // PUB-4: accounts following this creator
   articles                   Article[] // PUB-8: news articles authored by this account
+  contestEntries             ContestEntry[]            @relation("ContestParticipant") // PUB-7
+  contestVotes               ContestVote[]             @relation("ContestVoter") // PUB-7
+  organizedContests          Contest[]                 @relation("ContestOrganizer") // PUB-7 / PE-6
   connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
   messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
@@ -180,8 +189,11 @@ model Account {
   reportsResolved            Report[]                  @relation("ReportsResolved")
   comments                   Comment[]                 @relation("CommentAuthor") // PUB-2
   commentsModerated          Comment[]                 @relation("CommentModerator") // PUB-2 / AD-5
+  reviews                    Review[]                  @relation("ReviewAuthor") // PUB-3
+  reviewsModerated           Review[]                  @relation("ReviewModerator") // PUB-3 / AD-5
   commentHearts              CommentHeart[] // PUB-2
   reportActions              ReportAction[]            @relation("ReportActionActor")
+  moderationActions          ModerationAction[]        @relation("ModerationActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
 
@@ -369,8 +381,16 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
+  // active list and every lookup; restorable by a leader until the grace window ends, then the
+  // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
+  deletedAt           DateTime?
+  deletedById         String?        @db.Uuid
+  deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
 
   @@index([ownerId])
+  @@index([deletedById])
+  @@index([deletedAt]) // the purge sweep's « past the window » scan
 }
 
 model Invitation {
@@ -613,6 +633,7 @@ model Work {
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
   createdAt          DateTime  @default(now())
   chapters           Chapter[]
+  contestEntries     ContestEntry[] // PUB-7
 
   // ── DR-2: catalog facet columns ──────────────────────────────────────────
   themes         String[]     @default([]) // CATALOG_THEMES subset (OR-in filter)
@@ -643,6 +664,7 @@ model Work {
   // the two may differ until PUB-3 reconciles them).
   creators       WorkCreator[]
   planches       Planche[]
+  groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
@@ -855,19 +877,37 @@ model FundingGoal {
   @@index([workId, order])
 }
 
-model Review {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  workId      String   @db.Uuid
-  work        Work     @relation(fields: [workId], references: [id])
-  authorId    String?  @db.Uuid // nullable: seed fixtures have no real Account
-  authorName  String
-  storyRating Int
-  artRating   Int
-  text        String
-  hidden      Boolean  @default(false) // AD-4/PUB-3 moderation flag; text blanked on the FE when true
-  createdAt   DateTime @default(now())
+enum ReviewStatus {
+  visible
+  hidden
+  deleted
+}
 
+model Review {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  workId        String       @db.Uuid
+  work          Work         @relation(fields: [workId], references: [id])
+  authorId      String?      @db.Uuid // nullable: seed fixtures have no real Account
+  author        Account?     @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  authorName    String
+  storyRating   Int
+  artRating     Int
+  text          String
+  hidden        Boolean      @default(false) // legacy (pre-PUB-3), superseded by `status`; kept, schema changes are additive
+  status        ReviewStatus @default(visible) // PUB-3 / AD-5: a hidden review keeps its slot, a deleted one is never read back
+  moderatedById String?      @db.Uuid // AD-5: who moderated it and when (never a hard delete)
+  moderatedBy   Account?     @relation("ReviewModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @default(now()) @updatedAt
+
+  // One review per person per work (nulls never collide). No dedupe step in the migration on purpose: before
+  // PUB-3 the only writer was prisma/seed.js (deleteMany then one row per distinct author), so no duplicate pair existed.
+  @@unique([workId, authorId])
   @@index([workId, createdAt])
+  @@index([workId, id]) // paged read, newest first (UUIDv7)
+  @@index([authorId])
+  @@index([moderatedById])
 }
 
 // ── MC-10: block & mute ─────────────────────────────────────────────────────
@@ -1005,7 +1045,69 @@ model Contest {
   createdAt DateTime  @default(now())
   articles  Article[]
 
+  // ── PUB-7: participation. PE-6 (editors launch contests) fills organizerId/rules/publicVoting,
+  // AD-9 (administration) fills ContestEntry.rank/scores, comments and resultsPublishedAt. ──
+  description        String?
+  rules              String?
+  organizerId        String?        @db.Uuid
+  organizer          Account?       @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
+  publicVoting       Boolean        @default(false)
+  publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
+  resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  entries            ContestEntry[]
+
   @@index([active])
+  @@index([organizerId])
+}
+
+// One entry per participant per contest; the submission is a published work OR illustration.
+model ContestEntry {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  contestId      String                @db.Uuid
+  contest        Contest               @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  participantId  String                @db.Uuid
+  participant    Account               @relation("ContestParticipant", fields: [participantId], references: [id])
+  workId         String?               @db.Uuid
+  work           Work?                 @relation(fields: [workId], references: [id], onDelete: Cascade)
+  illustrationId String?               @db.Uuid
+  illustration   Illustration?         @relation(fields: [illustrationId], references: [id], onDelete: Cascade)
+  accepted       Boolean               @default(true) // AD-9 can reject an entry
+  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set
+  scores         Json? // AD-9: { criterion: score }, same rule
+  createdAt      DateTime              @default(now())
+  votes          ContestVote[]
+  comments       ContestEntryComment[]
+
+  @@unique([contestId, participantId]) // also indexes contestId (prefix)
+  @@unique([contestId, workId]) // co-creators cannot enter the same work twice
+  @@unique([contestId, illustrationId])
+  @@index([participantId])
+  @@index([workId])
+  @@index([illustrationId])
+}
+
+model ContestVote {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  entryId   String       @db.Uuid
+  entry     ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  voterId   String       @db.Uuid
+  voter     Account      @relation("ContestVoter", fields: [voterId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([entryId, voterId])
+  @@index([voterId])
+}
+
+// AD-9 writes these; PUB-7 serves only the ones flagged for the applicant.
+model ContestEntryComment {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  entryId            String       @db.Uuid
+  entry              ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  body               String
+  visibleToApplicant Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+
+  @@index([entryId])
 }
 
 // ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
@@ -1086,6 +1188,7 @@ model Illustration {
   contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
   soutien         Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
 
+  contestEntries ContestEntry[] // PUB-7
   collections IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
 
   @@index([publishedAt])
@@ -1282,6 +1385,7 @@ model Asset {
   type               AssetType
   filename           String
   currentVersion     Int               @default(1)
+  lastVersion        Int               @default(1) // CS-18: high-water mark, only ever incremented (a deleted version's number is never reused)
   size               Int // denormalized current-version size → sort=size is one indexed orderBy
   mediaId            String            @db.Uuid // current version's Media id (denormalized head of the chain)
   createdAt          DateTime          @default(now())
@@ -1534,8 +1638,13 @@ model RelayEvent {
 // here: the accepted Invitation (status + respondedAt) already records them.
 model GroupEvent {
   id        String   @id @default(uuid(7)) @db.Uuid
-  projectId String   @db.Uuid
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
+  // the durable key (the Work, its credits and earnings are never purged), so the history stays
+  // readable from the work. Backfilled from Project.workId for every pre-CS-16 row.
+  projectId String?  @db.Uuid
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId    String?  @db.Uuid
+  work      Work?    @relation(fields: [workId], references: [id], onDelete: SetNull)
   actorId   String?  @db.Uuid // who made the change; SetNull if the account is deleted
   actor     Account? @relation("GroupEventActor", fields: [actorId], references: [id], onDelete: SetNull)
   subjectId String?  @db.Uuid // whose membership changed; SetNull if the account is deleted
@@ -1546,6 +1655,7 @@ model GroupEvent {
   createdAt DateTime @default(now())
 
   @@index([projectId, createdAt])
+  @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
 }
@@ -1663,6 +1773,7 @@ enum ReportTargetType {
   illustration
   comment
   profile
+  review
 }
 
 enum ReportReason {
@@ -1701,6 +1812,7 @@ model Report {
   resolutionAction String? // dismiss | resolve
   resolutionNote   String?
   actions          ReportAction[]
+  moderationActions ModerationAction[]
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -1722,6 +1834,24 @@ model ReportAction {
 
   @@index([reportId, createdAt])
   @@index([actorId])
+}
+
+// ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
+model ModerationAction {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  targetType String // comment | review
+  targetId   String   @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
+  action     String // hide | unhide | delete
+  actorWasStaff Boolean @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
+  actorId    String?  @db.Uuid
+  actor      Account? @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId   String?  @db.Uuid // set when a report decision triggered it (AD-2)
+  report     Report?  @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  createdAt  DateTime @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId])
+  @@index([reportId])
 }
 
 // ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────
@@ -1772,4 +1902,27 @@ model CommentHeart {
 
   @@id([commentId, accountId])
   @@index([accountId])
+}
+
+// ── PE-1: editor verification requests ───────────────────────────────────────
+// An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
+// Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
+// At most one pending row per account (partial unique index in the migration).
+model EditorVerificationRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  accountId    String    @db.Uuid
+  account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
+  houseName    String // the maison
+  website      String?
+  message      String?
+  status       String    @default("pending") // pending | approved | rejected
+  createdAt    DateTime  @default(now())
+  decidedAt    DateTime?
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("EditorVerifDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote String?
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt]) // AD-3 queue listing
+  @@index([decidedById])
 }

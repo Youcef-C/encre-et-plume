@@ -286,7 +286,7 @@ describe('MembersService', () => {
 
       const res = await service.getMembers('acc-me', 'lames-de-brume');
       expect(prisma.groupEvent.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { projectId: 'proj-1' }, orderBy: { createdAt: 'desc' }, take: 20 }),
+        expect.objectContaining({ where: { workId: 'work-1' }, orderBy: { createdAt: 'desc' }, take: 20 }),
       );
       expect(res.activity).toEqual([
         { kind: 'removed', at: '2026-12-09T10:00:00.000Z', actorName: 'Moi', targetName: 'Yuki Moreau', creatorRole: null },
@@ -358,6 +358,7 @@ describe('MembersService', () => {
         data: [
           {
             projectId: 'proj-1',
+        workId: 'work-1',
             actorId: 'acc-me',
             subjectId: 'acc-yuki',
             kind: 'leader_changed',
@@ -375,6 +376,7 @@ describe('MembersService', () => {
         data: [
           {
             projectId: 'proj-1',
+        workId: 'work-1',
             actorId: 'acc-me',
             subjectId: 'acc-yuki',
             kind: 'role_changed',
@@ -531,6 +533,7 @@ describe('MembersService', () => {
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
         data: {
           projectId: 'proj-1',
+        workId: 'work-1',
           actorId: 'acc-me',
           subjectId: 'acc-yuki',
           kind: 'removed',
@@ -683,6 +686,7 @@ describe('MembersService', () => {
       });
       const event = (subjectId: string, from: number, to: number) => ({
         projectId: 'proj-1',
+        workId: 'work-1',
         actorId: 'acc-me',
         subjectId,
         kind: 'share_changed',

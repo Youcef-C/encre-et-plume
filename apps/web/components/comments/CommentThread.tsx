@@ -12,12 +12,15 @@ import {
   type ApiError,
   type CommentDto,
   type CommentTargetType,
+  type ModerationAction,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { relativeTime } from '../../lib/notifications';
 import { useReport } from '../../lib/useReport';
 import { HeartIcon } from '../icons';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
+import ConfirmDialog from '../projet/ConfirmDialog';
+import Toast from '../Toast';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import './comments.css';
 
@@ -105,6 +108,7 @@ function CommentItem({
   canReply,
   onReply,
   onReport,
+  moderation,
   submitClass,
 }: {
   c: CommentDto;
@@ -112,6 +116,8 @@ function CommentItem({
   canReply: boolean;
   onReply?: (parent: CommentDto, body: string) => Promise<void>;
   onReport: (id: string) => void;
+  /** AD-5: present only for staff or an owner of the work. */
+  moderation?: { pending: string | null; run: (c: CommentDto, action: ModerationAction) => void };
   submitClass: string;
 }) {
   const router = useRouter();
@@ -153,18 +159,43 @@ function CommentItem({
           <time dateTime={c.createdAt} style={{ fontSize: 11, color: 'var(--cm-muted)' }}>
             {relativeTime(c.createdAt)}
           </time>
-          {!c.hidden && account && account.id !== c.authorId && (
+          {!c.hidden && account && (account.id !== c.authorId || moderation) && (
             <span style={{ marginLeft: 'auto' }}>
               <OverflowMenu label={`Actions sur le commentaire de ${c.authorName}`} width={180} triggerStyle={{ background: 'transparent', color: 'var(--cm-text)', borderColor: 'var(--cm-line)' }}>
                 {(close) => (
-                  <MenuItem
-                    onClick={() => {
-                      close();
-                      onReport(c.id);
-                    }}
-                  >
-                    Signaler
-                  </MenuItem>
+                  <>
+                    {account.id !== c.authorId && (
+                      <MenuItem
+                        onClick={() => {
+                          close();
+                          onReport(c.id);
+                        }}
+                      >
+                        Signaler
+                      </MenuItem>
+                    )}
+                    {moderation && (
+                      <>
+                        <MenuItem
+                          onClick={() => {
+                            close();
+                            moderation.run(c, 'hide');
+                          }}
+                        >
+                          Masquer
+                        </MenuItem>
+                        <MenuItem
+                          accent
+                          onClick={() => {
+                            close();
+                            moderation.run(c, 'delete');
+                          }}
+                        >
+                          Supprimer
+                        </MenuItem>
+                      </>
+                    )}
+                  </>
                 )}
               </OverflowMenu>
             </span>
@@ -172,7 +203,22 @@ function CommentItem({
         </div>
 
         {c.hidden ? (
-          <p style={{ margin: '4px 0 0', fontSize: 13, fontStyle: 'italic', color: 'var(--cm-muted)' }}>Commentaire masqué</p>
+          <div aria-busy={moderation?.pending === c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <p style={{ margin: '4px 0 0', fontSize: 13, fontStyle: 'italic', color: 'var(--cm-muted)' }}>Commentaire masqué</p>
+            {moderation && c.canRestore && (
+              <button
+                type="button"
+                data-adminctl
+                className="ep-btn-secondary"
+                disabled={moderation.pending === c.id}
+                aria-label={`Rétablir le commentaire de ${c.authorName}`}
+                onClick={() => moderation.run(c, 'unhide')}
+                style={{ padding: '10px 15px', minHeight: 44 }}
+              >
+                {moderation.pending === c.id ? 'Rétablissement…' : 'Rétablir'}
+              </button>
+            )}
+          </div>
         ) : (
           <>
             <p style={{ margin: '4px 0 0', fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{c.body}</p>
@@ -218,7 +264,7 @@ function CommentItem({
         {c.replies.length > 0 && (
           <ul className="ep-cm-replies" style={{ margin: '10px 0 0', padding: '0 0 0 12px' }}>
             {c.replies.map((r) => (
-              <CommentItem key={r.id} c={r} account={account} canReply={false} onReport={onReport} submitClass={submitClass} />
+              <CommentItem key={r.id} c={r} account={account} canReply={false} onReport={onReport} moderation={moderation} submitClass={submitClass} />
             ))}
           </ul>
         )}
@@ -248,6 +294,10 @@ export default function CommentThread({
   const [total, setTotal] = useState(0);
   const [cursor, setCursor] = useState<string | null>(null);
   const [allowComments, setAllowComments] = useState(true);
+  const [canModerate, setCanModerate] = useState(false);
+  const [acting, setActing] = useState<string | null>(null);
+  const [toDelete, setToDelete] = useState<CommentDto | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [more, setMore] = useState(false);
   const submitClass = tone === 'reader' ? 'ep-btn-primary' : 'ep-btn-dark';
@@ -264,6 +314,7 @@ export default function CommentThread({
           setTotal(res.total);
           setCursor(res.nextCursor);
           setAllowComments(res.allowComments);
+          setCanModerate(res.canModerate);
           setState('ready');
         })
         .catch(() => setState('error'))
@@ -286,6 +337,35 @@ export default function CommentThread({
         : [created, ...prev],
     );
   }
+
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 4000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
+  // AD-5. Delete asks first. A failure keeps the item as it was and says so; a restore reloads, since a hidden body never reached the client.
+  async function moderate(c: CommentDto, action: ModerationAction) {
+    if (acting) return;
+    setActing(c.id);
+    setNotice(null);
+    try {
+      const res = await api.moderateComment(c.id, action);
+      if (res.status === 'visible') await load();
+      else {
+        const hide = (x: CommentDto) => (x.id === c.id ? { ...x, hidden: true, body: '', canRestore: true } : x);
+        const gone = res.status === 'deleted';
+        const drop = (list: CommentDto[]) => list.filter((x) => x.id !== c.id).map((x) => ({ ...x, replies: x.replies.filter((r) => r.id !== c.id) }));
+        setItems((prev) => (gone ? drop(prev) : prev.map((x) => ({ ...hide(x), replies: x.replies.map(hide) }))));
+        if (gone) setTotal((n) => Math.max(0, n - 1 - c.replies.length));
+      }
+    } catch (err) {
+      setNotice(messageOf(err));
+    } finally {
+      setActing(null);
+    }
+  }
+  const moderation = canModerate ? { pending: acting, run: (c: CommentDto, a: ModerationAction) => (a === 'delete' ? setToDelete(c) : void moderate(c, a)) } : undefined;
 
   return (
     <div className="ep-cm" style={TONES[tone]}>
@@ -332,6 +412,7 @@ export default function CommentThread({
               canReply={!!account && allowComments}
               onReply={(parent, body) => publish(body, parent)}
               onReport={(id) => report.open({ type: 'comment', id })}
+              moderation={moderation}
               submitClass={submitClass}
             />
           ))}
@@ -342,6 +423,20 @@ export default function CommentThread({
           {more ? 'Chargement…' : 'Voir plus de commentaires'}
         </button>
       )}
+      {toDelete && (
+        <ConfirmDialog
+          title="Supprimer ce commentaire ?"
+          message="Le commentaire disparaît de la page. Il reste conservé et l'équipe éditoriale peut le rétablir."
+          confirmLabel="Supprimer"
+          onCancel={() => setToDelete(null)}
+          onConfirm={() => {
+            const c = toDelete;
+            setToDelete(null);
+            void moderate(c, 'delete');
+          }}
+        />
+      )}
+      <Toast message={notice} />
       {report.element}
     </div>
   );

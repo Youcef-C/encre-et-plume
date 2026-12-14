@@ -13,6 +13,7 @@ import {
 } from '@encre-et-plume/shared';
 import { createReport } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
+import { radioArrowKeys } from '../../lib/radioKeys';
 import { XIcon } from '../icons';
 
 export interface ReportTarget {
@@ -131,14 +132,7 @@ export default function ReportModal({
                     aria-checked={on}
                     tabIndex={on || (!reason && i === 0) ? 0 : -1}
                     onClick={() => setReason(r)}
-                    onKeyDown={(e) => {
-                      const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
-                      if (!step) return;
-                      e.preventDefault();
-                      const next = REPORT_REASONS[(i + step + REPORT_REASONS.length) % REPORT_REASONS.length];
-                      setReason(next);
-                      (e.currentTarget.parentElement?.children[REPORT_REASONS.indexOf(next)] as HTMLElement).focus();
-                    }}
+                    onKeyDown={(e) => radioArrowKeys(e, i, REPORT_REASONS.length, (n) => setReason(REPORT_REASONS[n]))}
                     style={{ display: 'flex', alignItems: 'center', gap: 9, minHeight: 44, padding: '0 10px', border: '1px solid var(--line)', borderRadius: 4, background: on ? 'var(--surface2)' : 'none', color: 'inherit', cursor: 'pointer', fontFamily: 'inherit', fontSize: 13, textAlign: 'left' }}
                   >
                     <span aria-hidden="true" style={{ width: 14, height: 14, flex: 'none', borderRadius: 4, ...(on ? { background: 'var(--red)' } : { border: '1px solid var(--ink)' }) }} />

@@ -65,7 +65,7 @@ describe('AssetsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         count: jest.fn().mockResolvedValue(0),
         create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data, id: 'asset-new', updatedAt: new Date() }))),
-        update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data }))),
+        update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(ASSET({ ...data, lastVersion: data.lastVersion?.increment ? 3 : 2 }))), // fixture chain tops out at v2
         delete: jest.fn().mockResolvedValue({}),
       },
       assetVersion: {
@@ -338,6 +338,19 @@ describe('AssetsService', () => {
   });
 
   // ── getVersions (B6) ──────────────────────────────────────────────────────
+  describe('CS-16 soft-deleted project', () => {
+    it('the by-id asset resolver filters on the project not being deleted (reads, versions, deletes)', async () => {
+      prisma.asset.findUnique.mockResolvedValue(null);
+      await expect(service.getVersions('acc-me', 'asset-1')).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.asset.findUnique.mock.calls[0][0].where).toEqual({ id: 'asset-1', project: { deletedAt: null } });
+    });
+
+    it('a row that still carries deletedAt grants no membership', async () => {
+      prisma.asset.findUnique.mockResolvedValue({ ...ASSET(), project: PROJECT({ deletedAt: new Date() }) });
+      await expect(service.getVersions('acc-me', 'asset-1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
   describe('getVersions', () => {
     it('returns the chain desc with author name', async () => {
       prisma.asset.findUnique.mockResolvedValue({ ...ASSET(), project: PROJECT() });
@@ -711,6 +724,114 @@ describe('AssetsService', () => {
     it('404 for a non-member on a private project', async () => {
       prisma.asset.findUnique.mockResolvedValue({ ...ASSET(), project: PROJECT({ visibility: 'prive' }) });
       await expect(service.deleteAsset('stranger', 'asset-1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+  });
+
+  // ── CS-18 deleteVersion ───────────────────────────────────────────────────
+  describe('deleteVersion', () => {
+    const row = (version: number, authorId = 'acc-yuki', mediaId = `media-${version}`) => ({ version, authorId, mediaId, size: 10 * version });
+    beforeEach(() => {
+      prisma.asset.findUnique.mockResolvedValue({
+        ...ASSET({ currentVersion: 3, mediaId: 'media-3' }),
+        project: PROJECT({ ownerId: 'acc-lead', work: { id: 'work-1', creators: [{ accountId: 'acc-me', groupRole: 'member' }, { accountId: 'acc-yuki', groupRole: 'member' }, { accountId: 'acc-lead', groupRole: 'leader' }] } }),
+      });
+      prisma.assetVersion.findUnique.mockResolvedValue(row(2));
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me'), row(3)]); // remaining after the delete
+      prisma.assetVersion.count = jest.fn().mockResolvedValue(3);
+      prisma.assetVersion.delete = jest.fn().mockResolvedValue({});
+      prisma.correction = { count: jest.fn().mockResolvedValue(0) };
+      prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'media-2', bucketKey: 'k2', variants: null })]);
+    });
+
+    it('lets the version author delete a non-active version and removes its blob', async () => {
+      await service.deleteVersion('acc-yuki', 'asset-1', 2);
+      expect(prisma.assetVersion.delete).toHaveBeenCalledWith({ where: { assetId_version: { assetId: 'asset-1', version: 2 } } });
+      expect(prisma.asset.update).not.toHaveBeenCalled();
+      expect(media.deleteMediaById).toHaveBeenCalledWith('media-2');
+    });
+
+    it('lets a project leader delete someone else’s version', async () => {
+      await service.deleteVersion('acc-lead', 'asset-1', 2);
+      expect(prisma.assetVersion.delete).toHaveBeenCalled();
+    });
+
+    it('403 for a member who is neither the author nor a leader, nothing deleted', async () => {
+      await expect(service.deleteVersion('acc-me', 'asset-1', 2)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('404 for an unknown version', async () => {
+      prisma.assetVersion.findUnique.mockResolvedValue(null);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 9)).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('409 for the only remaining version', async () => {
+      prisma.assetVersion.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('deleting the active version repoints the head to the nearest remaining one first', async () => {
+      prisma.assetVersion.findUnique.mockResolvedValue(row(3));
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me'), row(2)]);
+      await service.deleteVersion('acc-lead', 'asset-1', 3);
+      expect(prisma.asset.update).toHaveBeenCalledWith({ where: { id: 'asset-1' }, data: { currentVersion: 2, mediaId: 'media-2', size: 20 } });
+      expect(prisma.asset.update.mock.invocationCallOrder[0]).toBeLessThan(prisma.assetVersion.delete.mock.invocationCallOrder[0]);
+    });
+
+    it('keeps a blob another version still uses', async () => {
+      prisma.assetVersion.findMany.mockResolvedValue([row(1, 'acc-me', 'media-2'), row(3)]);
+      await service.deleteVersion('acc-lead', 'asset-1', 2);
+      expect(media.deleteMediaById).not.toHaveBeenCalled();
+    });
+
+    it('409 while a published planche still shows the version’s file', async () => {
+      prisma.planche.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('409 while an open correction was filed against that version, nothing deleted', async () => {
+      prisma.correction.count.mockResolvedValue(1);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toThrow(/corrections ouvertes/);
+      expect(prisma.correction.count).toHaveBeenCalledWith({ where: { assetId: 'asset-1', filedAgainstVersion: 2, status: { not: 'corrige' } } });
+      expect(prisma.assetVersion.delete).not.toHaveBeenCalled();
+    });
+
+    it('a version number is never reused: versions 1, 2, 3, delete 3, upload gives 4', async () => {
+      // Stateful stand-in for the tables the flow touches (what the chain really looks like after a head delete).
+      const state = { cur: 3, last: 3, chain: new Map([[1, 'm1'], [2, 'm2'], [3, 'm3']]) };
+      const asset = () => ({ ...ASSET({ currentVersion: state.cur, lastVersion: state.last }), project: PROJECT() });
+      prisma.asset.findUnique.mockImplementation(() => Promise.resolve(asset()));
+      prisma.asset.findFirst.mockImplementation(() => Promise.resolve(asset()));
+      prisma.asset.update.mockImplementation(({ data }: any) => {
+        if (data.lastVersion?.increment) state.last += data.lastVersion.increment;
+        if (data.currentVersion) state.cur = data.currentVersion;
+        return Promise.resolve(asset());
+      });
+      prisma.assetVersion.findUnique.mockImplementation(({ where }: any) => {
+        const v = where.assetId_version.version;
+        return Promise.resolve(state.chain.has(v) ? { version: v, authorId: 'acc-me', mediaId: state.chain.get(v), size: v } : null);
+      });
+      prisma.assetVersion.count.mockImplementation(() => Promise.resolve(state.chain.size));
+      prisma.assetVersion.findMany.mockImplementation(({ where }: any) =>
+        Promise.resolve([...state.chain].filter(([v]) => v !== where.version?.not).map(([version, mediaId]) => ({ version, mediaId, size: version }))),
+      );
+      prisma.assetVersion.delete.mockImplementation(({ where }: any) => (state.chain.delete(where.assetId_version.version), Promise.resolve({})));
+      prisma.assetVersion.create.mockImplementation(({ data }: any) => (state.chain.set(data.version, data.mediaId), Promise.resolve({})));
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'm-new' }));
+
+      await service.deleteVersion('acc-me', 'asset-1', 3);
+      expect([...state.chain.keys()]).toEqual([1, 2]);
+      expect(state.cur).toBe(2); // head repointed, which is exactly what used to hand 3 out again
+      await service.addVersion('acc-me', 'proj', 'asset-1', { mediaId: 'm-new' } as never);
+      expect([...state.chain.keys()]).toEqual([1, 2, 4]);
+      expect(state.cur).toBe(4);
+    });
+
+    it('never serves a soft-deleted project’s asset (404)', async () => {
+      prisma.asset.findUnique.mockResolvedValue(null);
+      await expect(service.deleteVersion('acc-lead', 'asset-1', 2)).rejects.toBeInstanceOf(NotFoundException);
     });
   });
 

@@ -17,7 +17,7 @@ vi.mock('next/link', () => ({
 const item = { id: 'r1', targetType: 'work', targetTitle: 'Néon Sutra', targetOwnerName: 'Aya', reason: 'spam', status: 'queued', createdAt: '2026-12-01T10:00:00.000Z' } as const;
 const LIST: AdminReportsResponse = { items: [item, { ...item, id: 'r2', targetType: 'profile', targetTitle: 'Théo M.', reason: 'usurpation', status: 'reviewing' }], total: 2, page: 1, pageSize: 20 };
 const DETAIL: AdminReportDetail = {
-  ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, history: [],
+  ...item, targetId: 'w1', targetPath: '/oeuvre/neon-sutra', details: 'Pub répétée', reporterName: 'Sam', resolvedByName: null, resolvedAt: null, resolutionNote: null, targetStatus: null, history: [],
 };
 
 beforeEach(() => {
@@ -132,5 +132,52 @@ describe('ReportsAdmin (AD-2)', () => {
     await user.click(screen.getByRole('button', { name: 'Suivant' }));
     expect(await screen.findByText('« Néon Sutra »')).toBeInTheDocument();
     expect(api.getAdminReports).toHaveBeenLastCalledWith({ status: 'a_traiter', page: 1 });
+  });
+
+  describe('content moderation (AD-5)', () => {
+    const COMMENT = { ...DETAIL, targetType: 'comment' as const, targetTitle: 'Commentaire de Aya', targetStatus: 'visible' as const };
+    const open = async (detail: AdminReportDetail) => {
+      api.getAdminReport.mockResolvedValue(detail);
+      const user = userEvent.setup();
+      render(<ReportsAdmin />);
+      await user.click(await screen.findByRole('button', { name: /Examiner, Œuvre/ }));
+      await screen.findByRole('dialog', { name: 'Examiner le signalement' });
+      return user;
+    };
+
+    it('offers no content action on a work report', async () => {
+      await open(DETAIL);
+      expect(screen.queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
+    });
+
+    it('hides the content with a note, closing the report in one call', async () => {
+      api.actOnReport.mockResolvedValue({ ...COMMENT, status: 'resolved', targetStatus: 'hidden' });
+      const user = await open(COMMENT);
+      await user.click(screen.getByRole('button', { name: 'Masquer le contenu' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Indiquez le motif');
+      expect(api.actOnReport).not.toHaveBeenCalled();
+      await user.type(screen.getByLabelText('Note interne'), 'Insultes');
+      await user.click(screen.getByRole('button', { name: 'Masquer le contenu' }));
+      expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'hide', note: 'Insultes' });
+      expect(await screen.findByRole('button', { name: 'Rétablir le contenu' })).toBeInTheDocument();
+    });
+
+    it('deleting asks for confirmation first', async () => {
+      api.actOnReport.mockResolvedValue({ ...COMMENT, status: 'resolved', targetStatus: 'deleted' });
+      const user = await open(COMMENT);
+      await user.type(screen.getByLabelText('Note interne'), 'Haineux');
+      await user.click(screen.getByRole('button', { name: 'Supprimer le contenu' }));
+      expect(api.actOnReport).not.toHaveBeenCalled();
+      await user.click(await screen.findByRole('button', { name: 'Supprimer' }));
+      expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'remove', note: 'Haineux' });
+    });
+
+    it('restores hidden content, even on a closed report', async () => {
+      api.actOnReport.mockResolvedValue({ ...COMMENT, status: 'resolved', targetStatus: 'visible' });
+      const user = await open({ ...COMMENT, status: 'resolved', targetStatus: 'hidden' });
+      expect(screen.queryByRole('button', { name: 'Masquer le contenu' })).not.toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Rétablir le contenu' }));
+      expect(api.actOnReport).toHaveBeenCalledWith('r1', { action: 'restore', note: undefined });
+    });
   });
 });

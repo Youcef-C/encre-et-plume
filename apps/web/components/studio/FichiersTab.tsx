@@ -339,6 +339,7 @@ export default function FichiersTab() {
       {versionsTarget && (
         <AssetVersionsModal
           slug={slug}
+          canManage={workspace.viewer.canManage}
           asset={versionsTarget}
           readOnly={!canWrite}
           onClose={() => setVersionsTarget(null)}

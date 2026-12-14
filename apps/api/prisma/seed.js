@@ -285,7 +285,7 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', description: 'Un one-shot inédit, une illustration ou une œuvre déjà publiée : présentez votre meilleur travail sur le thème « Ombre et lumière ».', rules: "Une participation par personne, avec une œuvre ou une illustration déjà publiée sur la plateforme et dont vous êtes l'autrice ou l'auteur.\nLes participations sont publiques dès leur envoi. Le jury et le public votent après la clôture des dépôts.\nLe palmarès est annoncé sur la page du concours.", publicVoting: true, publishedAt: inDays(-10), prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
@@ -1040,6 +1040,20 @@ async function main() {
       await prisma.project.upsert({ where: { id: p.id }, create: { id: p.id, ...data }, update: data });
     }
 
+    // CS-16: a project Camille deleted five days ago, still inside its 30-day grace window, so
+    // « Mes projets » shows a « Supprimés » row with « Restaurer ».
+    {
+      const slug = 'carnets-de-la-maree';
+      const work = await prisma.work.upsert({ where: { slug }, create: { slug, title: 'Carnets de la marée', genre: 'Seinen' }, update: {} });
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId: camille.id } },
+        create: { workId: work.id, accountId: camille.id, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+        update: { groupRole: 'leader' },
+      });
+      const data = { ownerId: camille.id, title: 'Carnets de la marée', kind: 'Manga', genre: 'Seinen', status: 'en cours', cover: null, slug, workId: work.id, deletedAt: new Date(Date.now() - 5 * 86_400_000), deletedById: camille.id };
+      await prisma.project.upsert({ where: { slug }, create: data, update: { deletedAt: data.deletedAt, deletedById: camille.id } });
+    }
+
     // Remove the duplicate Work left behind by the old `spectres-avril` project fixture. Best-effort
     // and only when nothing points at it — a work still owned by a project is never touched.
     for (const slug of DUPLICATE_WORK_SLUGS) {
@@ -1313,6 +1327,38 @@ async function main() {
     await prisma.illustration.upsert({ where: { id: i.id }, create: { id: i.id, ...data }, update: data });
   }
 
+  // PUB-7: contest entries, public votes and one jury comment visible to the applicant (one internal
+  // note that must never be served). Idempotent: entries upsert on (contest, participant), votes dedupe.
+  {
+    const contestId = FID['dr2-contest-1'];
+    const yuki = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' } });
+    const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+    const encre = await prisma.work.findUnique({ where: { slug: 'encre-blanche' }, select: { id: true, creators: { where: { retiredAt: null }, take: 1, select: { accountId: true } } } });
+    const planned = [
+      yuki && { participantId: yuki.id, illustrationId: FID['dr5-illus-1'], workId: null },
+      encre?.creators[0] && encre.creators[0].accountId !== yuki?.id && { participantId: encre.creators[0].accountId, workId: encre.id, illustrationId: null },
+    ].filter(Boolean);
+    const entries = [];
+    for (const e of planned) {
+      entries.push(await prisma.contestEntry.upsert({ where: { contestId_participantId: { contestId, participantId: e.participantId } }, create: { contestId, ...e }, update: e }));
+    }
+    if (theo) {
+      for (const e of entries) {
+        if (e.participantId === theo.id) continue;
+        await prisma.contestVote.upsert({ where: { entryId_voterId: { entryId: e.id, voterId: theo.id } }, create: { entryId: e.id, voterId: theo.id }, update: {} });
+      }
+    }
+    if (entries[0]) {
+      await prisma.contestEntryComment.deleteMany({ where: { entryId: entries[0].id } });
+      await prisma.contestEntryComment.createMany({
+        data: [
+          { entryId: entries[0].id, body: 'Un contraste très maîtrisé entre les aplats noirs et les reflets, la composition guide bien le regard.', visibleToApplicant: true },
+          { entryId: entries[0].id, body: 'Note interne : à départager avec la deuxième participation au second tour.', visibleToApplicant: false },
+        ],
+      });
+    }
+  }
+
   // Sweep collections left behind by previous e2e runs. DR-12's specs create timestamped
   // `qa-…-collection-<ms>` Works and only delete some of them; a failed run deletes none. Nothing else
   // removes them — the e2e teardown scopes to `qa_e2e_*` ACCOUNTS, and these Works hang off seeded
@@ -1479,6 +1525,30 @@ async function seedReports() {
   }
 }
 
+// AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
+// and one already approved, idempotent (a request per account is only created when it has none).
+async function seedEditorAccounts() {
+  const hash = bcrypt.hashSync('password123', 10);
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  const editors = [
+    { email: 'editions.kodama@seed.encre-et-plume.local', displayName: 'Mathilde Vasseur', slug: 'ad3-mathilde-vasseur', house: 'Éditions Kodama', website: 'https://editions-kodama.example.fr', message: "Maison indépendante spécialisée dans le manga d'auteur, nous lançons une collection seinen et cherchons de nouveaux talents francophones.", status: 'pending' },
+    { email: 'atelier.hoshi@seed.encre-et-plume.local', displayName: 'Antoine Lefèvre', slug: 'ad3-antoine-lefevre', house: 'Atelier Hoshi', website: null, message: 'Petite structure de bande dessinée numérique, nous souhaitons repérer des séries courtes à adapter en recueil.', status: 'pending' },
+    { email: 'maison.tsubaki@seed.encre-et-plume.local', displayName: 'Sophie Marchand', slug: 'ad3-sophie-marchand', house: 'Maison Tsubaki', website: 'https://maison-tsubaki.example.fr', message: null, status: 'approved' },
+  ];
+  for (const e of editors) {
+    const approved = e.status === 'approved';
+    const account = await prisma.account.upsert({
+      where: { email: e.email },
+      create: { email: e.email, displayName: e.displayName, passwordHash: hash, profileSlug: e.slug, role: 'editor', verified: approved, birthdate: new Date('1985-03-20'), emailVerifiedAt: new Date() },
+      update: {},
+    });
+    if (await prisma.editorVerificationRequest.findFirst({ where: { accountId: account.id }, select: { id: true } })) continue;
+    await prisma.editorVerificationRequest.create({
+      data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },
+    });
+  }
+}
+
 // PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).
 async function seedComments() {
   const authors = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux', 'mc1-theo-m'] } }, orderBy: { profileSlug: 'asc' } });
@@ -1503,6 +1573,7 @@ async function seedComments() {
 
 main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
+  .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {

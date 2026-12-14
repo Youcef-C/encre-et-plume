@@ -40,7 +40,7 @@ import { CorrectionsService } from './corrections.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OPEN_CORRECTION_STATUS } from './open-corrections';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_CREATORS, assertCanWrite, type ProjectWithCreators } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, type ProjectWithCreators } from './members.service';
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
@@ -174,7 +174,7 @@ export class AssetsService {
     const type = body.type ?? (kind ? ASSET_KIND_META[kind].type : deriveAssetType(media.contentType, filename));
     const created = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.asset.create({
-        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, size: media.size, mediaId: media.id },
+        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, lastVersion: 1, size: media.size, mediaId: media.id },
       });
       await tx.assetVersion.create({
         data: { assetId: (asset as { id: string }).id, version: 1, mediaId: media.id, size: media.size, note: body.note ?? null, authorId: accountId },
@@ -294,8 +294,12 @@ export class AssetsService {
     media: MediaRow,
     note?: string,
   ): Promise<AssetItem> {
-    const nextVersion = asset.currentVersion + 1;
-    await this.prisma.$transaction(async (tx) => {
+    const nextVersion = await this.prisma.$transaction(async (tx) => {
+      // High-water mark, not currentVersion + 1 nor max(surviving) + 1: deleting versions repoints the head,
+      // and a reused number would retarget Correction.filedAgainstVersion / handoff pins (the past is never
+      // rewritten). The increment also row-locks the asset, serializing concurrent uploads.
+      const { lastVersion } = await tx.asset.update({ where: { id: asset.id }, data: { lastVersion: { increment: 1 } }, select: { lastVersion: true } });
+      const nextVersion = lastVersion;
       await tx.assetVersion.create({
         data: { assetId: asset.id, version: nextVersion, mediaId: media.id, size: media.size, note: note ?? null, authorId: accountId },
       });
@@ -303,6 +307,7 @@ export class AssetsService {
         where: { id: asset.id },
         data: { currentVersion: nextVersion, mediaId: media.id, size: media.size },
       });
+      return nextVersion;
     });
     // CS-5 B5: a new version lands → notify authors of this file's open corrections (never throws).
     await this.corrections?.notifyNewVersion(asset.id, accountId);
@@ -358,6 +363,39 @@ export class AssetsService {
         };
       }),
     );
+  }
+
+  // ── CS-18: delete ONE version (author or project leader); the chain stays linear and never empty ──
+  async deleteVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId); // soft-deleted projects 404 here
+    const row = await this.prisma.assetVersion.findUnique({ where: { assetId_version: { assetId, version } } });
+    if (!row) throw new NotFoundException('Version introuvable');
+    if (row.authorId !== accountId && !canManageProject(asset.project as never, accountId)) {
+      throw new ForbiddenException('Seuls l’auteur de la version et les responsables du projet peuvent la supprimer.');
+    }
+    const blobStillUsed = await this.prisma.$transaction(async (tx) => {
+      // A correction still open against this number would silently point at nothing: refuse, the past stays readable.
+      if ((await tx.correction.count({ where: { assetId, filedAgainstVersion: version, ...OPEN_CORRECTION_STATUS } })) > 0) {
+        throw new ConflictException('Des corrections ouvertes portent sur cette version : elle ne peut pas être supprimée.');
+      }
+      // 5F — same rule as a whole-file delete, inside the transaction so a publish cannot slip in between.
+      const media = await tx.media.findMany({ where: { id: row.mediaId }, select: { bucketKey: true, variants: true } });
+      const keys = media.flatMap((m) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)]).filter(Boolean);
+      if (keys.length > 0 && (await tx.planche.count({ where: { image: { in: keys } } })) > 0) {
+        throw new ConflictException('Cette version illustre un chapitre publié : elle ne peut pas être supprimée.');
+      }
+      if ((await tx.assetVersion.count({ where: { assetId } })) <= 1) throw new ConflictException('Impossible de supprimer la seule version du fichier.');
+      const rest = await tx.assetVersion.findMany({ where: { assetId, version: { not: version } }, orderBy: { version: 'asc' }, select: { version: true, mediaId: true, size: true } });
+      if (version === asset.currentVersion) {
+        // CS-3 active-version rule: repoint the head to the nearest remaining version (older first) BEFORE the row goes.
+        const nearest = [...rest].reverse().find((v) => v.version < version) ?? rest[0]!;
+        await tx.asset.update({ where: { id: assetId }, data: { currentVersion: nearest.version, mediaId: nearest.mediaId, size: nearest.size } });
+      }
+      await tx.assetVersion.delete({ where: { assetId_version: { assetId, version } } });
+      return rest.some((v) => v.mediaId === row.mediaId);
+    });
+    if (!blobStillUsed) await this.media.deleteMediaById(row.mediaId).catch(() => {}); // best effort, like deleteAsset
+    return this.getAssetItem(assetId);
   }
 
   // ── link asset → card (2026-07-14: scenario/texte/ref = many cards; dessin/page = one; B8 re-type) ──
@@ -751,7 +789,7 @@ export class AssetsService {
   /** READ resolver — membership only (list/preview/versions). Writes use `resolveWritableProject`. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 B-4: load groupRole/permissions, not just accountId — without them no gate is possible
       // downstream, which is exactly how the write routes below stayed open to any member.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
@@ -775,7 +813,7 @@ export class AssetsService {
   /** READ resolver — an asset with its project membership context + current link set. */
   private async loadMemberAsset(accountId: string, assetId: string) {
     const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
+      where: { id: assetId, project: { deletedAt: null } },
       include: {
         project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
         pageLinks: { select: { pageId: true } },

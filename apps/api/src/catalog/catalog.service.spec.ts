@@ -297,7 +297,7 @@ describe('CatalogService', () => {
       const result = await service.getActiveContest();
 
       expect(prisma.contest.findMany).toHaveBeenCalledWith({
-        where: { active: true },
+        where: { active: true, publishedAt: { not: null } },
         orderBy: { createdAt: 'desc' },
         take: 1,
       });

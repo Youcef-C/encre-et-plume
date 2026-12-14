@@ -51,4 +51,9 @@ export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';
 export * from './news.js';
+export * from './contests.js';
+
 export * from './comments.js';
+export * from './editor-verification.js';
+export * from './reviews.js';
+export * from './moderation.js';

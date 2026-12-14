@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   AssetHistoryResponse,
   AssetItem,
@@ -102,6 +102,11 @@ export class AssetRootController {
   @Post(':id/active-version')
   setActiveVersion(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: SetActiveVersionDto): Promise<AssetItem> {
     return this.assets.setActiveVersion(req.accountId, id, dto.version);
+  }
+
+  @Delete(':id/versions/:version')
+  deleteVersion(@Req() req: AuthRequest, @Param('id') id: string, @Param('version', ParseIntPipe) version: number): Promise<AssetItem> {
+    return this.assets.deleteVersion(req.accountId, id, version);
   }
 
   @Post(':id/link')

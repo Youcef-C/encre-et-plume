@@ -39,4 +39,9 @@ describe('annotateCompare', () => {
     expect(ta).not.toContain('ep-diff-');
     expect(fa).toContain('<strong>gras</strong>');
   });
+
+  it('reports whether anything changed', () => {
+    expect(annotateCompare('<p>Un</p>', '<p>Un</p>').changed).toBe(false);
+    expect(annotateCompare('<p>Un</p>', '<p>Un</p><p>Deux</p>').changed).toBe(true);
+  });
 });

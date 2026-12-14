@@ -160,4 +160,20 @@ describe('CompareVersionsModal', () => {
       await waitFor(() => expect(btn).not.toBeDisabled());
     });
   });
+
+  it('says « Aucune différence » for identical versions and captions each side', async () => {
+    (api.getReview as ReturnType<typeof vi.fn>).mockResolvedValue({ selected: { fromHtml: '<p>Pareil</p>', toHtml: '<p>Pareil</p>' } });
+    render(
+      <CompareVersionsModal
+        {...base}
+        versions={[
+          { version: 3, note: 'Dialogues resserrés', authorName: 'Camille', createdAt: '2026-07-13T10:00:00.000Z' },
+          { version: 2, note: null, authorName: 'Yuki', createdAt: '2026-07-12T10:00:00.000Z' },
+        ]}
+      />,
+    );
+    expect(await screen.findByText('Aucune différence')).toBeInTheDocument();
+    expect(screen.getByText(/Dialogues resserrés/)).toBeInTheDocument();
+    expect(screen.getByText(/Yuki/)).toBeInTheDocument();
+  });
 });

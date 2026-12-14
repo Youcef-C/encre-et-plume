@@ -396,8 +396,8 @@ export class ScenarioDocumentsService {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { id: true, number: true, title: true, workId: true } });
     const project = chapter
       ? ((await this.prisma.project.findFirst({
-          where: { workId: chapter.workId },
-          select: { id: true, slug: true, title: true, ownerId: true, work: { select: { creators: GROUP_GATE_CREATORS } } },
+          where: { workId: chapter.workId, deletedAt: null },
+          select: { id: true, slug: true, title: true, ownerId: true, deletedAt: true, work: { select: { creators: GROUP_GATE_CREATORS } } },
         })) as DocProject | null)
       : null;
     if (!chapter || !project || !isMemberOf(project as never, accountId)) throw new NotFoundException('Chapitre introuvable');
@@ -461,7 +461,7 @@ export class ScenarioDocumentsService {
    *  is reachable only to members). Reads and comments use this; writes use `resolveWritablePage`. */
   private async resolveMemberPage(accountId: string, pageId: string) {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       select: {
         id: true,
         title: true,
@@ -476,6 +476,7 @@ export class ScenarioDocumentsService {
             slug: true,
             title: true,
             ownerId: true,
+            deletedAt: true,
             work: { select: { creators: GROUP_GATE_CREATORS } },
           },
         },

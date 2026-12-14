@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
-import { assertMayAccessTarget, findCommentTarget } from '../comments/comment-target';
+import { assertMayAccessTarget, findCommentTarget, parentNotDeleted } from '../comments/comment-target';
 
 /**
  * PUB-6 « Signaler ». One report model for every reportable target; AD-2 builds the moderation queue
@@ -70,7 +70,7 @@ export class ReportsService {
       case 'comment': {
         // Reportable while it is visible on a public target; the snapshot keeps an excerpt for the queue.
         const c = await this.prisma.comment.findFirst({
-          where: { id, status: 'visible', author: { deletedAt: null } },
+          where: { id, status: 'visible', author: { deletedAt: null }, ...parentNotDeleted },
           select: { body: true, targetType: true, targetId: true, author: { select: { displayName: true } } },
         });
         const t = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
@@ -78,6 +78,18 @@ export class ReportsService {
         await assertMayAccessTarget(this.prisma, t, this.ageGate, reporterId);
         const excerpt = c.body.length > 80 ? `${c.body.slice(0, 80)}…` : c.body;
         return { targetTitle: excerpt, targetPath: t.path, targetOwnerName: c.author.displayName };
+      }
+      case 'review': {
+        // Reportable while it is visible on a public work and its author is not erased.
+        const r = await this.prisma.review.findFirst({
+          where: { id, status: 'visible', OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+          select: { text: true, authorName: true, workId: true, author: { select: { displayName: true } } },
+        });
+        const t = r && (await findCommentTarget(this.prisma, 'work', r.workId));
+        if (!r || !t) return null;
+        await assertMayAccessTarget(this.prisma, t, this.ageGate, reporterId);
+        const excerpt = r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text;
+        return { targetTitle: excerpt || `Avis sur ${t.title}`, targetPath: t.path, targetOwnerName: r.author?.displayName ?? r.authorName };
       }
       default:
         return null;

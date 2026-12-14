@@ -85,7 +85,7 @@ export class NewsService {
         body: true,
         readMinutes: true,
         author: { select: { id: true, displayName: true, avatar: true, profileSlug: true } },
-        contest: { select: { id: true, title: true, theme: true, endsAt: true, prizes: true, href: true } },
+        contest: { select: { id: true, title: true, theme: true, endsAt: true, prizes: true, href: true, publishedAt: true } },
       },
     });
     if (!a) throw new NotFoundException('Cet article est introuvable.');
@@ -95,7 +95,8 @@ export class NewsService {
       bodyHtml: renderArticleBody(a.body),
       readMinutes: a.readMinutes,
       author: a.author,
-      contest: a.contest && { ...a.contest, endsAt: a.contest.endsAt?.toISOString() ?? null },
+      // A draft contest is not public: its article shows no sidebar.
+      contest: a.contest?.publishedAt ? { id: a.contest.id, title: a.contest.title, theme: a.contest.theme, prizes: a.contest.prizes, href: a.contest.href, endsAt: a.contest.endsAt?.toISOString() ?? null } : null,
     };
   }
 }

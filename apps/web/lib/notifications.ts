@@ -26,6 +26,10 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   mention:          (n) => `${n} vous mentionne dans un commentaire`,
   // MR-1: a new supporter (the server's message names the work and the tier)
   support:          (n) => `${n} vous soutient`,
+  contest:          ()  => 'Votre participation au concours a bien été reçue',
+  // PUB-3: new review (fallback when the message override is absent)
+  review:           (n) => `${n} a laissé un avis sur votre œuvre`,
+  editor_verification: () => 'Votre demande de vérification de compte éditeur a été traitée',
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -51,6 +55,9 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   mention:          PenIcon,
   // MR-1: new supporter (« ★ Soutenir »)
   support:          StarIcon,
+  contest:          StarIcon,
+  review:           PenIcon,
+  editor_verification: PenIcon,
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -78,6 +85,9 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   mention:          '/projets',
   // ponytail: MR-1 — no supporter roster yet (MR-4 « Abonnés du projet »); point there when it exists.
   support:          '/notifications',
+  contest:          '/concours',
+  review:           '/notifications',
+  editor_verification: '/espace-editeur',
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {
@@ -86,6 +96,7 @@ export function notificationHref(type: NotifType, refId: string | null): string 
   // through the resolver route. It asks the API what the id is and FAILS CLOSED to /projets — the
   // exact destination those notifications have today — when it is not a correction.
   if (type === 'project_activity' && refId) return `/revision/c/${refId}`;
+  if (type === 'contest' && refId) return `/concours/${refId}`;
   return NOTIF_HREF[type];
 }
 

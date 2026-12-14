@@ -15,7 +15,9 @@ const row = (o: Record<string, unknown> = {}) => ({
 function make() {
   const tx = {
     commentHeart: { createMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    comment: { update: jest.fn().mockResolvedValue({ heartCount: 3 }), findUniqueOrThrow: jest.fn().mockResolvedValue({ heartCount: 2 }) },
+    comment: { update: jest.fn().mockResolvedValue({ heartCount: 3 }), findUniqueOrThrow: jest.fn().mockResolvedValue({ heartCount: 2 }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    account: { findUnique: jest.fn().mockResolvedValue({ role: 'utilisateur' }) },
   };
   const prisma = {
     illustration: { findFirst: jest.fn().mockResolvedValue({ title: 'Aube', artistId: 'owner', genres: [] }) },
@@ -27,8 +29,11 @@ function make() {
       findFirst: jest.fn().mockResolvedValue(null),
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn().mockResolvedValue(row()),
+      findUnique: jest.fn().mockResolvedValue(null),
     },
     commentHeart: { findMany: jest.fn().mockResolvedValue([]) },
+    account: { findUnique: jest.fn().mockResolvedValue({ role: 'utilisateur' }) },
+    moderationAction: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const blocks = { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set<string>()), isBlockedPair: jest.fn().mockResolvedValue(false) };
@@ -255,5 +260,63 @@ describe('CommentsService.heart', () => {
     prisma.comment.findFirst.mockResolvedValue(visible);
     blocks.isBlockedPair.mockResolvedValue(true);
     await expect(svc.heart('u1', 'c1', true)).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('CommentsService moderation (AD-5)', () => {
+  it('canModerate is true for staff and for an owner of the target, false for any other reader', async () => {
+    const { svc, prisma } = make();
+    expect((await svc.list('reader', { targetType: 'illustration', targetId: T })).canModerate).toBe(false);
+    expect((await svc.list('owner', { targetType: 'illustration', targetId: T })).canModerate).toBe(true);
+    prisma.account.findUnique.mockResolvedValue({ role: 'maintainer' });
+    expect((await svc.list('staff', { targetType: 'illustration', targetId: T })).canModerate).toBe(true);
+    expect((await svc.list(undefined, { targetType: 'illustration', targetId: T })).canModerate).toBe(false);
+  });
+
+  it('moderate 404s on an unknown comment', async () => {
+    const { svc, prisma } = make();
+    await expect(svc.moderate('owner', 'c1', 'hide')).rejects.toThrow(NotFoundException);
+  });
+
+  it('an owner of the target hides a comment, with the audit row in the same transaction', async () => {
+    const { svc, prisma, tx } = make();
+    prisma.comment.findUnique.mockResolvedValue({ targetType: 'illustration', targetId: T });
+    expect(await svc.moderate('owner', 'c1', 'hide')).toEqual({ id: 'c1', status: 'hidden' });
+    expect(tx.comment.updateMany).toHaveBeenCalled();
+    expect(tx.moderationAction.create).toHaveBeenCalledWith({ data: expect.objectContaining({ targetType: 'comment', targetId: 'c1', action: 'hide', actorId: 'owner' }) });
+  });
+
+  it('another reader gets a 403 and nothing is written', async () => {
+    const { svc, prisma, tx } = make();
+    prisma.comment.findUnique.mockResolvedValue({ targetType: 'illustration', targetId: T });
+    await expect(svc.moderate('reader', 'c1', 'delete')).rejects.toThrow(ForbiddenException);
+    expect(tx.comment.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('staff moderate a comment whose target is no longer public', async () => {
+    const { svc, prisma } = make();
+    prisma.account.findUnique.mockResolvedValue({ role: 'admin' });
+    prisma.illustration.findFirst.mockResolvedValue(null);
+    prisma.comment.findUnique.mockResolvedValue({ targetType: 'illustration', targetId: T });
+    expect((await svc.moderate('staff', 'c1', 'unhide')).status).toBe('visible');
+  });
+
+  it('the owner is offered « Rétablir » only on items staff did not moderate (server-computed)', async () => {
+    const { svc, prisma } = make();
+    prisma.comment.findMany.mockImplementation(async (a: { where: { parentId: unknown } }) =>
+      a.where.parentId === null ? [row({ id: 'h1', status: 'hidden' }), row({ id: 'h2', status: 'hidden' })] : [],
+    );
+    prisma.moderationAction.findMany.mockResolvedValue([{ targetId: 'h1', action: 'hide', actorWasStaff: true }]);
+    const res = await svc.list('owner', { targetType: 'illustration', targetId: T });
+    expect(res.items.map((i) => [i.id, i.canRestore])).toEqual([['h1', false], ['h2', true]]);
+  });
+
+  it('a staff-deleted comment lets nobody under it be counted, hearted or reported (read side)', async () => {
+    const { svc, prisma } = make();
+    await svc.list(undefined, { targetType: 'illustration', targetId: T });
+    expect(prisma.comment.count.mock.calls[0][0].where.OR).toEqual([{ parentId: null }, { parent: { status: { not: 'deleted' } } }]);
+    prisma.comment.findFirst.mockResolvedValue(null);
+    await expect(svc.heart('u', 'reply1', true)).rejects.toThrow(NotFoundException);
+    expect(prisma.comment.findFirst.mock.calls[0][0].where.OR).toEqual([{ parentId: null }, { parent: { status: { not: 'deleted' } } }]);
   });
 });

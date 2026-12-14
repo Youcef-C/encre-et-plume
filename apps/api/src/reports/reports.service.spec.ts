@@ -8,6 +8,7 @@ function makePrisma() {
     work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1', title: 'Néon Sutra', slug: 'neon-sutra', creators: [{ account: { displayName: 'Aya' } }] }) },
     illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1', title: 'Aube', artistName: 'Mei', artistId: 'x', genres: [] }) },
     comment: { findFirst: jest.fn().mockResolvedValue({ body: 'Un avis', targetType: 'illustration', targetId: 'i1', author: { displayName: 'Léa' } }) },
+    review: { findFirst: jest.fn().mockResolvedValue({ text: 'Très bon', authorName: 'Hugo', workId: 'w1', author: { displayName: 'Hugo D.' } }) },
     account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1', displayName: 'Théo M.', profileSlug: 'theo-m' }) },
     report: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -63,7 +64,7 @@ describe('ReportsService.create', () => {
   it('reports a visible comment, snapshotting an excerpt, its target path and its author', async () => {
     const p = makePrisma();
     await build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' });
-    expect(p.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c1', status: 'visible', author: { deletedAt: null } } }));
+    expect(p.comment.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'c1', status: 'visible', author: { deletedAt: null }, OR: [{ parentId: null }, { parent: { status: { not: 'deleted' } } }] } }));
     expect(p.report.create.mock.calls[0][0].data).toMatchObject({
       targetType: 'comment', targetTitle: 'Un avis', targetPath: '/illustration/i1', targetOwnerName: 'Léa',
     });
@@ -84,6 +85,23 @@ describe('ReportsService.create', () => {
     p.comment.findFirst.mockResolvedValue({ body: 'x', targetType: 'illustration', targetId: 'i1', author: { displayName: 'Léa' } });
     p.illustration.findFirst.mockResolvedValue(null);
     await expect(build(p).create('acc-a', { targetType: 'comment', targetId: 'c1', reason: 'spam' })).rejects.toThrow(NotFoundException);
+  });
+
+  it('reports a visible review on a public work, snapshotting an excerpt and its author', async () => {
+    const p = makePrisma();
+    p.work.findFirst.mockResolvedValue({ title: 'Brume', slug: 'brume', audienceRating: 'Tous publics', creators: [] });
+    await build(p).create('acc-a', { targetType: 'review', targetId: 'r1', reason: 'spam' });
+    expect(p.review.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'r1', status: 'visible' });
+    expect(p.report.create.mock.calls[0][0].data).toMatchObject({ targetType: 'review', targetTitle: 'Très bon', targetPath: '/oeuvre/brume', targetOwnerName: 'Hugo D.' });
+  });
+
+  it('404s on a hidden or missing review, or one on an unpublished work', async () => {
+    const p = makePrisma();
+    p.review.findFirst.mockResolvedValue(null);
+    await expect(build(p).create('acc-a', { targetType: 'review', targetId: 'r1', reason: 'spam' })).rejects.toThrow(NotFoundException);
+    p.review.findFirst.mockResolvedValue({ text: 'x', authorName: 'H', workId: 'w1', author: null });
+    p.work.findFirst.mockResolvedValue(null);
+    await expect(build(p).create('acc-a', { targetType: 'review', targetId: 'r1', reason: 'spam' })).rejects.toThrow(NotFoundException);
   });
 
   it('returns the existing open report instead of duplicating', async () => {

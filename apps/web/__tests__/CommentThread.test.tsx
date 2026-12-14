@@ -8,7 +8,7 @@ const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, getComments: vi.fn(), postComment: vi.fn(), heartComment: vi.fn(), createReport: vi.fn() };
+  return { ...actual, getComments: vi.fn(), postComment: vi.fn(), heartComment: vi.fn(), createReport: vi.fn(), moderateComment: vi.fn() };
 });
 
 import * as api from '../lib/api';
@@ -19,7 +19,7 @@ const c = (o: Partial<CommentDto> = {}): CommentDto => ({
   id: 'c1', authorId: 'u2', authorName: 'Aya', authorSlug: 'aya', authorAvatar: null, body: 'Superbe planche',
   hidden: false, heartCount: 2, viewerHearted: false, createdAt: new Date().toISOString(), replies: [], ...o,
 });
-const page = (items: CommentDto[], o = {}) => ({ items, total: items.length, nextCursor: null, allowComments: true, ...o });
+const page = (items: CommentDto[], o = {}) => ({ items, total: items.length, nextCursor: null, allowComments: true, canModerate: false, ...o });
 const renderThread = (account: AccountSummary | null = me) =>
   render(<CommentThread targetType="illustration" targetId="i1" account={account} heading={(n) => <h2>Commentaires {n}</h2>} />);
 
@@ -99,7 +99,7 @@ describe('CommentThread (PUB-2)', () => {
   });
 
   it('renders a placeholder for a hidden comment, with no hearts or reply', async () => {
-    vi.mocked(api.getComments).mockResolvedValue(page([c({ hidden: true, body: '' })]));
+    vi.mocked(api.getComments).mockResolvedValue(page([c({ hidden: true, body: '', canRestore: true })]));
     renderThread();
     expect(await screen.findByText('Commentaire masqué')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Répondre' })).not.toBeInTheDocument();
@@ -139,5 +139,83 @@ describe('CommentThread (PUB-2)', () => {
     renderThread();
     await userEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
     expect(await screen.findByText('Superbe planche')).toBeInTheDocument();
+  });
+
+  describe('moderation (AD-5)', () => {
+    const modPage = (items: CommentDto[]) => page(items, { canModerate: true });
+
+    it('shows no moderation control to an ordinary reader', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(page([c()]));
+      renderThread();
+      await screen.findByText('Aya');
+      await userEvent.click(screen.getByRole('button', { name: 'Actions sur le commentaire de Aya' }));
+      expect(screen.queryByRole('menuitem', { name: 'Masquer' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: 'Supprimer' })).not.toBeInTheDocument();
+    });
+
+    it('Masquer swaps the comment for the placeholder and offers Rétablir', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c()]));
+      vi.mocked(api.moderateComment).mockResolvedValue({ id: 'c1', status: 'hidden' });
+      renderThread();
+      await screen.findByText('Superbe planche');
+      await userEvent.click(screen.getByRole('button', { name: 'Actions sur le commentaire de Aya' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Masquer' }));
+      expect(api.moderateComment).toHaveBeenCalledWith('c1', 'hide');
+      expect(await screen.findByText('Commentaire masqué')).toBeInTheDocument();
+      expect(screen.queryByText('Superbe planche')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Rétablir le commentaire de Aya' })).toBeInTheDocument();
+    });
+
+    it('Rétablir reloads the thread so the text comes back from the server', async () => {
+      vi.mocked(api.getComments).mockResolvedValueOnce(modPage([c({ hidden: true, body: '', canRestore: true })])).mockResolvedValueOnce(modPage([c()]));
+      vi.mocked(api.moderateComment).mockResolvedValue({ id: 'c1', status: 'visible' });
+      renderThread();
+      await userEvent.click(await screen.findByRole('button', { name: 'Rétablir le commentaire de Aya' }));
+      expect(api.moderateComment).toHaveBeenCalledWith('c1', 'unhide');
+      expect(await screen.findByText('Superbe planche')).toBeInTheDocument();
+    });
+
+    it('no « Rétablir » on an item the server marks as not restorable by this viewer', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c({ hidden: true, body: '', canRestore: false })]));
+      renderThread();
+      expect(await screen.findByText('Commentaire masqué')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Rétablir/ })).not.toBeInTheDocument();
+    });
+
+    it('Supprimer asks first, and cancelling changes nothing', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c()]));
+      renderThread();
+      await screen.findByText('Superbe planche');
+      await userEvent.click(screen.getByRole('button', { name: 'Actions sur le commentaire de Aya' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Annuler' }));
+      expect(api.moderateComment).not.toHaveBeenCalled();
+      expect(screen.getByText('Superbe planche')).toBeInTheDocument();
+    });
+
+    it('confirming a deletion removes the comment and its replies from the thread', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c({ replies: [c({ id: 'r1', body: 'Merci' })] })]));
+      vi.mocked(api.moderateComment).mockResolvedValue({ id: 'c1', status: 'deleted' });
+      renderThread();
+      await screen.findByText('Superbe planche');
+      await userEvent.click(screen.getAllByRole('button', { name: 'Actions sur le commentaire de Aya' })[0]);
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Supprimer' }));
+      await userEvent.click(await screen.findByRole('button', { name: 'Supprimer' }));
+      expect(api.moderateComment).toHaveBeenCalledWith('c1', 'delete');
+      await waitFor(() => expect(screen.queryByText('Superbe planche')).not.toBeInTheDocument());
+      expect(screen.queryByText('Merci')).not.toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Commentaires 0' })).toBeInTheDocument();
+    });
+
+    it('a failed action toasts and keeps the comment as it was', async () => {
+      vi.mocked(api.getComments).mockResolvedValue(modPage([c()]));
+      vi.mocked(api.moderateComment).mockRejectedValue({ message: 'Vous ne pouvez pas modérer ce contenu.' });
+      renderThread();
+      await screen.findByText('Superbe planche');
+      await userEvent.click(screen.getByRole('button', { name: 'Actions sur le commentaire de Aya' }));
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Masquer' }));
+      expect(await screen.findByText('Vous ne pouvez pas modérer ce contenu.')).toBeInTheDocument();
+      expect(screen.getByText('Superbe planche')).toBeInTheDocument();
+    });
   });
 });

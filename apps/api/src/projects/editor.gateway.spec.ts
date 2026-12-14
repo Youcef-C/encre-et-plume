@@ -298,6 +298,40 @@ describe('EditorGateway broadcasts', () => {
 
 // Studio 2B — the chapter's continuous scenario joins by chapterId: chapter → project (via the work)
 // for the membership + « Écriture » gates, and the room is the chapter-scoped scenario asset's.
+describe('EditorGateway.handleJoin — CS-16 soft-deleted project', () => {
+  it('scopes the page by a live project, and a socket cannot join a deleted one', async () => {
+    const prisma = {
+      page: { findUnique: jest.fn().mockResolvedValue(null) },
+      assetPageLink: { findFirst: jest.fn().mockResolvedValue(null) },
+      scenarioDocument: { findUnique: jest.fn() },
+    };
+    const { gateway } = build({ prisma });
+    serverOf(gateway);
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-me';
+    await gateway.handleJoin(socket as never, { pageId: 'page-1' });
+    expect(prisma.page.findUnique.mock.calls[0][0].where).toEqual({ id: 'page-1', project: { deletedAt: null } });
+    expect(socket.join).not.toHaveBeenCalled();
+  });
+
+  it('persists no update into a deleted project, even for a socket that joined before the delete', async () => {
+    const prisma = {
+      page: { findUnique: jest.fn() },
+      scenarioDocument: { findUnique: jest.fn().mockResolvedValue(null) },
+      scenarioUpdate: { create: jest.fn() },
+    };
+    const { gateway } = build({ prisma });
+    serverOf(gateway);
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-me';
+    socket.data['editorRoom'] = 'editor:asset:asset-1';
+    await gateway.handleUpdate(socket as never, { u: 'AAAA' } as never);
+    await new Promise((r) => setImmediate(r));
+    expect(prisma.scenarioDocument.findUnique.mock.calls[0][0].where).toEqual({ assetId: 'asset-1', asset: { project: { deletedAt: null } } });
+    expect(prisma.scenarioUpdate.create).not.toHaveBeenCalled();
+  });
+});
+
 describe('EditorGateway.handleJoin — chapter scenario', () => {
   const PROJECT = MEMBER_PAGE.project;
   function chapterPrisma(asset: { id: string } | null = { id: 'asset-ch' }) {

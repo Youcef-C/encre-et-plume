@@ -47,6 +47,14 @@ import type {
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
   FollowersResponse,
+  ContestDetail,
+  ContestEntriesResponse,
+  ContestEntryCreated,
+  ContestEntryFeedback,
+  ContestListResponse,
+  ContestStatus,
+  ContestSubmissionOptions,
+  EnterContestRequest,
   ShareMeta,
   ShareTargetType,
 } from '@encre-et-plume/shared';
@@ -580,6 +588,7 @@ import type {
   MyProjectsResponse,
   MyProjectsQuery,
   ArchiveProjectResponse,
+  DeleteProjectResponse,
   CreateInvitationRequest,
   CreateInvitationsResponse,
   InvitationDto,
@@ -618,6 +627,11 @@ export const updateProjectInfo = (
 // Studio 3A « Archiver » / « Restaurer » (leadership only, gated server-side).
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
+// CS-16 « Supprimer le projet » (soft delete, 30 days to restore) — leader-only, gated server-side.
+export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+export const restoreDeletedProject = (slug: string): Promise<DeleteProjectResponse> =>
+  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}/restore`, { method: 'POST' });
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 
@@ -811,6 +825,10 @@ export const setAssetActiveVersion = (assetId: string, version: number): Promise
     body: JSON.stringify({ version }),
   });
 
+// CS-18: remove one version (author or project leader). Returns the asset, head repointed when it was the active one.
+export const deleteAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}`, { method: 'DELETE' });
+
 export const linkAssetToPage = (assetId: string, body: LinkAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/link`, {
     method: 'POST',
@@ -841,6 +859,7 @@ export const getMyProjects = (params?: MyProjectsQuery): Promise<MyProjectsRespo
   if (params.page && params.page > 1) p.set('page', String(params.page));
   if (params.sort) p.set('sort', params.sort);
   if (params.archived) p.set('archived', '1');
+  if (params.deleted) p.set('deleted', '1');
   const qs = p.toString();
   return request<MyProjectsResponse>(`/projects/mine${qs ? `?${qs}` : ''}`);
 };
@@ -1466,6 +1485,13 @@ import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/
 export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
   request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });
 
+// ─── PUB-3 « Avis » ────────────────────────────────────────────────────────────
+import type { CreateReviewRequest, CreateReviewResponse, ReviewsResponse } from '@encre-et-plume/shared';
+export const listReviews = (workId: string, cursor?: string): Promise<ReviewsResponse> =>
+  request<ReviewsResponse>(`/works/${encodeURIComponent(workId)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+export const saveReview = (workId: string, body: CreateReviewRequest): Promise<CreateReviewResponse> =>
+  request<CreateReviewResponse>(`/works/${encodeURIComponent(workId)}/reviews`, { method: 'POST', body: JSON.stringify(body) });
+
 // PUB-4: follow a creator (idempotent both ways; the follower is the session account).
 export const followCreator = (creatorId: string): Promise<void> =>
   request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });
@@ -1488,6 +1514,11 @@ import type {
   AdminReportFilter,
   AdminReportsResponse,
   ReportActionRequest,
+  AdminEditorAccountCounts,
+  AdminEditorAccountItem,
+  AdminEditorAccountsResponse,
+  EditorDecisionRequest,
+  EditorVerificationStatus,
 } from '@encre-et-plume/shared';
 
 export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
@@ -1504,6 +1535,19 @@ export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
 export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
   request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
 
+// AD-3: admin editor-account verification queue (`id` = the verification request id).
+export const getAdminEditorAccounts = (q: { status: EditorVerificationStatus; page?: number }): Promise<AdminEditorAccountsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminEditorAccountsResponse>(`/admin/editor-accounts?${params}`);
+};
+
+export const getAdminEditorAccountCounts = (): Promise<AdminEditorAccountCounts> =>
+  request<AdminEditorAccountCounts>('/admin/editor-accounts/counts');
+
+export const decideEditorAccount = (id: string, body: EditorDecisionRequest): Promise<AdminEditorAccountItem> =>
+  request<AdminEditorAccountItem>(`/admin/editor-accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
 // PUB-5: public share url + OpenGraph metadata (no auth needed).
 export const getShare = (targetType: ShareTargetType, id: string): Promise<ShareMeta> =>
   request<ShareMeta>(`/share/${targetType}/${encodeURIComponent(id)}`);
@@ -1519,7 +1563,37 @@ export const getNews = (opts: { category?: NewsCategory; cursor?: string } = {})
 
 export const getNewsArticle = (id: string): Promise<NewsArticle> => request<NewsArticle>(`/news/${encodeURIComponent(id)}`);
 
+// PUB-7: contests. Reads are public; entering, voting and feedback use the session account.
+export const getContests = (opts: { status?: ContestStatus; cursor?: string } = {}): Promise<ContestListResponse> => {
+  const q = new URLSearchParams();
+  if (opts.status) q.set('status', opts.status);
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  const qs = q.toString();
+  return request<ContestListResponse>(`/contests${qs ? `?${qs}` : ''}`);
+};
+
+export const getContest = (id: string): Promise<ContestDetail> => request<ContestDetail>(`/contests/${encodeURIComponent(id)}`);
+
+export const getContestEntries = (id: string, opts: { cursor?: string } = {}): Promise<ContestEntriesResponse> =>
+  request<ContestEntriesResponse>(`/contests/${encodeURIComponent(id)}/entries${opts.cursor ? `?cursor=${encodeURIComponent(opts.cursor)}` : ''}`);
+
+export const getContestSubmissionOptions = (): Promise<ContestSubmissionOptions> =>
+  request<ContestSubmissionOptions>('/contests/submission-options');
+
+export const enterContest = (id: string, body: EnterContestRequest): Promise<ContestEntryCreated> =>
+  request<ContestEntryCreated>(`/contests/${encodeURIComponent(id)}/entries`, { method: 'POST', body: JSON.stringify(body) });
+
+export const voteContestEntry = (id: string, entryId: string): Promise<void> =>
+  request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/vote`, { method: 'POST' });
+
+export const unvoteContestEntry = (id: string, entryId: string): Promise<void> =>
+  request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/vote`, { method: 'DELETE' });
+
+export const getContestEntryFeedback = (id: string, entryId: string): Promise<ContestEntryFeedback> =>
+  request<ContestEntryFeedback>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/feedback`);
+
 // ─── PUB-2 comments ───────────────────────────────────────────────────────────
+import type { ModerationAction, ModerationResponse } from '@encre-et-plume/shared';
 import type { CommentDto, CommentHeartResponse, CommentsResponse, CommentTargetType, CreateCommentRequest } from '@encre-et-plume/shared';
 
 export const getComments = (targetType: CommentTargetType, targetId: string, cursor?: string): Promise<CommentsResponse> => {
@@ -1531,5 +1605,19 @@ export const getComments = (targetType: CommentTargetType, targetId: string, cur
 export const postComment = (body: CreateCommentRequest): Promise<CommentDto> =>
   request<CommentDto>('/comments', { method: 'POST', body: JSON.stringify(body) });
 
+// AD-5: hide, delete or restore (staff or owner of the work; the server decides).
+export const moderateComment = (id: string, action: ModerationAction): Promise<ModerationResponse> =>
+  request<ModerationResponse>(`/comments/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ action }) });
+export const moderateReview = (id: string, action: ModerationAction): Promise<ModerationResponse> =>
+  request<ModerationResponse>(`/reviews/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ action }) });
+
 export const heartComment = (id: string, on: boolean): Promise<CommentHeartResponse> =>
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
+
+// ─── PE-1 editor space access ─────────────────────────────────────────────────
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+
+export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
+
+export const requestEditorVerification = (body: CreateEditorVerificationRequest): Promise<EditorVerificationRequestDto> =>
+  request<EditorVerificationRequestDto>('/editeur/verification-request', { method: 'POST', body: JSON.stringify(body) });
