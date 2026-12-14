@@ -1,0 +1,60 @@
+/**
+ * PUB-4 — Follow a creator. Real backend + seeded dev DB (apps/api/prisma/seed.js).
+ * Camille (dr1-camille-roux) has 3 seeded followers (Théo, Léa, Hugo); Yuki is not one of them.
+ * The follow test ends by unfollowing so the suite leaves the seed state unchanged.
+ */
+import { test, expect, type Page } from '@playwright/test';
+
+const PASSWORD = 'password123';
+const YUKI_EMAIL = 'yuki.moreau@seed.encre-et-plume.local';
+const CAMILLE_EMAIL = 'camille.roux@seed.encre-et-plume.local';
+
+async function login(page: Page, email: string) {
+  await page.goto('/connexion');
+  await page.getByLabel(/e-mail/i).fill(email);
+  await page.getByLabel(/mot de passe/i).fill(PASSWORD);
+  await page.getByRole('button', { name: /se connecter/i }).click();
+  await expect(page).toHaveURL('/', { timeout: 10_000 });
+}
+
+const followers = (page: Page) => page.locator('.pp-stats span', { hasText: 'abonnés' }).locator('b');
+
+test.describe('PUB-4 follow a creator', () => {
+  test('visitor sees Suivre and is sent to sign in on click', async ({ page }) => {
+    await page.goto('/dr1-camille-roux');
+    await page.getByRole('button', { name: /^Suivre Camille/ }).click();
+    await expect(page).toHaveURL(/\/connexion/);
+  });
+
+  test('a signed-in viewer follows and unfollows, count and state persist', async ({ page }) => {
+    await login(page, YUKI_EMAIL);
+    await page.goto('/dr1-camille-roux');
+    await expect(followers(page)).toHaveText('3');
+
+    await page.getByRole('button', { name: /^Suivre Camille/ }).click();
+    await expect(followers(page)).toHaveText('4');
+    await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toHaveAttribute('aria-pressed', 'true');
+
+    await page.reload();
+    await expect(followers(page)).toHaveText('4');
+    await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toBeVisible();
+
+    await page.getByRole('button', { name: /^Ne plus suivre Camille/ }).click();
+    await expect(followers(page)).toHaveText('3');
+    await expect(page.getByRole('button', { name: /^Suivre Camille/ })).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  test('no follow button on your own profile', async ({ page }) => {
+    await login(page, CAMILLE_EMAIL);
+    await page.goto('/dr1-camille-roux');
+    await expect(page.getByRole('button', { name: /^Suivre / })).toHaveCount(0);
+  });
+
+  test('POST /follows rejects following yourself', async ({ page }) => {
+    await login(page, CAMILLE_EMAIL);
+    const me = await page.request.get(`${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/auth/me`);
+    const { id } = await me.json();
+    const res = await page.request.post(`${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001'}/follows`, { data: { creatorId: id } });
+    expect(res.status()).toBe(400);
+  });
+});

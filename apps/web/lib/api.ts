@@ -42,6 +42,7 @@ import type {
   TwoFactorDisableRequest,
   TwoFactorDisableResponse,
   TwoFactorVerifyRequest,
+  FollowersResponse,
 } from '@encre-et-plume/shared';
 
 const BASE =
@@ -1427,3 +1428,18 @@ import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
 export const createReport = (body: CreateReportRequest): Promise<CreateReportResponse> =>
   request<CreateReportResponse>('/reports', { method: 'POST', body: JSON.stringify(body) });
+
+// PUB-4: follow a creator (idempotent both ways; the follower is the session account).
+export const followCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'POST', body: JSON.stringify({ creatorId }) });
+
+export const unfollowCreator = (creatorId: string): Promise<void> =>
+  request<void>('/follows', { method: 'DELETE', body: JSON.stringify({ creatorId }) });
+
+export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?: number } = {}): Promise<FollowersResponse> => {
+  const q = new URLSearchParams();
+  if (opts.cursor) q.set('cursor', opts.cursor);
+  if (opts.limit) q.set('limit', String(opts.limit));
+  const qs = q.toString();
+  return request<FollowersResponse>(`/creators/${encodeURIComponent(creatorId)}/followers${qs ? `?${qs}` : ''}`);
+};

@@ -14,6 +14,7 @@ import { normalizeGenres, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPl
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { ConnectionsService } from '../connections/connections.service';
+import { FollowsService } from '../follows/follows.service';
 import type { UpdateProfileDto } from './dto/update-profile.dto';
 
 type AccountRow = {
@@ -62,6 +63,7 @@ export class ProfilesService {
     private readonly prisma: PrismaService,
     private readonly blocks: BlocksService,
     private readonly connections: ConnectionsService,
+    private readonly follows: FollowsService,
   ) {}
 
   async getBySlug(slug: string, viewerId?: string): Promise<ProfileResponse> {
@@ -70,14 +72,17 @@ export class ProfilesService {
       include: { profile: true },
     });
     if (!account) throw new NotFoundException();
-    const base = this.compose(account, account.profile);
+    // PUB-4: real follower count (everyone sees it) + the viewer's own follow flag below.
+    const composed = this.compose(account, account.profile);
+    const base = { ...composed, counters: { ...composed.counters, followers: await this.follows.countFollowers(account.id) } };
     // MC-10 (D8) block flags + MC-8 (D12) connectionState — only for a signed-in viewer who isn't the owner.
     if (viewerId && viewerId !== account.id) {
-      const [flags, connectionState] = await Promise.all([
+      const [flags, connectionState, viewerIsFollowing] = await Promise.all([
         this.blocks.pairFlags(viewerId, account.id),
         this.connections.stateBetween(viewerId, account.id),
+        this.follows.isFollowing(viewerId, account.id),
       ]);
-      return { ...base, ...flags, connectionState };
+      return { ...base, ...flags, connectionState, viewerIsFollowing };
     }
     return base;
   }
@@ -220,13 +225,14 @@ export class ProfilesService {
       country: profile?.country ?? null,
       region: (profile?.region ?? null) as PartnerRegion | null,
       availability: (profile?.availability ?? 'ouvert') as PartnerAvailability,
-      // ponytail: counters always 0 until PUB-4(followers)/DR-9(likes)/DR-3(works)/MR-1(supporters) land
+      // ponytail: followers is overlaid by getBySlug (PUB-4); the rest stay 0 until DR-9(likes)/DR-3(works)/MR-1(supporters) land
       counters: { followers: 0, likes: 0, works: 0, supporters: 0 },
       // MC-10 round 2 (D8): default both false; getBySlug overlays pairFlags for a signed-in non-owner viewer.
       viewerHasBlocked: false,
       blockedByTarget: false,
       // MC-8 (D12): default 'none'; getBySlug overlays stateBetween for a signed-in non-owner viewer.
       connectionState: 'none',
+      viewerIsFollowing: false,
     };
   }
 }

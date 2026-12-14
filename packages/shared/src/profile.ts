@@ -65,6 +65,8 @@ export interface ProfileResponse {
   /** MC-8: connection CTA state of the signed-in viewer toward this profile owner (D12). 'none' for
    *  anonymous viewers and for the owner viewing their own profile. Drives the profile connect button. */
   connectionState: ConnectionState;
+  /** PUB-4: the signed-in viewer follows this profile owner. False for visitors and the owner. */
+  viewerIsFollowing: boolean;
 }
 
 /** PATCH /profiles/me body. All fields optional; only provided fields change. */
