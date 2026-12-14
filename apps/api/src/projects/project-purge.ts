@@ -1,7 +1,8 @@
-import { Logger } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { MediaService } from '../media/media.service';
+import type { ProjectDeletionService } from './project-deletion.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -36,6 +37,49 @@ export async function purgeDeletedProjects(
       return purged;
     },
   );
+}
+
+/**
+ * F-14 erasure: « sole-owned unpublished projects are deleted ». A project the erased account owns where
+ * nobody else holds a credit, retired ones included (CS-10: a project with other members stays theirs), and
+ * that never earned anything (money is the record of what happened) goes through the CS-16 path: the
+ * leader's delete (the same offline guard: no published or scheduled chapter, no parked publication; the
+ * stamp and the group history), then the purge at once with its private files, as nobody is left to
+ * restore it, and its chat when the person is alone in it. A refused delete (409: online) leaves the project
+ * as it is. Any other failure propagates so
+ * the erasure job retries (it runs before the tombstone, so a retry redoes it).
+ * @returns how many projects were purged.
+ */
+export async function deleteSoleProjects(
+  prisma: PrismaService,
+  media: Pick<MediaService, 'deleteMediaById'>,
+  deletion: Pick<ProjectDeletionService, 'remove'>,
+  accountId: string,
+): Promise<number> {
+  const projects = await prisma.project.findMany({
+    where: { ownerId: accountId, slug: { not: null }, work: { creators: { every: { accountId } } } },
+    select: { id: true, slug: true, workId: true },
+  });
+  if (projects.length === 0) return 0;
+  const earned = new Set(
+    (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: projects.map((p) => p.workId) } }, select: { scopeId: true } })).map((e) => e.scopeId),
+  );
+  let purged = 0;
+  for (const p of projects) {
+    if (earned.has(p.workId)) continue;
+    try {
+      await deletion.remove(accountId, p.slug!);
+    } catch (e) {
+      if (e instanceof ConflictException) continue; // online: it stays
+      throw e;
+    }
+    if (!(await purgeOne(prisma, media, p, new Date(Date.now() + 1)))) continue; // the fresh stamp is past this cutoff
+    // CS-8: the project chat is not part of the CS-16 purge (no relation). Alone in it, its messages are the
+    // person's own: it goes too, and its attachments, now unreferenced, fall to the personal media step.
+    await prisma.conversation.deleteMany({ where: { projectId: p.id, participants: { every: { accountId } } } });
+    purged += 1;
+  }
+  return purged;
 }
 
 async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>, { id, workId }: { id: string; workId: string }, cutoff: Date): Promise<number> {

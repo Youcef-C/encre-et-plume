@@ -9,6 +9,10 @@
 import { AccountErasureProcessor } from './account-erasure.processor';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { PERSONAL_MEDIA_KINDS } from '../../media/media.service';
+import { deleteSoleProjects } from '../../projects/project-purge';
+
+// The CS-16 delete + purge has its own spec (project-purge.spec.ts); here only the call and its order.
+jest.mock('../../projects/project-purge', () => ({ deleteSoleProjects: jest.fn().mockResolvedValue(0) }));
 
 const ACCOUNT_ID = 'acc-1';
 
@@ -25,6 +29,7 @@ const ACTIVE_ACCOUNT = {
 // Tracks the order and calls made within the $transaction callback.
 type TxCall = { model: string; op: string; args: unknown };
 type TxModel = {
+  findMany: jest.Mock;
   deleteMany: jest.Mock;
   updateMany: jest.Mock;
   update: jest.Mock;
@@ -36,6 +41,7 @@ function makePrisma() {
 
   // tx object mirrors each model method and records calls in order
   const makeTxModel = (model: string): TxModel => ({
+    findMany: jest.fn(() => Promise.resolve([])),
     deleteMany: jest.fn((args: unknown) => { txCalls.push({ model, op: 'deleteMany', args }); return Promise.resolve({}); }),
     updateMany: jest.fn((args: unknown) => { txCalls.push({ model, op: 'updateMany', args }); return Promise.resolve({}); }),
     update: jest.fn((args: unknown) => { txCalls.push({ model, op: 'update', args }); return Promise.resolve({}); }),
@@ -86,6 +92,9 @@ function makePrisma() {
     favorite: makeTxModel('favorite'),
     reaction: makeTxModel('reaction'),
     messageLike: makeTxModel('messageLike'),
+    // fix round 1
+    application: makeTxModel('application'),
+    applicationAsset: makeTxModel('applicationAsset'),
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   Object.assign(tx, {
@@ -107,20 +116,30 @@ function makePrisma() {
   };
 }
 
+const PERSONAL_WHERE = { ownerId: ACCOUNT_ID, kind: { in: PERSONAL_MEDIA_KINDS }, id: { notIn: ['att-sent'] } };
 function makeMedia() {
-  return { deletePersonalMedia: jest.fn().mockResolvedValue(undefined) };
+  return {
+    deletePersonalMedia: jest.fn().mockResolvedValue(undefined),
+    personalMediaWhere: jest.fn().mockResolvedValue(PERSONAL_WHERE),
+    deleteMediaById: jest.fn().mockResolvedValue(undefined),
+  };
+}
+function makeDeletion() {
+  return { remove: jest.fn().mockResolvedValue({ deletedAt: '2026-12-14T10:00:00.000Z', purgeAt: '2027-01-13T10:00:00.000Z' }) };
 }
 
 describe('AccountErasureProcessor', () => {
   let processor: AccountErasureProcessor;
   let prisma: ReturnType<typeof makePrisma>;
   let media: ReturnType<typeof makeMedia>;
+  let deletion: ReturnType<typeof makeDeletion>;
 
   beforeEach(() => {
     prisma = makePrisma();
     media = makeMedia();
+    deletion = makeDeletion();
 
-    processor = new AccountErasureProcessor(prisma as never, media as never);
+    processor = new AccountErasureProcessor(prisma as never, media as never, deletion as never);
   });
 
   it('has queue = "account-erasure"', () => {
@@ -222,9 +241,9 @@ describe('AccountErasureProcessor', () => {
 
     // Chapter pages, assets, covers, illustrations, contest and call files serve co-creators and published
     // works: their rows (and bytes) stay, owned by the tombstone (CS-10, droit de paternité).
-    expect(prisma._tx.media.deleteMany).toHaveBeenCalledWith({
-      where: { ownerId: ACCOUNT_ID, kind: { in: PERSONAL_MEDIA_KINDS } },
-    });
+    // Same `where` as the S3 step: personal kinds, minus the attachments its messages still reference.
+    expect(media.personalMediaWhere).toHaveBeenCalledWith(ACCOUNT_ID);
+    expect(prisma._tx.media.deleteMany).toHaveBeenCalledWith({ where: PERSONAL_WHERE });
   });
 
   it('CHECKLIST: EmailVerificationToken rows deleted', async () => {
@@ -464,6 +483,38 @@ describe('AccountErasureProcessor', () => {
       where: { accountId: ACCOUNT_ID },
       data: { houseName: '', website: null, message: null },
     });
+  });
+
+  // ── Fix round 1 ─────────────────────────────────────────────────────────────
+
+  it('MC-4: pending applications deleted (each call counter down by one); decided ones lose their samples', async () => {
+    prisma._tx.application.findMany.mockResolvedValue([{ id: 'ap-1', callId: 'k-1' }, { id: 'ap-2', callId: 'k-2' }]);
+    await run();
+    expect(prisma._tx.application.findMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID, status: 'pending' }, select: { id: true, callId: true } });
+    expect(prisma._tx.application.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['ap-1', 'ap-2'] } } });
+    expect(prisma._tx.projectCall.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ['k-1', 'k-2'] }, applicationCount: { gt: 0 } },
+      data: { applicationCount: { decrement: 1 } },
+    });
+    expect(prisma._tx.applicationAsset.deleteMany).toHaveBeenCalledWith({ where: { application: { applicantId: ACCOUNT_ID } } });
+    expect(prisma._tx.application.updateMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID }, data: { sampleUrl: '' } });
+  });
+
+  it('MC-4: no pending application, no counter touched', async () => {
+    await run();
+    expect(prisma._tx.application.deleteMany).not.toHaveBeenCalled();
+    expect(prisma._tx.projectCall.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ data: { applicationCount: { decrement: 1 } } }));
+  });
+
+  it('F-14: sole-owned unpublished projects go through the CS-16 delete + purge, BEFORE the media step and the transaction', async () => {
+    const order: string[] = [];
+    jest.mocked(deleteSoleProjects).mockImplementation(async () => { order.push('projects'); return 1; });
+    media.deletePersonalMedia.mockImplementation(async () => { order.push('media'); });
+    prisma.$transaction.mockImplementation(async (cb: (tx: Tx) => Promise<void>) => { order.push('tx'); await cb(prisma._tx); });
+    await run();
+    expect(deleteSoleProjects).toHaveBeenCalledWith(prisma, media, deletion, ACCOUNT_ID);
+    // projects first: the attachments of a deleted project chat are unreferenced by then, so they go too
+    expect(order).toEqual(['projects', 'media', 'tx']);
   });
 
   it('everything runs inside the ONE erasure transaction', async () => {

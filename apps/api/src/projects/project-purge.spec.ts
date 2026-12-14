@@ -1,6 +1,6 @@
-import { Logger } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { PROJECT_DELETION_GRACE_DAYS } from '@encre-et-plume/shared';
-import { purgeDeletedProjects } from './project-purge';
+import { deleteSoleProjects, purgeDeletedProjects } from './project-purge';
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -85,5 +85,82 @@ describe('purgeDeletedProjects (CS-16)', () => {
     await expect(purgeDeletedProjects(prisma, media as never, now)).resolves.toBe(1);
     expect(spy).toHaveBeenCalledWith(expect.stringContaining('m1'));
     spy.mockRestore();
+  });
+});
+
+describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
+  let prisma: any;
+  let media: { deleteMediaById: jest.Mock };
+  let deletion: { remove: jest.Mock };
+
+  beforeEach(() => {
+    prisma = {
+      project: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'p1', slug: 'brume', workId: 'w1' }]),
+        findFirst: jest.fn().mockResolvedValue({ id: 'p1' }),
+        delete: jest.fn().mockResolvedValue({}),
+      },
+      earning: { findMany: jest.fn().mockResolvedValue([]) },
+      asset: { findMany: jest.fn().mockResolvedValue([{ mediaId: 'm1', versions: [{ mediaId: 'm1' }] }]) },
+      media: { findMany: jest.fn().mockResolvedValue([{ id: 'm1', bucketKey: 'asset/a/m1', variants: null }]) },
+      planche: { findMany: jest.fn().mockResolvedValue([]) },
+      invitation: { deleteMany: jest.fn().mockResolvedValue({}) },
+      projectCall: { deleteMany: jest.fn().mockResolvedValue({}) },
+      page: { deleteMany: jest.fn().mockResolvedValue({}) },
+      work: { findUnique: jest.fn().mockResolvedValue({ publishedAt: null, chapters: [] }) },
+      conversation: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+    };
+    media = { deleteMediaById: jest.fn().mockResolvedValue(undefined) };
+    deletion = { remove: jest.fn().mockResolvedValue({ deletedAt: '', purgeAt: '' }) };
+  });
+
+  it('only the projects it owns where nobody else holds a credit, retired ones included (CS-10: others keep theirs)', async () => {
+    await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
+    expect(prisma.project.findMany).toHaveBeenCalledWith({
+      where: { ownerId: 'acc', slug: { not: null }, work: { creators: { every: { accountId: 'acc' } } } },
+      select: { id: true, slug: true, workId: true },
+    });
+  });
+
+  it('goes through ProjectDeletionService.remove (offline guard, stamp, group history), then purges at once with its private files', async () => {
+    expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(1);
+    expect(deletion.remove).toHaveBeenCalledWith('acc', 'brume');
+    expect(prisma.project.delete).toHaveBeenCalledWith({ where: { id: 'p1' } });
+    expect(media.deleteMediaById).toHaveBeenCalledWith('m1');
+    // the purge's own window check is satisfied by the fresh stamp: nobody is left to restore it
+    expect(prisma.project.findFirst.mock.calls[0][0].where.deletedAt.lt.getTime()).toBeGreaterThan(Date.now() - 1000);
+  });
+
+  it('CS-8: its project chat goes with it when it is alone in it (the chat is not part of the CS-16 purge)', async () => {
+    await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');
+    expect(prisma.conversation.deleteMany).toHaveBeenCalledWith({ where: { projectId: 'p1', participants: { every: { accountId: 'acc' } } } });
+  });
+
+  it('a project that earned anything stays (money is the record of what happened)', async () => {
+    prisma.earning.findMany.mockResolvedValue([{ scopeId: 'w1' }]);
+    expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(0);
+    expect(prisma.earning.findMany).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: { in: ['w1'] } }, select: { scopeId: true } });
+    expect(deletion.remove).not.toHaveBeenCalled();
+    expect(prisma.project.delete).not.toHaveBeenCalled();
+  });
+
+  it('a published, scheduled or parked publication (remove 409s) stays, never purged', async () => {
+    deletion.remove.mockRejectedValue(new ConflictException('Dépubliez d’abord les chapitres publiés.'));
+    expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(0);
+    expect(prisma.project.delete).not.toHaveBeenCalled();
+    expect(prisma.conversation.deleteMany).not.toHaveBeenCalled();
+    expect(media.deleteMediaById).not.toHaveBeenCalled();
+  });
+
+  it('any other failure propagates, so the erasure job retries', async () => {
+    deletion.remove.mockRejectedValue(new Error('db down'));
+    await expect(deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).rejects.toThrow('db down');
+  });
+
+  it('no candidate, no query for earnings', async () => {
+    prisma.project.findMany.mockResolvedValue([]);
+    expect(await deleteSoleProjects(prisma, media as never, deletion as never, 'acc')).toBe(0);
+    expect(prisma.earning.findMany).not.toHaveBeenCalled();
   });
 });

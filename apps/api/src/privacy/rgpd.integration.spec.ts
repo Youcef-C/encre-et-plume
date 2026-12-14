@@ -20,6 +20,7 @@ import { DataExportProcessor } from '../queue/processors/data-export.processor';
 import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
 import { MediaService } from '../media/media.service';
 import { CommentsService } from '../comments/comments.service';
+import { ProjectDeletionService } from '../projects/project-deletion.service';
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -37,13 +38,14 @@ let zip: JSZip;
 
 const archive = { createPrivateArchive: jest.fn().mockResolvedValue({ mediaId: null }) };
 // The real MediaService decides which rows go; only the S3 calls are faked (and recorded).
-const s3 = { deleteObject: jest.fn().mockResolvedValue(undefined) };
+const s3 = { deleteObject: jest.fn().mockResolvedValue(undefined), presignGet: jest.fn(async (key: string) => `https://signed/${key}`) };
+let media: MediaService;
 
 beforeAll(async () => {
   try {
     // Never write fixtures into a database that is not Encre & Plume's: it must carry the F-14 migration.
     const [mine] = await prisma.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM "_prisma_migrations" WHERE migration_name = '20260702200947_f14_rgpd_privacy'`;
-    dbAvailable = mine?.n === 1;
+    dbAvailable = (mine?.n ?? 0) > 0;
   } catch {
     dbAvailable = false;
   }
@@ -166,6 +168,44 @@ beforeAll(async () => {
   await prisma.favorite.create({ data: { accountId: me.id, workId: work.id } });
   await prisma.reaction.create({ data: { accountId: me.id, targetType: 'chapter', targetId: chapter.id, kind: 'like' } });
 
+  // ── Fix round 1 ──
+  // Attachments my messages reference follow the messages (a DM and a project chat): kept and readable.
+  const att = (k: string) => prisma.media.create({ data: { ownerId: me.id, kind: 'attachment', bucketKey: `attachment/${me.id}/${tag}-${k}.pdf`, contentType: 'application/pdf', size: 10, status: 'ready', visibility: 'private' } });
+  const [dmAtt, chatAtt] = await Promise.all([att('dm'), att('chat')]);
+  await prisma.message.update({ where: { id: myMsg.id }, data: { attachmentIds: [dmAtt.id], attachments: [{ mediaId: dmAtt.id, name: 'storyboard.pdf', kind: 'document' }] } });
+  const chat = await prisma.conversation.create({ data: { type: 'group', name: 'Ciel de cendre', projectId: project.id, participants: { create: [{ accountId: me.id }, { accountId: other.id }] } } });
+  await prisma.message.create({ data: { conversationId: chat.id, senderId: me.id, body: 'Le découpage', attachmentIds: [chatAtt.id], attachments: [{ mediaId: chatAtt.id, name: 'decoupage.pdf', kind: 'document' }] } });
+  Object.assign(ids, { dmAtt: dmAtt.id, chatAtt: chatAtt.id, chat: chat.id });
+
+  // F-14 sole-owned projects: P3 unpublished (deleted with its private file), P4 with a published chapter,
+  // P5 that earned money (both stay). The co-credited project on W2 stays too (CS-10).
+  const soleWork = async (k: string) => {
+    const w = await prisma.work.create({ data: { slug: `rgpd-${k}-${tag}`, title: `Solo ${k}`, genre: 'Seinen' } });
+    await prisma.workCreator.create({ data: { workId: w.id, accountId: me.id, role: 'scenariste', groupRole: 'leader' } });
+    const pr = await prisma.project.create({ data: { ownerId: me.id, title: `Solo ${k}`, workId: w.id, slug: `rgpd-${k}-${tag}` } });
+    return { w, pr };
+  };
+  const [p3, p4, p5] = [await soleWork('p3'), await soleWork('p4'), await soleWork('p5')];
+  // P3's chat, where I am alone: it goes with the project, and its attachment with it.
+  const p3Att = await att('p3chat');
+  const p3Chat = await prisma.conversation.create({ data: { type: 'group', name: 'Solo p3', projectId: p3.pr.id, participants: { create: [{ accountId: me.id }] } } });
+  await prisma.message.create({ data: { conversationId: p3Chat.id, senderId: me.id, body: 'Notes', attachmentIds: [p3Att.id], attachments: [{ mediaId: p3Att.id, name: 'notes.pdf', kind: 'document' }] } });
+  Object.assign(ids, { p3Att: p3Att.id, p3Chat: p3Chat.id });
+  const p3File = await prisma.media.create({ data: { ownerId: me.id, kind: 'asset', bucketKey: `asset/${me.id}/${tag}-p3.png`, contentType: 'image/png', size: 10, status: 'ready', visibility: 'private' } });
+  await prisma.asset.create({ data: { projectId: p3.pr.id, type: 'dessin', filename: 'planche-01.png', size: 10, mediaId: p3File.id, versions: { create: [{ version: 1, mediaId: p3File.id, size: 10, authorId: me.id }] } } });
+  const p4Chapter = await prisma.chapter.create({ data: { workId: p4.w.id, number: 1, status: 'published' } });
+  const p5Split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: p5.w.id, version: 1, shares: [{ accountId: me.id, pct: 100 }] } });
+  const p5Earning = await prisma.earning.create({ data: { kind: 'donation', scope: 'project', scopeId: p5.w.id, amountCents: 300, earnedAt: new Date(), providerRef: `rgpd_p5_${tag}`, splitId: p5Split.id } });
+  Object.assign(ids, { w3: p3.w.id, w4: p4.w.id, w5: p5.w.id, p3: p3.pr.id, p4: p4.pr.id, p5: p5.pr.id, p3File: p3File.id, p4Chapter: p4Chapter.id, p5Split: p5Split.id, p5Earning: p5Earning.id });
+
+  // MC-4: two calls by the other person; my pending application (counted) and my accepted one, each with a sample.
+  const callBy = (t: string, applicationCount: number) => prisma.projectCall.create({ data: { title: t, authorId: other.id, authorName: OTHER, applicationCount } });
+  const [openCall, doneCall] = await Promise.all([callBy(`Appel ouvert ${tag}`, 1), callBy(`Appel pourvu ${tag}`, 1)]);
+  const apply = (callId: string, status: 'pending' | 'accepted') =>
+    prisma.application.create({ data: { callId, applicantId: me.id, sampleUrl: 'https://cdn/yuki.webp', message: 'Ma candidature', status, assets: { create: [{ url: 'https://cdn/yuki.webp', kind: 'image', position: 0 }] } } });
+  const [pendingApp, acceptedApp] = await Promise.all([apply(openCall.id, 'pending'), apply(doneCall.id, 'accepted')]);
+  Object.assign(ids, { openCall: openCall.id, doneCall: doneCall.id, pendingApp: pendingApp.id, acceptedApp: acceptedApp.id });
+
   // AD-3: my old rejected request and a pending one.
   const verifOld = await prisma.editorVerificationRequest.create({ data: { accountId: me.id, houseName: 'Éditions Yuki', website: 'https://yuki.example', message: 'Je suis Yuki Moreau', status: 'rejected', decisionNote: 'Site introuvable' } });
   const verifPending = await prisma.editorVerificationRequest.create({ data: { accountId: me.id, houseName: 'Éditions Yuki', website: 'https://yuki.example', message: 'Nouvelle demande' } });
@@ -177,16 +217,24 @@ beforeAll(async () => {
   const [, buffer] = archive.createPrivateArchive.mock.calls[0] as [string, Buffer];
   zip = await JSZip.loadAsync(buffer);
 
-  const media = new MediaService(prisma as never, s3 as never, {} as never, {} as never);
-  const eraser = new AccountErasureProcessor(prisma as never, media);
+  media = new MediaService(prisma as never, s3 as never, {} as never, {} as never);
+  const deletion = new ProjectDeletionService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
+  const eraser = new AccountErasureProcessor(prisma as never, media, deletion);
   await eraser.process({ accountId: me.id }, {} as never);
 });
 
 afterAll(async () => {
   if (dbAvailable && ids.me) {
     const accounts = [ids.me, ids.other, ids.staff];
-    const works = [ids.work, ids.work2];
-    await prisma.conversation.deleteMany({ where: { id: { in: [ids.dm, ids.salon] } } }); // participants, messages, likes cascade
+    const works = [ids.work, ids.work2, ids.w3, ids.w4, ids.w5];
+    await prisma.conversation.deleteMany({ where: { id: { in: [ids.dm, ids.salon, ids.chat, ids.p3Chat] } } }); // participants, messages, likes cascade
+    await prisma.projectCall.deleteMany({ where: { id: { in: [ids.openCall, ids.doneCall] } } }); // applications cascade
+    await prisma.earning.deleteMany({ where: { id: ids.p5Earning } });
+    await prisma.revenueSplit.deleteMany({ where: { id: ids.p5Split } });
+    await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5] } } }); // versions cascade
+    await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5] } } });
+    await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
+    await prisma.chapter.deleteMany({ where: { workId: { in: works } } });
     await prisma.sanction.deleteMany({ where: { id: { in: [ids.banOnMe, ids.banByMe] } } });
     await prisma.media.deleteMany({ where: { ownerId: { in: accounts } } });
     await prisma.readingProgress.deleteMany({ where: { accountId: { in: accounts } } });
@@ -281,7 +329,7 @@ describe('F-14 follow-up: the export covers the new personal data (real Postgres
     expect(await read('subscriptions.json')).toEqual([expect.objectContaining({ id: ids.sub, status: 'active', tier: { name: 'Mécène', priceCents: 500 } })]);
     expect(await read('donations.json')).toEqual([expect.objectContaining({ id: ids.donation, amountCents: 500, message: 'Bravo Léa, signé Yuki', status: 'paid' })]);
     const earnings = await read('earnings.json');
-    expect(earnings).toEqual([expect.objectContaining({ id: ids.earning, amountCents: 1000, splitVersion: 1, sharePct: 100 })]);
+    expect(earnings).toEqual(expect.arrayContaining([expect.objectContaining({ id: ids.earning, amountCents: 1000, splitVersion: 1, sharePct: 100 })]));
     expect(JSON.stringify(earnings)).not.toContain(ids.otherEarning);
     expect(JSON.stringify(earnings)).not.toContain('"shares"'); // the other members' shares are not its data
   });
@@ -326,8 +374,9 @@ describe('F-14 follow-up part 2: the export (real Postgres)', () => {
   it('works I am credited on (with chapters) and the projects I own', async () => {
     if (!dbAvailable) return;
     const works = await read<{ role: string; work: { id: string } }[]>('works.json');
-    expect(works).toEqual([expect.objectContaining({ role: 'dessinateur', work: expect.objectContaining({ id: ids.work2, title: 'Ciel de cendre' }) })]);
-    expect(await read('projects.json')).toEqual([expect.objectContaining({ id: ids.project, workId: ids.work2 })]);
+    expect(works).toEqual(expect.arrayContaining([expect.objectContaining({ role: 'dessinateur', work: expect.objectContaining({ id: ids.work2, title: 'Ciel de cendre' }) })]));
+    expect(JSON.stringify(works)).not.toContain(ids.work); // credited to the other person only
+    expect(await read('projects.json')).toEqual(expect.arrayContaining([expect.objectContaining({ id: ids.project, workId: ids.work2 })]));
   });
 });
 
@@ -449,5 +498,45 @@ describe('F-14 follow-up part 2: the erasure (real Postgres)', () => {
       expect.objectContaining({ id: ids.myComment, deleted: true, authorName: ANONYMIZED_DISPLAY_NAME, authorSlug: '', body: '', replies: [expect.objectContaining({ id: ids.reply, body: 'Merci !' })] }),
     ]);
     expect(JSON.stringify(res)).not.toContain(NAME);
+  });
+});
+
+describe('F-14 follow-up fix round 1 (real Postgres)', () => {
+  it('attachments my messages reference survive (DM and project chat) and still resolve for the other participant', async () => {
+    if (!dbAvailable) return;
+    for (const id of [ids.dmAtt, ids.chatAtt]) {
+      expect(await prisma.media.findUniqueOrThrow({ where: { id } })).toMatchObject({ ownerId: ids.me, kind: 'attachment' });
+      await expect(media.signedUrl(ids.other, id)).resolves.toMatchObject({ url: expect.stringContaining(`attachment/${ids.me}/`) });
+    }
+    expect((await prisma.message.findUniqueOrThrow({ where: { id: ids.myMsg } })).attachmentIds).toEqual([ids.dmAtt]);
+    // the unreferenced one (an abandoned upload) is gone
+    expect(await prisma.media.findUnique({ where: { id: ids.media_attachment } })).toBeNull();
+  });
+
+  it('a sole-owned unpublished project is deleted through CS-16 with its private file; published, earning and shared ones stay', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.project.findUnique({ where: { id: ids.p3 } })).toBeNull();
+    expect(await prisma.media.findUnique({ where: { id: ids.p3File } })).toBeNull();
+    expect(s3.deleteObject).toHaveBeenCalledWith(`asset/${ids.me}/${tag}-p3.png`);
+    // its chat (I was alone in it) and that chat's attachment went with it
+    expect(await prisma.conversation.findUnique({ where: { id: ids.p3Chat } })).toBeNull();
+    expect(await prisma.media.findUnique({ where: { id: ids.p3Att } })).toBeNull();
+    // the chat of the shared project stays
+    expect(await prisma.conversation.findUnique({ where: { id: ids.chat } })).not.toBeNull();
+    // CS-16 keeps the Work (credits) and writes the history
+    expect(await prisma.work.findUnique({ where: { id: ids.w3 } })).not.toBeNull();
+    expect(await prisma.groupEvent.count({ where: { workId: ids.w3, kind: 'project_deleted' } })).toBe(1);
+    for (const id of [ids.p4, ids.p5, ids.project]) {
+      expect(await prisma.project.findUniqueOrThrow({ where: { id } })).toMatchObject({ deletedAt: null });
+    }
+  });
+
+  it('applications: my pending one deleted (the call counter follows), my accepted one kept without its samples', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.application.findUnique({ where: { id: ids.pendingApp } })).toBeNull();
+    expect(await prisma.projectCall.findUniqueOrThrow({ where: { id: ids.openCall } })).toMatchObject({ applicationCount: 0 });
+    expect(await prisma.application.findUniqueOrThrow({ where: { id: ids.acceptedApp } })).toMatchObject({ status: 'accepted', sampleUrl: '' });
+    expect(await prisma.applicationAsset.count({ where: { applicationId: ids.acceptedApp } })).toBe(0);
+    expect(await prisma.projectCall.findUniqueOrThrow({ where: { id: ids.doneCall } })).toMatchObject({ applicationCount: 1 });
   });
 });

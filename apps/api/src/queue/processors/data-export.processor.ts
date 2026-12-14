@@ -294,7 +294,11 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
     return {
       'sanctions.json': sanctions,
       'messages.json': conversations.map(({ participants, ...c }) => ({ ...c, participants: participants.map((x) => x.account.displayName) })),
-      'works.json': works,
+      // A retired credit covers what it took part in: the published chapters and those begun while it was a
+      // member, not the drafts the others started after it left (their work in progress, not its data).
+      'works.json': works.map((c) =>
+        c.retiredAt ? { ...c, work: { ...c.work, chapters: c.work.chapters.filter((ch) => ch.status === 'published' || ch.createdAt < c.retiredAt!) } } : c,
+      ),
       'projects.json': projects,
     };
   }

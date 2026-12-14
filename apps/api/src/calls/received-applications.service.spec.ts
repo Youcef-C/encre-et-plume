@@ -161,6 +161,15 @@ describe('ReceivedApplicationsService.decide', () => {
     expect(prisma.application.update).not.toHaveBeenCalled();
   });
 
+  it('F-14: refuses an applicant who erased the account (no connection, no notification, nothing written)', async () => {
+    prisma.application.findUnique.mockResolvedValue(ROW({ applicant: { ...ROW().applicant, deletedAt: new Date('2026-12-14') } }));
+    await expect(service.decide('acc-owner', 'app-1', 'accepted')).rejects.toThrow(new ConflictException('Ce compte a été supprimé.'));
+    expect(prisma.application.findUnique.mock.calls[0][0].include.applicant.select).toEqual(expect.objectContaining({ deletedAt: true }));
+    expect(prisma.application.update).not.toHaveBeenCalled();
+    expect(connections.ensureConnected).not.toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+  });
+
   it('409s an already accepted application (pending-only transition)', async () => {
     prisma.application.findUnique.mockResolvedValue(ROW({ status: 'accepted' }));
     await expect(service.decide('acc-owner', 'app-1', 'rejected')).rejects.toThrow(ConflictException);

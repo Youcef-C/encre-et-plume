@@ -53,6 +53,10 @@ const PRIVATE_KINDS = new Set<MediaKind>(['attachment', 'chapter_page', 'asset']
 // published under the tombstone name: droit de paternité, CPI L121-1), contest, article (editorial),
 // call_sample / call_document (the kept ProjectCall points at them). A profile cover has no upload path
 // (Profile.coverImage has no writer), so `cover` is never personal; the Profile row goes with the account.
+// Controller ruling (2026-12-14, fix round 1): an `attachment` a Message references follows the message and
+// is KEPT, in project chats (CS-8) and DMs / groups alike; participants still read it through
+// isConversationAttachmentReadable and Message.attachments is never stripped. A personal attachment is an
+// UNREFERENCED file only (the export archive, an abandoned upload): see personalMediaWhere.
 export const PERSONAL_MEDIA_KINDS: MediaKind[] = ['avatar', 'portfolio', 'attachment', 'application_sample', 'application_document'];
 
 // CS-3: magic-byte signatures for the asset-only formats (docx = zip container, psd = 8BPS).
@@ -680,11 +684,21 @@ export class MediaService {
   }
 
   /**
+   * F-14 erasure: the owner's media that are its alone, as a `where` (PERSONAL_MEDIA_KINDS minus the
+   * attachments a message still references). Only its own messages can carry its uploads (MC-9 send checks
+   * the owner), so the scan is by sender, on the indexed senderId.
+   */
+  async personalMediaWhere(ownerId: string) {
+    const sent = await this.prisma.message.findMany({ where: { senderId: ownerId, attachmentIds: { isEmpty: false } }, select: { attachmentIds: true } });
+    return { ownerId, kind: { in: PERSONAL_MEDIA_KINDS }, id: { notIn: sent.flatMap((m) => m.attachmentIds) } };
+  }
+
+  /**
    * F-14 erasure: delete the owner's PERSONAL media (rows + S3 bytes, best-effort), never its work.
    * Used by AccountErasureProcessor as the S3 step before the DB transaction.
    */
   async deletePersonalMedia(ownerId: string): Promise<void> {
-    const rows = await this.prisma.media.findMany({ where: { ownerId, kind: { in: PERSONAL_MEDIA_KINDS } } });
+    const rows = await this.prisma.media.findMany({ where: await this.personalMediaWhere(ownerId) });
     if (rows.length === 0) return;
 
     for (const row of rows) {

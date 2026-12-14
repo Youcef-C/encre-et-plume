@@ -45,7 +45,7 @@ describe('MediaService', () => {
       deleteMany: jest.Mock;
       findMany: jest.Mock;
     };
-    message: { findFirst: jest.Mock };
+    message: { findFirst: jest.Mock; findMany: jest.Mock };
     assetVersion: { findFirst: jest.Mock };
   };
   let redis: jest.Mocked<Pick<RedisService, 'incr' | 'expire'>>;
@@ -60,7 +60,7 @@ describe('MediaService', () => {
         deleteMany: jest.fn(),
         findMany: jest.fn(),
       },
-      message: { findFirst: jest.fn().mockResolvedValue(null) },
+      message: { findFirst: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
       assetVersion: { findFirst: jest.fn().mockResolvedValue(null) },
     };
     s3 = {
@@ -595,12 +595,22 @@ describe('MediaService', () => {
 
       await service.deletePersonalMedia('acc-1');
 
-      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1', kind: { in: PERSONAL_MEDIA_KINDS } } });
+      expect(prisma.media.findMany).toHaveBeenCalledWith({ where: { ownerId: 'acc-1', kind: { in: PERSONAL_MEDIA_KINDS }, id: { notIn: [] } } });
       expect(s3.deleteObject).toHaveBeenCalledWith('avatar/acc-1/m1.jpg');
       expect(s3.deleteObject).toHaveBeenCalledWith('attachment/acc-1/m2.zip');
       expect(prisma.media.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: ['m1', 'm2'] } },
       });
+    });
+
+    it('an attachment a message references follows the message: kept (DMs, groups and project chats alike)', async () => {
+      // Only its own messages can carry its uploads (MC-9 send checks ownerId), so the scan is by sender.
+      prisma.message.findMany.mockResolvedValue([{ attachmentIds: ['att-dm'] }, { attachmentIds: ['att-chat', 'att-2'] }]);
+
+      const where = await service.personalMediaWhere('acc-1');
+
+      expect(prisma.message.findMany).toHaveBeenCalledWith({ where: { senderId: 'acc-1', attachmentIds: { isEmpty: false } }, select: { attachmentIds: true } });
+      expect(where).toEqual({ ownerId: 'acc-1', kind: { in: PERSONAL_MEDIA_KINDS }, id: { notIn: ['att-dm', 'att-chat', 'att-2'] } });
     });
 
     it('work and project kinds are never personal: co-creators\' pages, assets, covers, illustrations, contest and call files keep their bytes', () => {

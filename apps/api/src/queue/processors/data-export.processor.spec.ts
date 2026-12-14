@@ -335,4 +335,27 @@ describe('DataExportProcessor', () => {
     expect(await json(zip, 'works.json')).toEqual([{ role: 'dessinateur', work: { id: 'w-1', title: 'Ciel de cendre', chapters: [] } }]);
     expect(await json(zip, 'projects.json')).toEqual([{ id: 'p-1', title: 'Ciel de cendre' }]);
   });
+
+  it('works.json, retired credit: only the chapters published or created while it was a member', async () => {
+    const retiredAt = new Date('2026-10-01');
+    prisma.workCreator.findMany.mockResolvedValue([
+      {
+        role: 'dessinateur', retiredAt,
+        work: {
+          id: 'w-2', title: 'Lames de Brume',
+          chapters: [
+            { id: 'ch-1', status: 'published', createdAt: new Date('2026-09-01') },
+            { id: 'ch-2', status: 'draft', createdAt: new Date('2026-09-15') },
+            { id: 'ch-3', status: 'published', createdAt: new Date('2026-11-01') },
+            { id: 'ch-4', status: 'draft', createdAt: new Date('2026-11-02') }, // the others' work in progress since it left
+          ],
+        },
+      },
+      { role: 'scenariste', retiredAt: null, work: { id: 'w-3', title: 'Ciel', chapters: [{ id: 'ch-9', status: 'draft', createdAt: new Date('2026-12-01') }] } },
+    ]);
+    const zip = await archived();
+    const works = (await json(zip, 'works.json')) as unknown as { work: { chapters: { id: string }[] } }[];
+    expect(works[0]!.work.chapters.map((c) => c.id)).toEqual(['ch-1', 'ch-2', 'ch-3']);
+    expect(works[1]!.work.chapters.map((c) => c.id)).toEqual(['ch-9']);
+  });
 });
