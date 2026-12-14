@@ -28,5 +28,6 @@ export const ARTICLE_ACTION_LABEL: Record<string, string> = {
   approve: 'Approbation',
   reject: 'Refus',
   unpublish: 'Dépublication',
+  unschedule: "Programmation annulée, faute d'approbation",
   delete: 'Suppression',
 };

@@ -1267,6 +1267,7 @@ model Article {
   reviewedById    String?         @db.Uuid // AD-8: the admin who approved or rejected an editor's article
   reviewedBy      Account?        @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   rejectionReason String?
+  authorKind      ArticleAuthorKind @default(staff) // fixed at creation: a later role change never moves an article in or out of the editor lane
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -1278,6 +1279,11 @@ model Article {
   @@index([status, scheduledAt]) // AD-8: the scheduled-publication sweep
 }
 
+enum ArticleAuthorKind {
+  staff
+  editor
+}
+
 // AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
 // outlives a deleted article (the title is snapshotted).
 model ArticleEvent {
@@ -1286,7 +1292,7 @@ model ArticleEvent {
   articleTitle String
   actorId      String?  @db.Uuid // null = the scheduler
   actor        Account? @relation(fields: [actorId], references: [id], onDelete: SetNull)
-  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete
+  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete | unschedule (sweep, unapproved)
   detail       Json?
   createdAt    DateTime @default(now())
 
