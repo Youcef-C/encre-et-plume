@@ -8,7 +8,7 @@ import { USER_ROLES, type AdminUser, type UserRole } from '@encre-et-plume/share
 import { changeUserRole, getAdminUsers } from '../../lib/api';
 import { ROLE_LABELS } from '../../lib/role';
 import { useFetchState } from '../../lib/useFetchState';
-import { useScrollLock } from '../../lib/useScrollLock';
+import { useModalDialog } from '../../lib/useModalDialog';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Toast from '../Toast';
 
@@ -186,37 +186,8 @@ function RoleConfirmDialog({ user, next, saving, onCancel, onConfirm }: {
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
-  useScrollLock(true);
-
-  // Focus starts on Cancel (Enter must never be a one-key role change), Escape works wherever focus is,
-  // and focus returns to what opened the dialog.
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    cancelRef.current?.focus();
-    return () => opener?.focus();
-  }, []);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) return onCancel();
-      if (e.key !== 'Tab' || !dialogRef.current) return;
-      const f = Array.from(dialogRef.current.querySelectorAll<HTMLElement>('button:not([disabled])'));
-      if (!f.length) return;
-      const first = f[0];
-      const last = f[f.length - 1];
-      if (!dialogRef.current.contains(document.activeElement)) {
-        e.preventDefault();
-        first.focus();
-      } else if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onCancel, saving]);
+  // Focus starts on Cancel (Enter must never be a one-key role change).
+  useModalDialog(dialogRef, onCancel, saving, cancelRef);
 
   const lowering = RANK[next] < RANK[user.role];
   return (

@@ -1443,3 +1443,26 @@ export const getFollowers = (creatorId: string, opts: { cursor?: string; limit?:
   const qs = q.toString();
   return request<FollowersResponse>(`/creators/${encodeURIComponent(creatorId)}/followers${qs ? `?${qs}` : ''}`);
 };
+
+// ─── Admin reports (AD-2) ─────────────────────────────────────────────────────
+import type {
+  AdminReportCounts,
+  AdminReportDetail,
+  AdminReportFilter,
+  AdminReportsResponse,
+  ReportActionRequest,
+} from '@encre-et-plume/shared';
+
+export const getAdminReports = (q: { status: AdminReportFilter; page?: number }): Promise<AdminReportsResponse> => {
+  const params = new URLSearchParams({ status: q.status });
+  if (q.page && q.page > 1) params.set('page', String(q.page));
+  return request<AdminReportsResponse>(`/admin/reports?${params}`);
+};
+
+export const getAdminReportCounts = (): Promise<AdminReportCounts> => request<AdminReportCounts>('/admin/reports/counts');
+
+export const getAdminReport = (id: string): Promise<AdminReportDetail> =>
+  request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`);
+
+export const actOnReport = (id: string, body: ReportActionRequest): Promise<AdminReportDetail> =>
+  request<AdminReportDetail>(`/admin/reports/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });

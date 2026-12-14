@@ -1342,7 +1342,25 @@ async function main() {
 // Studio demo (owner, 2026-12-13) — its own project, rebuilt each run; see seed-studio-demo.js.
 const { seedStudioDemo } = require('./seed-studio-demo');
 
+// AD-2: a few reports so the « Signalements » queue is populated (one per status group), idempotent.
+async function seedReports() {
+  const reporters = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } } });
+  const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+  const work = await prisma.work.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true, title: true, slug: true } });
+  if (reporters.length < 2 || !theo || !work) return;
+  const rows = [
+    { reporterId: reporters[0].id, targetType: 'profile', targetId: theo.id, reason: 'usurpation', details: "Ce profil reprend les planches d'une autre personne.", status: 'queued', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}` },
+    { reporterId: reporters[1].id, targetType: 'work', targetId: work.id, reason: 'spam', details: 'Le résumé contient des liens publicitaires.', status: 'reviewing', targetTitle: work.title, targetPath: `/oeuvre/${work.slug}` },
+    { reporterId: reporters[1].id, targetType: 'profile', targetId: theo.id, reason: 'contenu_sensible', details: null, status: 'dismissed', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}`, resolutionAction: 'dismiss', resolutionNote: 'Contenu conforme à la charte.', resolvedAt: new Date() },
+  ];
+  for (const r of rows) {
+    const exists = await prisma.report.findFirst({ where: { reporterId: r.reporterId, targetType: r.targetType, targetId: r.targetId, reason: r.reason } });
+    if (!exists) await prisma.report.create({ data: r });
+  }
+}
+
 main()
+  .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');

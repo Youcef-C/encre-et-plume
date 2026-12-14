@@ -10,7 +10,7 @@ import { useSession } from '../lib/session';
 import { canReach, useEffectiveRole } from '../lib/role';
 import NotFound from '../app/not-found';
 
-export default function StaffGate({ role, children }: { role: UserRole; children: React.ReactNode }) {
+export default function StaffGate({ role, children }: { role: UserRole | readonly UserRole[]; children: React.ReactNode }) {
   const { account, loading } = useSession();
   const { effectiveRole } = useEffectiveRole();
   const pathname = usePathname();

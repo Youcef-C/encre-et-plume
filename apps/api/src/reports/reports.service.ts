@@ -15,9 +15,8 @@ export class ReportsService {
     if (targetType === 'profile' && targetId === reporterId) {
       throw new BadRequestException('Vous ne pouvez pas signaler votre propre profil.');
     }
-    if (!(await this.targetExists(targetType, targetId))) {
-      throw new NotFoundException('Ce contenu est introuvable.');
-    }
+    const snapshot = await this.resolveTarget(targetType, targetId);
+    if (!snapshot) throw new NotFoundException('Ce contenu est introuvable.');
 
     const findOpen = () =>
       this.prisma.report.findFirst({
@@ -29,7 +28,7 @@ export class ReportsService {
 
     try {
       const row = await this.prisma.report.create({
-        data: { targetType, targetId, reporterId, reason: dto.reason, details: dto.details?.trim() || null },
+        data: { targetType, targetId, reporterId, reason: dto.reason, details: dto.details?.trim() || null, ...snapshot },
         select: { id: true, status: true },
       });
       return { reportId: row.id, status: row.status };
@@ -42,18 +41,36 @@ export class ReportsService {
     }
   }
 
-  private async targetExists(type: CreateReportRequest['targetType'], id: string): Promise<boolean> {
-    const select = { id: true };
+  /** The target if it is reportable, as the snapshot AD-2's queue keeps after the target is deleted. */
+  private async resolveTarget(type: CreateReportRequest['targetType'], id: string): Promise<TargetSnapshot | null> {
     switch (type) {
-      case 'work':
-        return !!(await this.prisma.work.findFirst({ where: { id, publishedAt: { not: null } }, select }));
-      case 'illustration':
-        return !!(await this.prisma.illustration.findFirst({ where: { id, publishedAt: { not: null } }, select }));
-      case 'profile':
-        return !!(await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select }));
+      case 'work': {
+        const w = await this.prisma.work.findFirst({
+          where: { id, publishedAt: { not: null } },
+          select: { id: true, title: true, slug: true, creators: { orderBy: { order: 'asc' }, take: 2, select: { account: { select: { displayName: true } } } } },
+        });
+        return w && { targetTitle: w.title, targetPath: `/oeuvre/${w.slug}`, targetOwnerName: w.creators?.map((c) => c.account.displayName).join(', ') || null };
+      }
+      case 'illustration': {
+        const i = await this.prisma.illustration.findFirst({
+          where: { id, publishedAt: { not: null } },
+          select: { id: true, title: true, artistName: true },
+        });
+        return i && { targetTitle: i.title, targetPath: `/illustration/${i.id}`, targetOwnerName: i.artistName };
+      }
+      case 'profile': {
+        const a = await this.prisma.account.findFirst({ where: { id, deletedAt: null }, select: { id: true, displayName: true, profileSlug: true } });
+        return a && { targetTitle: a.displayName, targetPath: `/${a.profileSlug}`, targetOwnerName: null };
+      }
       default:
         // ponytail: comments (PUB-2) have no model yet, so nothing can be reported; PUB-2 adds its lookup here.
-        return false;
+        return null;
     }
   }
+}
+
+interface TargetSnapshot {
+  targetTitle: string;
+  targetPath: string;
+  targetOwnerName: string | null;
 }
