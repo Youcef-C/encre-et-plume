@@ -24,6 +24,7 @@ function makePrisma() {
     event: tokenModel(), // F-23 B14
     project: tokenModel(), // CS-16 purge scan
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
+    article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   return prisma;
@@ -316,6 +317,13 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(w.publishedAt).toEqual({ not: null });
     expect(w.endsAt.lt.getTime()).toBeLessThan(Date.now() - 9 * 60_000);
     expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-closed', { contestId: 'c9', bucket: expect.any(Number) }, { idempotencyKey: expect.stringMatching(/^contest-closed-c9-\d+$/) });
+  });
+
+  it('AD-8 · the */10 sweep publishes scheduled articles that are due', async () => {
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    expect(prisma.article.findMany.mock.calls[0][0].where).toMatchObject({ status: 'draft', scheduledAt: { lte: expect.any(Date) } });
   });
 
   it('PE-6 · the nightly gc no longer carries the results sweep (a lost enqueue must not wait a day)', async () => {

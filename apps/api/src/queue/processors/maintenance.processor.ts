@@ -15,6 +15,7 @@ import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
+import { publishDueArticles } from '../../news/articles-admin.service';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -92,6 +93,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
       await this.reannounceContestClosures();
+      await publishDueArticles(this.prisma); // AD-8: scheduled articles whose date has come
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue

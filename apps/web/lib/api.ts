@@ -1836,3 +1836,24 @@ export const addContestReviewer = (id: string, accountId: string) => request<voi
 export const removeContestReviewer = (id: string, accountId: string) => request<void>(`/contests/${id}/reviewers/${accountId}`, { method: 'DELETE' });
 
 export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/contests/${id}/judging`);
+
+// AD-8: article authoring (staff and verified editors).
+import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
+
+export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string } = {}): Promise<AdminArticlesResponse> => {
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
+  const qs = params.toString();
+  return request<AdminArticlesResponse>(`/admin/articles${qs ? `?${qs}` : ''}`);
+};
+export const getAdminArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`);
+export const previewArticle = (body: string): Promise<ArticlePreview> => request<ArticlePreview>('/admin/articles/preview', { method: 'POST', body: JSON.stringify({ body }) });
+export const createArticle = (b: ArticleWriteRequest): Promise<AdminArticle> => request<AdminArticle>('/admin/articles', { method: 'POST', body: JSON.stringify(b) });
+export const updateArticle = (id: string, b: Partial<ArticleWriteRequest>): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
+export const publishArticle = (id: string, scheduledAt?: string): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/publish`, { method: 'POST', body: JSON.stringify(scheduledAt ? { scheduledAt } : {}) });
+export const unpublishArticle = (id: string): Promise<AdminArticle> => request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/unpublish`, { method: 'POST' });
+export const rejectArticle = (id: string, reason: string): Promise<AdminArticle> =>
+  request<AdminArticle>(`/admin/articles/${encodeURIComponent(id)}/reject`, { method: 'POST', body: JSON.stringify({ reason }) });
+export const deleteArticle = (id: string): Promise<void> => request<void>(`/admin/articles/${encodeURIComponent(id)}`, { method: 'DELETE' });
