@@ -43,7 +43,7 @@ export class ReviewsService {
   private async gate(workId: string, viewerId: string | undefined, identityDegraded: boolean): Promise<CommentTarget> {
     const target = await findCommentTarget(this.prisma, 'work', workId);
     if (!target) throw new NotFoundException('Œuvre introuvable');
-    await assertMayAccessTarget(target, this.ageGate, viewerId, identityDegraded);
+    await assertMayAccessTarget(this.prisma, target, this.ageGate, viewerId, identityDegraded);
     if (viewerId && (await this.blocks.hiddenContent(viewerId))?.workIds.has(workId)) throw new NotFoundException('Œuvre introuvable');
     return target;
   }

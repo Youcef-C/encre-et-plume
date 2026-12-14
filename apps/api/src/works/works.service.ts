@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import type { CollectionItemDto, ContentModeration, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
+import type { CollectionItemDto, ContentModeration, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
 import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
 import { PUBLIC_CONTENT, mayViewHidden, revokeNotices } from '../moderation/visibility';
+import { currentMonthlyCents, goalDto } from '../payments/goals';
+import { mayReadPremium } from '../reader/chapter-access';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService/CatalogService's cached().
 
@@ -59,7 +61,9 @@ export class WorksService {
         _count: { _all: true },
       });
       const moderation = work.moderationStatus === 'hidden' ? ((await revokeNotices(this.prisma, 'work', [work.id])).get(work.id) ?? null) : null;
-      return mapWorkDetail(work, chapterCount, stats, moderation);
+      // MR-2: the goals' progress is the project's live monthly support, not a stored figure.
+      const monthly = work.fundingGoals.length ? await currentMonthlyCents(this.prisma, 'project', work.id) : 0;
+      return mapWorkDetail(work, chapterCount, stats, monthly, moderation);
     });
   }
 
@@ -106,6 +110,12 @@ export class WorksService {
     });
   }
 
+  /** MR-1: may this viewer read the work's premium chapters (the chapter-access decision)? Never cached. */
+  async isSupporter(accountId: string, slug: string): Promise<boolean> {
+    const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } }, select: { id: true } });
+    return !!work && mayReadPremium(this.prisma, work.id, accountId);
+  }
+
   /** H2: lightweight lookup so the controller can gate 18+ content on public listing routes. */
   async getAudienceRating(slug: string): Promise<string | null> {
     const work = await this.prisma.work.findFirst({
@@ -146,7 +156,7 @@ interface CreatorRow {
 interface FundingGoalRow {
   id: string;
   title: string;
-  currentCents: number;
+  description: string;
   targetCents: number;
   order: number;
 }
@@ -208,9 +218,9 @@ interface ChapterRow {
   _count: { pages: number };
 }
 
-function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, moderation: ContentModeration | null): WorkDetail {
+function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, monthlyCents: number, moderation: ContentModeration | null): WorkDetail {
   const team = work.creators.map(mapCreator);
-  const fundingGoals = work.fundingGoals.map(mapFundingGoal);
+  const fundingGoals = work.fundingGoals.map((g) => goalDto(g, monthlyCents));
   const reviews = work.reviews.map(mapReview);
   const ratingStoryAvg = stats._avg.storyRating ?? 0;
   const ratingArtAvg = stats._avg.artRating ?? 0;
@@ -275,11 +285,6 @@ function mapCreator(c: CreatorRow): WorkCreatorDto {
   };
 }
 
-function mapFundingGoal(g: FundingGoalRow): FundingGoalDto {
-  const pct = g.targetCents > 0 ? Math.min(100, Math.round((g.currentCents / g.targetCents) * 100)) : 0;
-  return { id: g.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, pct };
-}
-
 function mapReview(r: ReviewRow): WorkReviewDto {
   return {
     id: r.id,
@@ -293,7 +298,8 @@ function mapReview(r: ReviewRow): WorkReviewDto {
 }
 
 function mapChapter(c: ChapterRow) {
-  // DR-4: no access system yet — premium ⇒ locked for every viewer.
+  // Viewer-agnostic (this payload is cached): premium ⇒ locked. The controller unlocks it per viewer
+  // for an active supporter (MR-1).
   return {
     id: c.id,
     number: c.number,

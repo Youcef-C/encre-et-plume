@@ -68,6 +68,11 @@ export interface AccountErasureJob {
   accountId: string;
 }
 
+/** MR-1: payload for the `stripe-events` queue. The raw event lives in PaymentEvent (the job only names it). */
+export interface StripeEventJob {
+  eventId: string;
+}
+
 export interface QueueHealthCounts {
   name: string;
   waiting: number;

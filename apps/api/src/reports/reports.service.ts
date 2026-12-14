@@ -76,7 +76,7 @@ export class ReportsService {
         });
         const t = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
         if (!c || !t) return null;
-        await assertMayAccessTarget(t, this.ageGate, reporterId);
+        await assertMayAccessTarget(this.prisma, t, this.ageGate, reporterId);
         const excerpt = c.body.length > 80 ? `${c.body.slice(0, 80)}…` : c.body;
         return { targetTitle: excerpt, targetPath: t.path, targetOwnerName: c.author.displayName };
       }
@@ -88,7 +88,7 @@ export class ReportsService {
         });
         const t = r && (await findCommentTarget(this.prisma, 'work', r.workId));
         if (!r || !t) return null;
-        await assertMayAccessTarget(t, this.ageGate, reporterId);
+        await assertMayAccessTarget(this.prisma, t, this.ageGate, reporterId);
         const excerpt = r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text;
         return { targetTitle: excerpt || `Avis sur ${t.title}`, targetPath: t.path, targetOwnerName: r.author?.displayName ?? r.authorName };
       }

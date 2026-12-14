@@ -34,6 +34,8 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   review: 'autres',
   // CS-2: @name mention in a card comment — informational.
   mention: 'autres',
+  // MR-1: a new supporter — informational.
+  support: 'autres',
   contest: 'autres', // PUB-7
   editor_verification: 'autres', // AD-3
   moderation: 'autres', // AD-4: your work or illustration was revoked or restored

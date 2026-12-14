@@ -1,0 +1,53 @@
+import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { SessionGuard } from '../auth/guards/session.guard';
+import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
+import { TiersController } from './tiers.controller';
+import { GoalsController } from './goals.controller';
+import { SubscriptionsController } from './subscriptions.controller';
+import { WebhooksController } from './webhooks.controller';
+
+const guardsOf = (proto: object, method: string) =>
+  (Reflect.getMetadata(GUARDS_METADATA, (proto as Record<string, unknown>)[method] as object) ?? []) as unknown[];
+
+describe('payments controllers', () => {
+  it('authorization: tiers are public to read, owner CRUD and subscribing need a session', () => {
+    expect(guardsOf(TiersController.prototype, 'list')).toContain(OptionalSessionGuard);
+    for (const m of ['create', 'update', 'remove']) expect(guardsOf(TiersController.prototype, m)).toContain(SessionGuard);
+    expect(guardsOf(SubscriptionsController.prototype, 'create')).toContain(SessionGuard);
+    expect(guardsOf(WebhooksController.prototype, 'paySimulated')).toContain(SessionGuard);
+    // The provider authenticates the webhook by its signature, never by a session.
+    expect(guardsOf(WebhooksController.prototype, 'stripe')).toEqual([]);
+  });
+
+  it('authorization: goals are public to read, owner writes need a session; the viewer reaches the service', async () => {
+    expect(guardsOf(GoalsController.prototype, 'list')).toContain(OptionalSessionGuard);
+    for (const m of ['create', 'update', 'remove']) expect(guardsOf(GoalsController.prototype, m)).toContain(SessionGuard);
+    const goals = { list: jest.fn().mockResolvedValue({}) };
+    await new GoalsController(goals as never).list({ scope: 'profile', id: 'acc-1' }, { accountId: 'v', identityDegraded: false } as never);
+    expect(goals.list).toHaveBeenCalledWith('v', 'profile', 'acc-1', false);
+  });
+
+  it('GET /support/tiers hands the optional viewer to the service', async () => {
+    const tiers = { list: jest.fn().mockResolvedValue({}) };
+    const ctrl = new TiersController(tiers as never);
+    await ctrl.list({ scope: 'project', id: 'work-1' }, { accountId: undefined, identityDegraded: true } as never);
+    expect(tiers.list).toHaveBeenCalledWith(undefined, 'project', 'work-1', true);
+  });
+
+  it('the simulated confirm accepts only a simulated session id', async () => {
+    const subs = { paySimulated: jest.fn().mockResolvedValue(undefined) };
+    const ctrl = new WebhooksController({} as never, subs as never);
+    await expect(ctrl.paySimulated('../../etc', { accountId: 'a' } as never)).rejects.toThrow('Paiement introuvable ou expiré.');
+    await ctrl.paySimulated('cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', { accountId: 'a' } as never);
+    expect(subs.paySimulated).toHaveBeenCalledWith('a', 'cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b');
+  });
+
+  it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {
+    const events = { ingest: jest.fn().mockResolvedValue(undefined) };
+    const ctrl = new WebhooksController(events as never, {} as never);
+    const rawBody = Buffer.from('{"id":"evt_1"}');
+    const res = await ctrl.stripe({ rawBody, headers: { 'stripe-signature': 't=1,v1=abc' } } as never);
+    expect(events.ingest).toHaveBeenCalledWith(rawBody, 't=1,v1=abc');
+    expect(res).toEqual({ received: true });
+  });
+});

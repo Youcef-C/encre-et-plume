@@ -17,6 +17,7 @@ import {
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { snapshotSplit } from '../payments/ledger';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
 import { setProjectConversationMember } from './project-conversation';
@@ -76,6 +77,16 @@ export function hasGroupPermission(project: ProjectWithCreators, accountId: stri
 export function assertCanWrite(project: ProjectWithCreators, accountId: string): void {
   if (!hasGroupPermission(project, accountId, 'ecriture')) {
     throw new ForbiddenException("Vous n'avez pas la permission « Écriture » sur ce projet.");
+  }
+}
+
+/**
+ * CS-19 — the « Fusion » gate: integrating a proposed version, rejecting someone else's, and repointing
+ * the head (`POST /assets/:id/active-version` IS a merge under another name). Leadership implies it.
+ */
+export function assertCanMerge(project: ProjectWithCreators, accountId: string): void {
+  if (!hasGroupPermission(project, accountId, 'fusion')) {
+    throw new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet.");
   }
 }
 
@@ -356,6 +367,8 @@ export class MembersService {
     // the owner's row (new members always join at 0 %).
     const ownerRow = project.work?.creators.find((c) => c.accountId === project.ownerId);
     await this.prisma.$transaction(async (tx) => {
+      // MR-1 « attributed when EARNED »: pin the split in force before the change, version the new one after.
+      await snapshotSplit(tx, 'project', project.workId);
       // RETIRE, never delete (CLAUDE.md): the credit (role, order) stays on the work; access, toggles and
       // the share of FUTURE revenue go — zeroed on the row too, so even a reader that forgot the
       // `retiredAt: null` filter grants nothing. Guarded on `retiredAt: null`: a concurrent second revoke
@@ -374,6 +387,7 @@ export class MembersService {
         // pre-transaction snapshot loses one transfer when two revokes race (sum ≠ 100).
         await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
       }
+      await snapshotSplit(tx, 'project', project.workId);
       await tx.groupEvent.create({
         data: {
           projectId: project.id,
@@ -440,9 +454,12 @@ export class MembersService {
         if (shares.some((s) => before.get(s.memberId)!.accountId !== accountId && s.pct < before.get(s.memberId)!.sharePct)) {
           throw new ForbiddenException('Seule la personne concernée peut réduire sa part.');
         }
+        // MR-1 « attributed when EARNED »: pin the split in force before the change, version the new one after.
+        await snapshotSplit(tx, 'project', project.workId);
         for (const s of shares) {
           await tx.workCreator.update({ where: { id: s.memberId }, data: { sharePct: s.pct } });
         }
+        await snapshotSplit(tx, 'project', project.workId);
         const moved = shares.filter((s) => before.get(s.memberId)!.sharePct !== s.pct);
         if (moved.length > 0) {
           await tx.groupEvent.createMany({

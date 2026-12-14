@@ -95,6 +95,15 @@ export default function ConfirmDialog({
             e.stopPropagation();
             onCancel();
           }
+          // Focus trap (CS-19): Tab / Shift+Tab cycle between this dialog's own controls.
+          if (e.key === 'Tab') {
+            const f = e.currentTarget.querySelectorAll<HTMLElement>('a[href], button:not([disabled])');
+            const edge = e.shiftKey ? f[0] : f[f.length - 1];
+            if (document.activeElement === edge) {
+              e.preventDefault();
+              (e.shiftKey ? f[f.length - 1] : f[0])?.focus();
+            }
+          }
         }}
         style={{
           // A three-action dialog gets the wider panel so its buttons fit one row (feedback

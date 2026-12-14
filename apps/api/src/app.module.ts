@@ -43,6 +43,7 @@ import { ShareModule } from './share/share.module';
 import { CollectionsModule } from './collections/collections.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { MaintenanceModule } from './maintenance/maintenance.module';
+import { PaymentsModule } from './payments/payments.module';
 
 @Module({
   // ObservabilityModule first: makes MetricsService/AppLoggerService globally available
@@ -76,6 +77,7 @@ import { MaintenanceModule } from './maintenance/maintenance.module';
   // CollectionsModule (DR-12): /collections* — illustration collections "Collection"; exports CollectionsService to GalleryModule.
   // AnalyticsModule (DR-13): no routes — owns the nightly `analytics` cron that recomputes the trending columns.
   // MaintenanceModule (F-25): no routes — owns the nightly `maintenance` cron that runs the retention sweeps.
-  imports: [ObservabilityModule, PreferencesModule, EmailModule, LegalModule, AuthModule, AccountsModule, ProfilesModule, NotificationsModule, SearchModule, QueueModule, PrivacyModule, OnboardingModule, SecurityModule, HomeModule, RankingModule, CatalogModule, WorksModule, ReaderModule, ReadingHistoryModule, GalleryModule, ListModule, ReactionsModule, SupportModule, PartnersModule, CallsModule, MatchesModule, ProjectsModule, InvitationsModule, ConnectionsModule, MessagingModule, SalonModule, BlocksModule, FollowsModule, ShareModule, CollectionsModule, AnalyticsModule, MaintenanceModule, ReportsModule, NewsModule, CommentsModule, ReviewsModule, ContestsModule, EditeurModule, ModerationModule],
+  // PaymentsModule (MR-1): /support/tiers*, /subscriptions, /webhooks/stripe — the one payments seam.
+  imports: [ObservabilityModule, PreferencesModule, EmailModule, LegalModule, AuthModule, AccountsModule, ProfilesModule, NotificationsModule, SearchModule, QueueModule, PrivacyModule, OnboardingModule, SecurityModule, HomeModule, RankingModule, CatalogModule, WorksModule, ReaderModule, ReadingHistoryModule, GalleryModule, ListModule, ReactionsModule, SupportModule, PartnersModule, CallsModule, MatchesModule, ProjectsModule, InvitationsModule, ConnectionsModule, MessagingModule, SalonModule, BlocksModule, FollowsModule, ShareModule, CollectionsModule, AnalyticsModule, MaintenanceModule, ReportsModule, NewsModule, CommentsModule, ReviewsModule, ContestsModule, EditeurModule, PaymentsModule, ModerationModule],
 })
 export class AppModule {}

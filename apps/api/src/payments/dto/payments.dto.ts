@@ -1,0 +1,155 @@
+import { ArrayMaxSize, IsArray, IsBoolean, IsDivisibleBy, IsIn, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { SUPPORT_SCOPES, type SupportScope } from '@encre-et-plume/shared';
+
+// MR-1: shape validation at the trust boundary (global ValidationPipe, whitelist). Ownership, scope
+// membership and the « one popular tier » rule are the services' job.
+
+/** Up to 1 000 € a month: a typo guard, not a business rule. Whole euros only (the redesign's « 3 € / mois »). */
+const MAX_PRICE_CENTS = 100_000;
+const NAME_MAX = { message: 'Le nom du palier ne peut pas dépasser 60 caractères.' };
+const PERKS_MAX = { message: 'Un palier propose au plus 10 récompenses.' };
+const PERK_MAX = { each: true, message: 'Une récompense ne peut pas dépasser 140 caractères.' };
+const WHOLE_EUROS = { message: "Le prix se fixe en euros entiers." };
+const SCOPE = { message: 'Soutien introuvable' };
+const TIER = { message: 'Palier introuvable' };
+const NAME = { message: 'Le nom du palier doit être un texte.' };
+const PERKS = { message: 'Les récompenses doivent être une liste.' };
+const PERK = { each: true, message: 'Chaque récompense doit être un texte.' };
+const POPULAR = { message: 'Le choix « populaire » doit être oui ou non.' };
+const PRICE_INT = { message: 'Le prix doit être un montant en centimes.' };
+const PRICE_MIN = { message: 'Le prix doit être supérieur à 0 €.' };
+const PRICE_MAX = { message: 'Le prix ne peut pas dépasser 1 000 € par mois.' };
+const ORDER = { message: 'La position du palier doit être un nombre positif.' };
+
+export class SupportTiersQueryDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  id!: string;
+}
+
+export class UpdateSupportTierDto {
+  @IsOptional()
+  @IsString(NAME)
+  @MaxLength(60, NAME_MAX)
+  name?: string;
+
+  @IsOptional()
+  @IsInt(PRICE_INT)
+  @Min(1, PRICE_MIN)
+  @Max(MAX_PRICE_CENTS, PRICE_MAX)
+  @IsDivisibleBy(100, WHOLE_EUROS)
+  priceCents?: number;
+
+  @IsOptional()
+  @IsArray(PERKS)
+  @ArrayMaxSize(10, PERKS_MAX)
+  @IsString(PERK)
+  @MaxLength(140, PERK_MAX)
+  perks?: string[];
+
+  @IsOptional()
+  @IsBoolean(POPULAR)
+  popular?: boolean;
+
+  @IsOptional()
+  @IsInt(ORDER)
+  @Min(0, ORDER)
+  order?: number;
+}
+
+export class CreateSupportTierDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  scopeId!: string;
+
+  @IsString(NAME)
+  @MaxLength(60, NAME_MAX)
+  name!: string;
+
+  @IsInt(PRICE_INT)
+  @Min(1, PRICE_MIN)
+  @Max(MAX_PRICE_CENTS, PRICE_MAX)
+  @IsDivisibleBy(100, WHOLE_EUROS)
+  priceCents!: number;
+
+  @IsArray(PERKS)
+  @ArrayMaxSize(10, PERKS_MAX)
+  @IsString(PERK)
+  @MaxLength(140, PERK_MAX)
+  perks!: string[];
+
+  @IsBoolean(POPULAR)
+  popular!: boolean;
+}
+
+export class CreateSubscriptionDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  scopeId!: string;
+
+  @IsUUID('all', TIER)
+  tierId!: string;
+}
+
+// MR-2 funding goals: the monthly target is whole euros, like the tier prices.
+const MAX_TARGET_CENTS = 10_000_000; // 100 000 € a month: a typo guard, not a business rule
+const GOAL_TITLE = { message: "Le titre de l'objectif doit être un texte." };
+const GOAL_TITLE_MAX = { message: "Le titre de l'objectif ne peut pas dépasser 80 caractères." };
+const GOAL_DESC = { message: "La description de l'objectif doit être un texte." };
+const GOAL_DESC_MAX = { message: "La description de l'objectif ne peut pas dépasser 300 caractères." };
+const TARGET_INT = { message: "L'objectif doit être un montant en centimes." };
+const TARGET_MIN = { message: "L'objectif doit être supérieur à 0 €." };
+const TARGET_MAX = { message: "L'objectif ne peut pas dépasser 100 000 € par mois." };
+const TARGET_WHOLE = { message: "L'objectif se fixe en euros entiers." };
+
+export class CreateFundingGoalDto {
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
+  scope!: SupportScope;
+
+  @IsUUID('all', SCOPE)
+  scopeId!: string;
+
+  @IsString(GOAL_TITLE)
+  @MaxLength(80, GOAL_TITLE_MAX)
+  title!: string;
+
+  @IsString(GOAL_DESC)
+  @MaxLength(300, GOAL_DESC_MAX)
+  description!: string;
+
+  @IsInt(TARGET_INT)
+  @Min(1, TARGET_MIN)
+  @Max(MAX_TARGET_CENTS, TARGET_MAX)
+  @IsDivisibleBy(100, TARGET_WHOLE)
+  targetCents!: number;
+}
+
+export class UpdateFundingGoalDto {
+  @IsOptional()
+  @IsString(GOAL_TITLE)
+  @MaxLength(80, GOAL_TITLE_MAX)
+  title?: string;
+
+  @IsOptional()
+  @IsString(GOAL_DESC)
+  @MaxLength(300, GOAL_DESC_MAX)
+  description?: string;
+
+  @IsOptional()
+  @IsInt(TARGET_INT)
+  @Min(1, TARGET_MIN)
+  @Max(MAX_TARGET_CENTS, TARGET_MAX)
+  @IsDivisibleBy(100, TARGET_WHOLE)
+  targetCents?: number;
+
+  @IsOptional()
+  @IsInt(ORDER)
+  @Min(0, ORDER)
+  order?: number;
+}

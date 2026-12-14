@@ -104,6 +104,20 @@ export class AssetRootController {
     return this.assets.setActiveVersion(req.accountId, id, dto.version);
   }
 
+  /** CS-19 — a « Fusion » holder integrates a proposed version (it becomes the head). Idempotent. */
+  @Post(':id/versions/:version/integrate')
+  @HttpCode(200)
+  integrate(@Req() req: AuthRequest, @Param('id') id: string, @Param('version', ParseIntPipe) version: number): Promise<AssetItem> {
+    return this.assets.integrateVersion(req.accountId, id, version);
+  }
+
+  /** CS-19 — a « Fusion » holder (or the proposer) rejects a proposed version: row + blob deleted. */
+  @Post(':id/versions/:version/reject')
+  @HttpCode(200)
+  reject(@Req() req: AuthRequest, @Param('id') id: string, @Param('version', ParseIntPipe) version: number): Promise<AssetItem> {
+    return this.assets.rejectVersion(req.accountId, id, version);
+  }
+
   @Delete(':id/versions/:version')
   deleteVersion(@Req() req: AuthRequest, @Param('id') id: string, @Param('version', ParseIntPipe) version: number): Promise<AssetItem> {
     return this.assets.deleteVersion(req.accountId, id, version);

@@ -267,8 +267,17 @@ const REACTIONS = [
 // DR-3: 2 funding goals for the showcase manga (percentages exercise the progress bars).
 const WORK_FUNDING_GOALS = {
   'lames-de-brume': [
-    { title: 'Impression papier', currentCents: 45000, targetCents: 60000, order: 0 },
-    { title: 'Traduction anglaise', currentCents: 12000, targetCents: 40000, order: 1 },
+    // MR-2: the current amount is computed from the work's active subscriptions (30 € / mois in the MR-1
+    // seed below), so these three show 50 %, 75 % and a reached goal.
+    { title: 'Impression papier', description: 'Un premier tirage du tome 1 pour les librairies partenaires.', targetCents: 6000, order: 0 },
+    { title: 'Traduction anglaise', description: 'Faire traduire les cinq premiers chapitres.', targetCents: 4000, order: 1 },
+    { title: 'Un chapitre bonus par mois', description: 'Des pages en plus, au rythme de la série.', targetCents: 2500, order: 2 },
+  ],
+};
+// MR-2: profile-scope goals (support page of a creator).
+const PROFILE_FUNDING_GOALS = {
+  'dr1-yuki-moreau': [
+    { title: 'Une tablette graphique pro', description: 'Pour dessiner plus vite et publier plus souvent.', targetCents: 5000, order: 0 },
   ],
 };
 
@@ -577,6 +586,34 @@ const RETIRED_PROJECT_SLUGS = ['carnet-encre'];
 // The project now reuses the published work (as `lames-de-brume` already did); this converges DBs
 // seeded before the change by removing the leftover duplicate.
 const DUPLICATE_WORK_SLUGS = ['spectres-avril'];
+
+// MR-1 « Paliers & récompenses ». Tier names are gender-neutral (the prototype's « Lecteur·rice » /
+// « Apprenti·e » become « Lecture » / « Apprentissage », CLAUDE.md inclusive-writing rule). `id`s use
+// fixture group 18. The project tiers belong to « Lames de Brume » (owner Camille Roux); the profile
+// tiers to Yuki Moreau's own page.
+const SUPPORT_TIERS = [
+  { id: '00000000-0000-7000-8000-000000001801', scope: 'project', target: 'lames-de-brume', order: 0, name: 'Lecture', priceCents: 300, popular: false,
+    perks: ['Les chapitres 48 h avant tout le monde', "Le fil d'actualité réservé"] },
+  { id: '00000000-0000-7000-8000-000000001802', scope: 'project', target: 'lames-de-brume', order: 1, name: 'Apprentissage', priceCents: 600, popular: false,
+    perks: ['Tout le palier Lecture', 'Les planches de travail et les storyboards', "Un fond d'écran chaque mois"] },
+  { id: '00000000-0000-7000-8000-000000001803', scope: 'project', target: 'lames-de-brume', order: 2, name: 'Mécène', priceCents: 1200, popular: true,
+    perks: ['Tout le palier Apprentissage', 'Votre nom au générique de chaque chapitre', "Un vote sur les choix d'histoire"] },
+  { id: '00000000-0000-7000-8000-000000001804', scope: 'project', target: 'lames-de-brume', order: 3, name: 'Atelier', priceCents: 2500, popular: false,
+    perks: ['Tout le palier Mécène', 'Un croquis dédicacé chaque mois', "Les lives en direct de l'atelier"] },
+  { id: '00000000-0000-7000-8000-000000001805', scope: 'profile', target: 'dr1-yuki-moreau', order: 0, name: 'Soutien', priceCents: 300, popular: false,
+    perks: ['Le fil privé', 'Les coulisses et les travaux en cours'] },
+  { id: '00000000-0000-7000-8000-000000001806', scope: 'profile', target: 'dr1-yuki-moreau', order: 1, name: 'Atelier', priceCents: 800, popular: true,
+    perks: ['Le croquis du mois en haute définition', 'Mes brosses et mes timelapses', 'Un vote sur les prochains dessins'] },
+  { id: '00000000-0000-7000-8000-000000001807', scope: 'profile', target: 'dr1-yuki-moreau', order: 2, name: 'Mécène', priceCents: 1500, popular: false,
+    perks: ['Tout le palier Atelier', 'Une petite commande chaque mois', 'Votre nom au générique de mes œuvres'] },
+];
+// Active supporters of « Lames de Brume », each with their first month in the earnings ledger against
+// the split in force (Camille Roux 100 %), so subscriber counts and MR-5's revenue agree.
+const SUPPORT_SUBSCRIPTIONS = [
+  { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20 },
+  { id: '00000000-0000-7000-8000-000000001812', supporterSlug: 'mc1-ines-k', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 12 },
+  { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
+];
 
 // MC-2: a loginable creator with an EMPTY tag/genre profile — exercises the minimum-data guard
 // (GET /matches/suggestions → { items: [], incompleteProfile: true }, "Complétez votre profil…").
@@ -1259,8 +1296,14 @@ async function main() {
     if (!work) continue;
     await prisma.fundingGoal.deleteMany({ where: { workId: work.id } });
     for (const g of goals) {
-      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, order: g.order } });
+      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, description: g.description, targetCents: g.targetCents, order: g.order } });
     }
+  }
+  for (const [slug, goals] of Object.entries(PROFILE_FUNDING_GOALS)) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: slug }, select: { id: true } });
+    if (!account) continue;
+    await prisma.fundingGoal.deleteMany({ where: { accountId: account.id } });
+    for (const g of goals) await prisma.fundingGoal.create({ data: { accountId: account.id, ...g } });
   }
 
   for (const [slug, reviews] of Object.entries(WORK_REVIEWS)) {
@@ -1417,6 +1460,41 @@ async function main() {
     }
   }
 
+  // MR-1: support tiers + a few active supporters with their earnings (see SUPPORT_TIERS). Idempotent:
+  // fixed ids, upserts; the split version is reused when it already names the same shares.
+  {
+    const scopeIdOf = async (t) =>
+      t.scope === 'project'
+        ? (await prisma.work.findUnique({ where: { slug: t.target }, select: { id: true } }))?.id
+        : (await prisma.account.findUnique({ where: { profileSlug: t.target }, select: { id: true } }))?.id;
+    for (const t of SUPPORT_TIERS) {
+      const scopeId = await scopeIdOf(t);
+      if (!scopeId) continue;
+      const data = { scope: t.scope, scopeId, name: t.name, priceCents: t.priceCents, perks: t.perks, popular: t.popular, order: t.order, deletedAt: null };
+      await prisma.supportTier.upsert({ where: { id: t.id }, create: { id: t.id, ...data }, update: data });
+    }
+    const work = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    const owner = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    if (work && owner) {
+      const shares = [{ accountId: owner.id, pct: 100 }];
+      const split = await prisma.revenueSplit.upsert({
+        where: { scope_scopeId_version: { scope: 'project', scopeId: work.id, version: 1 } },
+        create: { scope: 'project', scopeId: work.id, version: 1, shares },
+        update: {},
+      });
+      for (const s of SUPPORT_SUBSCRIPTIONS) {
+        const supporter = await prisma.account.findUnique({ where: { profileSlug: s.supporterSlug }, select: { id: true } });
+        const tier = SUPPORT_TIERS.find((t) => t.id === s.tierId);
+        if (!supporter || !tier) continue;
+        const startedAt = inDays(-s.startedDaysAgo);
+        const data = { supporterId: supporter.id, scope: 'project', scopeId: work.id, tierId: s.tierId, status: 'active', providerRef: `sub_seed_${s.id.slice(-4)}`, startedAt, currentPeriodEnd: inDays(30 - s.startedDaysAgo) };
+        await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
+        const earning = { kind: 'subscription', scope: 'project', scopeId: work.id, amountCents: tier.priceCents, currency: 'eur', earnedAt: startedAt, subscriptionId: s.id, splitId: split.id };
+        await prisma.earning.upsert({ where: { providerRef: `in_seed_${s.id.slice(-4)}` }, create: { providerRef: `in_seed_${s.id.slice(-4)}`, ...earning }, update: {} });
+      }
+    }
+  }
+
   // DR-9: pre-active chapter/illustration Reaction fixtures — upsert on the model's own unique key
   // so reseeding never accumulates duplicates.
   for (const r of REACTIONS) {
@@ -1499,6 +1577,22 @@ async function seedEditorAccounts() {
     await prisma.editorVerificationRequest.create({
       data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },
     });
+  }
+
+  // PE-2 radar: the verified house declares its editorial line (its profile tags), and a few seed
+  // creators gain readers 40 and 5 days ago so « abonnés » and « croissance » read like a real month.
+  const tsubaki = await prisma.account.findUnique({ where: { email: 'maison.tsubaki@seed.encre-et-plume.local' }, select: { id: true } });
+  if (tsubaki) await prisma.profile.upsert({ where: { accountId: tsubaki.id }, create: { accountId: tsubaki.id, tags: ['Seinen', 'Josei', 'Fantastique'] }, update: { tags: ['Seinen', 'Josei', 'Fantastique'] } });
+  const day = 86_400_000;
+  const gains = [
+    ['dr1-yuki-moreau', ['mc1-theo-m', 'mc1-lea-b'], 40],
+    ['dr1-yuki-moreau', ['mc1-hugo-d'], 5],
+    ['dr1-camille-roux', ['mc1-theo-m'], 40],
+  ];
+  for (const [creatorSlug, followerSlugs, ago] of gains) {
+    const creator = await prisma.account.findUnique({ where: { profileSlug: creatorSlug }, select: { id: true } });
+    const followers = await prisma.account.findMany({ where: { profileSlug: { in: followerSlugs } }, select: { id: true } });
+    if (creator) await prisma.follow.createMany({ data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id, createdAt: new Date(Date.now() - ago * day) })), skipDuplicates: true });
   }
 }
 

@@ -53,8 +53,8 @@ export class ReaderService {
       await this.ageGate.assertMayView18Plus(accountId, client?.identityDegraded);
     }
 
-    // B7: premium chapters are locked for everyone until an access/subscription system exists.
-    assertChapterUnlocked(chapter, accountId);
+    // MR-1: one premium decision (reader + comments): an active supporter of the work reads it.
+    await assertChapterUnlocked(this.prisma, chapter, accountId);
 
     // B8 side effect: bump the denormalized read counter once per accessible open (FE fetches
     // pages once per chapter open, paginates client-side — one bump per open, not per page).

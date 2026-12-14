@@ -52,7 +52,7 @@ export class CommentsService {
   ): Promise<CommentsResponse> {
     const target = await findCommentTarget(this.prisma, q.targetType, q.targetId);
     if (!target) throw new NotFoundException('Ce contenu est introuvable.');
-    await assertMayAccessTarget(target, this.ageGate, viewerId, identityDegraded);
+    await assertMayAccessTarget(this.prisma, target, this.ageGate, viewerId, identityDegraded);
 
     const hiddenAuthors = viewerId ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
     // Authors in a block pair, muted, or erased (F-14 tombstones at once, erasure is async) are never shown.
@@ -102,7 +102,7 @@ export class CommentsService {
     if (!body) throw new BadRequestException('Le commentaire ne peut pas être vide.');
     const target = await findCommentTarget(this.prisma, dto.targetType, dto.targetId);
     if (!target) throw new NotFoundException('Ce contenu est introuvable.');
-    await assertMayAccessTarget(target, this.ageGate, authorId, identityDegraded);
+    await assertMayAccessTarget(this.prisma, target, this.ageGate, authorId, identityDegraded);
     if (!target.allowComments) throw new ForbiddenException('Les commentaires sont désactivés pour ce chapitre.');
 
     let parentAuthorId: string | null = null;
@@ -134,7 +134,7 @@ export class CommentsService {
     if (!c || !target || (await this.blocks.isBlockedPair(accountId, c.authorId))) {
       throw new NotFoundException('Commentaire introuvable.');
     }
-    await assertMayAccessTarget(target, this.ageGate, accountId);
+    await assertMayAccessTarget(this.prisma, target, this.ageGate, accountId);
     // The heart row and the counter move together, and only when the row really changed (idempotent).
     return this.prisma.$transaction(async (tx) => {
       const { count } = on

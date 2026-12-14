@@ -1,12 +1,21 @@
 import { ForbiddenException } from '@nestjs/common';
+import { isActiveSupporter, type EntitlementDb } from '../payments/entitlement';
+
+/** May this viewer read the premium chapters of this work? (MR-1: an active supporter of the work.) */
+export async function mayReadPremium(db: EntitlementDb, workId: string, viewerId?: string): Promise<boolean> {
+  return !!viewerId && isActiveSupporter(db, viewerId, 'project', workId);
+}
 
 /**
- * Who may read a chapter, beyond publication. One decision for the reader and for the chapter's comments:
- * premium chapters are locked for everyone until an access/subscription system exists (B7); when the
- * money stream adds unlocking, this is the only place to change.
+ * Who may read a chapter, beyond publication. ONE decision for the reader, the chapter list and the
+ * chapter's comments: a premium chapter opens for an active supporter of its work, for no one else.
  */
-export function assertChapterUnlocked(chapter: { premium: boolean }, _viewerId?: string): void {
-  if (chapter.premium) {
-    throw new ForbiddenException({ statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' });
-  }
+export async function assertChapterUnlocked(
+  db: EntitlementDb,
+  chapter: { premium: boolean; workId: string | null },
+  viewerId?: string,
+): Promise<void> {
+  // Fails closed: a premium chapter whose work is unknown stays locked.
+  if (!chapter.premium || (chapter.workId && (await mayReadPremium(db, chapter.workId, viewerId)))) return;
+  throw new ForbiddenException({ statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' });
 }

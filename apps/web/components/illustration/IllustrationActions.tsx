@@ -162,6 +162,10 @@ export default function IllustrationActions({
               {!isOwner && recipient && (
                 <MenuItem onClick={() => { close(); if (account) setInviteOpen(true); else trigger(); }}>Proposer une collab</MenuItem>
               )}
+              {/* MR-1: support the artist directly (profile scope). */}
+              {!isOwner && artist.slug && (
+                <MenuItem onClick={() => { close(); router.push(`/soutenir/profil/${artist.slug}`); }}>Soutenir {firstName}</MenuItem>
+              )}
               {isOwner ? (
                 <>
                   <div style={menuSep} />

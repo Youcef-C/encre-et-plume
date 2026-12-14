@@ -24,6 +24,8 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   group_removed:    (n) => `Vous ne faites plus partie d'un groupe de ${n}`,
   // CS-2: mentioned via @name in a card comment (fallback when message override is absent)
   mention:          (n) => `${n} vous mentionne dans un commentaire`,
+  // MR-1: a new supporter (the server's message names the work and the tier)
+  support:          (n) => `${n} vous soutient`,
   contest:          ()  => 'Votre participation au concours a bien été reçue',
   // PUB-3: new review (fallback when the message override is absent)
   review:           (n) => `${n} a laissé un avis sur votre œuvre`,
@@ -53,6 +55,8 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   group_removed:    UserIcon,
   // CS-2: comment mention
   mention:          PenIcon,
+  // MR-1: new supporter (« ★ Soutenir »)
+  support:          StarIcon,
   contest:          StarIcon,
   review:           PenIcon,
   editor_verification: PenIcon,
@@ -82,6 +86,8 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   group_removed:    '/',
   // CS-2: mention lives in a project card — route to the projects surface (same as project_activity)
   mention:          '/projets',
+  // ponytail: MR-1 — no supporter roster yet (MR-4 « Abonnés du projet »); point there when it exists.
+  support:          '/notifications',
   contest:          '/concours',
   review:           '/notifications',
   editor_verification: '/espace-editeur',

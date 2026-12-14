@@ -46,6 +46,7 @@ export * from './salon.js';
 export * from './blocks.js';
 export * from './analytics.js';
 export * from './sitemap.js';
+export * from './subscriptions.js'; // MR-1
 export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';
@@ -54,5 +55,6 @@ export * from './contests.js';
 
 export * from './comments.js';
 export * from './editor-verification.js';
+export * from './talents.js';
 export * from './reviews.js';
 export * from './moderation.js';

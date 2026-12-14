@@ -61,6 +61,10 @@ export class WorksController {
     }
     const result = await this.worksService.getChapters(slug, clampPage(page));
     if (!result) throw new NotFoundException('Œuvre introuvable');
+    // MR-1: an active supporter reads premium chapters — unlocked on a COPY, never the cached payload.
+    if (req.accountId && result.items.some((c) => c.locked) && (await this.worksService.isSupporter(req.accountId, slug))) {
+      return { ...result, items: result.items.map((c) => ({ ...c, locked: false, lockReason: null })) };
+    }
     return result;
   }
 

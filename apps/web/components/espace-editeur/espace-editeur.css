@@ -116,3 +116,36 @@
     padding-right: 16px !important;
   }
 }
+
+/* PE-2 radar rows: identity, then a metrics strip that wraps under it on narrow screens. */
+.tr-row {
+  flex-wrap: wrap;
+}
+.tr-id {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.tr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 7px;
+}
+.tr-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  flex: 2 1 280px;
+}
+.tr-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}

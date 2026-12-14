@@ -24,6 +24,7 @@ import ResumeProgress from './ResumeProgress';
 import { dotAvatar } from './Sidebar';
 import FollowButton from '../FollowButton';
 import InviteModal from '../collab/InviteModal';
+import SupportChooser from '../soutien/SupportChooser';
 import { CREDIT_ROLE } from '../../lib/credits';
 import { ROLE_LABEL } from '../../lib/calls';
 import { RevokedBanner, isModerationStaff, useContentModeration } from '../moderation/ContentModeration';
@@ -87,6 +88,7 @@ export default function WorkHero({
   // creator (own work / solo) → keep the deferred stub.
   const [inviteOpen, setInviteOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const [supportOpen, setSupportOpen] = useState(false);
   const otherCreators = account ? work.team.filter((c) => c.id !== account.id) : [];
   const handleProposer = () => {
     if (!account || otherCreators.length === 0) {
@@ -238,7 +240,8 @@ export default function WorkHero({
                 )}
                 {save.active ? 'Dans ma liste' : 'Ma liste'}
               </button>
-              <button type="button" onClick={trigger} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
+              {/* MR-1: the drawn « Soutenir » chooser; sign-in is asked for there, before any payment. */}
+              <button type="button" onClick={() => setSupportOpen(true)} className="ep-oeuvre-ghost" style={{ padding: '12px 16px' }}>
                 Soutenir
               </button>
               <OverflowMenu
@@ -348,6 +351,7 @@ export default function WorkHero({
       </div>
 
       {shareOpen && <ShareModal targetType="work" targetId={work.id} account={account} onClose={() => setShareOpen(false)} />}
+      {supportOpen && <SupportChooser work={work} onClose={() => setSupportOpen(false)} />}
       {inviteOpen && (
         <InviteModal
           fromWork={{

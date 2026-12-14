@@ -25,6 +25,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     unsaveReaction: vi.fn(),
     getMyProjects: vi.fn(),
     createInvitation: vi.fn(),
+    getSupportTiers: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'w1', canEdit: false, mySubscription: null, tiers: [] }),
   };
 });
 
@@ -145,17 +146,19 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByText('MODÉRATION')).toBeInTheDocument();
   });
 
-  it('anonymous clicking a personal action ("Soutenir") redirects to /connexion', async () => {
+  it('MR-1: « Soutenir » opens the drawn chooser for everyone (sign-in comes before payment)', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
     await user.click(screen.getByRole('button', { name: 'Soutenir' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(await screen.findByRole('dialog', { name: `Soutenir ${work.title}` })).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it('authed clicking a personal action shows a "Bientôt disponible" affordance', async () => {
+  it('authed clicking a not-yet-built action shows a "Bientôt disponible" affordance', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={admin} />);
-    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+    await user.click(screen.getByRole('button', { name: "Plus d'actions sur l'œuvre" }));
+    await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
     expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
     expect(push).not.toHaveBeenCalled();
   });

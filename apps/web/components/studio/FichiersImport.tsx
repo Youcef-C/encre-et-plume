@@ -58,8 +58,8 @@ export default function FichiersImport({
   chapter: WorkspaceChapter | null;
   chapterPages: WorkspacePage[];
   meId: string | null;
-  /** A file landed — the parent refreshes its lists. */
-  onImported: () => void;
+  /** A file landed — the parent refreshes its lists (CS-19: `proposed` when the head did not move). */
+  onImported: (proposed: boolean) => void;
   onClose: () => void;
 }) {
   useScrollLock();
@@ -132,13 +132,12 @@ export default function FichiersImport({
         patch(row.file, { status: 'uploading', progress: 0, message: undefined });
         const mediaId = await uploadAssetFile(row.file, (progress) => patch(row.file, { progress }));
         patch(row.file, { status: 'processing' });
-        if (canReplace && replace && current) {
-          await addAssetVersion(slug, current.id, { mediaId, ...(notify ? { notifyGroup: true } : {}) });
-        } else {
-          await createProjectAsset(slug, { mediaId, filename: row.file.name, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
-        }
+        const item =
+          canReplace && replace && current
+            ? await addAssetVersion(slug, current.id, { mediaId, ...(notify ? { notifyGroup: true } : {}) })
+            : await createProjectAsset(slug, { mediaId, filename: row.file.name, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
         setRows((r) => r.filter((x) => x.file !== row.file));
-        onImported();
+        onImported(item?.proposedVersion != null);
       } catch (e) {
         const message = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : null;
         patch(row.file, { status: 'error', message: message || 'Échec de l’import. Réessayez.' });

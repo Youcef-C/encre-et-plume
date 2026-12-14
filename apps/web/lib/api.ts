@@ -829,6 +829,14 @@ export const setAssetActiveVersion = (assetId: string, version: number): Promise
 export const deleteAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}`, { method: 'DELETE' });
 
+// CS-19: a « Fusion » holder integrates a proposed version — it becomes the head. Idempotent.
+export const integrateAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}/integrate`, { method: 'POST' });
+
+// CS-19: a « Fusion » holder rejects (or the proposer withdraws) a proposed version — row + file deleted.
+export const rejectAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}/reject`, { method: 'POST' });
+
 export const linkAssetToPage = (assetId: string, body: LinkAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/link`, {
     method: 'POST',
@@ -1448,6 +1456,53 @@ export const updateManuscriptChapter = (
 export const duplicateChapter = (id: string): Promise<{ id: string }> =>
   request(`/chapters/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
 
+// ─── MR-1 · support tiers « Paliers & récompenses » + subscriptions ─────────────────────────────
+import type {
+  CreateSubscriptionRequest,
+  CreateSubscriptionResponse,
+  CreateFundingGoalRequest,
+  CreateSupportTierRequest,
+  FundingGoalsResponse,
+  UpdateFundingGoalRequest,
+  SupportScope,
+  SupportTiersResponse,
+  UpdateSupportTierRequest,
+} from '@encre-et-plume/shared';
+
+/** Public; signed in, it also says whether you own the scope and your own subscription on it. */
+export const getSupportTiers = (scope: SupportScope, id: string): Promise<SupportTiersResponse> =>
+  request(`/support/tiers?scope=${scope}&id=${encodeURIComponent(id)}`);
+
+/** Owner only. Every tier write answers the refreshed list. */
+export const createSupportTier = (body: CreateSupportTierRequest): Promise<SupportTiersResponse> =>
+  request('/support/tiers', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateSupportTier = (id: string, body: UpdateSupportTierRequest): Promise<SupportTiersResponse> =>
+  request(`/support/tiers/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const deleteSupportTier = (id: string): Promise<SupportTiersResponse> =>
+  request(`/support/tiers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** MR-2 funding goals. Public read; owner writes, each answering the refreshed list. */
+export const getFundingGoals = (scope: SupportScope, id: string): Promise<FundingGoalsResponse> =>
+  request(`/support/goals?scope=${scope}&id=${encodeURIComponent(id)}`);
+
+export const createFundingGoal = (body: CreateFundingGoalRequest): Promise<FundingGoalsResponse> =>
+  request('/support/goals', { method: 'POST', body: JSON.stringify(body) });
+
+export const updateFundingGoal = (id: string, body: UpdateFundingGoalRequest): Promise<FundingGoalsResponse> =>
+  request(`/support/goals/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+
+export const deleteFundingGoal = (id: string): Promise<FundingGoalsResponse> =>
+  request(`/support/goals/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** Starts a monthly subscription; the caller then goes to `checkoutUrl` (the provider's payment page). */
+export const createSubscription = (body: CreateSubscriptionRequest): Promise<CreateSubscriptionResponse> =>
+  request('/subscriptions', { method: 'POST', body: JSON.stringify(body) });
+
+/** The « paiement simulé » confirm of one checkout session — only exists while no payment provider key is configured. */
+export const paySimulated = (session: string): Promise<void> =>
+  request(`/payments/simulated/${encodeURIComponent(session)}/pay`, { method: 'POST' });
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────
@@ -1593,7 +1648,19 @@ export const heartComment = (id: string, on: boolean): Promise<CommentHeartRespo
   request<CommentHeartResponse>(`/comments/${id}/heart`, { method: on ? 'POST' : 'DELETE' });
 
 // ─── PE-1 editor space access ─────────────────────────────────────────────────
-import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto } from '@encre-et-plume/shared';
+import type { CreateEditorVerificationRequest, EditorAccessDto, EditorVerificationRequestDto, TalentsResponse } from '@encre-et-plume/shared';
+
+/** PE-2: the talent radar (verified editors only). */
+export const getTalents = (query: URLSearchParams): Promise<TalentsResponse> =>
+  request<TalentsResponse>(`/editeur/talents${query.toString() ? `?${query.toString()}` : ''}`);
+
+/** PE-3: the editor's private shortlist (same row shape and query as the radar). */
+export const getShortlist = (query: URLSearchParams): Promise<TalentsResponse> =>
+  request<TalentsResponse>(`/editeur/shortlist${query.toString() ? `?${query.toString()}` : ''}`);
+export const addToShortlist = (talentId: string): Promise<{ shortlisted: true }> =>
+  request<{ shortlisted: true }>('/editeur/shortlist', { method: 'POST', body: JSON.stringify({ talentId }) });
+export const removeFromShortlist = (talentId: string): Promise<void> =>
+  request<void>(`/editeur/shortlist/${talentId}`, { method: 'DELETE' });
 
 export const getEditorAccess = (): Promise<EditorAccessDto> => request<EditorAccessDto>('/editeur/access');
 

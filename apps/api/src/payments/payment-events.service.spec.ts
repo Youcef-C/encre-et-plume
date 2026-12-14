@@ -1,0 +1,101 @@
+import { BadRequestException } from '@nestjs/common';
+import { PaymentEventsService } from './payment-events.service';
+
+const EVENT = { id: 'evt_1', type: 'invoice.paid', created: 1, data: { object: {} } };
+
+function makeDeps() {
+  const prisma = {
+    paymentEvent: {
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      findUnique: jest.fn().mockResolvedValue({ processedAt: null }),
+    },
+  };
+  const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+  const provider = { verifyEvent: jest.fn().mockReturnValue(EVENT) };
+  return { prisma, queue, provider, service: new PaymentEventsService(prisma as never, queue as never, provider as never) };
+}
+
+describe('PaymentEventsService.ingest (the webhook path)', () => {
+  it('verifies the signature over the RAW body', async () => {
+    const { service, provider } = makeDeps();
+    const raw = Buffer.from(JSON.stringify(EVENT));
+    await service.ingest(raw, 't=1,v1=abc');
+    expect(provider.verifyEvent).toHaveBeenCalledWith(raw, 't=1,v1=abc');
+  });
+
+  it('a bad signature is a 400 and nothing is stored or enqueued', async () => {
+    const { service, provider, prisma, queue } = makeDeps();
+    provider.verifyEvent.mockImplementation(() => {
+      throw new Error('No signatures found matching the expected signature for payload');
+    });
+    await expect(service.ingest(Buffer.from('{}'), 'forged')).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.paymentEvent.createMany).not.toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a missing raw body is a 400 too', async () => {
+    const { service } = makeDeps();
+    await expect(service.ingest(undefined, 't=1,v1=abc')).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('stores the raw event deduped on its id, then enqueues it keyed on that id', async () => {
+    const { service, prisma, queue } = makeDeps();
+    await service.ingest(Buffer.from('{}'), 'sig');
+    expect(prisma.paymentEvent.createMany).toHaveBeenCalledWith({
+      data: [{ eventId: 'evt_1', type: 'invoice.paid', payload: EVENT }],
+      skipDuplicates: true,
+    });
+    expect(queue.enqueue).toHaveBeenCalledWith(
+      'stripe-events',
+      'invoice.paid',
+      { eventId: 'evt_1' },
+      { idempotencyKey: 'evt_1', attempts: 5, backoffMs: 2000 },
+    );
+  });
+
+  it('RGPD: customer contact data is dropped before the event is stored; the money fields stay', async () => {
+    const { service, prisma, provider } = makeDeps();
+    provider.verifyEvent.mockReturnValue({
+      id: 'evt_2',
+      type: 'invoice.paid',
+      created: 1,
+      data: {
+        object: {
+          id: 'in_2',
+          amount_paid: 1200,
+          customer: 'cus_1',
+          customer_email: 'fan@example.com',
+          customer_name: 'Théo Lambert',
+          customer_address: { city: 'Lyon' },
+          customer_phone: '+33600000000',
+          customer_shipping: { name: 'Théo' },
+          parent: { subscription_details: { subscription: 'sub_1', metadata: { subscriptionId: 's1', tierId: 't1' } } },
+        },
+      },
+    });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    const stored = prisma.paymentEvent.createMany.mock.calls[0][0].data[0].payload;
+    expect(JSON.stringify(stored)).not.toMatch(/fan@example\.com|Théo|Lyon|\+336/);
+    expect(stored.data.object).toEqual({
+      id: 'in_2',
+      amount_paid: 1200,
+      customer: 'cus_1',
+      parent: { subscription_details: { subscription: 'sub_1', metadata: { subscriptionId: 's1', tierId: 't1' } } },
+    });
+  });
+
+  it('a redelivery of a stored-but-unapplied event is enqueued again (the first enqueue may have failed)', async () => {
+    const { service, prisma, queue } = makeDeps();
+    prisma.paymentEvent.createMany.mockResolvedValue({ count: 0 }); // duplicate
+    await service.ingest(Buffer.from('{}'), 'sig');
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('a redelivery of an already-applied event is acknowledged without enqueueing', async () => {
+    const { service, prisma, queue } = makeDeps();
+    prisma.paymentEvent.createMany.mockResolvedValue({ count: 0 });
+    prisma.paymentEvent.findUnique.mockResolvedValue({ processedAt: new Date() });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+});

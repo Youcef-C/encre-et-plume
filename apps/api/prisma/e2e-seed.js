@@ -100,6 +100,11 @@ const SPECS = [
   // Round 2 (B8-R2): a third contact, connected to B, so the CS10-E15 probe can watch a promoted
   // CO-LEADER send a project invitation (the gate that used to 403 every non-owner).
   { key: 'CS10_C', email: 'qa_e2e_cs10_c@test.com', slug: 'e2e-cs10-c' }, // scenariste (B's contact)
+  // MR-1 « Paliers & récompenses » — a supporter of « Lames de Brume » (seed.js tiers, owner Camille
+  // Roux) and a creator editing their own profile tiers. The teardown sweeps their subscriptions and
+  // tiers with the accounts, so every run starts unsubscribed with no profile tier.
+  { key: 'MR1_FAN', email: 'qa_e2e_mr1_fan@test.com', slug: 'e2e-mr1-fan' },
+  { key: 'MR1_OWNER', email: 'qa_e2e_mr1_owner@test.com', slug: 'e2e-mr1-owner' },
 ];
 
 async function main() {
@@ -547,6 +552,42 @@ async function main() {
     });
     await prisma.notification.deleteMany({
       where: { recipientId: { in: [owner, collab] }, type: { in: ['project_activity', 'mention'] }, refId: project.id },
+    });
+  }
+
+  // ── CS-19 « Fusion des versions » fixture: OWN 2-member workspace ─────────────────────────────────
+  // Owner = CS12 scénariste (leader ⇒ « Fusion »); member = CS12 dessinateur with the default toggles
+  // (écriture + corrections, NO fusion), so every version they save is a proposal. cs19-version-merge
+  // .spec.ts drives the propose → integrate / reject flows and the forged-call probes. Hermetic: its
+  // files and pages are wiped first, and the member's permissions reset to the defaults.
+  {
+    const owner = accounts.CS12_OWNER.id;
+    const collab = accounts.CS12_COLLAB.id;
+    const workData = {
+      slug: 'e2e-cs19-fusion', title: 'E2E CS19 · Fusion', format: 'Manga', genre: 'Seinen',
+      themes: [], audienceRating: 'Tous publics', publishedAt: null,
+    };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: workData, update: workData });
+    const projectData = {
+      ownerId: owner, title: 'E2E CS19 · Fusion', kind: 'Manga', genre: 'Seinen', status: 'en cours',
+      slug: 'e2e-cs19-fusion', workId: work.id, visibility: 'prive',
+    };
+    const project = await prisma.project.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: projectData, update: projectData });
+    await prisma.asset.deleteMany({ where: { projectId: project.id } }); // versions + links cascade
+    await prisma.page.deleteMany({ where: { projectId: project.id } });
+    await prisma.chapter.deleteMany({ where: { workId: work.id } });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: owner } },
+      create: { workId: work.id, accountId: owner, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+      update: { groupRole: 'leader', sharePct: 100, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: collab } },
+      create: { workId: work.id, accountId: collab, role: 'dessinateur', order: 1, groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'] },
+      update: { groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.notification.deleteMany({
+      where: { recipientId: { in: [owner, collab] }, type: 'project_activity', refId: project.id },
     });
   }
 

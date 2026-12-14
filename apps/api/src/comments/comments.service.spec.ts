@@ -22,6 +22,7 @@ function make() {
   const prisma = {
     illustration: { findFirst: jest.fn().mockResolvedValue({ title: 'Aube', artistId: 'owner', genres: [] }) },
     chapter: { findFirst: jest.fn() },
+    subscription: { count: jest.fn().mockResolvedValue(0) }, // MR-1: premium access (chapter-access)
     work: { findFirst: jest.fn() },
     comment: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -135,6 +136,16 @@ describe('access gates (18+, premium, erased authors)', () => {
     await expect(svc.list('u1', { targetType: 'chapter', targetId: T })).rejects.toMatchObject({ response: { reason: 'premium' } });
     await expect(svc.create('u1', { targetType: 'chapter', targetId: T, body: 'x' })).rejects.toThrow(ForbiddenException);
     expect(prisma.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('MR-1: an active supporter of the work reads a premium chapter\'s comments (same decision as the reader)', async () => {
+    const { svc, prisma } = make();
+    prisma.chapter.findFirst.mockResolvedValue({ number: 1, allowComments: true, premium: true, workId: 'w1', work: { title: 'B', slug: 'b', audienceRating: 'Tout public', creators: [] } });
+    prisma.subscription.count.mockResolvedValue(1);
+    await expect(svc.list('u1', { targetType: 'chapter', targetId: T })).resolves.toBeDefined();
+    expect(prisma.subscription.count).toHaveBeenCalledWith({
+      where: { supporterId: 'u1', scope: 'project', scopeId: 'w1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } },
+    });
   });
 
   it('erased authors are filtered from the list, the total, parents and hearts', async () => {

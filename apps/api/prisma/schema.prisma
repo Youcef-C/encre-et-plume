@@ -46,6 +46,7 @@ enum NotifType {
   connection_accepted // MC-8: the recipient accepted the connection request
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
+  support // MR-1: someone started supporting your work / profile
   contest // PUB-7: your contest entry was received
   review // PUB-3: a new review on your work
   editor_verification // AD-3: decision on your editor-account verification
@@ -119,6 +120,7 @@ enum ConsentDocument {
 }
 
 model Account {
+  fundingGoals FundingGoal[] // MR-2 (profile scope)
   id                         String                    @id @default(uuid(7)) @db.Uuid
   displayName                String
   email                      String                    @unique
@@ -152,6 +154,8 @@ model Account {
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
+  shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                 @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
@@ -195,6 +199,7 @@ model Account {
   reportActions              ReportAction[]            @relation("ReportActionActor")
   moderationActions          ModerationAction[]        @relation("ModerationActionActor")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
+  subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -867,16 +872,23 @@ model Reaction {
   @@index([targetType, targetId, kind])
 }
 
+// MR-2: a goal belongs to EITHER a work (project scope) OR an account (profile scope); the CHECK in the
+// migration enforces exactly one. currentCents is legacy and unused: the current amount is the sum of
+// the scope's ACTIVE subscriptions' monthly prices, computed on read.
 model FundingGoal {
-  id           String @id @default(uuid(7)) @db.Uuid
-  workId       String @db.Uuid
-  work         Work   @relation(fields: [workId], references: [id])
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workId       String?  @db.Uuid
+  work         Work?    @relation(fields: [workId], references: [id], onDelete: Restrict)
+  accountId    String?  @db.Uuid
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
   title        String
-  currentCents Int    @default(0)
-  targetCents  Int
-  order        Int    @default(0)
+  description  String   @default("")
+  currentCents Int      @default(0)
+  targetCents  Int // monthly target, EUR cents
+  order        Int      @default(0)
 
   @@index([workId, order])
+  @@index([accountId, order])
 }
 
 enum ReviewStatus {
@@ -1429,17 +1441,25 @@ model AssetPageLink {
   @@index([pageId])
 }
 
+enum AssetVersionStatus {
+  proposee
+  integree
+}
+
 model AssetVersion {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  assetId   String   @db.Uuid
-  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  id        String             @id @default(uuid(7)) @db.Uuid
+  assetId   String             @db.Uuid
+  asset     Asset              @relation(fields: [assetId], references: [id], onDelete: Cascade)
   version   Int
-  mediaId   String   @db.Uuid
+  mediaId   String             @db.Uuid
   size      Int
   note      String?
-  authorId  String   @db.Uuid
-  author    Account  @relation("AssetVersionAuthor", fields: [authorId], references: [id])
-  createdAt DateTime @default(now())
+  authorId  String             @db.Uuid
+  author    Account            @relation("AssetVersionAuthor", fields: [authorId], references: [id])
+  createdAt DateTime           @default(now())
+  // CS-19 « Fusion des versions »: a member without « Fusion » PROPOSES a version (the head does not
+  // move) until a Fusion holder integrates or rejects it. The head (Asset.currentVersion) is always integree.
+  status    AssetVersionStatus @default(integree)
 
   @@unique([assetId, version]) // linear chain, no branching
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
@@ -1663,6 +1683,97 @@ model GroupEvent {
   @@index([subjectId])
 }
 
+// ── MR-1: support tiers, subscriptions, the payments seam, the earnings ledger ──
+// Scopes are polymorphic (no FK on scopeId): 'project' → Work.id (the œuvre a project publishes),
+// 'profile' → Account.id (support a creator directly).
+
+model SupportTier {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  scope         String // 'project' | 'profile'
+  scopeId       String         @db.Uuid
+  name          String
+  priceCents    Int // monthly, EUR, > 0
+  perks         String[]       @default([]) // « récompenses », in order
+  popular       Boolean        @default(false) // « POPULAIRE » (at most one per scope, service-enforced)
+  order         Int            @default(0)
+  // Soft delete: subscriptions (and the earnings behind them) keep pointing at the tier they paid for.
+  deletedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  subscriptions Subscription[]
+
+  @@index([scope, scopeId, order])
+}
+
+model Subscription {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  supporterId      String      @db.Uuid
+  supporter        Account     @relation(fields: [supporterId], references: [id])
+  scope            String // 'project' | 'profile'
+  scopeId          String      @db.Uuid
+  tierId           String      @db.Uuid
+  tier             SupportTier @relation(fields: [tierId], references: [id])
+  status           String      @default("pending") // pending (checkout open) | active; MR-4 adds the rest
+  providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
+  checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
+  startedAt        DateTime?
+  currentPeriodEnd DateTime?
+  createdAt        DateTime    @default(now())
+  earnings         Earning[]
+
+  // + partial unique indexes (migration SQL): one ACTIVE and one PENDING subscription per supporter and scope.
+  @@index([supporterId, scope, scopeId])
+  @@index([tierId, status])
+  @@index([scope, scopeId, status])
+}
+
+// Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction
+// + idempotent »). The webhook stores the row and enqueues; the worker sets processedAt inside the same
+// transaction as the money write, so an event is applied exactly once.
+model PaymentEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  eventId     String    @unique // provider event.id
+  type        String
+  payload     Json // the verified event as received
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime? // null = stored + enqueued, not applied yet
+}
+
+// CS-10 « Revenue is attributed when EARNED »: append-only versions of who shares a scope's revenue.
+// Never updated or deleted; every Earning points at the version in force when it was earned.
+model RevenueSplit {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  scope     String // 'project' | 'profile'
+  scopeId   String    @db.Uuid
+  version   Int
+  shares    Json // [{ accountId, pct }], Σ pct = 100
+  createdAt DateTime  @default(now())
+  earnings  Earning[]
+
+  @@unique([scope, scopeId, version])
+}
+
+// The earnings ledger: one row per amount actually received. MR-5 reads it, MR-6 settles it against
+// `split` (the version recorded here), never against the live split.
+model Earning {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  kind           String // 'subscription' (MR-3 adds 'donation')
+  scope          String
+  scopeId        String        @db.Uuid
+  amountCents    Int // gross
+  currency       String        @default("eur")
+  earnedAt       DateTime // when the provider took the payment
+  providerRef    String        @unique // provider invoice / charge id: one earning per charge
+  subscriptionId String?       @db.Uuid
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  splitId        String        @db.Uuid
+  split          RevenueSplit  @relation(fields: [splitId], references: [id])
+  createdAt      DateTime      @default(now())
+
+  @@index([scope, scopeId, earnedAt])
+  @@index([subscriptionId])
+  @@index([splitId])
+}
+
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───
 model RoleChangeAudit {
   id        String   @id @default(uuid(7)) @db.Uuid
@@ -1845,4 +1956,19 @@ model EditorVerificationRequest {
   @@index([accountId, createdAt])
   @@index([status, createdAt]) // AD-3 queue listing
   @@index([decidedById])
+}
+
+// ── PE-3: an editor's private talent shortlist ───────────────────────────────
+// There is no editor-house entity yet (PE-1 verifies the account, not an org), so the shortlist belongs to
+// the editor account. Never exposed to the talent. Add is idempotent (unique pair); remove deletes the row.
+model ShortlistEntry {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  editorId String   @db.Uuid
+  editor   Account  @relation("ShortlistEditor", fields: [editorId], references: [id], onDelete: Cascade)
+  talentId String   @db.Uuid
+  talent   Account  @relation("ShortlistTalent", fields: [talentId], references: [id], onDelete: Cascade)
+  addedAt  DateTime @default(now())
+
+  @@unique([editorId, talentId])
+  @@index([talentId])
 }

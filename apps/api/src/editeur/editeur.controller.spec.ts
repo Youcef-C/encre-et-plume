@@ -15,4 +15,14 @@ describe('EditeurController guard stack', () => {
     expect(r.getAllAndOverride(ROLES_KEY, [proto.access, EditeurController])).toEqual([]);
     expect(r.getAllAndOverride(ROLES_KEY, [proto.request, EditeurController])).toEqual([]);
   });
+
+  it('the talent radar keeps the verified-editor default (no opt-out)', () => {
+    expect(r.getAllAndOverride(ROLES_KEY, [proto.talentRadar, EditeurController])).toEqual(['editor']);
+  });
+
+  it('the shortlist routes keep the verified-editor default (no opt-out)', () => {
+    for (const h of [proto.shortlist, proto.addShortlist, proto.removeShortlist]) {
+      expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
+    }
+  });
 });

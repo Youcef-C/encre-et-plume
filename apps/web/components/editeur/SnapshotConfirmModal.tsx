@@ -14,6 +14,7 @@ import { useScrollLock } from '../../lib/useScrollLock';
 
 export default function SnapshotConfirmModal({
   version,
+  propose = false,
   previewText,
   snapping,
   onConfirm,
@@ -23,12 +24,15 @@ export default function SnapshotConfirmModal({
    *  not-yet-materialized card: the modal announces « v1 » (first version) and hides the note field
    *  (v1 is cut by the save itself, which carries no note). */
   version: number;
+  /** CS-19 — no « Fusion »: the version is a proposal a Fusion holder integrates or rejects. */
+  propose?: boolean;
   previewText: string;
   snapping: boolean;
   onConfirm: (note?: string) => void;
   onCancel: () => void;
 }) {
   useScrollLock();
+  const title = propose ? 'Proposer une nouvelle version' : 'Enregistrer une nouvelle version';
   const [note, setNote] = useState('');
   const cancelRef = useRef<HTMLButtonElement>(null);
 
@@ -50,7 +54,7 @@ export default function SnapshotConfirmModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Enregistrer une nouvelle version"
+        aria-label={title}
         onKeyDown={(e) => {
           if (e.key === 'Escape') {
             e.stopPropagation();
@@ -60,8 +64,13 @@ export default function SnapshotConfirmModal({
         style={{ width: 520, maxWidth: '100%', background: 'var(--card)', border: '1px solid var(--line)', borderRadius: 4, padding: 20, boxSizing: 'border-box' }}
       >
         <div style={{ fontFamily: 'var(--font-display)', fontSize: 18, textTransform: 'uppercase', marginBottom: 4 }}>
-          Enregistrer une nouvelle version
+          {title}
         </div>
+        {propose && (
+          <p style={{ fontSize: 12, color: 'var(--ink2)', margin: '0 0 10px', lineHeight: 1.5 }}>
+            Elle restera en attente jusqu’à ce qu’une personne responsable du projet l’intègre.
+          </p>
+        )}
         <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink2)', fontFamily: 'var(--font-mono, monospace)', marginBottom: 10 }}>
           {version === 0 ? 'v1' : `v${version} → v${version + 1}`}
         </div>
@@ -95,7 +104,7 @@ export default function SnapshotConfirmModal({
             className="ep-btn-success"
             style={{ padding: '9px 16px', minHeight: 40 }}
           >
-            {snapping ? 'Enregistrement…' : 'Enregistrer'}
+            {snapping ? 'Enregistrement…' : propose ? 'Proposer' : 'Enregistrer'}
           </button>
         </div>
       </div>

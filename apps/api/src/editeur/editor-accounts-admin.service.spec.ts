@@ -12,7 +12,7 @@ const row = (over = {}) => ({
 function build() {
   const tx = {
     editorVerificationRequest: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ accountId: 'a1' }) },
-    account: { update: jest.fn().mockResolvedValue({}) },
+    account: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
   const prisma = {
     editorVerificationRequest: {
@@ -48,7 +48,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
       where: { id: 'r1', status: 'pending' },
       data: expect.objectContaining({ status: 'approved', decidedById: 'admin-1', decidedAt: expect.any(Date) }),
     });
-    expect(tx.account.update).toHaveBeenCalledWith({ where: { id: 'a1' }, data: { verified: true } });
+    expect(tx.account.updateMany).toHaveBeenCalledWith({ where: { id: 'a1', role: 'editor', deletedAt: null }, data: { verified: true } });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a1', type: 'editor_verification' }));
   });
 
@@ -61,7 +61,7 @@ describe('EditorAccountsAdminService (AD-3)', () => {
       where: { id: 'r1', status: 'pending' },
       data: expect.objectContaining({ status: 'rejected', decisionNote: 'Site introuvable' }),
     });
-    expect(tx.account.update).not.toHaveBeenCalled();
+    expect(tx.account.updateMany).not.toHaveBeenCalled();
     expect(notifications.create.mock.calls[0][0].message).toContain('Site introuvable');
   });
 
@@ -69,10 +69,20 @@ describe('EditorAccountsAdminService (AD-3)', () => {
     const { service, tx, prisma, notifications } = build();
     tx.editorVerificationRequest.updateMany.mockResolvedValue({ count: 0 });
     await expect(service.decide('r1', 'admin-1', { decision: 'verify' })).rejects.toThrow(ConflictException);
-    expect(tx.account.update).not.toHaveBeenCalled();
+    expect(tx.account.updateMany).not.toHaveBeenCalled();
     expect(notifications.create).not.toHaveBeenCalled();
     prisma.editorVerificationRequest.findUnique.mockResolvedValue(null);
     await expect(service.decide('nope', 'admin-1', { decision: 'verify' })).rejects.toThrow(NotFoundException);
+  });
+
+  it('verify only touches a live editor account; otherwise 409 and no notification', async () => {
+    const { service, tx, notifications } = build();
+    await service.decide('r1', 'admin-1', { decision: 'verify' });
+    expect(tx.account.updateMany).toHaveBeenCalledWith({ where: { id: 'a1', role: 'editor', deletedAt: null }, data: { verified: true } });
+    tx.account.updateMany.mockResolvedValue({ count: 0 });
+    notifications.create.mockClear();
+    await expect(service.decide('r1', 'admin-1', { decision: 'verify' })).rejects.toThrow(ConflictException);
+    expect(notifications.create).not.toHaveBeenCalled();
   });
 
   it('a failing notification never undoes the decision', async () => {

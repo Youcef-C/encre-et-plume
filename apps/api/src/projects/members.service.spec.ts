@@ -82,6 +82,11 @@ describe('MembersService', () => {
         createMany: jest.fn().mockResolvedValue({ count: 1 }),
         findMany: jest.fn().mockResolvedValue([]),
       },
+      // MR-1: every split write versions the split (before + after) in its own transaction.
+      revenueSplit: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(({ data }: { data: { version: number } }) => Promise.resolve({ id: `split-v${data.version}`, ...data })),
+      },
       // R2-1c: revoke evicts the member from the project's Discussion thread in the same transaction.
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       conversationParticipant: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
@@ -498,6 +503,30 @@ describe('MembersService', () => {
       });
     });
 
+    it('MR-1: a removal pins the split it ends (the removed member keeps what was earned under it) and versions the new one', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
+      prisma.workCreator.findMany
+        .mockResolvedValueOnce([
+          { accountId: 'acc-me', sharePct: 60 },
+          { accountId: 'acc-yuki', sharePct: 40 },
+        ]) // before
+        .mockResolvedValueOnce([{ accountId: 'acc-me', sharePct: 100 }]); // after
+      prisma.revenueSplit.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        id: 'split-v1',
+        version: 1,
+        shares: [
+          { accountId: 'acc-me', pct: 60 },
+          { accountId: 'acc-yuki', pct: 40 },
+        ],
+      });
+      await service.revokeMember('acc-me', 'wc-yuki');
+      expect(prisma.revenueSplit.create.mock.calls.map((c: [{ data: { version: number } }]) => c[0].data.version)).toEqual([1, 2]);
+      expect(prisma.revenueSplit.create).toHaveBeenLastCalledWith({
+        data: { scope: 'project', scopeId: 'work-1', version: 2, shares: [{ accountId: 'acc-me', pct: 100 }] },
+      });
+    });
+
     it('records the removal in the group history — what they held, by whom', async () => {
       setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
       await service.revokeMember('acc-me', 'wc-yuki');
@@ -756,6 +785,38 @@ describe('MembersService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
+    it('MR-1: pins the split in force before the change and versions the new one after, in the same transaction', async () => {
+      prisma.workCreator.findMany
+        .mockResolvedValueOnce([
+          { id: 'wc-owner', accountId: 'acc-me', sharePct: 100 },
+          { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 0 },
+        ]) // validation
+        .mockResolvedValueOnce([{ accountId: 'acc-me', sharePct: 100 }]) // before
+        .mockResolvedValueOnce([
+          { accountId: 'acc-me', sharePct: 60 },
+          { accountId: 'acc-yuki', sharePct: 40 },
+        ]); // after
+      prisma.revenueSplit.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'split-v1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] });
+      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
+        shares: [
+          { memberId: 'wc-owner', pct: 60 },
+          { memberId: 'wc-yuki', pct: 40 },
+        ],
+      });
+      expect(prisma.revenueSplit.create.mock.calls.map((c: [{ data: { version: number; shares: unknown } }]) => c[0].data)).toEqual([
+        { scope: 'project', scopeId: 'work-1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] },
+        {
+          scope: 'project',
+          scopeId: 'work-1',
+          version: 2,
+          shares: [
+            { accountId: 'acc-me', pct: 60 },
+            { accountId: 'acc-yuki', pct: 40 },
+          ],
+        },
+      ]);
+    });
+
     // T-API-8 (N3) — validation and writes must see ONE snapshot.
     it('re-reads the member set INSIDE the transaction (not from the pre-transaction load)', async () => {
       const seen: string[] = [];
@@ -775,6 +836,13 @@ describe('MembersService', () => {
               return Promise.resolve({});
             }),
           },
+          revenueSplit: {
+            findFirst: jest.fn().mockResolvedValue(null),
+            create: jest.fn().mockImplementation(() => {
+              seen.push('split-version');
+              return Promise.resolve({ id: 'v', version: 1, shares: [] });
+            }),
+          },
         });
       });
       await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
@@ -783,7 +851,8 @@ describe('MembersService', () => {
           { memberId: 'wc-yuki', pct: 40 },
         ],
       });
-      expect(seen).toEqual(['tx-open', 'member-set-read', 'write', 'write']);
+      // validation read, then the split in force is pinned (MR-1), the writes, and the new split versioned.
+      expect(seen).toEqual(['tx-open', 'member-set-read', 'member-set-read', 'split-version', 'write', 'write', 'member-set-read', 'split-version']);
     });
 
     it('400s (French) when a member was revoked mid-flight — never a raw P2025/500', async () => {

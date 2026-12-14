@@ -4,9 +4,11 @@
 // « Détails », then (ShareReportBox) « Avertissements ». Funding goals are real data the redesign
 // does not draw — kept as one more surface card in the same idiom. One file for the small,
 // always-co-rendered sections (ponytail). The creative team moved to the hero credits.
-import type { FundingGoalDto, AccountSummary } from '@encre-et-plume/shared';
-import { usePersonalAction } from '../../lib/usePersonalAction';
+import { useEffect, useState } from 'react';
+import type { FundingGoalDto } from '@encre-et-plume/shared';
+import { getSupportTiers } from '../../lib/api';
 import { sinceLabel, formatEuros } from '../../lib/work';
+import SupportChooser from '../soutien/SupportChooser';
 
 export const asideCard: React.CSSProperties = { background: 'var(--surface)', borderRadius: 4, padding: 17 };
 export const asideEyebrow: React.CSSProperties = {
@@ -52,11 +54,21 @@ export function DetailsSidebar({ format, publishedAt }: { format: string; publis
   );
 }
 
-export function SupportCard({ account }: { account: AccountSummary | null }) {
-  const { trigger, notice } = usePersonalAction(account);
+export function SupportCard({ work }: { work: { id: string; slug: string; title: string } }) {
+  // MR-1: the drawn « 3 € / mois » is the cheapest REAL tier; no tier (or the lookup failing) → « Soutenir ».
+  const [from, setFrom] = useState<number | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getSupportTiers('project', work.id)
+      .then((p) => live && p.tiers.length > 0 && setFrom(Math.min(...p.tiers.map((t) => t.priceCents))))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [work.id]);
 
   return (
-    // id: the reader paywall's « Soutenir » deep-links here (/oeuvre/<slug>#soutenir).
     <div
       id="soutenir"
       // Near-black in both redesign frames → the bar tokens, never --ink (which turns light in dark).
@@ -66,14 +78,11 @@ export function SupportCard({ account }: { account: AccountSummary | null }) {
       <div style={{ fontSize: 12, lineHeight: 1.5, color: 'color-mix(in srgb, var(--bar-text) 70%, var(--bar))' }}>
         Débloqués grâce à vos soutiens : les chapitres 7 jours avant, et les planches de travail.
       </div>
-      <button type="button" onClick={trigger} className="ep-btn-primary ep-oeuvre-tap" style={{ width: '100%', fontSize: 12, padding: 9 }}>
-        3 € / mois
+      {/* Opens the drawn « Soutenir » chooser (sign-in is asked for there, before any payment). */}
+      <button type="button" onClick={() => setOpen(true)} className="ep-btn-primary ep-oeuvre-tap" style={{ width: '100%', fontSize: 12, padding: 9 }}>
+        {from === null ? 'Soutenir' : `${formatEuros(from)} € / mois`}
       </button>
-      {notice && (
-        <p role="status" style={{ margin: 0, fontSize: 12, fontWeight: 700, textAlign: 'center' }}>
-          Bientôt disponible
-        </p>
-      )}
+      {open && <SupportChooser work={work} onClose={() => setOpen(false)} />}
     </div>
   );
 }

@@ -33,6 +33,7 @@ const BUCKET_BY_TYPE: Partial<Record<NotifType, NotifBucket>> = {
   message: 'messages',
   like: 'reactions',
   comment: 'reactions',
+  support: 'reactions', // MR-1: a new supporter
 };
 const bucketOf = (t: NotifType): NotifBucket => BUCKET_BY_TYPE[t] ?? 'system';
 

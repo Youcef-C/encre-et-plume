@@ -58,6 +58,7 @@ describe('WorksService', () => {
     work: { findFirst: jest.Mock; update: jest.Mock };
     chapter: { findMany: jest.Mock; count: jest.Mock };
     planche: { findMany: jest.Mock; count: jest.Mock };
+    subscription?: { count: jest.Mock; groupBy?: jest.Mock };
     review: { aggregate: jest.Mock };
     moderationAction: { findMany: jest.Mock };
   };
@@ -183,19 +184,22 @@ describe('WorksService', () => {
       prisma.work.findFirst.mockResolvedValue(
         WORK_ROW({
           fundingGoals: [
-            { id: 'fg1', title: 'Impression', currentCents: 5000, targetCents: 10000, order: 0 },
-            { id: 'fg2', title: 'Surprogress', currentCents: 20000, targetCents: 10000, order: 1 },
-            { id: 'fg3', title: 'Zero target', currentCents: 100, targetCents: 0, order: 2 },
+            { id: 'fg1', title: 'Impression', description: 'Papier', targetCents: 10000, order: 0 },
+            { id: 'fg2', title: 'Surprogress', description: '', targetCents: 2500, order: 1 },
+            { id: 'fg3', title: 'Zero target', description: '', targetCents: 0, order: 2 },
           ],
         }),
       );
+      // MR-2: current = 2 active subscribers on a 25 € tier, from the subscriptions, not a stored figure.
+      prisma.subscription = { count: jest.fn(), groupBy: jest.fn().mockResolvedValue([{ tierId: "t1", _count: { _all: 2 } }]) };
+      (prisma as never as { supportTier: unknown }).supportTier = { findMany: jest.fn().mockResolvedValue([{ id: 't1', priceCents: 2500 }]) };
 
       const result = await service.getWork('lames-de-brume');
 
       expect(result?.fundingGoals).toEqual([
-        { id: 'fg1', title: 'Impression', currentCents: 5000, targetCents: 10000, pct: 50 },
-        { id: 'fg2', title: 'Surprogress', currentCents: 20000, targetCents: 10000, pct: 100 },
-        { id: 'fg3', title: 'Zero target', currentCents: 100, targetCents: 0, pct: 0 },
+        { id: 'fg1', title: 'Impression', description: 'Papier', currentCents: 5000, targetCents: 10000, pct: 50 },
+        { id: 'fg2', title: 'Surprogress', description: '', currentCents: 5000, targetCents: 2500, pct: 100 },
+        { id: 'fg3', title: 'Zero target', description: '', currentCents: 5000, targetCents: 0, pct: 0 },
       ]);
     });
 
@@ -457,6 +461,24 @@ describe('WorksService', () => {
         select: { audienceRating: true },
       });
       expect(result).toBe('18+');
+    });
+  });
+
+  describe('isSupporter (MR-1)', () => {
+    it('true only for an ACTIVE project-scope subscription on this work', async () => {
+      prisma.subscription = { count: jest.fn().mockResolvedValue(1) };
+      prisma.work.findFirst.mockResolvedValue({ id: 'w1' });
+
+      await expect(service.isSupporter('acc-fan', 'lames-de-brume')).resolves.toBe(true);
+      expect(prisma.subscription.count).toHaveBeenCalledWith({
+        where: { supporterId: 'acc-fan', scope: 'project', scopeId: 'w1', status: 'active', currentPeriodEnd: { gt: expect.any(Date) } },
+      });
+
+      prisma.subscription.count.mockResolvedValue(0);
+      await expect(service.isSupporter('acc-x', 'lames-de-brume')).resolves.toBe(false);
+
+      prisma.work.findFirst.mockResolvedValue(null);
+      await expect(service.isSupporter('acc-fan', 'inconnu')).resolves.toBe(false);
     });
   });
 });

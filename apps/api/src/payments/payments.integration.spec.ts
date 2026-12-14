@@ -1,0 +1,172 @@
+/**
+ * MR-1 money path against a REAL Postgres: a mocked Prisma cannot prove that two concurrent deliveries
+ * of one event write one earning (the row claim), that the partial unique index holds, or that an earning
+ * keeps the split version it was earned under after the group changes.
+ *
+ * Skips when the database is unreachable (same gate as scenario-compaction.integration.spec.ts). Run it
+ * with the dev stack up and DIRECT_DATABASE_URL pointing at the project's Postgres.
+ */
+import { randomUUID } from 'node:crypto';
+import { PrismaClient } from '@prisma/client';
+import { StripeEventsProcessor } from '../queue/processors/stripe-events.processor';
+import { PaymentEventsService } from './payment-events.service';
+import { createPaymentProvider } from './payment-provider';
+import { snapshotSplit } from './ledger';
+import { MembersService } from '../projects/members.service';
+
+process.env['DATABASE_URL'] =
+  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
+
+const prisma = new PrismaClient();
+let dbAvailable = false;
+const tag = randomUUID().slice(0, 8);
+const ids = { owner: '', coauthor: '', fan: '', work: '', project: '', tier: '', sub: '', coauthorRow: '', ownerRow: '' };
+const eventIds: string[] = [];
+
+const notifications = { create: jest.fn().mockResolvedValue({}) };
+const processor = new StripeEventsProcessor(prisma as never, notifications as never);
+const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
+const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+const ingestion = new PaymentEventsService(prisma as never, queue as never, provider);
+
+function invoicePaid(invoiceId: string, amount: number, created = Math.floor(Date.now() / 1000)) {
+  const id = `evt_it_${randomUUID()}`;
+  eventIds.push(id);
+  return {
+    id,
+    object: 'event',
+    type: 'invoice.paid',
+    created,
+    data: {
+      object: {
+        id: invoiceId,
+        amount_paid: amount,
+        currency: 'eur',
+        parent: { subscription_details: { subscription: `sub_it_${tag}`, metadata: { subscriptionId: ids.sub, tierId: ids.tier } } },
+        lines: { data: [{ period: { end: Math.floor(Date.now() / 1000) + 2_592_000 } }] },
+      },
+    },
+  };
+}
+
+/** Through the real webhook path (signature, raw store, dedupe) — the queue is the only stand-in. */
+async function deliver(event: object) {
+  const payload = JSON.stringify(event);
+  await ingestion.ingest(Buffer.from(payload), provider.signEvent(payload));
+}
+
+beforeAll(async () => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    dbAvailable = true;
+  } catch {
+    console.warn('payments.integration: database unreachable — skipping');
+    return;
+  }
+  const account = (name: string) =>
+    prisma.account.create({ data: { displayName: name, email: `mr1-${name}-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr1-${name}-${tag}` } });
+  const [owner, coauthor, fan] = await Promise.all([account('owner'), account('coauthor'), account('fan')]);
+  const work = await prisma.work.create({ data: { slug: `mr1-${tag}`, title: 'MR-1', genre: 'Seinen', publishedAt: new Date() } });
+  const project = await prisma.project.create({ data: { ownerId: owner.id, title: 'MR-1', slug: `mr1-${tag}`, workId: work.id } });
+  const ownerRow = await prisma.workCreator.create({ data: { workId: work.id, accountId: owner.id, role: 'scenariste', groupRole: 'leader', sharePct: 60 } });
+  const coauthorRow = await prisma.workCreator.create({ data: { workId: work.id, accountId: coauthor.id, role: 'dessinateur', order: 1, sharePct: 40 } });
+  const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: work.id, name: 'Mécène', priceCents: 1200 } });
+  const sub = await prisma.subscription.create({ data: { supporterId: fan.id, scope: 'project', scopeId: work.id, tierId: tier.id } });
+  // What projects.service create does in its transaction: version 1 of the split (60 / 40 here).
+  await snapshotSplit(prisma as never, 'project', work.id);
+  Object.assign(ids, {
+    owner: owner.id,
+    coauthor: coauthor.id,
+    fan: fan.id,
+    work: work.id,
+    project: project.id,
+    tier: tier.id,
+    sub: sub.id,
+    ownerRow: ownerRow.id,
+    coauthorRow: coauthorRow.id,
+  });
+});
+
+afterAll(async () => {
+  if (dbAvailable && ids.work) {
+    await prisma.earning.deleteMany({ where: { scopeId: ids.work } });
+    await prisma.revenueSplit.deleteMany({ where: { scopeId: ids.work } });
+    await prisma.paymentEvent.deleteMany({ where: { eventId: { in: eventIds } } });
+    await prisma.subscription.deleteMany({ where: { scopeId: ids.work } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: ids.work } });
+    await prisma.workCreator.deleteMany({ where: { workId: ids.work } });
+    await prisma.project.delete({ where: { id: ids.project } }).catch(() => undefined);
+    await prisma.work.delete({ where: { id: ids.work } }).catch(() => undefined);
+    await prisma.account.deleteMany({ where: { id: { in: [ids.owner, ids.coauthor, ids.fan] } } });
+  }
+  await prisma.$disconnect();
+});
+
+describe('MR-1 money path (real Postgres)', () => {
+  it('a duplicate webhook, delivered twice and processed concurrently, writes ONE earning', async () => {
+    if (!dbAvailable) return;
+    const event = invoicePaid(`in_it_1_${tag}`, 1200);
+    await deliver(event);
+    await deliver(event); // provider redelivery
+
+    expect(await prisma.paymentEvent.count({ where: { eventId: event.id } })).toBe(1);
+    // Two workers racing on the same job + a third late one.
+    await Promise.all([processor.process({ eventId: event.id }, {} as never), processor.process({ eventId: event.id }, {} as never)]);
+    await processor.process({ eventId: event.id }, {} as never);
+
+    const earnings = await prisma.earning.findMany({ where: { scopeId: ids.work }, include: { split: true } });
+    expect(earnings).toHaveLength(1);
+    expect(earnings[0]).toMatchObject({ amountCents: 1200, providerRef: `in_it_1_${tag}`, subscriptionId: ids.sub });
+    expect(earnings[0].split.version).toBe(1);
+    const shares = earnings[0].split.shares as { accountId: string; pct: number }[];
+    expect(Object.fromEntries(shares.map((s) => [s.accountId, s.pct]))).toEqual({ [ids.owner]: 60, [ids.coauthor]: 40 });
+
+    const sub = await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } });
+    expect(sub.status).toBe('active');
+    expect(sub.currentPeriodEnd).not.toBeNull();
+    expect(notifications.create).toHaveBeenCalledTimes(1); // first activation only
+  });
+
+  it('EARNED before a removal, APPLIED after it (queue lag, retry, dead-letter replay): the old version, the co-author keeps 40 %', async () => {
+    if (!dbAvailable) return;
+    const earned = invoicePaid(`in_it_2_${tag}`, 1200); // paid now…
+    await deliver(earned); // …stored and enqueued, but the worker has not run yet
+
+    // CS-10 revocation through the real service: pins v1 and versions v2 (owner 100 %) in its transaction.
+    await new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never).revokeMember(ids.owner, ids.coauthorRow);
+    await processor.process({ eventId: earned.id }, {} as never); // applied after the removal
+
+    const lagged = await prisma.earning.findUniqueOrThrow({ where: { providerRef: `in_it_2_${tag}` }, include: { split: true } });
+    expect(lagged.split.version).toBe(1);
+    const v1 = lagged.split.shares as { accountId: string; pct: number }[];
+    expect(v1.find((x) => x.accountId === ids.coauthor)?.pct).toBe(40);
+
+    // Money earned AFTER the removal goes by the new split.
+    const later = invoicePaid(`in_it_3_${tag}`, 1200, Math.ceil(Date.now() / 1000) + 2);
+    await deliver(later);
+    await processor.process({ eventId: later.id }, {} as never);
+    const after = await prisma.earning.findUniqueOrThrow({ where: { providerRef: `in_it_3_${tag}` }, include: { split: true } });
+    expect(after.split.version).toBe(2);
+    expect(after.split.shares).toEqual([{ accountId: ids.owner, pct: 100 }]);
+    expect(notifications.create).toHaveBeenCalledTimes(1); // renewals are not new supporters
+  });
+
+  it('the same invoice re-sent under a new event id is not counted twice', async () => {
+    if (!dbAvailable) return;
+    const again = invoicePaid(`in_it_2_${tag}`, 1200);
+    await deliver(again);
+    await processor.process({ eventId: again.id }, {} as never);
+    expect(await prisma.earning.count({ where: { scopeId: ids.work } })).toBe(3);
+  });
+
+  it('the database refuses a second ACTIVE, or a second PENDING, subscription on the same scope', async () => {
+    if (!dbAvailable) return;
+    await expect(
+      prisma.subscription.create({ data: { supporterId: ids.fan, scope: 'project', scopeId: ids.work, tierId: ids.tier, status: 'active' } }),
+    ).rejects.toThrow();
+    await prisma.subscription.create({ data: { supporterId: ids.coauthor, scope: 'project', scopeId: ids.work, tierId: ids.tier } });
+    await expect(
+      prisma.subscription.create({ data: { supporterId: ids.coauthor, scope: 'project', scopeId: ids.work, tierId: ids.tier } }),
+    ).rejects.toThrow();
+  });
+});

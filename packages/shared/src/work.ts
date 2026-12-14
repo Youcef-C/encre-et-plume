@@ -49,7 +49,8 @@ export function collectionMetaLine(count: number): string {
 export interface FundingGoalDto {
   id: string;
   title: string;
-  currentCents: number;
+  description: string; // MR-2
+  currentCents: number; // MR-2: sum of the scope's active subscriptions' monthly prices
   targetCents: number;
   pct: number; // min(100, round(current/target*100))
 }

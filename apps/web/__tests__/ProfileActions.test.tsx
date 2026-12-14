@@ -95,6 +95,7 @@ describe('ProfileActions', () => {
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
     expect(items).toEqual([
+      'Soutenir Théo M.',
       'Partager le profil',
       'Copier le lien',
       'Voir les œuvres',
@@ -105,6 +106,14 @@ describe('ProfileActions', () => {
     ]);
     await user.click(screen.getByRole('menuitem', { name: 'Voir les collections' }));
     expect(onShowTab).toHaveBeenCalledWith('Collections');
+  });
+
+  it('MR-1: « Soutenir » opens the creator\'s support page, for visitors too (sign-in comes before payment)', async () => {
+    const user = userEvent.setup();
+    render(<ProfileActions profile={profile} account={null} />);
+    await user.click(screen.getByRole('button', { name: /plus d'actions/i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Soutenir Théo M.' }));
+    expect(mockPush).toHaveBeenCalledWith('/soutenir/profil/theo-m');
   });
 
   it('« Masquer ce profil » mutes the account', async () => {

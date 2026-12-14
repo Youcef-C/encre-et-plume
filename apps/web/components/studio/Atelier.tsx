@@ -843,7 +843,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
                           {fileLabel(f)} v{v.version}
                         </b>
                         <span className="ep-atelier-version-meta">
-                          <Parts items={[firstName(v.authorName), relativeTime(v.createdAt), shown && <b style={{ color: 'var(--red-text)' }}>affichée</b>]} />
+                          <Parts items={[firstName(v.authorName), relativeTime(v.createdAt), v.status === 'proposee' && 'en attente de fusion', shown && <b style={{ color: 'var(--red-text)' }}>affichée</b>]} />
                         </span>
                       </span>
                       {shown ? (
@@ -945,7 +945,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
                         >
                           <span style={{ paddingLeft: 14, fontSize: 12 }}>v{v.version}</span>
                           <span style={{ fontSize: 10, color: 'var(--muted2)', fontWeight: 400 }}>
-                            <Parts items={[files.length > 1 && f.filename, firstName(v.authorName), relativeTime(v.createdAt)]} />
+                            <Parts items={[files.length > 1 && f.filename, firstName(v.authorName), relativeTime(v.createdAt), v.status === 'proposee' && 'en attente de fusion']} />
                           </span>
                         </MenuRow>
                       );
@@ -1071,6 +1071,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
         <AssetVersionsModal
           slug={slug}
           canManage={workspace.viewer.canManage}
+          canMerge={workspace.viewer.canMerge ?? false}
           asset={versionModal}
           onClose={() => setVersionModal(null)}
           onUpdated={() => {
