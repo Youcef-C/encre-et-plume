@@ -14,7 +14,7 @@ import { dotAvatar } from '../oeuvre/Sidebar';
 import NewsBadge from './NewsBadge';
 import './news.css';
 
-function ContestSidebar({ contest }: { contest: NonNullable<NewsArticle['contest']> }) {
+export function ContestSidebar({ contest }: { contest: NonNullable<NewsArticle['contest']> }) {
   const detail = [
     contest.theme && `Thème « ${contest.theme} »`,
     contest.endsAt && `Clôture le ${formatPublishedDate(contest.endsAt)}`,

@@ -59,7 +59,7 @@ export class ContestJudgingController {
   @Get('judging/submission-options')
   async options(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Query('creatorId', ParseUUIDPipe) creatorId: string): Promise<ContestSubmissionOptions> {
     await this.judging.actorFor(req.accountId, id, 'staff');
-    return this.contests.submissionOptions(creatorId);
+    return this.contests.submissionOptions(creatorId, { accountId: req.accountId, identityDegraded: req.identityDegraded ?? false });
   }
 
   /** Staff only: add an existing public work or illustration of a named creator as an entry. */

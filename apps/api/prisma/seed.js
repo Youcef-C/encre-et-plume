@@ -41,6 +41,8 @@ const FID = {
   'pub8-article-3': '00000000-0000-7000-8000-000000000603',
   'pub8-article-4': '00000000-0000-7000-8000-000000000604',
   'pub8-article-draft': '00000000-0000-7000-8000-000000000605',
+  'ad8-article-scheduled': '00000000-0000-7000-8000-000000000606',
+  'ad8-article-unpublished': '00000000-0000-7000-8000-000000000607',
   'dr5-illus-1': '00000000-0000-7000-8000-000000000201',
   'dr5-illus-2': '00000000-0000-7000-8000-000000000202',
   'dr5-illus-3': '00000000-0000-7000-8000-000000000203',
@@ -334,6 +336,20 @@ const ARTICLES = [
     title: 'Brouillon : annonce à venir',
     excerpt: 'Cet article n\'est pas publié.',
     body: "Cet article n'est pas publié et ne doit jamais apparaître dans le fil public.",
+  },
+  {
+    // AD-8: a draft with a publication date (« Programmé »): the 10-minute sweep publishes it when the date comes.
+    id: FID['ad8-article-scheduled'], category: 'evenement', daysAgo: 0, status: 'draft', scheduledInDays: 3, readMinutes: 1,
+    title: 'Rencontre avec les éditeurs, le programme',
+    excerpt: 'Le programme complet de la rencontre avec les maisons partenaires.',
+    body: 'Le programme complet de la rencontre avec les **maisons partenaires** sera en ligne dans quelques jours.',
+  },
+  {
+    // AD-8: taken down by the rédaction; reads answer 404 until it is published again.
+    id: FID['ad8-article-unpublished'], category: 'a_chaud', daysAgo: 30, status: 'unpublished', readMinutes: 1,
+    title: 'Annonce retirée : erreur de date',
+    excerpt: 'Cette annonce a été retirée en attendant une correction.',
+    body: 'Cette annonce a été retirée en attendant une correction de la date.',
   },
 ];
 
@@ -789,8 +805,12 @@ async function main() {
       create: { ...NEWS_AUTHOR, passwordHash: hash, role: 'maintainer', birthdate: new Date('1990-01-01'), emailVerifiedAt: new Date() },
       update: { displayName: NEWS_AUTHOR.displayName },
     });
-    for (const { daysAgo, status = 'published', ...a } of ARTICLES) {
-      const data = { ...a, status, authorId: author.id, contestId: a.contestId ?? null, publishedAt: status === 'published' ? inDays(-daysAgo) : null };
+    for (const { daysAgo, status = 'published', scheduledInDays, ...a } of ARTICLES) {
+      const data = {
+        ...a, status, authorId: author.id, contestId: a.contestId ?? null,
+        publishedAt: status === 'published' || status === 'unpublished' ? inDays(-daysAgo) : null,
+        scheduledAt: scheduledInDays ? inDays(scheduledInDays) : null,
+      };
       await prisma.article.upsert({ where: { id: a.id }, create: data, update: data });
     }
   }
