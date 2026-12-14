@@ -10,7 +10,8 @@ vi.mock('next/link', () => ({
     <a href={href} {...rest}>{children}</a>
   ),
 }));
-vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn() }));
+vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn(), createSubscription: vi.fn() }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 import * as api from '../lib/api';
 
 import { DetailsSidebar, SupportCard, FundingGoals } from '../components/oeuvre/Sidebar';
@@ -48,25 +49,30 @@ describe('SupportCard (DR-3 FE-7, MR-1)', () => {
     tiers: prices.map((priceCents, i) => ({ id: `t${i}`, name: `P${i}`, priceCents, perks: [], popular: false, order: i, subscriberCount: 0 })),
   });
 
+  const WORK = { id: 'w1', slug: 'lames-de-brume', title: 'Lames de Brume' };
+
   it('renders the « Soutenir l\'œuvre » card with the « #soutenir » anchor', () => {
     vi.mocked(api.getSupportTiers).mockResolvedValue(tiersPage([]));
-    const { container } = render(<SupportCard workId="w1" slug="lames-de-brume" />);
+    const { container } = render(<SupportCard work={WORK} />);
     expect(screen.getByText("Soutenir l'œuvre")).toBeInTheDocument();
     expect(container.querySelector('#soutenir')).toBeInTheDocument();
   });
 
-  it('its button opens the support page, labelled with the cheapest real tier', async () => {
+  it('its button is labelled with the cheapest real tier and opens the drawn « Soutenir » chooser', async () => {
     vi.mocked(api.getSupportTiers).mockResolvedValue(tiersPage([1200, 300, 600]));
-    render(<SupportCard workId="w1" slug="lames-de-brume" />);
-    const link = await screen.findByRole('link', { name: '3 € / mois' });
-    expect(link).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
+    const user = userEvent.setup();
+    render(<SupportCard work={WORK} />);
+    await user.click(await screen.findByRole('button', { name: '3 € / mois' }));
+    expect(await screen.findByRole('dialog', { name: 'Soutenir Lames de Brume' })).toBeInTheDocument();
     expect(api.getSupportTiers).toHaveBeenCalledWith('project', 'w1');
   });
 
-  it('no tier (or the lookup failing) still links, labelled « Soutenir »', async () => {
+  it('no tier (or the lookup failing) still opens the chooser, labelled « Soutenir »', async () => {
     vi.mocked(api.getSupportTiers).mockRejectedValue(new Error('down'));
-    render(<SupportCard workId="w1" slug="lames-de-brume" />);
-    expect(await screen.findByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
+    const user = userEvent.setup();
+    render(<SupportCard work={WORK} />);
+    await user.click(await screen.findByRole('button', { name: 'Soutenir' }));
+    expect(await screen.findByRole('dialog', { name: 'Soutenir Lames de Brume' })).toBeInTheDocument();
   });
 });
 

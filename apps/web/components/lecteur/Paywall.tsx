@@ -1,30 +1,45 @@
 'use client';
 
 // DR-4 FE-6 (F8) — « Chapitre verrouillé », the reader overlay of the redesign P3: header + ✕,
-// « Ch. N · Titre » eyebrow, the reason, then « Retour à la série » / « Soutenir ». MR-1: « Soutenir »
-// opens the work's support page (/soutenir/oeuvre/<slug>), where an active subscription unlocks the
-// premium chapters. The redesign's tier box (« 3 € / mois · Marin·e ») is not drawn yet.
-import { useEffect } from 'react';
+// « Ch. N · Titre » eyebrow, the reason, the tier box (MR-1: the work's entry tier, « 3 € / mois »
+// and its name, one perk line, on --red-soft), then « Retour à la série » / « Soutenir ». « Soutenir »
+// opens the drawn chooser (SupportChooser); an active subscription then unlocks the premium chapters.
+import { useEffect, useState } from 'react';
 import { useScrollLock } from '../../lib/useScrollLock';
 import Link from 'next/link';
+import type { SupportTierDto } from '@encre-et-plume/shared';
+import { getSupportTiers } from '../../lib/api';
 import { XIcon } from '../icons';
 import Parts from '../Parts';
+import SupportChooser from '../soutien/SupportChooser';
+import { TierOption } from '../soutien/TierCard';
 
 type Props = {
   chapter: { number: number; title: string | null };
-  workSlug: string;
+  work: { id: string; slug: string; title: string };
   onClose: () => void;
 };
 
-export default function Paywall({ chapter, workSlug, onClose }: Props) {
+export default function Paywall({ chapter, work, onClose }: Props) {
   useScrollLock();
+  const [entryTier, setEntryTier] = useState<SupportTierDto | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getSupportTiers('project', work.id)
+      .then((p) => live && setEntryTier([...p.tiers].sort((a, b) => a.priceCents - b.priceCents)[0] ?? null))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [work.id]);
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !choosing) onClose(); // the chooser closes itself first
     }
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, choosing]);
 
   return (
     <div
@@ -74,17 +89,19 @@ export default function Paywall({ chapter, workSlug, onClose }: Props) {
             <Parts lead items={[`Ch. ${chapter.number}`, chapter.title]} />
           </div>
           <p style={{ fontSize: 12, lineHeight: 1.55, color: 'var(--muted)', margin: 0 }}>
-            Ce chapitre est réservé aux lecteurs qui soutiennent les auteurs. Débloquez-le en devenant soutien du projet.
+            Ce chapitre est réservé. Les soutiens de l&apos;œuvre y ont accès dès maintenant.
           </p>
+          {entryTier && <TierOption tier={entryTier} selected />}
         </div>
         <div style={{ padding: '11px 14px', borderTop: '1px solid var(--line)', background: 'var(--surface2)', display: 'flex', gap: 7 }}>
-          <Link href={`/oeuvre/${workSlug}`} className="ep-btn-secondary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
+          <Link href={`/oeuvre/${work.slug}`} className="ep-btn-secondary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
             Retour à la série
           </Link>
-          <Link href={`/soutenir/oeuvre/${workSlug}`} className="ep-btn-primary ep-rd-tap" style={{ flex: 1, textAlign: 'center', fontSize: 12, padding: 9, textDecoration: 'none' }}>
+          <button type="button" onClick={() => setChoosing(true)} className="ep-btn-primary ep-rd-tap" style={{ flex: 1, fontSize: 12, padding: 9 }}>
             Soutenir
-          </Link>
+          </button>
         </div>
+        {choosing && <SupportChooser work={work} onClose={() => setChoosing(false)} />}
       </div>
     </div>
   );

@@ -30,7 +30,14 @@ StripeEventsProcessor
   id, RevenueSplit version in force, subscription activated). Failure rolls both back → retry → dead-letter.
 ```
 
-Reconciliation (provider state vs ours) lands with MR-6.
+Attribution: `applyPaymentEvent` records the RevenueSplit version in force WHEN the money was earned
+(`splitAt`: latest version created at or before `earnedAt`, else the earliest). CS-10 writes a version
+before and after every split change inside its own transaction (`snapshotSplit`), so queue lag, retries
+and dead-letter replays never re-attribute earned money.
+
+For MR-6 (not built): reconciliation (provider state vs ours), and a sweep of `PaymentEvent` rows with
+`processedAt IS NULL` (dead-lettered or never enqueued) re-enqueued with a FRESH job id: the dead-lettered
+job keeps its `jobId = event.id` in BullMQ, so re-adding with the same id is a no-op.
 
 ## Adding a new processor
 

@@ -564,7 +564,15 @@ describe('ProjectsService.create', () => {
         create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ id: 'proj-1', slug: data.slug })),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}) },
+      workCreator: {
+        create: jest.fn().mockResolvedValue({}),
+        // MR-1: the first RevenueSplit version reads the owner's 100 % back inside the transaction.
+        findMany: jest.fn().mockResolvedValue([{ accountId: 'acc-me', sharePct: 100 }]),
+      },
+      revenueSplit: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'split-1' }),
+      },
       fundingGoal: { create: jest.fn().mockResolvedValue({}) },
       conversation: { create: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
@@ -673,6 +681,13 @@ describe('ProjectsService.create', () => {
     expect((prisma.workCreator as Record<string, jest.Mock>).create.mock.calls[0][0].data).toMatchObject({
       groupRole: 'leader',
       sharePct: 100,
+    });
+  });
+
+  it('MR-1: versions the first revenue split (owner 100 %) in the same transaction', async () => {
+    await service.create('acc-me', dto());
+    expect((prisma.revenueSplit as Record<string, jest.Mock>).create).toHaveBeenCalledWith({
+      data: { scope: 'project', scopeId: 'work-1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] },
     });
   });
 

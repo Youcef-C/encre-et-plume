@@ -5,6 +5,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { BlocksModule } from '../blocks/blocks.module';
 import { PAYMENT_PROVIDER, createPaymentProvider } from './payment-provider';
 import { PaymentEventsService } from './payment-events.service';
 import { TiersService } from './tiers.service';
@@ -19,7 +21,10 @@ import { WebhooksController } from './webhooks.controller';
  * QueueService comes from the @Global QueueModule.
  */
 @Module({
-  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } })],
+  imports: [
+    JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
+    BlocksModule, // MC-10 visibility gate on support pages / subscribing
+  ],
   controllers: [TiersController, SubscriptionsController, WebhooksController],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
@@ -30,6 +35,7 @@ import { WebhooksController } from './webhooks.controller';
     RedisService,
     SessionGuard,
     OptionalSessionGuard,
+    AgeGateService, // DR-10 visibility gate (18+ works)
   ],
 })
 export class PaymentsModule {}

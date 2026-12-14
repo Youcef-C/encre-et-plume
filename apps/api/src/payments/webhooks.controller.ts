@@ -1,4 +1,4 @@
-import { Controller, HttpCode, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Controller, HttpCode, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { PaymentEventsService } from './payment-events.service';
@@ -22,11 +22,12 @@ export class WebhooksController {
     return { received: true };
   }
 
-  /** The « paiement simulé » page's confirm — 404 whenever a real provider is configured. */
-  @Post('payments/simulated/:subscriptionId/pay')
+  /** The « paiement simulé » page's confirm (`:session` = the open checkout) — 404 whenever a real provider is configured. */
+  @Post('payments/simulated/:session/pay')
   @HttpCode(204)
   @UseGuards(SessionGuard)
-  paySimulated(@Param('subscriptionId', ParseUUIDPipe) subscriptionId: string, @Req() req: AuthRequest): Promise<void> {
-    return this.subscriptions.paySimulated(req.accountId, subscriptionId);
+  async paySimulated(@Param('session') session: string, @Req() req: AuthRequest): Promise<void> {
+    if (!/^cs_sim_[0-9a-f-]{36}$/.test(session)) throw new NotFoundException('Paiement introuvable ou expiré.');
+    return this.subscriptions.paySimulated(req.accountId, session);
   }
 }

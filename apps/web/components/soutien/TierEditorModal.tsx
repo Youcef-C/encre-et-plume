@@ -2,8 +2,8 @@
 
 // MR-1 owner tier editor « Nouveau palier » / « Modifier le palier » (the prototype's « Modifier palier »
 // modal: NOM DU PALIER, PRIX (€ / mois), RÉCOMPENSES une par ligne, palier populaire), in the redesign's
-// dialog shell. The price is typed in euros (« 25,50 » or « 25.50 ») and sent in cents; > 0 is checked
-// here for the inline message and again by the API.
+// dialog shell. The price is a whole number of euros (« 3 € / mois »), sent in cents; checked here for the
+// inline message and again by the API.
 import { useEffect, useRef, useState } from 'react';
 import type { SupportTierDto, SupportTierInput } from '@encre-et-plume/shared';
 import { apiErrorMessage } from '../../lib/apiError';
@@ -21,7 +21,7 @@ import {
   sectionLabel,
 } from '../appels/modalShell';
 
-const toEuros = (cents: number) => (cents / 100).toString().replace('.', ',');
+const toEuros = (cents: number) => String(cents / 100);
 
 export default function TierEditorModal({
   initial,
@@ -43,10 +43,12 @@ export default function TierEditorModal({
   useEffect(() => dialogRef.current?.focus(), []);
 
   async function save() {
-    const cents = Math.round(Number(price.replace(',', '.').trim()) * 100);
+    const euros = Number(price.trim().replace(',', '.'));
     if (!name.trim()) return setError('Le palier doit avoir un nom.');
-    if (!Number.isFinite(cents) || cents <= 0) return setError('Le prix doit être supérieur à 0 €.');
-    if (cents > 100_000) return setError('Le prix ne peut pas dépasser 1 000 € par mois.');
+    if (!Number.isFinite(euros) || euros <= 0) return setError('Le prix doit être supérieur à 0 €.');
+    if (!Number.isInteger(euros)) return setError('Le prix se fixe en euros entiers.');
+    if (euros > 1000) return setError('Le prix ne peut pas dépasser 1 000 € par mois.');
+    const cents = euros * 100;
     setError(null);
     setPending(true);
     try {
@@ -92,7 +94,7 @@ export default function TierEditorModal({
             <span style={sectionLabel}>Prix (€ par mois)</span>
             <input
               className="ep-input"
-              inputMode="decimal"
+              inputMode="numeric"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
               aria-invalid={error?.startsWith('Le prix') || undefined}

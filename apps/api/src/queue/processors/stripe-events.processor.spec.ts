@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { StripeEventsProcessor } from './stripe-events.processor';
 import type { PrismaService } from '../../prisma/prisma.service';
@@ -14,7 +15,7 @@ function invoicePaid(overrides: { eventId?: string; invoiceId?: string; amount?:
         id: overrides.invoiceId ?? 'in_1',
         amount_paid: overrides.amount ?? 1200,
         currency: 'eur',
-        parent: { subscription_details: { subscription: 'sub_stripe_1', metadata: { subscriptionId: 'sub-1' } } },
+        parent: { subscription_details: { subscription: 'sub_stripe_1', metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
         lines: { data: [{ period: { end: 1_767_600_000 } }] },
       },
     },
@@ -29,8 +30,8 @@ const SUB = {
   tierId: 'tier-1',
   status: 'pending',
   startedAt: null,
+  providerRef: null,
   supporter: { displayName: 'Théo Lambert' },
-  tier: { name: 'Mécène' },
 };
 
 function makeDb(payload: unknown) {
@@ -58,10 +59,13 @@ function makeDb(payload: unknown) {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: `split-v${data.version}`, ...data })),
     },
+    supportTier: { findUnique: jest.fn().mockResolvedValue({ name: 'Mécène' }) },
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
-    work: { findUnique: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', project: { ownerId: 'acc-a' } }) },
+    work: {
+      findFirst: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-a' } }),
+    },
     account: { findFirst: jest.fn() },
   };
   return { tx, prisma };
@@ -99,7 +103,11 @@ describe('StripeEventsProcessor', () => {
     const { tx, prisma } = makeDb(invoicePaid());
     await run(prisma);
 
-    // No version yet → version 1 is appended from the CURRENT members' shares.
+    // No version at all yet → version 1 is appended from the CURRENT members' shares.
+    expect(tx.revenueSplit.findFirst).toHaveBeenCalledWith({
+      where: { scope: 'project', scopeId: 'work-1', createdAt: { lte: new Date(1_765_000_000 * 1000) } },
+      orderBy: { version: 'desc' },
+    });
     expect(tx.workCreator.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { workId: 'work-1', retiredAt: null, sharePct: { gt: 0 } } }),
     );
@@ -129,46 +137,52 @@ describe('StripeEventsProcessor', () => {
     });
   });
 
-  it('activates the subscription with the provider ref and the paid period end', async () => {
+  it('activates the subscription on the tier THIS checkout paid for (invoice metadata), with the paid period end', async () => {
     const { tx, prisma } = makeDb(invoicePaid());
     await run(prisma);
     expect(tx.subscription.update).toHaveBeenCalledWith({
       where: { id: 'sub-1' },
       data: {
         status: 'active',
+        tierId: 'tier-3', // not the row's tier-1: a later checkout may have re-pointed the pending row
         providerRef: 'sub_stripe_1',
+        checkoutRef: null,
         startedAt: new Date(1_765_000_000 * 1000),
         currentPeriodEnd: new Date(1_767_600_000 * 1000),
       },
     });
   });
 
-  it('reuses the latest split version when the shares have not moved (JSONB key order notwithstanding)', async () => {
+  it('never overwrites a DIFFERENT provider subscription on an active row: records the money, leaves the row, logs ids', async () => {
     const { tx, prisma } = makeDb(invoicePaid());
-    // JSONB hands keys back reordered ({ pct, accountId }) — the comparison must be by value.
-    tx.revenueSplit.findFirst.mockResolvedValue({
-      id: 'split-v3',
-      version: 3,
-      shares: [
-        { pct: 60, accountId: 'acc-a' },
-        { pct: 40, accountId: 'acc-b' },
-      ],
-    });
+    tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_OTHER', startedAt: new Date('2026-11-01') });
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await run(prisma);
-    expect(tx.revenueSplit.create).not.toHaveBeenCalled();
-    expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ splitId: 'split-v3' }) });
+    expect(tx.earning.create).toHaveBeenCalled();
+    expect(tx.subscription.update).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/sub_stripe_1.*sub-1.*sub_stripe_OTHER.*evt_1.*in_1/));
+    expect(notifications.create).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
-  it('appends a new version when the shares changed: the earning never re-reads an older split', async () => {
+  it('ATTRIBUTED WHEN EARNED: picks the latest version created at or before the earning, not the live split', async () => {
     const { tx, prisma } = makeDb(invoicePaid());
-    tx.revenueSplit.findFirst.mockResolvedValue({
-      id: 'split-v1',
-      version: 1,
-      shares: [{ accountId: 'acc-a', pct: 100 }],
-    });
+    // v2 exists too (a revoke after the payment); the lookup is bounded by earnedAt, so v1 comes back.
+    tx.revenueSplit.findFirst.mockResolvedValueOnce({ id: 'split-v1', version: 1, shares: [{ pct: 60, accountId: 'acc-a' }, { pct: 40, accountId: 'acc-b' }] });
     await run(prisma);
-    expect(tx.revenueSplit.create).toHaveBeenCalledWith({ data: expect.objectContaining({ version: 2 }) });
-    expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ splitId: 'split-v2' }) });
+    expect(tx.workCreator.findMany).not.toHaveBeenCalled(); // the live split is never read
+    expect(tx.revenueSplit.create).not.toHaveBeenCalled();
+    expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ splitId: 'split-v1' }) });
+  });
+
+  it('earned before the first recorded version: the earliest one (the « before » snapshot of the first change)', async () => {
+    const { tx, prisma } = makeDb(invoicePaid());
+    tx.revenueSplit.findFirst
+      .mockResolvedValueOnce(null) // none at or before earnedAt
+      .mockResolvedValueOnce({ id: 'split-v1', version: 1, shares: [] }); // the earliest
+    await run(prisma);
+    expect(tx.revenueSplit.findFirst).toHaveBeenNthCalledWith(2, { where: { scope: 'project', scopeId: 'work-1' }, orderBy: { version: 'asc' } });
+    expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ splitId: 'split-v1' }) });
   });
 
   it('a profile earning is the profile owner\'s alone (100 %)', async () => {
@@ -242,7 +256,11 @@ describe('StripeEventsProcessor', () => {
 
     const foreign = makeDb(invoicePaid());
     foreign.tx.subscription.findUnique.mockResolvedValue(null);
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await run(foreign.prisma);
     expect(foreign.tx.earning.create).not.toHaveBeenCalled();
+    // Money we cannot attribute is loud, with ids only.
+    expect(warn).toHaveBeenCalledWith('invoice.paid for unknown subscription sub-1: event evt_1, invoice in_1');
+    warn.mockRestore();
   });
 });

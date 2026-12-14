@@ -9,7 +9,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
-import { formatPrice } from '../../lib/work';
+import { formatEuros } from '../../lib/work';
 import { WarningIcon } from '../icons';
 
 const samePath = (p: string | undefined) => (p && p.startsWith('/') && !p.startsWith('//') && !p.startsWith('/\\') ? p : '/');
@@ -79,7 +79,7 @@ export default function SimulatedCheckout({
           {libelle && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
               <b style={{ fontSize: 14 }}>{libelle}</b>
-              {Number.isFinite(cents) && cents > 0 && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{formatPrice(cents)} par mois</span>}
+              {Number.isFinite(cents) && cents > 0 && <span style={{ fontSize: 13, color: 'var(--muted)' }}>{formatEuros(cents)} € par mois</span>}
             </div>
           )}
           {error && (

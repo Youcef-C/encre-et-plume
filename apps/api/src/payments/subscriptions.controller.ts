@@ -12,6 +12,6 @@ export class SubscriptionsController {
   @Post()
   @UseGuards(SessionGuard)
   create(@Body() dto: CreateSubscriptionDto, @Req() req: AuthRequest): Promise<CreateSubscriptionResponse> {
-    return this.subscriptions.create(req.accountId, dto);
+    return this.subscriptions.create(req.accountId, dto, req.identityDegraded);
   }
 }

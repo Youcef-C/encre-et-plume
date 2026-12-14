@@ -53,6 +53,37 @@ describe('PaymentEventsService.ingest (the webhook path)', () => {
     );
   });
 
+  it('RGPD: customer contact data is dropped before the event is stored; the money fields stay', async () => {
+    const { service, prisma, provider } = makeDeps();
+    provider.verifyEvent.mockReturnValue({
+      id: 'evt_2',
+      type: 'invoice.paid',
+      created: 1,
+      data: {
+        object: {
+          id: 'in_2',
+          amount_paid: 1200,
+          customer: 'cus_1',
+          customer_email: 'fan@example.com',
+          customer_name: 'Théo Lambert',
+          customer_address: { city: 'Lyon' },
+          customer_phone: '+33600000000',
+          customer_shipping: { name: 'Théo' },
+          parent: { subscription_details: { subscription: 'sub_1', metadata: { subscriptionId: 's1', tierId: 't1' } } },
+        },
+      },
+    });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    const stored = prisma.paymentEvent.createMany.mock.calls[0][0].data[0].payload;
+    expect(JSON.stringify(stored)).not.toMatch(/fan@example\.com|Théo|Lyon|\+336/);
+    expect(stored.data.object).toEqual({
+      id: 'in_2',
+      amount_paid: 1200,
+      customer: 'cus_1',
+      parent: { subscription_details: { subscription: 'sub_1', metadata: { subscriptionId: 's1', tierId: 't1' } } },
+    });
+  });
+
   it('a redelivery of a stored-but-unapplied event is enqueued again (the first enqueue may have failed)', async () => {
     const { service, prisma, queue } = makeDeps();
     prisma.paymentEvent.createMany.mockResolvedValue({ count: 0 }); // duplicate

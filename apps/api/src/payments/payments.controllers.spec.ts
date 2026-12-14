@@ -21,8 +21,16 @@ describe('payments controllers', () => {
   it('GET /support/tiers hands the optional viewer to the service', async () => {
     const tiers = { list: jest.fn().mockResolvedValue({}) };
     const ctrl = new TiersController(tiers as never);
-    await ctrl.list({ scope: 'project', id: 'work-1' }, { accountId: undefined } as never);
-    expect(tiers.list).toHaveBeenCalledWith(undefined, 'project', 'work-1');
+    await ctrl.list({ scope: 'project', id: 'work-1' }, { accountId: undefined, identityDegraded: true } as never);
+    expect(tiers.list).toHaveBeenCalledWith(undefined, 'project', 'work-1', true);
+  });
+
+  it('the simulated confirm accepts only a simulated session id', async () => {
+    const subs = { paySimulated: jest.fn().mockResolvedValue(undefined) };
+    const ctrl = new WebhooksController({} as never, subs as never);
+    await expect(ctrl.paySimulated('../../etc', { accountId: 'a' } as never)).rejects.toThrow('Paiement introuvable ou expiré.');
+    await ctrl.paySimulated('cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', { accountId: 'a' } as never);
+    expect(subs.paySimulated).toHaveBeenCalledWith('a', 'cs_sim_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b');
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {

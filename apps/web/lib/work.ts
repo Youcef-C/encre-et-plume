@@ -29,9 +29,3 @@ export function sinceLabel(iso: string | null): string {
 export function formatEuros(cents: number): string {
   return (cents / 100).toLocaleString('fr-FR', { maximumFractionDigits: 0 });
 }
-
-/** MR-1 tier prices: 300 -> "3 €", 2550 -> "25,50 €" (cents shown only when there are some). */
-export function formatPrice(cents: number): string {
-  const euros = (cents / 100).toLocaleString('fr-FR', { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 });
-  return `${euros} €`;
-}

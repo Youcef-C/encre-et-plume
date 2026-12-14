@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, NotFoundException } from '@nes
 import { MAX_SUPPORT_TIERS } from '@encre-et-plume/shared';
 import { TiersService } from './tiers.service';
 
-const WORK = { slug: 'lames-de-brume', title: 'Lames de Brume', project: { ownerId: 'acc-owner' } };
+const WORK = { slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-owner' } };
 
 function tierRow(id: string, order: number, extra: Record<string, unknown> = {}) {
   return { id, scope: 'project', scopeId: 'work-1', name: `Palier ${id}`, priceCents: 300, perks: ['Accès anticipé'], popular: false, order, createdAt: new Date(order), ...extra };
@@ -19,7 +19,7 @@ function makeDeps() {
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
-    work: { findUnique: jest.fn().mockResolvedValue(WORK) },
+    work: { findFirst: jest.fn().mockResolvedValue(WORK) },
     account: { findFirst: jest.fn().mockResolvedValue({ displayName: 'Yuki Moreau', profileSlug: 'yuki-moreau' }) },
     supportTier: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -32,7 +32,9 @@ function makeDeps() {
       findMany: jest.fn().mockResolvedValue([]),
     },
   };
-  return { tx, prisma, service: new TiersService(prisma as never) };
+  const ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
+  const blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
+  return { tx, prisma, ageGate, blocks, service: new TiersService(prisma as never, ageGate as never, blocks as never) };
 }
 
 const INPUT = { name: 'Mécène', priceCents: 1200, perks: ['Nom au générique'], popular: false };
@@ -90,11 +92,25 @@ describe('TiersService', () => {
       expect(res.canEdit).toBe(true);
     });
 
+    it('visibility gates: published works only, the 18+ age gate, a blocked pair gets the same 404', async () => {
+      const { prisma, service, ageGate, blocks } = makeDeps();
+      await service.list('acc-fan', 'project', 'work-1');
+      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'work-1', publishedAt: { not: null } } }));
+      expect(ageGate.assertMayView18Plus).not.toHaveBeenCalled();
+
+      prisma.work.findFirst.mockResolvedValueOnce({ ...WORK, audienceRating: '18+' });
+      await service.list(undefined, 'project', 'work-1', true);
+      expect(ageGate.assertMayView18Plus).toHaveBeenCalledWith(undefined, true);
+
+      blocks.hiddenContent.mockResolvedValueOnce({ accountIds: new Set(['acc-yuki']), workIds: new Set(), workSlugs: new Set(), illustrationIds: new Set() });
+      await expect(service.list('acc-fan', 'profile', 'acc-yuki')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
     it('404 for an unknown scope; a work without a project has no owner (read-only)', async () => {
       const { prisma, service } = makeDeps();
-      prisma.work.findUnique.mockResolvedValueOnce(null);
+      prisma.work.findFirst.mockResolvedValueOnce(null);
       await expect(service.list(undefined, 'project', 'nope')).rejects.toBeInstanceOf(NotFoundException);
-      prisma.work.findUnique.mockResolvedValueOnce({ ...WORK, project: null });
+      prisma.work.findFirst.mockResolvedValueOnce({ ...WORK, project: null });
       expect((await service.list('acc-owner', 'project', 'work-1')).canEdit).toBe(false);
     });
   });

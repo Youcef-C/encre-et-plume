@@ -10,7 +10,7 @@ import * as api from '../lib/api';
 import SimulatedCheckout from '../components/soutien/SimulatedCheckout';
 
 const PARAMS = {
-  session: 'sub-1',
+  session: 'cs_sim_1',
   montant: '1200',
   libelle: 'Mécène (Lames de Brume)',
   ok: '/soutenir/oeuvre/lames-de-brume?paiement=ok',
@@ -33,7 +33,7 @@ describe('SimulatedCheckout (MR-1 « paiement simulé », no provider key)', () 
     const user = userEvent.setup();
     render(<SimulatedCheckout {...PARAMS} />);
     await user.click(screen.getByRole('button', { name: 'Simuler le paiement' }));
-    expect(api.paySimulated).toHaveBeenCalledWith('sub-1');
+    expect(api.paySimulated).toHaveBeenCalledWith('cs_sim_1');
     expect(push).toHaveBeenCalledWith('/soutenir/oeuvre/lames-de-brume?paiement=ok');
   });
 

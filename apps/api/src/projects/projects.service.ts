@@ -36,6 +36,7 @@ import {
   normalizeHashtags,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { snapshotSplit } from '../payments/ledger';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
@@ -229,6 +230,9 @@ export class ProjectsService {
       await tx.workCreator.create({
         data: { workId: work.id, accountId, role: ownerRole, order: 0, groupRole: 'leader', sharePct: 100 },
       });
+      // MR-1: the project's first RevenueSplit version (owner 100 %), so every later earning finds the
+      // split in force when it was earned.
+      await snapshotSplit(tx, 'project', work.id);
       for (let i = 0; i < goals.length; i++) {
         await tx.fundingGoal.create({
           data: { workId: work.id, title: goals[i].title, targetCents: goals[i].targetCents, currentCents: 0, order: i },

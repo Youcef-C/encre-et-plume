@@ -396,7 +396,7 @@ export default function Reader({ slug }: { slug: string }) {
               onNext={goNext}
             />
             {!showAgeGate && paywallChapter && (
-              <Paywall chapter={paywallChapter} workSlug={slug} onClose={() => setPaywallChapter(null)} />
+              <Paywall chapter={paywallChapter} work={{ id: work.id, slug, title: work.title }} onClose={() => setPaywallChapter(null)} />
             )}
             {!showAgeGate && pagesState === 'age-restricted' && (
               <div
@@ -496,7 +496,7 @@ export default function Reader({ slug }: { slug: string }) {
                   onNext={goNext}
                 />
                 {!showAgeGate && paywallChapter && (
-                  <Paywall chapter={paywallChapter} workSlug={slug} onClose={() => setPaywallChapter(null)} />
+                  <Paywall chapter={paywallChapter} work={{ id: work.id, slug, title: work.title }} onClose={() => setPaywallChapter(null)} />
                 )}
                 {!showAgeGate && pagesState === 'age-restricted' && (
                   <div

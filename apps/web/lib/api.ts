@@ -1457,9 +1457,9 @@ export const deleteSupportTier = (id: string): Promise<SupportTiersResponse> =>
 export const createSubscription = (body: CreateSubscriptionRequest): Promise<CreateSubscriptionResponse> =>
   request('/subscriptions', { method: 'POST', body: JSON.stringify(body) });
 
-/** The « paiement simulé » confirm — only exists while no payment provider key is configured. */
-export const paySimulated = (subscriptionId: string): Promise<void> =>
-  request(`/payments/simulated/${encodeURIComponent(subscriptionId)}/pay`, { method: 'POST' });
+/** The « paiement simulé » confirm of one checkout session — only exists while no payment provider key is configured. */
+export const paySimulated = (session: string): Promise<void> =>
+  request(`/payments/simulated/${encodeURIComponent(session)}/pay`, { method: 'POST' });
 import type { CreateReportRequest, CreateReportResponse } from '@encre-et-plume/shared';
 
 // ─── PUB-6 « Signaler » ───────────────────────────────────────────────────────

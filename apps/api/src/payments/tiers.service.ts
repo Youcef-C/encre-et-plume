@@ -7,15 +7,22 @@ import {
   type UpdateSupportTierRequest,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
-import { resolveSupportScope, type SupportTarget } from './scope';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { BlocksService } from '../blocks/blocks.service';
+import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
 
 /** MR-1 « Paliers & récompenses »: public read, scope-owner CRUD. Every write answers the refreshed list. */
 @Injectable()
 export class TiersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ageGate: AgeGateService,
+    private readonly blocks: BlocksService,
+  ) {}
 
-  async list(viewerId: string | undefined, scope: SupportScope, scopeId: string): Promise<SupportTiersResponse> {
+  async list(viewerId: string | undefined, scope: SupportScope, scopeId: string, identityDegraded = false): Promise<SupportTiersResponse> {
     const target = await this.target(scope, scopeId);
+    await assertScopeVisible({ ageGate: this.ageGate, blocks: this.blocks }, target, scope, scopeId, viewerId, identityDegraded);
     // ponytail: unpaginated — bounded by MAX_SUPPORT_TIERS per scope.
     const tiers = await this.prisma.supportTier.findMany({
       where: { scope, scopeId, deletedAt: null },

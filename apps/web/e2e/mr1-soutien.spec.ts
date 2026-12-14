@@ -34,22 +34,27 @@ function noHorizontalOverflow(page: Page) {
 }
 
 test.describe('MR-1 « Paliers & récompenses »', () => {
-  test('MR1-E1 a visitor sees the tiers and is asked to sign in before any payment', async ({ page }) => {
+  test('MR1-E1 a visitor: the work page opens the drawn chooser, the support page lists the tiers, sign-in comes before payment', async ({ page }) => {
     await page.goto(`/oeuvre/${WORK}`);
-    await page.getByRole('link', { name: 'Soutenir', exact: true }).click();
-    await expect(page).toHaveURL(`/soutenir/oeuvre/${WORK}`);
+    // The hero « Soutenir » opens the redesign's chooser modal.
+    await page.getByRole('button', { name: 'Soutenir', exact: true }).first().click();
+    const chooser = page.getByRole('dialog', { name: 'Soutenir Lames de Brume' });
+    await expect(chooser.getByRole('button', { name: 'Mécène, 12 € / mois, populaire' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(chooser.getByRole('button', { name: 'Lecture, 3 € / mois' })).toBeVisible();
+    await expect(chooser.getByText('Soutien libre')).toHaveCount(0); // MR-3
+    await chooser.getByRole('button', { name: 'Soutenir', exact: true }).click();
+    await expect(page).toHaveURL(`/connexion?redirect=${encodeURIComponent(`/oeuvre/${WORK}`)}`);
+
+    await page.goto(`/soutenir/oeuvre/${WORK}`);
     await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Paliers & récompenses' })).toBeVisible();
-
     const mecene = page.getByRole('article', { name: 'Mécène' });
     await expect(mecene.getByText('POPULAIRE')).toBeVisible();
     await expect(mecene.getByText('12 €')).toBeVisible();
     await expect(mecene.getByRole('list', { name: 'Récompenses du palier Mécène' }).getByRole('listitem')).toHaveCount(3);
-    await expect(page.getByRole('article', { name: 'Lecture' })).toBeVisible();
-
     await mecene.getByRole('button', { name: /Choisir le palier Mécène/ }).click();
     await page.getByRole('button', { name: "S'abonner" }).click();
-    await expect(page).toHaveURL('/connexion');
+    await expect(page).toHaveURL(`/connexion?redirect=${encodeURIComponent(`/soutenir/oeuvre/${WORK}`)}`);
   });
 
   test('MR1-E2 subscribe: cancel at the payment step, then pay; the premium chapters open', async ({ page }) => {
@@ -59,27 +64,39 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     const locked = await page.request.get(`${API}/works/${WORK}/chapters/4/pages`);
     expect(locked.status()).toBe(403);
 
-    await page.goto(`/soutenir/oeuvre/${WORK}`);
-    const choose = page.getByRole('button', { name: 'Choisir le palier Mécène, 12 € par mois, populaire' });
-    await choose.focus();
+    // First attempt from the work page's chooser (the drawn path).
+    await page.goto(`/oeuvre/${WORK}`);
+    await page.getByRole('button', { name: 'Soutenir', exact: true }).first().click();
+    const chooser = page.getByRole('dialog', { name: 'Soutenir Lames de Brume' });
+    const option = chooser.getByRole('button', { name: 'Mécène, 12 € / mois, populaire' });
+    await option.focus();
     await page.keyboard.press('Enter'); // keyboard-selectable
-    await expect(choose).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('button', { name: "S'abonner" }).click();
-    const dialog = page.getByRole('dialog', { name: 'Confirmer votre soutien' });
-    await dialog.getByRole('button', { name: 'Continuer vers le paiement' }).click();
+    await expect(option).toHaveAttribute('aria-pressed', 'true');
+    await chooser.getByRole('button', { name: 'Soutenir', exact: true }).click();
 
     // No payment key: the clearly-marked local stand-in for the provider's page.
     await expect(page).toHaveURL(/\/soutenir\/paiement-simule/);
     await expect(page.getByRole('heading', { level: 1, name: 'Paiement simulé' })).toBeVisible();
     await expect(page.getByText(/aucun paiement réel/)).toBeVisible();
+    const firstCheckout = page.url();
     await page.getByRole('button', { name: 'Annuler' }).click();
     await expect(page).toHaveURL(`/soutenir/oeuvre/${WORK}?paiement=annule`);
     await expect(page.getByText("Paiement annulé : aucun montant n'a été prélevé.")).toBeVisible();
 
-    // Again, and pay this time.
-    await page.getByRole('button', { name: /Choisir le palier Mécène/ }).click();
+    // Again from the support page (the page's own confirm), and pay this time. The pending row is
+    // reused: its previous checkout is retired, so the old « paiement simulé » page can no longer pay.
+    const choose = page.getByRole('button', { name: 'Choisir le palier Mécène, 12 € par mois, populaire' });
+    await choose.click();
+    await expect(choose).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: "S'abonner" }).click();
     await page.getByRole('dialog', { name: 'Confirmer votre soutien' }).getByRole('button', { name: 'Continuer vers le paiement' }).click();
+    await expect(page).toHaveURL(/\/soutenir\/paiement-simule/);
+    const secondCheckout = page.url();
+    expect(secondCheckout).not.toBe(firstCheckout);
+    await page.goto(firstCheckout); // the retired page
+    await page.getByRole('button', { name: 'Simuler le paiement' }).click();
+    await expect(page.getByRole('alert')).toHaveText('Paiement introuvable ou expiré.');
+    await page.goto(secondCheckout);
     await page.getByRole('button', { name: 'Simuler le paiement' }).click();
     await expect(page).toHaveURL(`/soutenir/oeuvre/${WORK}?paiement=ok`);
 

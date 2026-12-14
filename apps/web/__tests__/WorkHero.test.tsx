@@ -25,6 +25,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     unsaveReaction: vi.fn(),
     getMyProjects: vi.fn(),
     createInvitation: vi.fn(),
+    getSupportTiers: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'w1', canEdit: false, mySubscription: null, tiers: [] }),
   };
 });
 
@@ -145,9 +146,12 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByText('MODÉRATION')).toBeInTheDocument();
   });
 
-  it('MR-1: « Soutenir » opens the work\'s support page, for everyone (sign-in comes before payment)', () => {
+  it('MR-1: « Soutenir » opens the drawn chooser for everyone (sign-in comes before payment)', async () => {
+    const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
-    expect(screen.getByRole('link', { name: 'Soutenir' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
+    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+    expect(await screen.findByRole('dialog', { name: `Soutenir ${work.title}` })).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('authed clicking a not-yet-built action shows a "Bientôt disponible" affordance', async () => {

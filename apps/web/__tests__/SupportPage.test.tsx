@@ -115,7 +115,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
     await user.click(await screen.findByRole('button', { name: /Choisir le palier Lecture/ }));
     await user.click(screen.getByRole('button', { name: "S'abonner" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2Fsoutenir%2Foeuvre%2Flames-de-brume');
     expect(api.createSubscription).not.toHaveBeenCalled();
   });
 
@@ -188,7 +188,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
       expect(screen.queryByRole('button', { name: /Choisir le palier/ })).not.toBeInTheDocument();
     });
 
-    it('adds a tier: name, price in euros (validated > 0), one perk per line, popular', async () => {
+    it('adds a tier: name, a whole-euro price (validated > 0), one perk per line, popular', async () => {
       vi.mocked(api.createSupportTier).mockResolvedValue(page({ canEdit: true }));
       const user = userEvent.setup();
       render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
@@ -201,7 +201,12 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
       expect(api.createSupportTier).not.toHaveBeenCalled();
 
       await user.clear(within(dialog).getByLabelText('Prix (€ par mois)'));
-      await user.type(within(dialog).getByLabelText('Prix (€ par mois)'), '25,50');
+      await user.type(within(dialog).getByLabelText('Prix (€ par mois)'), '25,5');
+      await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+      expect(within(dialog).getByRole('alert')).toHaveTextContent('Le prix se fixe en euros entiers.');
+
+      await user.clear(within(dialog).getByLabelText('Prix (€ par mois)'));
+      await user.type(within(dialog).getByLabelText('Prix (€ par mois)'), '25');
       await user.type(within(dialog).getByLabelText('Récompenses (une par ligne)'), 'Un croquis{Enter}Les lives');
       await user.click(within(dialog).getByLabelText('Palier populaire'));
       await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
@@ -209,7 +214,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
         scope: 'project',
         scopeId: 'work-1',
         name: 'Atelier',
-        priceCents: 2550,
+        priceCents: 2500,
         perks: ['Un croquis', 'Les lives'],
         popular: true,
       });

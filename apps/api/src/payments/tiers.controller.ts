@@ -13,7 +13,7 @@ export class TiersController {
   @Get()
   @UseGuards(OptionalSessionGuard)
   list(@Query() q: SupportTiersQueryDto, @Req() req: Partial<AuthRequest>): Promise<SupportTiersResponse> {
-    return this.tiers.list(req.accountId, q.scope, q.id);
+    return this.tiers.list(req.accountId, q.scope, q.id, req.identityDegraded);
   }
 
   @Post()
