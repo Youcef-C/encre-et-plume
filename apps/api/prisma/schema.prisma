@@ -46,6 +46,7 @@ enum NotifType {
   connection_accepted // MC-8: the recipient accepted the connection request
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
+  support // MR-1: someone started supporting your work / profile
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -171,6 +172,7 @@ model Account {
   groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
   groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
   heldChapters               Chapter[]                 @relation("ChapterHolder")
+  subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -1479,4 +1481,94 @@ model GroupEvent {
   @@index([projectId, createdAt])
   @@index([actorId])
   @@index([subjectId])
+}
+
+// ── MR-1: support tiers, subscriptions, the payments seam, the earnings ledger ──
+// Scopes are polymorphic (no FK on scopeId): 'project' → Work.id (the œuvre a project publishes),
+// 'profile' → Account.id (support a creator directly).
+
+model SupportTier {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  scope         String // 'project' | 'profile'
+  scopeId       String         @db.Uuid
+  name          String
+  priceCents    Int // monthly, EUR, > 0
+  perks         String[]       @default([]) // « récompenses », in order
+  popular       Boolean        @default(false) // « POPULAIRE » (at most one per scope, service-enforced)
+  order         Int            @default(0)
+  // Soft delete: subscriptions (and the earnings behind them) keep pointing at the tier they paid for.
+  deletedAt     DateTime?
+  createdAt     DateTime       @default(now())
+  subscriptions Subscription[]
+
+  @@index([scope, scopeId, order])
+}
+
+model Subscription {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  supporterId      String      @db.Uuid
+  supporter        Account     @relation(fields: [supporterId], references: [id])
+  scope            String // 'project' | 'profile'
+  scopeId          String      @db.Uuid
+  tierId           String      @db.Uuid
+  tier             SupportTier @relation(fields: [tierId], references: [id])
+  status           String      @default("pending") // pending (checkout open) | active; MR-4 adds the rest
+  providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
+  startedAt        DateTime?
+  currentPeriodEnd DateTime?
+  createdAt        DateTime    @default(now())
+  earnings         Earning[]
+
+  // + partial unique index (migration SQL): one ACTIVE subscription per supporter and scope.
+  @@index([supporterId, scope, scopeId])
+  @@index([tierId, status])
+  @@index([scope, scopeId, status])
+}
+
+// Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction
+// + idempotent »). The webhook stores the row and enqueues; the worker sets processedAt inside the same
+// transaction as the money write, so an event is applied exactly once.
+model PaymentEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  eventId     String    @unique // provider event.id
+  type        String
+  payload     Json // the verified event as received
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime? // null = stored + enqueued, not applied yet
+}
+
+// CS-10 « Revenue is attributed when EARNED »: append-only versions of who shares a scope's revenue.
+// Never updated or deleted; every Earning points at the version in force when it was earned.
+model RevenueSplit {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  scope     String // 'project' | 'profile'
+  scopeId   String    @db.Uuid
+  version   Int
+  shares    Json // [{ accountId, pct }], Σ pct = 100
+  createdAt DateTime  @default(now())
+  earnings  Earning[]
+
+  @@unique([scope, scopeId, version])
+}
+
+// The earnings ledger: one row per amount actually received. MR-5 reads it, MR-6 settles it against
+// `split` (the version recorded here), never against the live split.
+model Earning {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  kind           String // 'subscription' (MR-3 adds 'donation')
+  scope          String
+  scopeId        String        @db.Uuid
+  amountCents    Int // gross
+  currency       String        @default("eur")
+  earnedAt       DateTime // when the provider took the payment
+  providerRef    String        @unique // provider invoice / charge id: one earning per charge
+  subscriptionId String?       @db.Uuid
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  splitId        String        @db.Uuid
+  split          RevenueSplit  @relation(fields: [splitId], references: [id])
+  createdAt      DateTime      @default(now())
+
+  @@index([scope, scopeId, earnedAt])
+  @@index([subscriptionId])
+  @@index([splitId])
 }

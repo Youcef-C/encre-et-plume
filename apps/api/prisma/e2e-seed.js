@@ -100,6 +100,11 @@ const SPECS = [
   // Round 2 (B8-R2): a third contact, connected to B, so the CS10-E15 probe can watch a promoted
   // CO-LEADER send a project invitation (the gate that used to 403 every non-owner).
   { key: 'CS10_C', email: 'qa_e2e_cs10_c@test.com', slug: 'e2e-cs10-c' }, // scenariste (B's contact)
+  // MR-1 « Paliers & récompenses » — a supporter of « Lames de Brume » (seed.js tiers, owner Camille
+  // Roux) and a creator editing their own profile tiers. The teardown sweeps their subscriptions and
+  // tiers with the accounts, so every run starts unsubscribed with no profile tier.
+  { key: 'MR1_FAN', email: 'qa_e2e_mr1_fan@test.com', slug: 'e2e-mr1-fan' },
+  { key: 'MR1_OWNER', email: 'qa_e2e_mr1_owner@test.com', slug: 'e2e-mr1-owner' },
 ];
 
 async function main() {

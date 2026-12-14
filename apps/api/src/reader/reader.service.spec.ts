@@ -31,6 +31,7 @@ describe('ReaderService', () => {
     work: { findFirst: jest.Mock; update: jest.Mock };
     chapter: { findFirst: jest.Mock };
     planche: { findMany: jest.Mock };
+    subscription: { count: jest.Mock };
   };
   let ageGate: { assertMayView18Plus: jest.Mock };
   let redis: { setNx: jest.Mock };
@@ -42,6 +43,7 @@ describe('ReaderService', () => {
       work: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn().mockResolvedValue(undefined) },
       chapter: { findFirst: jest.fn().mockResolvedValue(null) },
       planche: { findMany: jest.fn().mockResolvedValue([]) },
+      subscription: { count: jest.fn().mockResolvedValue(0) },
     };
     ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
     // F-23: a fresh visitor by default — first open in the window.
@@ -84,6 +86,22 @@ describe('ReaderService', () => {
     });
     await expect(service.getPages('lames-de-brume', 4)).rejects.toBeInstanceOf(ForbiddenException);
     expect(prisma.work.update).not.toHaveBeenCalled();
+  });
+
+  it('MR-1: a visitor and a non-supporter stay locked out; an active supporter of the work reads it', async () => {
+    prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+    prisma.chapter.findFirst.mockResolvedValue(CHAPTER_ROW({ premium: true }));
+
+    await expect(service.getPages('lames-de-brume', 4)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.subscription.count).not.toHaveBeenCalled(); // anonymous: nothing to look up
+
+    await expect(service.getPages('lames-de-brume', 4, 'acc-reader')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.subscription.count).toHaveBeenCalledWith({
+      where: { supporterId: 'acc-reader', scope: 'project', scopeId: 'w1', status: 'active' },
+    });
+
+    prisma.subscription.count.mockResolvedValue(1);
+    await expect(service.getPages('lames-de-brume', 4, 'acc-fan')).resolves.toMatchObject({ chapterNumber: 4 });
   });
 
   it('builds a manga payload: ordered pages, totalPages = pages.length, readMode "pages"', async () => {

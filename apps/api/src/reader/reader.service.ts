@@ -51,8 +51,8 @@ export class ReaderService {
       await this.ageGate.assertMayView18Plus(accountId, client?.identityDegraded);
     }
 
-    // B7: premium chapters are locked for everyone until an access/subscription system exists.
-    if (chapter.premium) {
+    // MR-1: a premium chapter opens for an ACTIVE supporter of the work (project scope); locked otherwise.
+    if (chapter.premium && !(accountId && (await this.supportsWork(accountId, work.id)))) {
       throw new ForbiddenException({ statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' });
     }
 
@@ -119,5 +119,10 @@ export class ReaderService {
       prose: [],
       hasCover: chapter.hasCover,
     };
+  }
+
+  private async supportsWork(accountId: string, workId: string): Promise<boolean> {
+    const n = await this.prisma.subscription.count({ where: { supporterId: accountId, scope: 'project', scopeId: workId, status: 'active' } });
+    return n > 0;
   }
 }

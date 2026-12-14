@@ -195,6 +195,17 @@ async function main() {
     await prisma.application.deleteMany({ where: { applicantId: { in: accountIds } } });
   }
 
+  // 4j. MR-1: a throwaway supporter's subscriptions, and the TEST earnings behind them (Earning →
+  // Subscription is RESTRICT and Earning has no Account FK, so the safety net below cannot reach it).
+  // Their profile-scope tiers go too (polymorphic scopeId, no FK). Test data only: real earnings are
+  // never deleted.
+  if (accountIds.length > 0) {
+    const subs = await prisma.subscription.findMany({ where: { supporterId: { in: accountIds } }, select: { id: true } });
+    await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs.map((s) => s.id) } } });
+    await prisma.subscription.deleteMany({ where: { supporterId: { in: accountIds } } });
+    await prisma.supportTier.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, subscriptions: { none: {} } } });
+  }
+
   // 4z. Safety net for every OTHER table that FK-restricts Account deletion.
   //
   // The explicit steps above were written once and never revisited, so each new table with a

@@ -57,6 +57,7 @@ describe('WorksService', () => {
     work: { findFirst: jest.Mock; update: jest.Mock };
     chapter: { findMany: jest.Mock; count: jest.Mock };
     planche: { findMany: jest.Mock; count: jest.Mock };
+    subscription?: { count: jest.Mock };
   };
   let redis: { get: jest.Mock; set: jest.Mock };
 
@@ -430,6 +431,24 @@ describe('WorksService', () => {
         select: { audienceRating: true },
       });
       expect(result).toBe('18+');
+    });
+  });
+
+  describe('isSupporter (MR-1)', () => {
+    it('true only for an ACTIVE project-scope subscription on this work', async () => {
+      prisma.subscription = { count: jest.fn().mockResolvedValue(1) };
+      prisma.work.findFirst.mockResolvedValue({ id: 'w1' });
+
+      await expect(service.isSupporter('acc-fan', 'lames-de-brume')).resolves.toBe(true);
+      expect(prisma.subscription.count).toHaveBeenCalledWith({
+        where: { supporterId: 'acc-fan', scope: 'project', scopeId: 'w1', status: 'active' },
+      });
+
+      prisma.subscription.count.mockResolvedValue(0);
+      await expect(service.isSupporter('acc-x', 'lames-de-brume')).resolves.toBe(false);
+
+      prisma.work.findFirst.mockResolvedValue(null);
+      await expect(service.isSupporter('acc-fan', 'inconnu')).resolves.toBe(false);
     });
   });
 });

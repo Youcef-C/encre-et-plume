@@ -92,6 +92,14 @@ export class WorksService {
     });
   }
 
+  /** MR-1: does this viewer hold an ACTIVE support subscription on the work (premium chapters unlocked)? Never cached. */
+  async isSupporter(accountId: string, slug: string): Promise<boolean> {
+    const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } }, select: { id: true } });
+    if (!work) return false;
+    const n = await this.prisma.subscription.count({ where: { supporterId: accountId, scope: 'project', scopeId: work.id, status: 'active' } });
+    return n > 0;
+  }
+
   /** H2: lightweight lookup so the controller can gate 18+ content on public listing routes. */
   async getAudienceRating(slug: string): Promise<string | null> {
     const work = await this.prisma.work.findFirst({
@@ -277,7 +285,8 @@ function aggregateRatings(reviews: ReviewRow[]): { ratingAvg: number; ratingStor
 }
 
 function mapChapter(c: ChapterRow) {
-  // DR-4: no access system yet — premium ⇒ locked for every viewer.
+  // Viewer-agnostic (this payload is cached): premium ⇒ locked. The controller unlocks it per viewer
+  // for an active supporter (MR-1).
   return {
     id: c.id,
     number: c.number,

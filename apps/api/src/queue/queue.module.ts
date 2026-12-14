@@ -12,6 +12,7 @@ import { AccountErasureProcessor } from './processors/account-erasure.processor'
 import { CloseCallProcessor } from './processors/close-call.processor';
 import { TrendingProcessor } from './processors/trending.processor';
 import { MaintenanceProcessor } from './processors/maintenance.processor';
+import { StripeEventsProcessor } from './processors/stripe-events.processor';
 import { QUEUE_PROCESSORS } from './job-processor';
 import { QueueHealthController } from './queue-health.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -49,6 +50,7 @@ import { PrivacyService } from '../privacy/privacy.service';
     CloseCallProcessor,      // MC-4
     TrendingProcessor,       // DR-13
     MaintenanceProcessor,    // F-25
+    StripeEventsProcessor,   // MR-1: payment events → the money write (one transaction, idempotent)
     // F-16: EMAIL_TRANSPORT in QueueModule (not EmailModule) — avoids circular dep:
     // EmailService (in EmailModule) injects QueueService (in QueueModule @Global).
     { provide: EMAIL_TRANSPORT, useFactory: createEmailTransport },
@@ -71,8 +73,9 @@ import { PrivacyService } from '../privacy/privacy.service';
         closeCall: CloseCallProcessor,
         trending: TrendingProcessor,
         maintenance: MaintenanceProcessor,
-      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance],
-      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor],
+        stripeEvents: StripeEventsProcessor,
+      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance, stripeEvents],
+      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor, StripeEventsProcessor],
     },
     PrismaService,
     SessionGuard,

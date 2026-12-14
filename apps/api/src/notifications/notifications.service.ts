@@ -33,6 +33,8 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   group_removed: 'autres',
   // CS-2: @name mention in a card comment — informational.
   mention: 'autres',
+  // MR-1: a new supporter — informational.
+  support: 'autres',
 };
 
 /**
