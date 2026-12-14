@@ -1,0 +1,174 @@
+'use client';
+
+// PE-6 — one contest for its organizer: state, publish, entries to scout (accept / reject, notes, scores,
+// ranking) and the final « Publier les résultats ». Every action is a server decision that is audited;
+// results publication is explicit, final, and confirmed in two steps.
+import { useState } from 'react';
+import Link from 'next/link';
+import type { OrganizerContestDto, OrganizerEntriesResponse, OrganizerEntryDto } from '@encre-et-plume/shared';
+import * as api from '../../lib/api';
+import { apiErrorMessage } from '../../lib/apiError';
+import { CONTENT_TYPE_LABEL, LEVEL_LABEL, STATE_LABEL } from '../../lib/contestOrganizer';
+import { useFetchState } from '../../lib/useFetchState';
+import OnBrandCheckbox from '../form/OnBrandCheckbox';
+import Parts from '../Parts';
+import ContestFormModal from './ContestFormModal';
+import './espace-editeur.css';
+
+const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
+const small = { fontSize: 12, padding: '8px 12px' } as const;
+
+function EntryRow({ contest, e, frozen, onChanged }: { contest: OrganizerContestDto; e: OrganizerEntryDto; frozen: boolean; onChanged: () => void }) {
+  const [note, setNote] = useState('');
+  const [visible, setVisible] = useState(false);
+  const [rank, setRank] = useState(e.rank ? String(e.rank) : '');
+  const [scores, setScores] = useState<Record<string, string>>(Object.fromEntries(Object.entries(e.scores ?? {}).map(([k, v]) => [k, String(v)])));
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      onChanged();
+    } catch (err) {
+      setError(apiErrorMessage(err));
+    }
+  }
+  const saveScores = () =>
+    run(() => api.decideContestEntry(contest.id, e.id, { scores: Object.fromEntries(Object.entries(scores).filter(([, v]) => v !== '').map(([k, v]) => [k, Number(v)])) }));
+
+  return (
+    <li style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+        <span style={{ fontSize: 14, minWidth: 0, flex: '1 1 200px' }}>
+          <Link href={e.submission.href} style={{ fontWeight: 700, color: 'inherit' }}>{e.submission.title}</Link>{' '}
+          <span style={{ color: 'var(--muted2)', fontSize: 12 }}>
+            <Parts items={[e.participant.name, e.submission.type === 'work' ? 'Œuvre' : 'Illustration', e.accepted ? 'Acceptée' : 'Refusée']} />
+          </span>
+        </span>
+        {!frozen && (
+          <button type="button" className={`${e.accepted ? 'ep-btn-danger-outline' : 'ep-btn-success'} ed-tap`} style={small} onClick={() => run(() => api.decideContestEntry(contest.id, e.id, { accepted: !e.accepted }))}>
+            {e.accepted ? 'Refuser' : 'Accepter'}
+          </button>
+        )}
+      </div>
+      {e.accepted && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          {contest.judgingCriteria.map((k) => (
+            <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+              {k}
+              <input className="ep-input" inputMode="numeric" disabled={frozen} value={scores[k] ?? ''} onChange={(ev) => setScores({ ...scores, [k]: ev.target.value })} style={{ width: 72, padding: '8px 10px' }} />
+            </label>
+          ))}
+          {!frozen && contest.judgingCriteria.length > 0 && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={saveScores}>Enregistrer les notes</button>}
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700 }}>
+            Rang
+            <input className="ep-input" inputMode="numeric" disabled={frozen} value={rank} onChange={(ev) => setRank(ev.target.value)} style={{ width: 72, padding: '8px 10px' }} data-entry-rank={e.id} />
+          </label>
+        </div>
+      )}
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        {e.comments.map((m) => (
+          <li key={m.id} style={{ fontSize: 12, color: 'var(--muted)' }}>
+            <b>{m.visibleToApplicant ? 'Visible par la personne' : 'Note interne'}</b>{' '}{m.body}
+          </li>
+        ))}
+      </ul>
+      {!frozen && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+          <input aria-label="Commentaire" className="ep-input" value={note} onChange={(ev) => setNote(ev.target.value)} maxLength={2000} style={{ flex: '1 1 220px', padding: '8px 10px' }} />
+          <OnBrandCheckbox label="Visible par la personne" checked={visible} onChange={(ev) => setVisible(ev.target.checked)} />
+          <button type="button" className="ep-btn-secondary ed-tap" style={small} disabled={!note.trim()} onClick={() => run(async () => { await api.commentContestEntry(contest.id, e.id, { body: note, visibleToApplicant: visible }); setNote(''); })}>
+            Commenter
+          </button>
+        </div>
+      )}
+      {error && <p role="alert" style={{ margin: 0, fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
+    </li>
+  );
+}
+
+export default function ContestDetailClient({ id }: { id: string }) {
+  const contest = useFetchState<OrganizerContestDto>(() => api.getMyContest(id), [id]);
+  const [type, setType] = useState('');
+  const entries = useFetchState<OrganizerEntriesResponse>(() => api.getOrganizerContestEntries(id, { type }), [id, type]);
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [override, setOverride] = useState<OrganizerContestDto | null>(null);
+  const c = override ?? contest.data;
+
+  async function run(fn: () => Promise<unknown>, after?: () => void) {
+    setError(null);
+    try {
+      await fn();
+      after?.();
+    } catch (e) {
+      setError(apiErrorMessage(e));
+    }
+  }
+  const refresh = () => { entries.retry(); contest.retry(); };
+  const saveRanking = () => {
+    const ranks = [...document.querySelectorAll<HTMLInputElement>('[data-entry-rank]')];
+    return run(
+      () => api.rankContestEntries(id, { ranks: ranks.filter((i) => i.value.trim()).map((i) => ({ entryId: i.dataset.entryRank!, rank: Number(i.value) })) }),
+      refresh,
+    );
+  };
+
+  if (contest.state === 'error' || entries.state === 'error') {
+    return <p role="alert" style={{ padding: 30, textAlign: 'center', color: 'var(--red-text)', fontWeight: 700 }}>Impossible de charger le concours.</p>;
+  }
+  if (!c) return <div role="status" aria-label="Chargement du concours" className="ep-skeleton-delayed ed-row" style={{ minHeight: 56 }} />;
+  const frozen = c.state === 'results' || c.state === 'draft';
+
+  return (
+    <div className="ed-root" style={{ maxWidth: 1280, margin: '0 auto' }}>
+      <div className="ed-head">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 5, minWidth: 0 }}>
+          <Link href="/espace-editeur/concours" style={{ fontSize: 12, fontWeight: 700, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--red-text)' }}>Concours</Link>
+          <h1 className="ed-title">{c.title}</h1>
+          <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+            <Parts items={[STATE_LABEL[c.state], `Date limite ${date(c.deadline)}`, LEVEL_LABEL[c.level], c.contentTypes.map((t) => CONTENT_TYPE_LABEL[t]).join(', ')]} />
+          </span>
+        </div>
+        <div className="ed-spacer" />
+        <div className="ed-head-actions">
+          {c.state !== 'results' && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
+          {c.state === 'draft' && (
+            <button type="button" className="ep-btn-primary ed-tap" style={small} onClick={() => run(async () => setOverride(await api.publishContest(id)), refresh)}>Publier le concours</button>
+          )}
+          {c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => setConfirming(true)}>Publier les résultats</button>}
+        </div>
+      </div>
+      <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
+        {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
+        {confirming && (
+          <div role="alertdialog" aria-label="Publier les résultats" className="ep-card" style={{ padding: 16, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <p style={{ margin: 0, fontSize: 13, flex: '1 1 260px' }}>Le classement et les notes deviennent publics et les participations ne pourront plus changer. Cette action est définitive.</p>
+            <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setConfirming(false)}>Annuler</button>
+            <button type="button" className="ep-btn-success ed-tap" style={small} onClick={() => run(() => api.publishContestResults(id), () => { setConfirming(false); setOverride(null); refresh(); })}>Confirmer la publication</button>
+          </div>
+        )}
+        <section className="ep-card ed-main" aria-labelledby="ce-entries" style={{ overflow: 'hidden', gap: 0 }}>
+          <div style={{ padding: '14px 16px', borderBottom: '2px solid var(--ink)', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            <h2 id="ce-entries" style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 15, textTransform: 'uppercase', margin: 0, flex: 1 }}>
+              Participations ({c.entryCount})
+            </h2>
+            <div role="group" aria-label="Type de participation" style={{ display: 'flex', gap: 8 }}>
+              {[['', 'Toutes'], ['work', 'Œuvres'], ['illustration', 'Illustrations']].map(([v, l]) => (
+                <button key={v} type="button" aria-pressed={type === v} className={`${type === v ? 'ep-btn-dark' : 'ep-btn-secondary'} ed-tap`} style={small} onClick={() => setType(v)}>{l}</button>
+              ))}
+            </div>
+            {c.state !== 'results' && c.state !== 'draft' && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={saveRanking}>Enregistrer le classement</button>}
+          </div>
+          {entries.data && entries.data.items.length === 0 && <p style={{ padding: '18px 16px', margin: 0, fontSize: 13, color: 'var(--muted)' }}>Aucune participation pour l&apos;instant.</p>}
+          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+            {entries.data?.items.map((e) => <EntryRow key={e.id} contest={c} e={e} frozen={frozen} onChanged={refresh} />)}
+          </ul>
+        </section>
+      </div>
+      {editing && <ContestFormModal contest={c} onClose={() => setEditing(false)} onSaved={(n) => { setOverride(n); setEditing(false); }} />}
+    </div>
+  );
+}
