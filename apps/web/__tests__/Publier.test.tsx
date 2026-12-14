@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
-vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn() }));
+vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn(), updateProjectInfo: vi.fn() }));
 
 const encrage = (n: number) =>
   ({ assetId: `a${n}`, type: 'dessin', kind: 'encrage', filename: `p${n}.png`, version: 1 }) as WorkspacePage['linkedFiles'][number];
@@ -59,6 +59,31 @@ beforeEach(() => {
   vi.clearAllMocks();
   workspace = makeWorkspace(READY);
   chapterPages = [page({ id: 'b1', position: 0 }), page({ id: 'b2', position: 1, linkedFiles: [encrage(2)] })];
+});
+
+describe('Publier — CS-9 rythme', () => {
+  const ahead = (ws: ProjectWorkspaceResponse, rhythm: string | null) => {
+    ws.chapters[0] = { ...ws.chapters[0]!, status: 'scheduled', publishAt: '2099-01-05T10:00:00.000Z' };
+    (ws as unknown as { rhythm: string | null }).rhythm = rhythm;
+    return ws;
+  };
+
+  it('prefills « Quand » with the slot after the latest release at the announced rhythm', () => {
+    workspace = ahead(makeWorkspace(READY), 'Un chapitre par semaine');
+    render(<Publier />);
+    expect((screen.getByLabelText('Quand') as HTMLInputElement).value).toMatch(/^2099-01-12T/);
+  });
+
+  it('saves a changed rhythm on the project and moves the date', async () => {
+    workspace = ahead(makeWorkspace(READY), null);
+    mocked.updateProjectInfo!.mockResolvedValue({});
+    const user = userEvent.setup();
+    render(<Publier />);
+    await user.click(screen.getByRole('combobox', { name: 'Rythme' }));
+    await user.click(await screen.findByRole('option', { name: 'Un chapitre toutes les deux semaines' }));
+    await waitFor(() => expect(mocked.updateProjectInfo).toHaveBeenCalledWith('lame-de-fond', { rhythm: 'Un chapitre toutes les deux semaines' }));
+    await waitFor(() => expect((screen.getByLabelText('Quand') as HTMLInputElement).value).toMatch(/^2099-01-19T/));
+  });
 });
 
 describe('Publier — checklist', () => {

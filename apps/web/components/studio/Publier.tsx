@@ -9,9 +9,11 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   CHAPTER_RESUME_MIN,
+  PROJECT_RHYTHMS,
   canPublishChapter,
   chapterPageNumbers,
   chapterPublishBlockers,
+  nextReleaseSlot,
   plancheArt,
   type PublishBlocker,
   type WorkspaceChapter,
@@ -23,7 +25,7 @@ import Parts from '../Parts';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import { CaretDownIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
-import { publishChapter, updateChapter } from '../../lib/api';
+import { publishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
@@ -73,8 +75,16 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   const scheduledAt = chapter.status === 'scheduled' && chapter.publishAt ? chapter.publishAt : null;
   const announced = chapter.publishAt && new Date(chapter.publishAt).getTime() > now ? new Date(chapter.publishAt) : new Date(now);
 
-  // An online chapter shows its release date (read-only); otherwise an announced date ahead, else now.
-  const [when, setWhen] = useState(toLocalInput(published && chapter.publishAt ? new Date(chapter.publishAt) : announced));
+  // CS-9 « Rythme »: the slot after the latest other release (scheduled or online) at the project's rhythm.
+  const slotFor = (r: string | null) => {
+    const latest = Math.max(0, ...ws.chapters.filter((c) => c.id !== chapter.id && c.publishAt && c.status !== 'draft').map((c) => new Date(c.publishAt!).getTime()));
+    const slot = latest ? nextReleaseSlot(new Date(latest), r) : null;
+    return slot && slot.getTime() > now ? slot : null;
+  };
+  const [rhythm, setRhythm] = useState(ws.rhythm ?? '');
+  // An online chapter shows its release date (read-only); otherwise an announced date ahead, else the
+  // rhythm's next slot, else now.
+  const [when, setWhen] = useState(toLocalInput(published && chapter.publishAt ? new Date(chapter.publishAt) : chapter.publishAt && announced.getTime() > now ? announced : (slotFor(ws.rhythm ?? null) ?? announced)));
   const [premium, setPremium] = useState(!!chapter.premium);
   const [notifyFollowers, setNotifyFollowers] = useState(true);
   const [allowComments, setAllowComments] = useState(chapter.allowComments ?? true);
@@ -175,6 +185,20 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   const whenDate = new Date(when);
   const future = !Number.isNaN(whenDate.getTime()) && whenDate.getTime() > Date.now();
   const options = { premium, allowComments, allowOffline, readingVersion };
+
+  async function changeRhythm(value: string) {
+    setRhythm(value);
+    setMsg(null);
+    try {
+      await updateProjectInfo(slug, { rhythm: value || null });
+      const slot = slotFor(value || null);
+      if (slot && !published && !scheduledAt) setWhen(toLocalInput(slot));
+      reload();
+    } catch (e) {
+      setRhythm(ws.rhythm ?? '');
+      setMsg({ ok: false, text: apiErrorMessage(e, 'Le rythme n’a pas été enregistré. Réessayez.') });
+    }
+  }
 
   async function saveDraft() {
     setBusy('draft');
@@ -299,6 +323,16 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                   onChange={(e) => setWhen(e.target.value)}
                 />
                 <div className="ep-pub-hint">{future || published ? 'Sortie annoncée sur la fiche du chapitre.' : 'En ligne dès la publication.'}</div>
+                <label htmlFor="pub-rhythm" className="ep-pub-k" style={{ marginTop: 8 }}>Rythme</label>
+                <OnBrandSelect id="pub-rhythm" value={rhythm} disabled={!canManage} onChange={(e) => void changeRhythm(e.target.value)}>
+                  <option value="">Non annoncé</option>
+                  {PROJECT_RHYTHMS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </OnBrandSelect>
+                <div className="ep-pub-hint">Propose la date suivant la dernière sortie du projet.</div>
               </div>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <label htmlFor="pub-access" className="ep-pub-k">Accès</label>

@@ -36,7 +36,7 @@ import { MediaService } from '../media/media.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
 import { QueueService } from '../queue/queue.service';
 import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
-import { CHAPTER_RELEASE_JOB, type ChapterReleaseJob } from './chapter-release';
+import { CHAPTER_RELEASE_JOB, syncNextRelease, type ChapterReleaseJob } from './chapter-release';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -431,6 +431,7 @@ export class ChaptersService {
           allowComments: Boolean(body.allowComments),
           allowOffline: Boolean(body.allowOffline),
           readingVersion: Boolean(body.readingVersion),
+          notifyFollowers: Boolean(body.notifyFollowers),
         },
       });
       await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
@@ -438,10 +439,11 @@ export class ChaptersService {
       await tx.work.updateMany({ where: { id: chapter.workId, format: 'One-shot', complete: false }, data: { complete: true } });
     });
     if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
+    await syncNextRelease(this.prisma, chapter.workId);
 
     // A live chapter needs a job only to tell its followers; a scheduled one always needs its release.
     if (!live || body.notifyFollowers) {
-      const job: ChapterReleaseJob = { chapterId, publishAt: publishAt.toISOString(), notifyFollowers: Boolean(body.notifyFollowers) };
+      const job: ChapterReleaseJob = { chapterId, publishAt: publishAt.toISOString(), notifyFollowers: Boolean(body.notifyFollowers), inline: live };
       try {
         await this.queue.enqueue('maintenance', CHAPTER_RELEASE_JOB, job, {
           ...(live ? {} : { delayMs: publishAt.getTime() - now.getTime() }),

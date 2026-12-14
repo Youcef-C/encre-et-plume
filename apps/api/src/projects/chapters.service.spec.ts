@@ -641,9 +641,10 @@ describe('ChaptersService · Studio 5F publish', () => {
   beforeEach(() => {
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
     prisma = {
-      project: { findFirst: jest.fn().mockResolvedValue(PROJECT({ archivedAt: null })) },
+      project: { findFirst: jest.fn().mockResolvedValue(PROJECT({ archivedAt: null })), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       chapter: {
         findUnique: jest.fn().mockResolvedValue(READY()),
+        findFirst: jest.fn().mockResolvedValue(null),
         update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ ...READY(), ...data })),
         count: jest.fn().mockResolvedValue(3),
       },
@@ -715,7 +716,7 @@ describe('ChaptersService · Studio 5F publish', () => {
     expect(res2).toMatchObject({ status: 'scheduled', publishAt: at.toISOString() });
     const [queueName, , payload, opts] = queue.enqueue.mock.calls[0];
     expect(queueName).toBe('maintenance');
-    expect(payload).toEqual({ chapterId: 'ch-1', publishAt: at.toISOString(), notifyFollowers: true });
+    expect(payload).toEqual({ chapterId: 'ch-1', publishAt: at.toISOString(), notifyFollowers: true, inline: false });
     expect(opts.delayMs).toBeGreaterThan(3_500_000);
     expect(opts.idempotencyKey).toBe(`chapter-release-ch-1-${at.getTime()}`);
   });

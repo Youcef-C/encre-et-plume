@@ -1,4 +1,4 @@
-import { releaseChapter } from './chapter-release';
+import { releaseChapter, releaseDueChapters } from './chapter-release';
 
 // Studio 5F — the delayed `chapter-release` job: flips a due scheduled chapter online, then (when the
 // publisher ticked « Prévenir les abonnés ») fans a `release` notification out to every follower.
@@ -14,7 +14,10 @@ describe('releaseChapter', () => {
         findUnique: jest.fn().mockResolvedValue({ id: 'ch-1', workId: 'work-1', status: 'scheduled', publishAt: AT }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         count: jest.fn().mockResolvedValue(4),
+        findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
       },
+      project: { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       work: { update: jest.fn().mockResolvedValue({}) },
       favorite: { findMany: jest.fn().mockResolvedValue([]) },
     };
@@ -58,7 +61,7 @@ describe('releaseChapter', () => {
   it('a chapter published inline (« maintenant ») is not flipped again but its followers are told', async () => {
     prisma.chapter.findUnique.mockResolvedValue({ id: 'ch-1', workId: 'work-1', status: 'published', publishAt: AT });
     prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
-    await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
+    await releaseChapter(prisma, queue as never, job({ notifyFollowers: true, inline: true }));
     expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
@@ -72,5 +75,36 @@ describe('releaseChapter', () => {
     await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
     expect(prisma.favorite.findMany).not.toHaveBeenCalled();
     expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('never publishes for a soft-deleted project (chapter stays scheduled)', async () => {
+    prisma.project.findFirst.mockResolvedValue(null);
+    await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
+    expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('does not announce twice: a job finding the chapter already flipped by the sweep stays silent', async () => {
+    prisma.chapter.findUnique.mockResolvedValue({ id: 'ch-1', workId: 'work-1', status: 'scheduled', publishAt: AT });
+    prisma.chapter.updateMany.mockResolvedValue({ count: 0 });
+    prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
+    await releaseChapter(prisma, queue as never, job({ notifyFollowers: true }));
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('records the next scheduled release on the project after a flip', async () => {
+    const next = new Date(Date.now() + 86_400_000);
+    prisma.chapter.findFirst.mockResolvedValue({ publishAt: next });
+    await releaseChapter(prisma, queue as never, job());
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { workId: 'work-1' }, data: { nextReleaseAt: next } });
+  });
+
+  it('sweep releases due scheduled chapters of live projects, with their stored announce flag', async () => {
+    prisma.chapter.findMany.mockResolvedValue([{ id: 'ch-1', publishAt: AT, notifyFollowers: true }]);
+    prisma.favorite.findMany.mockResolvedValue([{ id: 'f-1', accountId: 'acc-1' }]);
+    expect(await releaseDueChapters(prisma, queue as never)).toBe(1);
+    expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ status: 'scheduled', work: { project: { deletedAt: null } } });
+    expect(prisma.chapter.updateMany).toHaveBeenCalled();
+    expect(queue.enqueue).toHaveBeenCalledTimes(1);
   });
 });

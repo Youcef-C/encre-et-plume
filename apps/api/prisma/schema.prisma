@@ -728,6 +728,7 @@ model Chapter {
   warnings        String[]          @default([]) // chapter-only warnings, ADDED to the work's (never removed)
   tags            String[]          @default([]) // « Étiquettes du chapitre »
   endNote         String? // « Mot de fin », shown after the last planche
+  notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)
   readingVersion  Boolean           @default(false) // « version de lecture »: published with non-validated planches

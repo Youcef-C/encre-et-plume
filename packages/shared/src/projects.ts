@@ -417,6 +417,18 @@ export const PROJECT_RHYTHMS = [
   'Un chapitre par mois',
   'Irrégulier',
 ] as const;
+/**
+ * CS-9 — the next release slot after `from` for a project's announced rhythm (a PROJECT_RHYTHMS label);
+ * null for « Irrégulier » or no rhythm. « par mois » is the same day next month (clamped by Date).
+ */
+export function nextReleaseSlot(from: Date, rhythm: string | null | undefined): Date | null {
+  const d = new Date(from);
+  if (rhythm === PROJECT_RHYTHMS[0]) d.setDate(d.getDate() + 7);
+  else if (rhythm === PROJECT_RHYTHMS[1]) d.setDate(d.getDate() + 14);
+  else if (rhythm === PROJECT_RHYTHMS[2]) d.setMonth(d.getMonth() + 1);
+  else return null;
+  return d;
+}
 /** Studio 5C/5E « Avertissements de contenu » — closed vocabulary; a chapter can only ADD to the work's. */
 export const CONTENT_WARNINGS = ['Violence', 'Sexualité', 'Addictions', 'Automutilation', 'Noyade', 'Langage cru'] as const;
 

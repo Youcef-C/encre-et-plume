@@ -7,7 +7,7 @@ import { MediaService } from '../../media/media.service';
 import { EVENT_RETENTION_DAYS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
-import { CHAPTER_RELEASE_JOB, releaseChapter, type ChapterReleaseJob } from '../../projects/chapter-release';
+import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, releaseDueChapters, type ChapterReleaseJob } from '../../projects/chapter-release';
 import { QueueService } from '../queue.service';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 
@@ -52,6 +52,11 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
     // if the nightly GC (concurrency 1) ever delays a release noticeably.
     if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, data as unknown as ChapterReleaseJob);
+
+    if (job?.name === CHAPTER_RELEASE_SWEEP_JOB) {
+      await releaseDueChapters(this.prisma, this.queueService);
+      return;
+    }
 
     const sweeps: Sweep[] = [
       { name: 'auth-tokens', run: () => this.sweepAuthTokens() },
