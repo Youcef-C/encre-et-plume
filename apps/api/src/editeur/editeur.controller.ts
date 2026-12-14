@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { TREND_DEFAULT_WINDOW } from '@encre-et-plume/shared';
 import type {
   ContractDto,
   ContractsResponse,
@@ -6,6 +7,8 @@ import type {
   EditorAccessDto,
   EditorVerificationRequestDto,
   TalentsResponse,
+  TrendsResponse,
+  TrendWindow,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -15,6 +18,8 @@ import { VerificationRequestDto } from './dto/verification-request.dto';
 import { ShortlistAddDto, TalentsQueryDto } from './dto/talents-query.dto';
 import { TalentsService } from './talents.service';
 import { ContractsService } from './contracts.service';
+import { TrendsService } from './trends.service';
+import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
@@ -28,7 +33,14 @@ export class EditeurController {
     private readonly service: EditeurService,
     private readonly talents: TalentsService,
     private readonly contracts: ContractsService,
+    private readonly trends: TrendsService,
   ) {}
+
+  /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */
+  @Get('trends')
+  trendsDashboard(@Query() q: TrendsQueryDto): Promise<TrendsResponse> {
+    return this.trends.trends(q.window ? (Number(q.window) as TrendWindow) : TREND_DEFAULT_WINDOW);
+  }
 
   @Get('access')
   @Roles() // session-only: an unverified editor reads its own status

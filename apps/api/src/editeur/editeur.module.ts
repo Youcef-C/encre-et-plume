@@ -8,6 +8,7 @@ import { EditorAccountsAdminController } from './editor-accounts-admin.controlle
 import { EditorAccountsAdminService } from './editor-accounts-admin.service';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MessagingModule } from '../messaging/messaging.module';
+import { TrendsService } from './trends.service';
 import { ContractsService } from './contracts.service';
 import { MyContractsController } from './my-contracts.controller';
 import { PrismaService } from '../prisma/prisma.service';
@@ -20,6 +21,6 @@ import { RolesGuard } from '../auth/guards/roles.guard';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), NotificationsModule, MessagingModule],
   controllers: [EditeurController, EditorAccountsAdminController, MyContractsController],
-  providers: [EditeurService, TalentsService, ContractsService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
+  providers: [EditeurService, TalentsService, TrendsService, ContractsService, EditorAccountsAdminService, PrismaService, RedisService, SessionGuard, RolesGuard],
 })
 export class EditeurModule {}

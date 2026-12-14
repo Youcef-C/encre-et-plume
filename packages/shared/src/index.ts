@@ -59,3 +59,4 @@ export * from './talents.js';
 export * from './contracts.js';
 export * from './reviews.js';
 export * from './moderation.js';
+export * from './trends.js';

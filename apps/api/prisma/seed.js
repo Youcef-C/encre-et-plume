@@ -1558,6 +1558,34 @@ async function seedModeration() {
 
 // AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
 // and one already approved, idempotent (a request per account is only created when it has none).
+// PE-5: a fortnight of daily reads per public work (the F-23 rollup series), the last week climbing for
+// some titles and flat or falling for others, so « Tendances » shows both lists. Idempotent (upsert SETS).
+async function seedTrends() {
+  const shape = {
+    'spectres-davril': [20, 52],
+    'lames-de-brume': [30, 44],
+    onibi: [24, 31],
+    'encre-blanche': [18, 38],
+    'neon-sutra': [60, 62],
+    vertige: [40, 22],
+  };
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  for (const [slug, [before, now]] of Object.entries(shape)) {
+    const work = await prisma.work.findUnique({ where: { slug }, select: { id: true } });
+    if (!work) continue;
+    for (let back = 1; back <= 14; back++) {
+      const day = new Date(today.getTime() - back * 864e5);
+      const value = (back <= 7 ? now : before) + ((back * 7) % 5);
+      await prisma.dailyStat.upsert({
+        where: { day_metric_dim: { day, metric: 'reads', dim: work.id } },
+        create: { day, metric: 'reads', dim: work.id, value },
+        update: { value },
+      });
+    }
+  }
+}
+
 async function seedEditorAccounts() {
   const hash = bcrypt.hashSync('password123', 10);
   const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
@@ -1653,6 +1681,7 @@ main()
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
+  .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
