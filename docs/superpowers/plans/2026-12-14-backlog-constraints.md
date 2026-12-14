@@ -74,6 +74,8 @@ all merging into the integration branch `feat/backlog`:
   for agents anyway).
 
 ## Tests and verification
+- `packages/shared` is consumed from its `dist/`: after changing it (or after a merge that changed
+  it) run `pnpm --filter @encre-et-plume/shared build` before typechecks and tests.
 - **TDD**: write the failing test first (API jest specs next to the code; web vitest in
   `apps/web/__tests__`). Iterate with scoped runs:
   `pnpm --filter @encre-et-plume/api test -- <pattern>`, `pnpm --filter web test -- <pattern>`.
