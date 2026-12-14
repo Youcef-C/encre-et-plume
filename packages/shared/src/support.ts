@@ -42,6 +42,10 @@ export const SUPPORT_TICKET_FILTERS = ['active', ...SUPPORT_STATUSES] as const;
 export type SupportTicketFilter = (typeof SUPPORT_TICKET_FILTERS)[number];
 export const SUPPORT_TICKET_FILTER_LABELS: Record<SupportTicketFilter, string> = { active: 'À traiter', ...SUPPORT_STATUS_LABELS };
 export const SUPPORT_TEXT_MAX = 5000;
+/** Allowed moves: Nouveau to Ouvert to Résolu; a Résolu ticket can be re-opened, nothing goes back to Nouveau. */
+export const SUPPORT_TRANSITIONS: Record<SupportStatus, readonly SupportStatus[]> = { new: ['open'], open: ['resolved'], resolved: ['open'] };
+/** RGPD retention (F-25 sweep): a resolved ticket from a visitor (no account, so no erasure request can reach it) is deleted after this. */
+export const SUPPORT_ANON_RETENTION_MONTHS = 12;
 
 export interface AdminSupportTicketItem {
   id: string;
@@ -79,8 +83,12 @@ export interface AdminSupportTicketDetail extends AdminSupportTicketItem {
 }
 export interface UpdateSupportTicketRequest {
   status?: SupportStatus;
+  /** What the panel showed: a change made from a stale view answers 409. Required with `status`. */
+  expectedStatus?: SupportStatus;
   /** A staff account id, or null to unassign. */
   assigneeId?: string | null;
+  /** The assignee the panel showed (null = nobody). Required with `assigneeId`. */
+  expectedAssigneeId?: string | null;
 }
 export interface SupportTicketTextRequest {
   body: string;

@@ -12,6 +12,7 @@ import {
   SUPPORT_STATUSES,
   SUPPORT_STATUS_LABELS,
   SUPPORT_TEXT_MAX,
+  SUPPORT_TRANSITIONS,
   SUPPORT_TICKET_FILTERS,
   SUPPORT_TICKET_FILTER_LABELS,
   type AdminSupportTicketDetail,
@@ -19,7 +20,7 @@ import {
   type SupportStatus,
   type SupportTicketFilter,
 } from '@encre-et-plume/shared';
-import { addSupportTicketNote, getAdminSupportTicket, getAdminSupportTickets, replyToSupportTicket, updateAdminSupportTicket } from '../../lib/api';
+import { addSupportTicketNote, getAdminSupportTicket, getAdminSupportTickets, replyToSupportTicket, resendSupportReply, updateAdminSupportTicket } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
 import { useModalDialog } from '../../lib/useModalDialog';
@@ -250,6 +251,16 @@ function TicketPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                   <li key={e.id} style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' }}>
                     {fmtTime(e.createdAt)}, {eventLabel(e)} par {e.actorName ?? 'un compte supprimé'}
                     {e.body ? <span style={{ color: 'var(--muted)' }}>{` : ${e.body}`}</span> : null}
+                    {e.kind === 'reply' && e.detail?.['delivery'] === 'pending' && (
+                      <>
+                        {' '}
+                        <b role="status" style={{ color: 'var(--red-text)' }}>Réponse non envoyée</b>
+                        {', '}
+                        <button type="button" className="ep-btn-compact--dark" aria-disabled={busy} onClick={() => void run(() => resendSupportReply(id, e.id), 'Réponse renvoyée.')}>
+                          Renvoyer
+                        </button>
+                      </>
+                    )}
                   </li>
                 ))}
                 {ticket.events.length === 0 && <li style={{ color: 'var(--muted)' }}>Aucune action pour le moment.</li>}
@@ -269,8 +280,8 @@ function TicketPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                 <label htmlFor="ticket-status" style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
                   Statut
                 </label>
-                <OnBrandSelect id="ticket-status" value={ticket.status} disabled={busy} onChange={(e) => void run(() => updateAdminSupportTicket(id, { status: e.target.value as SupportStatus }), 'Statut enregistré.')} style={{ minHeight: 44, minWidth: 180 }}>
-                  {SUPPORT_STATUSES.map((s) => (
+                <OnBrandSelect id="ticket-status" value={ticket.status} disabled={busy} onChange={(e) => void run(() => updateAdminSupportTicket(id, { status: e.target.value as SupportStatus, expectedStatus: ticket.status }), 'Statut enregistré.')} style={{ minHeight: 44, minWidth: 180 }}>
+                  {SUPPORT_STATUSES.filter((s) => s === ticket.status || SUPPORT_TRANSITIONS[ticket.status].includes(s)).map((s) => (
                     <option key={s} value={s}>
                       {SUPPORT_STATUS_LABELS[s]}
                     </option>
@@ -287,7 +298,7 @@ function TicketPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
             </span>
           )}
           {ticket && me && (
-            <button type="button" className="ep-btn-secondary" aria-disabled={busy} onClick={() => void run(() => updateAdminSupportTicket(id, { assigneeId: ticket.assigneeId === me ? null : me }), ticket.assigneeId === me ? 'Ticket libéré.' : 'Ticket pris en charge.')} style={{ minHeight: 44, padding: '0 16px', marginRight: 'auto' }}>
+            <button type="button" className="ep-btn-secondary" aria-disabled={busy} onClick={() => void run(() => updateAdminSupportTicket(id, { assigneeId: ticket.assigneeId === me ? null : me, expectedAssigneeId: ticket.assigneeId }), ticket.assigneeId === me ? 'Ticket libéré.' : 'Ticket pris en charge.')} style={{ minHeight: 44, padding: '0 16px', marginRight: 'auto' }}>
               {ticket.assigneeId === me ? 'Ne plus suivre' : "Me l'attribuer"}
             </button>
           )}
@@ -314,7 +325,7 @@ function eventLabel(e: AdminSupportTicketDetail['events'][number]): string {
   if (e.kind === 'reply') return 'réponse envoyée';
   if (e.kind === 'note') return 'note interne';
   if (e.kind === 'status') return `statut passé à « ${SUPPORT_STATUS_LABELS[(e.detail?.['to'] as SupportStatus) ?? 'new']} »`;
-  return e.detail?.['to'] ? 'ticket attribué' : 'ticket libéré';
+  return e.detail?.['to'] ? `ticket attribué à ${(e.detail['toName'] as string | undefined) ?? 'un membre de l\'équipe'}` : 'ticket libéré';
 }
 
 const heading = { fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 14, letterSpacing: '.1em', textTransform: 'uppercase' } as const;

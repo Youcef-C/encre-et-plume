@@ -11,6 +11,7 @@ import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, release
 import { FollowsService } from '../../follows/follows.service';
 import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
+import { purgeAnonymousTickets, resendPendingReplies } from '../../support/support-sweeps';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
@@ -114,6 +115,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
+      { name: 'support-replies', run: () => resendPendingReplies(this.prisma, this.queueService) }, // AD-14
+      { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),
       // AD-13: same for the suspension flags (they also expire by themselves at the end date).

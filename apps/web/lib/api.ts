@@ -1920,5 +1920,7 @@ export const updateAdminSupportTicket = (id: string, b: UpdateSupportTicketReque
   request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(b) });
 export const replyToSupportTicket = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
   request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/reply`, { method: 'POST', body: JSON.stringify({ body }) });
+export const resendSupportReply = (id: string, eventId: string): Promise<AdminSupportTicketDetail> =>
+  request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/replies/${encodeURIComponent(eventId)}/resend`, { method: 'POST' });
 export const addSupportTicketNote = (id: string, body: string): Promise<AdminSupportTicketDetail> =>
   request<AdminSupportTicketDetail>(`/admin/support/tickets/${encodeURIComponent(id)}/notes`, { method: 'POST', body: JSON.stringify({ body }) });

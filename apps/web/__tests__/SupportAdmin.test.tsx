@@ -6,7 +6,7 @@ import { SessionContext } from '../lib/session';
 import SupportAdmin from '../components/admin/SupportAdmin';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ getAdminSupportTickets: vi.fn(), getAdminSupportTicket: vi.fn(), updateAdminSupportTicket: vi.fn(), replyToSupportTicket: vi.fn(), addSupportTicketNote: vi.fn() }));
+const api = vi.hoisted(() => ({ getAdminSupportTickets: vi.fn(), getAdminSupportTicket: vi.fn(), updateAdminSupportTicket: vi.fn(), replyToSupportTicket: vi.fn(), resendSupportReply: vi.fn(), addSupportTicketNote: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a> }));
 
@@ -78,6 +78,33 @@ describe('SupportAdmin (AD-14)', () => {
     const dialog = await screen.findByRole('dialog');
     await within(dialog).findByText('req-9');
     await user.click(within(dialog).getByRole('button', { name: "Me l'attribuer" }));
-    expect(api.updateAdminSupportTicket).toHaveBeenCalledWith('t1', { assigneeId: 'me' });
+    expect(api.updateAdminSupportTicket).toHaveBeenCalledWith('t1', { assigneeId: 'me', expectedAssigneeId: null });
+  });
+
+  it('a reply whose e-mail was not queued says so and can be sent again', async () => {
+    const pending = { ...DETAIL, events: [{ id: 'e1', kind: 'reply', body: 'Corrigé.', detail: { delivery: 'pending' }, actorName: 'Moi', createdAt: '2026-12-02T10:00:00.000Z' }] } as AdminSupportTicketDetail;
+    api.getAdminSupportTicket.mockResolvedValue(pending);
+    api.resendSupportReply.mockResolvedValue({ ...pending, events: [{ ...pending.events[0], detail: { delivery: 'sent' } }] });
+    const user = userEvent.setup();
+    ui();
+    await user.click(await screen.findByRole('button', { name: /Ouvrir le ticket de Yuki/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Réponse non envoyée')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Renvoyer' }));
+    expect(api.resendSupportReply).toHaveBeenCalledWith('t1', 'e1');
+    expect(await within(dialog).findByText(/réponse envoyée par Moi/)).toBeInTheDocument();
+    expect(within(dialog).queryByText('Réponse non envoyée')).toBeNull();
+  });
+
+  it('names the assignee in the trail and only offers the moves the flow allows', async () => {
+    api.getAdminSupportTicket.mockResolvedValue({ ...DETAIL, status: 'resolved', events: [{ id: 'e2', kind: 'assign', body: null, detail: { to: 'me', toName: 'Sam Roche' }, actorName: 'Sam Roche', createdAt: '2026-12-02T10:00:00.000Z' }] });
+    const user = userEvent.setup();
+    ui();
+    await user.click(await screen.findByRole('button', { name: /Ouvrir le ticket de Yuki/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/ticket attribué à Sam Roche/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('combobox', { name: /Statut/ }));
+    expect(screen.queryByRole('option', { name: 'Nouveau' })).toBeNull();
+    expect(screen.getByRole('option', { name: 'Ouvert' })).toBeInTheDocument();
   });
 });

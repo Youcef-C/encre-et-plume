@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { SUPPORT_TRANSITIONS } from '@encre-et-plume/shared';
 import type {
   AdminSupportTicketDetail,
   AdminSupportTicketItem,
@@ -51,7 +52,7 @@ export class SupportAdminService {
       include: {
         assignee: { select: { displayName: true } },
         account: { select: { profileSlug: true, deletedAt: true } },
-        events: { orderBy: { createdAt: 'asc' }, take: THREAD_CAP, include: { actor: { select: { displayName: true } } } },
+        events: { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: THREAD_CAP, include: { actor: { select: { displayName: true } } } },
       },
     });
     if (!t) throw new NotFoundException('Ticket introuvable.');
@@ -62,7 +63,7 @@ export class SupportAdminService {
       context: (t.context as SupportTicketContext | null) ?? null,
       accountSlug: t.account && !t.account.deletedAt ? t.account.profileSlug : null,
       assigneeId: t.assigneeId,
-      events: t.events.map((e) => ({
+      events: [...t.events].reverse().map((e) => ({
         id: e.id,
         kind: e.kind as SupportEventKind,
         body: e.body,
@@ -76,34 +77,64 @@ export class SupportAdminService {
   async update(actorId: string, id: string, dto: UpdateSupportTicketRequest): Promise<AdminSupportTicketDetail> {
     const cur = await this.prisma.supportTicket.findUnique({ where: { id }, select: { status: true, assigneeId: true } });
     if (!cur) throw new NotFoundException('Ticket introuvable.');
+    // A change is made against what the panel showed: B with a stale panel never overwrites A's decision.
+    if (dto.status && dto.expectedStatus === undefined) throw new BadRequestException('expectedStatus est requis avec status.');
+    if (dto.assigneeId !== undefined && dto.expectedAssigneeId === undefined) throw new BadRequestException('expectedAssigneeId est requis avec assigneeId.');
+    let assigneeName: string | null = null;
     if (dto.assigneeId) {
-      const staff = await this.prisma.account.findFirst({ where: { id: dto.assigneeId, role: { in: ['admin', 'maintainer'] }, deletedAt: null }, select: { id: true } });
+      const staff = await this.prisma.account.findFirst({ where: { id: dto.assigneeId, role: { in: ['admin', 'maintainer'] }, deletedAt: null }, select: { displayName: true } });
       if (!staff) throw new BadRequestException("Seule l'équipe peut être responsable d'un ticket.");
+      assigneeName = staff.displayName;
     }
     await this.prisma.$transaction(async (tx) => {
       if (dto.status && dto.status !== cur.status) {
+        if (dto.expectedStatus !== cur.status) throw stale();
+        if (!SUPPORT_TRANSITIONS[cur.status as SupportStatus]?.includes(dto.status)) throw new BadRequestException('Ce changement de statut est impossible.');
         await this.setStatus(tx, actorId, id, cur.status, dto.status);
-      }
-      if (dto.assigneeId !== undefined && dto.assigneeId !== cur.assigneeId) {
-        const res = await tx.supportTicket.updateMany({ where: { id, assigneeId: cur.assigneeId }, data: { assigneeId: dto.assigneeId } });
-        if (!res.count) throw new ConflictException('Le ticket a changé entre-temps, rechargez la page.');
-        await tx.supportTicketEvent.create({ data: { ticketId: id, actorId, kind: 'assign', detail: { from: cur.assigneeId, to: dto.assigneeId } } });
+      } else if (dto.status && dto.expectedStatus !== cur.status) throw stale();
+      if (dto.assigneeId !== undefined) {
+        if (dto.expectedAssigneeId !== cur.assigneeId) throw stale();
+        if (dto.assigneeId !== cur.assigneeId) {
+          const res = await tx.supportTicket.updateMany({ where: { id, assigneeId: dto.expectedAssigneeId }, data: { assigneeId: dto.assigneeId } });
+          if (!res.count) throw stale();
+          await tx.supportTicketEvent.create({ data: { ticketId: id, actorId, kind: 'assign', detail: { from: cur.assigneeId, to: dto.assigneeId, toName: assigneeName } } });
+        }
       }
     });
     return this.detail(id);
   }
 
-  /** Sends the answer to the submitter's e-mail (queued) and keeps it on the thread; a first reply opens a new ticket. */
+  /**
+   * Outbox: the reply is stored `pending` in the transaction, queued after the commit, then marked `sent`.
+   * A failed enqueue answers 503 and leaves it pending: « Renvoyer » (or the nightly sweep) queues it again,
+   * and the per-event idempotency key makes that safe. A first reply opens a new ticket.
+   */
   async reply(actorId: string, id: string, body: string): Promise<AdminSupportTicketDetail> {
     const t = await this.prisma.supportTicket.findUnique({ where: { id }, select: { status: true, name: true, email: true, message: true } });
     if (!t) throw new NotFoundException('Ticket introuvable.');
     const event = await this.prisma.$transaction(async (tx) => {
-      const e = await tx.supportTicketEvent.create({ data: { ticketId: id, actorId, kind: 'reply', body } });
+      const e = await tx.supportTicketEvent.create({ data: { ticketId: id, actorId, kind: 'reply', body, detail: { delivery: 'pending' } } });
       if (t.status === 'new') await this.setStatus(tx, actorId, id, 'new', 'open');
       return e;
     });
-    await this.email.send('support_reply', t.email, { name: t.name, reply: body, original: t.message }, { idempotencyKey: `support-reply-${event.id}` });
+    await this.deliver(event.id, t, body);
     return this.detail(id);
+  }
+
+  async resend(id: string, eventId: string): Promise<AdminSupportTicketDetail> {
+    const e = await this.prisma.supportTicketEvent.findFirst({ where: { id: eventId, ticketId: id, kind: 'reply' }, include: { ticket: { select: { name: true, email: true, message: true } } } });
+    if (!e) throw new NotFoundException('Réponse introuvable.');
+    if ((e.detail as { delivery?: string } | null)?.delivery !== 'sent') await this.deliver(e.id, e.ticket, e.body ?? '');
+    return this.detail(id);
+  }
+
+  private async deliver(eventId: string, t: { name: string; email: string; message: string }, reply: string): Promise<void> {
+    try {
+      await this.email.send('support_reply', t.email, { name: t.name, reply, original: t.message }, { idempotencyKey: `support-reply-${eventId}` });
+    } catch {
+      throw new ServiceUnavailableException("Réponse non envoyée : elle est enregistrée sur le ticket, renvoyez-la.");
+    }
+    await markReplySent(this.prisma, eventId);
   }
 
   async note(actorId: string, id: string, body: string): Promise<AdminSupportTicketDetail> {
@@ -114,7 +145,7 @@ export class SupportAdminService {
 
   private async setStatus(tx: Prisma.TransactionClient, actorId: string, id: string, from: string, to: SupportStatus): Promise<void> {
     const res = await tx.supportTicket.updateMany({ where: { id, status: from }, data: { status: to } });
-    if (!res.count) throw new ConflictException('Le ticket a changé entre-temps, rechargez la page.');
+    if (!res.count) throw stale();
     await tx.supportTicketEvent.create({ data: { ticketId: id, actorId, kind: 'status', detail: { from, to } } });
   }
 }
@@ -130,3 +161,9 @@ function toItem(t: { id: string; category: string; message: string; name: string
     createdAt: t.createdAt.toISOString(),
   };
 }
+
+const stale = () => new ConflictException('Le ticket a changé entre-temps, rechargez la page.');
+
+/** The delivery flag is the one field of an event that is ever updated (append-only otherwise). */
+export const markReplySent = (prisma: Pick<PrismaService, 'supportTicketEvent'>, eventId: string) =>
+  prisma.supportTicketEvent.update({ where: { id: eventId }, data: { detail: { delivery: 'sent' } } });

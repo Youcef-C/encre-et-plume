@@ -23,6 +23,8 @@ function makePrisma() {
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ ydocState: null }), update: jest.fn().mockResolvedValue({}) },
     event: tokenModel(), // F-23 B14
     project: tokenModel(), // CS-16 purge scan
+    supportTicket: tokenModel(), // AD-14 retention
+    supportTicketEvent: tokenModel(), // AD-14 pending replies
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
     article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),

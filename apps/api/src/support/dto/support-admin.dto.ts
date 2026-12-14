@@ -25,8 +25,16 @@ export class UpdateSupportTicketDto {
   status?: SupportStatus;
 
   @IsOptional()
+  @IsIn(SUPPORT_STATUSES)
+  expectedStatus?: SupportStatus;
+
+  @IsOptional()
   @IsUUID()
   assigneeId?: string | null;
+
+  @IsOptional()
+  @IsUUID()
+  expectedAssigneeId?: string | null;
 }
 
 export class SupportTicketTextDto {

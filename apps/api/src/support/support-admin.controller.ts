@@ -33,6 +33,11 @@ export class SupportAdminController {
     return this.service.reply(req.accountId, id, dto.body.trim());
   }
 
+  @Post(':id/replies/:eventId/resend')
+  resend(@Param('id', ParseUUIDPipe) id: string, @Param('eventId', ParseUUIDPipe) eventId: string): Promise<AdminSupportTicketDetail> {
+    return this.service.resend(id, eventId);
+  }
+
   @Post(':id/notes')
   note(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SupportTicketTextDto): Promise<AdminSupportTicketDetail> {
     return this.service.note(req.accountId, id, dto.body.trim());
