@@ -1,22 +1,35 @@
 import { Injectable } from '@nestjs/common';
 import type { AdminStats, AdminStatsDay } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const DAY_MS = 86_400_000;
 const SERIES_DAYS = 30;
+const CACHE_TTL_S = 60;
 const METRICS = ['visits', 'uniques', 'reads', 'signups'] as const;
 
 /**
  * AD-7: read-only aggregates over existing tables and the F-23 `DailyStat` rollup (no second pipeline).
- * ponytail: not cached, admin-only and a handful of indexed counts; add the shared `cached()` when it
- * moves onto RedisService.
+ * ponytail: 60 s fail-open cache, the same `cached()` copy as HomeService; hoist it onto RedisService when migrating the copies.
  */
 @Injectable()
 export class AdminStatsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
 
-  async stats(now = new Date()): Promise<AdminStats> {
+  async stats(): Promise<AdminStats> {
+    const key = 'admin:stats';
+    const hit = await this.redis.get(key);
+    if (hit) return JSON.parse(hit) as AdminStats;
+    const value = await this.compute();
+    await this.redis.set(key, JSON.stringify(value), 'EX', CACHE_TTL_S);
+    return value;
+  }
+
+  async compute(now = new Date()): Promise<AdminStats> {
     const alive = { deletedAt: null };
     const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
     const from = new Date(today.getTime() - SERIES_DAYS * DAY_MS);

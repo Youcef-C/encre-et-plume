@@ -2,13 +2,14 @@
 
 // AD-7: « Statistiques » section of the admin console. Read-only metric cards (label + value pairs, never
 // colour-only), the registered-to-publishing funnel as three figures, the last 30 days of the F-23 rollup.
+import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { AdminStats } from '@encre-et-plume/shared';
 import { getAdminStats } from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 
 const nf = new Intl.NumberFormat('fr-FR');
-const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)} % des inscrits` : '0 % des inscrits');
+const pct = (n: number, of: number) => `${of ? Math.round((n / of) * 100) : 0} % des comptes`;
 const sum = (s: AdminStats, k: 'visits' | 'uniques' | 'reads' | 'signups') => s.series.reduce((n, d) => n + d[k], 0);
 
 function Card({ label, value, hint }: { label: string; value: ReactNode; hint?: string }) {
@@ -60,19 +61,19 @@ export default function StatsAdmin() {
             <Card label="Signalements ouverts" value={nf.format(s.reports.open)} hint={`${nf.format(s.reports.resolved)} résolus`} />
           </dl>
 
-          <h3 className="ep-page-title" style={h3}>Qui publie parmi les inscrits</h3>
-          <dl aria-label="Entonnoir des inscrits" style={grid}>
-            <Card label="Contributeurs" value={nf.format(s.funnel.contributors)} hint={`${pct(s.funnel.contributors, s.funnel.registered)}, au moins un commentaire ou un avis`} />
-            <Card label="Créateurs" value={nf.format(s.funnel.creators)} hint={`${pct(s.funnel.creators, s.funnel.registered)}, au moins une œuvre ou une illustration publiée`} />
-            <Card label="Auteurs publiés" value={nf.format(s.funnel.publishedAuthors)} hint={`${pct(s.funnel.publishedAuthors, s.funnel.registered)}, crédités sur une œuvre publiée`} />
+          <h3 className="ep-page-title" style={h3}>Part des comptes qui publient</h3>
+          <dl aria-label="Entonnoir des comptes" style={grid}>
+            <Card label="Contributions" value={nf.format(s.funnel.contributors)} hint={`${pct(s.funnel.contributors, s.funnel.registered)}, au moins un commentaire ou un avis`} />
+            <Card label="Création" value={nf.format(s.funnel.creators)} hint={`${pct(s.funnel.creators, s.funnel.registered)}, crédit sur une œuvre publiée (chapitres inclus) ou illustration publiée`} />
+            <Card label="Publication" value={nf.format(s.funnel.publishedAuthors)} hint={`${pct(s.funnel.publishedAuthors, s.funnel.registered)}, avec un crédit sur une œuvre publiée`} />
           </dl>
 
           <h3 className="ep-page-title" style={h3}>Audience sur 30 jours</h3>
           <dl aria-label="Audience sur 30 jours" style={grid}>
             <Card label="Visites" value={nf.format(sum(s, 'visits'))} />
-            <Card label="Visiteurs uniques (somme des jours)" value={nf.format(sum(s, 'uniques'))} />
+            <Card label="Visites uniques (somme des jours)" value={nf.format(sum(s, 'uniques'))} />
             <Card label="Lectures" value={nf.format(sum(s, 'reads'))} />
-            <Card label="Inscriptions" value={nf.format(sum(s, 'signups'))} hint={s.signupConversion === null ? 'Aucune visite' : `${String(s.signupConversion).replace('.', ',')} % des visiteurs`} />
+            <Card label="Inscriptions" value={nf.format(sum(s, 'signups'))} hint={s.signupConversion === null ? 'Aucune visite' : `${String(s.signupConversion).replace('.', ',')} % des visites uniques`} />
           </dl>
 
           <div className="ep-card" style={{ overflowX: 'auto', marginBottom: 28 }}>
@@ -108,7 +109,7 @@ export default function StatsAdmin() {
               <ol className="ep-card" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {s.topWorks.map((w) => (
                   <li key={w.id} style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
-                    <a href={`/oeuvre/${w.slug}`} style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{w.title}</a>
+                    <Link href={`/oeuvre/${w.slug}`} style={{ fontWeight: 700, overflowWrap: 'anywhere' }}>{w.title}</Link>
                     <span style={{ color: 'var(--muted)', fontSize: 13 }}>
                       <b>{nf.format(w.readCount)}</b> lectures  <b>{nf.format(w.likeCount)}</b> mentions j&apos;aime
                     </span>

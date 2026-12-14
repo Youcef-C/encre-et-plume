@@ -32,7 +32,7 @@ test('an admin reads the headline metrics, the funnel and the audience', async (
   await page.goto('/admin/statistiques');
   await expect(page.getByRole('link', { name: 'Statistiques' })).toBeVisible();
   await expect(page.getByLabel('Chiffres clés').getByText('Comptes')).toBeVisible();
-  await expect(page.getByLabel('Entonnoir des inscrits').getByText('Auteurs publiés')).toBeVisible();
+  await expect(page.getByLabel('Entonnoir des comptes').getByText('Publication')).toBeVisible();
   await expect(page.getByRole('table', { name: 'Les 7 derniers jours' })).toBeVisible();
 });
 

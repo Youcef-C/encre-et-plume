@@ -29,8 +29,8 @@ describe('StatsAdmin (AD-7)', () => {
     expect(within(kpis).getByText('Comptes').nextElementSibling).toHaveTextContent('1 240');
     expect(within(kpis).getByText('Signalements ouverts').nextElementSibling).toHaveTextContent('3');
     expect(within(kpis).getByText('Signalements ouverts').nextElementSibling).toHaveTextContent('11 résolus');
-    const funnel = screen.getByLabelText('Entonnoir des inscrits');
-    expect(within(funnel).getByText('Auteurs publiés').nextElementSibling).toHaveTextContent('5 % des inscrits');
+    const funnel = screen.getByLabelText('Entonnoir des comptes');
+    expect(within(funnel).getByText('Publication').nextElementSibling).toHaveTextContent('5 % des comptes');
     expect(screen.getByText('Néon Sutra')).toBeInTheDocument();
   });
 
@@ -38,7 +38,7 @@ describe('StatsAdmin (AD-7)', () => {
     render(<StatsAdmin />);
     const audience = await screen.findByLabelText('Audience sur 30 jours', { selector: 'dl' });
     expect(within(audience).getByText('Visites').nextElementSibling).toHaveTextContent('300');
-    expect(within(audience).getByText('Inscriptions').nextElementSibling).toHaveTextContent('20 % des visiteurs');
+    expect(within(audience).getByText('Inscriptions').nextElementSibling).toHaveTextContent('20 % des visites uniques');
     expect(within(screen.getByRole('table', { name: 'Les 7 derniers jours' })).getAllByRole('row')).toHaveLength(8);
   });
 

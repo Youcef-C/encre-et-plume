@@ -54,7 +54,10 @@ export interface AdminStats {
   reads: number;
   contestsActive: number;
   reports: { open: number; resolved: number };
-  /** « Quelle part des inscrits publie »: three figures, never one percentage (the funnel). */
+  /**
+   * « Quelle part des comptes publie »: three figures, never one percentage (the funnel). `creators` counts
+   * credits on a public work (chapters sit under works) or a public illustration; `publishedAuthors` only the former.
+   */
   funnel: { registered: number; contributors: number; creators: number; publishedAuthors: number };
   topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number }[];
   /** Last 30 days from the nightly DailyStat rollup, one entry per day (zeros where nothing was rolled up). */
