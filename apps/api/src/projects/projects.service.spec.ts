@@ -976,6 +976,35 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { synopsis: 'Nouvelle intrigue.' } }));
     });
 
+    // CS-14 — En cours / Terminé
+    const withWork = (o: Record<string, unknown>) => build(WORKSPACE({ work: { ...WORKSPACE().work, ...o } }));
+
+    it('CS-14: writes complete on a Manga work', async () => {
+      withWork({ format: 'Manga', complete: false });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: true });
+      expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { complete: true } }));
+      expect(res.complete).toBe(true);
+    });
+
+    it('CS-14: rejects complete on an Illustration(s) work (400)', async () => {
+      withWork({ format: 'Illustration(s)' });
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { complete: true })).rejects.toThrow(BadRequestException);
+      expect(prisma.work.update).not.toHaveBeenCalled();
+    });
+
+    it('CS-14: a published one-shot is always normalized to complete=true, whatever the client sends', async () => {
+      withWork({ format: 'One-shot', publishedAt: new Date(), complete: true });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: false });
+      expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { complete: true } }));
+      expect(res.complete).toBe(true);
+    });
+
+    it('CS-14: an unpublished one-shot keeps the client value', async () => {
+      withWork({ format: 'One-shot', publishedAt: null, complete: false });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: false });
+      expect(res.complete).toBe(false);
+    });
+
     it('normalizes hashtags → Work.hashtags', async () => {
       const res = await service.updateInfo('acc-me', 'lames-de-brume', { hashtags: ['#Noir', 'noir', 'Thriller'] });
       expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { hashtags: ['noir', 'thriller'] } }));

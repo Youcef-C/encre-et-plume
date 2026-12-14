@@ -68,6 +68,28 @@ beforeEach(() => {
   chapterPatch().mockImplementation(async (id: string, delta: object) => ({ ...chapter(), id, ...delta }));
 });
 
+describe('CS-14 « Statut » En cours / Terminé', () => {
+  it('saves complete from the Statut select and shows « Enregistré »', async () => {
+    const { user } = mount(workspace({ format: 'Manga', complete: false }));
+    await user.click(screen.getByRole('combobox', { name: 'Statut' }));
+    await user.click(screen.getByRole('option', { name: 'Terminé' }));
+    await waitFor(() => expect(projectPatch()).toHaveBeenCalledWith('lame-de-fond', { complete: true }));
+    expect(await screen.findByText('Enregistré')).toBeInTheDocument();
+  });
+
+  it('is hidden for an Illustration(s) œuvre', () => {
+    mount(workspace({ format: 'Illustration(s)' }));
+    expect(screen.queryByRole('combobox', { name: 'Statut' })).not.toBeInTheDocument();
+  });
+
+  it('reads Terminé and is locked for a published one-shot', () => {
+    mount(workspace({ format: 'One-shot', complete: false }));
+    const sel = screen.getByRole('combobox', { name: 'Statut' });
+    expect(sel).toHaveTextContent('Terminé');
+    expect(sel).toBeDisabled();
+  });
+});
+
 describe('5C « La fiche publique »', () => {
   it('both fiches lead back to the planches of the same chapter (owner 2026-12-13)', () => {
     mount(workspace());

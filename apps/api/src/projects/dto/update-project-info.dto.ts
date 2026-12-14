@@ -25,6 +25,11 @@ export class UpdateProjectInfoDto implements UpdateProjectInfoRequest {
   @IsBoolean()
   collabOpen?: boolean;
 
+  // CS-14: En cours / Terminé — series and one-shots only (rule checked in the service).
+  @IsOptional()
+  @IsBoolean()
+  complete?: boolean;
+
   // `null` clears the cover; `{ mediaId }` sets it. ValidateIf skips the object check for null;
   // the mediaId → ownership/kind/ready check happens in the service (F-10).
   @IsOptional()
