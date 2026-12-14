@@ -1,3 +1,5 @@
+import type { FundingGoalDto } from './work.js';
+
 // MR-1: support tiers « Paliers & récompenses » + monthly subscriptions — shared contracts.
 
 /** `project` = a work's group (scopeId = Work.id); `profile` = one creator (scopeId = Account.id). */
@@ -73,3 +75,31 @@ export interface CreateSubscriptionResponse {
   /** The provider's hosted payment page (or the local « paiement simulé » page without a key). */
   checkoutUrl: string;
 }
+
+// MR-2: funding goals « Objectifs de financement » (€ per month, in cents like the tiers).
+
+/** Bound on goals per scope: keeps the unpaginated list owner-bounded. */
+export const MAX_FUNDING_GOALS = 10;
+
+/** GET /support/goals?scope=&id= (and every goal write, which answers the refreshed list). */
+export interface FundingGoalsResponse {
+  scope: SupportScope;
+  scopeId: string;
+  canEdit: boolean; // the viewer owns the scope
+  goals: FundingGoalDto[];
+}
+
+export interface FundingGoalInput {
+  title: string;
+  description: string;
+  targetCents: number; // monthly target, whole euros
+}
+
+/** POST /support/goals */
+export interface CreateFundingGoalRequest extends FundingGoalInput {
+  scope: SupportScope;
+  scopeId: string;
+}
+
+/** PATCH /support/goals/:id — `order` moves the goal to that index. */
+export type UpdateFundingGoalRequest = Partial<FundingGoalInput> & { order?: number };

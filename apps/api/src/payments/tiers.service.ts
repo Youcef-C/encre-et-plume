@@ -9,6 +9,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
+import { liveSubscription } from './entitlement';
 import { assertScopeVisible, resolveSupportScope, type SupportTarget } from './scope';
 
 /** MR-1 « Paliers & récompenses »: public read, scope-owner CRUD. Every write answers the refreshed list. */
@@ -31,7 +32,7 @@ export class TiersService {
     const counts = tiers.length
       ? await this.prisma.subscription.groupBy({
           by: ['tierId'],
-          where: { tierId: { in: tiers.map((t) => t.id) }, status: 'active' },
+          where: { tierId: { in: tiers.map((t) => t.id) }, ...liveSubscription() },
           _count: { _all: true },
         })
       : [];

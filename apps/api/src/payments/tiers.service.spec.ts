@@ -54,7 +54,7 @@ describe('TiersService', () => {
       });
       expect(prisma.subscription.groupBy).toHaveBeenCalledWith({
         by: ['tierId'],
-        where: { tierId: { in: ['t1', 't2'] }, status: 'active' },
+        where: { tierId: { in: ['t1', 't2'] }, status: 'active', currentPeriodEnd: { gt: expect.any(Date) } },
         _count: { _all: true },
       });
       expect(res).toEqual({

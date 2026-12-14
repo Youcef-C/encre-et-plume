@@ -22,6 +22,7 @@ vi.mock('../lib/api', () => ({
   createSupportTier: vi.fn(),
   updateSupportTier: vi.fn(),
   deleteSupportTier: vi.fn(),
+  getFundingGoals: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'work-1', canEdit: false, goals: [] }),
 }));
 
 import * as api from '../lib/api';

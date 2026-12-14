@@ -18,7 +18,7 @@ import { DetailsSidebar, SupportCard, FundingGoals } from '../components/oeuvre/
 import ShareReportBox from '../components/oeuvre/ShareReportBox';
 
 const goals: FundingGoalDto[] = [
-  { id: 'g1', title: 'Impression papier', currentCents: 45000, targetCents: 60000, pct: 75 },
+  { id: 'g1', title: 'Impression papier', description: '', currentCents: 45000, targetCents: 60000, pct: 75 },
 ];
 
 // The creative team moved from an aside card to the hero credits (WorkHero.test.tsx).

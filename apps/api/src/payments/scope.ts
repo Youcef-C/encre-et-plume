@@ -16,6 +16,8 @@ export interface SupportTarget {
   path: string;
   /** An 18+ work: the DR-10 age gate applies. */
   is18plus: boolean;
+  /** The work's slug (project scope): the key of its cached page. */
+  workSlug?: string;
 }
 
 /**
@@ -35,6 +37,7 @@ export async function resolveSupportScope(db: ScopeDb, scope: SupportScope | str
         title: work.title,
         path: `/soutenir/oeuvre/${work.slug}`,
         is18plus: isWork18Plus(work.audienceRating),
+        workSlug: work.slug,
       }
     );
   }

@@ -1,9 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { CollectionItemDto, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
+import type { CollectionItemDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
 import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
+import { currentMonthlyCents, goalDto } from '../payments/goals';
 import { mayReadPremium } from '../reader/chapter-access';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService/CatalogService's cached().
@@ -56,7 +57,9 @@ export class WorksService {
         _avg: { storyRating: true, artRating: true },
         _count: { _all: true },
       });
-      return mapWorkDetail(work, chapterCount, stats);
+      // MR-2: the goals' progress is the project's live monthly support, not a stored figure.
+      const monthly = work.fundingGoals.length ? await currentMonthlyCents(this.prisma, 'project', work.id) : 0;
+      return mapWorkDetail(work, chapterCount, stats, monthly);
     });
   }
 
@@ -144,7 +147,7 @@ interface CreatorRow {
 interface FundingGoalRow {
   id: string;
   title: string;
-  currentCents: number;
+  description: string;
   targetCents: number;
   order: number;
 }
@@ -205,9 +208,9 @@ interface ChapterRow {
   _count: { pages: number };
 }
 
-function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats): WorkDetail {
+function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, monthlyCents: number): WorkDetail {
   const team = work.creators.map(mapCreator);
-  const fundingGoals = work.fundingGoals.map(mapFundingGoal);
+  const fundingGoals = work.fundingGoals.map((g) => goalDto(g, monthlyCents));
   const reviews = work.reviews.map(mapReview);
   const ratingStoryAvg = stats._avg.storyRating ?? 0;
   const ratingArtAvg = stats._avg.artRating ?? 0;
@@ -269,11 +272,6 @@ function mapCreator(c: CreatorRow): WorkCreatorDto {
     city: c.account.profile?.city ?? null,
     avatar: c.account.avatar,
   };
-}
-
-function mapFundingGoal(g: FundingGoalRow): FundingGoalDto {
-  const pct = g.targetCents > 0 ? Math.min(100, Math.round((g.currentCents / g.targetCents) * 100)) : 0;
-  return { id: g.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, pct };
 }
 
 function mapReview(r: ReviewRow): WorkReviewDto {

@@ -267,8 +267,17 @@ const REACTIONS = [
 // DR-3: 2 funding goals for the showcase manga (percentages exercise the progress bars).
 const WORK_FUNDING_GOALS = {
   'lames-de-brume': [
-    { title: 'Impression papier', currentCents: 45000, targetCents: 60000, order: 0 },
-    { title: 'Traduction anglaise', currentCents: 12000, targetCents: 40000, order: 1 },
+    // MR-2: the current amount is computed from the work's active subscriptions (30 € / mois in the MR-1
+    // seed below), so these three show 50 %, 75 % and a reached goal.
+    { title: 'Impression papier', description: 'Un premier tirage du tome 1 pour les librairies partenaires.', targetCents: 6000, order: 0 },
+    { title: 'Traduction anglaise', description: 'Faire traduire les cinq premiers chapitres.', targetCents: 4000, order: 1 },
+    { title: 'Un chapitre bonus par mois', description: 'Des pages en plus, au rythme de la série.', targetCents: 2500, order: 2 },
+  ],
+};
+// MR-2: profile-scope goals (support page of a creator).
+const PROFILE_FUNDING_GOALS = {
+  'dr1-yuki-moreau': [
+    { title: 'Une tablette graphique pro', description: 'Pour dessiner plus vite et publier plus souvent.', targetCents: 5000, order: 0 },
   ],
 };
 
@@ -1287,8 +1296,14 @@ async function main() {
     if (!work) continue;
     await prisma.fundingGoal.deleteMany({ where: { workId: work.id } });
     for (const g of goals) {
-      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, order: g.order } });
+      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, description: g.description, targetCents: g.targetCents, order: g.order } });
     }
+  }
+  for (const [slug, goals] of Object.entries(PROFILE_FUNDING_GOALS)) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: slug }, select: { id: true } });
+    if (!account) continue;
+    await prisma.fundingGoal.deleteMany({ where: { accountId: account.id } });
+    for (const g of goals) await prisma.fundingGoal.create({ data: { accountId: account.id, ...g } });
   }
 
   for (const [slug, reviews] of Object.entries(WORK_REVIEWS)) {
