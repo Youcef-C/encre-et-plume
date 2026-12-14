@@ -12,6 +12,7 @@ import {
   type ModerationStatus,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { applyModeration, type ModerationKind } from '../moderation/moderation';
 
 const PAGE_SIZE = 20;
@@ -27,7 +28,10 @@ const moderableKind = (t: string): ModerationKind | null => (t === 'comment' || 
 
 @Injectable()
 export class ReportsAdminService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: RedisService,
+  ) {}
 
   async list(filter: AdminReportFilter, page: number): Promise<AdminReportsResponse> {
     const where = { status: { in: ADMIN_REPORT_FILTER_STATUSES[filter] } };
@@ -125,6 +129,11 @@ export class ReportsAdminService {
       const exists = await this.prisma.report.findUnique({ where: { id }, select: { id: true } });
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
+    }
+    if (kind === 'review') {
+      // Same as PATCH /reviews: the work page caches the review count and the average for 60 s (fail-open in del).
+      const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } });
+      if (r) await this.redis.del(`work:${r.work.slug}`);
     }
     return this.detail(id);
   }

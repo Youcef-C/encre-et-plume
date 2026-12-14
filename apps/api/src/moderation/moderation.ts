@@ -26,11 +26,15 @@ export async function applyModeration(
   reportId: string | null = null,
 ): Promise<ModerationStatus> {
   const actor = await tx.account.findUnique({ where: { id: actorId }, select: { role: true } });
+  const staff = isStaff(actor?.role);
   const args = { where: { id, status: { in: FROM[action] } }, data: { status: TO[action], moderatedById: actorId, moderatedAt: new Date() } };
   // The compatibility check and the write are one statement: a stale click or a race gets a 409, never a double write.
   const { count } = await (kind === 'comment' ? tx.comment.updateMany(args) : tx.review.updateMany(args));
   if (!count) throw new ConflictException("Ce contenu n'est plus dans un état compatible avec cette action.");
-  await tx.moderationAction.create({ data: { targetType: kind, targetId: id, action, actorId, actorWasStaff: isStaff(actor?.role), reportId } });
+  // The staff lock is read AFTER the conditional write, which holds the row: a concurrent staff decision
+  // is either already in the history or waits for this transaction. Throwing rolls the write back.
+  if (!staff && (await staffLockedIds(tx, kind, [id])).has(id)) throw new ForbiddenException("Ce contenu a été modéré par l'équipe éditoriale.");
+  await tx.moderationAction.create({ data: { targetType: kind, targetId: id, action, actorId, actorWasStaff: staff, reportId } });
   return TO[action];
 }
 
@@ -38,7 +42,7 @@ export async function applyModeration(
  * Staff-locked items: the latest audit row of the item is a hide or delete made by staff (a staff unhide
  * lifts the lock). Derived from the append-only history, never from the mutable last-moderator column.
  */
-export async function staffLockedIds(prisma: PrismaService, kind: ModerationKind, ids: string[]): Promise<Set<string>> {
+export async function staffLockedIds(prisma: Prisma.TransactionClient, kind: ModerationKind, ids: string[]): Promise<Set<string>> {
   if (!ids.length) return new Set();
   const rows = await prisma.moderationAction.findMany({
     where: { targetType: kind, targetId: { in: ids } },
@@ -77,7 +81,7 @@ export async function moderate(
 ): Promise<ModerationResponse> {
   const viewer = await moderationViewer(prisma, actorId, ownerIds);
   if (!viewer.can) throw new ForbiddenException('Vous ne pouvez pas modérer ce contenu.');
-  if (!viewer.staff && (await staffLockedIds(prisma, kind, [id])).has(id)) throw new ForbiddenException("Ce contenu a été modéré par l'équipe éditoriale.");
+  // An owner never undoes or changes a staff decision: applyModeration checks the lock inside the transaction.
   const status = await prisma.$transaction((tx) => applyModeration(tx, kind, id, action, actorId));
   return { id, status };
 }

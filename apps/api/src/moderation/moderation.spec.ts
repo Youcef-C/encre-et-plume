@@ -1,11 +1,12 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { applyModeration, canRestoreItem, moderate, moderationViewer, staffLockedIds } from './moderation';
 
-const mkTx = (count = 1, role = 'maintainer') => ({
+type History = { targetId: string; action: string; actorWasStaff: boolean }[];
+const mkTx = (count = 1, role: string | null = 'maintainer', history: History = []) => ({
   comment: { updateMany: jest.fn().mockResolvedValue({ count }) },
   review: { updateMany: jest.fn().mockResolvedValue({ count }) },
-  account: { findUnique: jest.fn().mockResolvedValue({ role }) },
-  moderationAction: { create: jest.fn().mockResolvedValue({}) },
+  account: { findUnique: jest.fn().mockResolvedValue(role && { role }) },
+  moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue(history) }, // newest first
 });
 
 describe('applyModeration', () => {
@@ -37,8 +38,8 @@ describe('applyModeration', () => {
   });
 });
 
-const prismaWith = (role: string | null, history: { targetId: string; action: string; actorWasStaff: boolean }[] = []) => {
-  const tx = mkTx();
+const prismaWith = (role: string | null, history: History = []) => {
+  const tx = mkTx(1, role, history);
   return {
     tx,
     prisma: {
@@ -104,11 +105,18 @@ describe('moderate (authorization + transaction)', () => {
     expect(other.prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it('staff hide: the owner is blocked from unhiding and from deleting', async () => {
-    const { prisma } = prismaWith('utilisateur', [{ targetId: 'c1', action: 'hide', actorWasStaff: true }]);
+  it('staff hide: the owner is blocked from unhiding and from deleting, and nothing is audited', async () => {
+    const { prisma, tx } = prismaWith('utilisateur', [{ targetId: 'c1', action: 'hide', actorWasStaff: true }]);
     await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'unhide')).rejects.toThrow(ForbiddenException);
     await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'delete')).rejects.toThrow(ForbiddenException);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(tx.moderationAction.create).not.toHaveBeenCalled();
+  });
+
+  it('reads the staff lock inside the transaction, after the conditional write holds the row', async () => {
+    const { prisma, tx } = prismaWith('utilisateur', [{ targetId: 'c1', action: 'hide', actorWasStaff: true }]);
+    await expect(moderate(prisma as never, 'comment', 'c1', ['u'], 'u', 'unhide')).rejects.toThrow(ForbiddenException);
+    expect(prisma.moderationAction.findMany).not.toHaveBeenCalled(); // never a read outside the transaction
+    expect(tx.comment.updateMany.mock.invocationCallOrder[0]).toBeLessThan(tx.moderationAction.findMany.mock.invocationCallOrder[0]);
   });
 
   it('staff account deleted (no moderator left on the row): still locked, the history carries the role', async () => {

@@ -25,8 +25,8 @@ function make() {
     report: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     reportAction: { create: jest.fn().mockResolvedValue({}) },
     comment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
-    review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible' }) },
-    moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    review: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn().mockResolvedValue({ status: 'visible', work: { slug: 'neon-sutra' } }) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }) },
   };
   const prisma = {
@@ -44,7 +44,8 @@ function make() {
     review: tx.review,
     $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
   };
-  return { tx, prisma, svc: new ReportsAdminService(prisma as never) };
+  const redis = { del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
+  return { tx, prisma, redis, svc: new ReportsAdminService(prisma as never, redis as never) };
 }
 
 describe('ReportsAdminService', () => {
@@ -116,6 +117,20 @@ describe('ReportsAdminService', () => {
       prisma.report.findUnique.mockResolvedValue(comment({ targetType: 'review', targetId: 'v1' }));
       await svc.act('r1', 'staff1', { action: 'remove', note: 'Haineux' });
       expect(tx.review.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: 'deleted' }) }));
+    });
+
+    it('a review moderated from a report drops the work page cache, like PATCH /reviews', async () => {
+      const { svc, prisma, redis } = make();
+      prisma.report.findUnique.mockResolvedValue(comment({ targetType: 'review', targetId: 'v1' }));
+      await svc.act('r1', 'staff1', { action: 'hide', note: 'Haineux' });
+      expect(redis.del).toHaveBeenCalledWith('work:neon-sutra');
+    });
+
+    it('a comment decision touches no work cache', async () => {
+      const { svc, prisma, redis } = make();
+      prisma.report.findUnique.mockResolvedValue(comment());
+      await svc.act('r1', 'staff1', { action: 'hide', note: 'x' });
+      expect(redis.del).not.toHaveBeenCalled();
     });
 
     it('requires a note, and only applies to comments and reviews', async () => {

@@ -16,7 +16,7 @@ function make() {
   const tx = {
     commentHeart: { createMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     comment: { update: jest.fn().mockResolvedValue({ heartCount: 3 }), findUniqueOrThrow: jest.fn().mockResolvedValue({ heartCount: 2 }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    moderationAction: { create: jest.fn().mockResolvedValue({}) },
+    moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'utilisateur' }) },
   };
   const prisma = {
