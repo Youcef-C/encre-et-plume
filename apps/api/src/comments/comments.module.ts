@@ -3,6 +3,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { SessionGuard } from '../auth/guards/session.guard';
+import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksModule } from '../blocks/blocks.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
@@ -14,6 +15,6 @@ import { CommentsService } from './comments.service';
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), BlocksModule, NotificationsModule],
   controllers: [CommentsController],
-  providers: [CommentsService, PrismaService, RedisService, SessionGuard, OptionalSessionGuard],
+  providers: [CommentsService, AgeGateService, PrismaService, RedisService, SessionGuard, OptionalSessionGuard],
 })
 export class CommentsModule {}

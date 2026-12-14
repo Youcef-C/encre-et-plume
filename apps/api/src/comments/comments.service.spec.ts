@@ -1,7 +1,9 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { PLUS18_GENRE_LABELS } from '@encre-et-plume/shared';
 import { CommentsService } from './comments.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { BlocksService } from '../blocks/blocks.service';
+import type { AgeGateService } from '../age-gate/age-gate.service';
 import type { NotificationsService } from '../notifications/notifications.service';
 
 const T = '0193a000-0000-7000-8000-000000000001';
@@ -16,7 +18,7 @@ function make() {
     comment: { update: jest.fn().mockResolvedValue({ heartCount: 3 }), findUniqueOrThrow: jest.fn().mockResolvedValue({ heartCount: 2 }) },
   };
   const prisma = {
-    illustration: { findFirst: jest.fn().mockResolvedValue({ title: 'Aube', artistId: 'owner' }) },
+    illustration: { findFirst: jest.fn().mockResolvedValue({ title: 'Aube', artistId: 'owner', genres: [] }) },
     chapter: { findFirst: jest.fn() },
     work: { findFirst: jest.fn() },
     comment: {
@@ -30,8 +32,9 @@ function make() {
   };
   const blocks = { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set<string>()), isBlockedPair: jest.fn().mockResolvedValue(false) };
   const notifications = { create: jest.fn().mockResolvedValue(null) };
-  const svc = new CommentsService(prisma as unknown as PrismaService, blocks as unknown as BlocksService, notifications as unknown as NotificationsService);
-  return { svc, prisma, tx, blocks, notifications };
+  const ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
+  const svc = new CommentsService(prisma as unknown as PrismaService, blocks as unknown as BlocksService, notifications as unknown as NotificationsService, ageGate as unknown as AgeGateService);
+  return { svc, prisma, tx, blocks, notifications, ageGate };
 }
 
 describe('CommentsService.list', () => {
@@ -67,13 +70,83 @@ describe('CommentsService.list', () => {
 
   it('pages with a cursor and reports allowComments', async () => {
     const { svc, prisma } = make();
-    prisma.chapter.findFirst.mockResolvedValue({ number: 2, allowComments: false, work: { title: 'Brume', slug: 'brume', creators: [] } });
+    prisma.chapter.findFirst.mockResolvedValue({ number: 2, allowComments: false, premium: false, work: { title: 'Brume', slug: 'brume', audienceRating: 'Tout public', creators: [] } });
     const rows = Array.from({ length: 21 }, (_, i) => row({ id: `c${i}` }));
     prisma.comment.findMany.mockResolvedValueOnce(rows).mockResolvedValueOnce([]);
     const res = await svc.list(undefined, { targetType: 'chapter', targetId: T });
     expect(res.items).toHaveLength(20);
     expect(res.nextCursor).toBe('c19');
     expect(res.allowComments).toBe(false);
+  });
+});
+
+const nsfwGenre = () => PLUS18_GENRE_LABELS[0];
+
+describe('access gates (18+, premium, erased authors)', () => {
+  const adultIllustration = () => ({ title: 'Nuit', artistId: 'owner', genres: [nsfwGenre()] });
+
+  it('18+ illustration: the age gate runs on list, post and heart, and its refusal propagates', async () => {
+    const { svc, prisma, ageGate } = make();
+    prisma.illustration.findFirst.mockResolvedValue(adultIllustration());
+    prisma.comment.findFirst.mockResolvedValue({ authorId: 'u9', targetType: 'illustration', targetId: T });
+    ageGate.assertMayView18Plus.mockRejectedValue(new ForbiddenException('Ce contenu est réservé aux adultes.'));
+    await expect(svc.list('minor', { targetType: 'illustration', targetId: T })).rejects.toThrow(ForbiddenException);
+    await expect(svc.create('minor', { targetType: 'illustration', targetId: T, body: 'x' })).rejects.toThrow(ForbiddenException);
+    await expect(svc.heart('minor', 'c1', true)).rejects.toThrow(ForbiddenException);
+    expect(prisma.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('a degraded identity gets a 503 on 18+ content, never the thread', async () => {
+    const { svc, prisma, ageGate } = make();
+    prisma.illustration.findFirst.mockResolvedValue(adultIllustration());
+    ageGate.assertMayView18Plus.mockRejectedValue(new ServiceUnavailableException());
+    await expect(svc.list(undefined, { targetType: 'illustration', targetId: T }, true)).rejects.toThrow(ServiceUnavailableException);
+    expect(ageGate.assertMayView18Plus).toHaveBeenCalledWith(undefined, true);
+  });
+
+  it('a visitor follows the existing D3 rule (the gate decides, not the comments)', async () => {
+    const { svc, prisma, ageGate } = make();
+    prisma.illustration.findFirst.mockResolvedValue(adultIllustration());
+    await expect(svc.list(undefined, { targetType: 'illustration', targetId: T })).resolves.toBeDefined();
+    expect(ageGate.assertMayView18Plus).toHaveBeenCalledWith(undefined, false);
+  });
+
+  it('a non-18+ target never calls the age gate', async () => {
+    const { svc, ageGate } = make();
+    await svc.list('u1', { targetType: 'illustration', targetId: T });
+    expect(ageGate.assertMayView18Plus).not.toHaveBeenCalled();
+  });
+
+  it('18+ work rating gates a chapter thread', async () => {
+    const { svc, prisma, ageGate } = make();
+    prisma.chapter.findFirst.mockResolvedValue({ number: 1, allowComments: true, premium: false, work: { title: 'B', slug: 'b', audienceRating: '18+', creators: [] } });
+    await svc.list('u1', { targetType: 'chapter', targetId: T });
+    expect(ageGate.assertMayView18Plus).toHaveBeenCalledWith('u1', false);
+  });
+
+  it('a premium chapter keeps its comments locked like the reader does', async () => {
+    const { svc, prisma } = make();
+    prisma.chapter.findFirst.mockResolvedValue({ number: 1, allowComments: true, premium: true, work: { title: 'B', slug: 'b', audienceRating: 'Tout public', creators: [] } });
+    await expect(svc.list('u1', { targetType: 'chapter', targetId: T })).rejects.toMatchObject({ response: { reason: 'premium' } });
+    await expect(svc.create('u1', { targetType: 'chapter', targetId: T, body: 'x' })).rejects.toThrow(ForbiddenException);
+    expect(prisma.comment.create).not.toHaveBeenCalled();
+  });
+
+  it('erased authors are filtered from the list, the total, parents and hearts', async () => {
+    const { svc, prisma } = make();
+    await svc.list('u1', { targetType: 'illustration', targetId: T });
+    expect(prisma.comment.findMany.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
+    expect(prisma.comment.count.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
+    prisma.comment.findFirst.mockResolvedValue({ authorId: 'u9' });
+    await svc.create('u1', { targetType: 'illustration', targetId: T, body: 'x', parentId: 'p1' });
+    expect(prisma.comment.findFirst.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
+  });
+
+  it('the total skips blocked and muted authors too', async () => {
+    const { svc, prisma, blocks } = make();
+    blocks.hiddenAuthorIds.mockResolvedValue(new Set(['bad']));
+    await svc.list('u1', { targetType: 'illustration', targetId: T });
+    expect(prisma.comment.count.mock.calls[0][0].where.authorId).toEqual({ notIn: ['bad'] });
   });
 });
 
@@ -101,7 +174,7 @@ describe('CommentsService.create', () => {
 
   it('refuses a chapter whose owner turned comments off', async () => {
     const { svc, prisma } = make();
-    prisma.chapter.findFirst.mockResolvedValue({ number: 1, allowComments: false, work: { title: 'B', slug: 'b', creators: [] } });
+    prisma.chapter.findFirst.mockResolvedValue({ number: 1, allowComments: false, premium: false, work: { title: 'B', slug: 'b', audienceRating: 'Tout public', creators: [] } });
     await expect(svc.create('u1', { ...dto, targetType: 'chapter' })).rejects.toThrow(ForbiddenException);
   });
 
@@ -110,7 +183,7 @@ describe('CommentsService.create', () => {
     prisma.comment.findFirst.mockResolvedValue({ authorId: 'u9' });
     await svc.create('u1', { ...dto, parentId: 'p1' });
     expect(prisma.comment.findFirst.mock.calls[0][0].where).toEqual({
-      id: 'p1', targetType: 'illustration', targetId: T, parentId: null, status: 'visible',
+      id: 'p1', targetType: 'illustration', targetId: T, parentId: null, status: 'visible', author: { deletedAt: null },
     });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'u9' }));
     expect(notifications.create).toHaveBeenCalledTimes(1);

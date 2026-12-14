@@ -10,7 +10,8 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { findCommentTarget, type CommentTarget } from './comment-target';
+import { AgeGateService } from '../age-gate/age-gate.service';
+import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from './comment-target';
 
 const REPLIES_CAP = 500; // ponytail: replies of one page of threads fit; paginate per thread if it ever doesn't.
 const SHOWN = { in: ['visible', 'hidden'] as ('visible' | 'hidden')[] }; // `deleted` (AD-5) is never read back
@@ -38,17 +39,21 @@ export class CommentsService {
     private readonly prisma: PrismaService,
     private readonly blocks: BlocksService,
     private readonly notifications: NotificationsService,
+    private readonly ageGate: AgeGateService,
   ) {}
 
   async list(
     viewerId: string | undefined,
     q: { targetType: CommentTargetType; targetId: string; cursor?: string },
+    identityDegraded = false,
   ): Promise<CommentsResponse> {
     const target = await findCommentTarget(this.prisma, q.targetType, q.targetId);
     if (!target) throw new NotFoundException('Ce contenu est introuvable.');
+    await assertMayAccessTarget(target, this.ageGate, viewerId, identityDegraded);
 
     const hiddenAuthors = viewerId ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
-    const on = { targetType: q.targetType, targetId: q.targetId, status: SHOWN, authorId: { notIn: hiddenAuthors } };
+    // Authors in a block pair, muted, or erased (F-14 tombstones at once, erasure is async) are never shown.
+    const on = { targetType: q.targetType, targetId: q.targetId, status: SHOWN, authorId: { notIn: hiddenAuthors }, author: { deletedAt: null } };
 
     const top = (await this.prisma.comment.findMany({
       where: { ...on, parentId: null, ...(q.cursor ? { id: { lt: q.cursor } } : {}) },
@@ -68,7 +73,7 @@ export class CommentsService {
         })) as CommentRow[])
       : [];
     const total = await this.prisma.comment.count({
-      where: { targetType: q.targetType, targetId: q.targetId, status: SHOWN },
+      where: on,
     });
 
     const hearted = new Set<string>();
@@ -87,17 +92,18 @@ export class CommentsService {
     return { items, total, nextCursor: more ? page[page.length - 1].id : null, allowComments: target.allowComments };
   }
 
-  async create(authorId: string, dto: CreateCommentRequest): Promise<CommentDto> {
+  async create(authorId: string, dto: CreateCommentRequest, identityDegraded = false): Promise<CommentDto> {
     const body = dto.body.trim();
     if (!body) throw new BadRequestException('Le commentaire ne peut pas être vide.');
     const target = await findCommentTarget(this.prisma, dto.targetType, dto.targetId);
     if (!target) throw new NotFoundException('Ce contenu est introuvable.');
+    await assertMayAccessTarget(target, this.ageGate, authorId, identityDegraded);
     if (!target.allowComments) throw new ForbiddenException('Les commentaires sont désactivés pour ce chapitre.');
 
     let parentAuthorId: string | null = null;
     if (dto.parentId) {
       const parent = await this.prisma.comment.findFirst({
-        where: { id: dto.parentId, targetType: dto.targetType, targetId: dto.targetId, parentId: null, status: 'visible' },
+        where: { id: dto.parentId, targetType: dto.targetType, targetId: dto.targetId, parentId: null, status: 'visible', author: { deletedAt: null } },
         select: { authorId: true },
       });
       if (!parent) throw new BadRequestException('Ce commentaire ne peut pas recevoir de réponse.');
@@ -116,13 +122,14 @@ export class CommentsService {
 
   async heart(accountId: string, commentId: string, on: boolean): Promise<CommentHeartResponse> {
     const c = await this.prisma.comment.findFirst({
-      where: { id: commentId, status: 'visible' },
+      where: { id: commentId, status: 'visible', author: { deletedAt: null } },
       select: { authorId: true, targetType: true, targetId: true },
     });
     const target = c && (await findCommentTarget(this.prisma, c.targetType, c.targetId));
     if (!c || !target || (await this.blocks.isBlockedPair(accountId, c.authorId))) {
       throw new NotFoundException('Commentaire introuvable.');
     }
+    await assertMayAccessTarget(target, this.ageGate, accountId);
     // The heart row and the counter move together, and only when the row really changed (idempotent).
     return this.prisma.$transaction(async (tx) => {
       const { count } = on

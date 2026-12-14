@@ -20,7 +20,7 @@ export class CommentsController {
   @Get()
   @UseGuards(OptionalSessionGuard)
   list(@Req() req: AuthRequest, @Query() q: ListCommentsQueryDto): Promise<CommentsResponse> {
-    return this.service.list(req.accountId, q);
+    return this.service.list(req.accountId, q, req.identityDegraded);
   }
 
   @Post()

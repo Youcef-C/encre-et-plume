@@ -1,10 +1,11 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { ChapterPagesResponse, ReaderPageDto } from '@encre-et-plume/shared';
 import { isWork18Plus } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
+import { assertChapterUnlocked } from './chapter-access';
 import { chapterTotalPages } from './chapter-pagination';
 import { S3StorageService } from '../media/s3-storage.service';
 
@@ -52,9 +53,7 @@ export class ReaderService {
     }
 
     // B7: premium chapters are locked for everyone until an access/subscription system exists.
-    if (chapter.premium) {
-      throw new ForbiddenException({ statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' });
-    }
+    assertChapterUnlocked(chapter, accountId);
 
     // B8 side effect: bump the denormalized read counter once per accessible open (FE fetches
     // pages once per chapter open, paginates client-side — one bump per open, not per page).
