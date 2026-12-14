@@ -30,6 +30,7 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
 
   async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
     if (job.name === 'contest-results') return this.contestResults(data as ContestResultsFanoutJob);
+    if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
     const d = data as NotificationsFanoutJob;
     await this.notifications.create({
       recipientId: d.recipientId,
@@ -40,7 +41,17 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     });
   }
 
-  private async contestResults({ contestId }: ContestResultsFanoutJob): Promise<void> {
+  /** One entrant's results notice: skipped when that exact notice already exists (the job may be re-added by a later sweep window). */
+  private async contestResult(d: NotificationsFanoutJob): Promise<void> {
+    const exists = await this.prisma.notification.findFirst({
+      where: { recipientId: d.recipientId, type: d.type, refId: d.refId ?? null, message: d.message ?? null },
+      select: { id: true },
+    });
+    if (exists) return;
+    await this.notifications.create({ recipientId: d.recipientId, type: d.type, refId: d.refId, message: d.message });
+  }
+
+  private async contestResults({ contestId, bucket }: ContestResultsFanoutJob): Promise<void> {
     const c = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { title: true, resultsPublishedAt: true, resultsAnnouncedAt: true } });
     if (!c?.resultsPublishedAt || c.resultsAnnouncedAt) return; // not published (or already announced): nothing to do
     for (let cursor: string | undefined; ; ) {
@@ -51,9 +62,9 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
       });
       for (const e of batch) {
         await this.queues.enqueue(
-          'notifications-fanout', 'contest',
+          'notifications-fanout', 'contest-result',
           { recipientId: e.participantId, type: 'contest', refId: contestId, message: `Les résultats de « ${c.title} » sont publiés.` },
-          { idempotencyKey: `contest-results-${e.id}` },
+          { idempotencyKey: `contest-results-${e.id}-${bucket ?? 'first'}` },
         );
       }
       if (batch.length < RESULTS_BATCH) break;

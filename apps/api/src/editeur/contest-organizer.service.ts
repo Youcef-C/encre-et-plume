@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import {
   CONTEST_PAGE_SIZE,
@@ -85,6 +85,8 @@ function columns(b: ContestBrief, requireFutureDeadline: boolean) {
  */
 @Injectable()
 export class ContestOrganizerService {
+  private readonly logger = new Logger(ContestOrganizerService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly queue: QueueService,
@@ -284,7 +286,7 @@ export class ContestOrganizerService {
     try {
       await this.queue.enqueue('notifications-fanout', CONTEST_RESULTS_JOB, { contestId: id }, { idempotencyKey: `contest-results-${id}` });
     } catch {
-      /* recovered by the sweep */
+      this.logger.warn(`Results fan-out enqueue failed for contest ${id}; the sweep will retry`);
     }
   }
 

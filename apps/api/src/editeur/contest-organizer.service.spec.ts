@@ -138,7 +138,9 @@ describe('ContestOrganizerService', () => {
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date(), endsAt: new Date(Date.now() - DAY) }));
     prisma.contestEntry.count.mockResolvedValue(1);
     queue.enqueue.mockRejectedValue(new Error('redis down'));
+    const warn = jest.spyOn((svc as never)['logger'] as { warn: () => void }, 'warn').mockImplementation(() => undefined);
     await expect(svc.publishResults(actor, 'c1')).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('c1'));
     expect(prisma.contest.update.mock.calls.at(-1)[0].data.resultsPublishedAt).toBeInstanceOf(Date);
     expect(prisma.contest.update.mock.calls.at(-1)[0].data).not.toHaveProperty('resultsAnnouncedAt');
   });

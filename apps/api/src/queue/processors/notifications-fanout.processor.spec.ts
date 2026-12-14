@@ -4,6 +4,7 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
   const setup = (resultsPublishedAt: Date | null, resultsAnnouncedAt: Date | null = null) => {
     const prisma = {
       contest: { findUnique: jest.fn().mockResolvedValue({ title: 'Prix', resultsPublishedAt, resultsAnnouncedAt }), updateMany: jest.fn() },
+      notification: { findFirst: jest.fn().mockResolvedValue(null) },
       contestEntry: { findMany: jest.fn().mockResolvedValue([{ id: 'e1', participantId: 'p1' }, { id: 'e2', participantId: 'p2' }]) },
     };
     const queues = { enqueue: jest.fn() };
@@ -15,7 +16,7 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
     const { p, queues } = setup(new Date());
     await p.process({ contestId: 'c1' }, { name: 'contest-results' } as never);
     expect(queues.enqueue).toHaveBeenCalledTimes(2);
-    expect(queues.enqueue.mock.calls.map((c) => c[3].idempotencyKey)).toEqual(['contest-results-e1', 'contest-results-e2']);
+    expect(queues.enqueue.mock.calls.map((c) => c[3].idempotencyKey)).toEqual(['contest-results-e1-first', 'contest-results-e2-first']);
   });
 
   it('marks the results announced only after every entrant was queued (a crash midway means a re-run, not a loss)', async () => {
@@ -44,5 +45,18 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
     const { p, notifications } = setup(null);
     await p.process({ recipientId: 'p1', type: 'contest' } as never, { name: 'contest' } as never);
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'p1' }));
+  });
+
+  it('a sweep window re-queues entrants under fresh ids, and a notice already delivered is not sent twice', async () => {
+    const { p, queues, notifications, prisma } = setup(new Date());
+    await p.process({ contestId: 'c1', bucket: 7 }, { name: 'contest-results' } as never);
+    expect(queues.enqueue.mock.calls.map((c) => c[3].idempotencyKey)).toEqual(['contest-results-e1-7', 'contest-results-e2-7']);
+    expect(queues.enqueue.mock.calls[0][1]).toBe('contest-result');
+    const data = queues.enqueue.mock.calls[0][2];
+    prisma.notification.findFirst.mockResolvedValueOnce({ id: 'n1' }); // its first-run job completed and was removed
+    await p.process(data, { name: 'contest-result' } as never);
+    expect(notifications.create).not.toHaveBeenCalled();
+    await p.process(data, { name: 'contest-result' } as never);
+    expect(notifications.create).toHaveBeenCalledTimes(1);
   });
 });

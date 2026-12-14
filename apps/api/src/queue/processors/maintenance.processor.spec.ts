@@ -293,15 +293,40 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.scenarioDocument.update).toHaveBeenCalledTimes(1); // doc-ok still went through
   });
 
-  it('PE-6 · re-enqueues results that were published (10+ min ago) but never announced', async () => {
+  it('PE-6 · the contest-results sweep re-queues results published 10+ min ago and never announced, on its own job name', async () => {
     const enqueue = jest.fn();
     prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
     const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue } as never, {} as never, {} as never);
     jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
-    await p.process({}, { name: 'gc' } as Job);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
     const where = prisma.contest.findMany.mock.calls[0][0].where;
     expect(where.resultsAnnouncedAt).toBeNull();
     expect(where.resultsPublishedAt.lt.getTime()).toBeLessThan(Date.now() - 9 * 60_000);
-    expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, { idempotencyKey: 'contest-results-c1' });
+    expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1', bucket: expect.any(Number) }, { idempotencyKey: expect.stringMatching(/^contest-results-c1-\d+$/) });
+    expect(prisma.notification.deleteMany).not.toHaveBeenCalled(); // the nightly gc sweeps were not run
+  });
+
+  it('PE-6 · the nightly gc no longer carries the results sweep (a lost enqueue must not wait a day)', async () => {
+    await processor.process({}, { name: 'gc' } as Job);
+    expect(prisma.contest.findMany).not.toHaveBeenCalled();
+  });
+
+  it('PE-6 · a failed earlier job (kept by BullMQ under its id) cannot block the next window: ids differ per bucket', async () => {
+    // Queue double like BullMQ with removeOnFail:false: an id already in the failed set makes add() a silent no-op.
+    const failed = new Set<string>();
+    const accepted: string[] = [];
+    const queue = { enqueue: jest.fn(async (_q: string, _n: string, _d: unknown, o: { idempotencyKey: string }) => { if (!failed.has(o.idempotencyKey)) accepted.push(o.idempotencyKey); }) };
+    prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, queue as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    const now = jest.spyOn(Date, 'now');
+    now.mockReturnValue(1_000_000_000_000);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    failed.add(accepted[0]); // that job exhausted its attempts
+    now.mockReturnValue(1_000_000_000_000 + 10 * 60_000);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    now.mockRestore();
+    expect(accepted).toHaveLength(2);
+    expect(accepted[1]).not.toBe(accepted[0]);
   });
 });

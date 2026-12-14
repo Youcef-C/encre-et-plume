@@ -25,6 +25,9 @@ const EVENT_RETENTION_D = EVENT_RETENTION_DAYS;
 
 /** CS-21 — the second job name on this queue (see `process`). */
 export const COMPACTION_JOB = 'scenario-compaction';
+/** PE-6 — every 10 minutes: re-queue contest results that were published but never announced. */
+export const CONTEST_RESULTS_SWEEP_JOB = 'contest-results-sweep';
+const SWEEP_BUCKET_MS = 10 * 60_000;
 
 /** One sweep = a name and something that deletes garbage and says how much. Not a framework. */
 type Sweep = { name: string; run: () => Promise<number> };
@@ -54,7 +57,10 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       where: { resultsPublishedAt: { lt: new Date(Date.now() - 10 * 60_000) }, resultsAnnouncedAt: null },
       select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
     });
-    for (const c of due) await this.queueService.enqueue('notifications-fanout', 'contest-results', { contestId: c.id }, { idempotencyKey: `contest-results-${c.id}` });
+    // A time-bucketed job id: a job that exhausted its attempts stays in BullMQ's failed set under its id, and
+    // re-adding that same id would be a silent no-op. Each sweep window gets a fresh id; per-entrant guards make a re-run harmless.
+    const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', 'contest-results', { contestId: c.id, bucket }, { idempotencyKey: `contest-results-${c.id}-${bucket}` });
     return due.length;
   }
 
@@ -67,6 +73,10 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
+      await this.reannounceContestResults();
+      return;
+    }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
     // if the nightly GC (concurrency 1) ever delays a release noticeably.
     if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, this.audience(), data as unknown as ChapterReleaseJob);
@@ -85,7 +95,6 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
-      { name: 'contest-results', run: () => this.reannounceContestResults() }, // PE-6
     ];
 
     const failed: string[] = [];
