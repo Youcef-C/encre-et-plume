@@ -69,6 +69,8 @@ function makePrisma() {
     report: makeTxModel('report'),
     reportAction: makeTxModel('reportAction'),
     moderationAction: makeTxModel('moderationAction'),
+    sanction: makeTxModel('sanction'),
+    appeal: makeTxModel('appeal'),
     roleChangeAudit: makeTxModel('roleChangeAudit'),
     editorVerificationRequest: makeTxModel('editorVerificationRequest'),
     follow: makeTxModel('follow'),
@@ -84,7 +86,6 @@ function makePrisma() {
     contractEvent: makeTxModel('contractEvent'),
     commentHeart: makeTxModel('commentHeart'),
     // RGPD follow-up part 2 (2026-12-14)
-    sanction: makeTxModel('sanction'),
     readingProgress: makeTxModel('readingProgress'),
     watchlistItem: makeTxModel('watchlistItem'),
     userBlock: makeTxModel('userBlock'),

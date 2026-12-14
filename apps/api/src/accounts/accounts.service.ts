@@ -5,7 +5,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { BlocksService } from '../blocks/blocks.service';
-import type { Account } from '@prisma/client';
+import type { Account, Prisma } from '@prisma/client';
+import { activeSanction } from './sanction';
 
 const SEARCH_QUERY_MAX = 100; // bound the input at the trust boundary
 const SEARCH_CANDIDATE_WINDOW = 60; // DB window before the in-memory reachability filter caps at ACCOUNT_SEARCH_MAX
@@ -41,6 +42,19 @@ function toSummary(account: Account): AccountSummary {
     onboarded: false, // F-17: ponytail: hardcoded like needsCguReconsent; accounts endpoints don't need live onboarding state
     isAdult: deriveIsAdult(account.birthdate), // DR-10
   };
+}
+
+/** AD-13: the console status filter, derived from the sanction rows (a ban also keeps the Account.bannedAt flag). */
+function statusWhere(status: AdminUserStatus): Prisma.AccountWhereInput {
+  if (status === 'banned') return { bannedAt: { not: null } };
+  if (status === 'suspended') return { bannedAt: null, sanctions: { some: { type: 'suspension', ...activeSanction() } } };
+  if (status === 'warned') return { bannedAt: null, sanctions: { some: { type: 'warning', liftedAt: null, acknowledgedAt: null } } };
+  return { bannedAt: null, sanctions: { none: { OR: [{ type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] } } };
+}
+function userStatus(a: { bannedAt: Date | null; sanctions: { type: string }[] }): AdminUserStatus {
+  if (a.bannedAt) return 'banned';
+  if (a.sanctions.some((x) => x.type === 'suspension')) return 'suspended';
+  return a.sanctions.some((x) => x.type === 'warning') ? 'warned' : 'active';
 }
 
 @Injectable()
@@ -144,7 +158,7 @@ export class AccountsService {
     const where = {
       deletedAt: null,
       ...(q.role ? { role: q.role } : {}),
-      ...(q.status ? { bannedAt: q.status === 'banned' ? { not: null } : null } : {}),
+      ...(q.status ? statusWhere(q.status) : {}),
       ...(search
         ? { OR: [{ displayName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }] }
         : {}),
@@ -155,7 +169,8 @@ export class AccountsService {
         orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
         skip: (page - 1) * ADMIN_USERS_PAGE_SIZE,
         take: ADMIN_USERS_PAGE_SIZE,
-        include: { sanctions: { where: { type: 'ban', liftedAt: null }, take: 1, select: { reason: true } } }, // one indexed lookup per page row set, no N+1
+        // One indexed lookup per page row set, no N+1: the active ban, the running suspension, the unacknowledged warnings (AD-13).
+        include: { sanctions: { where: { OR: [{ type: 'ban', liftedAt: null }, { type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] }, select: { type: true, reason: true, endsAt: true } } },
       }),
       this.prisma.account.count({ where }),
     ]);
@@ -167,9 +182,10 @@ export class AccountsService {
         role: a.role as UserRole,
         slug: a.profileSlug,
         createdAt: a.createdAt.toISOString(),
-        status: a.bannedAt ? ('banned' as const) : ('active' as const),
-        banReason: a.bannedAt ? (a.sanctions[0]?.reason ?? null) : null,
+        status: userStatus(a),
+        banReason: a.bannedAt ? (a.sanctions.find((x) => x.type === 'ban')?.reason ?? null) : null,
         bannedAt: a.bannedAt?.toISOString() ?? null,
+        suspendedUntil: a.sanctions.find((x) => x.type === 'suspension')?.endsAt?.toISOString() ?? null,
       })),
       page,
       pageSize: ADMIN_USERS_PAGE_SIZE,

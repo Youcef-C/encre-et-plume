@@ -12,6 +12,8 @@ import {
   REPORT_NOTE_MAX,
   REPORT_REASON_LABEL,
   REPORT_TARGET_LABEL,
+  SUSPENSION_DURATIONS,
+  SUSPENSION_DURATION_LABEL,
   type AdminReportDetail,
   type AdminReportFilter,
   type AdminReportItem,
@@ -40,6 +42,8 @@ const ACTION_LABEL: Record<ReportAction, string> = {
   remove: 'Contenu supprimé',
   restore: 'Contenu rétabli',
   ban: 'Compte banni',
+  warn: 'Compte averti',
+  suspend: 'Compte suspendu',
 };
 
 const fmt = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -197,11 +201,14 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
   const [busy, setBusy] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [confirmBan, setConfirmBan] = useState(false);
+  const [suspending, setSuspending] = useState(false); // AD-13: « Suspendre » reveals the duration, then confirms
+  const [hours, setHours] = useState<number>(SUSPENSION_DURATIONS[1]); // AD-13
   const isAdmin = useSession().account?.role === 'admin'; // the API re-checks: only an admin bans
   const { state, data, retry } = useFetchState(() => getAdminReport(id), [id]);
   const report = saved ?? data;
   useModalDialog(dialogRef, onClose, busy);
 
+  const who = report?.targetOwnerName ?? 'la personne';
   const open = report && (report.status === 'queued' || report.status === 'reviewing');
   // AD-5: a reported comment or review can be hidden, deleted or brought back from here, whatever the report's status.
   // AD-4: a work or an illustration is revoked (« Masquer ») or restored the same way, never deleted.
@@ -210,11 +217,11 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
 
   const run = async (action: ReportAction) => {
     if (busy) return;
-    if ((action === 'resolve' || action === 'hide' || action === 'remove' || action === 'ban') && !note.trim()) return setNeedNote(true);
+    if ((action === 'resolve' || action === 'hide' || action === 'remove' || action === 'ban' || action === 'warn' || action === 'suspend') && !note.trim()) return setNeedNote(true);
     setNeedNote(false);
     setBusy(true);
     try {
-      setSaved(await actOnReport(id, { action, note: note.trim() || undefined }));
+      setSaved(await actOnReport(id, { action, note: note.trim() || undefined, durationHours: action === 'suspend' ? hours : undefined }));
       setNote('');
       onChanged();
     } catch (err) {
@@ -366,6 +373,44 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                   style={{ minHeight: 44, padding: '0 16px' }}
                 >
                   Supprimer le contenu
+                </button>
+              )}
+            </>
+          )}
+          {open && report.targetBanned === false && (
+            <>
+              <button type="button" className="ep-btn-dark" aria-disabled={busy} aria-label={`Avertir ${who}`} onClick={() => void run('warn')} style={{ minHeight: 44, padding: '0 16px' }}>
+                Avertir
+              </button>
+              {suspending ? (
+                <>
+                  <OnBrandSelect aria-label="Durée de la suspension" value={String(hours)} onChange={(e) => setHours(Number(e.target.value))} style={{ minHeight: 44, minWidth: 90 }}>
+                    {SUSPENSION_DURATIONS.map((h) => (
+                      <option key={h} value={String(h)}>
+                        {SUSPENSION_DURATION_LABEL[h]}
+                      </option>
+                    ))}
+                  </OnBrandSelect>
+                  <button type="button" className="ep-btn-secondary" onClick={() => setSuspending(false)} style={{ minHeight: 44, padding: '0 16px' }}>
+                    Annuler
+                  </button>
+                  <button
+                    type="button"
+                    className="ep-btn-danger"
+                    aria-disabled={busy}
+                    aria-label={`Confirmer la suspension de ${who}`}
+                    onClick={() => {
+                      setSuspending(false);
+                      void run('suspend');
+                    }}
+                    style={{ minHeight: 44, padding: '0 16px' }}
+                  >
+                    Suspendre
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="ep-btn-danger-outline" aria-disabled={busy} aria-label={`Suspendre ${who}`} onClick={() => (note.trim() ? setSuspending(true) : setNeedNote(true))} style={{ minHeight: 44, padding: '0 16px' }}>
+                  Suspendre
                 </button>
               )}
             </>

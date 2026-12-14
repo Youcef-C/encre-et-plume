@@ -242,4 +242,32 @@ describe('ReportsAdmin (AD-6 ban action)', () => {
     await within(dialog).findByText('Pub répétée');
     expect(within(dialog).queryByRole('button', { name: 'Bannir ce compte' })).not.toBeInTheDocument();
   });
+
+  it('AD-13: a maintainer warns or suspends the author (note required), the duration travels with the suspension', async () => {
+    api.actOnReport.mockResolvedValue({ ...profile, status: 'resolved', targetBanned: false });
+    const { user, dialog } = await panel('maintainer');
+    await user.click(await within(dialog).findByRole('button', { name: /^Avertir/ }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Indiquez le motif');
+    await user.type(within(dialog).getByLabelText('Note interne'), 'Ton agressif');
+    await user.click(within(dialog).getByRole('button', { name: /^Avertir/ }));
+    await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r2', { action: 'warn', note: 'Ton agressif' }));
+  });
+
+  it('AD-13: the buttons name the person; the duration appears only once Suspendre is chosen', async () => {
+    const { dialog } = await panel('maintainer');
+    expect(await within(dialog).findByRole('button', { name: /^Avertir / })).toBeInTheDocument();
+    expect(within(dialog).queryByRole('combobox', { name: 'Durée de la suspension' })).not.toBeInTheDocument();
+  });
+
+  it('AD-13: Suspendre reveals the duration, then confirms and sends the chosen duration', async () => {
+    api.actOnReport.mockResolvedValue({ ...profile, status: 'resolved', targetBanned: false });
+    const { user, dialog } = await panel('maintainer');
+    await within(dialog).findByText('Pub répétée');
+    await user.type(within(dialog).getByLabelText('Note interne'), 'Spam');
+    await user.click(within(dialog).getByRole('button', { name: /^Suspendre / }));
+    await user.click(await within(dialog).findByRole('combobox', { name: 'Durée de la suspension' }));
+    await user.click(await screen.findByRole('option', { name: '30 j' }));
+    await user.click(within(dialog).getByRole('button', { name: /^Confirmer la suspension/ }));
+    await waitFor(() => expect(api.actOnReport).toHaveBeenCalledWith('r2', { action: 'suspend', note: 'Spam', durationHours: 720 }));
+  });
 });

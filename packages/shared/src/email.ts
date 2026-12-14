@@ -16,7 +16,11 @@ export type EmailTemplateKey =
   | 'email_change_notice'    // F-18: sent to old address after email-change commits
   | 'support_ticket_received' // F-21: notifies the staff inbox of a new support ticket
   | 'account_banned' // AD-6
-  | 'account_unbanned'; // AD-6
+  | 'account_unbanned' // AD-6
+  | 'account_warned' // AD-13
+  | 'account_suspended' // AD-13
+  | 'sanction_lifted' // AD-13
+  | 'appeal_decided'; // AD-13
 
 export interface EmailCatalogEntry {
   key: EmailTemplateKey;
@@ -39,6 +43,10 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   support_ticket_received: { key: 'support_ticket_received', group: 'compte', mandatory: true }, // F-21 (staff inbox → skips F-15 preference check)
   account_banned: { key: 'account_banned', group: 'moderation', mandatory: true }, // AD-6
   account_unbanned: { key: 'account_unbanned', group: 'moderation', mandatory: true }, // AD-6
+  account_warned: { key: 'account_warned', group: 'moderation', mandatory: true }, // AD-13
+  account_suspended: { key: 'account_suspended', group: 'moderation', mandatory: true }, // AD-13
+  sanction_lifted: { key: 'sanction_lifted', group: 'moderation', mandatory: true }, // AD-13
+  appeal_decided: { key: 'appeal_decided', group: 'moderation', mandatory: true }, // AD-13
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -89,6 +97,31 @@ export interface SupportTicketReceivedEmailData {
 export interface AccountBannedEmailData {
   displayName: string;
   reason: string;
+  /** AD-13: signed one-time link to the appeal page (a banned person has no session). */
+  appealUrl?: string;
+}
+
+/** AD-13: warning or suspension notice; `until` is a pre-formatted French date (suspension only). */
+export interface AccountSanctionEmailData {
+  displayName: string;
+  reason: string;
+  until?: string;
+  appealUrl?: string;
+}
+
+/** AD-13: an early lift (suspension or warning withdrawn) with the staff motif. */
+export interface SanctionLiftedEmailData {
+  displayName: string;
+  level: string;
+  note?: string;
+}
+
+/** AD-13: the ruling on an appeal; `decision` is the French label, `outcome` a one-line consequence. */
+export interface AppealDecidedEmailData {
+  displayName: string;
+  decision: string;
+  outcome: string;
+  note: string;
 }
 
 export interface AccountUnbannedEmailData {
@@ -110,4 +143,8 @@ export type EmailDataByTemplate = {
   support_ticket_received: SupportTicketReceivedEmailData; // F-21
   account_banned: AccountBannedEmailData; // AD-6
   account_unbanned: AccountUnbannedEmailData; // AD-6
+  account_warned: AccountSanctionEmailData; // AD-13
+  account_suspended: AccountSanctionEmailData; // AD-13
+  sanction_lifted: SanctionLiftedEmailData; // AD-13
+  appeal_decided: AppealDecidedEmailData; // AD-13
 };

@@ -1,6 +1,7 @@
 import {
   CanActivate,
   ExecutionContext,
+  ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -33,6 +34,13 @@ export type AuthRequest = Request & {
 // store on ONE instance — module scope makes the wiring visible to all of them.
 let sharedSessionStore: SessionStoreApi | undefined;
 
+// AD-13: a suspended account signs in but is read-only. Reads pass; these write routes stay open (sign out, security,
+// support, the sanction notice and appeal, RGPD export/erasure), everything else answers 403 until the end date.
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+// Protective actions stay open too (blocks, sessions, password, 2FA, notification settings), and only the support TICKETS
+// of /support: its tiers and goals are paid-content writes.
+const SUSPENDED_WRITE_OK = /^\/(auth|support\/tickets|me\/(sanctions|data-export|account|blocks|sessions|password|2fa|notification-preferences))(\/|$)/;
+
 @Injectable()
 export class SessionGuard implements CanActivate {
   constructor(
@@ -54,6 +62,14 @@ export class SessionGuard implements CanActivate {
     // Returns null → 401; a Redis outage propagates (M3 fail-closed) exactly as before.
     const verified = await verifySessionToken(this.jwt, this.redis, token);
     if (!verified) throw new UnauthorizedException();
+
+    if (!SAFE_METHODS.has(req.method) && !SUSPENDED_WRITE_OK.test(req.path ?? '')) {
+      const until = await this.redis.getOrThrow(`suspended:${verified.accountId}`); // strict: an outage never lets a write through
+      if (until !== null) {
+        const date = new Date(parseInt(until, 10)).toLocaleString('fr-FR', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Europe/Paris' });
+        throw new ForbiddenException({ statusCode: 403, message: `Votre compte est suspendu jusqu'au ${date}.`, error: 'ACCOUNT_SUSPENDED' });
+      }
+    }
 
     req.accountId = verified.accountId;
     req.jti = verified.jti;

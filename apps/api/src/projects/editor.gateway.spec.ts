@@ -200,6 +200,22 @@ describe('EditorGateway write permission (CS-10)', () => {
     expect(socket.data['canWrite']).toBe(true);
   });
 
+  it('AD-13: a suspended account joins read-only; a Redis outage on the check fails closed', async () => {
+    const redis = { getOrThrow: jest.fn((k: string) => Promise.resolve(k === 'suspended:acc-me' ? '9999999999999' : null)) };
+    const { gateway } = build({ redis });
+    serverOf(gateway);
+    const socket = makeSocket('ep_session=good');
+    socket.data['accountId'] = 'acc-me';
+    await gateway.handleJoin(socket as never, { pageId: 'page-1' });
+    expect(socket.emit).toHaveBeenCalledWith('editor:sync', expect.objectContaining({ canWrite: false }));
+    const down = { getOrThrow: jest.fn().mockRejectedValue(new Error('redis down')) };
+    const b = build({ redis: down });
+    serverOf(b.gateway);
+    const s2 = makeSocket('ep_session=good');
+    s2.data['accountId'] = 'acc-me';
+    await expect(b.gateway.handleJoin(s2 as never, { pageId: 'page-1' })).rejects.toThrow('redis down');
+  });
+
   it('syncs canWrite:false for a member without the écriture toggle', async () => {
     const { gateway } = build();
     serverOf(gateway);

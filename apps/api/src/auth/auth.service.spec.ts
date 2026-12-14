@@ -47,7 +47,8 @@ describe('AuthService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
       },
-    };
+      sanction: { findMany: jest.fn().mockResolvedValue([]) }, // AD-13: the notice folded into me()
+    } as never;
     slugService = {
       slugify: jest.fn().mockReturnValue('yuki-moreau'),
       ensureUniqueSlug: jest.fn().mockResolvedValue('yuki-moreau'),
@@ -589,6 +590,18 @@ describe('AuthService', () => {
       expect(result.id).toBe('cuid-1');
       expect(result.slug).toBe('yuki-moreau');
       expect(result.role).toBe('utilisateur');
+    });
+
+    it('AD-13: folds the banner data into me() (a running suspension wins over a warning), null otherwise', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const end = new Date('2026-12-21T10:00:00.000Z');
+      (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([
+        { id: 'w1', type: 'warning', endsAt: null, appeal: null },
+        { id: 's1', type: 'suspension', endsAt: end, appeal: { id: 'a1' } },
+      ]);
+      expect((await service.me('cuid-1')).sanctionNotice).toEqual({ id: 's1', level: 'suspension', endsAt: end.toISOString(), appealed: true });
+      (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([]);
+      expect((await service.me('cuid-1')).sanctionNotice).toBeNull();
     });
 
     it('surfaces verified:false on a fresh account (BE-AC2)', async () => {

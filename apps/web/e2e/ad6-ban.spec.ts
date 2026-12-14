@@ -7,7 +7,7 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 
 const user = (over: Record<string, unknown>) => ({
   id: 'u1', displayName: 'Yuki Moreau', email: 'yuki@example.com', role: 'utilisateur', slug: 'yuki',
-  createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, ...over,
+  createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null, ...over,
 });
 
 async function asAdmin(page: Page, items: unknown[]) {
@@ -31,11 +31,13 @@ test('banning requires a reason, then posts the ban with the profile context', a
     await route.fulfill({ status: 204 });
   });
   await page.goto('/admin/utilisateurs');
-  await page.getByRole('button', { name: 'Bannir Yuki Moreau' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Bannir ce compte' });
+  await page.getByRole('button', { name: 'Sanctionner Yuki Moreau' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Sanctionner ce compte' });
+  await dialog.getByRole('combobox', { name: 'Niveau de sanction' }).click();
+  await page.getByRole('option', { name: 'Bannissement définitif' }).click();
   await dialog.getByRole('button', { name: 'Bannir' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Indiquez le motif');
-  await dialog.getByLabel('Motif du bannissement').fill('Harcèlement répété');
+  await dialog.getByLabel('Motif de la sanction').fill('Harcèlement répété');
   await dialog.getByRole('button', { name: 'Bannir' }).click();
   await expect.poll(() => body).toEqual({ reason: 'Harcèlement répété', sourceContext: 'profil', sourceId: 'u1' });
   await expect(page.getByText('Le compte de Yuki Moreau est banni.')).toBeVisible();

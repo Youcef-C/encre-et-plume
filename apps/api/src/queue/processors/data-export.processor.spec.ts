@@ -74,9 +74,10 @@ function makePrisma() {
       ]),
     },
     contestVote: { findMany: jest.fn().mockResolvedValue([{ entryId: 'ce-x', createdAt: new Date('2026-10-01'), entry: { contestId: 'k-1' } }]) },
+    sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's-1', type: 'warning', reason: 'Ton' }]) }, // AD-13
+    appeal: { findMany: jest.fn().mockResolvedValue([{ id: 'ap-1', message: 'Erreur' }]) },
     $queryRaw: jest.fn().mockResolvedValue([{ targetType: 'comment', targetId: 'c-1', action: 'hide' }]),
     // RGPD follow-up part 2 (2026-12-14)
-    sanction: { findMany: jest.fn().mockResolvedValue([{ id: 's-1', type: 'ban', reason: 'Spam répété' }]) },
     conversation: {
       findMany: jest.fn().mockResolvedValue([
         { id: 'cv-1', type: 'dm', name: null, participants: [{ account: { displayName: 'Léa Martin' } }], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
@@ -266,11 +267,23 @@ describe('DataExportProcessor', () => {
   it('every new file lands in the archive and the README lists it', async () => {
     const zip = await archived();
     const readme = await zip.files['README.txt']!.async('string');
-    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json']) {
+    for (const f of ['comments.json', 'reviews.json', 'reports.json', 'follows.json', 'release-follows.json', 'shortlist.json', 'contracts.json', 'subscriptions.json', 'donations.json', 'earnings.json', 'contest-entries.json', 'contest-votes.json', 'moderation.json', 'sanctions.json', 'appeals.json']) {
       expect(zip.files[f]).toBeDefined();
       expect(readme).toContain(f);
     }
     expect(await json(zip, 'comments.json')).toEqual([{ id: 'c-1', body: 'Superbe planche' }]);
+  });
+
+  it('AD-13: own sanctions and appeals only, with the appeal text, and never a staff id', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'sanctions.json')).toEqual([{ id: 's-1', type: 'warning', reason: 'Ton' }]);
+    expect(await json(zip, 'appeals.json')).toEqual([{ id: 'ap-1', message: 'Erreur' }]);
+    const sel = (prisma.sanction.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, boolean> });
+    expect(sel.where).toEqual({ userId: ACCOUNT_ID });
+    expect(Object.keys(sel.select)).not.toEqual(expect.arrayContaining(['actorId']));
+    expect(sel.select).not.toHaveProperty('liftedById');
+    expect(prisma.appeal.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { userId: ACCOUNT_ID } }));
+    expect((prisma.appeal.findMany.mock.calls[0][0] as { select: Record<string, boolean> }).select).not.toHaveProperty('decidedById');
   });
 
   it('own rows only: authored, filed, followed, made; the shortlist as editor, never as talent', async () => {
@@ -297,23 +310,13 @@ describe('DataExportProcessor', () => {
 
   // ── RGPD follow-up part 2 (2026-12-14) ─────────────────────────────────────
 
-  it('sanctions, messages, works and projects land in the archive and the README lists them', async () => {
+  it('messages, works and projects land in the archive and the README lists them', async () => {
     const zip = await archived();
     const readme = await zip.files['README.txt']!.async('string');
-    for (const f of ['sanctions.json', 'messages.json', 'works.json', 'projects.json']) {
+    for (const f of ['messages.json', 'works.json', 'projects.json']) {
       expect(zip.files[f]).toBeDefined();
       expect(readme).toContain(f);
     }
-  });
-
-  it('AD-6 sanctions about the account, never the staff who decided or lifted them', async () => {
-    const zip = await archived();
-    const args = prisma.sanction.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ userId: ACCOUNT_ID });
-    expect(args.select).not.toHaveProperty('actorId');
-    expect(args.select).not.toHaveProperty('liftedById');
-    expect(args.select).toEqual(expect.objectContaining({ type: true, reason: true, sourceContext: true, startsAt: true, endsAt: true, liftedAt: true, liftReason: true }));
-    expect(await json(zip, 'sanctions.json')).toEqual([{ id: 's-1', type: 'ban', reason: 'Spam répété' }]);
   });
 
   it('MC-9 messages: its own messages per conversation, the other participants reduced to display names', async () => {

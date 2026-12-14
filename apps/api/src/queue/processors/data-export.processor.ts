@@ -107,7 +107,8 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  contest-entries.json : vos participations aux concours',
         '  contest-votes.json : vos votes aux concours',
         '  moderation.json : les décisions de modération sur vos contenus',
-        '  sanctions.json : les sanctions prononcées sur votre compte, leur motif et leur levée',
+        '  sanctions.json : les sanctions sur votre compte (motif, dates, levée)',
+        '  appeals.json : vos appels contre ces sanctions, avec votre message et la réponse reçue',
         '  messages.json : vos messages, par conversation (les autres membres par leur nom affiché)',
         '  works.json : les œuvres que vous signez, avec leurs chapitres',
         '  projects.json : les projets dont vous êtes responsable',
@@ -172,7 +173,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
    */
   private async gatherSinceF14(accountId: string): Promise<Record<string, unknown[]>> {
     const p = this.prisma;
-    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation] =
+    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals] =
       await Promise.all([
         p.comment.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, parentId: true, body: true, status: true, createdAt: true } }),
         p.review.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, workId: true, storyRating: true, artRating: true, text: true, status: true, createdAt: true, updatedAt: true } }),
@@ -210,6 +211,9 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
              OR (m."targetType" = 'work' AND m."targetId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid))
              OR (m."targetType" = 'illustration' AND m."targetId" IN (SELECT id FROM "Illustration" WHERE "artistId" = ${accountId}::uuid))
           ORDER BY m."createdAt" DESC`,
+        // AD-13: its own sanctions and appeals; the staff who issued, lifted or decided stay out (no actor ids).
+        p.sanction.findMany({ where: { userId: accountId }, orderBy: { startsAt: 'desc' }, select: { id: true, type: true, reason: true, sourceContext: true, startsAt: true, endsAt: true, liftedAt: true, liftReason: true, acknowledgedAt: true, createdAt: true } }),
+        p.appeal.findMany({ where: { userId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, sanctionId: true, message: true, status: true, decisionNote: true, decidedAt: true, previousEndsAt: true, createdAt: true } }),
       ]);
 
     return {
@@ -235,22 +239,18 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       })),
       'contest-votes.json': votes.map((v) => ({ entryId: v.entryId, contestId: v.entry.contestId, createdAt: v.createdAt })),
       'moderation.json': moderation,
+      'sanctions.json': sanctions,
+      'appeals.json': appeals,
     };
   }
 
   /**
-   * RGPD follow-up part 2 (2026-12-14): AD-6 sanctions, MC-9 messages, and the works / chapters / projects
+   * RGPD follow-up part 2 (2026-12-14): MC-9 messages, and the works / chapters / projects
    * F-14 names. Same rules: own rows, never a third party beyond a display name, never the staff who acted.
    */
   private async gatherPart2(accountId: string): Promise<Record<string, unknown[]>> {
     const p = this.prisma;
-    const [sanctions, conversations, works, projects] = await Promise.all([
-      // The decision about it and its reasons; the staff who decided or lifted it stay out (actorId, liftedById).
-      p.sanction.findMany({
-        where: { userId: accountId },
-        orderBy: { startsAt: 'desc' },
-        select: { id: true, type: true, reason: true, sourceContext: true, startsAt: true, endsAt: true, liftedAt: true, liftReason: true, createdAt: true },
-      }),
+    const [conversations, works, projects] = await Promise.all([
       // Its own messages only (the others' messages are theirs), in every conversation it is in or wrote to
       // (a group it left still holds what it wrote). The other members are reduced to their display names;
       // the public salon's roster (every member of the platform) is not its data and is left out.
@@ -292,7 +292,6 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
     ]);
 
     return {
-      'sanctions.json': sanctions,
       'messages.json': conversations.map(({ participants, ...c }) => ({ ...c, participants: participants.map((x) => x.account.displayName) })),
       // A retired credit covers what it took part in: the published chapters and those begun while it was a
       // member, not the drafts the others started after it left (their work in progress, not its data).

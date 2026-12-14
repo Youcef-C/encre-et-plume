@@ -141,3 +141,24 @@ describe('renderEmail — welcome', () => {
     expect(html).not.toContain('désabonner');
   });
 });
+
+describe('renderEmail — AD-13 sanctions and appeals', () => {
+  const base = { displayName: 'Aya', reason: 'Spam répété', appealUrl: 'https://x.test/sanctions/appel?token=t' };
+  it.each([
+    ['account_banned', { ...base }],
+    ['account_warned', { ...base }],
+    ['account_suspended', { ...base, until: '20 décembre 2026 à 10:00' }],
+  ] as const)('%s carries the motif and the appeal link, without em dash or point médian', (key, params) => {
+    const { text, subject } = renderEmail(key, params);
+    expect(text).toContain('Spam répété');
+    expect(text).toContain('https://x.test/sanctions/appel?token=t');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+  it('the suspension names its end date; the decision and the lift carry the staff note', () => {
+    expect(renderEmail('account_suspended', { ...base, until: '20 décembre 2026' }).text).toContain("jusqu'au 20 décembre 2026");
+    const d = renderEmail('appeal_decided', { displayName: 'Aya', decision: 'Sanction réduite', outcome: 'La suspension se termine le 20.', note: 'Dossier revu' });
+    expect(d.text).toContain('Sanction réduite');
+    expect(d.text).toContain('Dossier revu');
+    expect(renderEmail('sanction_lifted', { displayName: 'Aya', level: 'Avertissement', note: 'Erreur' }).text).toContain('Erreur');
+  });
+});

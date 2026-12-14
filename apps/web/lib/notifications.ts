@@ -37,6 +37,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   moderation:       () => "L'équipe éditoriale a modéré l'un de vos contenus",
   // MR-3: a one-off donation (the server's message names the amount and the work)
   donation:         (n) => `${n} vous a fait un don`,
+  sanction:         () => 'Une décision de modération concerne votre compte', // AD-13 (the server message is the real copy)
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -69,6 +70,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   contract_reply:   FileTextIcon,
   moderation:       WarningIcon,
   donation:         StarIcon, // MR-3: « Soutien libre »
+  sanction:         WarningIcon, // AD-13
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -104,6 +106,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   // AD-4: the refId does not say work or illustration; the creators keep their content in their projects.
   moderation:       '/projets',
   donation:         '/revenus/dons', // MR-3: the creator's « Dons » tab
+  sanction:         '/sanctions', // AD-13
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {

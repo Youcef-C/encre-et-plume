@@ -177,6 +177,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.report.updateMany({ where: { resolvedById: accountId }, data: { resolvedById: null } });
       await p.reportAction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       await p.moderationAction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      // AD-13: the sanction and appeal record outlives the staff member who issued, lifted or decided it.
+      await p.sanction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
+      await p.sanction.updateMany({ where: { liftedById: accountId }, data: { liftedById: null } });
+      await p.appeal.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
+      // Its own appeal text is free text with no remaining purpose (like a report's details): erased, the ruling stays.
+      await p.appeal.updateMany({ where: { userId: accountId }, data: { message: '' } });
       await p.comment.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.review.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.roleChangeAudit.updateMany({ where: { changedBy: accountId }, data: { changedBy: null } });
@@ -209,9 +215,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // RGPD follow-up part 2 (2026-12-14). Model → action → reason.
       // Sanction (AD-6) about it → KEEP whole: the moderation audit and the statement of reasons (DSA
       //   art. 17) outlive the account; the rows name the tombstone id. Where it ACTED as staff (actorId,
-      //   liftedById) → null, like every other audit row above.
-      await p.sanction.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
-      await p.sanction.updateMany({ where: { liftedById: accountId }, data: { liftedById: null } });
+      //   liftedById) → null, like every other audit row above (done with AD-13's appeals, higher up).
       // ReadingProgress (DR-4), WatchlistItem (DR-8) → DELETE: its own reading state, no purpose left (the
       //   trending score reads progress over a rolling 7 days, a score, not a record of the past).
       // UserBlock (MC-10), Connection (MC-8), both directions → DELETE: personal relations, same rule as Follow.

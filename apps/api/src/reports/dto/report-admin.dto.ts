@@ -1,4 +1,5 @@
 import { Type } from 'class-transformer';
+import { SUSPENSION_DURATIONS } from '@encre-et-plume/shared';
 import { IsIn, IsInt, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 import {
   ADMIN_REPORT_FILTERS,
@@ -29,4 +30,9 @@ export class ReportActionDto implements ReportActionRequest {
   @IsString()
   @MaxLength(REPORT_NOTE_MAX)
   note?: string;
+
+  @IsOptional()
+  @IsInt()
+  @IsIn(SUSPENSION_DURATIONS)
+  durationHours?: number;
 }
