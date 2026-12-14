@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { AccountSummary, IllustrationDetail, ReactionViewerState } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
+import ShareModal from '../ShareModal';
 import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReaction } from '../../lib/useReaction';
 import { CheckIcon, HeartIcon, PlusIcon } from '../icons';
@@ -57,6 +58,7 @@ export default function IllustrationActions({
   const { trigger, notice } = usePersonalAction(account);
   const [copied, setCopied] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   const { artist } = detail;
   const isOwner = !!account && account.id === artist.id;
 
@@ -148,6 +150,7 @@ export default function IllustrationActions({
           {(close) => (
             <div style={{ padding: '6px 0' }}>
               <div style={menuHead}>Visiteur</div>
+              <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager</MenuItem>
               <MenuItem onClick={() => { close(); copyLink(); }}>Copier le lien</MenuItem>
               {artist.slug && (
                 <MenuItem onClick={() => { close(); router.push(`/galerie?artist=${encodeURIComponent(artist.slug ?? '')}`); }}>
@@ -184,6 +187,7 @@ export default function IllustrationActions({
         </OverflowMenu>
       </div>
 
+      {shareOpen && <ShareModal targetType="illustration" targetId={detail.id} account={account} onClose={() => setShareOpen(false)} />}
       {notice && (
         <p role="status" style={note}>
           Bientôt disponible
