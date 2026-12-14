@@ -737,6 +737,27 @@ function MessageBubble({
             <AttachmentTile mediaId={a.mediaId} name={a.name} kind={a.kind} />
           </div>
         ))}
+        {message.share && (
+          <a
+            href={message.share.url}
+            style={{ display: 'flex', alignItems: 'center', gap: 9, maxWidth: 260, padding: 6, background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: 4, textDecoration: 'none' }}
+          >
+            <span
+              aria-hidden="true"
+              style={{
+                width: 44,
+                height: 56,
+                flex: 'none',
+                borderRadius: 4,
+                border: '1px solid var(--line)',
+                background: message.share.imageUrl
+                  ? `center/cover url(${message.share.imageUrl})`
+                  : 'repeating-linear-gradient(45deg,var(--hatch) 0 2px,transparent 2px 7px)',
+              }}
+            />
+            <span style={{ fontSize: 12, fontWeight: 700, lineHeight: 1.35, overflowWrap: 'anywhere' }}>{message.share.title}</span>
+          </a>
+        )}
         {editing ? (
           <MessageEditor
             initialValue={message.body}

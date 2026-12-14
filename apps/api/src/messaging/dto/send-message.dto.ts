@@ -2,18 +2,28 @@ import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
-import { MESSAGE_MAX_ATTACHMENTS, MESSAGE_MAX_LENGTH } from '@encre-et-plume/shared';
+import { MESSAGE_MAX_ATTACHMENTS, MESSAGE_MAX_LENGTH, SHARE_TARGET_TYPES, type ShareTargetType } from '@encre-et-plume/shared';
 
 class AttachmentRefDto {
   @IsString()
   @IsNotEmpty()
   mediaId!: string;
+}
+
+class ShareRefDto {
+  @IsIn(SHARE_TARGET_TYPES as unknown as string[])
+  targetType!: ShareTargetType;
+
+  @IsUUID()
+  targetId!: string;
 }
 
 /**
@@ -39,4 +49,10 @@ export class SendMessageDto {
   @IsString()
   @IsNotEmpty()
   replyToId?: string;
+
+  /** PUB-5: DM share reference; the service checks the target is public. */
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => ShareRefDto)
+  share?: ShareRefDto;
 }

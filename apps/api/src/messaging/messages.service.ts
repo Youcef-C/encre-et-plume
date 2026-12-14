@@ -37,7 +37,8 @@ import {
   MESSAGES_PAGE_SIZE,
   SEND_RATE_LIMIT,
 } from '@encre-et-plume/shared';
-import type { DmPolicy } from '@encre-et-plume/shared';
+import type { DmPolicy, ShareCard } from '@encre-et-plume/shared';
+import { loadShareCards, resolveShare } from '../share/share.service';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -78,6 +79,7 @@ interface MsgRow {
   editedAt?: Date | null;
   replyToId?: string | null;
   replyToDeleted?: boolean | null;
+  shareRef?: unknown; // PUB-5
 }
 /** MC-15 R2-B: a like row joined to its account, as loaded by `listLikes`. */
 interface LikeRow {
@@ -200,7 +202,8 @@ export class MessagesService {
 
     // MC-15: likes + resolved quotes for the WHOLE page in a fixed number of queries (never per row).
     const extras = await loadMessageExtras(this.prisma, rows, accountId);
-    const items = rows.map((m) => this.toMessageDto(m, conv.participants, extras.get(m.id)));
+    const shares = await loadShareCards(this.prisma, rows);
+    const items = rows.map((m) => this.toMessageDto(m, conv.participants, extras.get(m.id), shares.get(m.id)));
     const nextCursor = items.length === limit ? (items[items.length - 1]?.id ?? null) : null;
     return { items, nextCursor };
   }
@@ -214,7 +217,7 @@ export class MessagesService {
       throw new BadRequestException(`Le message ne peut pas dépasser ${MESSAGE_MAX_LENGTH} caractères.`);
     }
     const attachmentRefs = dto.attachments ?? [];
-    if (body.length === 0 && attachmentRefs.length === 0) {
+    if (body.length === 0 && attachmentRefs.length === 0 && !dto.share) {
       throw new BadRequestException('Écrivez un message ou joignez un fichier.');
     }
     if (attachmentRefs.length > MESSAGE_MAX_ATTACHMENTS) {
@@ -227,6 +230,9 @@ export class MessagesService {
     // MC-15: a quote must point INSIDE this conversation (400 otherwise) — checked before any write.
     const replyTo = await this.assertReplyTarget(dto.replyToId, conversationId);
     const attachments = await this.resolveAttachments(accountId, attachmentRefs);
+    // PUB-5: a shared target must be public (400 bad type / 404 unknown or unpublished), checked before any write.
+    const shareMeta = dto.share ? await resolveShare(this.prisma, dto.share.targetType, dto.share.targetId) : null;
+    const shareRef = dto.share ? { targetType: dto.share.targetType, targetId: dto.share.targetId } : undefined;
 
     // ACID: persist the message + bump the conversation ordering key together.
     const [created] = (await this.prisma.$transaction([
@@ -238,6 +244,7 @@ export class MessagesService {
           attachments: attachments as unknown as object,
           attachmentIds: attachments.map((a) => a.mediaId),
           ...(replyTo ? { replyToId: replyTo.id } : {}),
+          ...(shareRef ? { shareRef } : {}),
         },
       }),
       this.prisma.conversation.update({
@@ -251,7 +258,7 @@ export class MessagesService {
       likeCount: 0,
       likedByMe: false,
       replyTo,
-    });
+    }, shareMeta && shareRef ? { ...shareRef, title: shareMeta.title, url: shareMeta.url, imageUrl: shareMeta.imageUrl } : undefined);
 
     // Side effects after commit: realtime emit (sync, first) + offline notification fan-out. Awaited so
     // a notification is never dropped and callers can rely on it (the emit itself is synchronous).
@@ -971,7 +978,7 @@ export class MessagesService {
     };
   }
 
-  private toMessageDto(m: MsgRow, participants: PartRow[], extras?: MessageExtras): MessageDto {
+  private toMessageDto(m: MsgRow, participants: PartRow[], extras?: MessageExtras, share?: ShareCard): MessageDto {
     const attachments = normalizeAttachments(m.attachments);
     const readBy = participants
       .filter((p) => p.accountId !== m.senderId && p.lastReadAt >= m.createdAt)
@@ -989,6 +996,7 @@ export class MessagesService {
       editedAt: m.editedAt ? m.editedAt.toISOString() : null,
       likeCount: extras?.likeCount ?? 0,
       likedByMe: extras?.likedByMe ?? false,
+      share: share ?? null,
     };
   }
 }

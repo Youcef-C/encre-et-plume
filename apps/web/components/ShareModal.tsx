@@ -2,14 +2,15 @@
 
 // PUB-5: « Partager » modal. Copy-link field, native Web Share when the browser has it, and
 // « Envoyer en message » which reuses the MC-9 contracts (POST /conversations then
-// POST /conversations/:id/messages), one DM per recipient. The message body is the note + the public
-// link; the rich preview card is not drawn yet (it needs a message payload field MC-9 does not have).
+// POST /conversations/:id/messages), one DM per recipient. The message carries the note + public link as
+// text fallback and a { targetType, targetId } reference the widget renders as a preview card.
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary, ReachableUser, ShareMeta, ShareTargetType } from '@encre-et-plume/shared';
 import { createConversation, getShare, sendMessage } from '../lib/api';
 import { useScrollLock } from '../lib/useScrollLock';
 import ReachableUserSearch from './messaging/ReachableUserSearch';
+import GenreChip from './GenreChip';
 import { XIcon } from './icons';
 
 function focusTrap(e: React.KeyboardEvent, root: HTMLElement | null) {
@@ -47,8 +48,12 @@ export default function ShareModal({
   const [picked, setPicked] = useState<ReachableUser[]>([]);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
-  const [sentTo, setSentTo] = useState<string[]>([]);
-  const [failed, setFailed] = useState<string[]>([]);
+  // Recipients by id: successes accumulate across retries, failures stay picked so « Envoyer » retries only them.
+  const [sentTo, setSentTo] = useState<ReachableUser[]>([]);
+  const [failedIds, setFailedIds] = useState<string[]>([]);
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const linkRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const canNativeShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
   useScrollLock();
@@ -70,35 +75,42 @@ export default function ShareModal({
     };
   }, [targetType, targetId]);
 
-  async function copy() {
+  useEffect(() => () => { if (copyTimer.current) clearTimeout(copyTimer.current); }, []);
+
+  const copy = useCallback(async () => {
     if (!meta) return;
     try {
       await navigator.clipboard.writeText(meta.url);
+      setCopyFailed(false);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2500);
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 2500);
     } catch {
-      /* the field stays selectable */
+      // Fallback: select the field so the person can copy by hand.
+      setCopyFailed(true);
+      linkRef.current?.select();
     }
-  }
+  }, [meta]);
 
   async function send() {
     if (!meta || sending || picked.length === 0) return;
     setSending(true);
-    const body = [note.trim(), meta.title, meta.url].filter(Boolean).join('\n');
-    const ok: string[] = [];
+    // Text fallback (note + link) plus the normalized reference the widget renders as a preview card.
+    const body = [note.trim(), meta.url].filter(Boolean).join('\n');
+    const ok: ReachableUser[] = [];
     const ko: string[] = [];
     for (const p of picked) {
       try {
         const conv = await createConversation({ participantId: p.id });
-        await sendMessage(conv.id, { body });
-        ok.push(p.name);
+        await sendMessage(conv.id, { body, share: { targetType, targetId } });
+        ok.push(p);
       } catch {
-        ko.push(p.name);
+        ko.push(p.id);
       }
     }
-    setSentTo(ok);
-    setFailed(ko);
-    setPicked((cur) => cur.filter((p) => ko.includes(p.name)));
+    setSentTo((cur) => [...cur, ...ok]);
+    setFailedIds(ko);
+    setPicked((cur) => cur.filter((p) => ko.includes(p.id)));
     setSending(false);
   }
 
@@ -141,13 +153,13 @@ export default function ShareModal({
                   Lien public
                 </label>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <input id="share-link" readOnly value={meta.url} onFocus={(e) => e.currentTarget.select()} style={{ ...field, flex: 1, minWidth: 0 }} />
+                  <input id="share-link" ref={linkRef} readOnly value={meta.url} onFocus={(e) => e.currentTarget.select()} style={{ ...field, flex: 1, minWidth: 0 }} />
                   <button type="button" onClick={copy} className="ep-btn-primary" style={{ minHeight: 44, padding: '0 16px', fontWeight: 700 }}>
                     Copier
                   </button>
                 </div>
                 <p role="status" style={{ margin: '6px 0 0', fontSize: 12, color: 'var(--muted)', minHeight: 16 }}>
-                  {copied ? 'Lien copié' : ''}
+                  {copied ? 'Lien copié' : copyFailed ? 'Copie impossible, copiez le lien sélectionné.' : ''}
                 </p>
                 {canNativeShare && (
                   <button
@@ -176,13 +188,10 @@ export default function ShareModal({
                       onPick={(u) => setPicked((cur) => (cur.some((p) => p.id === u.id) ? cur : [...cur, u]))}
                     />
                     {picked.length > 0 && (
-                      <ul aria-label="Personnes sélectionnées" style={{ display: 'flex', flexWrap: 'wrap', gap: 8, listStyle: 'none', margin: '10px 0 0', padding: 0 }}>
+                      <ul aria-label="Personnes sélectionnées" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, listStyle: 'none', margin: '10px 0 0', padding: 0 }}>
                         {picked.map((p) => (
-                          <li key={p.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 700, border: '1px solid var(--line)', borderRadius: 999, padding: '4px 6px 4px 12px', background: 'var(--paper)', minHeight: 36 }}>
-                            {p.name}
-                            <button type="button" onClick={() => setPicked((cur) => cur.filter((s) => s.id !== p.id))} aria-label={`Retirer ${p.name}`} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: 28, minHeight: 28, border: 'none', background: 'none', color: 'var(--ink2)', cursor: 'pointer', padding: 0 }}>
-                              <XIcon size={14} />
-                            </button>
+                          <li key={p.id}>
+                            <GenreChip label={p.name} onRemove={() => setPicked((cur) => cur.filter((s) => s.id !== p.id))} />
                           </li>
                         ))}
                       </ul>
@@ -197,8 +206,12 @@ export default function ShareModal({
                       </button>
                     </div>
                     <div role="status" style={{ marginTop: 8, fontSize: 13 }}>
-                      {sentTo.length > 0 && <p style={{ margin: 0 }}>Envoyé à {sentTo.join(', ')}</p>}
-                      {failed.length > 0 && <p style={{ margin: 0, color: 'var(--red-text)' }}>Échec de l&apos;envoi à {failed.join(', ')}</p>}
+                      {sentTo.length > 0 && <p style={{ margin: 0 }}>Envoyé à {sentTo.map((u) => u.name).join(', ')}</p>}
+                      {failedIds.length > 0 && (
+                        <p style={{ margin: 0, color: 'var(--red-text)' }}>
+                          Échec de l&apos;envoi à {picked.filter((p) => failedIds.includes(p.id)).map((p) => p.name).join(', ')}
+                        </p>
+                      )}
                     </div>
                   </>
                 )}

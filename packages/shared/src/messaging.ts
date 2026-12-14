@@ -83,6 +83,8 @@ export interface MessageActionFields {
   likedByMe: boolean;
 }
 
+import type { ShareCard, ShareRef } from './share.js';
+
 export interface MessageDto extends MessageActionFields {
   id: string;
   conversationId: string;
@@ -91,6 +93,8 @@ export interface MessageDto extends MessageActionFields {
   attachments: MessageAttachment[];
   createdAt: string; // ISO
   readBy: string[]; // participant ids (derived from lastReadAt), sender excluded
+  /** PUB-5: DM share preview card; absent/null for ordinary messages or a target no longer public. */
+  share?: ShareCard | null;
 }
 
 export interface MessagesPage {
@@ -103,6 +107,8 @@ export interface SendMessageRequest {
   attachments?: { mediaId: string }[];
   /** MC-15: quote a message of the SAME conversation (400 otherwise). */
   replyToId?: string;
+  /** PUB-5: share a work, illustration or chapter; the target must be public (400/404 otherwise). */
+  share?: ShareRef;
 }
 
 /** MC-15 — PATCH /messages/:id. Author-only; refused (403) on a salon message. */

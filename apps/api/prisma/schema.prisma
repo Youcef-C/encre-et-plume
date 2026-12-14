@@ -491,6 +491,7 @@ model Message {
   replyToDeleted Boolean       @default(false)
   editedAt       DateTime? // MC-15: non-null ⇒ the bubble shows « modifié »
   likes          MessageLike[]
+  shareRef       Json? // PUB-5: { targetType, targetId } of a DM-shared work/illustration/chapter
 
   @@index([conversationId, createdAt])
   @@index([replyToId])

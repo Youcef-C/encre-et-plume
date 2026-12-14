@@ -1,7 +1,7 @@
 'use client';
 
 // DR-3 — the redesign P2 « Avertissements » aside card: content warnings + « Partager » / « Signaler »
-// (still stubs via usePersonalAction — PUB-5 share / PUB-6 report). The only warning the data carries
+// (« Partager » opens the PUB-5 ShareModal; « Signaler » is still a stub via usePersonalAction, PUB-6). The only warning the data carries
 // is the DR-10 mature-content flag; with none, the card is just the two buttons.
 import { useState } from 'react';
 import { usePersonalAction } from '../../lib/usePersonalAction';

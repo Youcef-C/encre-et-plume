@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { ShareService } from './share.service';
+import { ShareService, loadShareCards } from './share.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const work = { id: 'w1', slug: 'kuro', title: 'Kuro', synopsis: 'Une histoire.', coverImage: '/c.jpg', publishedAt: new Date() };
@@ -44,5 +44,33 @@ describe('ShareService.getShare', () => {
   it('404s unknown or unpublished targets, 400s a bad type', async () => {
     await expect(build({ work: null }).service.getShare('work', 'x')).rejects.toThrow(NotFoundException);
     await expect(build().service.getShare('nope', 'x')).rejects.toThrow(BadRequestException);
+  });
+
+  it('applies the published filters to illustrations and chapters', async () => {
+    const { prisma, service } = build({ illustration: { id: 'i1', title: 'N', description: null, image: null, artistName: 'T' }, chapter: { number: 1, title: null, coverImage: null, work } });
+    await service.getShare('illustration', 'i1');
+    await service.getShare('chapter', 'c1');
+    expect(prisma.illustration.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'i1', publishedAt: { not: null } } }));
+    expect(prisma.chapter.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'c1', status: 'published', work: { publishedAt: { not: null } } } }),
+    );
+  });
+
+  it('404s an unpublished illustration or chapter', async () => {
+    await expect(build({ illustration: null }).service.getShare('illustration', 'x')).rejects.toThrow(NotFoundException);
+    await expect(build({ chapter: null }).service.getShare('chapter', 'x')).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('loadShareCards', () => {
+  it('queries nothing when no row is a share', async () => {
+    const { prisma } = build();
+    expect((await loadShareCards(prisma as never, [{ id: 'a' }, { id: 'b', shareRef: null }])).size).toBe(0);
+    expect(prisma.work.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('gives no card to a target that is no longer public', async () => {
+    const { prisma } = build({ work: null });
+    expect((await loadShareCards(prisma as never, [{ id: 'a', shareRef: { targetType: 'work', targetId: 'w' } }])).size).toBe(0);
   });
 });
