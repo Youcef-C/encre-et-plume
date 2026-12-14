@@ -1,10 +1,11 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Query, Req, UseGuards } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, BirthdateResponse } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, AdminUsersResponse, BirthdateResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { AccountsService } from './accounts.service';
 import { UpdateRoleDto } from './dto/update-role.dto';
+import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 import { SetAvatarDto } from './dto/set-avatar.dto';
 import { UpdateBirthdateDto } from './dto/update-birthdate.dto';
@@ -25,10 +26,11 @@ export class AccountsController {
   @Patch(':id/role')
   @Roles('admin')
   updateRole(
+    @Req() req: AuthRequest,
     @Param('id') id: string,
     @Body() dto: UpdateRoleDto,
   ): Promise<AccountSummary> {
-    return this.accountsService.updateRole(id, dto.role);
+    return this.accountsService.updateRole(id, dto.role, req.accountId, dto.reason);
   }
 
   // No @Roles() — RolesGuard passes when no decorator; SessionGuard ensures auth.
@@ -69,5 +71,23 @@ export class AccountsController {
   @Get('me/birthdate')
   getBirthdate(@Req() req: AuthRequest): Promise<BirthdateResponse> {
     return this.accountsService.getBirthdate(req.accountId);
+  }
+}
+
+/** AD-1: the admin console's user management. Admin only (maintainers never manage roles). */
+@Controller('admin/users')
+@UseGuards(SessionGuard, RolesGuard)
+@Roles('admin')
+export class AdminUsersController {
+  constructor(private readonly accountsService: AccountsService) {}
+
+  @Get()
+  list(@Query() q: ListUsersQueryDto): Promise<AdminUsersResponse> {
+    return this.accountsService.listUsers({ ...q, page: q.page ? Number(q.page) : undefined });
+  }
+
+  @Patch(':id/role')
+  changeRole(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: UpdateRoleDto): Promise<AccountSummary> {
+    return this.accountsService.updateRole(id, dto.role, req.accountId, dto.reason);
   }
 }

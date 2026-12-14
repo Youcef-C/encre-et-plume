@@ -72,7 +72,16 @@ export class BlocksService {
               ],
             },
           }),
-        ])) as unknown as [BlockRow, unknown];
+          // PUB-4: a block also severs the follow graph both ways.
+          this.prisma.follow.deleteMany({
+            where: {
+              OR: [
+                { followerId: blockerId, creatorId: dto.userId },
+                { followerId: dto.userId, creatorId: blockerId },
+              ],
+            },
+          }),
+        ])) as unknown as [BlockRow, unknown, unknown];
         // ponytail: AD-10 ActionLogService.record('user_blocked') seam (like privacy.service.ts).
         return toDto(row);
       }

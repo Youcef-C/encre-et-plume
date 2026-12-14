@@ -9,6 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { BlocksModule } from '../blocks/blocks.module';
 import { ConnectionsModule } from '../connections/connections.module';
+import { FollowsModule } from '../follows/follows.module';
 
 @Module({
   imports: [
@@ -18,6 +19,7 @@ import { ConnectionsModule } from '../connections/connections.module';
     }),
     BlocksModule, // MC-10: pairFlags / isBlockedPair for directional block state + portfolio hiding
     ConnectionsModule, // MC-8: stateBetween for the profile connectionState (D12)
+    FollowsModule, // PUB-4: follower count + viewerIsFollowing
   ],
   controllers: [ProfilesController],
   providers: [ProfilesService, SessionGuard, OptionalSessionGuard, PrismaService, RedisService],

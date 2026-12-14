@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
-import { AccountsController } from './accounts.controller';
+import { AccountsController, AdminUsersController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -21,7 +21,7 @@ import { BlocksModule } from '../blocks/blocks.module';
       signOptions: { expiresIn: '7d' },
     }),
   ],
-  controllers: [AccountsController],
+  controllers: [AccountsController, AdminUsersController],
   providers: [AccountsService, SessionGuard, RolesGuard, PrismaService, RedisService],
 })
 export class AccountsModule {}

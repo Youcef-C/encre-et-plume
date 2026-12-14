@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse } from '@encre-et-plume/shared';
-import { ACCOUNT_SEARCH_MAX, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse } from '@encre-et-plume/shared';
+import { ACCOUNT_SEARCH_MAX, ADMIN_USERS_PAGE_SIZE, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { ConnectionsService } from '../connections/connections.service';
@@ -113,12 +113,63 @@ export class AccountsService {
     return { id: c.id, name: c.displayName, avatarUrl: c.avatar, slug: c.profileSlug, isContact };
   }
 
-  async updateRole(id: string, role: UserRole): Promise<AccountSummary> {
-    const exists = await this.prisma.account.findUnique({ where: { id } });
-    if (!exists) throw new NotFoundException();
+  /**
+   * AD-1: change a role, audited. Never a no-op write; refuses to remove the last admin (the admin rows
+   * are locked FOR UPDATE inside the transaction, so two concurrent demotions cannot both pass).
+   * Row locks are transaction-scoped, so this is safe behind PgBouncer.
+   */
+  async updateRole(id: string, role: UserRole, actorId: string | null = null, reason?: string): Promise<AccountSummary> {
+    return this.prisma.$transaction(async (tx) => {
+      const target = await tx.account.findUnique({ where: { id } });
+      if (!target) throw new NotFoundException();
+      if (target.role === role) return toSummary(target);
 
-    const account = await this.prisma.account.update({ where: { id }, data: { role } });
-    return toSummary(account);
+      if (target.role === 'admin') {
+        const admins = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE role = 'admin' AND "deletedAt" IS NULL FOR UPDATE`;
+        if (admins.length <= 1) throw new ConflictException('Impossible de retirer le dernier compte admin.');
+      }
+
+      const account = await tx.account.update({ where: { id }, data: { role } });
+      await tx.roleChangeAudit.create({
+        data: { userId: id, oldRole: target.role, newRole: role, changedBy: actorId, reason: reason ?? null },
+      });
+      return toSummary(account);
+    });
+  }
+
+  /** AD-1: paginated user list for the admin console (role filter + name/email search). */
+  async listUsers(q: { role?: UserRole; search?: string; page?: number }): Promise<AdminUsersResponse> {
+    const page = Math.max(1, Math.floor(q.page ?? 1) || 1);
+    const search = (q.search ?? '').trim().slice(0, SEARCH_QUERY_MAX);
+    const where = {
+      deletedAt: null,
+      ...(q.role ? { role: q.role } : {}),
+      ...(search
+        ? { OR: [{ displayName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }] }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.account.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        skip: (page - 1) * ADMIN_USERS_PAGE_SIZE,
+        take: ADMIN_USERS_PAGE_SIZE,
+      }),
+      this.prisma.account.count({ where }),
+    ]);
+    return {
+      items: rows.map((a) => ({
+        id: a.id,
+        displayName: a.displayName,
+        email: a.email,
+        role: a.role as UserRole,
+        slug: a.profileSlug,
+        createdAt: a.createdAt.toISOString(),
+      })),
+      page,
+      pageSize: ADMIN_USERS_PAGE_SIZE,
+      total,
+    };
   }
 
   /**
