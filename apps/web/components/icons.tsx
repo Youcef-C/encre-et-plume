@@ -286,6 +286,14 @@ export function PlusIcon(p: IconProps) {
   );
 }
 
+export function MinusIcon(p: IconProps) {
+  return (
+    <Svg {...p}>
+      <path d="M5 12h14" />
+    </Svg>
+  );
+}
+
 export function ShareIcon(p: IconProps) {
   return (
     <Svg {...p}>
