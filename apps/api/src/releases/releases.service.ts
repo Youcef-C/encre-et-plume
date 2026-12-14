@@ -26,7 +26,8 @@ export class ReleasesService {
     const from = new Date(q.from ?? '');
     const to = new Date(q.to ?? '');
     if (Number.isNaN(+from) || Number.isNaN(+to) || to <= from) throw new BadRequestException('Période invalide.');
-    if (+to - +from > RELEASES_MAX_RANGE_DAYS * DAY_MS) throw new BadRequestException(`La période ne peut pas dépasser ${RELEASES_MAX_RANGE_DAYS} jours.`);
+    // + 2 h: a 6-week local-midnight grid spans 42 days plus a DST hour
+    if (+to - +from > RELEASES_MAX_RANGE_DAYS * DAY_MS + 2 * 3_600_000) throw new BadRequestException(`La période ne peut pas dépasser ${RELEASES_MAX_RANGE_DAYS} jours.`);
     const mine = q.scope === 'mine';
     if (mine && !viewerId) return [];
     const genres = list(q.genre);
