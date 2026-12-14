@@ -10,79 +10,89 @@ const NAME_MAX = { message: 'Le nom du palier ne peut pas dépasser 60 caractèr
 const PERKS_MAX = { message: 'Un palier propose au plus 10 récompenses.' };
 const PERK_MAX = { each: true, message: 'Une récompense ne peut pas dépasser 140 caractères.' };
 const WHOLE_EUROS = { message: "Le prix se fixe en euros entiers." };
+const SCOPE = { message: 'Soutien introuvable' };
+const TIER = { message: 'Palier introuvable' };
+const NAME = { message: 'Le nom du palier doit être un texte.' };
+const PERKS = { message: 'Les récompenses doivent être une liste.' };
+const PERK = { each: true, message: 'Chaque récompense doit être un texte.' };
+const POPULAR = { message: 'Le choix « populaire » doit être oui ou non.' };
+const PRICE_INT = { message: 'Le prix doit être un montant en centimes.' };
+const PRICE_MIN = { message: 'Le prix doit être supérieur à 0 €.' };
+const PRICE_MAX = { message: 'Le prix ne peut pas dépasser 1 000 € par mois.' };
+const ORDER = { message: 'La position du palier doit être un nombre positif.' };
 
 export class SupportTiersQueryDto {
-  @IsIn([...SUPPORT_SCOPES], { message: 'Soutien introuvable' })
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
   scope!: SupportScope;
 
-  @IsUUID('all', { message: 'Soutien introuvable' })
+  @IsUUID('all', SCOPE)
   id!: string;
 }
 
 export class UpdateSupportTierDto {
   @IsOptional()
-  @IsString()
+  @IsString(NAME)
   @MaxLength(60, NAME_MAX)
   name?: string;
 
   @IsOptional()
-  @IsInt({ message: 'Le prix doit être un montant en centimes.' })
-  @Min(1, { message: 'Le prix doit être supérieur à 0 €.' })
-  @Max(MAX_PRICE_CENTS, { message: 'Le prix ne peut pas dépasser 1 000 € par mois.' })
+  @IsInt(PRICE_INT)
+  @Min(1, PRICE_MIN)
+  @Max(MAX_PRICE_CENTS, PRICE_MAX)
   @IsDivisibleBy(100, WHOLE_EUROS)
   priceCents?: number;
 
   @IsOptional()
-  @IsArray()
+  @IsArray(PERKS)
   @ArrayMaxSize(10, PERKS_MAX)
-  @IsString({ each: true })
+  @IsString(PERK)
   @MaxLength(140, PERK_MAX)
   perks?: string[];
 
   @IsOptional()
-  @IsBoolean()
+  @IsBoolean(POPULAR)
   popular?: boolean;
 
   @IsOptional()
-  @IsInt()
-  @Min(0)
+  @IsInt(ORDER)
+  @Min(0, ORDER)
   order?: number;
 }
 
 export class CreateSupportTierDto {
-  @IsIn([...SUPPORT_SCOPES])
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
   scope!: SupportScope;
 
-  @IsUUID()
+  @IsUUID('all', SCOPE)
   scopeId!: string;
 
-  @IsString()
+  @IsString(NAME)
   @MaxLength(60, NAME_MAX)
   name!: string;
 
-  @IsInt({ message: 'Le prix doit être un montant en centimes.' })
-  @Min(1, { message: 'Le prix doit être supérieur à 0 €.' })
-  @Max(MAX_PRICE_CENTS, { message: 'Le prix ne peut pas dépasser 1 000 € par mois.' })
+  @IsInt(PRICE_INT)
+  @Min(1, PRICE_MIN)
+  @Max(MAX_PRICE_CENTS, PRICE_MAX)
   @IsDivisibleBy(100, WHOLE_EUROS)
   priceCents!: number;
 
-  @IsArray()
+  @IsArray(PERKS)
   @ArrayMaxSize(10, PERKS_MAX)
-  @IsString({ each: true })
+  @IsString(PERK)
   @MaxLength(140, PERK_MAX)
   perks!: string[];
 
-  @IsBoolean()
+  @IsBoolean(POPULAR)
   popular!: boolean;
 }
 
 export class CreateSubscriptionDto {
-  @IsIn([...SUPPORT_SCOPES])
+  @IsIn([...SUPPORT_SCOPES], SCOPE)
   scope!: SupportScope;
 
-  @IsUUID()
+  @IsUUID('all', SCOPE)
   scopeId!: string;
 
-  @IsUUID()
+  @IsUUID('all', TIER)
   tierId!: string;
 }

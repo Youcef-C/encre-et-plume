@@ -75,7 +75,9 @@ export default function SupportChooser({
     }
   }
 
-  // Portalled to <body>: opened from inside other overlays (the reader paywall), never clipped by them.
+  // Portalled out of the opener (the reader paywall, a card) so no ancestor clips it; into the fullscreen
+  // element when there is one (the reader's « Plein écran » stage), else <body>: anything outside the
+  // fullscreen element is not painted, the dialog would be invisible with the focus inside it.
   return createPortal(
     <div style={overlayStyle} onClick={onClose}>
       <div
@@ -139,6 +141,6 @@ export default function SupportChooser({
         </div>
       </div>
     </div>,
-    document.body,
+    document.fullscreenElement ?? document.body,
   );
 }

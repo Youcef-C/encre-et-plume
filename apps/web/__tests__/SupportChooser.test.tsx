@@ -100,6 +100,26 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     expect(screen.queryByRole('button', { name: 'Soutenir' })).not.toBeInTheDocument();
   });
 
+  it('in the reader\'s « Plein écran », it opens INSIDE the fullscreen element (never hidden behind it)', async () => {
+    const stage = document.createElement('div');
+    document.body.appendChild(stage);
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => stage });
+    try {
+      render(<SupportChooser work={WORK} onClose={onClose} />);
+      const dialog = screen.getByRole('dialog', { name: 'Soutenir Lame de fond' });
+      expect(stage.contains(dialog)).toBe(true);
+      expect(document.activeElement).toBe(dialog); // focus lands in the visible dialog
+    } finally {
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => null });
+      stage.remove();
+    }
+  });
+
+  it('outside fullscreen it is portalled to <body>', () => {
+    render(<SupportChooser work={WORK} onClose={onClose} />);
+    expect(screen.getByRole('dialog', { name: 'Soutenir Lame de fond' }).closest('body')).toBe(document.body);
+  });
+
   it('empty and Annuler', async () => {
     vi.mocked(api.getSupportTiers).mockResolvedValue(page({ tiers: [] }));
     const user = userEvent.setup();

@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import { StripeEventsProcessor } from './stripe-events.processor';
+import { snapshotSplit } from '../../payments/ledger';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../../notifications/notifications.service';
 
@@ -183,6 +184,46 @@ describe('StripeEventsProcessor', () => {
     await run(prisma);
     expect(tx.revenueSplit.findFirst).toHaveBeenNthCalledWith(2, { where: { scope: 'project', scopeId: 'work-1' }, orderBy: { version: 'asc' } });
     expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ splitId: 'split-v1' }) });
+  });
+
+  it('a split snapshot REUSES the latest version when the shares have not moved (JSONB key order notwithstanding)', async () => {
+    const { tx } = makeDb(invoicePaid());
+    // JSONB hands keys back reordered ({ pct, accountId }): compared by value, or every CS-10 snapshot
+    // (taken before AND after each change) would append a duplicate version.
+    tx.revenueSplit.findFirst.mockResolvedValue({
+      id: 'split-v3',
+      version: 3,
+      shares: [
+        { pct: 60, accountId: 'acc-a' },
+        { pct: 40, accountId: 'acc-b' },
+      ],
+    });
+    await expect(snapshotSplit(tx as never, 'project', 'work-1')).resolves.toMatchObject({ id: 'split-v3' });
+    expect(tx.revenueSplit.create).not.toHaveBeenCalled();
+  });
+
+  it('a split snapshot APPENDS the next version when the shares moved', async () => {
+    const { tx } = makeDb(invoicePaid());
+    tx.revenueSplit.findFirst.mockResolvedValue({ id: 'split-v1', version: 1, shares: [{ accountId: 'acc-a', pct: 100 }] });
+    await expect(snapshotSplit(tx as never, 'project', 'work-1')).resolves.toMatchObject({ id: 'split-v2', version: 2 });
+    expect(tx.revenueSplit.create).toHaveBeenCalledWith({
+      data: {
+        scope: 'project',
+        scopeId: 'work-1',
+        version: 2,
+        shares: [
+          { accountId: 'acc-a', pct: 60 },
+          { accountId: 'acc-b', pct: 40 },
+        ],
+      },
+    });
+  });
+
+  it('a split snapshot of a project whose shares do not total 100 % records nothing (the CS-10 change still goes through)', async () => {
+    const { tx } = makeDb(invoicePaid());
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: 'acc-a', sharePct: 50 }]);
+    await expect(snapshotSplit(tx as never, 'project', 'work-1')).resolves.toBeNull();
+    expect(tx.revenueSplit.create).not.toHaveBeenCalled();
   });
 
   it('a profile earning is the profile owner\'s alone (100 %)', async () => {
