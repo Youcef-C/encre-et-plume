@@ -9,10 +9,15 @@ export interface Share {
   pct: number;
 }
 
-/** What the processor needs after commit to tell the creator: a first activation, or a paid donation. */
+/**
+ * What the processor does after commit: tell the creator of a first activation or a paid donation; or, an
+ * upgrade paid, have the provider subscription name its new tier (MR-4 × MR-6: after a bank confirmation
+ * nobody else does, and its next invoices would carry the old tag).
+ */
 export type Notice =
   | { kind: 'subscription'; supporterId: string; supporterName: string; tierName: string; scope: string; scopeId: string }
-  | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string };
+  | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string }
+  | { kind: 'retag'; subscriptionId: string };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -218,6 +223,7 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
       ...(advances && { currentPeriodEnd: paidThrough }),
     },
   });
+  if (reason === 'upgrade' && (providerRef ?? sub.providerRef)) return { kind: 'retag', subscriptionId: sub.id };
   if (sub.status !== 'pending') return null; // the creator hears of a NEW supporter only
 
   const tier = await tx.supportTier.findUnique({ where: { id: tierId }, select: { name: true } });

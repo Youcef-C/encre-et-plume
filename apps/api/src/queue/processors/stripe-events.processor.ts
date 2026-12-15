@@ -1,11 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import type { StripeEventJob } from '@encre-et-plume/shared';
 import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { applyPaymentEvent, type Notice } from '../../payments/ledger';
-import { paymentsSimulated, type ProviderEvent } from '../../payments/payment-provider';
+import { PAYMENT_PROVIDER, paymentsSimulated, type PaymentProvider, type ProviderEvent } from '../../payments/payment-provider';
+import { QueueService } from '../queue.service';
+import { RedisService } from '../../redis/redis.service';
+import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service';
+import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
 
@@ -14,6 +18,11 @@ import { renewLapsedSimulated } from '../../payments/ledger';
  * the fake is in use). ponytail: a job name beats a second queue + processor.
  */
 export const SUBSCRIPTION_RENEWAL_JOB = 'subscription-renewal';
+/** MR-4 × MR-6: an upgrade paid → the provider subscription's tier tag (its next invoices). */
+export const SUBSCRIPTION_RETAG_JOB = 'subscription-retag';
+interface RetagJob {
+  subscriptionId: string;
+}
 
 /**
  * MR-1 / MR-3: applies a stored provider event (PaymentEvent) — the money write of CLAUDE.md « Payments are
@@ -30,9 +39,13 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    private readonly queues?: QueueService,
+    @Inject(PAYMENT_PROVIDER) private readonly provider?: PaymentProvider,
+    private readonly redis?: RedisService,
   ) {}
 
-  async process(data: StripeEventJob, job: Job): Promise<void> {
+  async process(data: StripeEventJob | RetagJob, job: Job): Promise<void> {
+    if (job?.name === SUBSCRIPTION_RETAG_JOB) return this.retag((data as RetagJob).subscriptionId);
     if (job?.name === SUBSCRIPTION_RENEWAL_JOB) {
       // A real provider renews with its own events; a repeatable left over from a fake era is inert.
       if (paymentsSimulated()) {
@@ -41,17 +54,38 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       }
       return;
     }
-    const { eventId } = data;
+    const { eventId } = data as StripeEventJob;
     const notice = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.paymentEvent.updateMany({ where: { eventId, processedAt: null }, data: { processedAt: new Date() } });
       if (claimed.count === 0) return null; // already applied
       const row = await tx.paymentEvent.findUniqueOrThrow({ where: { eventId }, select: { payload: true } });
       return applyPaymentEvent(tx, row.payload as unknown as ProviderEvent);
     });
-    if (notice) await this.notifyOwner(notice);
+    if (notice?.kind === 'retag') {
+      const { kind: _, ...retag } = notice;
+      await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
+    } else if (notice) await this.notifyOwner(notice);
   }
 
-  private async notifyOwner(a: Notice): Promise<void> {
+  /**
+   * The provider subscription's tag follows the row: the tier its next renewal bills (a downgrade scheduled
+   * since wins). Under the MR-4 change mutex (Redis, no transaction open across the provider call), so a tier
+   * change in progress and this never interleave; taken, or a provider failure: rejected, the queue retries.
+   */
+  private async retag(subscriptionId: string): Promise<void> {
+    const key = subscriptionMutex(subscriptionId);
+    const token = randomUUID();
+    if (!(await this.redis!.setNx(key, token, MUTEX_S))) throw new Error(`subscription ${subscriptionId} is being changed`);
+    try {
+      const sub = await this.prisma.subscription.findUnique({ where: { id: subscriptionId }, select: { providerRef: true, status: true, tierId: true, nextTierId: true } });
+      if (!sub?.providerRef || sub.status === 'cancelled') return;
+      await this.provider!.retagTier(sub.providerRef, subscriptionId, sub.nextTierId ?? sub.tierId);
+    } finally {
+      await this.redis!.delIfEquals(key, token);
+    }
+  }
+
+  private async notifyOwner(a: Exclude<Notice, { kind: 'retag' }>): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;

@@ -1,6 +1,6 @@
 import { Logger } from '@nestjs/common';
 import type { Job } from 'bullmq';
-import { StripeEventsProcessor, SUBSCRIPTION_RENEWAL_JOB } from './stripe-events.processor';
+import { StripeEventsProcessor, SUBSCRIPTION_RENEWAL_JOB, SUBSCRIPTION_RETAG_JOB } from './stripe-events.processor';
 import { snapshotSplit } from '../../payments/ledger';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { NotificationsService } from '../../notifications/notifications.service';
@@ -147,7 +147,7 @@ describe('StripeEventsProcessor', () => {
   });
 
   const run = (prisma: unknown, eventId = 'evt_1') =>
-    new StripeEventsProcessor(prisma as PrismaService, notifications as unknown as NotificationsService).process(
+    new StripeEventsProcessor(prisma as PrismaService, notifications as unknown as NotificationsService, { enqueue: jest.fn().mockResolvedValue(undefined) } as never).process(
       { eventId },
       {} as Job,
     );
@@ -617,6 +617,57 @@ describe('StripeEventsProcessor', () => {
       const { tx, prisma } = makeDb({ ...subscriptionDeleted(), data: { object: { id: 'sub_x', metadata: {} } } });
       await run(prisma, 'evt_del1');
       expect(tx.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    describe('MR-4 × MR-6: the provider subscription names the tier its next invoices pay for', () => {
+      const upgradeCharge = () => {
+        const e = invoicePaid({ eventId: 'evt_up', invoiceId: 'in_up', amount: 450 });
+        e.data.object.parent.subscription_details.metadata = { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId: 'tier-4' } as never;
+        return e;
+      };
+      const ACTIVE = { ...SUB, status: 'active', tierId: 'tier-1', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH };
+
+      it('an upgrade paid (after a bank confirmation too: nobody else retags then) queues the retag, keyed by the event', async () => {
+        const { tx, prisma } = makeDb(upgradeCharge());
+        Object.assign(tx.supportTier, { findFirst: jest.fn().mockResolvedValue({ id: 'tier-4' }) });
+        tx.subscription.findUnique.mockResolvedValue(ACTIVE);
+        const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+        await new StripeEventsProcessor(prisma as never, notifications as never, queue as never, {} as never).process({ eventId: 'evt_up' }, {} as Job);
+        expect(queue.enqueue).toHaveBeenCalledWith('stripe-events', SUBSCRIPTION_RETAG_JOB, { subscriptionId: 'sub-1' }, expect.objectContaining({ idempotencyKey: 'retag-evt_up' }));
+        expect(notifications.create).not.toHaveBeenCalled();
+      });
+
+      it('the retag job, under the MR-4 change mutex, tags the tier the row bills next (a downgrade made since wins); a failure rejects: retried', async () => {
+        const provider = { retagTier: jest.fn().mockResolvedValue(undefined) };
+        const redis = { setNx: jest.fn().mockResolvedValue(true), delIfEquals: jest.fn().mockResolvedValue(undefined) };
+        const prisma = { subscription: { findUnique: jest.fn().mockResolvedValue({ providerRef: 'sub_stripe_1', status: 'active', tierId: 'tier-4', nextTierId: 'tier-2' }) } };
+        const job = { name: SUBSCRIPTION_RETAG_JOB } as Job;
+        const worker = new StripeEventsProcessor(prisma as never, notifications as never, {} as never, provider as never, redis as never);
+        await worker.process({ subscriptionId: 'sub-1' } as never, job);
+        expect(redis.setNx).toHaveBeenCalledWith('sub-change:sub-1', expect.any(String), expect.any(Number));
+        expect(provider.retagTier).toHaveBeenCalledWith('sub_stripe_1', 'sub-1', 'tier-2');
+        expect(redis.delIfEquals).toHaveBeenCalledWith('sub-change:sub-1', redis.setNx.mock.calls[0][1]);
+        // A change in progress holds the mutex: retried later, the provider untouched.
+        redis.setNx.mockResolvedValueOnce(false);
+        provider.retagTier.mockClear();
+        await expect(worker.process({ subscriptionId: 'sub-1' } as never, job)).rejects.toThrow();
+        expect(provider.retagTier).not.toHaveBeenCalled();
+        // A subscription that ended needs no tag.
+        prisma.subscription.findUnique.mockResolvedValueOnce({ providerRef: 'sub_stripe_1', status: 'cancelled', tierId: 'tier-4', nextTierId: null });
+        await worker.process({ subscriptionId: 'sub-1' } as never, job);
+        expect(provider.retagTier).not.toHaveBeenCalled();
+      });
+
+      it('a renewal whose invoice still carries the OLD tier tag is attributed to the row\'s tier, never the tag', async () => {
+        const renewal = invoicePaid({ eventId: 'evt_ren', invoiceId: 'in_ren', amount: 1200 });
+        renewal.data.object.parent.subscription_details.metadata = { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId: 'tier-4' } as never;
+        const { tx, prisma } = makeDb(renewal);
+        tx.subscription.findUnique.mockResolvedValue({ ...ACTIVE, tierId: 'tier-4', currentPeriodEnd: new Date('2025-12-01') });
+        const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+        await new StripeEventsProcessor(prisma as never, notifications as never, queue as never, {} as never).process({ eventId: 'evt_ren' }, {} as Job);
+        expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ tierId: 'tier-4', reason: 'renewal' }) });
+        expect(queue.enqueue).not.toHaveBeenCalled();
+      });
     });
 
     it('MR-6: a payout account the provider (re)checked: its method follows `payouts_enabled`, matched by the provider account id', async () => {

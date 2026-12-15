@@ -46,7 +46,9 @@ const PRORATION_WINDOW_S = 15 * 60;
  * change: 5), each up to 2 attempts x 15 s (the client's timeout + 1 retry) ≈ 220 s, plus the database. The
  * release is token-checked, so the long TTL only matters if the process dies holding it.
  */
-const MUTEX_S = 300;
+export const MUTEX_S = 300;
+/** One change at a time per subscription; the worker's provider retag (MR-6 carry) takes it too. */
+export const subscriptionMutex = (id: string) => `sub-change:${id}`;
 const STALE = 'Le montant a changé depuis votre vérification : vérifiez-le à nouveau.';
 
 type Db = Prisma.TransactionClient;
@@ -397,7 +399,7 @@ export class SubscriptionsService {
    */
   private async exclusive<T>(accountId: string, id: string, fn: (sub: OwnedRow) => Promise<T>): Promise<T> {
     await this.owned(this.prisma, accountId, id);
-    const key = `sub-change:${id}`;
+    const key = subscriptionMutex(id);
     const token = randomUUID();
     if (!(await this.redis.setNx(key, token, MUTEX_S))) {
       throw new ConflictException('Une modification de cet abonnement est déjà en cours. Réessayez dans un instant.');

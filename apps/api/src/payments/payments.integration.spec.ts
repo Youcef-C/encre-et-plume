@@ -28,9 +28,9 @@ const ids = { owner: '', coauthor: '', fan: '', work: '', project: '', tier: '',
 const eventIds: string[] = [];
 
 const notifications = { create: jest.fn().mockResolvedValue({}) };
-const processor = new StripeEventsProcessor(prisma as never, notifications as never);
 const provider = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
 const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+const processor = new StripeEventsProcessor(prisma as never, notifications as never, queue as never, provider);
 const ingestion = new PaymentEventsService(prisma as never, queue as never, provider);
 
 function invoicePaid(invoiceId: string, amount: number, created = Math.floor(Date.now() / 1000)) {
