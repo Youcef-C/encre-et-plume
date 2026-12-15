@@ -5,25 +5,34 @@
 // one table (Projet · À faire · Avancement · Publication · Action) of the active projects and collections,
 // the « ＋ Nouveau projet » row, and the « Archivés · N » list. Every row keeps ONE visible action
 // (Ouvrir / Restaurer); everything else goes through the row's « ⋯ » menu.
-// Deviations (recorded in the redesign report): Importer is drawn but disabled (no import backend);
-// Dupliquer / Exporter le projet / Retirer de la vitrine are left out of the menu (no endpoint) and a
-// project has no Supprimer (CS-16 not built) — a collection's Supprimer uses its existing DELETE.
+// CS-12: « Importer » opens ImportProjectDialog (planche images → a new manga project); the ⋯ menu's
+// « Dupliquer » (leadership; a copy with the same group, built by the worker) and « Exporter le projet »
+// (the sources archive) run as background jobs. Induced deviations: a title search and « Type » /
+// « Statut » filters (the story's search + filters; the redesign draws only « Trier »), auto-applied and
+// kept in the URL. Not in this package: « Retirer de la vitrine » and a project's « Supprimer » in this menu
+// (CS-16 deletes from the Studio's Infos); a collection's Supprimer uses its existing DELETE.
 // Standalone illustrations are not listed (`type: 'studio'`): the redesign's table holds projects and
 // collections only; an illustration stays reachable from the profile portfolio / gallery.
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import type { MyProjectItem, MyProjectsResponse, ProjectSort } from '@encre-et-plume/shared';
+import { useRouter, useSearchParams } from 'next/navigation';
+import type { MyProjectItem, MyProjectsQuery, MyProjectsResponse, ProjectSort, ProjectStatusFilter, ProjectTypeFilter } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
 import {
   archiveProject,
+  createProjectExport,
   deleteCollection,
+  duplicateProject,
   getMyProjects,
   restoreProject,
   restoreDeletedProject,
   updateCollection,
   updateProjectInfo,
 } from '../../lib/api';
+import { apiErrorMessage } from '../../lib/apiError';
+import { downloadFile, runProjectJob } from '../../lib/projectJobs';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
+import ImportProjectDialog from './ImportProjectDialog';
 import { coverStyle } from '../../lib/cover';
 import OverflowMenu from '../OverflowMenu';
 import Parts from '../Parts';
@@ -35,6 +44,22 @@ const SORTS: { value: ProjectSort; label: string }[] = [
   { value: 'titre', label: 'Trier : titre' },
   { value: 'creation', label: 'Trier : création' },
 ];
+
+// CS-12 filters (induced): the 3A table holds projects and collections, so « Type » narrows those.
+const TYPES: { value: ProjectTypeFilter; label: string }[] = [
+  { value: 'studio', label: 'Tous les types' },
+  { value: 'manga', label: 'Manga' },
+  { value: 'histoire', label: 'Histoire' },
+  { value: 'collections', label: 'Collections' },
+];
+const STATUSES: { value: ProjectStatusFilter; label: string }[] = [
+  { value: 'tous', label: 'Tous les statuts' },
+  { value: 'en-cours', label: 'En cours' },
+  { value: 'en-pause', label: 'En pause' },
+  { value: 'publies', label: 'Publiés' },
+];
+const pick = <T extends string>(options: { value: T }[], raw: string | null, fallback: T): T =>
+  options.some((o) => o.value === raw) ? (raw as T) : fallback;
 
 const plural = (n: number, word: string) => `${n} ${word}${n > 1 ? 's' : ''}`;
 
@@ -112,6 +137,8 @@ interface RowActions {
   onRestoreDeleted: (item: MyProjectItem) => void;
   onRenamed: (id: string, title: string) => void;
   onDeleteCollection: (item: MyProjectItem) => void;
+  onDuplicate: (item: MyProjectItem) => void;
+  onExport: (item: MyProjectItem) => void;
 }
 
 function RowMenu({
@@ -173,7 +200,34 @@ function RowMenu({
               Membres &amp; rôles<span className="ep-projets-menu-count">{item.memberCount ?? 1}</span>
             </MenuLink>,
           ]);
-          if (item.canWrite) groups.push([renameItem]);
+          // Renommer, Dupliquer, Exporter le projet: one group, as drawn.
+          const life: React.ReactNode[] = [];
+          if (item.canWrite) life.push(renameItem);
+          if (item.canManage) {
+            life.push(
+              <MenuButton
+                key="duplicate"
+                onClick={() => {
+                  close();
+                  actions.onDuplicate(item);
+                }}
+              >
+                Dupliquer
+              </MenuButton>,
+            );
+          }
+          life.push(
+            <MenuButton
+              key="export"
+              onClick={() => {
+                close();
+                actions.onExport(item);
+              }}
+            >
+              Exporter le projet
+            </MenuButton>,
+          );
+          groups.push(life);
           // 5F « Mettre en ligne » for the project's current chapter (the Studio picks it).
           groups.push([
             <MenuLink key="publish" href={`/projet/${slug}/publier`}>
@@ -397,22 +451,55 @@ const renamed = (b: MyProjectsResponse | null, id: string, title: string): MyPro
 
 export default function ProjetsClient() {
   const { account, loading: sessionLoading } = useSession();
+  const router = useRouter();
+  const params = useSearchParams();
   const [sort, setSort] = useState<ProjectSort>('activite');
-  const [actionError, setActionError] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; href?: string } | null>(null);
+  const [importing, setImporting] = useState(false);
+  // CS-12 search + filters, read from and kept in the URL; the search applies 300 ms after the last key.
+  const [qDraft, setQDraft] = useState(() => params.get('q') ?? '');
+  const [q, setQ] = useState(() => (params.get('q') ?? '').trim());
+  const [type, setType] = useState<ProjectTypeFilter>(() => pick(TYPES, params.get('type'), 'studio'));
+  const [status, setStatus] = useState<ProjectStatusFilter>(() => pick(STATUSES, params.get('statut'), 'tous'));
+  useEffect(() => {
+    const t = setTimeout(() => setQ(qDraft.trim()), 300);
+    return () => clearTimeout(t);
+  }, [qDraft]);
+  const synced = useRef(false);
+  useEffect(() => {
+    if (!synced.current) {
+      synced.current = true; // the first render reads the URL; nothing to write back
+      return;
+    }
+    const next = new URLSearchParams();
+    if (q) next.set('q', q);
+    if (type !== 'studio') next.set('type', type);
+    if (status !== 'tous') next.set('statut', status);
+    const qs = next.toString();
+    router.replace(`/projets${qs ? `?${qs}` : ''}`, { scroll: false });
+  }, [q, type, status, router]);
+  // Leaving the page stops waiting for a duplicate / an export (the job itself carries on).
+  const jobs = useRef<AbortController | null>(null);
+  useEffect(() => {
+    jobs.current = new AbortController();
+    return () => jobs.current?.abort();
+  }, []);
 
+  const base: MyProjectsQuery = { scope: 'all', type, status, sort, ...(q ? { q } : {}) };
   // DR-14: the shared hook owns each load; local moves (archive / restore / rename) layer on top.
   const activeFeed = useFetchState(
-    () => (account ? getMyProjects({ scope: 'all', type: 'studio', sort, page: 1 }) : Promise.resolve(null)),
-    [account, sort],
+    () => (account ? getMyProjects({ ...base, page: 1 }) : Promise.resolve(null)),
+    [account, sort, q, type, status],
   );
   const archivedFeed = useFetchState(
-    () => (account ? getMyProjects({ scope: 'all', type: 'studio', archived: true, sort, page: 1 }) : Promise.resolve(null)),
-    [account, sort],
+    () => (account ? getMyProjects({ ...base, archived: true, page: 1 }) : Promise.resolve(null)),
+    [account, sort, q, type, status],
   );
   // CS-16: the soft-deleted projects this person leads, restorable until their purge date.
   const deletedFeed = useFetchState(
-    () => (account ? getMyProjects({ scope: 'all', type: 'studio', deleted: true, sort, page: 1 }) : Promise.resolve(null)),
-    [account, sort],
+    () => (account ? getMyProjects({ ...base, deleted: true, page: 1 }) : Promise.resolve(null)),
+    [account, sort, q, type, status],
   );
   const [deletedList, setDeleted] = useOverride<MyProjectsResponse | null>(deletedFeed.data);
   const [active, setActive] = useOverride<MyProjectsResponse | null>(activeFeed.data);
@@ -421,9 +508,7 @@ export default function ProjetsClient() {
   async function loadMore(list: 'active' | 'archived' | 'deleted') {
     const cur = { active, archived: archivedList, deleted: deletedList }[list];
     const res = await getMyProjects({
-      scope: 'all',
-      type: 'studio',
-      sort,
+      ...base,
       archived: list === 'archived' || undefined,
       deleted: list === 'deleted' || undefined,
       page: (cur?.page ?? 1) + 1,
@@ -433,27 +518,27 @@ export default function ProjetsClient() {
 
   const actions: RowActions = {
     onArchive: (item) => {
-      setActionError(false);
+      setActionError(null);
       archiveProject(item.slug ?? item.id).then(
         (r) => {
           setActive((b) => without(b, item.id));
           setArchived((b) => withFirst(b, { ...item, archivedAt: r.archivedAt }));
         },
-        () => setActionError(true),
+        () => setActionError(ACTION_FAILED),
       );
     },
     onRestore: (item) => {
-      setActionError(false);
+      setActionError(null);
       restoreProject(item.slug ?? item.id).then(
         () => {
           setArchived((b) => without(b, item.id));
           setActive((b) => withFirst(b, { ...item, archivedAt: null }));
         },
-        () => setActionError(true),
+        () => setActionError(ACTION_FAILED),
       );
     },
     onRestoreDeleted: (item) => {
-      setActionError(false);
+      setActionError(null);
       restoreDeletedProject(item.slug ?? item.id).then(
         () => {
           setDeleted((b) => without(b, item.id));
@@ -461,7 +546,7 @@ export default function ProjetsClient() {
           const restored = { ...item, deletedAt: null, purgeAt: null };
           (item.archivedAt ? setArchived : setActive)((b) => withFirst(b, restored));
         },
-        () => setActionError(true),
+        () => setActionError(ACTION_FAILED),
       );
     },
     onRenamed: (id, title) => {
@@ -469,10 +554,40 @@ export default function ProjetsClient() {
       setArchived((b) => renamed(b, id, title));
     },
     onDeleteCollection: (item) => {
-      setActionError(false);
+      setActionError(null);
       deleteCollection(item.id).then(
         () => setActive((b) => without(b, item.id)),
-        () => setActionError(true),
+        () => setActionError(ACTION_FAILED),
+      );
+    },
+    onDuplicate: (item) => {
+      setActionError(null);
+      setNotice({ text: `Copie de « ${item.title} » en cours…` });
+      runProjectJob(() => duplicateProject(item.slug ?? item.id), jobs.current?.signal).then(
+        (job) => {
+          setNotice({ text: 'La copie est prête.', href: job.projectSlug ? `/projet/${job.projectSlug}` : undefined });
+          activeFeed.retry();
+        },
+        (e: unknown) => {
+          if (e instanceof DOMException) return;
+          setNotice(null);
+          setActionError(apiErrorMessage(e, ACTION_FAILED));
+        },
+      );
+    },
+    onExport: (item) => {
+      setActionError(null);
+      setNotice({ text: `Préparation de l’export de « ${item.title} »…` });
+      runProjectJob(() => createProjectExport(item.slug ?? item.id, { format: 'project-archive' }), jobs.current?.signal).then(
+        (job) => {
+          setNotice(null);
+          if (job.url) downloadFile(job.url);
+        },
+        (e: unknown) => {
+          if (e instanceof DOMException) return;
+          setNotice(null);
+          setActionError(apiErrorMessage(e, ACTION_FAILED));
+        },
       );
     },
   };
@@ -512,7 +627,42 @@ export default function ProjetsClient() {
         </div>
         <div style={{ flex: 1 }} />
         <div className="ep-projets-tools">
-          <button type="button" className="ep-btn-secondary ep-projets-tool" disabled title="L'import de projet arrive bientôt">
+          <input
+            type="search"
+            className="ep-input ep-projets-search"
+            aria-label="Rechercher un projet"
+            placeholder="Rechercher un projet"
+            value={qDraft}
+            onChange={(e) => setQDraft(e.target.value)}
+            autoComplete="off"
+          />
+          <OnBrandSelect
+            aria-label="Filtrer par type"
+            value={type}
+            onChange={(e) => setType(e.target.value as ProjectTypeFilter)}
+            className="ep-projets-tool"
+            style={{ width: 'auto', padding: '9px 14px' }}
+          >
+            {TYPES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </OnBrandSelect>
+          <OnBrandSelect
+            aria-label="Filtrer par statut"
+            value={status}
+            onChange={(e) => setStatus(e.target.value as ProjectStatusFilter)}
+            className="ep-projets-tool"
+            style={{ width: 'auto', padding: '9px 14px' }}
+          >
+            {STATUSES.map((t) => (
+              <option key={t.value} value={t.value}>
+                {t.label}
+              </option>
+            ))}
+          </OnBrandSelect>
+          <button type="button" className="ep-btn-secondary ep-projets-tool" onClick={() => setImporting(true)}>
             Importer
           </button>
           <OnBrandSelect
@@ -534,7 +684,17 @@ export default function ProjetsClient() {
       <div className="ep-projets-body">
         {actionError && (
           <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13, fontWeight: 700, margin: '0 0 10px' }}>
-            L&apos;action n&apos;a pas pu aboutir. Réessaie dans un instant.
+            {actionError}
+          </p>
+        )}
+        {notice && (
+          <p role="status" style={{ fontSize: 13, fontWeight: 700, margin: '0 0 10px', display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
+            {notice.text}
+            {notice.href && (
+              <Link href={notice.href} className="ep-btn-compact ep-btn-compact--dark" style={{ textDecoration: 'none' }}>
+                Ouvrir la copie
+              </Link>
+            )}
           </p>
         )}
         <section aria-labelledby="ep-projets-title" className="ep-projets-table">
@@ -561,7 +721,7 @@ export default function ProjetsClient() {
             <>
               {items.length === 0 && (
                 <p style={{ margin: 0, padding: '18px 20px', fontSize: 13, fontWeight: 700, color: 'var(--muted)', borderBottom: '1px solid var(--line)' }}>
-                  Aucun projet, créez-en un
+                  {q || type !== 'studio' || status !== 'tous' ? 'Aucun résultat' : 'Aucun projet, créez-en un'}
                 </p>
               )}
               <ul aria-label="Projets actifs" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
@@ -652,8 +812,11 @@ export default function ProjetsClient() {
           )}
         </section>
       </div>
+      {importing && <ImportProjectDialog onClose={() => setImporting(false)} onImported={(slug) => router.push(`/projet/${slug}`)} />}
     </div>
   );
 }
+
+const ACTION_FAILED = 'L’action n’a pas pu aboutir. Réessaie dans un instant.';
 
 const dayLabel = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) : '');

@@ -46,3 +46,17 @@ export interface ProjectJobItem {
 export interface ProjectJobPayload {
   jobId: string;
 }
+
+// ── CS-12 « Importer » (Projets): a new manga project from planche images ─────────────────────────────
+
+/** At most this many planches per import (one chapter; the import runs on the request path). */
+export const PROJECT_IMPORT_MAX_FILES = 100;
+
+/** POST /projects/import — the images are uploaded first (F-10 presigned, kind `asset`), in reading order. */
+export interface ImportProjectRequest {
+  title: string;
+  files: { mediaId: string; filename: string }[];
+}
+export interface ImportProjectResponse {
+  slug: string;
+}

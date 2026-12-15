@@ -211,16 +211,21 @@ describe('ProjectsService', () => {
     expect(res.items[0].kind).toBe('collection');
   });
 
-  it('q matches an uncollected illustration\'s title', async () => {
+  // CS-12: the title search is the database's job (see « search and filters run in the queries »): the
+  // rows the queries return are listed as they come.
+  it('q matches an uncollected illustration\'s title (case-insensitive, in the query)', async () => {
     const illu = [{ id: 'i1', title: 'Carnet secret', image: null, createdAt: new Date('2024-05-01') }];
-    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], [], illu);
+    build([], [], illu);
     const res = await service.getMine('acc-me', q({ q: 'carnet' }));
+    expect(prisma.illustration.findMany.mock.calls[0][0].where).toEqual({ artistId: 'acc-me', collections: { none: {} }, title: { contains: 'carnet', mode: 'insensitive' } });
     expect(res.items.map((i) => i.id)).toEqual(['i1']);
   });
 
-  it('q filters both kinds by title, case-insensitive', async () => {
-    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], [{ id: 'c1', slug: 's', title: 'Carnet', cover: null, count: 3 }]);
+  it('q filters both kinds by title, case-insensitive, in their queries', async () => {
+    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], []);
     const res = await service.getMine('acc-me', q({ q: 'brume' }));
+    expect(prisma.project.findMany.mock.calls[0][0].where.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+    expect(collections.getMine).toHaveBeenCalledWith('acc-me', 'brume');
     expect(res.items.map((i) => i.id)).toEqual(['p1']);
     expect(res.total).toBe(1);
   });
@@ -359,6 +364,26 @@ describe('ProjectsService', () => {
   });
 
   // ── Studio 3A « Ce que tu produis » ─────────────────────────────────────────
+  describe('CS-12 search and filters run in the queries', () => {
+    it('the title search is part of the project, collection and illustration queries', async () => {
+      await service.getMine('acc-me', q({ q: 'brume' }));
+      const projectWhere = prisma.project.findMany.mock.calls[0][0].where;
+      expect(projectWhere.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+      expect(collections.getMine).toHaveBeenCalledWith('acc-me', 'brume');
+      expect(prisma.illustration.findMany.mock.calls[0][0].where.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+    });
+
+    it('a type filter only loads what it can show', async () => {
+      await service.getMine('acc-me', q({ type: 'manga' }));
+      expect(collections.getMine).not.toHaveBeenCalled();
+      expect(prisma.illustration.findMany).not.toHaveBeenCalled();
+      prisma.project.findMany.mockClear();
+      await service.getMine('acc-me', q({ type: 'collections' }));
+      expect(prisma.project.findMany).not.toHaveBeenCalled();
+      expect(collections.getMine).toHaveBeenCalled();
+    });
+  });
+
   describe('Studio 3A', () => {
     const WORK = (o: Record<string, unknown> = {}) => ({
       format: 'Manga',

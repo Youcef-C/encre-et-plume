@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
 import { ProjectJobsService, purgeExpiredProjectJobs } from './project-jobs.service';
 
 const CH = '0190a000-0000-7000-8000-0000000000c2';
@@ -110,6 +110,23 @@ describe('ProjectJobsService.requestExport (CS-9 5F)', () => {
   });
 });
 
+describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »)', () => {
+  it('leadership queues a copy of the project', async () => {
+    const { service, prisma, queue } = setup();
+    prisma.project.findUnique.mockResolvedValue(PROJECT({ work: { creators: [{ accountId: 'acc-me', groupRole: 'coleader', permissions: [] }] } }));
+    const job = await service.requestDuplicate('acc-me', 'lame-de-fond');
+    expect(prisma.projectJob.create).toHaveBeenCalledWith({ data: { projectId: 'proj-1', chapterId: null, format: 'duplicate', requestedById: 'acc-me' } });
+    expect(queue.enqueue).toHaveBeenCalled();
+    expect(job.format).toBe('duplicate');
+  });
+
+  it('403 for a member outside the leadership, nothing queued', async () => {
+    const { service, queue } = setup();
+    await expect(service.requestDuplicate('acc-me', 'lame-de-fond')).rejects.toBeInstanceOf(ForbiddenException);
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+});
+
 describe('ProjectJobsService.get', () => {
   const withProject = (o: Record<string, unknown> = {}) => ({ ...ROW(o), project: PROJECT(), resultProject: null });
 
@@ -128,6 +145,12 @@ describe('ProjectJobsService.get', () => {
     prisma.projectJob.findUnique.mockResolvedValue({ ...withProject(), project: PROJECT({ work: { creators: [] } }) });
     await expect(service.get('acc-me', JOB)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.get('acc-me', 'not-a-uuid')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('a ready duplicate names the new project', async () => {
+    const { service, prisma } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue({ ...withProject({ format: 'duplicate', status: 'ready', chapterId: null }), resultProject: { slug: 'lame-de-fond-copie' } });
+    expect(await service.get('acc-me', JOB)).toMatchObject({ format: 'duplicate', status: 'ready', projectSlug: 'lame-de-fond-copie', url: null });
   });
 
   it('a failed job carries its reason', async () => {

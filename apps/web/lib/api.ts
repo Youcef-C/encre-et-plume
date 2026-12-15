@@ -884,12 +884,19 @@ export const createProjectAsset = (slug: string, body: CreateAssetRequest): Prom
   });
 
 // ─── CS-9 5F « Exporter » / CS-12 « Dupliquer » · background project jobs ──────
-import type { CreateProjectExportRequest, ProjectJobItem } from '@encre-et-plume/shared';
+import type { CreateProjectExportRequest, ImportProjectRequest, ImportProjectResponse, ProjectJobItem } from '@encre-et-plume/shared';
 
 export const createProjectExport = (slug: string, body: CreateProjectExportRequest): Promise<ProjectJobItem> =>
   request<ProjectJobItem>(`/projects/${encodeURIComponent(slug)}/exports`, { method: 'POST', body: JSON.stringify(body) });
 
 export const getProjectJob = (id: string): Promise<ProjectJobItem> => request<ProjectJobItem>(`/project-jobs/${encodeURIComponent(id)}`);
+
+// CS-12 Projets « Dupliquer » (leadership; a job like an export) and « Importer » (planche images → a project).
+export const duplicateProject = (slug: string): Promise<ProjectJobItem> =>
+  request<ProjectJobItem>(`/projects/${encodeURIComponent(slug)}/duplicate`, { method: 'POST' });
+
+export const importProject = (body: ImportProjectRequest): Promise<ImportProjectResponse> =>
+  request<ImportProjectResponse>('/projects/import', { method: 'POST', body: JSON.stringify(body) });
 
 export const createProjectAssetFromUrl = (
   slug: string,

@@ -25,6 +25,7 @@ import { NovelChaptersService } from './novel-chapters.service';
 import { ProjectChatService } from './project-chat.service';
 import { ProjectDeletionService } from './project-deletion.service';
 import { ProjectJobsService } from './project-jobs.service';
+import { ProjectImportService } from './project-import.service';
 import { EditorGateway } from './editor.gateway';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -58,7 +59,7 @@ import { MessagingModule } from '../messaging/messaging.module';
     MessagingModule, // CS-8: the Discussion tab DELEGATES to MC-9's MessagesService (no chat backend of its own)
   ],
   controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController, ProjectJobsController],
-  providers: [ProjectsService, ProjectChatService, ProjectDeletionService, ProjectJobsService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
+  providers: [ProjectsService, ProjectChatService, ProjectDeletionService, ProjectJobsService, ProjectImportService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
   exports: [ProjectsService, MembersService],
 })
 export class ProjectsModule {}

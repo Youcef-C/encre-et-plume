@@ -1,6 +1,8 @@
 import { ProjectJobsProcessor } from './project-jobs.processor';
 import * as builder from '../../projects/project-export';
 
+jest.mock('../../projects/project-duplicate', () => ({ duplicateProject: jest.fn() }));
+import { duplicateProject } from '../../projects/project-duplicate';
 jest.mock('../../projects/project-export', () => {
   const actual = jest.requireActual('../../projects/project-export');
   return { ...actual, buildProjectExport: jest.fn() };
@@ -10,10 +12,14 @@ const build = builder.buildProjectExport as jest.Mock;
 const ROW = (o: Record<string, unknown> = {}) => ({ id: 'job-1', projectId: 'proj-1', chapterId: 'c2', requestedById: 'acc-me', format: 'chapter-pdf', status: 'pending', ...o });
 
 function setup(row: Record<string, unknown> | null = ROW()) {
-  const prisma = { projectJob: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) } };
+  const prisma = {
+    projectJob: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) },
+    account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Maya Chen' }) },
+  };
   const media = { createPrivateFile: jest.fn().mockResolvedValue({ mediaId: 'm-1' }) };
   const s3 = { getObjectBuffer: jest.fn(), getObjectStream: jest.fn() };
-  return { prisma, media, proc: new ProjectJobsProcessor(prisma as never, media as never, s3 as never) };
+  const notifications = { create: jest.fn().mockResolvedValue(null) };
+  return { prisma, media, notifications, proc: new ProjectJobsProcessor(prisma as never, media as never, s3 as never, notifications as never) };
 }
 const bull = (attemptsMade: number, attempts = 3) => ({ attemptsMade, opts: { attempts } }) as never;
 
@@ -28,6 +34,22 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     expect(build).toHaveBeenCalledWith(expect.anything(), { format: 'chapter-pdf', projectId: 'proj-1', chapterId: 'c2' });
     expect(media.createPrivateFile).toHaveBeenCalledWith('acc-me', file.body, file);
     expect(prisma.projectJob.update).toHaveBeenCalledWith({ where: { id: 'job-1' }, data: { status: 'ready', mediaId: 'm-1', readyAt: expect.any(Date), error: null } });
+  });
+
+  it('« Dupliquer »: copies the project, points the job at the copy and tells the other members', async () => {
+    (duplicateProject as jest.Mock).mockResolvedValue({ projectId: 'proj-2', slug: 'lame-de-fond-copie', title: 'Lame de fond (copie)', notify: ['acc-theo'] });
+    const { proc, prisma, notifications } = setup(ROW({ format: 'duplicate', chapterId: null }));
+    await proc.process({ jobId: 'job-1' }, bull(0));
+    expect(duplicateProject).toHaveBeenCalledWith(expect.anything(), 'proj-1', 'acc-me', 'job-1'); // marks the job ready in its transaction
+    expect(prisma.projectJob.update).not.toHaveBeenCalled();
+    expect(notifications.create).toHaveBeenCalledWith({
+      recipientId: 'acc-theo',
+      type: 'project_activity',
+      refId: 'proj-2',
+      sourceUserId: 'acc-me',
+      message: 'Maya Chen a dupliqué le projet : vous êtes membre de « Lame de fond (copie) ».',
+    });
+    expect(build).not.toHaveBeenCalled();
   });
 
   it('is idempotent: a ready or missing job is left alone', async () => {

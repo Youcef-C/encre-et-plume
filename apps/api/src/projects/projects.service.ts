@@ -285,17 +285,8 @@ export class ProjectsService {
     return resolveCoverMedia(this.media, accountId, mediaId);
   }
 
-  /** `base` if free, else `base-2`, `base-3`, … — unique across BOTH Work.slug and Project.slug. */
-  private async uniqueProjectAndWorkSlug(base: string): Promise<string> {
-    const [works, projects] = await Promise.all([
-      this.prisma.work.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
-      this.prisma.project.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
-    ]);
-    const taken = new Set<string>([...works.map((w) => w.slug), ...projects.map((p) => p.slug).filter((s): s is string => !!s)]);
-    if (!taken.has(base)) return base;
-    let i = 2;
-    while (taken.has(`${base}-${i}`)) i++;
-    return `${base}-${i}`;
+  private uniqueProjectAndWorkSlug(base: string): Promise<string> {
+    return uniqueProjectAndWorkSlug(this.prisma, base);
   }
 
   /**
@@ -358,8 +349,11 @@ export class ProjectsService {
     // Collections and standalone illustrations have no archive column → active list only.
     const deleted = query.deleted === true;
     const archived = !deleted && query.archived === true;
+    // CS-12: the title search runs in each query; a type filter loads only the rows it can show.
+    const title = query.q ? { title: { contains: query.q, mode: 'insensitive' as const } } : {};
+    const wants = (...types: ProjectTypeFilter[]) => types.includes(query.type);
     const [projects, owner, collections, illustrations] = await Promise.all([
-      this.prisma.project.findMany({
+      !wants('tous', 'manga', 'histoire', 'collaborations', 'studio') ? [] : this.prisma.project.findMany({
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
         where: deleted
@@ -367,11 +361,13 @@ export class ProjectsService {
             {
               deletedAt: { not: null },
               OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: { in: ['leader', 'coleader'] } } } } }],
+              ...title,
             }
           : {
               deletedAt: null,
               archivedAt: archived ? { not: null } : null,
               OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
+              ...title,
             },
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
@@ -385,17 +381,17 @@ export class ProjectsService {
         },
       }),
       this.prisma.account.findUnique({ where: { id: accountId }, select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } }),
-      archived || deleted ? [] : this.collections.getMine(accountId),
+      archived || deleted || !wants('tous', 'collections', 'studio') ? [] : this.collections.getMine(accountId, query.q),
       // Illustrations: owned, private/unpublished included (owner view). In the `illustrations` view we
       // want EVERY illustration as a flat row (drop the membership filter); in every other view only the
       // UNCOLLECTED ones (collected ones already surface via their collection row — no double-count).
-      archived || deleted || query.type === 'studio'
+      archived || deleted || !wants('tous', 'illustrations')
         ? []
         : this.prisma.illustration.findMany({
             where:
               query.type === 'illustrations'
-                ? { artistId: accountId }
-                : { artistId: accountId, collections: { none: {} } },
+                ? { artistId: accountId, ...title }
+                : { artistId: accountId, collections: { none: {} }, ...title },
             orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
           }),
     ]);
@@ -522,13 +518,7 @@ export class ProjectsService {
     // creator ever owns hundreds of projects+collections.
     const summary = deriveSummary(rows);
 
-    const needle = query.q?.toLowerCase();
-    const filtered = rows.filter(
-      (r) =>
-        statusMatches(query.status, r.status ?? null) &&
-        typeMatches(query.type, r) &&
-        (!needle || r.title.toLowerCase().includes(needle)),
-    );
+    const filtered = rows.filter((r) => statusMatches(query.status, r.status ?? null) && typeMatches(query.type, r));
     if (query.sort === 'titre') {
       filtered.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
     } else {
@@ -886,6 +876,20 @@ export class ProjectsService {
     assertCanWrite(project as never, accountId);
     return project;
   }
+}
+
+/** `base` if free, else `base-2`, `base-3`, … — unique across BOTH Work.slug and Project.slug (CS-1 create,
+ *  CS-12 duplicate). */
+export async function uniqueProjectAndWorkSlug(prisma: Pick<PrismaService, 'work' | 'project'>, base: string): Promise<string> {
+  const [works, projects] = await Promise.all([
+    prisma.work.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
+    prisma.project.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
+  ]);
+  const taken = new Set<string>([...works.map((w) => w.slug), ...projects.map((p) => p.slug).filter((s): s is string => !!s)]);
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base}-${i}`)) i++;
+  return `${base}-${i}`;
 }
 
 function firstRole(roles: string[] | undefined | null): CreatorRole | null {

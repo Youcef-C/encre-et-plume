@@ -6,10 +6,13 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
 import { S3StorageService } from '../../media/s3-storage.service';
 import { ExportRefused, buildProjectExport } from '../../projects/project-export';
+import { duplicateProject } from '../../projects/project-duplicate';
+import { NotificationsService } from '../../notifications/notifications.service';
 
 /**
  * CS-9 / 5F « Exporter »: builds one export file off the request path and stores it as the asker's private
- * media (signed download through GET /project-jobs/:id). A refusal (`ExportRefused`) fails the job with its
+ * media (signed download through GET /project-jobs/:id). CS-12 « Dupliquer » runs here too (a copy of the
+ * project, see project-duplicate.ts). A refusal (`ExportRefused`) fails the job with its
  * French reason at once; anything else retries and fails the job on the last attempt only.
  */
 @Injectable()
@@ -22,6 +25,7 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
     private readonly s3: S3StorageService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   async process({ jobId }: ProjectJobPayload, job?: Job): Promise<void> {
@@ -29,6 +33,7 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     if (!row || row.status === 'ready') return;
     const fail = (error: string) => this.prisma.projectJob.update({ where: { id: jobId }, data: { status: 'failed', error } });
     try {
+      if (row.format === 'duplicate') return await this.duplicate(row.id, row.projectId, row.requestedById);
       const file = await buildProjectExport(
         { prisma: this.prisma, s3: this.s3 },
         { format: row.format as ProjectExportFormat, projectId: row.projectId, chapterId: row.chapterId },
@@ -42,8 +47,18 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
       }
       const last = !job || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       this.logger.warn(`project job ${jobId} (${row.format}) failed${last ? '' : ', retrying'}: ${(err as Error).message}`);
-      if (last) await fail('L’export a échoué. Réessayez dans un instant.');
+      if (last) await fail(row.format === 'duplicate' ? 'La copie a échoué. Réessayez dans un instant.' : 'L’export a échoué. Réessayez dans un instant.');
       throw err;
+    }
+  }
+
+  /** CS-12 « Dupliquer »: the copy, then the job points at it; the other current members are told (never silent). */
+  private async duplicate(jobId: string, projectId: string, actorId: string): Promise<void> {
+    const copy = await duplicateProject({ prisma: this.prisma, s3: this.s3 }, projectId, actorId, jobId);
+    const actor = await this.prisma.account.findUnique({ where: { id: actorId }, select: { displayName: true } });
+    const message = `${actor?.displayName ?? 'Une personne responsable'} a dupliqué le projet : vous êtes membre de « ${copy.title} ».`;
+    for (const recipientId of copy.notify) {
+      await this.notifications.create({ recipientId, type: 'project_activity', refId: copy.projectId, sourceUserId: actorId, message }).catch(() => null);
     }
   }
 }

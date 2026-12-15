@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, DeleteObjectCommand, CopyObjectCommand } from '@aws-sdk/client-s3';
 
 /**
  * Un objet média n'est JAMAIS réécrit sous une clé déjà servie : `bucketKey` vaut
@@ -78,6 +78,13 @@ export class S3StorageService {
       chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as ArrayBuffer));
     }
     return Buffer.concat(chunks);
+  }
+
+  /** Server-side copy inside the bucket (CS-12 « Dupliquer »: the bytes never pass through the API). */
+  async copyObject(fromKey: string, toKey: string): Promise<void> {
+    await this.client.send(
+      new CopyObjectCommand({ Bucket: this.bucket, Key: toKey, CopySource: `${this.bucket}/${fromKey.split('/').map(encodeURIComponent).join('/')}` }),
+    );
   }
 
   /** The object as a stream (exports read files of any size without holding them in memory). */
