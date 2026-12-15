@@ -677,4 +677,11 @@ describe('AccountErasureProcessor', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(3);
   });
+
+  it('the transaction\'s time limits are deliberate: it waits on row locks (MR-4), far above Prisma\'s 5 s default', async () => {
+    await run();
+    const opts = (prisma.$transaction.mock.calls[0] as unknown[])[1] as { timeout: number; maxWait: number } | undefined;
+    expect(opts?.timeout).toBeGreaterThanOrEqual(30_000);
+    expect(opts?.maxWait).toBeGreaterThanOrEqual(5_000);
+  });
 });

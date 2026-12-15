@@ -28,6 +28,13 @@ interface CheckoutExpireJob {
 const LIVE = ['active', 'past_due'];
 // ponytail: ~4 h of exponential retries, then the dead-letter queue (kept for inspection).
 const RETRY = { attempts: 10, backoffMs: 30_000 };
+/**
+ * The erasure transaction's limits, deliberate (Prisma's default is 5 s): it waits on row locks (the « last
+ * live member » FOR UPDATE, MR-4) held by a membership change, and runs some sixty statements. Tripping either
+ * is safe (the transaction rolls back, the job retries), so the limits only bound how long one attempt may
+ * hold a pooled connection. maxWait: a connection from the pool.
+ */
+const ERASURE_TX = { maxWait: 10_000, timeout: 60_000 };
 
 @Injectable()
 export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> {
@@ -337,7 +344,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       });
 
       // ConsentRecord intentionally untouched — RGPD legal proof
-    });
+    }, ERASURE_TX);
 
     // After commit, from the transaction's own decision (the mark): a failure here fails the job, whose
     // retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
