@@ -51,7 +51,8 @@ describe('CollectionsService', () => {
         update: jest.fn().mockResolvedValue(WORK_ROW()),
         delete: jest.fn().mockResolvedValue(WORK_ROW()),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
+      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
+      earning: { count: jest.fn().mockResolvedValue(0) }, // MR-6: a collection that earned is a record
       fundingGoal: { create: jest.fn(), deleteMany: jest.fn() },
       illustration: {
         findUnique: jest.fn().mockResolvedValue({ id: 'illuX', artistId: 'acc1', image: 'http://img/x.webp' }),
@@ -262,6 +263,25 @@ describe('CollectionsService', () => {
     it('throws 404 for a non-owner', async () => {
       prisma.work.findFirst.mockResolvedValue(null);
       await expect(service.remove('acc2', 'w1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('MR-6 fix round 1: a collection that EARNED is a record: unpublished, its credits retired, never deleted', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      await service.remove('acc1', 'w1');
+      expect(prisma.earning.count).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: 'w1' } });
+      expect(prisma.workCreator.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.work.delete).not.toHaveBeenCalled();
+      expect(prisma.workCreator.updateMany).toHaveBeenCalledWith({
+        where: { workId: 'w1', retiredAt: null },
+        data: { retiredAt: expect.any(Date), groupRole: 'member', permissions: [], sharePct: 0 },
+      });
+      expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'w1' }, data: { publishedAt: null } });
+      expect(redis.del).toHaveBeenCalledWith('work:carnet-d-encre');
+    });
+
+    it('a former member (retired credit) does not own it any more', async () => {
+      await service.remove('acc1', 'w1');
+      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ creators: { some: { accountId: 'acc1', retiredAt: null } } }) }));
     });
   });
 

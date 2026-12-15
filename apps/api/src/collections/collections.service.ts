@@ -230,6 +230,17 @@ export class CollectionsService {
 
   async remove(accountId: string, id: string): Promise<void> {
     const work = await this.loadOwned(accountId, id);
+    // MR-6: a collection that EARNED money is a record (CLAUDE.md « never rewrites the past »): its earnings keep
+    // their split versions and each payee its unpaid share, which is found through the credits. It is unpublished
+    // and its credits RETIRED, never deleted.
+    if (await this.prisma.earning.count({ where: { scope: 'project', scopeId: work.id } })) {
+      await this.prisma.$transaction([
+        this.prisma.workCreator.updateMany({ where: { workId: work.id, retiredAt: null }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } }),
+        this.prisma.work.update({ where: { id: work.id }, data: { publishedAt: null } }),
+      ]);
+      await this.invalidate(work.slug);
+      return;
+    }
     await this.prisma.$transaction(async (tx) => {
       // illustrationCollection cascades on work delete; the rest are FK-Restrict dependents a Work can carry.
       await tx.workCreator.deleteMany({ where: { workId: work.id } });
@@ -333,7 +344,7 @@ export class CollectionsService {
   /** Loads the collection Work owned by `accountId`, or throws a uniform 404 (no ownership leak). */
   private async loadOwned(accountId: string, id: string) {
     const work = await this.prisma.work.findFirst({
-      where: { id, format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } } },
+      where: { id, format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId, retiredAt: null } } }, // a retired credit owns nothing
     });
     if (!work) throw new NotFoundException('Collection introuvable');
     return work;
