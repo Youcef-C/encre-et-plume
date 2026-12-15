@@ -8,6 +8,8 @@ import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-r
 import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
 import { EmailService } from '../../email/email.service';
 import { webOrigin } from '../../payments/payment-provider';
+import { BlocksService } from '../../blocks/blocks.service';
+import { PUBLIC_CONTENT } from '../../moderation/visibility';
 
 const RESULTS_BATCH = 500;
 
@@ -29,8 +31,10 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     private readonly notifications: NotificationsService,
     private readonly prisma: PrismaService,
     private readonly queues: QueueService,
-    // F-16: the new-chapter e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    // F-16: the new-chapter e-mail and its send-time block check. Typed optional for the older specs; Nest still
+    // injects them (no @Optional).
     private readonly email?: EmailService,
+    private readonly blocks?: BlocksService,
   ) {}
 
   async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
@@ -50,10 +54,18 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     });
   }
 
-  /** PUB-1/PUB-4 × F-16: one follower's new-chapter e-mail (opt-out « Nouveaux chapitres »). */
+  /**
+   * PUB-1/PUB-4 × F-16: one follower's new-chapter e-mail (opt-out « Nouveaux chapitres »). Checked again AT SEND TIME,
+   * since the job may run long after the announce: the chapter is still published and its work public (AD-4
+   * PUBLIC_CONTENT), and the follower is in no block pair with a current creator (MC-10, through BlocksService).
+   */
   private async mailNewChapter(recipientId: string, chapterId: string): Promise<void> {
-    const c = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { number: true, title: true, work: { select: { title: true, slug: true } } } });
+    const c = await this.prisma.chapter.findFirst({
+      where: { id: chapterId, status: 'published', work: PUBLIC_CONTENT },
+      select: { number: true, title: true, work: { select: { title: true, slug: true, creators: { where: { retiredAt: null }, select: { accountId: true } } } } },
+    });
     if (!c) return;
+    for (const { accountId } of c.work.creators) if (await this.blocks?.isBlockedPair(recipientId, accountId)) return;
     await this.email?.sendToAccount(
       'new_chapter',
       recipientId,

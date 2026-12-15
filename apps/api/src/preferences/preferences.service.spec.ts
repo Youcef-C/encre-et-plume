@@ -9,7 +9,7 @@ import {
   PREFERENCE_MANDATORY,
   UNSUBSCRIBE_TOKEN_INVALID,
 } from '@encre-et-plume/shared';
-import { NotificationPreferencesService } from './preferences.service';
+import { NotificationPreferencesService, unsubscribeKeyFor } from './preferences.service';
 
 // ── Prisma mock ───────────────────────────────────────────────────────────────
 
@@ -23,6 +23,7 @@ function makePrisma() {
     },
     account: {
       findUnique: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
 }
@@ -200,54 +201,83 @@ describe('NotificationPreferencesService', () => {
     });
   });
 
-  // ── emailRecipient (F-16: the enqueue-time and dispatch-time opt-out check) ─
+  // ── recipient (F-16: the account an e-mail goes to, checked at enqueue AND at dispatch) ─
 
-  describe('emailRecipient()', () => {
-    it('returns the account behind the address when it has no stored row (the category default is on)', async () => {
-      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
+  describe('recipient()', () => {
+    const live = { email: 'aya@test.com', deletedAt: null, bannedAt: null, unsubscribeKey: 'k'.repeat(43) };
+
+    it('a mandatory e-mail: the CURRENT address of a live account, no preference read, no token', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...live, bannedAt: new Date() });
+      await expect(service.recipient(ACCOUNT_ID)).resolves.toEqual({ accountId: ACCOUNT_ID, email: 'aya@test.com' });
+      expect(prisma.notificationPreference.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('an erased or unknown account gets nothing', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...live, deletedAt: new Date() });
+      await expect(service.recipient(ACCOUNT_ID, 'messages')).resolves.toBeNull();
+      prisma.account.findUnique.mockResolvedValue(null);
+      await expect(service.recipient(ACCOUNT_ID)).resolves.toBeNull();
+    });
+
+    it('an opt-out e-mail: allowed by default, with the category token (opaque key + category, never the id)', async () => {
+      prisma.account.findUnique.mockResolvedValue(live);
       prisma.notificationPreference.findUnique.mockResolvedValue(null);
-      await expect(service.emailRecipient('user@test.com', 'applications')).resolves.toEqual({ accountId: ACCOUNT_ID });
+      const r = await service.recipient(ACCOUNT_ID, 'applications');
+      expect(r).toEqual({ accountId: ACCOUNT_ID, email: 'aya@test.com', unsubscribeToken: `${'k'.repeat(43)}.applications` });
+      expect(r!.unsubscribeToken).not.toContain(ACCOUNT_ID);
+      expect(r!.unsubscribeToken).not.toContain(Buffer.from(ACCOUNT_ID).toString('base64url'));
       expect(prisma.notificationPreference.findUnique).toHaveBeenCalledWith({
         where: { accountId_type_channel: { accountId: ACCOUNT_ID, type: 'applications', channel: 'email' } },
       });
     });
 
-    it('returns null when the person turned that category off by e-mail', async () => {
-      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
+    it('an opt-out e-mail: null when the person turned the category off, or is banned', async () => {
+      prisma.account.findUnique.mockResolvedValue(live);
       prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: false });
-      await expect(service.emailRecipient('user@test.com', 'reactions')).resolves.toBeNull();
+      await expect(service.recipient(ACCOUNT_ID, 'reactions')).resolves.toBeNull();
+      prisma.account.findUnique.mockResolvedValue({ ...live, bannedAt: new Date() });
+      await expect(service.recipient(ACCOUNT_ID, 'messages')).resolves.toBeNull();
     });
 
-    it('returns the account when the stored row is on', async () => {
-      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
-      prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: true });
-      await expect(service.emailRecipient('user@test.com', 'messages')).resolves.toEqual({ accountId: ACCOUNT_ID });
-    });
-
-    it('returns null for an address that is no account (an opt-out e-mail only ever goes to an account)', async () => {
-      prisma.account.findUnique.mockResolvedValue(null);
-      await expect(service.emailRecipient('unknown@test.com', 'messages')).resolves.toBeNull();
-      expect(prisma.notificationPreference.findUnique).not.toHaveBeenCalled();
-    });
-
-    it('returns null for an erased account', async () => {
-      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: new Date() });
-      await expect(service.emailRecipient('user@test.com', 'messages')).resolves.toBeNull();
+    it('the first opt-out e-mail stores the account key (a keyed hash of the id, set once: guarded on null)', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...live, unsubscribeKey: null });
+      prisma.notificationPreference.findUnique.mockResolvedValue(null);
+      const r = await service.recipient(ACCOUNT_ID, 'messages');
+      const key = unsubscribeKeyFor(ACCOUNT_ID);
+      expect(prisma.account.updateMany).toHaveBeenCalledWith({ where: { id: ACCOUNT_ID, unsubscribeKey: null }, data: { unsubscribeKey: key } });
+      expect(r!.unsubscribeToken).toBe(`${key}.messages`);
+      expect(key).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(unsubscribeKeyFor('other-account')).not.toBe(key);
     });
   });
 
   // ── buildUnsubscribeToken / unsubscribe ───────────────────────────────────
 
-  describe('buildUnsubscribeToken() + unsubscribe()', () => {
+  describe('devUnsubscribeToken() (the non-production e2e seam)', () => {
+    it('the token of a live address for an opt-out category; null for an unknown address or a mandatory category', async () => {
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null, unsubscribeKey: null });
+      await expect(service.devUnsubscribeToken('aya@test.com', 'releases')).resolves.toBe(`${unsubscribeKeyFor(ACCOUNT_ID)}.releases`);
+      expect(prisma.account.findUnique).toHaveBeenCalledWith({ where: { email: 'aya@test.com' }, select: { id: true, deletedAt: true, unsubscribeKey: true } });
+      await expect(service.devUnsubscribeToken('aya@test.com', 'account')).resolves.toBeNull();
+      prisma.account.findUnique.mockResolvedValue(null);
+      await expect(service.devUnsubscribeToken('x@test.com', 'messages')).resolves.toBeNull();
+    });
+  });
+
+  describe('unsubscribe() with the opaque token', () => {
+    const KEY = unsubscribeKeyFor(ACCOUNT_ID);
     beforeEach(() => {
       prisma.notificationPreference.upsert.mockResolvedValue({});
-      prisma.notificationPreference.findMany.mockResolvedValue([]);
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID });
     });
+    const invalid = async (token: string) => {
+      await expect(service.unsubscribe(token)).rejects.toBeInstanceOf(BadRequestException);
+      await service.unsubscribe(token).catch((err: BadRequestException) => expect(err.getResponse()).toMatchObject({ error: UNSUBSCRIBE_TOKEN_INVALID }));
+    };
 
-    it('round-trip: token built then unsubscribed disables email preference (BE-4)', async () => {
-      const token = service.buildUnsubscribeToken(ACCOUNT_ID, 'messages');
-      const result = await service.unsubscribe(token);
-
+    it('looks the account up by its key and turns that category off by e-mail (BE-4)', async () => {
+      const result = await service.unsubscribe(`${KEY}.messages`);
+      expect(prisma.account.findUnique).toHaveBeenCalledWith({ where: { unsubscribeKey: KEY }, select: { id: true } });
       expect(result).toEqual({ unsubscribed: true, group: 'Messages' });
       expect(prisma.notificationPreference.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -258,48 +288,25 @@ describe('NotificationPreferencesService', () => {
       );
     });
 
-    it('round-trip works for applications category', async () => {
-      const token = service.buildUnsubscribeToken(ACCOUNT_ID, 'applications');
-      const result = await service.unsubscribe(token);
-      expect(result.group).toBe('Demandes & candidatures');
+    it('the new categories too (Nouveaux chapitres, the weekly digest)', async () => {
+      expect((await service.unsubscribe(`${KEY}.releases`)).group).toBe('Nouveaux chapitres');
+      expect((await service.unsubscribe(`${KEY}.digest`)).group).toBe("Résumé d'activité hebdomadaire");
     });
 
-    it('throws UNSUBSCRIBE_TOKEN_INVALID for tampered signature (BE-8)', async () => {
-      const token = service.buildUnsubscribeToken(ACCOUNT_ID, 'messages');
-      const parts = token.split('.');
-      parts[3] = 'invalidsig';
-      const tampered = parts.join('.');
-
-      await expect(service.unsubscribe(tampered)).rejects.toBeInstanceOf(BadRequestException);
-      try {
-        await service.unsubscribe(tampered);
-      } catch (err) {
-        expect((err as BadRequestException).getResponse()).toMatchObject({
-          error: UNSUBSCRIBE_TOKEN_INVALID,
-        });
-      }
+    it('an unknown key (tampered, or revoked) is UNSUBSCRIBE_TOKEN_INVALID, nothing written', async () => {
+      prisma.account.findUnique.mockResolvedValue(null);
+      await invalid(`${KEY}x.messages`);
+      expect(prisma.notificationPreference.upsert).not.toHaveBeenCalled();
     });
 
-    it('throws UNSUBSCRIBE_TOKEN_INVALID for expired token (BE-8)', async () => {
-      // Build a token with exp in the past
-      const expiredToken = service.buildUnsubscribeTokenAt(ACCOUNT_ID, 'messages', Math.floor(Date.now() / 1000) - 1);
-
-      await expect(service.unsubscribe(expiredToken)).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('throws UNSUBSCRIBE_TOKEN_INVALID for malformed token', async () => {
-      await expect(service.unsubscribe('not-a-valid-token')).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('throws UNSUBSCRIBE_TOKEN_INVALID for mandatory category token (account)', async () => {
-      const token = service.buildUnsubscribeToken(ACCOUNT_ID, 'account');
-
-      await expect(service.unsubscribe(token)).rejects.toBeInstanceOf(BadRequestException);
-    });
-
-    it('throws UNSUBSCRIBE_TOKEN_INVALID for mandatory category token (moderation)', async () => {
-      const token = service.buildUnsubscribeToken(ACCOUNT_ID, 'moderation');
-      await expect(service.unsubscribe(token)).rejects.toBeInstanceOf(BadRequestException);
+    it('a malformed token, an old id-carrying token, a mandatory or unknown category: invalid, no lookup', async () => {
+      await invalid('not-a-valid-token');
+      await invalid(`${Buffer.from(ACCOUNT_ID).toString('base64url')}.messages.1999999999.sig`);
+      await invalid(`${KEY}.account`);
+      await invalid(`${KEY}.moderation`);
+      await invalid(`${KEY}.nope`);
+      await invalid('');
+      expect(prisma.account.findUnique).not.toHaveBeenCalled();
     });
   });
 });

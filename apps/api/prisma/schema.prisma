@@ -142,6 +142,7 @@ model Account {
   birthdate                  DateTime?                   @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
   bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
+  unsubscribeKey             String?                     @unique // F-16: opaque e-mail unsubscribe key (keyed hash of the id, never the id), looked up by the one-click link
   sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
   sanctionsIssued            Sanction[]                @relation("SanctionActor")
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")

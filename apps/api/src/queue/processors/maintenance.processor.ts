@@ -116,8 +116,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     }
     if (job?.name === ACTIVITY_DIGEST_JOB) {
       // F-16: one page of the weekly digest (a full page queues the next). Same loud wiring check as above.
-      if (!this.email) throw new Error('activity-digest: EmailService is not wired into MaintenanceProcessor');
-      await sendActivityDigestPage(this.prisma, this.email, this.queueService, data as ActivityDigestJob);
+      if (!this.email || !this.redis) throw new Error('activity-digest: EmailService is not wired into MaintenanceProcessor (or Redis)');
+      await sendActivityDigestPage(this.prisma, this.email, this.queueService, this.redis, data as ActivityDigestJob);
       return;
     }
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {

@@ -9,7 +9,7 @@ import type { EmailJob } from '@encre-et-plume/shared';
 import type { EmailTransport } from '../../email/email-transport';
 import type { MetricsService } from '../../observability/metrics.service';
 import type { NotificationPreferencesService } from '../../preferences/preferences.service';
-import { EMAIL_TEMPLATES } from '@encre-et-plume/shared';
+import { EMAIL_DAILY_CAP, EMAIL_TEMPLATES } from '@encre-et-plume/shared';
 import type { EmailTemplateKey } from '@encre-et-plume/shared';
 
 const VERIFY_JOB: EmailJob = {
@@ -229,23 +229,34 @@ describe('EmailProcessor — password_reset and password_changed dispatch', () =
   });
 });
 
-// ── F-16 × F-15: opt-out e-mails at DISPATCH time ─────────────────────────────
+// ── F-16 × F-15: what the processor checks at DISPATCH time ─────────────────────
 
-describe('EmailProcessor — opt-out e-mails (dispatch-time check, one-click unsubscribe)', () => {
+describe('EmailProcessor — dispatch: the account now, the send ledger, the daily cap', () => {
   const KEY = '__test_optout__' as EmailTemplateKey;
-  const JOB: EmailJob = { to: 'aya@test.com', template: KEY, params: { displayName: 'Aya' } };
+  const JOB: EmailJob = { to: 'old@test.com', accountId: 'acc-1', template: KEY, params: { displayName: 'Aya' }, idempotencyKey: 'evt-1-acc-1' };
   const env = { WEB_ORIGIN: process.env['WEB_ORIGIN'], NEXT_PUBLIC_API_URL: process.env['NEXT_PUBLIC_API_URL'] };
   let transport: { send: jest.Mock };
-  let prefs: { emailRecipient: jest.Mock; buildUnsubscribeToken: jest.Mock };
+  let prefs: { recipient: jest.Mock };
+  let redis: { setNxOrThrow: jest.Mock; delIfEquals: jest.Mock; incr: jest.Mock; expire: jest.Mock; zaddLex: jest.Mock; hincrby: jest.Mock };
   let processor: EmailProcessor;
+  const run = (job: EmailJob = JOB) => processor.process(job, { name: job.template } as unknown as Job);
+  const sent = () => transport.send.mock.calls[0]?.[0] as { to: string; headers?: Record<string, string>; html: string; text: string } | undefined;
 
   beforeEach(() => {
     (EMAIL_TEMPLATES as Record<string, unknown>)[KEY] = { key: KEY, group: 'engagement', mandatory: false, pref: 'applications' };
     process.env['WEB_ORIGIN'] = 'https://web.test';
     process.env['NEXT_PUBLIC_API_URL'] = 'https://api.test';
     transport = { send: jest.fn().mockResolvedValue(undefined) };
-    prefs = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }), buildUnsubscribeToken: jest.fn().mockReturnValue('TOK.applications.9.sig') };
-    processor = new EmailProcessor(transport as unknown as EmailTransport, undefined, prefs as unknown as NotificationPreferencesService);
+    prefs = { recipient: jest.fn().mockResolvedValue({ accountId: 'acc-1', email: 'aya@test.com', unsubscribeToken: 'OPAQUEKEY.applications' }) };
+    redis = {
+      setNxOrThrow: jest.fn().mockResolvedValue(true),
+      delIfEquals: jest.fn().mockResolvedValue(undefined),
+      incr: jest.fn().mockResolvedValue(1),
+      expire: jest.fn().mockResolvedValue(undefined),
+      zaddLex: jest.fn().mockResolvedValue(undefined),
+      hincrby: jest.fn().mockResolvedValue(1),
+    };
+    processor = new EmailProcessor(transport as unknown as EmailTransport, undefined, prefs as unknown as NotificationPreferencesService, redis as never);
   });
 
   afterEach(() => {
@@ -256,33 +267,119 @@ describe('EmailProcessor — opt-out e-mails (dispatch-time check, one-click uns
     }
   });
 
-  it('an opt-out made after the enqueue still wins: nothing is sent', async () => {
-    prefs.emailRecipient.mockResolvedValue(null);
-    await processor.process(JOB, { name: KEY } as unknown as Job);
-    expect(prefs.emailRecipient).toHaveBeenCalledWith('aya@test.com', 'applications');
-    expect(transport.send).not.toHaveBeenCalled();
+  describe('the account, read again when sending', () => {
+    it('an opt-out made after the enqueue still wins: nothing is sent', async () => {
+      prefs.recipient.mockResolvedValue(null);
+      await run();
+      expect(prefs.recipient).toHaveBeenCalledWith('acc-1', 'applications');
+      expect(transport.send).not.toHaveBeenCalled();
+    });
+
+    it('goes to the account\'s CURRENT address (an address change between enqueue and send never checks the wrong account)', async () => {
+      await run();
+      expect(sent()!.to).toBe('aya@test.com');
+    });
+
+    it('carries List-Unsubscribe (one-click API URL) + List-Unsubscribe-Post, the footer link: the opaque token only', async () => {
+      await run();
+      const msg = sent()!;
+      expect(msg.headers!['List-Unsubscribe']).toBe('<https://api.test/unsubscribe/one-click?token=OPAQUEKEY.applications>');
+      expect(msg.headers!['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+      expect(msg.html).toContain('https://web.test/desabonnement?token=OPAQUEKEY.applications');
+      expect(msg.text).toContain('https://web.test/desabonnement?token=OPAQUEKEY.applications');
+      expect(`${msg.headers!['List-Unsubscribe']}${msg.html}`).not.toContain('acc-1');
+    });
+
+    it('a mandatory e-mail by account: the current address, no preference, no unsubscribe header; an erased account gets nothing', async () => {
+      prefs.recipient.mockResolvedValue({ accountId: 'acc-1', email: 'new@test.com' });
+      await run({ ...VERIFY_JOB, accountId: 'acc-1' });
+      expect(prefs.recipient).toHaveBeenCalledWith('acc-1', undefined);
+      expect(sent()!.to).toBe('new@test.com');
+      expect(sent()!.headers).toBeUndefined();
+      transport.send.mockClear();
+      prefs.recipient.mockResolvedValue(null);
+      await run({ ...VERIFY_JOB, accountId: 'acc-1' });
+      expect(transport.send).not.toHaveBeenCalled();
+    });
+
+    it('a mandatory e-mail by address only (a visitor, the staff inbox) goes as queued, no account read', async () => {
+      await run(VERIFY_JOB);
+      expect(prefs.recipient).not.toHaveBeenCalled();
+      expect(sent()!.to).toBe('yuki@test.com');
+    });
+
+    it('an opt-out e-mail with no account id is never sent (it cannot be checked nor unsubscribed)', async () => {
+      await run({ ...JOB, accountId: undefined });
+      expect(transport.send).not.toHaveBeenCalled();
+    });
+
+    it('an opt-out e-mail without the preferences wired fails loudly instead of ignoring the opt-out', async () => {
+      const unwired = new EmailProcessor(transport as unknown as EmailTransport);
+      await expect(unwired.process(JOB, { name: KEY } as unknown as Job)).rejects.toThrow(/preferences/i);
+      expect(transport.send).not.toHaveBeenCalled();
+    });
   });
 
-  it('carries List-Unsubscribe (the one-click API URL) + List-Unsubscribe-Post, and the footer link to /desabonnement', async () => {
-    await processor.process(JOB, { name: KEY } as unknown as Job);
-    expect(prefs.buildUnsubscribeToken).toHaveBeenCalledWith('acc-1', 'applications');
-    const msg = transport.send.mock.calls[0][0] as { headers: Record<string, string>; html: string; text: string };
-    expect(msg.headers['List-Unsubscribe']).toBe('<https://api.test/unsubscribe/one-click?token=TOK.applications.9.sig>');
-    expect(msg.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
-    expect(msg.html).toContain('https://web.test/desabonnement?token=TOK.applications.9.sig');
-    expect(msg.text).toContain('https://web.test/desabonnement?token=TOK.applications.9.sig');
+  describe('the send ledger (Redis SET NX on the idempotency key): a re-run never re-sends', () => {
+    it('claims the key for 7 days before sending', async () => {
+      await run();
+      expect(redis.setNxOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', expect.any(String), 7 * 24 * 3600);
+      expect(transport.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('already claimed (a re-run fan-out, a re-queued digest page, a re-added completed job): skipped', async () => {
+      redis.setNxOrThrow.mockResolvedValue(false);
+      await run();
+      expect(transport.send).not.toHaveBeenCalled();
+    });
+
+    it('a failed send releases ITS claim (the retry may send), and rethrows', async () => {
+      transport.send.mockRejectedValue(new Error('SMTP down'));
+      await expect(run()).rejects.toThrow('SMTP down');
+      const token = redis.setNxOrThrow.mock.calls[0][1];
+      expect(redis.delIfEquals).toHaveBeenCalledWith('email-sent:evt-1-acc-1', token);
+    });
+
+    it('Redis unreachable: sends anyway (a duplicate beats a lost e-mail, like the worker\'s own guard)', async () => {
+      redis.setNxOrThrow.mockRejectedValue(new Error('ECONNREFUSED'));
+      await run();
+      expect(transport.send).toHaveBeenCalledTimes(1);
+    });
+
+    it('a job without an idempotency key is not ledgered', async () => {
+      await run({ ...JOB, idempotencyKey: undefined });
+      expect(redis.setNxOrThrow).not.toHaveBeenCalled();
+    });
   });
 
-  it('a mandatory e-mail never consults the preferences and carries no unsubscribe header', async () => {
-    await processor.process(VERIFY_JOB, { name: 'email_verification' } as unknown as Job);
-    expect(prefs.emailRecipient).not.toHaveBeenCalled();
-    const msg = transport.send.mock.calls[0][0] as { headers?: Record<string, string> };
-    expect(msg.headers).toBeUndefined();
-  });
+  describe('the daily cap on opt-out e-mails: past it, the e-mail folds into the next digest', () => {
+    it(`counts per person per day (EMAIL_DAILY_CAP = ${EMAIL_DAILY_CAP}), the counter expiring after two days`, async () => {
+      await run();
+      expect(redis.incr).toHaveBeenCalledWith(expect.stringMatching(/^email-cap:acc-1:\d{4}-\d{2}-\d{2}$/));
+      expect(redis.expire).toHaveBeenCalledWith(expect.stringMatching(/^email-cap:acc-1:/), 2 * 24 * 3600);
+      expect(transport.send).toHaveBeenCalledTimes(1);
+    });
 
-  it('an opt-out e-mail without the preferences wired fails loudly instead of ignoring the opt-out', async () => {
-    const unwired = new EmailProcessor(transport as unknown as EmailTransport);
-    await expect(unwired.process(JOB, { name: KEY } as unknown as Job)).rejects.toThrow(/preferences/i);
-    expect(transport.send).not.toHaveBeenCalled();
+    it('over the cap: not sent, folded into the digest of the coming Monday (the person, then the count per template)', async () => {
+      redis.incr.mockResolvedValue(EMAIL_DAILY_CAP + 1);
+      await run();
+      expect(transport.send).not.toHaveBeenCalled();
+      expect(redis.zaddLex).toHaveBeenCalledWith(expect.stringMatching(/^digest-fold:\d{4}-\d{2}-\d{2}$/), 'acc-1');
+      expect(redis.hincrby).toHaveBeenCalledWith(expect.stringMatching(/^digest-fold:\d{4}-\d{2}-\d{2}:acc-1$/), KEY, 1);
+    });
+
+    it('the ledger is claimed BEFORE the cap: a retried folded job is skipped, never counted twice', async () => {
+      redis.setNxOrThrow.mockResolvedValue(false);
+      await run();
+      expect(redis.incr).not.toHaveBeenCalled();
+    });
+
+    it('a mandatory e-mail and the digest itself are never capped', async () => {
+      prefs.recipient.mockResolvedValue({ accountId: 'acc-1', email: 'aya@test.com', unsubscribeToken: 'K.digest' });
+      await run({ to: 'aya@test.com', accountId: 'acc-1', template: 'activity_digest', params: { displayName: 'Aya', summary: 'Messages : 2', url: 'u' } });
+      await run({ ...VERIFY_JOB, accountId: 'acc-1' });
+      expect(redis.incr).not.toHaveBeenCalled();
+      expect(transport.send).toHaveBeenCalledTimes(2);
+    });
   });
 });

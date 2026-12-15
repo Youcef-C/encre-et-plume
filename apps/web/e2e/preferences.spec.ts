@@ -19,7 +19,6 @@
  */
 
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { createHmac } from 'node:crypto';
 import { execFileSync, execSync } from 'child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
@@ -58,15 +57,14 @@ const CREATE_NOTIF_SCRIPT = join(__dirname, '../../api/prisma/e2e-create-notific
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-/** Mint a signed unsubscribe token (mirrors preferences.service.ts buildUnsubscribeTokenAt). */
-function mintUnsubscribeToken(accountId: string, type: string, expOffset = 90 * 24 * 3600): string {
-  const secret = process.env['JWT_SECRET'] ?? process.env['UNSUBSCRIBE_SECRET'] ?? 'dev-secret-change-in-prod';
-  const exp = Math.floor(Date.now() / 1000) + expOffset;
-  const sig = createHmac('sha256', secret)
-    .update(`${accountId}.${type}.${exp}`)
-    .digest('base64url');
-  const b64Id = Buffer.from(accountId).toString('base64url');
-  return `${b64Id}.${type}.${exp}.${sig}`;
+/**
+ * The unsubscribe token an e-mail to this address would carry (F-16: opaque, it no longer contains the account id),
+ * read through the non-production seam GET /unsubscribe/dev-token (ENABLE_DEV_AUTH_SEAMS, like the verify token).
+ */
+async function unsubscribeToken(request: APIRequestContext, email: string, type: string): Promise<string> {
+  const res = await request.get(`${API}/unsubscribe/dev-token?email=${encodeURIComponent(email)}&type=${type}`);
+  if (!res.ok()) throw new Error(`dev unsubscribe token: ${res.status()}`);
+  return ((await res.json()) as { token: string }).token;
 }
 
 /**
@@ -309,10 +307,10 @@ test('F15-E2E-3: enforcement: disable reactions in-app → like NOT created; re-
 
 test('F15-E2E-4: unsubscribe valid token → "Vous ne recevrez plus ces e-mails." + pref off', async ({ page }) => {
   const email = freshEmail();
-  const { accountId } = await signUpVerifyAndLogin(page, email, 'F15 Unsub');
+  await signUpVerifyAndLogin(page, email, 'F15 Unsub');
 
-  // Mint a valid token for 'messages' email channel
-  const token = mintUnsubscribeToken(accountId, 'messages');
+  // A valid token for the 'messages' e-mail category
+  const token = await unsubscribeToken(page.request, email, 'messages');
 
   // Navigate to the unsubscribe landing page (public — no auth required)
   await page.goto(`/desabonnement?token=${encodeURIComponent(token)}`);

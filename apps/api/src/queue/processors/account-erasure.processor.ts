@@ -393,6 +393,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
           passwordHash: tombstoneHash,
           avatar: null,
           birthdate: null, // DR-10 PII: no purpose once the account is gone
+          unsubscribeKey: null, // F-16: no e-mail goes to a tombstone; its unsubscribe links stop resolving
           deletedAt: (row['deletedAt'] as Date | null) ?? new Date(),
         },
       });

@@ -16,12 +16,12 @@ function withFakeOptOut(key: string, run: (k: EmailTemplateKey) => Promise<void>
 describe('EmailService.send', () => {
   let service: EmailService;
   let queueService: { enqueue: jest.Mock };
-  let preferences: { emailRecipient: jest.Mock };
+  let preferences: { recipient: jest.Mock };
   let prisma: { account: { findFirst: jest.Mock } };
 
   beforeEach(() => {
     queueService = { enqueue: jest.fn().mockResolvedValue(undefined) };
-    preferences = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }) };
+    preferences = { recipient: jest.fn().mockResolvedValue({ accountId: 'acc-1', email: 'yuki@test.com' }) };
     prisma = { account: { findFirst: jest.fn() } };
     service = new EmailService(
       queueService as unknown as QueueService,
@@ -60,24 +60,32 @@ describe('EmailService.send', () => {
   });
 
   it('mandatory template always enqueues, the preferences are not even read (BE-5 / F-15)', async () => {
-    preferences.emailRecipient.mockResolvedValue(null); // would be « opted out »
+    preferences.recipient.mockResolvedValue(null); // would be « opted out »
     await service.send('password_reset', 'yuki@test.com', { displayName: 'Yuki', resetUrl: 'http://x' });
     expect(queueService.enqueue).toHaveBeenCalledTimes(1);
-    expect(preferences.emailRecipient).not.toHaveBeenCalled();
+    expect(preferences.recipient).not.toHaveBeenCalled();
   });
 
   it('non-mandatory template is skipped when the person opted out of ITS category (BE-5 / F-15)', () =>
     withFakeOptOut('__test_engagement__', async (k) => {
-      preferences.emailRecipient.mockResolvedValue(null);
-      await service.send(k, 'yuki@test.com', {} as never);
-      expect(preferences.emailRecipient).toHaveBeenCalledWith('yuki@test.com', 'applications');
+      preferences.recipient.mockResolvedValue(null);
+      await service.send(k, 'yuki@test.com', {} as never, { accountId: 'acc-1' });
+      expect(preferences.recipient).toHaveBeenCalledWith('acc-1', 'applications');
       expect(queueService.enqueue).not.toHaveBeenCalled();
     }));
 
-  it('non-mandatory template is sent when the person has not opted out (BE-5 / F-15)', () =>
+  it('non-mandatory template is sent when the person has not opted out, the account id IN the job (BE-5 / F-15)', () =>
     withFakeOptOut('__test_engagement_2__', async (k) => {
-      await service.send(k, 'yuki@test.com', {} as never);
-      expect(queueService.enqueue).toHaveBeenCalledTimes(1);
+      await service.send(k, 'yuki@test.com', {} as never, { accountId: 'acc-1', idempotencyKey: 'k-9' });
+      const [, , data, opts] = queueService.enqueue.mock.calls[0] as [string, string, Record<string, unknown>, { idempotencyKey: string }];
+      expect(data).toMatchObject({ to: 'yuki@test.com', accountId: 'acc-1', idempotencyKey: 'k-9' });
+      expect(opts.idempotencyKey).toBe('k-9');
+    }));
+
+  it('an opt-out e-mail is always addressed by account: without an account id it is refused, never queued', () =>
+    withFakeOptOut('__test_engagement_4__', async (k) => {
+      await expect(service.send(k, 'yuki@test.com', {} as never)).rejects.toThrow(/account/);
+      expect(queueService.enqueue).not.toHaveBeenCalled();
     }));
 
   it('enqueues email_verification with correct params shape', async () => {
@@ -93,12 +101,12 @@ describe('EmailService.send', () => {
 describe('EmailService.sendToAccount', () => {
   let service: EmailService;
   let queueService: { enqueue: jest.Mock };
-  let preferences: { emailRecipient: jest.Mock };
+  let preferences: { recipient: jest.Mock };
   let prisma: { account: { findFirst: jest.Mock } };
 
   beforeEach(() => {
     queueService = { enqueue: jest.fn().mockResolvedValue(undefined) };
-    preferences = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }) };
+    preferences = { recipient: jest.fn().mockResolvedValue({ accountId: 'acc-1', email: 'aya@test.com' }) };
     prisma = { account: { findFirst: jest.fn().mockResolvedValue({ email: 'aya@test.com', displayName: 'Aya' }) } };
     service = new EmailService(
       queueService as unknown as QueueService,
@@ -113,8 +121,9 @@ describe('EmailService.sendToAccount', () => {
       where: { id: 'acc-1', deletedAt: null },
       select: { email: true, displayName: true },
     });
-    const [, , data, opts] = queueService.enqueue.mock.calls[0] as [string, string, { to: string; params: Record<string, string> }, { idempotencyKey: string }];
+    const [, , data, opts] = queueService.enqueue.mock.calls[0] as [string, string, { to: string; accountId: string; params: Record<string, string> }, { idempotencyKey: string }];
     expect(data.to).toBe('aya@test.com');
+    expect(data.accountId).toBe('acc-1'); // the processor re-reads THIS account at send time
     expect(data.params['displayName']).toBe('Aya');
     expect(opts.idempotencyKey).toBe('k-1');
   });

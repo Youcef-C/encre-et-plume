@@ -2,7 +2,8 @@ import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { Job } from 'bullmq';
 import type { JobProcessor } from '../job-processor';
 import type { EmailJob } from '@encre-et-plume/shared';
-import { EMAIL_TEMPLATES } from '@encre-et-plume/shared';
+import { EMAIL_DAILY_CAP, EMAIL_TEMPLATES } from '@encre-et-plume/shared';
+import { randomUUID } from 'node:crypto';
 import { EMAIL_TRANSPORT } from '../../email/email-transport';
 import type { EmailTransport } from '../../email/email-transport';
 import { createEmailTransport } from '../../email/email-transport';
@@ -10,6 +11,9 @@ import { renderEmail } from '../../email/templates/render';
 import { MetricsService } from '../../observability/metrics.service';
 import { NotificationPreferencesService } from '../../preferences/preferences.service';
 import { webOrigin } from '../../payments/payment-provider';
+import { RedisService } from '../../redis/redis.service';
+import { apiOrigin } from '../../email/origins';
+import { foldIntoDigest } from '../../notifications/activity-digest';
 
 // Re-export individual renderers so existing specs that import them from here still work.
 export {
@@ -20,8 +24,9 @@ export {
 
 const EMAIL_FROM = process.env['EMAIL_FROM'] ?? 'Encre & Plume <no-reply@encre-et-plume.local>';
 
-/** The API's public origin, for the one-click unsubscribe URL (the same variable the web calls the API with). */
-const apiOrigin = () => (process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001').replace(/\/+$/, '');
+/** F-16 send ledger: a sent key is remembered as long as anything may re-queue it (job retries, re-drives, the weekly digest). */
+const SEND_LEDGER_TTL_S = 7 * 24 * 3600;
+const CAP_TTL_S = 2 * 24 * 3600;
 
 /**
  * Processor for the `email` queue (F-16).
@@ -44,6 +49,8 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
     @Optional() private readonly metrics?: MetricsService,
     // Optional only because older specs build the processor without it: an opt-out e-mail then fails loudly.
     @Optional() private readonly preferences?: NotificationPreferencesService,
+    // F-16: the send ledger and the daily cap. Optional for the older specs (no ledger, no cap there).
+    @Optional() private readonly redis?: RedisService,
   ) {
     // Fall back to env-selected transport when DI doesn't provide one (unit tests)
     this.transport = transport ?? createEmailTransport();
@@ -51,29 +58,59 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
 
   async process(data: EmailJob, _job: Job): Promise<void> {
     const entry = EMAIL_TEMPLATES[data.template];
+    let to = data.to;
     let params = data.params;
     const headers: Record<string, string> = {};
 
-    // F-15 at DISPATCH time (an opt-out made after the enqueue still wins), then the unsubscribe link of that
-    // category: in the footer (the /desabonnement page) and as RFC 8058 one-click headers (the API endpoint).
-    if (entry && !entry.mandatory) {
+    // F-16: an e-mail addressed to an account goes to that account AS IT IS NOW (address, erasure, ban) and, for an
+    // opt-out one, only while the person still takes that category (F-15 at DISPATCH time), with its unsubscribe link:
+    // in the footer (the /desabonnement page) and as RFC 8058 one-click headers (the API endpoint). An opt-out e-mail
+    // that names no account is never sent: it could neither be checked nor unsubscribed from.
+    if (entry && (data.accountId || !entry.mandatory)) {
       if (!this.preferences) throw new Error(`email ${data.template}: the preferences are not wired into EmailProcessor`);
-      const recipient = await this.preferences.emailRecipient(data.to, entry.pref);
+      const recipient = data.accountId ? await this.preferences.recipient(data.accountId, entry.mandatory ? undefined : entry.pref) : null;
       if (!recipient) {
-        this.logger.log(`email skipped (opted out) template=${data.template}`);
+        this.logger.log(`email skipped (no recipient or opted out) template=${data.template}`);
         return;
       }
-      const token = encodeURIComponent(this.preferences.buildUnsubscribeToken(recipient.accountId, entry.pref));
-      params = { ...params, unsubscribeUrl: `${webOrigin()}/desabonnement?token=${token}` };
-      headers['List-Unsubscribe'] = `<${apiOrigin()}/unsubscribe/one-click?token=${token}>`;
-      headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      to = recipient.email;
+      if (recipient.unsubscribeToken) {
+        const token = encodeURIComponent(recipient.unsubscribeToken);
+        params = { ...params, unsubscribeUrl: `${webOrigin()}/desabonnement?token=${token}` };
+        headers['List-Unsubscribe'] = `<${apiOrigin()}/unsubscribe/one-click?token=${token}>`;
+        headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      }
+    }
+
+    // F-16 send ledger: claim the idempotency key BEFORE sending (SET NX, 7 days). Completed jobs are removed, so a
+    // re-run fan-out or digest page re-adds the same key as a NEW job: the claim is what stops the second send.
+    // Redis unreachable: send anyway (a duplicate beats a lost e-mail, like the worker's own guard).
+    const ledger = data.idempotencyKey && this.redis ? `email-sent:${data.idempotencyKey}` : null;
+    const claim = randomUUID();
+    if (ledger && (await this.redis!.setNxOrThrow(ledger, claim, SEND_LEDGER_TTL_S).catch(() => null)) === false) {
+      this.logger.log(`email skipped (already sent) template=${data.template}`);
+      return;
+    }
+
+    // F-16 flood cap: past EMAIL_DAILY_CAP opt-out e-mails today, this one folds into the person's next digest. After
+    // the claim, so a retried folded job is skipped above and never counted twice.
+    // ponytail: a failed send keeps its count (the cap errs on the quiet side).
+    if (entry && !entry.mandatory && data.template !== 'activity_digest' && this.redis && data.accountId) {
+      const key = `email-cap:${data.accountId}:${new Date().toISOString().slice(0, 10)}`;
+      const sentToday = await this.redis.incr(key); // fail-open: 0
+      if (sentToday === 1) await this.redis.expire(key, CAP_TTL_S);
+      if (sentToday > EMAIL_DAILY_CAP) {
+        await foldIntoDigest(this.redis, data.accountId, data.template);
+        this.logger.log(`email folded into the digest (daily cap) template=${data.template}`);
+        return;
+      }
     }
 
     const { subject, html, text } = renderEmail(data.template, params);
 
     try {
       await this.transport.send({
-        to: data.to,
+        to,
         from: EMAIL_FROM,
         subject,
         html,
@@ -84,6 +121,7 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
       this.logger.log(`email sent template=${data.template}`);
       this.metrics?.incEmailSent(data.template);
     } catch (err: unknown) {
+      if (ledger) await this.redis!.delIfEquals(ledger, claim); // the retry may send it
       this.metrics?.incEmailFailed(data.template);
       throw err;
     }

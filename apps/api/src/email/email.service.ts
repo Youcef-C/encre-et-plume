@@ -15,29 +15,38 @@ export class EmailService {
 
   /**
    * Validate → preference-check → enqueue on the `email` queue.
-   * Rendering stays in EmailProcessor (keeps the job payload light — { to, template, params }).
-   * F-15: mandatory templates always send; an opt-out one is skipped when the person turned its category off.
-   * EmailProcessor checks again when it sends (an opt-out made in between still wins) and adds the unsubscribe link.
+   * Rendering stays in EmailProcessor (keeps the job payload light — { to, accountId, template, params }).
+   * F-15: mandatory templates always send; an opt-out one is skipped when the person turned its category off, and is
+   * always addressed by account (`accountId`): EmailProcessor reads that account again when it sends (an opt-out or
+   * an address change made in between still wins) and adds the unsubscribe link. The idempotency key rides in the
+   * job too: it is the processor's send-ledger key.
    */
   async send<K extends EmailTemplateKey>(
     template: K,
     to: string,
     data: EmailDataByTemplate[K],
-    opts?: Pick<EnqueueOptions, 'idempotencyKey'>,
+    opts?: Pick<EnqueueOptions, 'idempotencyKey'> & { accountId?: string },
   ): Promise<void> {
     const entry = EMAIL_TEMPLATES[template];
     if (!entry) {
       throw new Error(`Unknown email template: "${template as string}"`);
     }
 
-    if (!entry.mandatory && !(await this.preferences.emailRecipient(to, entry.pref))) {
-      return;
+    if (!entry.mandatory) {
+      if (!opts?.accountId) throw new Error(`Opt-out e-mail "${template as string}" must be addressed by account (sendToAccount)`);
+      if (!(await this.preferences.recipient(opts.accountId, entry.pref))) return;
     }
 
     await this.queueService.enqueue(
       'email',
       template,
-      { to, template, params: data as unknown as Record<string, string> },
+      {
+        to,
+        template,
+        params: data as unknown as Record<string, string>,
+        ...(opts?.accountId && { accountId: opts.accountId }),
+        ...(opts?.idempotencyKey && { idempotencyKey: opts.idempotencyKey }),
+      },
       opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : undefined,
     );
   }
@@ -59,6 +68,6 @@ export class EmailService {
       select: { email: true, displayName: true },
     });
     if (!account) return;
-    await this.send(template, account.email, { ...data, displayName: account.displayName } as EmailDataByTemplate[K], opts);
+    await this.send(template, account.email, { ...data, displayName: account.displayName } as EmailDataByTemplate[K], { ...opts, accountId });
   }
 }

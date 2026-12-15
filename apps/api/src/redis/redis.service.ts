@@ -37,6 +37,29 @@ export class RedisService implements OnModuleDestroy {
   }
 
   /**
+   * F-16 send ledger: the same SET NX, but a Redis error REJECTS instead of answering false, so the caller can tell
+   * « already claimed » from « cannot know ».
+   */
+  async setNxOrThrow(key: string, value: string, ttl: number): Promise<boolean> {
+    return (await this.client.set(key, value, 'EX', ttl, 'NX')) === 'OK';
+  }
+
+  /** F-16 digest folds: a member of a lexicographic set (score 0), so it pages with zrangeByLexAfter. Fail-open. */
+  async zaddLex(key: string, member: string): Promise<void> {
+    await this.client.zadd(key, 0, member).catch(() => {});
+  }
+
+  /** Up to `count` members after `after` (exclusive; null = from the start), in order. Fail-open → []. */
+  async zrangeByLexAfter(key: string, after: string | null, count: number): Promise<string[]> {
+    return this.client.zrangebylex(key, after ? `(${after}` : '-', '+', 'LIMIT', 0, count).catch(() => []);
+  }
+
+  /** Fail-open → 0. */
+  async hincrby(key: string, field: string, by: number): Promise<number> {
+    return this.client.hincrby(key, field, by).catch(() => 0);
+  }
+
+  /**
    * MR-4: delete `key` only if it still holds `value` (one atomic script), so a mutex is released by its
    * owner only, never after it expired and someone else took it. Fail-open: the key expires on its own.
    */

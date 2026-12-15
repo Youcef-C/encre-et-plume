@@ -7,6 +7,7 @@
  *              and turning it off persists across a reload
  *   F16-E2E-2  RFC 8058 one-click: POST <API>/unsubscribe/one-click?token=… with the form body a mail client sends
  *              turns that category's e-mails off (the in-app channel untouched)
+ *   F16-E2E-2  …with an opaque token (no account id inside), read through the non-production dev seam
  *   F16-E2E-3  the one-click URL refuses a tampered token (400) and never unsubscribes on GET (link scanners)
  *   F16-E2E-4  responsive: the settings rows hold at 375 / 768 / 1280 with the new categories
  *
@@ -14,7 +15,6 @@
  */
 
 import { test, expect, type APIRequestContext } from '@playwright/test';
-import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 
@@ -42,19 +42,18 @@ import { resolve, dirname } from 'node:path';
 const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const PASSWORD = 'password123';
 
-/** Mirrors NotificationPreferencesService.buildUnsubscribeTokenAt (same secret order as the API). */
-function mintUnsubscribeToken(accountId: string, type: string): string {
-  const secret = process.env['UNSUBSCRIBE_SECRET'] ?? process.env['JWT_SECRET'] ?? 'dev-secret-change-in-prod';
-  const exp = Math.floor(Date.now() / 1000) + 3600;
-  const sig = createHmac('sha256', secret).update(`${accountId}.${type}.${exp}`).digest('base64url');
-  return `${Buffer.from(accountId).toString('base64url')}.${type}.${exp}.${sig}`;
+/** The opaque token an e-mail to this address would carry, through the non-production seam (ENABLE_DEV_AUTH_SEAMS). */
+async function unsubscribeToken(request: APIRequestContext, email: string, type: string): Promise<string> {
+  const res = await request.get(`${API}/unsubscribe/dev-token?email=${encodeURIComponent(email)}&type=${type}`);
+  expect(res.ok(), `dev unsubscribe token ${res.status()}`).toBeTruthy();
+  return ((await res.json()) as { token: string }).token;
 }
 
 function freshEmail(): string {
   return `qa_f16_${Date.now()}_${Math.random().toString(36).slice(2, 7)}@test.com`;
 }
 
-async function signUpVerifyAndLogin(request: APIRequestContext, displayName: string): Promise<{ accountId: string }> {
+async function signUpVerifyAndLogin(request: APIRequestContext, displayName: string): Promise<{ accountId: string; email: string }> {
   const email = freshEmail();
   const username = email.split('@')[0].replace(/[^a-z0-9-]/g, '-').slice(0, 28);
   const signup = await request.post(`${API}/auth/signup`, {
@@ -72,7 +71,7 @@ async function signUpVerifyAndLogin(request: APIRequestContext, displayName: str
   const login = await request.post(`${API}/auth/login`, { data: { email, password: PASSWORD } });
   expect(login.ok(), `login ${login.status()}`).toBeTruthy();
   const me = (await (await request.get(`${API}/auth/me`)).json()) as { id: string };
-  return { accountId: me.id };
+  return { accountId: me.id, email };
 }
 
 type Row = { type: string; inApp: boolean; email: boolean };
@@ -104,8 +103,11 @@ test('F16-E2E-1: the new categories in Paramètres; the e-mail-only digest turns
 });
 
 test('F16-E2E-2: one-click unsubscribe (RFC 8058) turns that category off by e-mail, the app channel untouched', async ({ request, playwright }) => {
-  const { accountId } = await signUpVerifyAndLogin(request, 'F16 Un clic');
-  const token = mintUnsubscribeToken(accountId, 'releases');
+  const { accountId, email } = await signUpVerifyAndLogin(request, 'F16 Un clic');
+  const token = await unsubscribeToken(request, email, 'releases');
+  // Opaque: the link never carries the account id, in clear or encoded.
+  expect(token).not.toContain(accountId);
+  expect(token).not.toContain(Buffer.from(accountId).toString('base64url'));
 
   // A mail client: no session, no JSON, the token in the query string.
   const anonymous = await playwright.request.newContext();
@@ -122,8 +124,8 @@ test('F16-E2E-2: one-click unsubscribe (RFC 8058) turns that category off by e-m
 });
 
 test('F16-E2E-3: the one-click URL refuses a tampered token and never acts on GET', async ({ request, playwright }) => {
-  const { accountId } = await signUpVerifyAndLogin(request, 'F16 Refus');
-  const token = mintUnsubscribeToken(accountId, 'applications');
+  const { email } = await signUpVerifyAndLogin(request, 'F16 Refus');
+  const token = await unsubscribeToken(request, email, 'applications');
   const anonymous = await playwright.request.newContext();
 
   const tampered = await anonymous.post(`${API}/unsubscribe/one-click?token=${encodeURIComponent(`${token}x`)}`, {

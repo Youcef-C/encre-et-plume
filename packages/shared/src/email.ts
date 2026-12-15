@@ -80,6 +80,13 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   activity_digest: { key: 'activity_digest', group: 'engagement', mandatory: false, pref: 'digest' },
 };
 
+/**
+ * F-16 flood cap: at most this many opt-out e-mails (new chapter, applications, support…) per person per day. Past
+ * it, the e-mail is not sent: it folds into the person's next weekly digest. The digest itself and mandatory
+ * e-mails are never capped.
+ */
+export const EMAIL_DAILY_CAP = 5;
+
 // ── Per-template typed payload shapes ────────────────────────────────────────
 
 export interface WelcomeEmailData {
