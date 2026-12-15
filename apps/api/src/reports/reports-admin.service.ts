@@ -19,6 +19,7 @@ import { BansService } from '../accounts/bans.service';
 import { SanctionsService } from '../accounts/sanctions.service';
 import { applyTemporary, syncSuspensionFlag, type SanctionResult } from '../accounts/sanction';
 import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
+import { NotificationsService } from '../notifications/notifications.service';
 import type { BanContext } from '@encre-et-plume/shared';
 
 const PAGE_SIZE = 20;
@@ -47,6 +48,7 @@ export class ReportsAdminService {
     private readonly contentModeration: ContentModerationService,
     private readonly bans: BansService,
     private readonly sanctions: SanctionsService,
+    private readonly notifications: NotificationsService,
   ) {}
 
   /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
@@ -206,7 +208,26 @@ export class ReportsAdminService {
       const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } }).catch(() => null);
       if (r) await this.redis.del(`work:${r.work.slug}`);
     }
+    if (closes) await this.tellReporter(id, dto.action === 'dismiss');
     return this.detail(id);
+  }
+
+  /**
+   * AD-2: the person who filed the report hears the decision once it is closed: whether measures were taken,
+   * never which ones, the internal note or who was concerned. Post-commit and best-effort: the decision stands.
+   */
+  private async tellReporter(id: string, dismissed: boolean): Promise<void> {
+    try {
+      const r = await this.prisma.report.findFirst({ where: { id, reporter: { deletedAt: null } }, select: { reporterId: true, targetTitle: true } });
+      if (!r?.reporterId) return;
+      const about = r.targetTitle ? ` sur « ${r.targetTitle} »` : '';
+      const outcome = dismissed
+        ? "l'équipe éditoriale n'a pas relevé de manquement aux règles."
+        : "l'équipe éditoriale a pris les mesures nécessaires. Merci de votre vigilance.";
+      await this.notifications.create({ recipientId: r.reporterId, type: 'report_outcome', refId: id, message: `Votre signalement${about} a été examiné : ${outcome}` });
+    } catch {
+      /* best-effort: the decision is committed and audited */
+    }
   }
 }
 

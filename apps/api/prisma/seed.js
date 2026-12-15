@@ -1717,7 +1717,13 @@ async function seedReports() {
     if (exists) continue;
     const report = await prisma.report.create({ data: r });
     // The decision lands in the append-only history too.
-    if (r.resolutionAction) await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+    if (r.resolutionAction) {
+      await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+      // ...and the person who filed it heard the decision (same copy as ReportsAdminService.tellReporter).
+      await prisma.notification.create({
+        data: { recipientId: r.reporterId, type: 'report_outcome', refId: report.id, message: `Votre signalement sur « ${r.targetTitle} » a été examiné : l'équipe éditoriale n'a pas relevé de manquement aux règles.` },
+      });
+    }
   }
 }
 

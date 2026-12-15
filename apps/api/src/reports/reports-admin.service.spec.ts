@@ -38,6 +38,7 @@ function make() {
       findMany: jest.fn().mockResolvedValue([row()]),
       count: jest.fn().mockResolvedValue(1),
       findUnique: jest.fn().mockResolvedValue(row()),
+      findFirst: jest.fn().mockResolvedValue({ reporterId: 'acc-reporter', targetTitle: 'Néon Sutra' }),
       groupBy: jest.fn().mockResolvedValue([
         { status: 'queued', _count: { _all: 3 } },
         { status: 'resolved', _count: { _all: 2 } },
@@ -57,7 +58,11 @@ function make() {
   const content = { afterChange: jest.fn().mockResolvedValue(undefined) };
   const bans = { afterBan: jest.fn().mockResolvedValue(undefined) };
   const sanctions = { afterTemporary: jest.fn().mockResolvedValue(undefined) };
-  return { tx, prisma, redis, content, bans, sanctions, svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never) };
+  const notifications = { create: jest.fn().mockResolvedValue(null) };
+  return {
+    tx, prisma, redis, content, bans, sanctions, notifications,
+    svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never, notifications as never),
+  };
 }
 
 describe('ReportsAdminService', () => {
@@ -336,4 +341,62 @@ describe('ReportsAdminService', () => {
       expect(tx.reportAction.create).toHaveBeenCalled(); // inside the transaction: rolled back by the throw
     });
   });
+
+  describe('AD-2: the person who filed the report hears the decision (never the sanction, the note or the author)', () => {
+    it('a dismissal tells the reporter no breach was found', async () => {
+      const { svc, prisma, notifications } = make();
+      await svc.act('r1', 'staff1', { action: 'dismiss', note: 'Rien à signaler' });
+      expect(prisma.report.findFirst).toHaveBeenCalledWith({ where: { id: 'r1', reporter: { deletedAt: null } }, select: { reporterId: true, targetTitle: true } });
+      expect(notifications.create).toHaveBeenCalledWith({
+        recipientId: 'acc-reporter',
+        type: 'report_outcome',
+        refId: 'r1',
+        message: "Votre signalement sur « Néon Sutra » a été examiné : l'équipe éditoriale n'a pas relevé de manquement aux règles.",
+      });
+    });
+
+    it.each(['resolve', 'hide', 'remove'] as const)('a %s tells the reporter measures were taken, without saying which', async (action) => {
+      const { svc, prisma, notifications } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'comment', targetId: 'c1' }));
+      await svc.act('r1', 'staff1', { action, note: 'Insulte, note interne' });
+      const message = notifications.create.mock.calls[0][0].message as string;
+      expect(message).toBe("Votre signalement sur « Néon Sutra » a été examiné : l'équipe éditoriale a pris les mesures nécessaires. Merci de votre vigilance.");
+      expect(message).not.toMatch(/Insulte|Aya/);
+    });
+
+    it('a report without a title (a message) is named by nothing but the decision', async () => {
+      const { svc, prisma, notifications } = make();
+      prisma.report.findFirst.mockResolvedValue({ reporterId: 'acc-reporter', targetTitle: null });
+      await svc.act('r1', 'staff1', { action: 'dismiss' });
+      expect(notifications.create.mock.calls[0][0].message).toBe("Votre signalement a été examiné : l'équipe éditoriale n'a pas relevé de manquement aux règles.");
+    });
+
+    it.each(['claim', 'restore'] as const)('%s closes nothing, so nobody is told', async (action) => {
+      const { svc, prisma, notifications } = make();
+      prisma.report.findUnique.mockResolvedValue(row({ targetType: 'comment', targetId: 'c1' }));
+      tx_hidden(prisma);
+      await svc.act('r1', 'staff1', { action });
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('an erased reporter, or a 409, tells nobody', async () => {
+      const { svc, prisma, tx, notifications } = make();
+      prisma.report.findFirst.mockResolvedValue(null);
+      await svc.act('r1', 'staff1', { action: 'dismiss' });
+      tx.report.updateMany.mockResolvedValue({ count: 0 });
+      await expect(svc.act('r1', 'staff1', { action: 'dismiss' })).rejects.toThrow(ConflictException);
+      expect(notifications.create).not.toHaveBeenCalled();
+    });
+
+    it('a failing notification never undoes or fails the decision', async () => {
+      const { svc, notifications } = make();
+      notifications.create.mockRejectedValue(new Error('db blip'));
+      await expect(svc.act('r1', 'staff1', { action: 'dismiss' })).resolves.toMatchObject({ id: 'r1' });
+    });
+  });
 });
+
+/** restore needs content that is not visible (the comment mock is visible by default). */
+function tx_hidden(prisma: ReturnType<typeof make>['prisma']) {
+  prisma.comment.findUnique.mockResolvedValue({ status: 'hidden', authorId: 'u2' });
+}
