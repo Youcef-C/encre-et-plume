@@ -29,12 +29,12 @@ process.env['DATABASE_URL'] = (
 const prisma = new PrismaClient();
 let dbAvailable = false;
 const tag = randomUUID().slice(0, 8);
-const startedAt = new Date();
 const NAME = `Yuki Moreau ${tag}`; // the erased person
 const OTHER = `Léa Martin ${tag}`;
 
 // Everything the fixture creates, for the assertions and the cleanup.
 const ids: Record<string, string> = {};
+let myLog: string[] = []; // AD-10: my action log rows (the erasure nulls their actor)
 let zip: JSZip;
 
 const archive = { createPrivateArchive: jest.fn().mockResolvedValue({ mediaId: null }) };
@@ -226,6 +226,10 @@ beforeAll(async () => {
   const verifPending = await prisma.editorVerificationRequest.create({ data: { accountId: me.id, houseName: 'Éditions Yuki', website: 'https://yuki.example', message: 'Nouvelle demande' } });
   Object.assign(ids, { verifOld: verifOld.id, verifPending: verifPending.id });
 
+  // AD-10: a session event of mine (the audit rows above were mirrored into my log by their triggers).
+  await prisma.userActionLog.create({ data: { actorId: me.id, action: 'login', ip: '203.0.113.9', userAgent: 'Mozilla/5.0 Firefox/133.0' } });
+  myLog = (await prisma.userActionLog.findMany({ where: { actorId: me.id }, select: { id: true } })).map((r) => r.id);
+
   // Export first (it reads what the erasure is about to change), then the erasure.
   const exporter = new DataExportProcessor(prisma as never, archive as never, { create: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn().mockResolvedValue(undefined) } as never);
   await exporter.process({ accountId: me.id, exportId: exp.id }, {} as never);
@@ -249,8 +253,6 @@ afterAll(async () => {
     await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } }); // versions cascade
     await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } });
     await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
-    // the deleted Work's history lost both keys (SetNull): sweep this run's orphan
-    await prisma.groupEvent.deleteMany({ where: { workId: null, projectId: null, kind: 'project_deleted', createdAt: { gte: startedAt } } });
     await prisma.chapter.deleteMany({ where: { workId: { in: works } } });
     await prisma.sanction.deleteMany({ where: { id: { in: [ids.banOnMe, ids.banByMe] } } });
     await prisma.media.deleteMany({ where: { ownerId: { in: accounts } } });
@@ -264,6 +266,7 @@ afterAll(async () => {
     await prisma.project.deleteMany({ where: { id: ids.project } });
     await prisma.chapter.deleteMany({ where: { id: ids.chapter } });
     await prisma.notification.deleteMany({ where: { OR: [{ recipientId: { in: accounts } }, { id: ids.notif }] } });
+    await prisma.userActionLog.deleteMany({ where: { OR: [{ actorId: { in: accounts } }, { id: { in: myLog } }] } });
     await prisma.contractEvent.deleteMany({ where: { contractId: ids.contract } });
     await prisma.contractProposal.deleteMany({ where: { id: ids.contract } });
     await prisma.earning.deleteMany({ where: { id: { in: [ids.earning, ids.otherEarning] } } });
@@ -359,6 +362,14 @@ describe('F-14 follow-up: the export covers the new personal data (real Postgres
     expect(await read('contest-votes.json')).toEqual([expect.objectContaining({ entryId: ids.otherEntry, contestId: ids.k1 })]);
   });
 
+  it('AD-10: its action log: session events with ip and browser, and the audit decisions it took', async () => {
+    if (!dbAvailable) return;
+    const log = await read<{ action: string; ip: string | null; userAgent: string | null; targetId: string | null }[]>('action-log.json');
+    expect(log).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'login', ip: '203.0.113.9', userAgent: 'Mozilla/5.0 Firefox/133.0' })]));
+    expect(log).toEqual(expect.arrayContaining([expect.objectContaining({ action: 'role_change', targetId: ids.other })]));
+    expect(log).toHaveLength(myLog.length);
+  });
+
   it('moderation decisions about its content, without the staff identity', async () => {
     if (!dbAvailable) return;
     const moderation = await read('moderation.json');
@@ -427,6 +438,15 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     expect(await prisma.report.findUniqueOrThrow({ where: { id: ids.aboutComment } })).toMatchObject({ targetTitle: null, targetOwnerName: ANONYMIZED_DISPLAY_NAME });
     expect(await prisma.report.findUniqueOrThrow({ where: { id: ids.aboutWork } })).toMatchObject({ targetTitle: 'Ciel de cendre', targetOwnerName: `${ANONYMIZED_DISPLAY_NAME}, ${OTHER}` });
     expect(await prisma.report.findUniqueOrThrow({ where: { id: ids.unrelated } })).toMatchObject({ targetOwnerName: OTHER, targetTitle: 'Lames de Brume' });
+  });
+
+  it('AD-10: my action log kept without me: actor, ip and browser nulled', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.userActionLog.count({ where: { actorId: ids.me } })).toBe(0);
+    const kept = await prisma.userActionLog.findMany({ where: { id: { in: myLog } } });
+    expect(kept).toHaveLength(myLog.length);
+    expect(kept.every((r) => r.actorId === null && r.ip === null && r.userAgent === null)).toBe(true);
+    expect(kept.find((r) => r.action === 'role_change')).toMatchObject({ targetId: ids.other }); // the decision stays on record
   });
 
   it('audit rows kept with my actor id nulled', async () => {
@@ -540,7 +560,7 @@ describe('F-14 follow-up fix round 1 (real Postgres)', () => {
     expect(await prisma.media.findUnique({ where: { id: ids.p3Att } })).toBeNull();
     // the chat of the shared project stays
     expect(await prisma.conversation.findUnique({ where: { id: ids.chat } })).not.toBeNull();
-    // the never-published Work goes too: draft chapter, planche and credit with it; the history stays (workId nulled)
+    // the never-published Work goes too: draft chapter, planche and credit with it; its group history goes with it in the same transaction
     expect(await prisma.work.findUnique({ where: { id: ids.w3 } })).toBeNull();
     expect(await prisma.chapter.findUnique({ where: { id: ids.p3Chapter } })).toBeNull();
     expect(await prisma.planche.count({ where: { workId: ids.w3 } })).toBe(0);

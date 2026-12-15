@@ -379,6 +379,12 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
           )}
           {open && report.targetBanned === false && (
             <>
+              {suspending && (
+                // Its own row above the buttons (DOM order = reading order); the confirm button points at it.
+                <p id="report-suspend-consequence" style={{ flexBasis: '100%', margin: 0, fontSize: 13, color: 'var(--muted)' }}>
+                  Pendant {SUSPENSION_DURATION_LABEL[hours]}, le compte ne peut plus publier, commenter, écrire ni payer. La note est envoyée comme motif.
+                </p>
+              )}
               <button type="button" className="ep-btn-dark" aria-disabled={busy} aria-label={`Avertir ${who}`} onClick={() => void run('warn')} style={{ minHeight: 44, padding: '0 16px' }}>
                 Avertir
               </button>
@@ -398,7 +404,8 @@ function ReportPanel({ id, onClose, onChanged, say }: { id: string; onClose: () 
                     type="button"
                     className="ep-btn-danger"
                     aria-disabled={busy}
-                    aria-label={`Confirmer la suspension de ${who}`}
+                    aria-label={`Suspendre ${who} pendant ${SUSPENSION_DURATION_LABEL[hours]}`}
+                    aria-describedby="report-suspend-consequence"
                     onClick={() => {
                       setSuspending(false);
                       void run('suspend');

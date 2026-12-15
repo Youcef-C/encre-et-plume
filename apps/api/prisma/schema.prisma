@@ -146,6 +146,7 @@ model Account {
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")
   appeals                    Appeal[]                  @relation("AppealUser") // AD-13
   appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
+  actionLog                  UserActionLog[]           @relation("ActionLogActor") // AD-10
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
   notificationsReceived      Notification[]              @relation("NotifRecipient")
@@ -173,6 +174,8 @@ model Account {
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
   contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
+  assignedTickets            SupportTicket[] @relation("TicketAssignee") // AD-14
+  supportTicketEvents        SupportTicketEvent[] // AD-14: what this staff member did on tickets
   projects                   Project[]                   @relation("ProjectOwner") // CS-1 seam: projects this account owns
   projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
@@ -1135,7 +1138,7 @@ model Contest {
 }
 
 // PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
-model ContestEntryAudit {
+model ContestEntryAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   contestId String   @db.Uuid
   contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
@@ -1280,7 +1283,7 @@ model Article {
 
 // AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
 // outlives a deleted article (the title is snapshotted).
-model ArticleEvent {
+model ArticleEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id           String   @id @default(uuid(7)) @db.Uuid
   articleId    String   @db.Uuid
   articleTitle String
@@ -1377,10 +1380,32 @@ model SupportTicket {
   message   String
   context   Json? // { url?, userAgent?, requestId? } for bug reports
   status    String   @default("new") // new | open | resolved (AD-14 owns transitions)
+  assigneeId String? @db.Uuid // AD-14: the staff member in charge
+  assignee  Account? @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
+  events    SupportTicketEvent[]
 
   @@index([accountId])
+  @@index([assigneeId])
   @@index([status, createdAt]) // AD-14 staff triage listing
+}
+
+// AD-14: append-only thread and audit of a ticket (status changes, assignments, replies sent, internal notes).
+// Never updated or deleted by the API; it goes with the ticket on an F-14 erasure (replies and notes are about
+// the person). AD-10's action log mirrors it through a trigger on this table.
+model SupportTicketEvent {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorId   String?       @db.Uuid
+  actor     Account?      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  kind      String // status | assign | reply | note
+  body      String? // reply or note text
+  detail    Json? // { from, to } for status, { assigneeId } for assign
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+  @@index([actorId])
 }
 
 // ── CS-2: project workspace kanban (Espace projet) ───────────────────────────
@@ -1791,7 +1816,7 @@ model RelayEvent {
 // leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
 // group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
 // here: the accepted Invitation (status + respondedAt) already records them.
-model GroupEvent {
+model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
   // the durable key (the Work, its credits and earnings are never purged), so the history stays
@@ -1937,7 +1962,7 @@ model Donation {
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───
-model RoleChangeAudit {
+model RoleChangeAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   userId    String?  @db.Uuid // SetNull: the history survives a hard account delete
   user      Account? @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: SetNull)
@@ -2008,7 +2033,7 @@ model Report {
 }
 
 // ── AD-2: append-only record of who did what to a report (never edited, never deleted) ───
-model ReportAction {
+model ReportAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   reportId  String   @db.Uuid
   report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
@@ -2024,7 +2049,7 @@ model ReportAction {
 
 // ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
 // AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
-model ModerationAction {
+model ModerationAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id            String    @id @default(uuid(7)) @db.Uuid
   targetType    String // comment | review | work | illustration
   targetId      String    @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
@@ -2048,7 +2073,7 @@ model ModerationAction {
 // ── AD-6: a sanction on an account (type 'ban' today; AD-13 adds warning / suspension on the same row) ───
 // Append-only history: a row is never deleted, lifting only fills liftedBy/liftedAt/liftReason. endsAt null = until lifted.
 // Partial unique index "Sanction_active_ban" (one active ban per account), raw SQL in migration 20261216200000.
-model Sanction {
+model Sanction { // AD-10: issue, lift and acknowledgement mirrored into UserActionLog by triggers
   id            String             @id @default(uuid(7)) @db.Uuid
   userId        String?            @db.Uuid // SetNull: the history survives a hard account delete
   user          Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
@@ -2079,14 +2104,14 @@ model Sanction {
 }
 
 // ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───
-model Appeal {
+model Appeal { // AD-10: filing and decision mirrored into UserActionLog by triggers
   id             String   @id @default(uuid(7)) @db.Uuid
   sanctionId     String   @unique @db.Uuid
   sanction       Sanction @relation(fields: [sanctionId], references: [id], onDelete: Cascade)
   userId         String?  @db.Uuid // SetNull: the record survives a hard account delete
   user           Account? @relation("AppealUser", fields: [userId], references: [id], onDelete: SetNull)
   message        String
-  status         String   @default("pending") // pending | upheld | reduced | lifted
+  status         String   @default("pending") // pending | upheld | reduced | lifted | closed (the sanction had already ended)
   decidedById    String?  @db.Uuid
   decidedBy      Account? @relation("AppealDecider", fields: [decidedById], references: [id], onDelete: SetNull)
   decisionNote   String?
@@ -2159,7 +2184,7 @@ model CommentHeart {
 // An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
 // Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
 // At most one pending row per account (partial unique index in the migration).
-model EditorVerificationRequest {
+model EditorVerificationRequest { // AD-10: request and decision mirrored into UserActionLog by triggers
   id           String    @id @default(uuid(7)) @db.Uuid
   accountId    String    @db.Uuid
   account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
@@ -2224,7 +2249,7 @@ model ContractProposal {
   @@index([talentId, createdAt])
 }
 
-model ContractEvent {
+model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id         String           @id @default(uuid(7)) @db.Uuid
   contractId String           @db.Uuid
   contract   ContractProposal @relation(fields: [contractId], references: [id])
@@ -2235,4 +2260,29 @@ model ContractEvent {
 
   @@index([contractId, at])
   @@index([actorId])
+}
+
+// ── AD-10: the user action log (actor-based, append-only: no update or delete path in the API) ───
+// Two writers: ActionLogService.record() for session events (signup, login, logout, profile and
+// preference edits) and MR-4 subscription changes (best-effort), and Postgres triggers that mirror
+// every audit record (RoleChangeAudit, ReportAction, ModerationAction except a ban's hides, Sanction,
+// Appeal, ContestEntryAudit, GroupEvent, ContractEvent, EditorVerificationRequest, ArticleEvent) in
+// the SAME transaction: no code path can skip it. Triggers: migrations 20261216400000 (tables that
+// exist by then) and 20261219000000 (later tables; a trigger migration must sort after its table).
+// `metadata` never copies free text (notes, motifs): the source record keeps it. F-14 erasure nulls
+// actorId, ip and userAgent; the nightly sweep nulls ip and userAgent after 12 months (partial index
+// on createdAt, in the migration: schema.prisma cannot express it).
+model UserActionLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  actorId    String?  @db.Uuid
+  actor      Account? @relation("ActionLogActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     String // ActionType (packages/shared actionlog.ts)
+  targetType String? // account | work | illustration | comment | review | report | sanction | contest | contract
+  targetId   String?  @db.Uuid
+  metadata   Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
 }

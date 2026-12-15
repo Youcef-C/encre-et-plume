@@ -596,12 +596,20 @@ describe('AuthService', () => {
       prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
       const end = new Date('2026-12-21T10:00:00.000Z');
       (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([
-        { id: 'w1', type: 'warning', endsAt: null, appeal: null },
         { id: 's1', type: 'suspension', endsAt: end, appeal: { id: 'a1' } },
       ]);
       expect((await service.me('cuid-1')).sanctionNotice).toEqual({ id: 's1', level: 'suspension', endsAt: end.toISOString(), appealed: true });
       (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([]);
       expect((await service.me('cuid-1')).sanctionNotice).toBeNull();
+    });
+
+    it('AD-13: newer warnings never push a running suspension out of the banner query (suspension ranked first)', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const findMany = (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany;
+      findMany.mockClear();
+      await service.me('cuid-1');
+      // 'suspension' < 'warning': the type order puts any running suspension ahead of every warning, whatever their dates.
+      expect(findMany.mock.calls[0][0]).toEqual(expect.objectContaining({ orderBy: [{ type: 'asc' }, { startsAt: 'desc' }], take: 1 }));
     });
 
     it('surfaces verified:false on a fresh account (BE-AC2)', async () => {

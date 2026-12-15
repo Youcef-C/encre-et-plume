@@ -1,0 +1,169 @@
+import type { UserRole } from './auth.js';
+
+// AD-10: the user action log. One row per action, actor-based (an admin's role change on someone lands in the
+// admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
+// Two writers: the API's ActionLogService.record() (session events, subscription changes; best-effort) and
+// Postgres triggers that mirror every existing audit record in the same transaction (migrations
+// 20261216400000_ad10_user_action_log and 20261219000000_ad10_action_log_late_tables).
+export const ACTION_TYPES = [
+  'signup',
+  'login',
+  'logout',
+  'profile_update',
+  'preferences_update',
+  'role_change', // AD-1 RoleChangeAudit
+  'report_action', // AD-2 ReportAction
+  'moderation', // AD-4/5/6 ModerationAction
+  'sanction_issued', // AD-6/13 Sanction
+  'sanction_lifted',
+  'sanction_acknowledged',
+  'appeal_filed', // AD-13 Appeal
+  'appeal_decided',
+  'editor_verification_requested', // AD-3 EditorVerificationRequest
+  'editor_verification_decided',
+  'contest_action', // PE-6/AD-9 ContestEntryAudit
+  'group_change', // CS-10/16 GroupEvent
+  'contract_status', // PE-4 ContractEvent
+  'article_action', // AD-8 ArticleEvent
+  'subscription_cancel', // MR-4, recorded by the endpoint
+  'subscription_change',
+  'subscription_resume',
+] as const;
+export type ActionType = (typeof ACTION_TYPES)[number];
+
+export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
+  signup: 'Inscription',
+  login: 'Connexion',
+  logout: 'Déconnexion',
+  profile_update: 'Profil modifié',
+  preferences_update: 'Préférences modifiées',
+  role_change: 'Rôle modifié',
+  report_action: 'Décision sur un signalement',
+  moderation: "Modération d'un contenu",
+  sanction_issued: 'Sanction prononcée',
+  sanction_lifted: 'Sanction levée',
+  sanction_acknowledged: 'Avertissement pris en compte',
+  appeal_filed: 'Appel déposé',
+  appeal_decided: 'Décision sur un appel',
+  editor_verification_requested: 'Demande de vérification éditeur',
+  editor_verification_decided: 'Décision de vérification éditeur',
+  contest_action: 'Décision de concours',
+  group_change: 'Changement dans un groupe',
+  contract_status: 'Contrat mis à jour',
+  article_action: "Gestion d'un article",
+  subscription_cancel: 'Soutien résilié',
+  subscription_change: 'Palier de soutien modifié',
+  subscription_resume: 'Soutien réactivé',
+};
+
+export const ACTION_TARGET_LABEL: Record<string, string> = {
+  account: 'Compte',
+  work: 'Œuvre',
+  illustration: 'Illustration',
+  comment: 'Commentaire',
+  review: 'Avis',
+  report: 'Signalement',
+  sanction: 'Sanction',
+  contest: 'Concours',
+  contract: 'Contrat',
+  article: 'Article',
+};
+
+/**
+ * The sub-action a mirrored audit record carries (`metadata.action`, or `metadata.kind` for a group change), per
+ * action type: the same code means different things in different sources (`reject`, `delete`, `publish`...).
+ */
+export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, string>>> = {
+  report_action: {
+    claim: 'Prise en charge',
+    dismiss: 'Rejet',
+    resolve: 'Marqué comme traité',
+    hide: 'Contenu masqué',
+    remove: 'Contenu supprimé',
+    restore: 'Contenu rétabli',
+    ban: 'Bannissement',
+    warn: 'Avertissement',
+    suspend: 'Suspension',
+  },
+  moderation: { hide: 'Contenu masqué', unhide: 'Contenu rétabli', delete: 'Contenu supprimé' },
+  contest_action: {
+    create: 'Concours créé',
+    update: 'Concours modifié',
+    publish: 'Concours publié',
+    close: 'Participations closes',
+    voting: 'Vote ouvert',
+    'add-entry': 'Participation ajoutée',
+    accept: 'Participation acceptée',
+    reject: 'Participation refusée',
+    score: 'Notes attribuées',
+    comment: 'Commentaire du jury',
+    ranking: 'Classement enregistré',
+    results: 'Résultats publiés',
+    'reviewer-add': 'Membre du jury ajouté',
+    'reviewer-remove': 'Membre du jury retiré',
+  },
+  group_change: {
+    removed: 'Membre retiré',
+    left: 'Départ du groupe',
+    role_changed: 'Rôle dans le groupe modifié',
+    leader_changed: 'Responsabilité modifiée',
+    share_changed: 'Part modifiée',
+    project_deleted: 'Projet supprimé',
+    project_restored: 'Projet restauré',
+  },
+  article_action: {
+    create: 'Article créé',
+    update: 'Article modifié',
+    submit: 'Soumis à relecture',
+    publish: 'Article publié',
+    schedule: 'Publication programmée',
+    approve: 'Article approuvé',
+    reject: 'Article refusé',
+    unpublish: 'Article dépublié',
+    delete: 'Article supprimé',
+  },
+};
+
+export const ACTION_LOG_PAGE_SIZE = 20;
+export const ACTION_LOG_MAX_LIMIT = 50;
+
+export interface UserActionLogItem {
+  id: string;
+  action: ActionType;
+  targetType: string | null;
+  targetId: string | null;
+  /** A page for the target, when it has one (profile, work, illustration, contest...). */
+  targetHref: string | null;
+  metadata: Record<string, unknown> | null;
+  ip: string | null;
+  userAgent: string | null;
+  createdAt: string;
+}
+
+export interface ActionLogPage {
+  items: UserActionLogItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  /** Staff view only: whose log this is. */
+  person?: { id: string; displayName: string };
+}
+
+export interface ActionLogQuery {
+  page?: number;
+  limit?: number;
+  action?: ActionType;
+  from?: string; // ISO instant, inclusive
+  to?: string; // ISO instant, inclusive
+}
+
+/** GET /admin/action-log/people?search=: the staff picker (no e-mail: a maintainer never sees one). */
+export interface ActionLogPerson {
+  id: string;
+  displayName: string;
+  slug: string;
+  role: UserRole;
+}
+export interface ActionLogPeopleResponse {
+  items: ActionLogPerson[];
+}

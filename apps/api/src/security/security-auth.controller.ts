@@ -11,12 +11,14 @@ import {
   NotFoundException,
   Post,
   Query,
+  Req,
   Res,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import type { AuthResponse, ConfirmEmailChangeResponse } from '@encre-et-plume/shared';
 import { AuthService } from '../auth/auth.service';
 import { RedisService } from '../redis/redis.service';
+import { ActionLogService, clientOf } from '../action-log/action-log.service';
 import { EmailChangeService } from './email-change.service';
 import { TwoFactorService } from './two-factor.service';
 import { ConfirmEmailChangeDto, TwoFactorVerifyDto } from './dto/security.dto';
@@ -35,6 +37,7 @@ export class SecurityAuthController {
     private readonly twoFactor: TwoFactorService,
     private readonly emailChange: EmailChangeService,
     private readonly redis: RedisService,
+    private readonly actionLog: ActionLogService, // AD-10
   ) {}
 
   /** POST /auth/2fa/verify — complete a 2FA challenge; sets the session cookie on success. */
@@ -42,12 +45,14 @@ export class SecurityAuthController {
   @HttpCode(200)
   async twoFactorVerify(
     @Body() dto: TwoFactorVerifyDto,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResponse> {
     const { accountId, rememberMe } = await this.twoFactor.verifyChallenge(dto.challengeToken, dto.code);
     const { account, token } = await this.authService.loginByAccountId(accountId, rememberMe);
     const maxAge = rememberMe ? 30 * 24 * 60 * 60 * 1000 : undefined;
     res.cookie(COOKIE_NAME, token, { ...SESSION_COOKIE_OPTS, ...(maxAge ? { maxAge } : {}) });
+    await this.actionLog.record({ actorId: account.id, action: 'login', ...clientOf(req) });
     return { account };
   }
 

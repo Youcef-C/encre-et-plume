@@ -1,7 +1,7 @@
 import { Module, OnModuleInit } from '@nestjs/common';
 import { QueueService } from '../queue/queue.service';
 import { CHAPTER_RELEASE_SWEEP_JOB } from '../projects/chapter-release';
-import { COMPACTION_JOB, CONTEST_RESULTS_SWEEP_JOB } from '../queue/processors/maintenance.processor';
+import { COMPACTION_JOB, CONTEST_RESULTS_SWEEP_JOB, SUPPORT_REPLY_SWEEP_JOB } from '../queue/processors/maintenance.processor';
 
 /**
  * F-25: no controllers, no providers — this module exists only to own the nightly `maintenance`
@@ -21,6 +21,7 @@ export class MaintenanceModule implements OnModuleInit {
       // any document no browser is compacting (crashed tab, closed laptop) into its ydocState.
       await this.queue.schedule('maintenance', COMPACTION_JOB, {}, { pattern: '*/10 * * * *' });
       await this.queue.schedule('maintenance', CONTEST_RESULTS_SWEEP_JOB, {}, { pattern: '*/10 * * * *' }); // PE-6
+      await this.queue.schedule('maintenance', SUPPORT_REPLY_SWEEP_JOB, {}, { pattern: '*/10 * * * *' }); // AD-14
       // CS-9 — releases scheduled chapters whose delayed job was lost.
       await this.queue.schedule('maintenance', CHAPTER_RELEASE_SWEEP_JOB, {}, { pattern: '* * * * *' });
     } catch {
