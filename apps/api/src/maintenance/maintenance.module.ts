@@ -2,6 +2,7 @@ import { Module, OnModuleInit } from '@nestjs/common';
 import { QueueService } from '../queue/queue.service';
 import { CHAPTER_RELEASE_SWEEP_JOB } from '../projects/chapter-release';
 import { COMPACTION_JOB, CONTEST_RESULTS_SWEEP_JOB, SUPPORT_REPLY_SWEEP_JOB } from '../queue/processors/maintenance.processor';
+import { ACTIVITY_DIGEST_JOB } from '../notifications/activity-digest';
 
 /**
  * F-25: no controllers, no providers — this module exists only to own the nightly `maintenance`
@@ -22,6 +23,8 @@ export class MaintenanceModule implements OnModuleInit {
       await this.queue.schedule('maintenance', COMPACTION_JOB, {}, { pattern: '*/10 * * * *' });
       await this.queue.schedule('maintenance', CONTEST_RESULTS_SWEEP_JOB, {}, { pattern: '*/10 * * * *' }); // PE-6
       await this.queue.schedule('maintenance', SUPPORT_REPLY_SWEEP_JOB, {}, { pattern: '*/10 * * * *' }); // AD-14
+      // F-16 — the weekly activity digest, Monday 07:00 UTC (08:00 or 09:00 in Paris): the week that ended at midnight.
+      await this.queue.schedule('maintenance', ACTIVITY_DIGEST_JOB, {}, { pattern: '0 7 * * 1' });
       // CS-9 — releases scheduled chapters whose delayed job was lost.
       await this.queue.schedule('maintenance', CHAPTER_RELEASE_SWEEP_JOB, {}, { pattern: '* * * * *' });
     } catch {

@@ -8,6 +8,7 @@ export type NotificationPrefType =
   | 'applications'
   | 'releases'     // F-16: new chapters of what the person follows
   | 'reactions'
+  | 'digest'       // F-16: the weekly activity digest (e-mail only)
   | 'account'      // mandatory (Compte & sécurité)
   | 'moderation';  // mandatory (Modération)
 
@@ -21,6 +22,8 @@ export interface NotificationTypeMeta {
   defaultEmail: boolean;
   /** Locked on both channels; never disableable. */
   mandatory: boolean;
+  /** F-16: an e-mail with no in-app counterpart (the digest): only the e-mail switch is shown. */
+  emailOnly?: boolean;
 }
 
 /** Ordered — drives the UI render order. Only categories with real meaning today. */
@@ -29,6 +32,7 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
   { type: 'applications', group: 'Demandes & candidatures', defaultInApp: true, defaultEmail: true, mandatory: false },
   { type: 'releases',     group: 'Nouveaux chapitres',      defaultInApp: true, defaultEmail: true, mandatory: false },
   { type: 'reactions',    group: 'Soutiens & réactions',    defaultInApp: true, defaultEmail: true, mandatory: false },
+  { type: 'digest',       group: "Résumé d'activité hebdomadaire", defaultInApp: false, defaultEmail: true, mandatory: false, emailOnly: true },
   { type: 'account',      group: 'Compte & sécurité',       defaultInApp: true, defaultEmail: true, mandatory: true  },
   { type: 'moderation',   group: 'Modération',              defaultInApp: true, defaultEmail: true, mandatory: true  },
 ];

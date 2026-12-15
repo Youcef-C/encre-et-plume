@@ -431,6 +431,24 @@ export function renderSupportReceivedEmail(params: Record<string, string>): { su
   };
 }
 
+/** F-16: the weekly digest (only unread notices that had no e-mail of their own). */
+export function renderActivityDigestEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre semaine sur Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `Voici ce qui vous attend sur Encre & Plume depuis la semaine dernière :`,
+      ``,
+      params['summary'] ?? '',
+      ``,
+      `Tout voir dans vos notifications : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -540,6 +558,9 @@ export function renderEmail(
       break;
     case 'support_received': // MR-1/MR-3
       raw = renderSupportReceivedEmail(params);
+      break;
+    case 'activity_digest': // F-16
+      raw = renderActivityDigestEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

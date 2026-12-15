@@ -316,3 +316,15 @@ describe('renderEmail — Engagement (opt-out via F-15)', () => {
     plain(`${don.subject}${sub.subject}`, `${don.text}${sub.text}`);
   });
 });
+
+describe('renderEmail — activity_digest (weekly, opt-out « Résumé d\'activité hebdomadaire »)', () => {
+  it('the lines of the week, the inbox link, the unsubscribe link', () => {
+    const { subject, text, html } = renderEmail('activity_digest', { displayName: 'Léa', summary: 'Messages : 3\nContrats : 1', url: 'https://web.test/notifications', unsubscribeUrl: 'https://web.test/desabonnement?token=t' });
+    expect(subject).toBe('Votre semaine sur Encre & Plume');
+    expect(text).toContain('Bonjour Léa,');
+    expect(text).toContain('Messages : 3\nContrats : 1');
+    expect(text).toContain('https://web.test/notifications');
+    expect(html).toContain('https://web.test/desabonnement?token=t');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+});

@@ -33,7 +33,8 @@ export type EmailTemplateKey =
   | 'application_received' // MC-5: someone applied to the person's call
   | 'invitation_received' // MC-3: someone proposes to collaborate
   | 'application_answered' // MC-6/MC-7: the call owner accepted or did not retain the person's application
-  | 'support_received'; // MR-1/MR-3: a new supporter or a donation
+  | 'support_received' // MR-1/MR-3: a new supporter or a donation
+  | 'activity_digest'; // F-16: the weekly summary of unread notices that have no e-mail of their own
 
 /**
  * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
@@ -76,6 +77,7 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   invitation_received: { key: 'invitation_received', group: 'engagement', mandatory: false, pref: 'applications' },
   application_answered: { key: 'application_answered', group: 'engagement', mandatory: false, pref: 'applications' },
   support_received: { key: 'support_received', group: 'engagement', mandatory: false, pref: 'reactions' },
+  activity_digest: { key: 'activity_digest', group: 'engagement', mandatory: false, pref: 'digest' },
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -247,6 +249,13 @@ export interface SupportReceivedEmailData {
   url: string;
 }
 
+/** F-16: `summary` is one « Libellé : n » line per category (newline-joined); `url` is the notifications inbox. */
+export interface ActivityDigestEmailData {
+  displayName: string;
+  summary: string;
+  url: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -281,4 +290,5 @@ export type EmailDataByTemplate = {
   invitation_received: InvitationReceivedEmailData; // MC-3
   application_answered: ApplicationAnsweredEmailData; // MC-6/MC-7
   support_received: SupportReceivedEmailData; // MR-1/MR-3
+  activity_digest: ActivityDigestEmailData; // F-16
 };

@@ -2,7 +2,7 @@
  * F-15 — Notification & e-mail preferences — Playwright e2e suite
  *
  * Covers:
- *   FE-1  /parametres renders the category matrix (F-16 added « Nouveaux chapitres ») with French group labels
+ *   FE-1  /parametres renders the category matrix (F-16 added « Nouveaux chapitres » and the e-mail-only digest) with French group labels
  *   FE-2  Mandatory rows ("Compte & sécurité", "Modération") show "Toujours envoyé", no switch
  *   FE-3  Toggle non-mandatory in-app switch → "Préférences enregistrées." toast; reload → persists
  *   FE-4  /desabonnement?token=… → success: "Vous ne recevrez plus ces e-mails." + link to /parametres
@@ -191,7 +191,7 @@ test('F15-E2E-1: /parametres renders the category matrix; mandatory rows show "T
 
   // One row (role="group", named by the category) per NOTIFICATION_TYPES entry
   const groups = section.getByRole('group');
-  await expect(groups).toHaveCount(6, { timeout: 8_000 });
+  await expect(groups).toHaveCount(7, { timeout: 8_000 });
 
   // Every French category label present
   const expectedLabels = [
@@ -199,6 +199,7 @@ test('F15-E2E-1: /parametres renders the category matrix; mandatory rows show "T
     'Demandes & candidatures',
     'Nouveaux chapitres', // F-16
     'Soutiens & réactions',
+    "Résumé d'activité hebdomadaire", // F-16 (e-mail only)
     'Compte & sécurité',
     'Modération',
   ];
@@ -218,6 +219,8 @@ test('F15-E2E-1: /parametres renders the category matrix; mandatory rows show "T
     const fieldset = section.getByRole('group', { name: nonMandatory });
     await expect(fieldset.getByRole('switch')).toHaveCount(2);
   }
+  // F-16: the weekly digest has no in-app side: the E-mail switch alone
+  await expect(section.getByRole('group', { name: "Résumé d'activité hebdomadaire" }).getByRole('switch')).toHaveCount(1);
 });
 
 // ── F15-E2E-2: Toggle → toast → reload → persists ────────────────────────────
