@@ -76,7 +76,20 @@ export interface AssetItem {
   /** CS-19 — set only on the answer to a version-creating call whose version landed as a PROPOSAL
    *  (the head did not move): « Version proposée : en attente de validation ». */
   proposedVersion?: number;
+  /** CS-19 Q3 (owner decision 2026-12-15) — planches this file was linked to by a member without « Fusion »:
+   *  PROPOSED links (the planche does not use the file yet) a Fusion holder integrates or rejects. Oldest first. */
+  proposedLinks?: AssetLinkProposalItem[];
 }
+
+export interface AssetLinkProposalItem {
+  pageId: string;
+  title: string; // the planche's title
+  authorId: string; // who proposed it (may withdraw it)
+  authorName: string;
+  createdAt: string; // ISO
+}
+// POST /assets/:id/links/:pageId/integrate → AssetItem (« Fusion »; 404 nothing proposed; no-op when already linked)
+// POST /assets/:id/links/:pageId/reject → AssetItem (« Fusion » or the proposer; 404 nothing proposed; 409 just went)
 
 export interface AssetListQuery {
   type?: AssetType;

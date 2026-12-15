@@ -2,7 +2,8 @@
 
 // CS-16 « Supprimer le projet »: leader-only card on INFOS. Two steps, both danger: the outline button
 // opens the dialog, whose solid button stays disabled until the exact title is typed. The project is
-// archived for PROJECT_DELETION_GRACE_DAYS days (restorable from « Mes projets »), then purged.
+// archived for PROJECT_DELETION_GRACE_DAYS days (listed under « Supprimés » in « Mes projets »), then purged.
+// No restore (owner decision 2026-12-15, « No restore for now »): nothing here promises one.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
@@ -34,7 +35,7 @@ export default function DeleteProject() {
           </Link>
         </div>
       ) : (
-        <div style={hintText}>Le projet reste restaurable pendant {PROJECT_DELETION_GRACE_DAYS} jours.</div>
+        <div style={hintText}>Le projet est supprimé définitivement après {PROJECT_DELETION_GRACE_DAYS} jours.</div>
       )}
       <button ref={triggerRef} type="button" className="ep-btn-danger-outline ep-infos-tap" disabled={online} onClick={() => setOpen(true)} style={{ fontSize: 12, padding: 9 }}>
         Supprimer le projet

@@ -9,15 +9,20 @@
 // The matrix shows the rights the SERVER enforces (CS-10), mapped onto the redesign's columns — see
 // RIGHTS below. Rows the redesign draws without a server gate (« Poser les bulles », « Publier un
 // chapitre ») are left out; « Revenus du projet » is MR-5's page, not drawn from here.
+// Induced deviation (owner decision 2026-12-15, Q2; the redesign draws no Fusion control): the « Droit
+// « Fusion » » card under the matrix, one OnBrandCheckbox per member. Whoever manages the group (owner, leaders,
+// co-leaders) grants or revokes it; leadership always holds it (checked, locked); nobody toggles their own. The
+// server enforces all of it.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { ApiError, GroupMemberDto, GroupMembersResponse, ProposalAnswer } from '@encre-et-plume/shared';
+import type { ApiError, GroupMemberDto, GroupMembersResponse, GroupPermission, ProposalAnswer } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { answerGroupProposal, getGroupMembers, updateRevenueSplit, withdrawGroupProposal } from '../../lib/api';
+import { answerGroupProposal, getGroupMembers, updateGroupMember, updateRevenueSplit, withdrawGroupProposal } from '../../lib/api';
 import ContextMenu, { MenuHead, MenuRow, type MenuPoint } from '../studio/ContextMenu';
 import { useStudioProject } from '../studio/StudioProject';
-import { MemberAvatar, PendingProposal, SplitHistory, roleLines } from '../studio/groupe-shared';
+import { MemberAvatar, PendingProposal, SplitHistory, isLead, roleLines } from '../studio/groupe-shared';
+import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import DroitsLicence from './DroitsLicence';
 import '../studio/groupe.css';
 
@@ -108,6 +113,8 @@ export default function GroupePermissionsClient() {
   const [answering, setAnswering] = useState(false);
   const [historyKey, setHistoryKey] = useState(0);
   const [menu, setMenu] = useState<{ member: GroupMemberDto; at: MenuPoint } | null>(null);
+  const [fusionBusy, setFusionBusy] = useState<string | null>(null);
+  const [fusionError, setFusionError] = useState<string | null>(null);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
   const focusId = useRef<string | null>(null);
 
@@ -222,6 +229,19 @@ export default function GroupePermissionsClient() {
     }
   };
 
+  const toggleFusion = async (m: GroupMemberDto, on: boolean) => {
+    setFusionBusy(m.id);
+    setFusionError(null);
+    const permissions: GroupPermission[] = on ? [...m.permissions, 'fusion'] : m.permissions.filter((p) => p !== 'fusion');
+    try {
+      setGroup(await updateGroupMember(m.id, { permissions }));
+    } catch (err) {
+      setFusionError((err as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.');
+    } finally {
+      setFusionBusy(null);
+    }
+  };
+
   let rowIndex = 0;
 
   return (
@@ -298,6 +318,40 @@ export default function GroupePermissionsClient() {
               <div style={{ flex: 1 }} />
               <span>La fondation est unique ; les responsables et co-responsables de groupe ont ses droits.</span>
             </div>
+          </section>
+
+          <section id="fusion" className="ep-groupe-card" aria-label="Droit « Fusion »" aria-busy={!!fusionBusy || undefined} style={{ padding: '16px 18px' }}>
+            <div className="ep-groupe-aside-title">Droit « Fusion »</div>
+            <p style={{ margin: '0 0 10px', fontSize: 12, lineHeight: 1.5, color: 'var(--muted)' }}>
+              Intégrer une version proposée, ou un fichier proposé pour une planche. Les responsables et co-responsables de groupe
+              l’ont toujours, et l’accordent ou le retirent aux autres membres.
+            </p>
+            {fusionError && (
+              <p role="alert" style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 700, color: 'var(--red-text)' }}>
+                {fusionError}
+              </p>
+            )}
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+              {group.members.map((m) => {
+                const always = isLead(m);
+                const editable = group.viewer.canManage && !always && m.accountId !== selfId;
+                return (
+                  <li key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 44, borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
+                    <MemberAvatar avatar={m.avatar} size={24} />
+                    <b style={{ fontSize: 13, flex: '1 1 140px', minWidth: 0, overflowWrap: 'anywhere' }}>{m.name}</b>
+                    {always && <span style={{ fontSize: 11, color: 'var(--muted2)' }}>toujours</span>}
+                    <OnBrandCheckbox
+                      label="Fusion"
+                      aria-label={`Fusion pour ${m.name}`}
+                      checked={m.effectivePermissions.includes('fusion')}
+                      disabled={!editable || fusionBusy !== null}
+                      onChange={(e) => void toggleFusion(m, e.target.checked)}
+                      style={{ minHeight: 44 }}
+                    />
+                  </li>
+                );
+              })}
+            </ul>
           </section>
 
           <section id="parts" className="ep-groupe-card" aria-label="Partage des revenus">

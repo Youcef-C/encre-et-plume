@@ -70,7 +70,7 @@ export async function releaseChapter(
     select: { id: true, workId: true, number: true, status: true, publishAt: true, notifyFollowers: true, announceDoneAt: true },
   });
   if (!chapter || chapter.publishAt > now) return false;
-  // CS-16: a soft-deleted project never publishes; its chapters stay scheduled (a restore releases them).
+  // CS-16: a soft-deleted project never publishes; its chapters stay scheduled until the purge.
   if (!(await prisma.project.findFirst({ where: { workId: chapter.workId, deletedAt: null }, select: { id: true } }))) return false;
 
   let online = chapter.status === 'published';

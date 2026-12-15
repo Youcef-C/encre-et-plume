@@ -8,6 +8,7 @@
  */
 import { test, expect, type Page } from '@playwright/test';
 import * as path from 'path';
+import { png } from './fixtures/png';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
@@ -17,6 +18,7 @@ const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const IMAGE_FIXTURE = path.join(__dirname, 'fixtures/avatar-50x50.jpg');
 const FICHIERS = `/projet/${SLUG}?tab=fichiers`;
 const PROPOSED = 'Version proposée : en attente de validation';
+const LINK_PROPOSED = 'Fichier proposé pour la planche : en attente de validation';
 
 async function login(page: Page, email: string) {
   await page.goto('/connexion');
@@ -152,3 +154,98 @@ test('CS19-E5: the editor says « Proposer », and the saved version waits; togg
   expect(await proposed.json()).toMatchObject({ currentVersion: 3, proposedVersion: 4 });
   await cCtx.close();
 });
+
+// Owner decision 2026-12-15 (Q2): the « Fusion » toggle on Rôles & droits. Ends with the right revoked again.
+test('CS19-E6: a leader grants and revokes « Fusion » per member; leadership is locked; the history says so', async ({ page }) => {
+  await login(page, OWNER_EMAIL);
+  const group = await (await page.request.get(`${API}/projects/${SLUG}/members`)).json();
+  const owner = group.members.find((m: { isOwner: boolean }) => m.isOwner) as { id: string; name: string };
+  const collab = group.members.find((m: { isOwner: boolean }) => !m.isOwner) as { id: string; name: string };
+
+  await page.goto(`/projet/${SLUG}/groupe`);
+  const card = page.getByRole('region', { name: 'Droit « Fusion »' });
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${owner.name}` })).toBeChecked();
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${owner.name}` })).toBeDisabled();
+  const box = card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` });
+  await expect(box).not.toBeChecked();
+  await box.check();
+  await expect(box).toBeChecked();
+
+  await page.goto(`/projet/${SLUG}?tab=groupe`);
+  const first = collab.name.trim().split(/\s+/)[0];
+  await expect(page.getByText(`a donné le droit « Fusion » à ${first}`)).toBeVisible();
+
+  await page.goto(`/projet/${SLUG}/groupe`);
+  await card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` }).uncheck();
+  await expect(card.getByRole('checkbox', { name: `Fusion pour ${collab.name}` })).not.toBeChecked();
+
+  // Nobody grants a right to themselves (server-side, not just the locked box).
+  expect((await page.request.patch(`${API}/members/${owner.id}`, { data: { permissions: ['ecriture', 'corrections', 'fusion'] } })).status()).toBe(403);
+});
+
+// Owner decision 2026-12-15 (Q3, Option A): a NEW file attached to a planche by a member without « Fusion » is a
+// proposed link: the planche keeps its file until a Fusion holder integrates it (or rejects it).
+test('CS19-E7: a new file for a planche without « Fusion » is a proposed link; integrate and reject it', async ({ page, browser }) => {
+  await login(page, OWNER_EMAIL);
+  const chapter = await (await page.request.post(`${API}/projects/${SLUG}/chapters`, { data: { title: 'Liens proposés' } })).json();
+  const planche = await (await page.request.post(`${API}/projects/${SLUG}/pages`, { data: { chapterId: chapter.id, title: 'Planche du lien' } })).json();
+  const FICHIERS_CH = `/projet/${SLUG}?tab=fichiers&ch=${chapter.number}`;
+  const onPlanche = async () =>
+    ((await (await page.request.get(`${API}/projects/${SLUG}/assets?pageId=${planche.id}`)).json()).items as { filename: string }[]).map((a) => a.filename).sort();
+  // A NEW file every time: when the planche already has an encrage, « Remplacer » (checked by default) is unchecked.
+  const importEncrage = async (p: Page, name: string, hasCurrent: boolean) => {
+    await p.getByRole('button', { name: '＋ Importer' }).click();
+    const dialog = p.getByRole('dialog', { name: 'Importer des fichiers' });
+    await dialog.getByLabel('Fichiers à importer').setInputFiles({ name, mimeType: 'image/png', buffer: png(1400, 1900) });
+    if (hasCurrent) await dialog.getByRole('checkbox', { name: /Remplacer la version courante/ }).uncheck();
+    await dialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+  };
+
+  // The leader's encrage is linked at once (Fusion holder, as today).
+  await page.goto(FICHIERS_CH);
+  await importEncrage(page, 'E7_encrage_lead.png', false);
+  expect(await onPlanche()).toEqual(['E7_encrage_lead.png']);
+
+  // The member imports a NEW encrage for the same planche: only proposed, the planche keeps the leader's file.
+  const cCtx = await browser.newContext();
+  const collab = await cCtx.newPage();
+  await login(collab, COLLAB_EMAIL);
+  await collab.goto(FICHIERS_CH);
+  await importEncrage(collab, 'E7_encrage_collab.png', true);
+  await expect(collab.getByRole('status').filter({ hasText: LINK_PROPOSED })).toBeVisible();
+  expect(await onPlanche()).toEqual(['E7_encrage_lead.png']);
+  const collabRow = collab.locator('[data-asset-card]', { hasText: 'E7_encrage_collab.png' });
+  await expect(collabRow.getByText('1 PROPOSITION')).toBeVisible();
+  const collabAsset = ((await (await collab.request.get(`${API}/projects/${SLUG}/assets?q=E7_encrage_collab`)).json()).items[0]) as { id: string };
+  expect((await collab.request.post(`${API}/assets/${collabAsset.id}/links/${planche.id}/integrate`)).status()).toBe(403);
+
+  // The leader integrates it from the file's history: now the planche uses it too.
+  await page.goto(FICHIERS_CH);
+  const row = page.locator('[data-asset-card]', { hasText: 'E7_encrage_collab.png' });
+  await row.getByRole('button', { name: /Actions pour/ }).click();
+  await page.getByRole('menuitem', { name: /Historique des versions/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Versions' });
+  await expect(dialog.getByText('Proposé pour Planche du lien')).toBeVisible();
+  await expect(dialog.getByText('En attente de fusion')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Intégrer le lien vers Planche du lien' }).click();
+  await expect(dialog.getByText('Proposé pour Planche du lien')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  expect(await onPlanche()).toEqual(['E7_encrage_collab.png', 'E7_encrage_lead.png']);
+
+  // Another proposal, rejected in two steps: the planche is unchanged, the file stays in Fichiers.
+  await collab.goto(FICHIERS_CH);
+  await importEncrage(collab, 'E7_encrage_rejet.png', true);
+  await cCtx.close();
+  await page.goto(FICHIERS_CH);
+  const rejected = page.locator('[data-asset-card]', { hasText: 'E7_encrage_rejet.png' });
+  await rejected.getByRole('button', { name: /Actions pour/ }).click();
+  await page.getByRole('menuitem', { name: /Historique des versions/ }).click();
+  await page.getByRole('dialog', { name: 'Versions' }).getByRole('button', { name: 'Rejeter le lien vers Planche du lien' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Rejeter', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Versions' }).getByText('Proposé pour Planche du lien')).toHaveCount(0);
+  expect(await onPlanche()).toEqual(['E7_encrage_collab.png', 'E7_encrage_lead.png']);
+  const left = (await (await page.request.get(`${API}/projects/${SLUG}/assets?q=E7_encrage_rejet`)).json()).items as unknown[];
+  expect(left).toHaveLength(1);
+});
+

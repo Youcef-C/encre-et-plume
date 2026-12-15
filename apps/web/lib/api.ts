@@ -747,11 +747,9 @@ export const updateProjectInfo = (
 // Studio 3A « Archiver » / « Restaurer » (leadership only, gated server-side).
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
-// CS-16 « Supprimer le projet » (soft delete, 30 days to restore) — leader-only, gated server-side.
+// CS-16 « Supprimer le projet » (soft delete, purged after 30 days, no restore) — leader-only, gated server-side.
 export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
   request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
-export const restoreDeletedProject = (slug: string): Promise<DeleteProjectResponse> =>
-  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}/restore`, { method: 'POST' });
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 
@@ -971,6 +969,14 @@ export const integrateAssetVersion = (assetId: string, version: number): Promise
 // CS-19: a « Fusion » holder rejects (or the proposer withdraws) a proposed version — row + file deleted.
 export const rejectAssetVersion = (assetId: string, version: number): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/versions/${version}/reject`, { method: 'POST' });
+
+// CS-19 Q3: a planche link proposed without « Fusion »: a Fusion holder integrates it (it becomes a real link)…
+export const integrateAssetLink = (assetId: string, pageId: string): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/links/${encodeURIComponent(pageId)}/integrate`, { method: 'POST' });
+
+// …or rejects it (the proposer may withdraw it); the file stays in Fichiers.
+export const rejectAssetLink = (assetId: string, pageId: string): Promise<AssetItem> =>
+  request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/links/${encodeURIComponent(pageId)}/reject`, { method: 'POST' });
 
 export const linkAssetToPage = (assetId: string, body: LinkAssetRequest): Promise<AssetItem> =>
   request<AssetItem>(`/assets/${encodeURIComponent(assetId)}/link`, {

@@ -369,7 +369,7 @@ export class ProjectsService {
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
         where: deleted
-          ? // CS-16: the soft-deleted projects the caller can restore (owner, leader or co-leader); members see them gone.
+          ? // CS-16: the soft-deleted projects the caller leads (owner, leader or co-leader), until the purge; members see them gone.
             {
               deletedAt: { not: null },
               OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: { in: ['leader', 'coleader'] } } } } }],

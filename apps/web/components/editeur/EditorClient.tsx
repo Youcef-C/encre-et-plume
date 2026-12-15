@@ -33,7 +33,7 @@ import {
 import { useSession } from '../../lib/session';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
-import { PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { LINK_PROPOSED_NOTICE, PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
 import { plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
@@ -1372,7 +1372,9 @@ function MoreMenu({
     try {
       const mediaId = await uploadAssetFile(file);
       const created = await api.createProjectAsset(slug, { mediaId, filename: file.name, type: 'scenario' });
-      await api.linkAssetToPage(created.id, { pageId });
+      const linked = await api.linkAssetToPage(created.id, { pageId });
+      // CS-19 Q3: without « Fusion » the planche keeps its scenario until a Fusion holder integrates the link.
+      if (linked.proposedLinks?.some((l) => l.pageId === pageId)) onToast(LINK_PROPOSED_NOTICE);
       close();
       router.push(`/projet/${slug}/editeur/${pageId}?asset=${encodeURIComponent(created.id)}`);
     } catch (err) {

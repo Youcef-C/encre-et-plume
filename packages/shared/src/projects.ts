@@ -75,10 +75,10 @@ export interface MyProjectItem extends ProjectSummary {
   canWrite?: boolean; // « Écriture » → Renommer
 }
 
-/** CS-16: a deleted project is restorable for this long, then the maintenance sweep purges it. */
+/** CS-16: a deleted project waits this long (out of every list but its leaders' « Supprimés »), then the maintenance sweep purges it. No restore (owner, 2026-12-15). */
 export const PROJECT_DELETION_GRACE_DAYS = 30;
 
-/** DELETE /projects/:slug and POST /projects/:slug/restore (CS-16). `deletedAt` is null after a restore. */
+/** DELETE /projects/:slug (CS-16). */
 export interface DeleteProjectResponse {
   deletedAt: string | null;
   purgeAt: string | null;

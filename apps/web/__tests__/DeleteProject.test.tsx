@@ -68,6 +68,15 @@ describe('CS-16 DeleteProject', () => {
     expect(h.push).not.toHaveBeenCalled();
   });
 
+  // Owner decision 2026-12-15 (Q1): « No restore for now ». Nothing on the card or in the dialog promises one.
+  it('promises no restore: the card and the dialog give the purge delay only', async () => {
+    const user = mount();
+    expect(document.body.textContent).not.toMatch(/restaur/i);
+    expect(screen.getByText(/supprimé définitivement après 30 jours/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Supprimer le projet' }));
+    expect(document.body.textContent).not.toMatch(/restaur/i);
+  });
+
   it('is blocked up front while a chapter is published or scheduled, and points to where to unpublish it', () => {
     mount({ chapters: [{ status: 'published', number: 3 } as never] });
     expect(screen.getByText(/Dépubliez d’abord les chapitres publiés/)).toBeInTheDocument();

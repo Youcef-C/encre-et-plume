@@ -127,8 +127,15 @@ vi.mock('../lib/api', async (importOriginal) => {
     updatePage: vi.fn(),
     autosaveChapterScenario: vi.fn(),
     addChapterScenarioComment: vi.fn(),
+    createProjectAsset: vi.fn(),
+    linkAssetToPage: vi.fn(),
   };
 });
+// CS-19 Q3 import test: the presigned upload itself is covered by assetUpload's own spec.
+vi.mock('../lib/assetUpload', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/assetUpload')>()),
+  uploadAssetFile: vi.fn().mockResolvedValue('m9'),
+}));
 
 import * as api from '../lib/api';
 import EditorClient, { EditorLoaded } from '../components/editeur/EditorClient';
@@ -1296,4 +1303,22 @@ describe('EditorClient (Éditeur shell)', () => {
     });
   });
 
+});
+
+// Owner decision 2026-12-15 (Q3): a scenario file imported in the editor without « Fusion » is only proposed for
+// the planche: the editor says so (the planche keeps its scenario until a Fusion holder integrates the link).
+describe('EditorClient import (CS-19 Q3)', () => {
+  it('says the file waits for validation when its planche link is only proposed', async () => {
+    vi.mocked(api.createProjectAsset).mockResolvedValue({ id: 'new', filename: 'brouillon.txt' } as never);
+    vi.mocked(api.linkAssetToPage).mockResolvedValue({
+      id: 'new',
+      filename: 'brouillon.txt',
+      proposedLinks: [{ pageId: 'pg1', title: 'Planche 1', authorId: 'me', authorName: 'Moi', createdAt: '2026-12-15T09:00:00.000Z' }],
+    } as never);
+    await renderEditor(makeDoc());
+    const input = document.querySelector<HTMLInputElement>('input[type="file"][accept=".txt,.docx"]')!;
+    fireEvent.change(input, { target: { files: [new File(['Rin'], 'brouillon.txt', { type: 'text/plain' })] } });
+    await waitFor(() => expect(api.linkAssetToPage).toHaveBeenCalledWith('new', { pageId: 'pg1' }));
+    expect(await screen.findByText('Fichier proposé pour la planche : en attente de validation')).toBeInTheDocument();
+  });
 });

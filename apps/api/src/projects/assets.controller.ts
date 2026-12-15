@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   AssetHistoryResponse,
   AssetItem,
@@ -126,6 +126,20 @@ export class AssetRootController {
   @Post(':id/link')
   link(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: LinkAssetDto): Promise<AssetItem> {
     return this.assets.linkToPage(req.accountId, id, dto);
+  }
+
+  /** CS-19 Q3 — a « Fusion » holder integrates a planche link proposed without the right (it becomes a real link). */
+  @Post(':id/links/:pageId/integrate')
+  @HttpCode(200)
+  integrateLink(@Req() req: AuthRequest, @Param('id') id: string, @Param('pageId', ParseUUIDPipe) pageId: string): Promise<AssetItem> {
+    return this.assets.integrateLink(req.accountId, id, pageId);
+  }
+
+  /** CS-19 Q3 — a « Fusion » holder (or the proposer) rejects a proposed planche link; the file stays. */
+  @Post(':id/links/:pageId/reject')
+  @HttpCode(200)
+  rejectLink(@Req() req: AuthRequest, @Param('id') id: string, @Param('pageId', ParseUUIDPipe) pageId: string): Promise<AssetItem> {
+    return this.assets.rejectLink(req.accountId, id, pageId);
   }
 
   @Delete(':id/link')

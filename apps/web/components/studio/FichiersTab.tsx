@@ -26,7 +26,6 @@ import Parts from '../Parts';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import AssetPreviewOverlay from '../projet/AssetPreviewOverlay';
 import AssetVersionsModal from '../projet/AssetVersionsModal';
-import { PROPOSED_NOTICE } from '../../lib/assetUpload';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import FichiersImport from './FichiersImport';
 import { Splitter, usePanelSize } from './Resizable';
@@ -97,6 +96,12 @@ export default function FichiersTab() {
   const plancheOf = (links: { id: string }[]) => {
     const nos = links.map((l) => plancheNo.get(l.id)).filter((n): n is string => !!n);
     return nos.length === 0 ? '–' : nos.length === 1 ? nos[0]! : `${nos[0]} +${nos.length - 1}`;
+  };
+  // CS-19 Q3: a file only PROPOSED for a planche names it, marked as proposed, until a Fusion holder integrates it.
+  const plancheCell = (a: AssetItem) => {
+    if (a.linkedPages.length > 0 || !a.proposedLinks?.length) return plancheOf(a.linkedPages);
+    const proposed = plancheOf(a.proposedLinks.map((l) => ({ id: l.pageId })));
+    return proposed === '–' ? proposed : `${proposed} (proposée)`;
   };
 
   async function confirmDelete() {
@@ -216,23 +221,25 @@ export default function FichiersTab() {
             <>
               <Group label={<Parts items={['Version courante', plural(list!.total)]} />} hint="Ce que le chapitre utilise aujourd’hui" />
               {list!.items.length === 0 && <div style={emptyCell}>{kind ? 'Aucun fichier de ce type.' : chapter ? 'Aucun fichier pour ce chapitre.' : 'Aucun fichier dans ce projet.'}</div>}
-              {list!.items.map((a) => (
+              {list!.items.map((a) => {
+                // CS-19 — versions and (Q3) planche links proposed without « Fusion », waiting to be integrated.
+                const pending = (a.pendingCount ?? 0) + (a.proposedLinks?.length ?? 0);
+                return (
                 <div
                   key={a.id}
                   role="row"
                   data-asset-card
                   className="ep-fichiers-row"
-                  data-hl={!!a.openNoteCount || !!a.frozen || !!a.pendingCount}
+                  data-hl={!!a.openNoteCount || !!a.frozen || !!pending}
                 >
                   <Name thumb={a.thumbnailUrl} filename={a.filename} version={a.currentVersion}>
                     {!!a.openNoteCount && <Tag>{a.openNoteCount} {a.openNoteCount > 1 ? 'NOTES' : 'NOTE'}</Tag>}
                     {a.frozen && <Tag>FIGÉ</Tag>}
-                    {/* CS-19 — versions proposed without « Fusion », waiting to be integrated. */}
-                    {!!a.pendingCount && <Tag>{a.pendingCount} {a.pendingCount > 1 ? 'PROPOSITIONS' : 'PROPOSITION'}</Tag>}
+                    {!!pending && <Tag>{pending} {pending > 1 ? 'PROPOSITIONS' : 'PROPOSITION'}</Tag>}
                   </Name>
                   <Meta
                     type={kindLabel(a.kind, a.type)}
-                    planche={plancheOf(a.linkedPages)}
+                    planche={plancheCell(a)}
                     by={a.uploadedBy ?? '–'}
                     when={relativeTime(a.updatedAt)}
                     size={formatBytes(a.size)}
@@ -253,7 +260,8 @@ export default function FichiersTab() {
                           >
                             Historique des versions
                           </MenuItem>
-                          {canWrite && (
+                          {/* CS-19 Q3: a file a planche uses is taken off it by a delete: « Fusion » (server-enforced). */}
+                          {canWrite && (canMerge || a.linkedPages.length === 0) && (
                             <MenuItem
                               accent
                               onClick={() => {
@@ -271,7 +279,8 @@ export default function FichiersTab() {
                     </OverflowMenu>
                   </span>
                 </div>
-              ))}
+                );
+              })}
               <Pager page={list!.page} totalPages={list!.totalPages} onPage={setPage} label="fichiers courants" />
 
               <Group label={<Parts items={['Versions précédentes', plural(history!.total)]} />} hint="Conservées 90 jours, restaurables" />
@@ -337,8 +346,8 @@ export default function FichiersTab() {
           chapter={chapter}
           chapterPages={chapterPages}
           meId={account?.id ?? null}
-          onImported={(proposed) => {
-            if (proposed) setNotice(PROPOSED_NOTICE); // one proposed file in the batch is enough
+          onImported={(proposedNotice) => {
+            if (proposedNotice) setNotice(proposedNotice); // one proposed file in the batch is enough
             refresh();
           }}
           onClose={() => setImportOpen(false)}

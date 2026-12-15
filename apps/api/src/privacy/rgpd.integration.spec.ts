@@ -698,7 +698,7 @@ describe('MR-6 × F-14: money owed to the erased person (real Postgres)', () => 
 
 describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on, and stays manageable (real Postgres)', () => {
   const g: Record<string, string> = {};
-  const members = () => new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
+  const members = () => new MembersService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never);
   const total = async () => (await prisma.workCreator.findMany({ where: { workId: g.work, retiredAt: null }, select: { sharePct: true } })).reduce((s, r) => s + r.sharePct, 0);
 
   afterAll(async () => {
@@ -806,7 +806,7 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
       },
     });
     const row = await prisma.workCreator.findFirstOrThrow({ where: { workId: work.id, accountId: leaver.id } });
-    const leaving = new MembersService(gated as never, { create: jest.fn().mockResolvedValue(null) } as never).revokeMember(leaver.id, row.id);
+    const leaving = new MembersService(gated as never, { create: jest.fn().mockResolvedValue(null) } as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never).revokeMember(leaver.id, row.id);
     await atGate;
     await prisma.account.update({ where: { id: owner.id }, data: { deletedAt: new Date() } });
     await eraserWith({ enqueue: jest.fn().mockResolvedValue(undefined) }).process({ accountId: owner.id }, {} as never);
