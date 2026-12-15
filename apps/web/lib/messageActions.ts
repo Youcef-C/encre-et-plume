@@ -2,8 +2,11 @@
 
 // MC-15 — the two behaviours every message surface shares, defined once so the widget, the salon
 // dock and the project Discussion cannot drift: the optimistic like toggle and the jump-to-original.
-import { useCallback } from 'react';
+import { useCallback, type CSSProperties } from 'react';
 import { likeMessage, unlikeMessage } from './api';
+
+/** MC-10 × AD-5: the bubble of a message the editorial staff removed, the same on every message surface. */
+export const REMOVED_BUBBLE_STYLE: CSSProperties = { color: 'var(--muted)', fontStyle: 'italic', border: '1px dashed var(--line)', borderRadius: 11 };
 
 /** The like fields any surface's message row carries (MessageDto and SalonMessageDto both do). */
 export interface LikeableMessage {

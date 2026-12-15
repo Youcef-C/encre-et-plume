@@ -38,7 +38,7 @@ import {
   editMessage,
   deleteMessage,
 } from '../../lib/api';
-import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
+import { isPlainBubbleTarget, jumpToMessage, useLikeToggle, REMOVED_BUBBLE_STYLE } from '../../lib/messageActions';
 import { useReport } from '../../lib/useReport';
 import { isCreatePath, isStudioPath } from '../../lib/studio';
 import { MailIcon, XIcon, ChevronLeftIcon, PlusIcon, GearIcon } from '../icons';
@@ -758,7 +758,7 @@ function MessageBubble({
                 padding: '9px 11px',
                 overflowWrap: 'anywhere',
                 ...(removed
-                  ? { color: 'var(--muted)', fontStyle: 'italic', border: '1px dashed var(--line)', borderRadius: 11 }
+                  ? REMOVED_BUBBLE_STYLE
                   : mine
                     ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
                     : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),

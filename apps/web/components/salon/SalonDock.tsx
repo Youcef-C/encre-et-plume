@@ -24,7 +24,7 @@ import * as api from '../../lib/api';
 import { useInfiniteScroll } from '../../lib/useInfiniteScroll';
 import { useSession } from '../../lib/session';
 import { useMessaging } from '../../lib/messaging';
-import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
+import { isPlainBubbleTarget, jumpToMessage, REMOVED_BUBBLE_STYLE, useLikeToggle } from '../../lib/messageActions';
 import { CaretDownIcon, CupIcon } from '../icons';
 import MessageActions from '../messaging/MessageActions';
 import MessageLikeToggle from '../messaging/MessageLikeToggle';
@@ -705,6 +705,9 @@ export default function SalonDock() {
                 // R2-A / D-7 (user-approved, 2026-08-02): own messages align RIGHT with the ink fill,
                 // like the MC-9 widget — the redesign draws the room the same way (« Vous » above).
                 const mine = m.senderId === myId;
+                // MC-10 × AD-5: removed by the editorial staff: the tombstone only, nothing to act on.
+                const removed = !!m.removed;
+                const live = !m.pending && !m.failed && !removed;
                 return (
                 <div
                   key={m.id}
@@ -712,7 +715,7 @@ export default function SalonDock() {
                   data-message-id={m.id}
                   data-mine={mine ? 'true' : 'false'}
                   onDoubleClick={(e) => {
-                    if (!m.pending && !m.failed && isPlainBubbleTarget(e.target)) void toggleLike(m);
+                    if (live && isPlainBubbleTarget(e.target)) void toggleLike(m);
                   }}
                   style={{
                     display: 'flex',
@@ -744,7 +747,7 @@ export default function SalonDock() {
                       minWidth: 0,
                     }}
                   >
-                    {!m.pending && !m.failed && (
+                    {live && (
                       // The salon room is public: Répondre, Copier and J'aime only. canEdit/canDelete
                       // are false BECAUSE the server refuses both here (403) — the omission is the UI
                       // agreeing with the gate, never the gate itself.
@@ -773,15 +776,17 @@ export default function SalonDock() {
                         lineHeight: 1.45,
                         padding: '9px 11px',
                         overflowWrap: 'anywhere',
-                        ...(mine
-                          ? { background: 'var(--ink)', color: 'var(--paper)', border: '1px solid var(--ink)', borderRadius: '11px 11px 3px 11px' }
-                          : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
+                        ...(removed
+                          ? REMOVED_BUBBLE_STYLE
+                          : mine
+                            ? { background: 'var(--ink)', color: 'var(--paper)', border: '1px solid var(--ink)', borderRadius: '11px 11px 3px 11px' }
+                            : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
                       }}
                     >
                       {m.body}
                     </div>
                   </div>
-                  {!m.pending && !m.failed && (
+                  {live && (
                     <MessageLikeToggle
                       messageId={m.id}
                       liked={m.likedByMe}
