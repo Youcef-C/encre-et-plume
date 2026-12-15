@@ -217,6 +217,7 @@ model Account {
   pagesCreated               Page[]                      @relation("PageAuthor") // CS-10: kanban cards this account created (delete gate)
   pageComments               PageComment[]               @relation("PageCommentAuthor") // CS-2: card comments this account authored
   assetVersions              AssetVersion[]              @relation("AssetVersionAuthor") // CS-3: asset versions this account uploaded
+  assetLinkProposals         AssetLinkProposal[]         @relation("AssetLinkProposalAuthor") // CS-19 Q3: planche links this account proposed
   scenarioComments           ScenarioComment[]           @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
   corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
   correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
@@ -1575,6 +1576,7 @@ model Page {
   checklistItems      PageChecklistItem[] // CS-2 card-modal: checklist rows
   comments            PageComment[] // CS-2 card-modal: comments
   assetLinks          AssetPageLink[] // CS-3 assets linked to this card (2026-07-14 many-to-many join)
+  assetLinkProposals  AssetLinkProposal[] // CS-19 Q3: files proposed for this card, waiting for a « Fusion » holder
   corrections         Correction[] // CS-5 review corrections filed against this card
   // CS-20 — the scenario version this card was handed off against. Nullable: pre-CS-20 cards have no
   // pin and must not be back-filled with a guess. SetNull so deleting the asset drops the pin cleanly.
@@ -1682,6 +1684,7 @@ model Asset {
   updatedAt          DateTime          @updatedAt
   versions           AssetVersion[]
   pageLinks          AssetPageLink[] // CS-3 cards this asset is linked to (2026-07-14; scenario/texte/ref = many, dessin/page = one)
+  linkProposals      AssetLinkProposal[] // CS-19 Q3: cards it is PROPOSED for (not linked until a « Fusion » holder integrates)
   scenarioDoc        ScenarioDocument? // CS-4: the editor working draft backed by this scenario asset (1:1)
   corrections        Correction[] // CS-5 review corrections filed against this file
   handoffPinnedPages Page[]            @relation("PageHandoffPin") // CS-20 back-relation
@@ -1714,6 +1717,26 @@ model AssetPageLink {
 
   @@id([assetId, pageId])
   @@index([pageId])
+}
+
+// CS-19, owner decision 2026-12-15 (Q3): a file linked to a card by a member WITHOUT « Fusion » is a PROPOSED link.
+// It lives here, never in AssetPageLink, so every reader of a card's files (board, art, editor, export, publish)
+// keeps seeing what the card uses until a Fusion holder integrates it (it becomes an AssetPageLink) or rejects it
+// (the row goes; the file stays in Fichiers). `type` = the link's requested re-type, applied on integration.
+model AssetLinkProposal {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  assetId      String     @db.Uuid
+  asset        Asset      @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  pageId       String     @db.Uuid
+  page         Page       @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  type         AssetType?
+  proposedById String     @db.Uuid
+  proposedBy   Account    @relation("AssetLinkProposalAuthor", fields: [proposedById], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([assetId, pageId]) // one pending proposal per file and card; also the assetId index
+  @@index([pageId])
+  @@index([proposedById])
 }
 
 enum AssetVersionStatus {

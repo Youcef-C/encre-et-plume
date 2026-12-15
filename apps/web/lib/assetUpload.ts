@@ -14,6 +14,8 @@ import { requestUpload, finalizeMedia, getMedia } from './api';
 
 /** CS-19 — what a version saved without « Fusion » says: it landed as a proposal, the head did not move. */
 export const PROPOSED_NOTICE = 'Version proposée : en attente de validation';
+/** CS-19 Q3 — a file attached to a planche without « Fusion »: the planche keeps its file until it is integrated. */
+export const LINK_PROPOSED_NOTICE = 'Fichier proposé pour la planche : en attente de validation';
 
 const ALLOWED = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXTS = new Set<string>(DRAWING_SOURCE_EXTENSIONS);

@@ -64,9 +64,13 @@ const ASSET_PAGE_LINKS_INCLUDE = {
 } as const;
 
 /** Everything `toAssetItem` reads: links + Studio 5A « N NOTES » (open corrections) + « FIGÉ » (CS-20 pins)
- *  + CS-19 proposals waiting for a « Fusion » holder. */
+ *  + CS-19 proposals waiting for a « Fusion » holder (versions, and Q3 planche links). */
 const ASSET_ITEM_INCLUDE = {
   ...ASSET_PAGE_LINKS_INCLUDE,
+  linkProposals: {
+    select: { pageId: true, proposedById: true, createdAt: true, page: { select: { title: true } }, proposedBy: { select: { displayName: true } } },
+    orderBy: { createdAt: 'asc' as const },
+  },
   corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true } },
   handoffPinnedPages: { select: { drawnAgainstVersion: true }, distinct: ['drawnAgainstVersion' as const] },
   _count: { select: { versions: { where: { status: 'proposee' as const } } } },
@@ -78,7 +82,9 @@ const chapterScope = (chapterId: string) => ({
   OR: [
     { chapterId },
     { pageLinks: { some: { page: { chapterId } } } },
-    { chapterId: null, pageLinks: { none: {} } },
+    // CS-19 Q3: a file only PROPOSED for one of its planches shows there, not in every chapter.
+    { linkProposals: { some: { page: { chapterId } } } },
+    { chapterId: null, pageLinks: { none: {} }, linkProposals: { none: {} } },
   ],
 });
 
@@ -163,9 +169,11 @@ export class AssetsService {
       });
       return asset as { id: string };
     });
-    // The planche link reuses the CS-3 link path (linkedFileIds + file-tag chips stay in step).
-    const item = pageId ? await this.linkToPage(accountId, created.id, { pageId }) : await this.getAssetItem(created.id);
-    if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouveau fichier : ${filename}`);
+    // The planche link reuses the CS-3 link path (linkedFileIds + file-tag chips stay in step). Without « Fusion »
+    // it is only PROPOSED (CS-19 Q3), and the proposal's notice is the one « Prévenir le groupe » sends.
+    const proposing = !!pageId && !hasGroupPermission(project, accountId, 'fusion');
+    const item = pageId ? await this.linkToPage(accountId, created.id, { pageId }, !!body.notifyGroup) : await this.getAssetItem(created.id);
+    if (body.notifyGroup && !proposing) await this.notifyGroup(project, accountId, `Nouveau fichier : ${filename}`);
     return item;
   }
 
@@ -436,67 +444,155 @@ export class AssetsService {
   }
 
   // ── link asset → card (2026-07-14: scenario/texte/ref = many cards; dessin/page = one; B8 re-type) ──
-  async linkToPage(accountId: string, assetId: string, body: LinkAssetRequest): Promise<AssetItem> {
+  // CS-19 Q3 (owner decision 2026-12-15): without « Fusion » the link is only PROPOSED (proposeLink).
+  async linkToPage(accountId: string, assetId: string, body: LinkAssetRequest, notifyGroup = false): Promise<AssetItem> {
     // CS-10 B-4 follow-up N2: this mutates the asset (`nextType` re-types it) and its page links, so it
     // is a write. Left membership-only, a member without « Écriture » could re-type the scenario asset
     // out of `resolveEditorAsset`'s range and strand the editor into materializing a duplicate.
     const asset = await this.loadWritableAsset(accountId, assetId);
-    const page = await this.prisma.page.findUnique({
-      where: { id: body.pageId },
-      select: { id: true, projectId: true, linkedFileIds: true, fileTags: true },
-    });
-    if (!page || page.projectId !== asset.projectId) throw new BadRequestException('Carte invalide');
+    const page = await this.loadLinkTarget(asset.projectId, body.pageId);
+    if (!hasGroupPermission(asset.project, accountId, 'fusion')) return this.proposeLink(accountId, asset, page, body.type, notifyGroup);
+    await this.prisma.$transaction((tx) => this.writeLink(tx, asset, page, body.type));
+    return this.getAssetItem(assetId);
+  }
 
+  private async loadLinkTarget(projectId: string, pageId: string) {
+    const page = await this.prisma.page.findUnique({
+      where: { id: pageId },
+      select: { id: true, projectId: true, title: true, linkedFileIds: true, fileTags: true },
+    });
+    if (!page || page.projectId !== projectId) throw new BadRequestException('Carte invalide');
+    return page;
+  }
+
+  /** The link write itself (a Fusion holder's link, or an integrated proposal), inside the caller's transaction. */
+  private async writeLink(
+    tx: Prisma.TransactionClient,
+    asset: { id: string; type: AssetType; pageLinks: { pageId: string }[] },
+    page: { id: string; linkedFileIds: string[]; fileTags: string[] },
+    type?: AssetType,
+  ): Promise<void> {
+    const assetId = asset.id;
     const oldType = asset.type;
-    const nextType = body.type ?? oldType; // B8: section-scoped link re-types the asset
+    const nextType = type ?? oldType; // B8: section-scoped link re-types the asset
     // Cardinality is decided on the POST-re-type type: dessin/page always replace all other links
     // ("re-link replaces"), scenario/texte/ref add (idempotent). D-ML1: no rejection path.
     const isSingleCard = !MULTI_LINK_SET.has(nextType);
-    const alreadyLinkedHere = asset.pageLinks.some((l) => l.pageId === body.pageId);
-    const otherPageIds = asset.pageLinks.filter((l) => l.pageId !== body.pageId).map((l) => l.pageId);
+    const alreadyLinkedHere = asset.pageLinks.some((l) => l.pageId === page.id);
+    const otherPageIds = asset.pageLinks.filter((l) => l.pageId !== page.id).map((l) => l.pageId);
     const keptOtherPageIds = isSingleCard ? [] : otherPageIds;
 
-    await this.prisma.$transaction(async (tx) => {
-      // Re-type FIRST, so type-based prune counts already reflect the new type on every touched card.
-      if (nextType !== oldType) {
-        await tx.asset.update({ where: { id: assetId }, data: { type: nextType } });
-      }
+    // Re-type FIRST, so type-based prune counts already reflect the new type on every touched card.
+    if (nextType !== oldType) {
+      await tx.asset.update({ where: { id: assetId }, data: { type: nextType } });
+    }
 
-      // Single-card types replace: drop every other link, pruning each old card by the OLD type.
-      if (isSingleCard) {
-        for (const otherId of otherPageIds) {
-          await tx.assetPageLink.delete({ where: { assetId_pageId: { assetId, pageId: otherId } } });
-          await this.detachFromPage(tx, otherId, assetId, oldType);
-        }
+    // Single-card types replace: drop every other link, pruning each old card by the OLD type.
+    if (isSingleCard) {
+      for (const otherId of otherPageIds) {
+        await tx.assetPageLink.delete({ where: { assetId_pageId: { assetId, pageId: otherId } } });
+        await this.detachFromPage(tx, otherId, assetId, oldType);
       }
+    }
 
-      // Add this card's link (idempotent — same-page re-link is a no-op via skipDuplicates).
-      await tx.assetPageLink.createMany({ data: [{ assetId, pageId: body.pageId }], skipDuplicates: true });
+    // Add this card's link (idempotent — same-page re-link is a no-op via skipDuplicates).
+    await tx.assetPageLink.createMany({ data: [{ assetId, pageId: page.id }], skipDuplicates: true });
 
-      // Target-card fileTags: on same-page re-classification prune the old chip; then add the new chip.
-      let fileTags = page.fileTags;
-      if (alreadyLinkedHere && nextType !== oldType && PAGE_TAG_SET.has(oldType) && fileTags.includes(oldType)) {
-        // asset.type is now nextType → this count only sees OTHER linked assets of the old type.
-        const stillJustified = await tx.asset.count({ where: { id: { in: page.linkedFileIds }, type: oldType } });
-        if (stillJustified === 0) fileTags = fileTags.filter((t) => t !== oldType);
+    // Target-card fileTags: on same-page re-classification prune the old chip; then add the new chip.
+    let fileTags = page.fileTags;
+    if (alreadyLinkedHere && nextType !== oldType && PAGE_TAG_SET.has(oldType) && fileTags.includes(oldType)) {
+      // asset.type is now nextType → this count only sees OTHER linked assets of the old type.
+      const stillJustified = await tx.asset.count({ where: { id: { in: page.linkedFileIds }, type: oldType } });
+      if (stillJustified === 0) fileTags = fileTags.filter((t) => t !== oldType);
+    }
+    if (PAGE_TAG_SET.has(nextType) && !fileTags.includes(nextType)) {
+      fileTags = [...fileTags, nextType];
+    }
+
+    const linkedFileIds = page.linkedFileIds.includes(assetId) ? page.linkedFileIds : [...page.linkedFileIds, assetId];
+    const data: Record<string, unknown> = { linkedFileIds };
+    if (fileTags !== page.fileTags) data.fileTags = fileTags;
+    await tx.page.update({ where: { id: page.id }, data });
+
+    // Re-type ripple (A6): the asset's stored type changed for EVERY card it stays linked to, so
+    // reconcile chips on the OTHER still-linked cards (shared types keep them).
+    if (nextType !== oldType) {
+      for (const otherId of keptOtherPageIds) {
+        await this.reconcileRetypeTags(tx, otherId, assetId, oldType, nextType);
       }
-      if (PAGE_TAG_SET.has(nextType) && !fileTags.includes(nextType)) {
-        fileTags = [...fileTags, nextType];
-      }
+    }
+    // A direct link settles a pending proposal for the same card (CS-19 Q3).
+    await tx.assetLinkProposal.deleteMany({ where: { assetId, pageId: page.id } });
+  }
 
-      const linkedFileIds = page.linkedFileIds.includes(assetId) ? page.linkedFileIds : [...page.linkedFileIds, assetId];
-      const data: Record<string, unknown> = { linkedFileIds };
-      if (fileTags !== page.fileTags) data.fileTags = fileTags;
-      await tx.page.update({ where: { id: body.pageId }, data });
-
-      // Re-type ripple (A6): the asset's stored type changed for EVERY card it stays linked to, so
-      // reconcile chips on the OTHER still-linked cards (shared types keep them).
-      if (nextType !== oldType) {
-        for (const otherId of keptOtherPageIds) {
-          await this.reconcileRetypeTags(tx, otherId, assetId, oldType, nextType);
-        }
-      }
+  /**
+   * CS-19 Q3 (owner decision 2026-12-15, Option A): a member without « Fusion » attaching a file to a card (« ＋ Importer »
+   * for a planche, or any link / re-link) does not change what the card uses. The link waits in AssetLinkProposal for a
+   * Fusion holder's « Intégrer » or « Rejeter », like a proposed version. Re-linking a file to a card it is already on,
+   * with the same type, changes nothing and proposes nothing.
+   */
+  private async proposeLink(
+    accountId: string,
+    asset: { id: string; type: AssetType; filename: string; projectId: string; pageLinks: { pageId: string }[]; project: ProjectWithCreators },
+    page: { id: string; title: string },
+    type: AssetType | undefined,
+    notifyGroup: boolean,
+  ): Promise<AssetItem> {
+    if (asset.pageLinks.some((l) => l.pageId === page.id) && (type ?? asset.type) === asset.type) return this.getAssetItem(asset.id);
+    await this.prisma.assetLinkProposal.upsert({
+      where: { assetId_pageId: { assetId: asset.id, pageId: page.id } },
+      create: { assetId: asset.id, pageId: page.id, type: (type ?? null) as never, proposedById: accountId },
+      update: { type: (type ?? null) as never },
     });
+    // Whoever can integrate it has to learn it exists; « Prévenir le groupe » widens that to every member.
+    await this.notifyGroup(
+      { ...asset.project, id: asset.projectId },
+      accountId,
+      `Fichier proposé pour « ${page.title} » : ${asset.filename}, en attente de fusion`,
+      notifyGroup ? undefined : (id) => hasGroupPermission(asset.project, id, 'fusion'),
+    );
+    return this.getAssetItem(asset.id);
+  }
+
+  // ── CS-19 Q3: integrate a proposed link (« Fusion »): it becomes a real link ──
+  async integrateLink(accountId: string, assetId: string, pageId: string): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId);
+    assertCanMerge(asset.project, accountId); // a proposer never integrates their own without the right
+    const proposal = await this.prisma.assetLinkProposal.findUnique({ where: { assetId_pageId: { assetId, pageId } } });
+    if (!proposal) {
+      if (asset.pageLinks.some((l) => l.pageId === pageId)) return this.getAssetItem(assetId); // integrated meanwhile: no-op
+      throw new NotFoundException('Proposition introuvable');
+    }
+    const page = await this.loadLinkTarget(asset.projectId, pageId);
+    const integrated = await this.prisma.$transaction(async (tx) => {
+      // Claim first: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
+      const { count } = await tx.assetLinkProposal.deleteMany({ where: { id: proposal.id } });
+      if (count === 0) return false;
+      await this.writeLink(tx, asset, page, (proposal.type ?? undefined) as AssetType | undefined);
+      return true;
+    });
+    if (integrated && proposal.proposedById !== accountId) {
+      await this.notifyOne(proposal.proposedById, accountId, asset.projectId, `${asset.filename} est maintenant lié à « ${page.title} »`);
+    }
+    return this.getAssetItem(assetId);
+  }
+
+  // ── CS-19 Q3: reject a proposed link (« Fusion », or its author withdrawing it). The file stays in Fichiers. ──
+  async rejectLink(accountId: string, assetId: string, pageId: string): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId);
+    const proposal = await this.prisma.assetLinkProposal.findUnique({
+      where: { assetId_pageId: { assetId, pageId } },
+      include: { page: { select: { title: true } } },
+    });
+    if (!proposal) throw new NotFoundException('Proposition introuvable');
+    if (proposal.proposedById !== accountId && !hasGroupPermission(asset.project, accountId, 'fusion')) {
+      throw new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet.");
+    }
+    const { count } = await this.prisma.assetLinkProposal.deleteMany({ where: { id: proposal.id } });
+    if (count === 0) throw new ConflictException('Cette proposition vient d’être intégrée ou retirée.');
+    if (proposal.proposedById !== accountId) {
+      await this.notifyOne(proposal.proposedById, accountId, asset.projectId, `${asset.filename} n’a pas été lié à « ${proposal.page.title} »`);
+    }
     return this.getAssetItem(assetId);
   }
 
@@ -763,6 +859,7 @@ export class AssetsService {
       corrections?: { filedAgainstVersion: number }[];
       handoffPinnedPages?: { drawnAgainstVersion: number | null }[];
       _count?: { versions: number };
+      linkProposals?: { pageId: string; proposedById: string; createdAt: Date; page: { title: string }; proposedBy: { displayName: string } }[];
     },
     media: MediaRow | undefined,
   ): Promise<AssetItem> {
@@ -785,6 +882,13 @@ export class AssetsService {
       openNoteCount: (asset.corrections ?? []).filter((c) => c.filedAgainstVersion === asset.currentVersion).length,
       frozen: (asset.handoffPinnedPages ?? []).some((p) => p.drawnAgainstVersion === asset.currentVersion),
       pendingCount: asset._count?.versions ?? 0,
+      proposedLinks: (asset.linkProposals ?? []).map((p) => ({
+        pageId: p.pageId,
+        title: p.page.title,
+        authorId: p.proposedById,
+        authorName: p.proposedBy.displayName,
+        createdAt: p.createdAt.toISOString(),
+      })),
     };
   }
 

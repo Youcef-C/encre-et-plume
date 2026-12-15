@@ -113,6 +113,18 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
     expect(screen.getByText(/Seul le rôle/)).toBeInTheDocument();
   });
 
+  it('CS-19 Q3: a file proposed for a planche counts as a proposal and names that planche as proposed', async () => {
+    vi.mocked(api.listProjectAssets).mockResolvedValueOnce({
+      ...list,
+      items: [asset({ id: 'new', filename: 'P01_encrage_b.png', kind: 'encrage', proposedLinks: [{ pageId: 'p1', title: 'Le quai', authorId: 'u2', authorName: 'Théo', createdAt: new Date().toISOString() }] })],
+      total: 1,
+    });
+    render(<FichiersTab />);
+    const row = await screen.findByText('P01_encrage_b.png').then((el) => el.closest('[role="row"]') as HTMLElement);
+    expect(within(row).getByText('1 PROPOSITION')).toBeInTheDocument();
+    expect(within(row).getByText('01 (proposée)')).toBeInTheDocument();
+  });
+
   it('« Filtrer » re-queries by kind', async () => {
     render(<FichiersTab />);
     expect(await groupRow('Version courante')).toHaveTextContent('Version courante 4 fichiers');
@@ -187,6 +199,19 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
       await within(dialog).findByText('(v5 → v6)');
       await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
       expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
+    });
+
+    // Owner decision 2026-12-15 (Q3): a NEW file for a planche, imported without « Fusion », is only proposed for it.
+    it('CS-19 Q3: a new file proposed for the planche says it waits for validation', async () => {
+      vi.mocked(api.createProjectAsset).mockResolvedValueOnce(
+        asset({ id: 'new', filename: 'P02.png', kind: 'encrage', proposedLinks: [{ pageId: 'p2', title: 'Il ne viendra pas', authorId: 'me', authorName: 'Maya', createdAt: new Date().toISOString() }] }),
+      );
+      const dialog = await openImport();
+      await userEvent.upload(within(dialog).getByLabelText('Fichiers à importer'), new File(['x'], 'P02.png', { type: 'image/png' }));
+      await within(dialog).findByText('(v5 → v6)');
+      await userEvent.click(within(dialog).getByRole('checkbox', { name: /Remplacer la version courante/ }));
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Fichier proposé pour la planche : en attente de validation');
     });
 
     it('CS-19: in a multi-file import, one proposed file is enough for the notice', async () => {

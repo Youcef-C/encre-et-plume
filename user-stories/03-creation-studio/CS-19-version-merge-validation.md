@@ -122,6 +122,7 @@ route _and_ by the [[CS-4]] editor snapshot (`scenario-documents.service.ts snap
 ## Notes
 
 - **Owner decision (2026-12-15, Q2)**: the per-member « Fusion » toggle is back in the UI, on Rôles & droits (a « Droit « Fusion » » card, one OnBrandCheckbox per member; the redesign draws no control, so this is an induced deviation). Only a leader (or the owner) grants or revokes it; leaders and co-leaders always hold it; nobody grants a right to themselves; each change is a `role_changed` GroupEvent read as « a donné / a retiré le droit « Fusion » ».
+- **Owner decision (2026-12-15, Q3, Option A)**: a member without « Fusion » who attaches a file to a planche (« ＋ Importer » for a planche, the editor import, or any link / re-link through `POST /assets/{id}/link`) does not change what the planche uses. The link is a proposal (`AssetLinkProposal`, never an `AssetPageLink` until integrated), shown « En attente de fusion » in the file's version history next to proposed versions, with « Intégrer » / « Rejeter » for Fusion holders and « Retirer » for its author (`POST /assets/{id}/links/{pageId}/integrate|reject`). Fusion holders are notified; holders link directly as before. Rejecting removes the proposal only: the file stays in Fichiers.
 - **Build before [[CS-18]]**: CS-18 adds compare + delete on the same version rows and its guards
   ("cannot delete the only version", "repoint on deleting the active version") need to know about
   `proposee` rows. Building CS-18 first would mean reworking those guards.

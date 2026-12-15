@@ -79,6 +79,8 @@ describe('AssetsService', () => {
         delete: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      // CS-19 Q3: a direct link settles a pending proposal for the same card; without « Fusion » a link is one.
+      assetLinkProposal: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }), upsert: jest.fn().mockResolvedValue({}) },
       media: {
         findUnique: jest.fn().mockResolvedValue(MEDIA()),
         findMany: jest.fn().mockResolvedValue([MEDIA()]),
@@ -1266,7 +1268,9 @@ describe('AssetsService', () => {
       expect(where.OR).toEqual([
         { chapterId: CH },
         { pageLinks: { some: { page: { chapterId: CH } } } },
-        { chapterId: null, pageLinks: { none: {} } },
+        // Owner decision 2026-12-15 (Q3): a file only PROPOSED for a planche shows in that planche's chapter.
+        { linkProposals: { some: { page: { chapterId: CH } } } },
+        { chapterId: null, pageLinks: { none: {} }, linkProposals: { none: {} } },
       ]);
     });
 
@@ -1315,7 +1319,7 @@ describe('AssetsService', () => {
         },
       ]);
       const res = await service.history('acc-me', 'x', { chapterId: CH });
-      expect(prisma.asset.findMany.mock.calls[0][0].where.OR).toHaveLength(3); // same scope as the list
+      expect(prisma.asset.findMany.mock.calls[0][0].where.OR).toHaveLength(4); // same scope as the list
       const where = prisma.assetVersion.findMany.mock.calls[0][0].where;
       expect(where).toEqual({
         assetId: { in: ['asset-1', 'asset-2'] },
@@ -1692,6 +1696,183 @@ describe('AssetsService', () => {
       expect(state.chain.get(4)!.status).toBe('integree');
       expect(integrated.currentVersion).toBe(4);
       expect(integrated.openNoteCount).toBe(0); // integrated: the correction on v2 is addressed
+    });
+  });
+
+  // ── Owner decision 2026-12-15 (Q3, CS-19 Option A): a file linked to a planche without « Fusion » is PROPOSED ──
+  // The link waits in AssetLinkProposal, never in AssetPageLink, so the page keeps using its current files until a
+  // Fusion holder integrates it (« Intégrer ») or rejects it (« Rejeter »), exactly like a proposed version.
+  describe('CS-19 Q3 — a link proposed without « Fusion »', () => {
+    const member = (accountId: string, groupRole: string, permissions: string[]) => ({ accountId, groupRole, permissions });
+    const ROSTER = [
+      member('acc-writer', 'member', ['ecriture', 'corrections']),
+      member('acc-fus', 'member', ['ecriture', 'corrections', 'fusion']),
+      member('acc-co', 'coleader', []),
+      member('acc-plain', 'member', ['ecriture']),
+    ];
+    const project = () => PROJECT({ ownerId: 'acc-lead', work: { id: 'work-1', creators: ROSTER } });
+    const PG = '0190a000-0000-7000-8000-000000000002';
+    const PAGE = { id: PG, projectId: 'proj-1', title: 'Planche 7', linkedFileIds: ['asset-old'], fileTags: ['dessin'] };
+    const PROPOSAL = (o: Record<string, unknown> = {}) => ({ id: 'lp-1', assetId: 'asset-1', pageId: PG, type: null, proposedById: 'acc-writer', page: { title: 'Planche 7' }, ...o });
+    let notifications: { create: jest.Mock };
+
+    beforeEach(() => {
+      notifications = { create: jest.fn().mockResolvedValue(null) };
+      service = new AssetsService(prisma, media as never, s3 as never, undefined, notifications as never);
+      prisma.project.findUnique.mockResolvedValue(project());
+      prisma.asset.findUnique.mockImplementation(({ where }: any) =>
+        where.projectId_filename ? Promise.resolve(null) : Promise.resolve({ ...ASSET(), project: project() }),
+      );
+      prisma.page.findUnique.mockResolvedValue(PAGE);
+      prisma.page.findFirst = jest.fn().mockResolvedValue({ id: PG });
+      prisma.media.findUnique.mockImplementation(({ where }: any) => Promise.resolve(MEDIA({ id: where.id, ownerId: 'acc-writer', width: 1400, height: 1900 })));
+      prisma.assetLinkProposal = {
+        upsert: jest.fn().mockResolvedValue(PROPOSAL()),
+        findUnique: jest.fn().mockResolvedValue(PROPOSAL()),
+        deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+      };
+    });
+
+    describe('linkToPage', () => {
+      it('without « Fusion »: the link is proposed, the page and its links are untouched', async () => {
+        await service.linkToPage('acc-writer', 'asset-1', { pageId: PG });
+        expect(prisma.assetLinkProposal.upsert).toHaveBeenCalledWith({
+          where: { assetId_pageId: { assetId: 'asset-1', pageId: PG } },
+          create: { assetId: 'asset-1', pageId: PG, type: null, proposedById: 'acc-writer' },
+          update: { type: null },
+        });
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+        expect(prisma.assetPageLink.delete).not.toHaveBeenCalled();
+        expect(prisma.page.update).not.toHaveBeenCalled();
+        expect(prisma.asset.update).not.toHaveBeenCalled(); // no re-type either
+      });
+
+      it('notifies every « Fusion » holder (not the proposer, not plain members)', async () => {
+        await service.linkToPage('acc-writer', 'asset-1', { pageId: PG, type: 'page' });
+        const to = notifications.create.mock.calls.map((c: any) => c[0].recipientId).sort();
+        expect(to).toEqual(['acc-co', 'acc-fus', 'acc-lead']);
+        expect(notifications.create.mock.calls[0][0]).toMatchObject({
+          type: 'project_activity',
+          refId: 'proj-1',
+          sourceUserId: 'acc-writer',
+          message: 'Fichier proposé pour « Planche 7 » : planche.png, en attente de fusion',
+        });
+        expect(prisma.assetLinkProposal.upsert.mock.calls[0][0].create.type).toBe('page');
+      });
+
+      it('relinking a file to the planche it is already linked to, same type, changes nothing: no proposal', async () => {
+        prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ pageLinks: [LINK(PG)] }), project: project() });
+        await service.linkToPage('acc-writer', 'asset-1', { pageId: PG });
+        expect(prisma.assetLinkProposal.upsert).not.toHaveBeenCalled();
+        expect(notifications.create).not.toHaveBeenCalled();
+      });
+
+      it.each([['a member granted « Fusion »', 'acc-fus'], ['a co-leader', 'acc-co'], ['the owner', 'acc-lead']])(
+        '%s links directly as today, and settles a pending proposal for the same planche',
+        async (_who, accountId) => {
+          await service.linkToPage(accountId, 'asset-1', { pageId: PG });
+          expect(prisma.assetPageLink.createMany).toHaveBeenCalledWith(expect.objectContaining({ data: [{ assetId: 'asset-1', pageId: PG }] }));
+          expect(prisma.page.update.mock.calls.find((c: any) => c[0].where.id === PG)[0].data.linkedFileIds).toEqual(['asset-old', 'asset-1']);
+          expect(prisma.assetLinkProposal.deleteMany).toHaveBeenCalledWith({ where: { assetId: 'asset-1', pageId: PG } });
+          expect(prisma.assetLinkProposal.upsert).not.toHaveBeenCalled();
+        },
+      );
+    });
+
+    describe('createAsset (« ＋ Importer » for a planche)', () => {
+      it('without « Fusion »: the new file is saved (v1) but its planche link is only proposed', async () => {
+        const res = await service.createAsset('acc-writer', 'x', { mediaId: 'media-9', filename: 'P07_encrage_b.png', kind: 'encrage', pageId: PG });
+        expect(prisma.asset.create).toHaveBeenCalled();
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+        expect(prisma.assetLinkProposal.upsert).toHaveBeenCalledWith(expect.objectContaining({ create: expect.objectContaining({ pageId: PG, proposedById: 'acc-writer' }) }));
+        expect(res).toBeDefined();
+      });
+
+      it('« Prévenir le groupe » reaches every member once, with the proposal wording', async () => {
+        await service.createAsset('acc-writer', 'x', { mediaId: 'media-9', filename: 'P07_encrage_b.png', kind: 'encrage', pageId: PG, notifyGroup: true });
+        const to = notifications.create.mock.calls.map((c: any) => c[0].recipientId).sort();
+        expect(to).toEqual(['acc-co', 'acc-fus', 'acc-lead', 'acc-plain']);
+        expect(notifications.create.mock.calls.every((c: any) => /en attente de fusion/.test(c[0].message))).toBe(true);
+      });
+
+      it('a « Fusion » holder imports and links at once, as today', async () => {
+        prisma.media.findUnique.mockImplementation(({ where }: any) => Promise.resolve(MEDIA({ id: where.id, ownerId: 'acc-fus', width: 1400, height: 1900 })));
+        await service.createAsset('acc-fus', 'x', { mediaId: 'media-9', filename: 'P07_encrage_b.png', kind: 'encrage', pageId: PG });
+        expect(prisma.assetPageLink.createMany).toHaveBeenCalled();
+        expect(prisma.assetLinkProposal.upsert).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('integrateLink', () => {
+      it('a « Fusion » holder integrates: the proposal goes and the link is written, in one transaction; the proposer is told', async () => {
+        prisma.assetLinkProposal.findUnique.mockResolvedValue(PROPOSAL({ type: 'page' }));
+        const order: string[] = [];
+        prisma.assetLinkProposal.deleteMany.mockImplementation(async () => (order.push('claim'), { count: 1 }));
+        prisma.assetPageLink.createMany.mockImplementation(async () => (order.push('link'), { count: 1 }));
+        await service.integrateLink('acc-fus', 'asset-1', PG);
+        expect(prisma.assetLinkProposal.deleteMany).toHaveBeenCalledWith({ where: { id: 'lp-1' } });
+        expect(order.slice(0, 2)).toEqual(['claim', 'link']);
+        expect(prisma.asset.update).toHaveBeenCalledWith({ where: { id: 'asset-1' }, data: { type: 'page' } }); // the proposed re-type
+        expect(prisma.page.update.mock.calls.find((c: any) => c[0].where.id === PG)[0].data.linkedFileIds).toEqual(['asset-old', 'asset-1']);
+        expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-writer', message: 'planche.png est maintenant lié à « Planche 7 »' }));
+      });
+
+      it('403 without « Fusion », even for the proposer', async () => {
+        await expect(service.integrateLink('acc-writer', 'asset-1', PG)).rejects.toBeInstanceOf(ForbiddenException);
+        expect(prisma.assetLinkProposal.deleteMany).not.toHaveBeenCalled();
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+      });
+
+      it('404 when nothing is proposed; a no-op when someone already integrated it', async () => {
+        prisma.assetLinkProposal.findUnique.mockResolvedValue(null);
+        await expect(service.integrateLink('acc-fus', 'asset-1', PG)).rejects.toBeInstanceOf(NotFoundException);
+        prisma.asset.findUnique.mockResolvedValue({ ...ASSET({ pageLinks: [LINK(PG)] }), project: project() });
+        await expect(service.integrateLink('acc-fus', 'asset-1', PG)).resolves.toBeDefined();
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+      });
+
+      it('a concurrent integrate or reject that won the claim makes this one write nothing', async () => {
+        prisma.assetLinkProposal.deleteMany.mockResolvedValue({ count: 0 });
+        await service.integrateLink('acc-fus', 'asset-1', PG);
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+        expect(notifications.create).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('rejectLink', () => {
+      it('a « Fusion » holder rejects: the proposal goes, the page and the file stay; the proposer is told', async () => {
+        await service.rejectLink('acc-co', 'asset-1', PG);
+        expect(prisma.assetLinkProposal.deleteMany).toHaveBeenCalledWith({ where: { id: 'lp-1' } });
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+        expect(prisma.page.update).not.toHaveBeenCalled();
+        expect(prisma.asset.delete).not.toHaveBeenCalled();
+        expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-writer', message: 'planche.png n’a pas été lié à « Planche 7 »' }));
+      });
+
+      it('the proposer withdraws their own proposal, nobody is notified', async () => {
+        await service.rejectLink('acc-writer', 'asset-1', PG);
+        expect(prisma.assetLinkProposal.deleteMany).toHaveBeenCalled();
+        expect(notifications.create).not.toHaveBeenCalled();
+      });
+
+      it('403 for another member without « Fusion »; 404 when nothing is proposed; 409 when it just went', async () => {
+        await expect(service.rejectLink('acc-plain', 'asset-1', PG)).rejects.toBeInstanceOf(ForbiddenException);
+        prisma.assetLinkProposal.deleteMany.mockResolvedValue({ count: 0 });
+        await expect(service.rejectLink('acc-fus', 'asset-1', PG)).rejects.toBeInstanceOf(ConflictException);
+        prisma.assetLinkProposal.findUnique.mockResolvedValue(null);
+        await expect(service.rejectLink('acc-fus', 'asset-1', PG)).rejects.toBeInstanceOf(NotFoundException);
+      });
+    });
+
+    it('the file reads its proposed planches, with who proposed them', async () => {
+      prisma.asset.findUnique.mockResolvedValue({
+        ...ASSET(),
+        project: project(),
+        linkProposals: [{ pageId: PG, page: { id: PG, title: 'Planche 7' }, proposedById: 'acc-writer', proposedBy: { displayName: 'Yuki Moreau' }, createdAt: new Date('2026-12-15T09:00:00Z') }],
+      });
+      const item = await service.getAssetItem('asset-1');
+      expect(item.linkedPages).toEqual([]);
+      expect(item.proposedLinks).toEqual([{ pageId: PG, title: 'Planche 7', authorId: 'acc-writer', authorName: 'Yuki Moreau', createdAt: '2026-12-15T09:00:00.000Z' }]);
     });
   });
 });

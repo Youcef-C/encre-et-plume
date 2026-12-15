@@ -70,7 +70,8 @@ const CH2 = [
   { title: 'Trois heures de retard', stage: 'valide', art: 'encrage' },
   { title: 'Kenji arrive', stage: 'valide', art: 'encrage' },
   { title: 'Il ne viendra pas', stage: 'encrage', art: 'encrage', holder: 'camille', due: 4, version: 5 },
-  { title: 'Un pas dans la flaque', stage: 'encrage', art: 'nemu', holder: 'camille', due: 9 },
+  // CS-19 Q3: Yuki (no « Fusion ») imported a NEW encrage for it; the link waits for Camille's « Intégrer ».
+  { title: 'Un pas dans la flaque', stage: 'encrage', art: 'nemu', holder: 'camille', due: 9, proposedFile: { by: 'yuki', kind: 'encrage' } },
   // CS-19: Yuki (no « Fusion ») proposed the corrected nemu; it waits for Camille to integrate it.
   { title: 'Champ / contrechamp', stage: 'corrections', art: 'nemu', holder: 'yuki', due: -2, corrections: 3, proposed: { by: 'yuki', note: 'Bulle coupée après « désolé », Kenji recentré' } },
   { title: 'Le silence de Kenji', stage: 'nemu', art: 'nemu', holder: 'theo', due: 6 },
@@ -263,6 +264,23 @@ async function seedStudioDemo(prisma) {
     }
     await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
     await prisma.page.update({ where: { id: page.id }, data: { linkedFileIds: [asset.id] } });
+    const extra = spec.proposedFile ? await art(numberLabel, spec.proposedFile.kind, spec.double, position + 2) : null;
+    if (extra) {
+      // A proposed link is not an AssetPageLink: the planche keeps showing its nemu until a Fusion holder integrates it.
+      const file = await prisma.asset.create({
+        data: {
+          projectId: project.id,
+          type: 'dessin',
+          kind: spec.proposedFile.kind,
+          filename: `${chapter.number}-${numberLabel}-${spec.proposedFile.kind}-${spec.proposedFile.by}.png`,
+          size: extra.size,
+          mediaId: extra.id,
+          createdAt: at(-0.4),
+        },
+      });
+      await prisma.assetVersion.create({ data: { assetId: file.id, version: 1, mediaId: extra.id, size: extra.size, authorId: who[spec.proposedFile.by], createdAt: at(-0.4) } });
+      await prisma.assetLinkProposal.create({ data: { assetId: file.id, pageId: page.id, proposedById: who[spec.proposedFile.by], createdAt: at(-0.4) } });
+    }
     for (let i = 0; i < (spec.corrections ?? 0); i++) {
       const correction = await prisma.correction.create({
         data: {
