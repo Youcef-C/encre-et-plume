@@ -22,6 +22,8 @@ interface Purpose {
   motive?: OversightMotive;
   reportId?: string;
 }
+/** What a read is about: one conversation, or one person's list of conversations. */
+type Read = { conversationId: string } | { personId: string };
 interface ListQuery extends Purpose {
   participantId?: string;
   type?: ConversationType;
@@ -64,7 +66,7 @@ export class OversightService {
     if (!q.participantId && q.type !== 'salon') throw new BadRequestException('Choisissez une personne.');
     let person: OversightConversationsResponse['person'] = null;
     if (q.participantId) {
-      const purpose = await this.purpose(q);
+      const purpose = await this.purpose(q, { personId: q.participantId });
       const p = await this.prisma.account.findUnique({ where: { id: q.participantId }, select: { id: true, displayName: true, deletedAt: true } });
       if (!p || p.deletedAt) throw new NotFoundException('Compte introuvable.');
       person = { id: p.id, displayName: p.displayName };
@@ -85,7 +87,7 @@ export class OversightService {
   }
 
   async thread(staffId: string, id: string, q: Purpose & { page?: number; limit?: number }): Promise<OversightThreadResponse> {
-    const purpose = await this.purpose(q);
+    const purpose = await this.purpose(q, { conversationId: id });
     const conv = await this.prisma.conversation.findUnique({ where: { id }, select: CONVERSATION_SELECT });
     if (!conv) throw new NotFoundException('Conversation introuvable.');
     await this.logged({
@@ -140,13 +142,42 @@ export class OversightService {
     return { conversation, items, page, pageSize, total: conv._count.messages };
   }
 
-  /** Every logged read states why (RGPD art. 5.2): a motive from the fixed list; a report id only with « signalement », and a real one. */
-  private async purpose(q: Purpose): Promise<{ motive: OversightMotive; reportId?: string }> {
+  /**
+   * Every logged read states why (RGPD art. 5.2): a motive from the fixed list. A report id goes with
+   * « signalement » only, and only if that report concerns what is read: any report must not unlock any conversation.
+   */
+  private async purpose(q: Purpose, read: Read): Promise<{ motive: OversightMotive; reportId?: string }> {
     if (!q.motive) throw new BadRequestException('Indiquez le motif de la consultation.');
     if (!q.reportId) return { motive: q.motive };
     if (q.motive !== 'signalement') throw new BadRequestException('Un signalement va avec le motif « Signalement ».');
-    if (!(await this.prisma.report.findUnique({ where: { id: q.reportId }, select: { id: true } }))) throw new BadRequestException('Signalement introuvable.');
+    const report = await this.prisma.report.findUnique({ where: { id: q.reportId }, select: { targetType: true, targetId: true } });
+    if (!report) throw new BadRequestException('Signalement introuvable.');
+    if (!(await this.concerns(report, read))) {
+      throw new BadRequestException(`Ce signalement ne concerne pas ${'personId' in read ? 'cette personne' : 'cette conversation'}.`);
+    }
     return { motive: q.motive, reportId: q.reportId };
+  }
+
+  /**
+   * A report concerns a conversation when its target is one of the participants (a profile report) or one of its
+   * messages; a person's list, when its target is that person or a message they sent. Any other target (a work, a
+   * comment...) backs no read of private messages.
+   * ponytail: no `message` report target exists yet (MC-10's « Signaler ce message »); the rule is ready for it.
+   */
+  private async concerns(report: { targetType: string; targetId: string }, read: Read): Promise<boolean> {
+    if (report.targetType === 'profile') {
+      if ('personId' in read) return report.targetId === read.personId;
+      const member = await this.prisma.conversationParticipant.findUnique({
+        where: { conversationId_accountId: { conversationId: read.conversationId, accountId: report.targetId } },
+        select: { accountId: true },
+      });
+      return !!member;
+    }
+    if (report.targetType === 'message') {
+      const where = 'personId' in read ? { senderId: read.personId } : { conversationId: read.conversationId };
+      return !!(await this.prisma.message.findFirst({ where: { id: report.targetId, ...where }, select: { id: true } }));
+    }
+    return false;
   }
 
   /** Fail-closed: the 503 never carries the driver's message (it can quote the row). */

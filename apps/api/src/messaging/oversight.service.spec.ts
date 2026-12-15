@@ -41,8 +41,11 @@ function make() {
       findUnique: jest.fn().mockResolvedValue(DM),
     },
     project: { findMany: jest.fn().mockResolvedValue([{ id: 'proj-1', title: 'Lames de Brume' }]) },
-    report: { findUnique: jest.fn().mockResolvedValue({ id: 'r-1' }) },
+    // r-1: a report on Yuki's profile (a participant of c-dm)
+    report: { findUnique: jest.fn().mockResolvedValue({ targetType: 'profile', targetId: 'p-yuki' }) },
+    conversationParticipant: { findUnique: jest.fn().mockResolvedValue({ accountId: 'p-yuki' }) },
     message: {
+      findFirst: jest.fn().mockResolvedValue(null),
       findMany: jest.fn().mockResolvedValue([
         // newest first, as read
         { id: 'm2', senderId: 'p-lea', body: '', attachments: [{ mediaId: 'med-1', name: 'planche.png', kind: 'image' }], attachmentIds: ['med-1'], createdAt: at('2026-12-14T10:00:00Z'), editedAt: null, sender: { displayName: 'Léa Martin' } },
@@ -201,11 +204,54 @@ describe('OversightService (AD-11)', () => {
       await expect(service.thread('staff-1', 'c-dm', { page: 1, motive: 'securite', reportId: 'r-1' })).rejects.toBeInstanceOf(BadRequestException);
       prisma.report.findUnique.mockResolvedValueOnce(null);
       await expect(service.list('staff-1', { participantId: 'p-yuki', motive: 'signalement', reportId: 'r-x' })).rejects.toBeInstanceOf(BadRequestException);
-      expect(prisma.report.findUnique).toHaveBeenCalledWith({ where: { id: 'r-x' }, select: { id: true } });
+      expect(prisma.report.findUnique).toHaveBeenCalledWith({ where: { id: 'r-x' }, select: { targetType: true, targetId: true } });
       expect(actionLog.recordOrFail).not.toHaveBeenCalled();
 
       await service.list('staff-1', { participantId: 'p-yuki', motive: 'signalement', reportId: 'r-1' });
       expect(actionLog.recordOrFail).toHaveBeenCalledWith(expect.objectContaining({ targetType: 'account', metadata: { motive: 'signalement', reportId: 'r-1' } }));
+    });
+
+    it('a report backs a read only if it concerns it: 400 and nothing logged for an unrelated report', async () => {
+      const { service, prisma, actionLog } = make();
+      const sig = { motive: 'signalement' as const, reportId: 'r-2' };
+      // a profile report on someone who is not in the conversation
+      prisma.report.findUnique.mockResolvedValue({ targetType: 'profile', targetId: 'p-other' });
+      prisma.conversationParticipant.findUnique.mockResolvedValue(null);
+      await expect(service.thread('staff-1', 'c-dm', { page: 1, ...sig })).rejects.toThrow('Ce signalement ne concerne pas cette conversation.');
+      expect(prisma.conversationParticipant.findUnique).toHaveBeenCalledWith({ where: { conversationId_accountId: { conversationId: 'c-dm', accountId: 'p-other' } }, select: { accountId: true } });
+      // …or on another person than the one whose list is read
+      await expect(service.list('staff-1', { participantId: 'p-yuki', ...sig })).rejects.toThrow('Ce signalement ne concerne pas cette personne.');
+      // a report on a work (not a participant, not a message) backs no read of messages
+      prisma.report.findUnique.mockResolvedValue({ targetType: 'work', targetId: 'w-1' });
+      await expect(service.thread('staff-1', 'c-dm', { page: 1, ...sig })).rejects.toBeInstanceOf(BadRequestException);
+      // a message report (MC-10) on a message of another conversation, or sent by someone else
+      prisma.report.findUnique.mockResolvedValue({ targetType: 'message', targetId: 'm-9' });
+      prisma.message.findFirst.mockResolvedValue(null);
+      await expect(service.thread('staff-1', 'c-dm', { page: 1, ...sig })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.message.findFirst).toHaveBeenCalledWith({ where: { id: 'm-9', conversationId: 'c-dm' }, select: { id: true } });
+      await expect(service.list('staff-1', { participantId: 'p-yuki', ...sig })).rejects.toBeInstanceOf(BadRequestException);
+      expect(prisma.message.findFirst).toHaveBeenLastCalledWith({ where: { id: 'm-9', senderId: 'p-yuki' }, select: { id: true } });
+
+      expect(prisma.conversation.findUnique).not.toHaveBeenCalled();
+      expect(prisma.conversation.findMany).not.toHaveBeenCalled();
+      expect(actionLog.recordOrFail).not.toHaveBeenCalled();
+    });
+
+    it('a related report is accepted: a participant, or one of the conversation\'s (or the person\'s) messages', async () => {
+      const { service, prisma, actionLog } = make();
+      const sig = { motive: 'signalement' as const, reportId: 'r-1' };
+      await service.thread('staff-1', 'c-dm', { page: 1, ...sig }); // Yuki's profile, Yuki in c-dm
+      await service.list('staff-1', { participantId: 'p-yuki', ...sig }); // Yuki's profile, Yuki's list
+      prisma.report.findUnique.mockResolvedValue({ targetType: 'message', targetId: 'm1' });
+      prisma.message.findFirst.mockResolvedValue({ id: 'm1' });
+      await service.thread('staff-1', 'c-dm', { page: 1, ...sig }); // a message of c-dm
+      await service.list('staff-1', { participantId: 'p-yuki', ...sig }); // a message Yuki sent
+      expect(actionLog.recordOrFail.mock.calls.map((c) => c[0].metadata)).toEqual([
+        expect.objectContaining({ motive: 'signalement', reportId: 'r-1' }),
+        { motive: 'signalement', reportId: 'r-1' },
+        expect.objectContaining({ motive: 'signalement', reportId: 'r-1' }),
+        { motive: 'signalement', reportId: 'r-1' },
+      ]);
     });
 
     it('the public salon listing needs no motive (nothing personal is read, nothing logged)', async () => {
