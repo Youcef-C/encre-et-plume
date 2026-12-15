@@ -117,7 +117,7 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
     await page.goto(`/projet/${slug}/arrangement`);
     await page.getByRole('button', { name: 'En retard' }).click();
     await expect(page.getByRole('button', { name: 'En retard' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(1);
+    await expect(page.getByRole('link', { name: /^Planche \d/ })).toHaveCount(1);
     await expect(row(page, /Champ \/ contrechamp/)).toBeVisible();
     await page.getByRole('button', { name: 'Tout' }).click();
 
@@ -131,9 +131,9 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
   test('1E-E4: « ＋ Ajouter une planche » adds a planche to the current chapter', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/arrangement?ch=2`);
-    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(3);
+    await expect(page.getByRole('link', { name: /^Planche \d/ })).toHaveCount(3);
     await page.getByRole('button', { name: /Ajouter une planche/ }).click();
-    await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(4, { timeout: 8_000 });
+    await expect(page.getByRole('link', { name: /^Planche \d/ })).toHaveCount(4, { timeout: 8_000 });
     await expect(page.getByRole('button', { name: /^Ch\. 2 La rencontre \d/ })).toContainText('5 planches');
   });
 
@@ -160,7 +160,7 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
   test('1E-E6: 375 / 768 / 1280 — no overflow; the columns appear from tablet up', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/arrangement`);
-    await expect(page.getByRole('link', { name: /^Planche/ }).first()).toBeVisible();
+    await expect(page.getByRole('link', { name: /^Planche \d/ }).first()).toBeVisible();
     const colhead = page.locator('.ep-tome-colhead');
 
     await page.setViewportSize({ width: 375, height: 800 });

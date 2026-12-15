@@ -59,8 +59,11 @@ async function openDiscussion(page: Page) {
 async function sendMessage(page: Page, text: string) {
   const panel = msgPanel(page);
   await panel.getByLabel('Écrire un message').fill(text);
+  await expect(panel.getByLabel('Écrire un message')).toHaveValue(text);
+  const sent = page.waitForResponse((r) => /\/conversations\/[^/]+\/messages$/.test(r.url()) && r.request().method() === 'POST');
   await panel.getByRole('button', { name: 'Envoyer' }).click();
-  await expect(panel.getByRole('log').getByText(text, { exact: true })).toBeVisible({ timeout: 10_000 });
+  expect((await sent).ok()).toBe(true);
+  await expect(panel.getByRole('log').getByText(text, { exact: true })).toBeVisible({ timeout: 15_000 });
 }
 
 /** The "…" trigger of the bubble carrying `text` (the row is the message's own container). */

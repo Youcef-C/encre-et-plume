@@ -42,6 +42,9 @@ test('PUB3-E1: a visitor sees the aggregate and the reviews, and is sent to sign
 test('PUB3-E2: a member rates both dimensions, publishes, then edits the same review', async ({ page }) => {
   await login(page, ACCOUNTS['MC10_FRESH'].email);
   await page.goto('/oeuvre/lames-de-brume');
+  // Until the session resolves the page treats the viewer as a visitor (« Laisser un avis » → /connexion):
+  // the header's account menu is the sign it has.
+  await expect(page.getByRole('button', { name: /^Menu de / })).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: /Laisser un avis|Modifier mon avis/ }).click();
 
   const text = `Une belle lecture ${Date.now()}`;

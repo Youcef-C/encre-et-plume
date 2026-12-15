@@ -57,6 +57,8 @@ test('CS2-E0: logged out /projet/{slug} redirects to sign-in', async ({ browser 
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 /** Studio rework: the kanban is gone. Planches live on the Planches tab's chemin de fer. */
 const strip = (page: Page) => page.getByRole('region', { name: 'Chemin de fer' });
+/** The strip's « Chapitre N » eyebrow (the h1 under it is the chapter's title, « Chapitre N » too when auto-named). */
+const chapterEyebrow = (page: Page, n: number) => strip(page).locator('.ep-eyebrow', { hasText: new RegExp(`^Chapitre ${n}$`) });
 const tabs = (page: Page) => page.getByRole('navigation', { name: 'Sections du projet' });
 const plancheLink = (page: Page, num: string) => strip(page).getByRole('link', { name: new RegExp(`^Planche ${num} : `) });
 
@@ -103,7 +105,7 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
     await page.goto(`/projet/${slug}`);
 
     await page.getByRole('complementary', { name: 'Chapitres' }).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
-    await expect(strip(page).getByText('Chapitre 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
     await strip(page).getByRole('button', { name: '＋', exact: true }).click();
     await page.getByRole('menuitem', { name: 'À la fin du chapitre' }).click();
     await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Scénario/, { timeout: 8_000 });

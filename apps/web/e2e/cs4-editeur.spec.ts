@@ -127,12 +127,28 @@ function commentAuthor(page: Page, text: string) {
   return commentItem(page, text).locator('b').first();
 }
 
-/** Selects the first `n` characters of a case's description. The 2B column is narrow enough for a sentence to
- *  wrap, and Home / Shift+End work on the VISUAL line: put the caret on the first line, then extend by characters. */
-async function selectCaseStart(page: Page, no: number, n: number) {
-  await caseBlock(page, no).locator('[data-case-description] p').first().click({ position: { x: 1, y: 1 } });
-  await page.keyboard.press('Home');
-  for (let i = 0; i < n; i++) await page.keyboard.press('Shift+ArrowRight');
+/** Selects `text` inside a case's description. Keyboard selection is unreliable here: the 2B column wraps a
+ *  sentence (Home / Shift+End act on the VISUAL line) and a collaborator's live updates can eat arrow presses.
+ *  So focus the paragraph, then put the DOM selection exactly on the text; ProseMirror adopts it. */
+async function selectCaseText(page: Page, no: number, text: string, caretAt?: number) {
+  const para = caseBlock(page, no).locator('[data-case-description] p').first();
+  await para.click();
+  await para.evaluate((el, [t, at]) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const i = n.textContent!.indexOf(t);
+      if (i < 0) continue;
+      const range = document.createRange();
+      // `at` collapses the selection to a caret `at` characters into the text.
+      range.setStart(n, at === null ? i : i + at);
+      range.setEnd(n, at === null ? i + t.length : i + at);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return;
+    }
+    throw new Error(`text not found in the case: ${t}`);
+  }, [text, caretAt ?? null] as const);
 }
 
 async function typeIntoCase(page: Page, no: number, text: string) {
@@ -735,8 +751,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await saveDoc(page);
     await expect(page.getByText('v1')).toBeVisible({ timeout: 10_000 }); // materialized → comments enabled
 
-    // Select the whole sentence (it may wrap in the 2B column, so not Home/Shift+End).
-    await selectCaseStart(page, 1, 'Rin observe la ville depuis le toit.'.length);
+    await selectCaseText(page, 1, 'Rin observe la ville depuis le toit.');
 
     const sidebar = page.getByRole('complementary', { name: 'Commentaires' });
     // 2B redesign: the composer has no mode heading; its field is relabelled for the selection.
@@ -791,7 +806,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
 
     // Anchor a comment on the words « Rin observe » (a run inside the line, the ordinary case).
     const ANCHORED = 'Rin observe';
-    await selectCaseStart(page, 1, ANCHORED.length);
+    await selectCaseText(page, 1, ANCHORED);
     await expect(page.getByRole('complementary', { name: 'Commentaires' }).getByText(`« ${ANCHORED} »`)).toBeVisible({ timeout: 5_000 });
     await page.getByLabel('Commenter la sélection').fill('Quel toit exactement ?');
     await page.getByRole('button', { name: 'Commenter' }).click();
@@ -1323,8 +1338,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await expect(a.getByText('v1')).toBeVisible({ timeout: 15_000 });
     await expect(caseBlock(b, 1)).toContainText('Le chat dort ici.', { timeout: 15_000 });
 
-    // Select the whole line from its first character (same helper as CS4-E5it).
-    await selectCaseStart(a, 1, 'Le chat dort ici.'.length);
+    await selectCaseText(a, 1, 'Le chat dort ici.');
     await a.getByLabel('Commenter la sélection').fill('Vérifier ce passage');
     await a.getByRole('button', { name: 'Commenter' }).click();
     await expect(caseBlock(a, 1).locator('.ep-comment-highlight')).toHaveText('Le chat dort ici.', { timeout: 20_000 });
@@ -1336,12 +1350,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     // insertion correctly does NOT extend the highlight (see the next case) — that's rendering-dependent
     // and flaked on CI. Home→3×ArrowRight is font/width-independent and lands at offset 3, strictly
     // inside "Le chat dort ici." [from=0, to=17].
-    const pB = caseBlock(b, 1).locator('[data-case-description] p').first();
-    await pB.click();
-    await b.keyboard.press('Home');
-    await b.keyboard.press('ArrowRight');
-    await b.keyboard.press('ArrowRight');
-    await b.keyboard.press('ArrowRight');
+    await selectCaseText(b, 1, 'Le chat dort ici.', 3);
     await b.keyboard.type('MIAOU');
     // Cross-client WS propagation under CI 2-worker load — generous margin (this is the exact wait
     // the coordinator's CI failure named as timing out). Assert by CONTENT, not by a single span: a

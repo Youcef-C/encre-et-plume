@@ -210,7 +210,7 @@ test('MC11-E4: realtime — B (previewer) sees A message live; A collapsed unrea
       const match = text.match(/(\d+)\s*en ligne/);
       expect(match).not.toBeNull();
       expect(parseInt(match![1], 10)).toBeGreaterThanOrEqual(2);
-    }).toPass({ timeout: 10_000 });
+    }).toPass({ timeout: 20_000 }); // presence fans out over the WS adapter; slower with parallel realtime specs
 
     // B collapses the dock (unread must still count while collapsed).
     await salonHeader(pageB).click();

@@ -164,7 +164,7 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
     // P8 redesign: the collection shows in the works list, the « Collections » row and the aside
     // « Œuvres » card — scope to the list row. exact:true — a non-exact match also catches
     // "Carnet d'encre · planche 12" (the standalone illustration, lowercase "encre").
-    const row = page.locator('li').filter({ hasText: 'Collection · 3 illustrations' });
+    const row = page.locator('li').filter({ hasText: 'Collection 3 illustrations' });
     await expect(row.getByText("Carnet d'Encre", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(row.getByRole('link', { name: "Ouvrir Carnet d'Encre" })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Collections', level: 2 })).toBeVisible();

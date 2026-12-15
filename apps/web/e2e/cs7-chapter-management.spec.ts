@@ -43,13 +43,15 @@ async function createProject(page: Page, title: string): Promise<string> {
  */
 const rail = (page: Page) => page.getByRole('complementary', { name: 'Chapitres' });
 const strip = (page: Page) => page.getByRole('region', { name: 'Chemin de fer' });
+/** The strip's « Chapitre N » eyebrow (the h1 under it is the chapter's title, « Chapitre N » too when auto-named). */
+const chapterEyebrow = (page: Page, n: number) => strip(page).locator('.ep-eyebrow', { hasText: new RegExp(`^Chapitre ${n}$`) });
 /** A planche on the chemin de fer, by its number label (« 01 », « 02–03 »). */
 const planche = (page: Page, num: string) => strip(page).getByRole('link', { name: new RegExp(`^Planche ${num} : `) });
 
 async function openChapter(page: Page, slug: string, number: number) {
   await page.goto(`/projet/${slug}`);
   await rail(page).getByRole('button', { name: new RegExp(`^Ch\\. ${number} `) }).click();
-  await expect(strip(page).getByText(`Chapitre ${number}`, { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(chapterEyebrow(page, number)).toBeVisible({ timeout: 10_000 });
 }
 
 /** « ＋ » tile → « À la fin du chapitre ». */
@@ -157,7 +159,8 @@ test.describe.serial('CS-7 · chapter management', () => {
     await expect(rail(page).getByRole('button', { name: /^Ch\. 1 / })).toContainText('00/20');
 
     await page.goto(`/projet/${slug}/arrangement`);
-    await expect(page.getByRole('button', { name: /Ch\. 1 Prologue/ })).toContainText('1 planche');
+    // The chapter's group row (the Studio bar's chapter picker reads « Ch. 1 Prologue… » too).
+    await expect(page.locator('.ep-tome-group-toggle', { hasText: /^Ch\. 1 Prologue/ })).toContainText('1 planche');
     await expect(page.getByRole('link', { name: /^Planche 01/ })).toBeVisible();
   });
 
@@ -226,7 +229,7 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () 
     await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
 
     // The new chapter is the selected one and the strip is live — no form, no tab switch.
-    await expect(strip(page).getByText('Chapitre 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
     await expect(rail(page).getByRole('button', { name: /^Ch\. 1 / })).toHaveAttribute('aria-current', 'true');
     await addPlanche(page);
     await expect(planche(page, '01')).toBeVisible();
@@ -240,7 +243,7 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () 
     await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
 
     await expect(rail(page).getByRole('button', { name: /^Ch\. 2 / })).toHaveAttribute('aria-current', 'true', { timeout: 8_000 });
-    await expect(strip(page).getByText('Chapitre 2', { exact: true })).toBeVisible();
+    await expect(chapterEyebrow(page, 2)).toBeVisible();
     // Ch. 1's planche is out of scope now that Ch. 2 is selected.
     await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
   });
@@ -304,7 +307,7 @@ test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round tri
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
     await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
-    await expect(strip(page).getByText('Chapitre 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
     await addPlanche(page);
 
     await tabRoundTrip(page);
@@ -349,7 +352,7 @@ test.describe.serial('CS-7 R8 · page placement', () => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
     await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
-    await expect(strip(page).getByText('Chapitre 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
     await addPlanche(page);
     await addPlanche(page);
 

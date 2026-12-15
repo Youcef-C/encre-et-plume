@@ -291,9 +291,9 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await page.goto(`/projet/${MULTI_SLUG}/editeur/${pageId1}`);
     const scenarioComment = page.locator('aside .ep-comments-scroll > div').filter({ hasText: 'Remplacer « abandonné' });
     await expect(scenarioComment).toBeVisible({ timeout: 10_000 });
-    await scenarioComment.getByRole('combobox', { name: 'Statut de la correction' }).click();
-    await page.getByRole('option', { name: 'Corrigé' }).click();
-    await expect(scenarioComment.getByText('Correction Corrigé')).toBeVisible({ timeout: 10_000 });
+    // 2B redesign: the status picker became one « Résoudre » (→ Corrigé) on the correction card.
+    await scenarioComment.getByRole('button', { name: 'Résoudre' }).click();
+    await expect(scenarioComment.getByText(/^Résolu par /)).toBeVisible({ timeout: 10_000 });
 
     // Now the Propre step moves the planche.
     await page.goto(`/projet/${MULTI_SLUG}/revision/${pageId1}`);
