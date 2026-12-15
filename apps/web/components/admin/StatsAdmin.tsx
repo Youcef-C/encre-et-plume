@@ -145,13 +145,13 @@ export default function StatsAdmin() {
 
           {s.topGenres.length > 0 && (
             <>
-              <h3 className="ep-page-title" style={h3}>Genres les plus lus</h3>
+              <h3 className="ep-page-title" style={h3}>Genres les plus lus sur 30 jours</h3>
               <div className="ep-card" style={{ overflowX: 'auto', marginBottom: 28 }}>
-                <table aria-label="Genres les plus lus" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
+                <table aria-label="Genres les plus lus sur 30 jours" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                   <thead>
                     <tr style={{ borderBottom: '2px solid var(--ink)' }}>
                       <th scope="col" style={{ ...th, textAlign: 'left' }}>Genre</th>
-                      <th scope="col" style={th}>Œuvres</th>
+                      <th scope="col" style={th}>Œuvres lues</th>
                       <th scope="col" style={th}>Lectures</th>
                     </tr>
                   </thead>

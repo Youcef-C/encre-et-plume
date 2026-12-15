@@ -83,12 +83,15 @@ describe('AdminStatsService', () => {
   });
 
   // ── 2026-08-05 addendum ──
-  it('top genres: public works grouped by genre, best read first, bounded', async () => {
+  it('top genres: reads of the 30-day window (F-23 rollup) by genre of public works, best read first, bounded', async () => {
     const { svc, prisma } = make();
-    prisma.work.groupBy.mockResolvedValue([{ genre: 'Seinen', _count: { _all: 4 }, _sum: { readCount: 900 } }, { genre: 'Josei', _count: { _all: 2 }, _sum: { readCount: null } }]);
+    prisma.$queryRaw.mockResolvedValueOnce([{ genre: 'Seinen', works: 4, reads: 900 }, { genre: 'Josei', works: 2, reads: 12 }]); // genres, then publications
     const s = await svc.compute(now);
-    expect(prisma.work.groupBy).toHaveBeenCalledWith({ by: ['genre'], where: PUBLIC_CONTENT, _count: { _all: true }, _sum: { readCount: true }, orderBy: { _sum: { readCount: 'desc' } }, take: 8 });
-    expect(s.topGenres).toEqual([{ genre: 'Seinen', works: 4, reads: 900 }, { genre: 'Josei', works: 2, reads: 0 }]);
+    const sql = prisma.$queryRaw.mock.calls[0][0];
+    expect(sql.sql).toContain('"DailyStat"');
+    expect(sql.sql).toContain('LIMIT');
+    expect(sql.values).toEqual(expect.arrayContaining([new Date('2026-11-14T00:00:00Z'), new Date('2026-12-14T00:00:00Z')])); // the window
+    expect(s.topGenres).toEqual([{ genre: 'Seinen', works: 4, reads: 900 }, { genre: 'Josei', works: 2, reads: 12 }]);
   });
 
   it('interaction rate per top work: (likes + favoris + avis + commentaires) / lectures, comments on the work and its chapters', async () => {
@@ -111,7 +114,7 @@ describe('AdminStatsService', () => {
 
   it('publications per day and per type over the 30-day window, dense, from one bounded raw query', async () => {
     const { svc, prisma } = make();
-    prisma.$queryRaw.mockResolvedValue([
+    prisma.$queryRaw.mockResolvedValueOnce([]).mockResolvedValueOnce([ // genres, then publications
       { day: '2026-12-13', kind: 'chapters', n: 3 },
       { day: '2026-12-13', kind: 'works', n: 1 },
       { day: '2026-11-14', kind: 'illustrations', n: 2 },
@@ -120,7 +123,7 @@ describe('AdminStatsService', () => {
     expect(s.publications).toHaveLength(30);
     expect(s.publications[0]).toEqual({ day: '2026-11-14', works: 0, chapters: 0, illustrations: 2 });
     expect(s.publications[29]).toEqual({ day: '2026-12-13', works: 1, chapters: 3, illustrations: 0 });
-    const sql = prisma.$queryRaw.mock.calls[0][0].sql as string;
+    const sql = prisma.$queryRaw.mock.calls[1][0].sql as string;
     expect(sql).toContain('"Chapter"');
     expect(sql).toContain(`"moderationStatus" = 'visible'`);
   });

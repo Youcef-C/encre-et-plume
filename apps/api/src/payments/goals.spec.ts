@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { announceReachedGoals, GOAL_REACHED_JOB } from './goals';
 
 /** MR-2: a goal crossing 100 % is announced once (the guarded `reachedAt` claim), never lost on a queue outage. */
@@ -34,11 +35,14 @@ describe('announceReachedGoals', () => {
     expect(none.db.subscription.groupBy).not.toHaveBeenCalled();
   });
 
-  it('a queue outage releases the claim, so the next event announces it (never lost)', async () => {
+  it('a queue outage releases the claim, so the next event announces it (never lost), and says so in the log', async () => {
     const { db, queue } = setup([{ id: 'g1', targetCents: 100 }], 30000);
     queue.enqueue.mockRejectedValue(new Error('redis down'));
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     await expect(announceReachedGoals(db as never, queue, 'project', 'work-1')).resolves.toBe(0);
     const at = db.fundingGoal.updateMany.mock.calls[0][0].data.reachedAt;
     expect(db.fundingGoal.updateMany).toHaveBeenLastCalledWith({ where: { id: 'g1', reachedAt: at }, data: { reachedAt: null } });
+    expect(warn).toHaveBeenCalledWith('goal-reached enqueue failed for goal g1: claim released, the next event retries'); // ids only
+    warn.mockRestore();
   });
 });

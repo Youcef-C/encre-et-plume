@@ -1,7 +1,10 @@
+import { Logger } from '@nestjs/common';
 import type { SupportScope, FundingGoalDto } from '@encre-et-plume/shared';
 import { isRecurring } from './entitlement';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { QueueService } from '../queue/queue.service';
+
+const logger = new Logger('FundingGoals');
 
 /** MR-2: the fan-out job that tells the owner and the supporters a goal was reached (NotificationsFanoutProcessor). */
 export const GOAL_REACHED_JOB = 'goal-reached';
@@ -53,6 +56,7 @@ export async function announceReachedGoals(
       announced++;
     } catch {
       await db.fundingGoal.updateMany({ where: { id: g.id, reachedAt: at }, data: { reachedAt: null } });
+      logger.warn(`goal-reached enqueue failed for goal ${g.id}: claim released, the next event retries`); // ids only
     }
   }
   return announced;

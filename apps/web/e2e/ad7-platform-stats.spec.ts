@@ -41,7 +41,7 @@ test('an admin reads the headline metrics, the funnel and the audience', async (
 test('2026-08-05 addendum: top genres, publications per day and type, interaction rate', async ({ page }) => {
   await asStaff(page, 'admin');
   await page.goto('/admin/statistiques');
-  await expect(page.getByRole('table', { name: 'Genres les plus lus' }).getByText('Seinen')).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Genres les plus lus sur 30 jours' }).getByText('Seinen')).toBeVisible();
   await expect(page.getByRole('table', { name: 'Publications par jour' }).getByRole('row')).toHaveCount(2);
   await expect(page.getByText("d'interaction")).toBeVisible();
   for (const width of [375, 768]) {

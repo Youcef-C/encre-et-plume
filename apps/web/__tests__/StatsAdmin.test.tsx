@@ -46,8 +46,9 @@ describe('StatsAdmin (AD-7)', () => {
 
   it('2026-08-05 addendum: top genres, interaction rate per work, publications per day and per type', async () => {
     render(<StatsAdmin />);
-    const genres = await screen.findByRole('table', { name: 'Genres les plus lus' });
-    expect(within(genres).getAllByRole('row').map((r) => r.textContent!.replace(/\s/g, ' '))).toEqual(['GenreŒuvresLectures', 'Seinen1230 000', 'Josei48 000']);
+    // Over the 30-day window (the API reads the F-23 rollup), like the other figures.
+    const genres = await screen.findByRole('table', { name: 'Genres les plus lus sur 30 jours' });
+    expect(within(genres).getAllByRole('row').map((r) => r.textContent!.replace(/\s/g, ' '))).toEqual(['GenreŒuvres luesLectures', 'Seinen1230 000', 'Josei48 000']);
     const work = screen.getByText('Néon Sutra').closest('li')!;
     expect(work).toHaveTextContent('120 favoris');
     expect(work).toHaveTextContent('30 avis');
@@ -66,7 +67,7 @@ describe('StatsAdmin (AD-7)', () => {
     render(<StatsAdmin />);
     expect(await screen.findByText('Aucune visite')).toBeInTheDocument();
     expect(screen.getByText('Aucune publication sur 30 jours.')).toBeInTheDocument();
-    expect(screen.queryByRole('table', { name: 'Genres les plus lus' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Genres les plus lus sur 30 jours' })).not.toBeInTheDocument();
     expect(screen.queryByText('Œuvres les plus lues')).not.toBeInTheDocument();
   });
 

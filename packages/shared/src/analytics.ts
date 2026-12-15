@@ -70,7 +70,7 @@ export interface AdminStats {
    * (likes + favoris + avis + commentaires) ÷ lectures, in percent with one decimal, null without a read.
    */
   topWorks: { id: string; slug: string; title: string; readCount: number; likeCount: number; favoriteCount: number; reviewCount: number; comments: number; interactionRate: number | null }[];
-  /** Public works grouped by genre, most read first (8 at most). */
+  /** Reads of the last 30 days (F-23 rollup) on public works, by genre, most read first (8 at most); `works` = works read. */
   topGenres: { genre: string; works: number; reads: number }[];
   /** Last 30 days, one entry per day: new public works, chapters put online, public illustrations. */
   publications: AdminStatsPublications[];

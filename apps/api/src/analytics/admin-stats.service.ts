@@ -55,7 +55,14 @@ export class AdminStatsService {
           select: { id: true, slug: true, title: true, readCount: true, likeCount: true, favoriteCount: true, reviewCount: true },
         }),
         this.prisma.dailyStat.findMany({ where: { dim: '', metric: { in: [...METRICS] }, day: { gte: from, lt: today } } }),
-        this.prisma.work.groupBy({ by: ['genre'], where: PUBLIC_CONTENT, _count: { _all: true }, _sum: { readCount: true }, orderBy: { _sum: { readCount: 'desc' } }, take: TOP_GENRES }),
+        // Top genres over the same window: the F-23 rollup's per-work reads (a range on the DailyStat key), by genre.
+        this.prisma.$queryRaw<{ genre: string; works: number; reads: number }[]>(Prisma.sql`
+          SELECT w."genre", COUNT(*)::int AS works, SUM(s.reads)::int AS reads
+          FROM (SELECT ds."dim", SUM(ds."value") AS reads FROM "DailyStat" ds
+                WHERE ds."day" >= ${from} AND ds."day" < ${today} AND ds."metric" = 'reads' AND ds."dim" <> '' GROUP BY ds."dim") s
+          JOIN "Work" w ON w."id"::text = s."dim"
+          WHERE ${publicContentSql('w')}
+          GROUP BY w."genre" ORDER BY reads DESC, w."genre" LIMIT ${TOP_GENRES}`),
         // Publications per day and type over the window: each branch is range-bounded on its indexed date.
         this.prisma.$queryRaw<{ day: string; kind: keyof Omit<AdminStatsPublications, 'day'>; n: number }[]>(Prisma.sql`
           SELECT to_char(date_trunc('day', w."publishedAt"), 'YYYY-MM-DD') AS day, 'works' AS kind, COUNT(*)::int AS n
@@ -116,7 +123,7 @@ export class AdminStatsService {
         const c = comments.get(w.id) ?? 0;
         return { ...w, comments: c, interactionRate: w.readCount ? round1(((w.likeCount + w.favoriteCount + w.reviewCount + c) / w.readCount) * 100) : null };
       }),
-      topGenres: genres.map((g) => ({ genre: g.genre, works: g._count._all, reads: g._sum.readCount ?? 0 })),
+      topGenres: genres,
       publications: [...pubs.values()],
       series,
       signupConversion: uniques ? Math.round((signups / uniques) * 1000) / 10 : null,
