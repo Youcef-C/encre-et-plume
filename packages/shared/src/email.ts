@@ -6,7 +6,7 @@ export type EmailGroup = 'compte' | 'argent' | 'moderation' | 'engagement';
 
 /**
  * All transactional e-mail template keys.
- * Compte group (this round); Argent/Modération/Engagement keys added with their feature stories.
+ * Mandatory: Compte, Argent, Modération. Opt-out (F-15): Engagement, each naming its preference category.
  */
 export type EmailTemplateKey =
   | 'email_verification'
@@ -24,7 +24,10 @@ export type EmailTemplateKey =
   | 'account_suspended' // AD-13
   | 'sanction_lifted' // AD-13
   | 'appeal_decided' // AD-13
-  | 'support_page_closed'; // MR-6 × F-14: an erasure closed a page the person supported
+  | 'support_page_closed' // MR-6 × F-14: an erasure closed a page the person supported
+  | 'payment_failed' // MR-4: a renewal the bank refused (the first failure, then each relance)
+  | 'payout_sent' // MR-6: a payout transferred
+  | 'payout_failed'; // MR-6: a payout refused (by the provider for good, or by the bank)
 
 /**
  * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
@@ -36,7 +39,6 @@ export type EmailCatalogEntry =
 
 /**
  * Catalog — ground truth for validate+dispatch in EmailService.send().
- * Argent/Modération/Engagement entries land with their stories (YAGNI — no pre-add).
  */
 export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   email_verification: { key: 'email_verification', group: 'compte', mandatory: true },
@@ -56,6 +58,10 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   appeal_decided: { key: 'appeal_decided', group: 'moderation', mandatory: true }, // AD-13
   // MR-6 × F-14: a subscription stopped by an erasure (money: the person must know no further charge comes).
   support_page_closed: { key: 'support_page_closed', group: 'argent', mandatory: true },
+  // F-16 Argent: about the person's own money, never opted out of.
+  payment_failed: { key: 'payment_failed', group: 'argent', mandatory: true }, // MR-4
+  payout_sent: { key: 'payout_sent', group: 'argent', mandatory: true }, // MR-6
+  payout_failed: { key: 'payout_failed', group: 'argent', mandatory: true }, // MR-6
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -146,6 +152,36 @@ export interface SupportPageClosedEmailData {
   notice: string;
 }
 
+/**
+ * MR-4: a renewal the bank refused. `attempt` is the provider's attempt count ('1' = the first failure, more = a
+ * relance); `nextAttempt` the French date of the provider's next try, absent when it was the last one.
+ */
+export interface PaymentFailedEmailData {
+  displayName: string;
+  /** The work title or the creator's name; '' when the page is no longer public. */
+  pageTitle: string;
+  amount: string;
+  attempt: string;
+  nextAttempt?: string;
+  /** « Mes abonnements ». */
+  url: string;
+}
+
+/** MR-6: a payout transferred; `amount` is the net, pre-formatted. */
+export interface PayoutSentEmailData {
+  displayName: string;
+  amount: string;
+  /** Revenus, onglet Versements. */
+  url: string;
+}
+
+/** MR-6: `notice` is the sentence the app shows (what was refused, where the money is, what to check). */
+export interface PayoutFailedEmailData {
+  displayName: string;
+  notice: string;
+  url: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -171,4 +207,7 @@ export type EmailDataByTemplate = {
   sanction_lifted: SanctionLiftedEmailData; // AD-13
   appeal_decided: AppealDecidedEmailData; // AD-13
   support_page_closed: SupportPageClosedEmailData; // MR-6 × F-14
+  payment_failed: PaymentFailedEmailData; // MR-4
+  payout_sent: PayoutSentEmailData; // MR-6
+  payout_failed: PayoutFailedEmailData; // MR-6
 };

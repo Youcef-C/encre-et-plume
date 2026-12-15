@@ -12,6 +12,9 @@ import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service
 import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
+import { EmailService } from '../../email/email.service';
+import { euros, frDay } from '../../email/format';
+import { webOrigin } from '../../payments/payment-provider';
 
 /**
  * MR-4: the fake provider's renewals, a repeatable job on this queue (registered by PaymentsModule while
@@ -42,6 +45,8 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     private readonly queues?: QueueService,
     @Inject(PAYMENT_PROVIDER) private readonly provider?: PaymentProvider,
     private readonly redis?: RedisService,
+    // F-16: the money e-mails. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   async process(data: StripeEventJob | RetagJob, job: Job): Promise<void> {
@@ -65,8 +70,31 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       const { kind: _, ...retag } = notice;
       await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
     } else if (notice?.kind === 'payout_failed') {
-      await this.notifyBankFailure(notice);
+      await this.notifyBankFailure(notice, eventId);
+    } else if (notice?.kind === 'payment_failed') {
+      await this.mailPaymentFailed(notice, eventId);
     } else if (notice) await this.notifyOwner(notice);
+  }
+
+  /** F-16 (mandatory, money): the supporter whose renewal the bank refused; each provider retry that fails is a relance. Best-effort, after commit. */
+  private async mailPaymentFailed(n: Extract<Notice, { kind: 'payment_failed' }>, eventId: string): Promise<void> {
+    try {
+      const page = await resolveSupportScope(this.prisma, n.scope, n.scopeId);
+      await this.email?.sendToAccount(
+        'payment_failed',
+        n.supporterId,
+        {
+          pageTitle: page?.title ?? '',
+          amount: euros(n.amountCents),
+          attempt: String(n.attempt),
+          nextAttempt: n.nextAttemptAt ? frDay(new Date(n.nextAttemptAt * 1000)) : undefined,
+          url: `${webOrigin()}/mes-abonnements`,
+        },
+        { idempotencyKey: `payment-failed-${eventId}` },
+      );
+    } catch (e) {
+      this.logger.error(`payment failure e-mail failed for event ${eventId}: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -87,22 +115,22 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
-  /** MR-6: best-effort, like the other notices (the flag on the payout is the record). */
-  private async notifyBankFailure(n: Extract<Notice, { kind: 'payout_failed' }>): Promise<void> {
-    const euros = (n.netCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: n.netCents % 100 ? 2 : 0 });
+  /** MR-6: best-effort, like the other notices (the flag on the payout is the record). F-16: the same sentence by e-mail. */
+  private async notifyBankFailure(n: Extract<Notice, { kind: 'payout_failed' }>, eventId: string): Promise<void> {
+    const message = `Votre banque a refusé le virement de ${euros(n.netCents)} : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.`;
     try {
-      await this.notifications.create({
-        recipientId: n.creatorId,
-        type: 'payout',
-        refId: n.payoutId,
-        message: `Votre banque a refusé le virement de ${euros} € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.`,
-      });
+      await this.email?.sendToAccount('payout_failed', n.creatorId, { notice: message, url: `${webOrigin()}/revenus/versements` }, { idempotencyKey: `payout-bank-failed-${eventId}` });
+    } catch (e) {
+      this.logger.error(`payout ${n.payoutId} bank failure e-mail failed: ${(e as Error).message}`);
+    }
+    try {
+      await this.notifications.create({ recipientId: n.creatorId, type: 'payout', refId: n.payoutId, message });
     } catch (e) {
       this.logger.error(`payout ${n.payoutId} bank failure notice failed: ${(e as Error).message}`);
     }
   }
 
-  private async notifyOwner(a: Exclude<Notice, { kind: 'retag' | 'payout_failed' }>): Promise<void> {
+  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;

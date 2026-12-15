@@ -9,6 +9,9 @@ import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
 import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, failPayout, redriveMoney, runScheduledPayouts } from '../../payments/payouts';
 import { reconcile } from '../../payments/reconciliation';
+import { EmailService } from '../../email/email.service';
+import { euros } from '../../email/format';
+import { webOrigin } from '../../payments/payment-provider';
 
 /** One payout's provider calls (list + create transfer: 2 x 2 attempts x 15 s) and the database, with room. */
 const PAYOUT_MUTEX_S = 120;
@@ -36,6 +39,8 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly redis: RedisService,
     @Optional() private readonly metrics?: MetricsService,
+    // F-16: the creator's money e-mails. Typed optional for the older specs; Nest still injects it.
+    private readonly email?: EmailService,
   ) {}
 
   async process(data: { payoutId?: string }, job: Job): Promise<void> {
@@ -61,15 +66,33 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
         ({ ref } = await this.provider.payOut({ payoutId: p.id, accountRef: p.destinationRef, amountCents: p.netCents }));
       } catch (e) {
         if (!(e instanceof PayoutRejectedError)) throw e; // the provider may be down: retried
-        await failPayout(this.prisma, p.id);
+        const failed = await failPayout(this.prisma, p.id);
         this.metrics?.incPayment('payout_failed');
         this.logger.warn(`payout ${p.id} refused for good, its shares are back in the balance: ${e.message}`);
+        if (failed) {
+          const notice = `Le versement de ${euros(p.netCents)} n'a pas pu être effectué : la somme est de retour dans votre solde. Vérifiez vos coordonnées de versement dans Revenus, onglet Versements.`;
+          await this.mail(p.id, () => this.email?.sendToAccount('payout_failed', p.creatorId, { notice, url: this.payoutsUrl() }, { idempotencyKey: `payout-failed-${p.id}` }));
+        }
         return;
       }
-      await this.prisma.payout.updateMany({ where: { id: p.id, status: 'processing' }, data: { status: 'paid', paidAt: new Date(), providerRef: ref } });
+      const { count } = await this.prisma.payout.updateMany({ where: { id: p.id, status: 'processing' }, data: { status: 'paid', paidAt: new Date(), providerRef: ref } });
       this.metrics?.incPayment('payout_paid');
+      if (count) await this.mail(p.id, () => this.email?.sendToAccount('payout_sent', p.creatorId, { amount: euros(p.netCents), url: this.payoutsUrl() }, { idempotencyKey: `payout-sent-${p.id}` }));
     } finally {
       await this.redis.delIfEquals(key, token);
+    }
+  }
+
+  private payoutsUrl(): string {
+    return `${webOrigin()}/revenus/versements`;
+  }
+
+  /** F-16: best-effort, the money state is written (the payout row is the record). Ids only in the log. */
+  private async mail(payoutId: string, send: () => Promise<void> | undefined): Promise<void> {
+    try {
+      await send();
+    } catch (e) {
+      this.logger.error(`payout ${payoutId} e-mail failed: ${(e as Error).message}`);
     }
   }
 

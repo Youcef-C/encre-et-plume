@@ -268,6 +268,64 @@ export function renderSupportPageClosedEmail(params: Record<string, string>): { 
   };
 }
 
+/** MR-4: a refused renewal; a later attempt is the relance. */
+export function renderPaymentFailedEmail(params: Record<string, string>): { subject: string; text: string } {
+  const relance = Number(params['attempt'] ?? '1') > 1;
+  const page = params['pageTitle'] ? `à « ${params['pageTitle']} » ` : '';
+  return {
+    subject: relance
+      ? `Relance : le paiement de votre soutien n'a toujours pas abouti | Encre & Plume`
+      : `Le paiement de votre soutien n'a pas abouti | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      relance
+        ? `Nouvel échec : le renouvellement de votre soutien ${page}(${params['amount'] ?? ''}) n'a toujours pas pu être prélevé.`
+        : `Le renouvellement de votre soutien ${page}(${params['amount'] ?? ''}) n'a pas pu être prélevé.`,
+      ``,
+      params['nextAttempt']
+        ? `Une nouvelle tentative aura lieu le ${params['nextAttempt']}. Vérifiez d'ici là que votre carte est valide et approvisionnée.`
+        : `C'était la dernière tentative : sans paiement, votre soutien prendra fin et ses avantages avec lui.`,
+      ``,
+      `Votre soutien est dans « Mes abonnements » : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MR-6: a payout transferred. */
+export function renderPayoutSentEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre versement de ${params['amount'] ?? ''} est en route | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `Votre versement de ${params['amount'] ?? ''} est parti. Il arrive en général sur votre compte bancaire sous quelques jours ouvrés.`,
+      ``,
+      `Le détail de vos versements est dans Revenus, onglet Versements : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MR-6: a payout refused (the provider for good, or the bank). */
+export function renderPayoutFailedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre versement n'a pas abouti | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      params['notice'] ?? '',
+      ``,
+      `Vos versements : ${params['url'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -350,6 +408,15 @@ export function renderEmail(
       break;
     case 'support_page_closed': // MR-6 × F-14
       raw = renderSupportPageClosedEmail(params);
+      break;
+    case 'payment_failed': // MR-4
+      raw = renderPaymentFailedEmail(params);
+      break;
+    case 'payout_sent': // MR-6
+      raw = renderPayoutSentEmail(params);
+      break;
+    case 'payout_failed': // MR-6
+      raw = renderPayoutFailedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

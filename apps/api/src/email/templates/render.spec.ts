@@ -203,3 +203,43 @@ describe('renderEmail — user content is escaped in the HTML part', () => {
     expect(text).toContain('<img src=x onerror=alert(1)> & Cie'); // the plain-text part stays verbatim
   });
 });
+
+describe('renderEmail — Argent (MR-4 failed payment + relance, MR-6 payouts), mandatory', () => {
+  const url = 'https://web.test/mes-abonnements';
+  it('payment_failed, first attempt: the page, the amount, the next try, where to find the support', () => {
+    const { subject, text, html } = renderEmail('payment_failed', { displayName: 'Léa', pageTitle: 'Lames de Brume', amount: '5,00 €', attempt: '1', nextAttempt: '18 décembre 2026', url });
+    expect(subject).toBe("Le paiement de votre soutien n'a pas abouti | Encre & Plume");
+    expect(text).toContain('Bonjour Léa,');
+    expect(text).toContain('« Lames de Brume » (5,00 €)');
+    expect(text).toContain('Une nouvelle tentative aura lieu le 18 décembre 2026.');
+    expect(text).toContain(url);
+    expect(html).not.toContain('désabonner'); // money mail: no opt-out
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
+  it('payment_failed, a later attempt is the relance; with no next try it says the support ends', () => {
+    const { subject, text } = renderEmail('payment_failed', { displayName: 'Léa', pageTitle: 'Lames de Brume', amount: '5,00 €', attempt: '3', url });
+    expect(subject).toBe("Relance : le paiement de votre soutien n'a toujours pas abouti | Encre & Plume");
+    expect(text).toContain("n'a toujours pas pu être prélevé");
+    expect(text).toContain("C'était la dernière tentative");
+    expect(text).not.toContain('Une nouvelle tentative');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
+  it('payout_sent: the net amount on its way, where to follow it', () => {
+    const { subject, text } = renderEmail('payout_sent', { displayName: 'Aya', amount: '112,40 €', url: 'https://web.test/revenus/versements' });
+    expect(subject).toBe('Votre versement de 112,40 € est en route | Encre & Plume');
+    expect(text).toContain('112,40 €');
+    expect(text).toContain('https://web.test/revenus/versements');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
+  it('payout_failed: the notice (same sentence as in the app) and where to fix it', () => {
+    const notice = 'Votre banque a refusé le virement de 22,60 € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.';
+    const { subject, text } = renderEmail('payout_failed', { displayName: 'Aya', notice, url: 'https://web.test/revenus/versements' });
+    expect(subject).toBe("Votre versement n'a pas abouti | Encre & Plume");
+    expect(text).toContain(notice);
+    expect(text).toContain('https://web.test/revenus/versements');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+});

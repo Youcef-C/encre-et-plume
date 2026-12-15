@@ -24,7 +24,7 @@ function invoicePaid(overrides: { eventId?: string; invoiceId?: string; amount?:
 }
 
 /** MR-4: a renewal (or a proration) the provider could not charge. */
-function invoiceFailed(periodEnd: number, subscription = 'sub_stripe_1') {
+function invoiceFailed(periodEnd: number, subscription = 'sub_stripe_1', attempt = 1, nextAttempt: number | null = 1_767_900_000) {
   return {
     id: 'evt_f1',
     type: 'invoice.payment_failed',
@@ -33,6 +33,9 @@ function invoiceFailed(periodEnd: number, subscription = 'sub_stripe_1') {
       object: {
         id: 'in_f1',
         amount_paid: 0,
+        amount_due: 500,
+        attempt_count: attempt,
+        next_payment_attempt: nextAttempt,
         currency: 'eur',
         parent: { subscription_details: { subscription, metadata: { subscriptionId: 'sub-1', tierId: 'tier-3' } } },
         lines: { data: [{ period: { end: periodEnd } }] },
@@ -492,6 +495,50 @@ describe('StripeEventsProcessor', () => {
       expect(tx.earning.create).not.toHaveBeenCalled();
     });
 
+    describe('F-16: the supporter is told by e-mail (mandatory, money), the first failure and every relance', () => {
+      const runWith = (prisma: unknown, email: { sendToAccount: jest.Mock }) =>
+        new StripeEventsProcessor(prisma as never, notifications as never, { enqueue: jest.fn() } as never, {} as never, {} as never, email as never).process({ eventId: 'evt_f1' }, {} as Job);
+
+      it('a renewal that failed: payment_failed to the supporter, the page title, the amount due, the next try, keyed by the event', async () => {
+        const { tx, prisma } = makeDb(invoiceFailed(1_770_200_000));
+        tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+        const email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
+        await runWith(prisma, email);
+        expect(email.sendToAccount).toHaveBeenCalledWith(
+          'payment_failed',
+          'acc-fan',
+          { pageTitle: 'Lames de Brume', amount: '5 €', attempt: '1', nextAttempt: '8 janvier 2026', url: 'http://localhost:3000/mes-abonnements' },
+          { idempotencyKey: 'payment-failed-evt_f1' },
+        );
+      });
+
+      it('a retry that failed again on a past_due row is the relance (its attempt count, no next try = the last one)', async () => {
+        const { tx, prisma } = makeDb(invoiceFailed(1_770_200_000, 'sub_stripe_1', 4, null));
+        tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'past_due', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+        const email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
+        await runWith(prisma, email);
+        expect(email.sendToAccount).toHaveBeenCalledWith('payment_failed', 'acc-fan', expect.objectContaining({ attempt: '4', nextAttempt: undefined }), { idempotencyKey: 'payment-failed-evt_f1' });
+      });
+
+      it('a refused proration (the period is already paid) or a cancelled row: no e-mail', async () => {
+        const proration = makeDb(invoiceFailed(1_767_600_000));
+        proration.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+        const email = { sendToAccount: jest.fn() };
+        await runWith(proration.prisma, email);
+        const cancelled = makeDb(invoiceFailed(1_770_200_000));
+        cancelled.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'cancelled', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+        await runWith(cancelled.prisma, email);
+        expect(email.sendToAccount).not.toHaveBeenCalled();
+      });
+
+      it('an e-mail failure never fails the (already committed) event job', async () => {
+        const { tx, prisma } = makeDb(invoiceFailed(1_770_200_000));
+        tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
+        jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        await expect(runWith(prisma, { sendToAccount: jest.fn().mockRejectedValue(new Error('redis down')) })).resolves.toBeUndefined();
+      });
+    });
+
     it('a failed charge for the PAID period (an upgrade\'s proration) or of another provider subscription leaves the row alone', async () => {
       const proration = makeDb(invoiceFailed(1_767_600_000));
       proration.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1', currentPeriodEnd: PAID_THROUGH });
@@ -715,6 +762,20 @@ describe('StripeEventsProcessor', () => {
         refId: 'po-1',
         message: 'Votre banque a refusé le virement de 22,60 € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.',
       });
+    });
+
+    it('F-16: the bank refusal is e-mailed too (mandatory), the same sentence as in the app, keyed by the event', async () => {
+      const event = { id: 'evt_pof', type: 'payout.failed', account: 'acct_1', created: 1_767_700_000, data: { object: { id: 'po_bank', object: 'payout', amount: 2260, failure_code: 'account_closed', created: 1_767_690_000 } } };
+      const { tx, prisma } = makeDb(event);
+      Object.assign(tx, { payout: { findFirst: jest.fn().mockResolvedValue({ id: 'po-1', creatorId: 'acc-owner', netCents: 2260 }), update: jest.fn().mockResolvedValue({}) } });
+      const email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
+      await new StripeEventsProcessor(prisma as never, notifications as never, {} as never, {} as never, {} as never, email as never).process({ eventId: 'evt_pof' }, {} as Job);
+      expect(email.sendToAccount).toHaveBeenCalledWith(
+        'payout_failed',
+        'acc-owner',
+        { notice: 'Votre banque a refusé le virement de 22,60 € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.', url: 'http://localhost:3000/revenus/versements' },
+        { idempotencyKey: 'payout-bank-failed-evt_pof' },
+      );
     });
 
     it('MR-6 fix round 1: a later payout the bank accepted clears the flag', async () => {
