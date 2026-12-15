@@ -1,0 +1,117 @@
+/* P13 Contacts & connexions — responsive reflow of the redesign (desktop frame = 1280px). */
+.ct-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  min-width: 0;
+}
+.ct-head {
+  padding: 26px 24px 14px;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ct-head-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.ct-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 0 12px;
+  color: var(--muted2);
+}
+.ct-search input {
+  border: none;
+  background: none;
+  outline: none;
+  padding: 9px 0;
+  width: 170px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--ink);
+}
+.ct-search input::placeholder { color: var(--muted2); }
+.ct-search:focus-within { border-color: var(--ink); }
+.ct-tabs {
+  padding: 0 24px 14px;
+  margin: 0 24px;
+  display: flex;
+  gap: 16px;
+  border-bottom: 2px solid var(--ink);
+  overflow-x: auto;
+}
+.ct-body {
+  padding: 16px 24px 24px;
+  display: flex;
+  gap: 20px;
+  align-items: flex-start;
+}
+.ct-main {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.ct-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ct-list > li:nth-child(even) { background: var(--surface2); }
+.ct-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.ct-row-actions {
+  display: flex;
+  gap: 6px;
+  flex: none;
+  align-items: center;
+}
+.ct-aside {
+  width: 266px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+@media (max-width: 1024px) {
+  .ct-body { flex-wrap: wrap; }
+  /* The aside panels drop under the list, side by side while there is room. */
+  .ct-aside { width: 100%; flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+  .ct-aside > * { flex: 1 1 280px; min-width: 0; }
+  /* Tap targets ≥ 44px on touch widths; the desktop replica keeps the drawn, denser sizes. */
+  .ct-row-actions button,
+  .ct-aside button,
+  .ct-tabs button {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+}
+@media (max-width: 767px) {
+  .ct-head { padding: 20px 16px 12px; }
+  .ct-head-actions { width: 100%; }
+  .ct-search { flex: 1 1 200px; }
+  .ct-search input { width: 100%; }
+  .ct-tabs { margin: 0 16px; padding: 0 0 10px; }
+  .ct-body { padding: 14px 16px 24px; }
+  /* Name/presence keep the row; the role and the actions drop under them. */
+  .ct-row { flex-wrap: wrap; padding: 12px 14px; }
+  .ct-row-who { flex: 1 1 150px !important; }
+  .ct-row-role { order: 3; }
+  .ct-row-actions { order: 4; margin-left: auto; }
+}

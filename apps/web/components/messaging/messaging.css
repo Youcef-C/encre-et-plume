@@ -1,0 +1,29 @@
+/* P7 Messages — the floating widget's responsive bits (desktop replica = the 352px panel). */
+
+/* Small controls keep the drawn, dense size with a pointer; touch gets a ≥44px target. */
+@media (pointer: coarse), (max-width: 480px) {
+  .msg-tap {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+}
+
+/* The like heart / count sit in the bubble's meta line: compact to the eye, but the hit area grows
+   vertically so a finger still lands on it. */
+.msg-hit {
+  position: relative;
+}
+.msg-hit::after {
+  content: '';
+  position: absolute;
+  top: -10px;
+  bottom: -10px;
+  left: 0;
+  right: 0;
+}
+
+/* Conversation rows: the line darkens on hover, like the redesign's other lists. */
+.msg-row:hover,
+.msg-row:focus-visible {
+  background: var(--surface2) !important;
+}

@@ -1,0 +1,62 @@
+/* P11 « Mes candidatures » / P12 « Mes appels à projets » — responsive reflow of the redesign
+   (desktop frame = 1280px). Mobile-first: one column, the « Vos chiffres » aside under the list
+   until 1025px, row badge + actions wrap under the thumb + text below 768px. */
+.cand-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.cand-head {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+}
+.cand-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.cand-name:hover {
+  text-decoration: underline;
+}
+
+@media (min-width: 768px) {
+  .cand-page {
+    padding: 26px 24px 24px;
+  }
+}
+
+@media (min-width: 1025px) {
+  .cand-body {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .cand-aside {
+    width: 250px;
+    flex: none;
+  }
+}
+
+@media (max-width: 767px) {
+  .cand-row {
+    flex-wrap: wrap;
+  }
+  .cand-row-text {
+    flex-basis: calc(100% - 62px) !important;
+  }
+  .cand-row-actions {
+    width: 100%;
+  }
+}
+
+@media (max-width: 1024px) {
+  /* Tap targets ≥ 44px on touch widths; the desktop replica keeps the drawn, denser sizes. */
+  .cand-tap {
+    min-height: 44px;
+  }
+}

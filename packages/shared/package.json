@@ -1,0 +1,22 @@
+{
+  "name": "@encre-et-plume/shared",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node -e \"require('fs').copyFileSync('src/genres.json','dist/genres.json');require('fs').copyFileSync('src/country-continents.json','dist/country-continents.json')\"",
+    "lint": "echo \"(no lint configured for shared yet)\"",
+    "typecheck": "tsc --noEmit",
+    "test": "echo \"(no tests in shared yet)\""
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}

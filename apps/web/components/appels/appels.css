@@ -1,0 +1,100 @@
+/* P5 Appels à projets — responsive reflow of the redesign (desktop frame = 1280px) + the shared
+   dialog shell's touch sizing (modalShell.tsx imports this file, so the /trouver dialog gets it too).
+   Mobile-first: the call board is 1 col → 2 (≥641px) → 3 (≥1025px). */
+.ap-page {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 26px 24px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.ap-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(30px, 8vw, 40px);
+  line-height: 0.94;
+  text-transform: uppercase;
+  margin: 0;
+}
+.ap-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@media (min-width: 641px) {
+  .ap-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1025px) {
+  .ap-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.ap-divider {
+  width: 1px;
+  height: 22px;
+  background: var(--line);
+}
+
+@media (max-width: 767px) {
+  .ap-page {
+    padding: 20px 16px 24px;
+  }
+  .ap-divider {
+    display: none;
+  }
+}
+
+@media (max-width: 1024px) {
+  /* Tap targets ≥ 44px on touch widths; the desktop replica keeps the drawn, denser sizes. */
+  .ap-tap,
+  .ap-card-actions button,
+  .ap-stepper button {
+    min-height: 44px !important;
+    min-width: 44px;
+  }
+}
+
+/* The appel's first visual heading its card (owner 2026-12-14) — edge to edge over the card's 16px
+   padding, a 2:1 band cropped from the top (planches carry their key art high). */
+.ep-call-card-cover {
+  display: block;
+  width: calc(100% + 32px);
+  margin: -16px -16px 0;
+  aspect-ratio: 2 / 1;
+  object-fit: cover;
+  object-position: top;
+  border-radius: 4px 4px 0 0;
+  background: var(--thumb);
+}
+
+/* « Couverture de la carte » picker (PostCallModal, owner 2026-12-14). */
+.ap-cover-picker { display: flex; gap: 10px; flex-wrap: wrap; }
+.ap-cover-option {
+  position: relative;
+  width: 64px;
+  height: 84px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--thumb);
+  cursor: pointer;
+}
+.ap-cover-option img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ap-cover-option:hover { border-color: var(--ink); }
+.ap-cover-option[aria-pressed='true'] { outline: 2px solid var(--ink); outline-offset: 2px; }
+.ap-cover-option:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+.ap-cover-badge {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 2px 0;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+}

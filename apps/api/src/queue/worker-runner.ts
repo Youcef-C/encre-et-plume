@@ -1,0 +1,108 @@
+import { Injectable, Logger, OnModuleDestroy, Inject } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Worker } from 'bullmq';
+import type { Job } from 'bullmq';
+import { QueueService } from './queue.service';
+import { JobMetrics } from './job-metrics';
+import { QUEUE_PROCESSORS } from './job-processor';
+import type { JobProcessor } from './job-processor';
+import { requestContext } from '../observability/request-context';
+import { bullmqConnectionOpts } from '../redis/redis-client.factory';
+
+/**
+ * WorkerRunner: starts one BullMQ Worker per registered processor.
+ * run() is called ONLY in worker.ts; the HTTP server (main.ts) never calls it.
+ * OnModuleDestroy gracefully drains in-flight jobs before the process exits.
+ */
+@Injectable()
+export class WorkerRunner implements OnModuleDestroy {
+  private readonly logger = new Logger(WorkerRunner.name);
+  private readonly workers: Worker[] = [];
+
+  constructor(
+    @Inject(QUEUE_PROCESSORS) private readonly processors: JobProcessor[],
+    private readonly queueService: QueueService,
+    private readonly metrics: JobMetrics,
+  ) {}
+
+  run(): void {
+    if (this.workers.length > 0) return; // idempotent
+
+    const connectionOpts = bullmqConnectionOpts();
+    const prefix = process.env['BULLMQ_PREFIX'] ?? '{bull}';
+
+    for (const processor of this.processors) {
+      const worker = new Worker(
+        processor.queue,
+        async (job: Job) => {
+          // F-9: propagate job id as correlation id so job logs carry a traceable requestId
+          return requestContext.run({ requestId: job.id ?? randomUUID() }, async () => {
+            const key =
+              (job.opts.jobId as string | undefined) ??
+              (job.data as { idempotencyKey?: string })?.idempotencyKey;
+            // Redis-backed idempotency: re-delivered succeeded job → no-op
+            if (key && (await this.queueService.isProcessed(key))) {
+              this.logger.debug(`idempotent skip queue=${processor.queue} jobId=${job.id} key=${key}`);
+              return;
+            }
+            await processor.process(job.data as never, job);
+            // Mark only after success; failed retries must re-run
+            if (key) await this.queueService.markProcessed(key);
+          });
+        },
+        {
+          connection: connectionOpts,
+          concurrency: processor.concurrency ?? 5,
+          prefix,
+          ...processor.workerOptions,
+        },
+      );
+
+      worker.on('completed', (job) => this.metrics.onJobCompleted(job));
+      worker.on('failed', (job, err) => this.onFailed(processor, job, err));
+
+      this.workers.push(worker);
+      this.logger.log(
+        `Worker started: queue=${processor.queue} concurrency=${processor.concurrency ?? 5}`,
+      );
+    }
+  }
+
+  /**
+   * BullMQ emits 'failed' after EACH failed attempt, not only the final one. Only the last one dead-letters the job
+   * (never dropped permanently) and tells its processor, so a record the processor keeps does not stay « pending ».
+   */
+  onFailed(processor: JobProcessor, job: Job | undefined, err: Error): void {
+    this.metrics.onJobFailed(job, err);
+    const maxAttempts = job?.opts.attempts ?? 1;
+    const attemptsMade = job?.attemptsMade ?? 1;
+    if (!job || attemptsMade < maxAttempts) return; // retry pending — not the final failure
+
+    void this.queueService
+      .enqueue(
+        this.queueService.deadLetterName as 'dead-letter',
+        job.name ?? 'unknown',
+        {
+          queue: processor.queue,
+          name: job.name,
+          data: job.data,
+          failedReason: err.message,
+          originalJobId: job.id,
+        },
+        {},
+      )
+      .then(() => this.metrics.onDeadLetter(processor.queue, job.id, err))
+      .catch((e: Error) => this.logger.error(`dead-letter enqueue failed: ${e.message}`));
+    void processor.onDeadLetter?.(job.data as never, err).catch((e: Error) => this.logger.error(`onDeadLetter failed: ${e.message}`));
+  }
+
+  async close(): Promise<void> {
+    // BullMQ Worker.close() waits for in-flight jobs to drain (graceful shutdown)
+    await Promise.all(this.workers.map((w) => w.close()));
+    this.workers.length = 0; // reset so run() is idempotent (integration test restarts)
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.close();
+  }
+}

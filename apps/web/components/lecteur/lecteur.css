@@ -1,0 +1,309 @@
+/* P3 « LECTEUR » (redesign 2026-12-13) — reader-specific palette, controls and responsive reflow.
+   The reader is dark in both themes; its greys are derived from the bar tokens (no palette hex)
+   so a theme switch follows: stage #0f0f10, rules #2a2a2c, cards #232325, text #c9c9c7 / #bfbfbf. */
+.ep-reader-root {
+  --rd-stage: color-mix(in srgb, var(--bar) 65%, black);
+  --rd-line: color-mix(in srgb, var(--bar-line) 55%, var(--bar));
+  --rd-card: color-mix(in srgb, var(--bar-line) 35%, var(--bar));
+  --rd-text: color-mix(in srgb, var(--bar-text) 85%, var(--bar));
+  --rd-soft: color-mix(in srgb, var(--bar-text) 80%, var(--bar));
+  --rd-dim: color-mix(in srgb, var(--bar-line) 85%, var(--bar-text));
+  background: var(--rd-stage);
+  color: var(--bar-text);
+}
+
+/* ── Top bar (56px, --bar) ── */
+.ep-reader-bar {
+  min-height: 56px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 16px;
+  background: var(--bar);
+  color: var(--bar-text);
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.ep-reader-bar-spacer {
+  flex: 1 1 100%;
+  height: 0;
+}
+.ep-rd-quit {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--rd-soft);
+  white-space: nowrap;
+  text-decoration: none;
+  flex: 0 0 auto;
+}
+.ep-rd-quit:hover {
+  color: var(--bar-text);
+}
+.ep-rd-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 4px 0;
+  background: none;
+  border: 0;
+  color: var(--bar-text);
+  font-family: var(--font-display);
+  font-size: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Segmented controls (« Pages » · « Simple | Double ») and outlined bar tools. */
+.ep-rd-seg {
+  display: flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ep-rd-seg > * {
+  padding: 7px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--rd-soft);
+  font: 700 12px var(--font-body);
+  cursor: pointer;
+}
+.ep-rd-seg > [aria-pressed='true'],
+.ep-rd-seg > .is-active {
+  background: var(--red);
+  color: #fff;
+}
+.ep-rd-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  padding: 7px 11px;
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rd-soft);
+  font: 700 12px var(--font-body);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ep-rd-tool:hover {
+  border-color: var(--bar-text);
+  filter: none;
+}
+.ep-rd-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.ep-rd-tool[aria-pressed='true'] {
+  background: var(--red);
+  border-color: var(--red);
+  color: #fff;
+}
+/* « Sens : droite à gauche » reads as a label of the current direction, never a pressed fill. */
+.ep-rd-tool--plain,
+.ep-rd-tool--plain[aria-pressed='true'] {
+  background: transparent;
+  border-color: var(--bar-line);
+  color: var(--bar-text);
+}
+/* Immersive bar « Quitter »: red CTA ringed white. */
+.ep-rd-ring {
+  border-color: var(--bar-text) !important;
+}
+
+/* ── Columns: edge-to-edge, separated by 1px rules ── */
+.ep-rd-aside {
+  display: flex;
+  flex-direction: column;
+  background: var(--rd-stage);
+}
+.ep-rd-aside--left {
+  border-right: 1px solid var(--rd-line);
+}
+.ep-rd-aside--right {
+  border-left: 1px solid var(--rd-line);
+}
+.ep-rd-reduce {
+  margin-left: auto;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: var(--bar-muted);
+  font: 400 11px var(--font-body);
+  cursor: pointer;
+}
+.ep-rd-reduce:hover {
+  color: var(--bar-text);
+}
+.ep-rd-chap {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--rd-text);
+  font: 400 12px var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+.ep-rd-chap:hover {
+  background: var(--rd-card);
+}
+.ep-rd-chap[aria-current='true'] {
+  background: var(--red);
+  color: #fff;
+  font-weight: 700;
+}
+.ep-rd-chap[aria-current='true']:hover {
+  filter: none;
+}
+
+/* ── Bottom page bar (54px) ── */
+.ep-rd-navbar {
+  min-height: 54px;
+  flex-shrink: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 6px 20px;
+  border-top: 1px solid var(--rd-line);
+}
+.ep-rd-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--bar-text);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.ep-rd-chevron:disabled {
+  color: var(--rd-dim);
+  cursor: default;
+}
+/* Range input drawn as the redesign's 4px red-on-rule progress track (fill via --pct/--fill-dir). */
+.ep-rd-range {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  min-width: 20px;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.ep-rd-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to var(--fill-dir), var(--red) var(--pct), var(--rd-line) var(--pct));
+}
+.ep-rd-range::-moz-range-track {
+  height: 4px;
+  border-radius: 4px;
+  background: linear-gradient(to var(--fill-dir), var(--red) var(--pct), var(--rd-line) var(--pct));
+}
+.ep-rd-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -4px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--red);
+}
+.ep-rd-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--red);
+}
+.ep-rd-range:focus-visible {
+  outline: 2px solid var(--red);
+  outline-offset: 4px;
+}
+
+/* Phones: the page row drops its « Planche » label and puts « Chapitre suivant » on its own line. */
+@media (max-width: 479px) {
+  .ep-rd-unit {
+    display: none;
+  }
+  .ep-rd-next {
+    flex: 1 1 100%;
+    justify-content: center;
+    margin-left: 0 !important;
+  }
+}
+
+/* Tap targets ≥44px on touch / narrow screens. */
+@media (max-width: 767px), (pointer: coarse) {
+  .ep-rd-tap {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+@media (min-width: 768px) {
+  .ep-reader-bar {
+    padding: 8px 20px;
+  }
+  .ep-reader-bar-spacer {
+    flex: 1 1 auto;
+    min-width: 12px;
+  }
+}
+
+/* ≤1024 the columns stack (globals.css): rules move from the sides to top/bottom, no gaps. */
+@media (max-width: 1024px) {
+  [data-ep-reader] .ep-reader-columns {
+    row-gap: 0;
+  }
+  .ep-rd-aside--left {
+    border-right: 0;
+    border-bottom: 1px solid var(--rd-line);
+  }
+  .ep-rd-aside--right {
+    border-left: 0;
+    border-top: 1px solid var(--rd-line);
+  }
+}
+
+/* The site footer blends into the dark stage while a reader is mounted. globals.css paints it with
+   --ink, which turns LIGHT in the dark theme (unreadable); the bar tokens stay dark in both. The
+   leading `html` out-specifies that rule (same !important). Lead: fold this into globals.css. */
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] {
+  background: var(--bar) !important;
+  border-top-color: var(--bar-line) !important;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] a,
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] button,
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] nav,
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] span:not([aria-hidden]) {
+  color: color-mix(in srgb, var(--bar-text) 75%, var(--bar)) !important;
+}
+html body:has([data-ep-reader]) footer[aria-label='Informations légales'] [aria-hidden='true'] {
+  color: var(--bar-line) !important;
+}
+
+/* <Parts> on reader fills: the current chapter row is painted red with aria-current="true" (not the
+   global "page"), so its light part keeps the row's white; Anton has one weight, so the title's lead
+   keeps it (no faux bold) and colour alone separates. */
+.ep-rd-chap[aria-current='true'] .ep-parts > * { color: inherit; }
+.ep-rd-title .ep-parts > :first-child { font-weight: inherit; }

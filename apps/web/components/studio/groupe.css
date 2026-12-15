@@ -1,0 +1,309 @@
+/* Layout breakpoints are CONTAINER queries on the tab area (.ep-studio-split-main): the chapter list on
+   the left (owner 2026-12-14) takes width, so the space — not the window — decides the columns. */
+/* Studio · Groupe (redesign 5B « Qui fait quoi ») + Rôles & droits (5D « Ce que chacun peut »).
+   Desktop = the 1280 frame; reflows to 768 and 375 (rows become cards, the aside drops below). */
+.ep-groupe {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--ink);
+}
+.ep-groupe-head {
+  padding: 20px 26px 13px;
+  display: flex;
+  align-items: flex-end;
+  gap: 12px 20px;
+  flex-wrap: wrap;
+}
+.ep-groupe-headbtn {
+  font-size: 12px;
+  padding: 9px 14px;
+  white-space: nowrap;
+  text-decoration: none;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.ep-groupe-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 14px 24px;
+  gap: 18px;
+}
+.ep-groupe-card {
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ep-groupe-table {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Rows: cards on mobile, the frame's 6-column grid from 860px. */
+.ep-groupe-thead { display: none; }
+.ep-groupe-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  align-items: center;
+}
+.ep-groupe-row[data-alt] { background: var(--surface2); }
+.ep-groupe-member { display: flex; align-items: center; gap: 12px; min-width: 0; grid-column: 1; }
+.ep-groupe-actions { display: flex; gap: 6px; justify-content: flex-end; grid-column: 2; grid-row: 1; }
+.ep-groupe-cell { grid-column: 1 / -1; padding-left: 46px; }
+.ep-groupe-cell::before {
+  content: attr(data-label);
+  margin-inline-end: 0.6em;
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+.ep-groupe-cell--quiet { display: none; }
+.ep-groupe-act {
+  font-size: 11px;
+  padding: 6px 11px;
+  white-space: nowrap;
+  min-height: 44px;
+  min-width: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.ep-groupe-tag {
+  font-size: 9px;
+  font-weight: 700;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 2px 6px;
+  flex: 0 0 auto;
+}
+.ep-groupe-section {
+  padding: 9px 14px;
+  background: var(--rail);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  display: flex;
+  gap: 4px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+}
+.ep-groupe-section-note {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+.ep-groupe-error {
+  margin: 0;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--red-text);
+}
+.ep-groupe-foot {
+  padding: 16px 18px 20px;
+  background: var(--surface2);
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+  flex: 1;
+}
+
+/* Aside: the dark « Partage des revenus » card (near-black in both themes → --bar) + activity. */
+.ep-groupe-aside {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+.ep-groupe-split {
+  background: var(--bar);
+  color: var(--bar-text);
+  border-radius: 4px;
+  padding: 16px;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.ep-groupe-split-title {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--red-text);
+  font-weight: 700;
+  margin-bottom: 12px;
+}
+.ep-groupe-activity { padding: 16px; }
+/* CS-10 « Modification en attente » (5D aside). */
+.ep-groupe-pending { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.ep-groupe-aside-title {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  font-weight: 700;
+  margin-bottom: 11px;
+}
+
+@container studio-main (min-width: 768px) {
+  .ep-groupe-body { padding: 0 26px 24px; }
+}
+
+@container studio-main (min-width: 860px) {
+  .ep-groupe-grid {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) 130px minmax(150px, 190px) 80px 110px 132px;
+    column-gap: 10px;
+    padding: 12px 18px;
+  }
+  .ep-groupe-thead {
+    padding: 11px 18px;
+    border-bottom: 2px solid var(--ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted2);
+  }
+  .ep-groupe-member,
+  .ep-groupe-actions,
+  .ep-groupe-cell { grid-column: auto; grid-row: auto; padding-left: 0; }
+  .ep-groupe-cell::before { content: none; }
+  .ep-groupe-cell--quiet { display: block; }
+  .ep-groupe-act { min-height: 0; min-width: 0; }
+  .ep-groupe-section { padding: 9px 18px; }
+}
+
+@container studio-main (min-width: 1100px) {
+  .ep-groupe-body { flex-direction: row; }
+  /* Resizable aside (--groupe-aside); the members table keeps its 1100px width (768px) as a floor. */
+  .ep-groupe-table { min-width: 768px; }
+  .ep-groupe-aside { position: relative; width: var(--groupe-aside, 262px); min-width: 200px; flex-shrink: 1; display: flex; flex-direction: column; align-items: stretch; align-self: stretch; }
+  .ep-groupe-activity { flex: 1; min-height: 0; }
+  .ep-groupe-grid { grid-template-columns: 1fr 150px 190px 104px 128px 132px; column-gap: 0; }
+}
+
+/* ── 5D « Ce que chacun peut » — rights matrix ── */
+.ep-droits-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(5, 30px);
+  column-gap: 6px;
+  padding: 11px 12px;
+  align-items: center;
+}
+.ep-droits-head {
+  border-bottom: 2px solid var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  align-items: end;
+}
+/* Narrow screens: the five role headers stand vertical so the columns stay one tap wide. */
+.ep-droits-col { display: flex; justify-content: center; }
+.ep-droits-col > span { writing-mode: vertical-rl; transform: rotate(180deg); white-space: nowrap; }
+.ep-droits-section {
+  padding: 9px 12px;
+  background: var(--rail);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.ep-droits-row { border-bottom: 1px solid var(--line); font-size: 13px; }
+.ep-droits-row[data-alt] { background: var(--surface2); }
+.ep-droits-cell { display: flex; justify-content: center; }
+.ep-droits-legend {
+  padding: 13px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  align-items: center;
+  font-size: 11px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+/* ── 5D members × part ── */
+.ep-parts-grid.ep-parts-head { display: none; }
+.ep-parts-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  align-items: center;
+}
+.ep-parts-row { border-bottom: 1px solid var(--line); font-size: 13px; }
+.ep-parts-row[data-alt] { background: var(--surface2); }
+.ep-parts-row > :first-child { grid-area: 1 / 1; }
+.ep-parts-row > .ep-parts-pct { grid-area: 1 / 2; justify-self: end; }
+.ep-parts-row > .ep-parts-role { grid-area: 2 / 1; }
+.ep-parts-row > :last-child { grid-area: 2 / 2; justify-self: end; }
+.ep-parts-row > .ep-parts-bar { grid-area: 3 / 1 / 4 / 3; }
+.ep-parts-bar { height: 8px; background: var(--line); display: block; }
+
+@media (min-width: 768px) {
+  .ep-droits-grid { grid-template-columns: minmax(0, 1fr) repeat(5, 76px); column-gap: 10px; padding: 11px 18px; }
+  .ep-droits-col { text-align: center; }
+  .ep-droits-col > span { writing-mode: horizontal-tb; transform: none; white-space: normal; }
+  .ep-droits-section,
+  .ep-droits-legend { padding-left: 18px; padding-right: 18px; }
+  .ep-parts-grid.ep-parts-head {
+    display: grid;
+    border-bottom: 2px solid var(--ink);
+    padding: 11px 18px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted2);
+  }
+  .ep-parts-grid { grid-template-columns: minmax(0, 1fr) 130px minmax(0, 1fr) 96px 132px; column-gap: 16px; padding: 12px 18px; }
+  .ep-parts-head { padding: 11px 18px; }
+  .ep-parts-row > :first-child,
+  .ep-parts-row > .ep-parts-pct,
+  .ep-parts-row > .ep-parts-role,
+  .ep-parts-row > .ep-parts-bar,
+  .ep-parts-row > :last-child { grid-area: auto; justify-self: stretch; }
+}
+
+@media (min-width: 1024px) {
+  .ep-droits-grid { grid-template-columns: minmax(0, 1fr) repeat(4, 96px) 104px; column-gap: 14px; }
+}
+
+/* CS-11 « Droits & licence »: the head row of its sibling cards (10px uppercase --muted2 over the 2px ink rule). */
+.ep-droits-cardhead {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 11px 18px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+.ep-droits-cardhead h2 { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }

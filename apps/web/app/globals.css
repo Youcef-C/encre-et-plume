@@ -1,0 +1,1890 @@
+/* Encre & Plume — manga-zine design system
+   Tokens mirror the prototype :root palette exactly.
+   Fonts loaded via next/font in layout.tsx (Anton + Zen Kaku Gothic New).
+*/
+
+@import "tailwindcss";
+
+/* ─── Design tokens — the redesign (Claude Design "E P redesign", 2026-12-13) ─────────
+   Grey paper, black ink, red reserved for states + the main CTA, 4px radius everywhere, flat.
+   Values are the redesign's `data-variant="clair"` / `"sombre"` custom properties, verbatim. */
+:root {
+  --paper: #ececec;
+  --surface: #ffffff;
+  --surface2: #f7f7f7;
+  --rail: #e3e3e2;
+  --rail-active: #ffffff; /* the selected row of a rail — stands off --rail in both themes */
+  --line: rgba(20, 20, 20, 0.13);
+  --ink: #16130f;
+  /* Text greys retuned for contrast (owner 2026-12-13): every text token now clears WCAG AA 4.5:1 on
+     paper, surface, surface2 and rail in its theme (the redesign's #83837e measured 2.96–3.81:1). */
+  --muted: #555551;
+  --muted2-base: #61615c; /* ≥4.5:1 on --chip too */
+  --muted2: var(--muted2-base);
+  --bar: #16130f;
+  --bar-text: #ececec;
+  --bar-muted: #98988f;
+  --bar-line: #3a3a3c;
+  --chip: #dcdcdb;
+  --thumb: #ffffff;
+  --on-thumb: #16130f;
+  --hatch: rgba(20, 20, 20, 0.05);
+  --stage-a: #c2c2c1;
+  --stage-b: #9a9a99;
+  --stage-c: #57575a;
+  --stage-d: #16130f;
+  --red: #e8261c;
+  --red-soft: #fdf3f2;
+  /* RED AS TEXT (owner 2026-12-13, contrast control): #e8261c measures 4.1–4.4:1 as small text on the
+     light surfaces and 3.2–3.5:1 on the dark ones — below WCAG AA. Red TEXT uses --red-text (≥4.6:1 on
+     every surface, both themes); red text on the always-dark bar uses --red-on-bar. --red stays for fills. */
+  --red-text-base: #c41d14;
+  --red-text: var(--red-text-base);
+  --parts-lead: var(--ink); /* the deep lead of <Parts> — bar text on dark scopes */
+  --red-on-bar: #ff6b5f;
+  --green: #2d7d46;
+  --green-pale: #9fd3ae; /* validated planche: outline, stage bar, legend dot (owner 2026-12-13) */
+  --green-text: #27703e; /* green as TEXT — ≥4.7:1 on paper, surface and rail */
+  --radius: 4px;
+  /* Hatched cover placeholder (no image yet) — paint on top of `--thumb`. */
+  --hatch-fill: repeating-linear-gradient(45deg, var(--hatch) 0 2px, transparent 2px 7px);
+
+  /* Legacy names, kept so existing screens follow the redesign palette until each is redrawn.
+     --shadow is transparent: the hard offset shadows of the old look are gone everywhere at once. */
+  --card: var(--surface);
+  --board: var(--rail);
+  --ink2: var(--muted);
+  --border: var(--line);
+  --accent: var(--red);
+  --accent-soft: var(--red-soft);
+  --tone: var(--chip);
+  --shadow: transparent;
+  --dot: 6px;
+  /* Destructive red. User decision 2026-07-26: destroy uses the app accent red. One token. */
+  --danger: var(--red);
+  /* The outline delete button's label. Light keeps --danger (the accepted 4.44:1); dark measured 3.5:1
+     on --surface, so it uses the bright text red there (owner 2026-12-13). */
+  --danger-text: var(--danger);
+  /* Native form controls (date picker, scrollbars) follow OUR theme, not the OS setting. */
+  color-scheme: light;
+}
+
+/* Dark — the redesign's `data-variant="sombre"`, applied when the system asks for dark (owner,
+   2026-12-13: the app follows the system setting; there is no picker). `data-theme="light"` on <html>
+   still forces light (kept for tests and any future override). */
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="system"] {
+    color-scheme: dark;
+    --paper: #1b1b1d;
+    --surface: #232325;
+    --surface2: #2a2a2c;
+    --rail: #202022;
+    --rail-active: #36363a;
+    --line: rgba(255, 255, 255, 0.11);
+    --ink: #ececec;
+    --muted: #b6b6b2;
+    --muted2-base: #9c9c96;
+    --bar: #0d0d0e;
+    --bar-text: #ececec;
+    --bar-muted: #9a9a94;
+    --bar-line: #3a3a3c;
+    --chip: #303032;
+    --thumb: #e9e9e8;
+    --on-thumb: #16130f;
+    --hatch: rgba(20, 20, 20, 0.06);
+    --stage-a: #4a4a4c;
+    --stage-b: #77777a;
+    --stage-c: #a4a4a6;
+    --stage-d: #ececec;
+    --red-soft: #3a1f1e;
+    --red-text-base: #ff6b5f;
+    --danger-text: #ff6b5f;
+    --green-pale: #5f9e72;
+    --green-text: #6fb882;
+  }
+}
+
+/* CONTRAST SCOPES (owner 2026-12-13). Red and grey TEXT tokens are tuned for the light surfaces; on the
+   always-dark bar colour (dark cards, bands, the « À toi » bar) they swap to bar-safe values. Inline dark
+   cards are caught by their style (both spellings: server markup has no space); CSS-painted ones set the same two properties in their own rule.
+   Floating layers paint their own surface, so they get the surface values back. */
+[style*='background: var(--bar)'],
+[style*='background:var(--bar)'] {
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+:is([popover], [role='dialog'], [role='menu'], [role='listbox']):not([style*='background: var(--bar)'], [style*='background:var(--bar)']) {
+  --red-text: var(--red-text-base);
+  --muted2: var(--muted2-base);
+  --parts-lead: var(--ink);
+}
+
+/* ─── Separated parts, no « · » (owner 2026-12-13) — components/Parts.tsx ──────────────────
+   The break between parts is carried by hierarchy, not a glyph: the lead keeps the line's colour at
+   700, the parts after it drop to --muted2 at 400 (AA-safe on every surface, bar-safe in dark scopes).
+   A real space + 0.3em sits between parts. --peers (counts) has no lead: numbers in <b> go deep, the
+   words keep the line's colour, items sit further apart. */
+/* No faux bold: a display face loaded at one weight (Anton) keeps its weight on the lead and separates
+   by colour alone, instead of the browser smearing a synthetic 700. */
+.ep-parts { font-synthesis-weight: none; }
+.ep-parts > * + * { margin-inline-start: 0.3em; }
+.ep-parts > :first-child { font-weight: 700; }
+.ep-parts > :not(:first-child) { font-weight: 400; color: var(--muted2); }
+.ep-parts--lead > :first-child { color: var(--parts-lead); }
+.ep-parts--peers > :first-child { font-weight: inherit; }
+.ep-parts--peers > :not(:first-child) { font-weight: inherit; color: inherit; }
+.ep-parts--peers > * + * { margin-inline-start: 0.7em; }
+.ep-parts--peers b { font-weight: 700; color: var(--parts-lead); }
+/* Controls that paint their own fill (pressed chips, the current tab, buttons) keep their own text
+   colour on every part — weight alone carries the break there. */
+:is([aria-pressed='true'], [aria-current='page'], [aria-current='true'], [aria-selected='true'], [class*='ep-btn-']) .ep-parts > *,
+:is([aria-pressed='true'], [aria-current='page'], [aria-current='true'], [aria-selected='true'], [class*='ep-btn-']) .ep-parts b {
+  color: inherit;
+}
+
+/* « ‹ Retour … » — components/BackButton.tsx, top-left of every detail page (owner 2026-12-14). Uses the
+   contrast-scoped greys, so it reads on paper and inside dark bands (the œuvre hero) alike. */
+.ep-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-left: -8px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted2);
+  text-decoration: none;
+}
+.ep-back:hover { color: var(--parts-lead); text-decoration: underline; text-underline-offset: 3px; }
+.ep-back:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+@media (pointer: coarse) { .ep-back { min-height: 44px; } }
+
+/* ─── Tailwind v4 theme extension ───────────────────────────────────── */
+@theme {
+  --color-paper: var(--paper);
+  --color-card: var(--card);
+  --color-ink: var(--ink);
+  --color-ink2: var(--ink2);
+  --color-tone: var(--tone);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-shadow-ink: var(--shadow);
+  --color-surface: var(--surface);
+  --color-surface2: var(--surface2);
+  --color-rail: var(--rail);
+  --color-line: var(--line);
+  --color-muted: var(--muted);
+  --color-muted2: var(--muted2);
+  --color-chip: var(--chip);
+  --color-red: var(--red);
+  --radius-ep: 4px;
+
+  --font-display: 'Anton', sans-serif;
+  --font-body: 'Zen Kaku Gothic New', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', monospace;
+}
+
+/* ─── Base reset / body ─────────────────────────────────────────────── */
+/* Reserve the scrollbar gutter permanently so opening a modal (which locks body overflow) never
+   widens the viewport — otherwise position:fixed overlays re-center mid-open ("element is not
+   stable" in Playwright). Pairs with useScrollLock, which only toggles overflow now. */
+html {
+  scrollbar-gutter: stable;
+  /* Owner, 2026-12-13: the top bar must not bounce on scroll. The bounce is the elastic overscroll
+     (macOS / iOS rubber-band) dragging the sticky bar past the page's top and bottom edges. */
+  overscroll-behavior-y: none;
+}
+body {
+  overscroll-behavior-y: none;
+}
+
+body {
+  font-family: var(--font-body);
+  /* Redesign: flat grey paper, no halftone. */
+  background-color: var(--paper);
+  color: var(--ink);
+  /* Sticky footer: column layout + main flex:1 pushes LegalFooter to the bottom on short pages */
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+body > main {
+  flex: 1;
+}
+
+/* Every button gets a hover affordance. Many buttons are inline-styled and inline styles can't
+   declare :hover, so this baseline covers them; components with their own hover (ep-btn-*, style-hover)
+   just stack a barely-visible brightness on top. Disabled buttons are excluded. */
+button:not(:disabled),
+[role='button']:not([aria-disabled='true']) {
+  transition: filter 0.12s ease, transform 0.12s ease, box-shadow 0.12s ease;
+}
+button:not(:disabled):hover,
+[role='button']:not([aria-disabled='true']):hover {
+  filter: brightness(0.93);
+}
+@media (prefers-reduced-motion: reduce) {
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']) {
+    transition: none;
+  }
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+/* ─── Utility classes mirroring prototype patterns ──────────────────── */
+
+/* Card / panel: white surface on the grey paper, 4px radius, flat. */
+.ep-card {
+  background-color: var(--surface);
+  border-radius: var(--radius);
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   BUTTON COLOR SCHEME — the fixed set. Every button in the app uses ONE of
+   these intent classes; never hand-style a button's colors inline.
+     .ep-btn-primary    red        → main call-to-action (submit, confirm-primary)
+     .ep-btn-secondary  surface    → cancel / alternate / dismiss (1px line outline)
+     .ep-btn-dark       ink/black  → neutral high-contrast action ("Ouvrir")
+     .ep-btn-success    green      → confirm / accept / validate (positive)
+     .ep-btn-danger     red var(--danger) → delete / leave / destroy (destructive)
+                        + .ep-btn-danger-outline for a two-step delete affordance
+   Redesign idiom: flat, 4px radius, 13px/700 label, no shadow, no lift.
+   Compact size: .ep-btn-compact--<intent>. Per-instance layout stays inline.
+   ──────────────────────────────────────────────────────────────────────── */
+.ep-btn-primary,
+.ep-btn-secondary,
+.ep-btn-dark,
+.ep-btn-success,
+.ep-btn-danger,
+.ep-btn-danger-outline {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 9px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s, filter 0.12s;
+}
+.ep-btn-primary { background-color: var(--red); color: #fff; }
+.ep-btn-secondary { background-color: var(--surface); color: var(--ink); border-color: var(--line); }
+.ep-btn-dark { background-color: var(--ink); color: var(--paper); }
+.ep-btn-success { background-color: var(--green); color: #fff; }
+.ep-btn-danger { background-color: var(--danger); color: #fff; }
+.ep-btn-danger-outline { background-color: var(--surface); color: var(--danger-text); border-color: var(--danger); }
+
+.ep-btn-secondary:hover { border-color: var(--ink); filter: none; }
+/* Two-step delete: outline fills to solid danger on hover. */
+.ep-btn-danger-outline:hover { background-color: var(--danger); color: #fff; filter: none; }
+
+.ep-btn-primary:disabled,
+.ep-btn-secondary:disabled,
+.ep-btn-dark:disabled,
+.ep-btn-success:disabled,
+.ep-btn-danger:disabled,
+.ep-btn-danger-outline:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* MC-3: sender name on the invitations list reads as a link to the profile. */
+.ep-invite-sender:hover b {
+  color: var(--red-text);
+  text-decoration: underline;
+}
+
+/* CS-12: narrow screens (≤520px, covers 375px). Stack the card so the action buttons drop to their own
+   full-width row BELOW the cover+content instead of colliding with the wrapped badge/meta text. The row
+   wraps; the actions column becomes a full-width, left-aligned row underneath. `!important` overrides the
+   inline `flex:none` / `justify-content:flex-end` on the actions div. */
+
+/* Form input — redesign: 1px line, surface2 fill, 4px radius, 13px. */
+.ep-input {
+  width: 100%;
+  background-color: var(--surface2);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 9px 11px;
+  font-size: 13px;
+  font-family: var(--font-body);
+  outline: none;
+  transition: border-color 0.12s, box-shadow 0.12s;
+}
+.ep-input::placeholder { color: var(--muted2); }
+
+.ep-input:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--red-soft);
+}
+
+.ep-input[aria-invalid="true"] {
+  border-color: var(--red);
+}
+
+/* Error message */
+.ep-error {
+  color: var(--red-text);
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+/* Label — redesign: 10–11px uppercase, tracked, muted2. */
+.ep-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  margin-bottom: 6px;
+  display: block;
+}
+
+/* Small uppercase eyebrow above a page title ("468 ŒUVRES", "STUDIO · MES PROJETS"). */
+.ep-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+/* Page title — Anton 38px uppercase. */
+.ep-page-title {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 0.94;
+  text-transform: uppercase;
+  margin: 0;
+}
+/* Hatched cover placeholder. */
+.ep-hatch {
+  background-color: var(--thumb);
+  background-image: var(--hatch-fill);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+/* ─── Header polish ─────────────────────────────────────────────────────────
+   Issue 1: fixed height prevents layout jump when PosterButton appears/disappears.
+   With border-bottom:3px + padding:12px top+bottom, content area = 68-3-24 = 41px.
+   Avatar (40px) fits; PosterButton constrained to 36px via .ep-poster-link. */
+.ep-header {
+  height: 60px;
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  background: var(--surface);
+  color: var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+
+/* Issue 2: 150ms delay before skeleton appears — fast loads see no flash at all;
+   slow loads (>150ms) still get the skeleton. ponytail: CSS-only, no JS timer. */
+@keyframes ep-skeleton-appear {
+  from { opacity: 0; }
+}
+.ep-skeleton-delayed {
+  animation: ep-skeleton-appear 0s 0.15s both;
+}
+
+/* MC-11 salon "Le Comptoir" dock cluster: the dock + the MC-13 roster trigger sit side by side,
+   fixed bottom-left. Flex row aligned to the bottom so the trigger tracks the dock's right edge with
+   no width-jump. At <=480px cap the whole cluster to clear the MC-9 launcher (bottom-right). */
+.ep-salon-dock-cluster {
+  position: fixed;
+  left: 26px;
+  bottom: 26px;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: calc(100vw - 52px);
+}
+.ep-salon-leave:hover {
+  background: var(--danger) !important;
+  color: #fff !important;
+}
+@media (max-width: 480px) {
+  .ep-salon-dock-cluster {
+    max-width: calc(100vw - 112px);
+  }
+}
+
+/* MC-11 mention impact: an incoming @-mention of me flashes accent then settles to the
+   normal bubble. One-shot; animations override the bubble's inline background/border while
+   playing. Reduced motion → static accent border instead of the fade. */
+@keyframes ep-mention-flash {
+  from {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+}
+.ep-mention-flash {
+  animation: ep-mention-flash 3s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-mention-flash {
+    animation: none;
+    border-color: var(--accent) !important;
+  }
+}
+
+/* Issue 3 + prototype match: nav link active/hover = accent fill + white text */
+.ep-nav-desktop {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  flex: 0 0 auto;
+}
+/* Redesign nav item: 13px/700 muted, 4px radius; the current page fills red. */
+.ep-nav-link {
+  font-size: 13px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.ep-nav-link:hover {
+  color: var(--ink);
+  background: var(--paper);
+}
+.ep-nav-link[aria-current="page"] {
+  background: var(--red);
+  color: #fff;
+}
+.ep-nav-link:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: 2px;
+}
+/* Right-hand bar entries: « Ma liste » (text) and « Studio » / « Se connecter » (outlined). */
+.ep-bar-link {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 7px 10px;
+  white-space: nowrap;
+  text-decoration: none;
+  flex: 0 0 auto;
+}
+.ep-bar-link:hover,
+.ep-bar-link[aria-current="page"] {
+  color: var(--ink);
+}
+.ep-bar-btn {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px 12px;
+  white-space: nowrap;
+  text-decoration: none;
+  flex: 0 0 auto;
+  background: var(--surface);
+}
+.ep-bar-btn:hover,
+.ep-bar-btn[aria-current="page"] {
+  border-color: var(--ink);
+}
+
+/* F-22 clickable tag chip (genre facet / freetext hashtag links): paper bg → accent fill on
+   hover/focus, mirroring the prototype nav-link style-hover. */
+.ep-tag-chip {
+  transition: background 0.12s, color 0.12s;
+}
+.ep-tag-chip:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.ep-tag-chip:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Search button: subtle tone hover (not accent — search is a utility, not a destination) */
+/* "Voir tout" style link — muted by default, red on hover/focus. */
+.ep-voir-tout {
+  color: var(--muted);
+  text-decoration: none;
+  transition: color 0.12s;
+}
+.ep-voir-tout:hover,
+.ep-voir-tout:focus-visible {
+  color: var(--red-text);
+}
+/* Bar search field (opens the overlay) — redesign look (muted2, 1px line, 4px radius), made larger and
+   centred in the bar's free space (owner, 2026-12-13). The slot takes the space between the nav and the
+   right-hand entries; the field grows up to 460px inside it. */
+.ep-search-slot {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+}
+.ep-search-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 460px;
+  height: 38px;
+  font-size: 13px;
+  font-family: var(--font-body);
+  color: var(--muted2);
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 0 14px;
+  cursor: text;
+  min-width: 0;
+  transition: border-color 0.1s;
+}
+.ep-search-btn:hover {
+  border-color: var(--ink);
+}
+.ep-search-btn:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: 2px;
+}
+
+/* Frontend request A, item 1 — ♥ "j'aime" toggle (WorkHero): reads as a real button, not a stat.
+   Base look (border/padding/tap-target) is set inline per-instance; this class only layers the
+   hard-offset-shadow hover/press affordance, same idiom as .ep-btn-primary/.ep-btn-secondary. */
+.ep-like-btn {
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+.ep-like-btn:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: none;
+}
+.ep-like-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: none;
+}
+.ep-like-btn:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Frontend request A, item 2 — save-toggle icon swap (WorkHero "Ma liste", IllustrationViewer
+   "Enregistrer"): PlusIcon <-> CheckIcon re-mount on toggle, each mount gets a brief pop-in.
+   Reduced motion -> no animation (icon just appears, still correct). */
+@keyframes ep-icon-pop {
+  0% { transform: scale(0.5); opacity: 0; }
+  60% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.ep-icon-pop {
+  animation: ep-icon-pop 200ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-icon-pop { animation: none; }
+}
+
+/* Dropdown menu items: accent-soft hover, matching prototype §dropdown */
+/* CS-20 — the scenario-handoff staleness marker: a TEXT affordance, never a CTA (it is information,
+   not a gate), so it carries no `.ep-btn-*` fill. Colour + hover live here because an inline `color`
+   would out-rank the class and kill the hover (the R7-3 lesson). */
+.ep-handoff-marker {
+  color: var(--ink2);
+  transition: color 0.08s;
+}
+.ep-handoff-marker:hover,
+.ep-handoff-marker:focus-visible {
+  color: var(--red-text);
+}
+.ep-handoff-marker:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.ep-menu-item {
+  transition: background 0.08s;
+  background: transparent;
+  color: var(--ink);
+}
+.ep-menu-item:hover,
+.ep-menu-item:focus-visible {
+  background: var(--paper);
+}
+.ep-menu-item:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: -2px;
+}
+/* Destructive row in a dropdown (R7-3): fills solid danger instead of the neutral accent-soft, so
+   it never flattens into the other items — the same two-step idiom as .ep-btn-danger-outline. */
+.ep-menu-item--danger {
+  color: var(--red-text);
+}
+.ep-menu-item--danger:hover,
+.ep-menu-item--danger:focus-visible {
+  background: var(--danger);
+  color: #fff;
+}
+
+/* Theme/role switcher toggle buttons: brightness dim on hover */
+.ep-toggle-btn {
+  transition: filter 0.08s;
+}
+.ep-toggle-btn:hover {
+  filter: brightness(0.92);
+}
+.ep-toggle-btn:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── Responsive header ─────────────────────────────────────────────────────
+   Desktop (>1024px) is the redesign's top bar. At ≤1024px the nav, the search field and the
+   Ma liste / Studio entries collapse into a hamburger drawer so nothing overflows down to 375px. */
+.ep-header {
+  gap: 16px;
+  padding: 0 24px;
+}
+.ep-logo-text {
+  font-family: var(--font-display);
+  font-size: 17px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+.ep-hamburger {
+  display: none; /* desktop: hidden */
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.ep-hamburger:hover {
+  border-color: var(--ink);
+}
+.ep-hamburger:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: 2px;
+}
+.ep-mobile-nav {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: var(--surface);
+  border-bottom: 2px solid var(--ink);
+}
+.ep-mobile-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 18px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ep-mobile-nav-link:hover {
+  background: var(--paper);
+}
+.ep-mobile-nav-link[aria-current='page'] {
+  background: var(--red);
+  color: #fff;
+}
+
+.ep-search-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (min-width: 1025px) and (max-width: 1179px) {
+  .ep-header {
+    gap: 8px;
+    padding: 0 16px;
+  }
+  .ep-nav-link {
+    padding: 8px 8px;
+  }
+  .ep-search-label {
+    display: none; /* icon-only search; aria-label "Rechercher" keeps it accessible */
+  }
+  .ep-search-btn {
+    max-width: 44px;
+    justify-content: center;
+    padding: 0;
+  }
+}
+
+@media (max-width: 1024px) {
+  .ep-header {
+    gap: 12px;
+    padding: 0 16px;
+  }
+  .ep-nav-desktop,
+  .ep-search-desktop,
+  .ep-pill-desktop {
+    display: none !important;
+  }
+  .ep-search-slot {
+    padding: 0;
+  }
+  .ep-hamburger {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 380px) {
+  .ep-header {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .ep-logo-text {
+    font-size: 15px;
+  }
+}
+
+/* ── Footer (redesign) ───────────────────────────────────────────────────── */
+.ep-footer {
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  padding: 18px 30px;
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 20px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ep-footer-brand {
+  font-family: var(--font-display);
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ep-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 20px;
+}
+.ep-footer-link {
+  color: var(--muted);
+  text-decoration: none;
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.ep-footer-link:hover,
+.ep-footer-link:focus-visible {
+  color: var(--ink);
+}
+.ep-footer-tagline {
+  margin-left: auto;
+}
+@media (max-width: 767px) {
+  .ep-footer { padding: 18px 16px; }
+  .ep-footer-link { min-height: 32px; display: inline-flex; align-items: center; }
+  .ep-footer-tagline { margin-left: 0; width: 100%; }
+}
+
+/* MC-9: the floating chat panel becomes a full-width sheet on mobile (FE-6). */
+@media (max-width: 480px) {
+  .ep-chat-panel {
+    left: 10px !important;
+    right: 10px !important;
+    width: auto !important;
+    max-width: none !important;
+  }
+}
+
+/* Legal page padding is now a clamp() on the component itself — no breakpoint override needed. */
+
+/* ── DR-1 Accueil — responsive reflow ────────────────────────────────────────
+   Desktop: main column (flex:1) + 300px sticky sidebar, side by side.
+   ≤900px: sidebar stacks below main, no longer sticky; grids drop to 2 cols.
+   ≤560px: grids drop to 1 col. */
+
+/* ── CS-1 "Nouveau projet" type cards — 3-up on desktop, single column ≤560px so
+   the cards go full-width and the selected-card ✓ badge never clips at ~375px. */
+.ep-type-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+@media (max-width: 560px) {
+  .ep-type-cards {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── MC-1 Trouver — partner directory & calls preview reflow ─────────────────
+   Desktop: 3-col partner grid + 2-col calls grid. ≤1024px: 2 / (calls stay 2).
+   ≤640px: both drop to 1 col. */
+.ep-partners-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+@media (max-width: 1024px) {
+  .ep-partners-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .ep-partners-grid,
+  .ep-calls-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* MC-2 — the Suggestions aside is a 264px right column on desktop; ≤1024px it goes full-width and
+   stacks below the grid (partners stay the primary content). Grid keeps flex:1 min-width:0 so the
+   flex-wrap row reflows without horizontal overflow. */
+@media (max-width: 1024px) {
+  .ep-suggestions-aside {
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+}
+
+/* ── DR-2 Découvrir — responsive reflow ──────────────────────────────────────
+   Desktop (>=1000px): 212px "Filtrer" sidebar (sticky) + flexible "Catalogue"
+   column + 252px "Actualités" rail (sticky), replica of the prototype layout.
+   768-1000px: sidebar and rail stack above/below the grid (no longer sticky);
+   grid drops to 2 cols.
+   <=560px: grid drops to 1 col; chips/radios grow to a >=44px tap target. */
+@media (max-width: 1000px) {
+  .ep-catalog-columns {
+    flex-direction: column;
+  }
+  .ep-catalog-sidebar,
+  .ep-catalog-rail {
+    width: 100% !important;
+    position: static !important;
+  }
+  .ep-catalog-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+
+/* Chip-toggle tap-target height (QA blocker, round 2): min-height lives in a class, not an
+   inline style, so the <=560px media query below can actually win — an inline style on the
+   element beats a non-!important class rule at any viewport. */
+.ep-chip-toggle {
+  min-height: 32px;
+}
+
+@media (max-width: 560px) {
+  .ep-catalog-grid {
+    grid-template-columns: 1fr !important;
+  }
+  .ep-catalog-sidebar button,
+  .ep-catalog-sidebar label,
+  .ep-chip-toggle {
+    min-height: 44px;
+  }
+}
+
+/* ── Profile edit form ergonomics pass ────────────────────────────────────
+   On-brand checkbox ("Recherche active"): the real <input type="checkbox">
+   stays visually hidden but focusable (a11y); the custom box right after it
+   in the DOM gets the focus ring, matching every other interactive control's
+   :focus-visible treatment above. */
+.ep-checkbox-input:focus-visible + .ep-checkbox-box {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* On-brand <select> (OnBrandSelect) — same focus ring as every other control */
+.ep-select:focus-visible {
+  outline: 2.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ── DR-3 Œuvre — responsive reflow ───────────────────────────────────────────
+   Desktop (>=901px): 288px "ÉQUIPE CRÉATIVE"/DÉTAILS aside beside the flexible
+   main column, replica of the prototype layout. <=900px: aside drops below main
+   (matches CatalogCard's own >=900 breakpoint note in the plan). <=768px: the
+   illustrations grid drops to 2 cols; <=480px: 1 col. */
+@media (max-width: 900px) {
+  .ep-oeuvre-aside {
+    width: 100% !important;
+  }
+}
+@media (max-width: 768px) {
+  .ep-planche-grid {
+    grid-template-columns: repeat(2, 1fr) !important;
+  }
+}
+@media (max-width: 480px) {
+  .ep-planche-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+
+/* ── DR-6 Illustration detail — responsive reflow ─────────────────────────────
+   Desktop (>900px): 1.7fr/1fr artwork+sidebar grid, sticky sidebar, replica of
+   the prototype layout. <=900px: single column, sidebar drops under the artwork
+   and its sticky positioning is dropped (nothing to stick to in a stacked flow). */
+@media (max-width: 900px) {
+  .ep-illustration-columns {
+    grid-template-columns: 1fr !important;
+  }
+  .ep-illustration-sidebar {
+    position: static !important;
+    top: auto !important;
+  }
+}
+
+/* ── MC-6 "Mes candidatures" rows — responsive reflow ─────────────────────────
+   Desktop: thumb · body · badge · actions on one line (prototype 2159). <=640px:
+   the row wraps — thumb+body keep line 1, badge and the action buttons drop below
+   at full width so nothing overflows at 375px. */
+@media (max-width: 640px) {
+  .ep-candidature-row {
+    flex-wrap: wrap;
+  }
+  .ep-candidature-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+}
+
+/* Two-column field row (Spécialité / Ville) — single column below 640px so
+   the profile edit form stays clean at 375px/768px. */
+.ep-form-row-2 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .ep-form-row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+}
+
+/* ── DR-4 Lecteur — responsive reflow + reduced motion ────────────────────────
+   Desktop (>=1025px): 184px/200px fixed Chapitres/Réactions asides beside the
+   center stage, replica of the prototype LECTEUR layout. <=1024px: columns wrap
+   so asides stack above/below the stage (Reader.tsx also defaults them collapsed
+   to a mini rail under 768px via matchMedia, no horizontal overflow either way).
+   <=480px: topbar's right-hand tool cluster wraps onto its own full-width row. */
+/* Desktop reader is viewport-height-anchored so the page ratio has a definite box to
+   resolve against (not the tallest aside — that made the manga page collapse to a stamp
+   when the asides were short/collapsed). ≤1024px it relaxes to normal document flow and
+   the columns stack. */
+.ep-reader-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+.ep-reader-columns {
+  flex-wrap: wrap;
+  flex: 1;
+  min-height: 0;
+}
+.ep-reader-stagecol {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+}
+.ep-reader-stagearea {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* Long chapter lists / reactions scroll inside their column instead of stretching the row. */
+.ep-reader-columns > aside {
+  min-height: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
+@media (max-width: 1024px) {
+  .ep-reader-shell {
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
+    /* Breathing room between the reader's last element and the site footer. */
+    padding-bottom: 40px !important;
+  }
+  .ep-reader-columns {
+    flex: none;
+    flex-direction: column;
+    align-items: stretch !important;
+    /* Explicit vertical rhythm between chapitres bar / stage / réactions; also absorbs the
+       ~20px intrinsic-height under-report of the aspect-ratio page card in stacked flow. */
+    row-gap: 26px;
+  }
+  /* Stacked flow: the page defines its own height (width-driven below), no forced 70vh
+     that the % chain can't resolve against (that made the page thin + overflow the footer).
+     stagecol must also drop its desktop flex-basis-0 (contributes ~0 intrinsic height in a
+     column, letting content spill over the Réactions bar and the footer). */
+  .ep-reader-stagecol {
+    flex: none;
+  }
+  .ep-reader-stagearea {
+    flex: none;
+    height: auto;
+  }
+  .ep-reader-page-enter {
+    height: auto !important;
+  }
+  /* Width-driven page on mobile with an EXPLICIT height (width × 3/2): a percent-width +
+     aspect-ratio card doesn't contribute its derived height to flex ancestors' intrinsic
+     sizing here, so following content (nav, Réactions, footer) overlapped the page. A calc()
+     off the viewport is fully definite and breaks the cycle. 56px = the shell's 28px×2
+     horizontal padding. */
+  .ep-manga-page {
+    width: min(100vw - 56px, 440px) !important;
+    height: calc(min(100vw - 56px, 440px) * 1.5) !important;
+    max-width: none !important;
+    flex: none !important;
+    margin: 0 auto;
+  }
+  .ep-reader-columns > aside {
+    max-height: none;
+    overflow-y: visible;
+    width: 100% !important;
+  }
+  /* Collapsed asides become full-width horizontal bars (not 48px vertical desktop rails):
+     readable label, 44px+ tap target, Chapitres above / Réactions below the stage. */
+  .ep-aside-rail-btn {
+    flex-direction: row !important;
+    justify-content: center;
+    gap: 10px !important;
+    min-height: 32px;
+  }
+  .ep-aside-rail-label {
+    writing-mode: horizontal-tb !important;
+  }
+}
+@media (max-width: 480px) {
+  .ep-reader-topbar-actions {
+    width: 100%;
+    justify-content: flex-start !important;
+  }
+}
+/* Tap targets >=44px for the round prev/next paging buttons on touch screens. */
+@media (max-width: 768px) {
+  .ep-reader-navbtn button {
+    width: 44px !important;
+    height: 44px !important;
+  }
+}
+
+.ep-reader-page-enter {
+  animation: ep-reader-fade 0.25s ease;
+}
+@keyframes ep-reader-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-reader-page-enter {
+    animation: none;
+  }
+}
+
+/* ── DR-4 Plein écran — bottom bar auto-hide ─────────────────────────────────
+   `data-hidden` (set from ImmersiveBar's idle-timer + focus-within React state) is the
+   behavioral source of truth; this stylesheet only ever provides presentation on top of it.
+   Hovering a hidden bar reveals it with a pure-CSS :hover override (no JS tracking needed —
+   pointer-events:none still allows the hover itself, and still allows Tab focus, to land). */
+.ep-immersive-bar {
+  transition: opacity 0.2s ease;
+}
+.ep-immersive-bar[data-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+.ep-immersive-bar[data-hidden='true']:hover {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-immersive-bar {
+    transition: none;
+  }
+}
+
+/* Route-loading spinner (app/loading.tsx). Static under reduced motion. */
+@keyframes ep-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-spinner { animation: none !important; }
+}
+
+/* ── DR-4 reader page: the site footer blends into the dark stage ────────────
+   (user request 2026-07-04). Stylesheet !important outranks the footer's inline
+   styles, including its JS hover color mutations — the footer goes quiet/dark
+   only while a reader is mounted (body:has). */
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] {
+  background: var(--ink) !important;
+  border-top-color: #4a4239 !important;
+}
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] a,
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] button,
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] nav,
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] span:not([aria-hidden]) {
+  color: #cabfb2 !important;
+}
+body:has([data-ep-reader]) footer[aria-label="Informations légales"] [aria-hidden="true"] {
+  color: #4a4239 !important;
+}
+
+/* ── DR-5 Galerie — responsive reflow (FE-11) ─────────────────────────────────
+   Desktop (>1000px): "Tendances cette semaine" is a 1.4fr/1fr feature pair, replica of the
+   prototype layout. <=768px: the feature pair stacks to a single column. The "Toutes les
+   illustrations" grid is already a fluid auto-fill(minmax(210px,1fr)) — it reflows on its own,
+   no override needed. Eye/CTA tap targets grow to >=44px at <=560px (same pattern as DR-2's
+   .ep-chip-toggle — a class rule so the media query can actually win over an inline style). */
+@media (max-width: 768px) {
+  .ep-gallery-trending {
+    grid-template-columns: 1fr !important;
+  }
+}
+.ep-gallery-eye {
+  min-width: 30px;
+  min-height: 30px;
+}
+.ep-gallery-cta {
+  display: inline-flex !important;
+  align-items: center;
+}
+@media (max-width: 560px) {
+  .ep-gallery-eye {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .ep-gallery-cta {
+    min-height: 44px;
+  }
+}
+
+/* DR-12 — selectable collection row (ManageCollectionsModal): hover lift on the on-brand card. */
+.ep-pick-row {
+  transition: transform 0.08s, box-shadow 0.08s;
+}
+.ep-pick-row:hover {
+  box-shadow: none;
+  transform: translate(-1px, -1px);
+}
+
+/* DR-12 — horizontal scroll strip (Collections carousel): on-brand hidden scrollbar. The strip
+   stays keyboard/tab focusable (tabindex=0) so it's reachable without the bar. */
+.ep-hscroll {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* legacy Edge */
+}
+.ep-hscroll::-webkit-scrollbar {
+  display: none; /* WebKit/Blink */
+}
+.ep-hscroll:active {
+  cursor: grabbing;
+}
+
+/* DR-12 — Collections carousel prev/next arrows: hard-offset press feedback. */
+.ep-carousel-arrow:not(:disabled):hover {
+  transform: translate(-1px, -1px);
+  box-shadow: none;
+}
+.ep-carousel-arrow:not(:disabled):active {
+  transform: translate(1px, 1px);
+  box-shadow: none;
+}
+
+/* ── CS-4 Éditeur — collaborative script editor (replica of prototype data-page="editeur") ──── */
+
+/* Typing indicator dots (prototype: animation:epType 1.2s infinite). */
+@keyframes epType {
+  0%, 60%, 100% { opacity: 0.25; transform: translateY(0); }
+  30% { opacity: 1; transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  [style*="epType"] { animation: none !important; }
+}
+
+/* Planche canvas — prose-only writing sheet. The caseBlock/caseDescription schema is kept as the sheet
+   container (pagination + backend projection), but the manga chrome (CASE label, Description prefix,
+   remove button) is always hidden (see the suppression rule below). */
+.ep-planche-canvas .ProseMirror { outline: none; }
+/* Item 24 — TRUE content-reflow pagination. The case block is the A4 writing sheet: a plain full-white
+   area (no page border/shadow) the editable content lives DIRECTLY inside, so text and caret are always
+   visibly ON the page — never on a background layer. It is at least one A4
+   page tall (min-height = --ep-page-h, set live from the width by pagination.ts) and GROWS with content.
+   When content passes a page boundary, pagination.ts pushes the overflowing block past a page-break gap
+   (a spacer styled as a rule + a "Page N" indicator), so long text starts a new page instead of
+   crossing the line; the sheet just gets taller. */
+.ep-planche-canvas .ep-case-block {
+  position: relative;
+  min-height: var(--ep-page-h, 1131px); /* one A4 page until measured; 800×297/210 ≈ 1131 */
+  margin: 0 0 var(--ep-page-gap, 26px);
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  background: var(--card);
+}
+/* The editable page area: full-page inner margins so text is visually BOUNDED inside the sheet border. */
+.ep-planche-canvas .ep-case-content {
+  position: relative;
+  padding: 46px 54px;
+}
+/* Prose-only editor (batch): the planche caseBlock/caseDescription schema stays as the writing-sheet
+   container (pagination + backend projection depend on it), but the manga chrome is always hidden — no
+   "CASE N" label, no "Description —" prefix, no per-case remove button. So these ::before labels and the
+   remove button are unconditionally suppressed (previously gated behind .ep-mode-prose). */
+.ep-planche-canvas .ep-case-content::before,
+.ep-planche-canvas .ep-case-description > :first-child::before,
+.ep-planche-canvas .ep-case-remove { display: none; content: none; }
+/* A page-break spacer (widget decoration from pagination.ts): the vertical gap that pushes an
+   overflowing block onto the next page inside the sheet. Never selectable, height set inline. A solid
+   ink rule across the middle of the gap marks the page boundary, with a "Page N" indicator pill on it. */
+.ep-planche-canvas .ep-page-spacer {
+  display: block;
+  position: relative;
+  pointer-events: none;
+  user-select: none;
+}
+.ep-planche-canvas .ep-page-spacer::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px solid var(--line);
+}
+/* "Page N" indicator pill sitting on the rule (N from the spacer's data-ep-page attribute). */
+.ep-planche-canvas .ep-page-spacer::after {
+  content: "Page " attr(data-ep-page);
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 10px;
+  border-radius: 999px;
+}
+/* Collapsed during the pristine measure pass → hide the rule + pill so they can't affect measured tops. */
+.ep-planche-canvas .ep-pag-measure .ep-page-spacer::before,
+.ep-planche-canvas .ep-pag-measure .ep-page-spacer::after { display: none; }
+/* pagination.ts collapses every spacer to 0 for one synchronous measure pass (pristine, spacer-free
+   geometry), then removes this class before paint — the zeroed state is never shown. !important beats
+   the inline height the spacer widget sets. */
+.ep-planche-canvas .ep-pag-measure .ep-page-spacer { height: 0 !important; }
+/* Item 5 — inline highlight for a range-anchored comment: a soft accent wash the reader can see in the
+   canvas. Applied as a ProseMirror inline decoration (comment-highlight.ts), never serialized. */
+.ep-planche-canvas .ep-comment-highlight {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-bottom: 2px solid var(--accent);
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+/* CS-5 r4 (FR14) — a correction-request highlight is tagged distinctly from a plain comment: a thicker
+   DOUBLE underline (shape, not colour-only, for a11y — the sidebar row also carries the «Correction» chip). */
+.ep-planche-canvas .ep-correction-highlight {
+  border-bottom-style: double;
+  border-bottom-width: 3px;
+}
+.ep-planche-canvas .ep-case-dialogue { margin-top: 0; }
+.ep-planche-canvas .ProseMirror p { margin: 0; }
+
+/* Heading typography (batch): the Style ▾ menu applies real h1/h2/h3 levels, but Tailwind's preflight
+   flattens their size so Titre 1/2/3 all looked identical. Restore a distinct on-brand descending
+   scale (Anton display), consistent with the docx preview's heading scale. */
+.ep-planche-canvas .ProseMirror h1,
+.ep-planche-canvas .ProseMirror h2,
+.ep-planche-canvas .ProseMirror h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.15;
+  margin: 14px 0 6px;
+}
+.ep-planche-canvas .ProseMirror h1 { font-size: 30px; text-transform: uppercase; letter-spacing: 0.01em; }
+.ep-planche-canvas .ProseMirror h2 { font-size: 23px; }
+.ep-planche-canvas .ProseMirror h3 { font-size: 18px; color: var(--ink2); }
+
+/* Item 8 — Tailwind's preflight strips list-style; restore markers + indent inside the editor.
+   BulletList / OrderedList / ListItem ship in StarterKit; this is the missing content styling. */
+.ep-planche-canvas .ProseMirror ul,
+.ep-planche-canvas .ProseMirror ol {
+  margin: 4px 0;
+  padding-left: 26px;
+}
+.ep-planche-canvas .ProseMirror ul { list-style: disc; }
+.ep-planche-canvas .ProseMirror ol { list-style: decimal; }
+.ep-planche-canvas .ProseMirror li { display: list-item; margin: 2px 0; }
+.ep-planche-canvas .ProseMirror li > p { margin: 0; }
+
+/* Item 9 — on-brand blockquote (prototype line 3069: accent left border, indent, muted text). */
+.ep-planche-canvas .ProseMirror blockquote {
+  border-left: 3px solid var(--accent);
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  color: var(--ink2);
+}
+
+/* Item 10 — visible link styling (accent + underline); the mark is applied by the Lien control. */
+.ep-planche-canvas .ProseMirror a {
+  color: var(--red-text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Named collaborator carets (TipTap CollaborationCaret) — colored caret + name flag, matching
+   prototype line 1052. */
+.ep-planche-canvas .collaboration-cursor__caret,
+.ep-planche-canvas .collaboration-carets__caret {
+  border-left: 2px solid; margin-left: -1px; margin-right: -1px; pointer-events: none; position: relative; word-break: normal;
+}
+.ep-planche-canvas .collaboration-cursor__label,
+.ep-planche-canvas .collaboration-carets__label {
+  position: absolute; top: -1.2em; left: -1px; font-size: 10px; font-weight: 700; color: #fff;
+  padding: 0 5px; border-radius: 3px 3px 3px 0; white-space: nowrap; user-select: none;
+}
+
+/* Item 11 — the A4 sheet stack: a transparent centered column on the studio background. Each child
+   case renders as its own bordered A4 sheet (see .ep-case-block); this wrapper only sets the column
+   width and the inter-sheet gap token. */
+.ep-a4-sheet {
+  --ep-page-gap: 26px;
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+/* CS-5 FR10 — a static version render (editor read-only older-version view). The editor's live sheet
+   pads via .ep-case-content (a NodeView-only wrapper absent from getHTML output), so a rendered version's
+   .ep-case-block would sit flush to its edges — restore the page inner margins here. */
+.ep-version-sheet .ep-case-block { padding: 40px 46px; }
+.ep-version-sheet { max-width: 100%; }
+@media (max-width: 640px) {
+  .ep-version-sheet .ep-case-block { padding: 24px 20px; }
+}
+
+/* CS-5 (iter 5) Item 1 — the compare modal renders each version on the A4 sheet inside a scrolling pane.
+   Drop the fixed one-A4-page min-height so short versions read at content height and the pane scrolls for
+   long ones (the pane, not the whole modal, scrolls). Panes stack on narrow viewports. */
+.ep-compare-sheet.ep-version-sheet .ep-case-block { min-height: 0; }
+/* iter 6 — plain white comparator: a single centre bar separates the two panes (no card/shadow). */
+.ep-compare-panes .ep-compare-pane + .ep-compare-pane { border-left: 1px solid var(--line); }
+@media (max-width: 820px) {
+  .ep-compare-panes { flex-direction: column !important; }
+  .ep-compare-panes .ep-compare-pane + .ep-compare-pane {
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* CS-5 (iter 6) C8 — compare diff highlighting. Colour + shape + text (the "+ / −" marker and an
+   sr-only "Ajouté / Supprimé" label) so the change is never conveyed by colour alone (a11y). */
+.ep-compare-sheet .ep-diff-del,
+.ep-compare-sheet .ep-diff-ins {
+  margin-left: 10px;
+  padding-left: 8px;
+  border-radius: 3px;
+}
+.ep-compare-sheet .ep-diff-del {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.ep-compare-sheet .ep-diff-ins {
+  background: #dcefe4;
+  box-shadow: inset 3px 0 0 #1f8a5b;
+}
+.ep-compare-sheet del,
+.ep-compare-sheet .ep-diff-del del {
+  background: var(--accent-soft);
+  color: var(--red-text);
+  text-decoration: line-through;
+}
+.ep-compare-sheet ins,
+.ep-compare-sheet .ep-diff-ins ins {
+  background: #dcefe4;
+  color: #1f8a5b;
+  text-decoration: underline;
+}
+.ep-compare-sheet .ep-diff-marker { font-weight: 700; }
+.ep-compare-sheet .ep-diff-del .ep-diff-marker { color: var(--red-text); }
+.ep-compare-sheet .ep-diff-ins .ep-diff-marker { color: #1f8a5b; }
+.ep-diff-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* Compact buttons — same intents as the full-size scheme, dense size (redesign: 11–12px, 4px radius). */
+.ep-btn-compact {
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  min-height: 32px;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+}
+.ep-btn-compact:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.ep-btn-compact--primary { background: var(--red); color: #fff; }
+.ep-btn-compact--ghost,
+.ep-btn-compact--secondary { background: var(--surface); color: var(--ink); border-color: var(--line); }
+.ep-btn-compact--ghost:hover,
+.ep-btn-compact--secondary:hover { border-color: var(--ink); }
+.ep-btn-compact--dark { background: var(--ink); color: var(--paper); }
+.ep-btn-compact--success { background: var(--green); color: #fff; }
+.ep-btn-compact--danger { background: var(--danger); color: #fff; }
+
+/* Green "Valider les modifications" CTA — legacy name for the compact success intent. */
+.ep-btn-validate {
+  background: var(--green);
+  color: #fff;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 8px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  min-height: 36px;
+  cursor: pointer;
+}
+.ep-btn-validate:disabled {
+  background: var(--chip);
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+/* Placeholder guidance (TipTap Placeholder extension) — decoration only, never serialized. */
+.ep-planche-canvas .ProseMirror .is-empty::before,
+.ep-planche-canvas .ProseMirror p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: var(--ink2);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+/* Toolbar wraps by default; scrolls horizontally without overflow on narrow widths. */
+.ep-rt-toolbar { max-width: 100%; }
+
+/* Item 1 — sticky editor controls, WITHOUT an inner scroll frame. The whole page scrolls with the
+   window so every A4 page stays fully visible; the header + toolbar are position:sticky and pin just
+   below the global site header (which is sticky at top:0, height 68px). The card must NOT clip
+   (overflow:hidden would trap the sticky in a non-scrolling scrollport and break the pinning). */
+.ep-editor-sticky {
+  position: sticky;
+  top: 68px;
+  z-index: 20;
+  background: var(--card);
+}
+
+/* Item 16 — the comments sidebar is a self-contained sticky column (desktop): pinned just below the
+   sticky header+toolbar (its measured height is exposed as --ep-sticky-h), capped to the viewport, so
+   the comments list scrolls INTERNALLY (.ep-comments-scroll) while the composer stays pinned at the
+   bottom (.ep-comment-composer, flex:none). This is what actually keeps the composer in view — a bare
+   `sticky bottom:0` composer scrolls away once the sidebar stretches with the tall canvas. */
+@media (min-width: 981px) {
+  .ep-editor-sidepanel {
+    position: sticky;
+    top: calc(68px + var(--ep-sticky-h, 116px));
+    max-height: calc(100dvh - 68px - var(--ep-sticky-h, 116px) - 20px);
+    overflow: hidden;
+  }
+}
+/* Below 981px the aside drops under the canvas (see the responsive block); the panel is a plain flow. */
+.ep-editor-sidepanel { min-height: 0; }
+.ep-comments-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ep-comment-composer {
+  flex: 0 0 auto;
+  background: var(--paper);
+  padding-top: 10px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* Responsive: sidebar drops below the canvas ≤980px so nothing overflows on tablet/mobile. */
+@media (max-width: 980px) {
+  .ep-editor-body { flex-direction: column !important; }
+  .ep-editor-sidebar {
+    width: 100% !important;
+    border-left: none !important;
+    border-top: 1px solid var(--line) !important;
+  }
+}
+
+/* ≤768px: full-width A4 sheet (padding reduced); toolbar scrolls horizontally. The global header
+   stays 68px at every breakpoint, so the sticky controls' top:68px needs no override. */
+@media (max-width: 768px) {
+  .ep-planche-canvas .ep-case-content { padding: 28px 22px; }
+  .ep-editor-main { padding: 16px 14px !important; }
+  .ep-rt-toolbar {
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    overflow-y: visible;
+  }
+}
+
+/* Item 14 — docx-preview content styling. Tailwind's preflight resets heading sizes and strips list
+   markers, so mammoth's semantic HTML renders as flat text without this. Restores the formatting the
+   .docx carried (headings, lists, bold/italic/underline, blockquote, links). */
+.ep-doc-preview h1,
+.ep-doc-preview h2,
+.ep-doc-preview h3,
+.ep-doc-preview h4,
+.ep-doc-preview h5,
+.ep-doc-preview h6 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 18px 0 8px;
+}
+.ep-doc-preview h1 { font-size: 26px; text-transform: uppercase; }
+.ep-doc-preview h2 { font-size: 21px; }
+.ep-doc-preview h3 { font-size: 18px; }
+.ep-doc-preview h4,
+.ep-doc-preview h5,
+.ep-doc-preview h6 { font-size: 16px; }
+.ep-doc-preview p { margin: 0 0 12px; }
+.ep-doc-preview ul,
+.ep-doc-preview ol { margin: 8px 0 12px; padding-left: 28px; }
+.ep-doc-preview ul { list-style: disc; }
+.ep-doc-preview ol { list-style: decimal; }
+.ep-doc-preview li { display: list-item; margin: 3px 0; }
+.ep-doc-preview strong,
+.ep-doc-preview b { font-weight: 700; }
+.ep-doc-preview em,
+.ep-doc-preview i { font-style: italic; }
+.ep-doc-preview u { text-decoration: underline; }
+/* Citations render exactly like the editor's blockquote (accent left border, indent, muted text) so a
+   previewed .docx citation matches the in-editor look. mammoth maps Word Quote styles → <blockquote>
+   (media.service.ts styleMap); this styles it. */
+.ep-doc-preview blockquote {
+  border-left: 3px solid var(--accent);
+  margin: 8px 0;
+  padding: 2px 0 2px 12px;
+  color: var(--ink2);
+}
+.ep-doc-preview a { color: var(--red-text); text-decoration: underline; }
+.ep-doc-preview img { max-width: 100%; height: auto; }
+.ep-doc-preview table { border-collapse: collapse; }
+.ep-doc-preview td,
+.ep-doc-preview th { border: 1px solid var(--ink); padding: 4px 8px; }
+
+/* CS-5 — Révision & corrections responsive: the surface + aside stack on tablet/mobile, and the dessin
+   compare panes stack on narrow widths (no horizontal overflow at 375 / 768). */
+@media (max-width: 900px) {
+  .ep-review-layout { flex-direction: column; }
+  .ep-review-aside { width: 100% !important; }
+  .ep-dessin-compare { flex-direction: column; }
+  .ep-dessin-compare > [aria-hidden='true'] { display: none !important; }
+}
+/* QA F4 — clear the fixed "Le Comptoir" chat widget so it can't obscure the composer/list on tablet. */
+@media (max-width: 768px) {
+  .ep-review-page { padding-bottom: 120px !important; }
+}
+
+/* CS-25 — new-version triage. Desktop keeps the walkthrough actions inline; under 768px (where the two
+   panes are already stacked by the rule above, and the onion-skin becomes the primary comparison) the
+   action row sticks to the bottom of the viewport with full-width ≥44px targets. */
+@media (max-width: 768px) {
+  .ep-walk-actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 6;
+    background: var(--card);
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+    margin-top: 12px;
+  }
+  .ep-walk-actions > button { flex: 1 1 45%; justify-content: center; }
+  .ep-onion-skin { width: 100%; margin-left: 0 !important; }
+  .ep-onion-skin input[type='range'] { flex: 1; width: auto !important; }
+}
+
+/* ── CS-10 · Groupe & permissions ──────────────────────────────────────────────
+   Desktop = the prototype's fixed-width permission columns. Below 768px the row turns into a
+   stacked card: the member line spans the width, each permission cell becomes a labelled
+   "Écriture ······ [switch]" line with a ≥44px tap target, and the split rows go single-column. */
+
+/* N7 — the visual pill stays 34×20, the hit area is ≥44×44 at every breakpoint. */
+/* The permissions table reserves a REAL 44px box instead of the overlay: five switch columns at
+   375px sit close enough that overflowing invisible hit areas would overlap, and a tap on one
+   permission would toggle its neighbour. Layout is per-instance; the pill inside is unchanged. */
+.ep-perm-switch {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0 auto;
+}
+.ep-perm-switch::after {
+  content: none;
+}
+
+/* ── CS-7 Chapitres tab ──────────────────────────────────────────────────────
+   Desktop = the prototype replica (54×72 tiles, TITRE + N° side by side). Down at ≤768px the edit
+   fields stack; at ≤480px the tiles grow so the per-thumbnail unlink control reaches a 44px tap
+   target (a 54px tile cannot host one without breaking the drawn layout). */
+.ep-chapter-fields {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+.ep-chapter-title-field {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.ep-chapter-number {
+  width: 64px;
+  flex: none;
+}
+/* R2-7 « PLANCHES PRÉVUES » — third field on the TITRE / N° row. */
+.ep-chapter-target {
+  width: 128px;
+  flex: none;
+}
+.ep-chapter-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 9px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+/* CS-7 R3-1 — the Tableau's chapter selector chip (prototype line 1336), carrying the R2-8b progress
+   bar under its label. R2-8c grew it to 38px/6px 13px to fit the bar; R3-1 scales that back down —
+   still roomier than the bare prototype chip (30px / 4px 10px), which the bar would crowd. The
+   sizing has to live here, not inline: the mobile rule below raises it to the 44px tap-target floor
+   and an inline min-height would win over the media query (the R2-4 lesson). */
+.ep-chapter-chip {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  min-width: 66px;
+  min-height: 33px;
+  padding: 4px 11px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 700 13px/1.25 inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+@media (max-width: 768px) {
+  /* Tap targets ≥ 44px where taps actually happen — non-negotiable against the smaller aesthetic. */
+  .ep-chapter-chip {
+    min-height: 44px;
+    justify-content: center;
+    padding: 6px 12px;
+  }
+}
+
+/* Chapitres strip tile (proto 1362). R6-2: a « double » IS a two-page spread, so its tile is 2×
+   wide — the geometry lives here, not inline, so the ≤480px override below scales BOTH. */
+.ep-chapter-thumb {
+  width: 54px;
+  height: 72px;
+}
+.ep-chapter-thumb--double {
+  width: 108px;
+}
+
+/* Dashed "＋ Lier une page" tile — prototype hover fills accent-soft. */
+.ep-chapter-link-tile {
+  width: 54px;
+  height: 72px;
+  flex: none;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--ink2);
+  background: transparent;
+  font-family: inherit;
+  cursor: pointer;
+}
+.ep-chapter-link-tile:hover {
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+/* (R2-1d removed the per-thumbnail unlink affordance: a card is never left without a chapter, so
+   `.ep-chapter-unlink` went with it. A card leaves a chapter by moving to another one — R2-5.) */
+
+@media (max-width: 768px) {
+  .ep-chapter-fields {
+    flex-direction: column;
+    gap: 10px;
+  }
+  /* Column direction turns flex-basis into a HEIGHT — reset it or TITRE keeps a 240px-tall box. */
+  .ep-chapter-title-field {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .ep-chapter-number,
+  .ep-chapter-target {
+    width: 100%;
+  }
+}
+
+@media (max-width: 480px) {
+  .ep-chapter-thumb,
+  .ep-chapter-link-tile {
+    width: 72px;
+    height: 96px;
+  }
+  .ep-chapter-thumb--double {
+    width: 144px;
+  }
+  .ep-chapter-form-actions {
+    flex-direction: column-reverse;
+  }
+  .ep-chapter-form-actions > button {
+    width: 100%;
+    margin-right: 0 !important;
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   CS-6 « Réorganiser les pages » (proto ARRANGEMENT, .dc.html 1693–1721).
+   Mobile-first: 2 columns at ~375px, 4 at ~768px, the prototype's 6 at
+   ~1024px+. The tile carries ONE control, the drag grip (user decision
+   2026-08-01: reordering is drag-and-drop, the cover is automatic and this
+   screen neither adds nor deletes pages); the grip grows to a 44px tap
+   target on touch widths and is keyboard-operable everywhere.
+   ──────────────────────────────────────────────────────────────────────── */
+
+/* Tab row — proto 1705 */
+
+/* The app's ONE switch. The button is the hit box, its inner span is the pill (OnBrandSwitch). */
+.ep-switch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+}
+.ep-switch:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* ≥44px pointer target as an OVERLAY rather than reserved layout height, so a row holding a switch
+   stays compact. -12px on a 34×20 pill gives 58×44. Grids opt out — see .ep-perm-switch. */
+.ep-switch::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+
+/* R2-3 — the bubble's "⋯" actions trigger: discreet, revealed on hover. On a pointer device it
+   fades in with the bubble; it is ALWAYS painted where hover doesn't exist (touch), and focus keeps
+   it visible so the keyboard is never locked out of it. */
+@media (hover: hover) {
+  .ep-bubble-actions {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .ep-msg-row:hover .ep-bubble-actions,
+  .ep-bubble-actions:focus-within {
+    opacity: 1;
+  }
+}
+
+/* MC-15 — clicking a quote scrolls to the original and flashes it, so the reader sees WHERE they
+   landed. Motion-free for anyone who asked for that. */
+.ep-message-jump {
+  animation: ep-message-jump 1.4s ease-out;
+  border-radius: 4px;
+}
+@keyframes ep-message-jump {
+  0%,
+  60% {
+    background: var(--accent-soft);
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ep-message-jump {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+}
+

@@ -1,0 +1,305 @@
+/* P25 Pages légales — redesign (Plateforme - Ecrans #p25), mobile-first.
+   Desktop (≥1024px): the 236px « Pages légales » rail beside a ≤760px white document card. Below that
+   the rail is a horizontally scrolling strip above the document.
+   The document body is trusted backend HTML (prisma/legal-content.js): these rules style its tags and
+   its own classes (.ep-legal-table, .ep-legal-draft, mark.ep-legal-todo) under .ep-legal-doc. */
+.ep-legal {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 16px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.ep-legal-rail {
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ep-legal-rail::-webkit-scrollbar {
+  display: none;
+}
+.ep-legal-railhead {
+  display: none;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  padding: 8px 11px;
+}
+.ep-legal-navlink {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--muted);
+  text-align: left;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ep-legal-navlink:hover {
+  color: var(--ink);
+}
+.ep-legal-navlink[aria-current='page'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.ep-legal-navlink:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+.ep-legal-sep {
+  flex: 0 0 1px;
+  align-self: stretch;
+  background: var(--line);
+  margin: 6px 4px;
+}
+
+/* ── The document ───────────────────────────────────────────────────────── */
+.ep-legal-doc {
+  flex: 1;
+  min-width: 0;
+  max-width: 760px;
+  background: var(--surface);
+  border-radius: 4px;
+  padding: 24px 18px;
+  font-size: 14px;
+  line-height: 1.75;
+  color: var(--ink);
+  /* Long unbroken tokens (placeholder names, e-mails, URLs) must wrap, never overflow.
+     `break-word`, not `anywhere`: `anywhere` also shrinks a table cell's min-content width, which
+     shredded ordinary words down the middle inside the RGPD register ("Authentificati/on"). */
+  overflow-wrap: break-word;
+}
+.ep-legal-doc h1 {
+  margin: 0 0 7px;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: clamp(28px, 6vw, 38px);
+  line-height: 0.98;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ep-legal-version {
+  margin: 0 0 20px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted2);
+  text-align: right;
+}
+.ep-legal-doc h2 {
+  margin: 1.6em 0 0.45em;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 19px;
+  line-height: 1.2;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.ep-legal-doc h3 {
+  margin: 1.4em 0 0.4em;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.ep-legal-doc p {
+  margin: 0 0 1em;
+}
+/* Tailwind's preflight sets `list-style: none` on ul/ol — restore the markers here, otherwise a
+   numbered legal list ("1. … 2. …") silently loses the numbers it is referenced by. */
+.ep-legal-doc ul,
+.ep-legal-doc ol {
+  margin: 0 0 1em;
+  padding-left: 1.5em;
+}
+.ep-legal-doc ul {
+  list-style: disc outside;
+}
+.ep-legal-doc ol {
+  list-style: decimal outside;
+}
+.ep-legal-doc li {
+  margin-bottom: 0.4em;
+}
+.ep-legal-doc li::marker {
+  color: var(--muted2);
+}
+.ep-legal-doc strong {
+  font-weight: 700;
+}
+.ep-legal-doc em {
+  color: var(--muted);
+}
+.ep-legal-doc a {
+  color: var(--red-text);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.ep-legal-doc hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 2em 0;
+}
+
+/* Registers and comparison tables — the redesign's table head: muted caps over a 2px ink rule. The
+   wrapper is emitted by the content so a wide table scrolls in place instead of overflowing. */
+.ep-legal-doc .ep-legal-table {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin: 0 0 1.4em;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.ep-legal-doc table {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 460px;
+  font-size: 13px;
+  line-height: 1.55;
+  background: var(--surface);
+}
+.ep-legal-doc thead th {
+  padding: 9px 12px;
+  border-bottom: 2px solid var(--ink);
+  background: var(--surface);
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  text-align: left;
+  color: var(--muted2);
+  white-space: nowrap;
+}
+.ep-legal-doc tbody td {
+  padding: 9px 12px;
+  border-top: 1px solid var(--line);
+  vertical-align: top;
+}
+.ep-legal-doc tbody tr:nth-child(even) td {
+  background: var(--surface2);
+}
+.ep-legal-doc tbody td:first-child {
+  font-weight: 700;
+}
+
+/* Editorial notes the drafters left in the source ("À compléter…", CNIL guidance…). */
+.ep-legal-doc blockquote {
+  margin: 0 0 1.4em;
+  padding: 12px 16px;
+  border-left: 2px solid var(--ink);
+  border-radius: 0 4px 4px 0;
+  background: var(--surface2);
+}
+.ep-legal-doc blockquote p {
+  margin: 0 0 0.6em;
+  font-size: 13px;
+}
+.ep-legal-doc blockquote p:last-child {
+  margin-bottom: 0;
+}
+/* Technical references quoted in the text (field names, formats, ratios). */
+.ep-legal-doc code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface2);
+}
+.ep-legal-doc pre {
+  margin: 0 0 1.4em;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--surface2);
+}
+.ep-legal-doc pre code {
+  border: 0;
+  padding: 0;
+  background: none;
+  font-size: 12px;
+  line-height: 1.6;
+}
+/* Draft signalling — the documents ship before every placeholder is filled (legal/README.md § 1). */
+.ep-legal-doc .ep-legal-draft {
+  margin: 0 0 24px;
+  padding: 10px 14px;
+  border: 1px dashed var(--red);
+  border-radius: 4px;
+  background: var(--red-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.ep-legal-doc mark.ep-legal-todo {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--red-soft);
+  color: var(--red-text);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  font-weight: 700;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+@media (min-width: 768px) {
+  .ep-legal {
+    padding: 26px 24px 24px;
+  }
+  .ep-legal-doc {
+    padding: 34px 44px;
+  }
+  .ep-legal-doc table {
+    min-width: 560px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .ep-legal {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 24px;
+  }
+  .ep-legal-aside {
+    flex: 0 0 236px;
+  }
+  .ep-legal-rail {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px;
+    overflow: visible;
+  }
+  .ep-legal-railhead {
+    display: block;
+  }
+  .ep-legal-navlink {
+    min-height: 0;
+    white-space: normal;
+  }
+  .ep-legal-sep {
+    flex-basis: auto;
+    height: 1px;
+    margin: 7px 0;
+  }
+}

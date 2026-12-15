@@ -1,0 +1,171 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AccountSummary, CatalogWorkCard, ConversationItem, WorkDetail } from '@encre-et-plume/shared';
+import { SessionContext } from '../lib/session';
+
+vi.mock('../lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../lib/api')>();
+  return {
+    ...actual,
+    getCatalog: vi.fn(),
+    getMyList: vi.fn(),
+    getCatalogEditorPick: vi.fn(),
+    getMyVitrine: vi.fn(),
+    setMyVitrine: vi.fn(),
+    getCatalogTrending: vi.fn(),
+    getWork: vi.fn(),
+    createConversation: vi.fn(),
+    sendMessage: vi.fn(),
+  };
+});
+
+const addConversation = vi.fn();
+const openConversation = vi.fn();
+let conversations: Partial<ConversationItem>[] = [];
+vi.mock('../lib/messaging', () => ({
+  useMessaging: () => ({ conversations, addConversation, openConversation }),
+}));
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+import * as api from '../lib/api';
+import EspaceEditeurClient from '../components/espace-editeur/EspaceEditeurClient';
+
+const account: AccountSummary = {
+  id: 'me-1',
+  displayName: 'Kana',
+  email: 'kana@example.com',
+  role: 'editor',
+  verified: true,
+  slug: 'kana',
+  avatar: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  preferences: { theme: 'system', dmPolicy: 'requests' },
+  emailVerified: true,
+  needsCguReconsent: false,
+  onboarded: true,
+  isAdult: true,
+};
+
+const card = (slug: string, title: string, over: Partial<CatalogWorkCard> = {}): CatalogWorkCard => ({
+  id: `id-${slug}`,
+  slug,
+  title,
+  genre: 'Seinen',
+  chapterCount: 2,
+  likeCount: 0,
+  complete: false,
+  format: 'Manga',
+  cover: null,
+  is18plus: false,
+  ...over,
+});
+
+const detail = (slug: string, title: string): WorkDetail =>
+  ({
+    slug,
+    title,
+    cover: null,
+    audienceRating: '16+',
+    team: [
+      { id: 'u-sofiane', name: 'Sofiane Ait', slug: 'sofiane', role: 'dessinateur', city: null, avatar: null },
+      { id: 'u-nadia', name: 'Nadia Berrada', slug: 'nadia', role: 'scenariste', city: null, avatar: null },
+    ],
+  }) as unknown as WorkDetail;
+
+function wrap() {
+  return render(
+    <SessionContext.Provider value={{ account, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+      <EspaceEditeurClient />
+    </SessionContext.Provider>,
+  );
+}
+
+describe('EspaceEditeurClient (P22)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    conversations = [];
+    vi.mocked(api.getCatalog).mockResolvedValue({
+      items: [card('quai-nord', 'Quai nord'), card('maree-noire', 'Marée noire')],
+      total: 24,
+      page: 1,
+      pageSize: 12,
+      totalPages: 2,
+    });
+    vi.mocked(api.getMyList).mockResolvedValue([
+      { slug: 'quai-nord', title: 'Quai nord', cover: null, format: 'Manga', savedAt: '', lastChapterNumber: 3, page: null, totalChapters: 5, progressPercent: 60 },
+    ]);
+    vi.mocked(api.getCatalogEditorPick).mockResolvedValue([]);
+    vi.mocked(api.getMyVitrine).mockResolvedValue({ slots: [{ workId: 'w-q', slug: 'quai-nord', title: 'Quai nord', cover: null }] });
+    vi.mocked(api.getCatalogTrending).mockResolvedValue([
+      { id: 'id-maree-noire', slug: 'maree-noire', rank: 1, title: 'Marée noire', cover: null, genre: 'Seinen', likeCount: 0, growthPct: 14, is18plus: false },
+    ]);
+    vi.mocked(api.getWork).mockImplementation(async (slug) => detail(slug, 'Marée noire'));
+  });
+
+  it('lists only series not yet followed, with credits, public and the trending signal', async () => {
+    wrap();
+    const row = (await screen.findByText('Marée noire')).closest('li')!;
+    expect(screen.queryByRole('link', { name: /Lire, Quai nord/ })).toBeNull();
+    await waitFor(() => expect(within(row).getByText('Sofiane Ait').parentElement!.parentElement).toHaveTextContent('Sofiane Ait dessin, Nadia Berrada scénario'));
+    expect(within(row).getByText('Seinen').parentElement).toHaveTextContent('Seinen 2 chapitres 16+');
+    expect(within(row).getByText('＋14 %')).toBeInTheDocument();
+    expect(screen.getByText('1 série suivie').parentElement).toHaveTextContent('Kana 1 série suivie');
+    expect(screen.getByText('Voir les 24 séries repérées')).toHaveAttribute('href', '/decouvrir?format=Manga&format=One-shot&format=Roman');
+  });
+
+  it('the head links to the radar, the shortlist and the contracts', async () => {
+    wrap();
+    await screen.findByText('Marée noire');
+    expect(screen.getByRole('link', { name: 'Radar de talents' })).toHaveAttribute('href', '/espace-editeur/talents');
+    expect(screen.getByRole('link', { name: 'Shortlist' })).toHaveAttribute('href', '/espace-editeur/shortlist');
+    expect(screen.getByRole('link', { name: 'Contrats' })).toHaveAttribute('href', '/espace-editeur/contrats');
+  });
+
+  it('Filtrer ▾ refetches the catalogue with the picked genre', async () => {
+    const user = userEvent.setup();
+    wrap();
+    await screen.findByText('Marée noire');
+    await user.click(screen.getByRole('button', { name: /Filtrer/ }));
+    await user.click(screen.getByRole('menuitemcheckbox', { name: 'Seinen' }));
+    await waitFor(() => expect(vi.mocked(api.getCatalog).mock.calls.at(-1)![0].getAll('genre')).toEqual(['seinen']));
+  });
+
+  it('Contacter writes to both members at once in one group conversation', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.createConversation).mockResolvedValue({ id: 'conv-1' } as ConversationItem);
+    vi.mocked(api.sendMessage).mockResolvedValue({} as never);
+    wrap();
+    const contact = await screen.findByRole('button', { name: 'Contacter, Marée noire' });
+    await waitFor(() => expect(contact).toBeEnabled());
+    await user.click(contact);
+    const dialog = screen.getByRole('dialog', { name: 'Contacter le groupe' });
+    expect(within(dialog).getByLabelText('Objet')).toHaveValue('Proposition de rencontre, Kana');
+    await user.type(within(dialog).getByLabelText('Message'), 'Bonjour');
+    await user.click(within(dialog).getByRole('button', { name: 'Envoyer' }));
+    await waitFor(() =>
+      expect(api.createConversation).toHaveBeenCalledWith({ name: 'Marée noire', participantIds: ['u-sofiane', 'u-nadia'] }),
+    );
+    expect(api.sendMessage).toHaveBeenCalledWith('conv-1', { body: 'Proposition de rencontre, Kana\n\nBonjour' });
+    expect(openConversation).toHaveBeenCalledWith('conv-1');
+  });
+
+  it('« Votre vitrine » shows the editor\'s own slots; « Modifier la vitrine » lists them and opens the editor', async () => {
+    const user = userEvent.setup();
+    wrap();
+    await screen.findByText('Marée noire');
+    await user.click(screen.getByRole('button', { name: 'Modifier la vitrine' }));
+    const menu = screen.getByRole('menu', { name: 'Vitrine' });
+    expect(within(menu).getByText('Quai nord')).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Remplacer un emplacement' }));
+    expect(screen.getByRole('dialog', { name: 'Modifier la vitrine' })).toBeInTheDocument();
+  });
+});
