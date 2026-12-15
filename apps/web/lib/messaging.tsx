@@ -359,7 +359,11 @@ export function MessagingProvider({ children }: { children: React.ReactNode }) {
       if (activeIdRef.current !== payload.conversationId) return;
       setActiveMessages((list) =>
         list.map((m) =>
-          m.id === payload.messageId ? { ...m, body: payload.body, editedAt: payload.editedAt } : m,
+          m.id !== payload.messageId
+            ? m
+            : payload.removed // MC-10 × AD-5: the staff removed it, the tombstone replaces the body and the files go
+              ? { ...m, body: payload.body, editedAt: payload.editedAt, attachments: [], share: null, removed: true }
+              : { ...m, body: payload.body, editedAt: payload.editedAt },
         ),
       );
     });

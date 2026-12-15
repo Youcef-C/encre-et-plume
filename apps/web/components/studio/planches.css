@@ -542,3 +542,11 @@
   .ep-planches-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); --ep-planches-colgap: 8px; gap: 12px var(--ep-planches-colgap); }
   .ep-planches-cell--double .ep-planches-count { right: 7px; top: 26px; }
 }
+
+/* Linked artwork (owner 2026-12-15; induced deviation: the redesign's hatch stands in for art). The image
+   fills the tile under the number, badges, fold and holder dot, which come after it in the DOM; the stage
+   border and the outlines stay outside it. The number gets a paper chip so it reads on any drawing. */
+.ep-planches-art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.ep-planches-thumb.has-art { background-image: none; }
+.ep-planches-thumb.has-art .ep-planches-num { background: var(--thumb); padding: 0 4px; margin-left: -4px; border-radius: 4px; }
+.ep-planches-thumb.is-pleine.has-art .ep-planches-num { color: var(--on-thumb); }

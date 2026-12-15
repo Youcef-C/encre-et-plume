@@ -1,5 +1,5 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import { REVIEWS_PAGE_SIZE, type ModerationAction, type ModerationResponse, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
+import { AUDIENCE_RATING_18PLUS, REVIEWS_PAGE_SIZE, type ProfileReviewsResponse, type ModerationAction, type ModerationResponse, type CreateReviewRequest, type CreateReviewResponse, type ReviewAggregates, type ReviewDto, type ReviewsResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -7,6 +7,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { canRestoreItem, moderate, moderationViewer, staffLockedIds } from '../moderation/moderation';
 import { RedisService } from '../redis/redis.service';
 import { assertMayAccessTarget, findCommentTarget, type CommentTarget } from '../comments/comment-target';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 interface ReviewRow {
   id: string;
@@ -67,6 +68,38 @@ export class ReviewsService {
     const locked = await staffLockedIds(this.prisma, 'review', hiddenIds);
     const dto = (r: ReviewRow) => ({ ...toDto(r), canRestore: r.status === 'hidden' && canRestoreItem(viewer, locked, r.id) });
     return { ...(await this.aggregates(workId)), reviews: page.map(dto), nextCursor: more ? page[page.length - 1].id : null, mine: mine && dto(mine), canModerate: viewer.can };
+  }
+
+  /**
+   * F-3 / PUB-3: the profile « Avis » tab, the person's own visible reviews on public works, newest first. 18+ works
+   * only for a member the age gate lets through (a visitor gets no interstitial here, a degraded identity none at all);
+   * a viewer who blocked or muted the person sees none, a blocked pair's works are left out (MC-10).
+   */
+  async byAuthor(slug: string, viewerId: string | undefined, cursor: string | undefined, identityDegraded = false): Promise<ProfileReviewsResponse> {
+    const person = await this.prisma.account.findFirst({ where: { profileSlug: slug, deletedAt: null, bannedAt: null }, select: { id: true } });
+    if (!person) throw new NotFoundException('Profil introuvable.');
+    const other = viewerId && viewerId !== person.id ? viewerId : undefined;
+    if (other && (await this.blocks.hiddenAuthorIds(other)).has(person.id)) return { items: [], nextCursor: null };
+    const hc = other ? await this.blocks.hiddenContent(other) : null;
+    const adult = viewerId ? await this.ageGate.assertMayView18Plus(viewerId, identityDegraded).then(() => true, () => false) : false;
+    const rows = await this.prisma.review.findMany({
+      where: {
+        authorId: person.id,
+        status: 'visible',
+        work: { ...PUBLIC_CONTENT, ...(adult ? {} : { audienceRating: { not: AUDIENCE_RATING_18PLUS } }) },
+        ...(hc?.workIds.size ? { workId: { notIn: [...hc.workIds] } } : {}),
+        ...(cursor ? { id: { lt: cursor } } : {}),
+      },
+      orderBy: { id: 'desc' }, // UUIDv7: id order is creation order
+      take: REVIEWS_PAGE_SIZE + 1,
+      select: { id: true, storyRating: true, artRating: true, text: true, createdAt: true, work: { select: { slug: true, title: true } } },
+    });
+    const more = rows.length > REVIEWS_PAGE_SIZE;
+    const page = more ? rows.slice(0, REVIEWS_PAGE_SIZE) : rows;
+    return {
+      items: page.map((r) => ({ id: r.id, work: r.work, storyRating: r.storyRating, artRating: r.artRating, text: r.text, createdAt: r.createdAt.toISOString() })),
+      nextCursor: more ? page[page.length - 1].id : null,
+    };
   }
 
   async upsert(authorId: string, workId: string, dto: CreateReviewRequest, identityDegraded = false): Promise<CreateReviewResponse> {

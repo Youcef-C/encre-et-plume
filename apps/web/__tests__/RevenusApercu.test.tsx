@@ -79,6 +79,7 @@ const activity = (over: Partial<RevenueActivityResponse> = {}): RevenueActivityR
     { id: 'a2', type: 'donation', actor: { id: 'f2', displayName: 'Mira Kato', slug: 'mira', avatar: null }, amountCents: 2000, tierName: null, scope: 'project', scopeId: 'w1', scopeTitle: 'Lames de Brume', createdAt: new Date(Date.now() - 5 * HOUR).toISOString() },
     { id: 'a3', type: 'tier_upgrade', actor: null, amountCents: 450, tierName: 'Atelier', scope: 'profile', scopeId: 'acc-me', scopeTitle: null, createdAt: new Date(Date.now() - 26 * HOUR).toISOString() },
     { id: 'a4', type: 'cancellation', actor: { id: 'f4', displayName: 'Lucas Petit', slug: 'lucas', avatar: null }, amountCents: 300, tierName: 'Lecture', scope: 'project', scopeId: 'w1', scopeTitle: 'Lames de Brume', createdAt: new Date(Date.now() - 50 * HOUR).toISOString() },
+    { id: 'a5', type: 'refund', actor: { id: 'f2', displayName: 'Mira Kato', slug: 'mira', avatar: null }, amountCents: 500, tierName: null, scope: 'project', scopeId: 'w1', scopeTitle: 'Lames de Brume', createdAt: new Date(Date.now() - 60 * HOUR).toISOString() },
   ],
   nextCursor: null,
   ...over,
@@ -192,6 +193,7 @@ describe('« Revenus » › « Aperçu » (MR-5)', () => {
     expect(items[2]).toHaveTextContent('Une personne passe au palier Atelier');
     expect(items[2]).toHaveTextContent('Ma page de soutien');
     expect(items[3]).toHaveTextContent('Lucas Petit a résilié son abonnement Lecture');
+    expect(items[4]).toHaveTextContent('Remboursement de 5 € à Mira Kato'); // MR-7
   });
 
   it('« Voir plus » pages the projects and the activity on with their cursors', async () => {

@@ -1,5 +1,5 @@
 import type { MessageActionFields, MessageReplyRef } from '@encre-et-plume/shared';
-import { MESSAGE_EXCERPT_MAX } from '@encre-et-plume/shared';
+import { MESSAGE_EXCERPT_MAX, REMOVED_MESSAGE_BODY } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 
 /**
@@ -61,6 +61,7 @@ export async function loadMessageExtras(
             senderId: true,
             body: true,
             attachments: true,
+            removedAt: true,
             sender: { select: { displayName: true } },
           },
         }) as Promise<ParentRow[]>)
@@ -90,6 +91,7 @@ interface ParentRow {
   senderId: string;
   body: string;
   attachments: unknown;
+  removedAt?: Date | null; // MC-10 × AD-5
   sender?: { displayName: string } | null;
 }
 
@@ -108,7 +110,8 @@ export function toReplyRef(parent: ParentRow): MessageReplyRef {
   const attachments = Array.isArray(parent.attachments)
     ? (parent.attachments as { name?: string }[])
     : [];
-  const source = parent.body?.trim() || attachments[0]?.name || '';
+  // MC-10 × AD-5: a quote never carries the text of a message the staff removed.
+  const source = parent.removedAt ? REMOVED_MESSAGE_BODY : parent.body?.trim() || attachments[0]?.name || '';
   return {
     id: parent.id,
     senderId: parent.senderId,

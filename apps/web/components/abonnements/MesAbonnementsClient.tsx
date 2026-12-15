@@ -11,19 +11,19 @@
 // amount is on the confirm button (« Payer 4,50 € et changer de palier »); a downgrade waits for the period
 // end (« Palier X à partir du … », cancellable); a payment the bank wants confirmed (DSP2) goes to its page.
 // Live wiring: GET /me/subscriptions, GET …/tier-change, PATCH /subscriptions/:id, POST …/cancel, …/resume.
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import type { MySubscriptionItem, SupportTierDto, SupportTiersResponse, TierChangePreview } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
-import { useScrollLock } from '../../lib/useScrollLock';
 import { formatCentsAmount, formatEuros } from '../../lib/work';
 import { formatPublishedDate as longDate } from '../../lib/illustration';
-import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
+import { DialogShell as Dialog, errText, footerBtn } from '../appels/modalShell';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import { TierOption } from '../soutien/TierCard';
+import WithdrawalWaiver from '../soutien/WithdrawalWaiver';
 import Parts from '../Parts';
 import '../revenus/revenus.css';
 
@@ -271,31 +271,6 @@ function SubscriptionRow({
   );
 }
 
-/** The dialog shell of every MR-4 confirmation (the redesign's modal: header, body, equal-width footer). */
-function Dialog({ id, title, onClose, children, footer }: { id: string; title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
-  useScrollLock();
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => ref.current?.focus(), []);
-  return (
-    <div style={overlayStyle} onClick={onClose}>
-      <div
-        ref={ref}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={id}
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => (e.key === 'Escape' ? onClose() : focusTrap(e, ref))}
-        style={{ ...panelStyle(400), outline: 'none' }}
-      >
-        <ModalHeader id={id} title={title} onClose={onClose} />
-        <div style={bodyStyle}>{children}</div>
-        <div style={footerStyle}>{footer}</div>
-      </div>
-    </div>
-  );
-}
-
 function CancelDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; onClose: () => void; onDone: (item: MySubscriptionItem) => void }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -357,6 +332,9 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
   const [error, setError] = useState<string | null>(null);
   // Bumped when the server says the amount moved since the preview: the preview is fetched again.
   const [revision, setRevision] = useState(0);
+  // MR-7 (L221-28 13°): an upgrade charged at once opens its perks at once: the same waiver as subscribing.
+  const [waived, setWaived] = useState(false);
+  const charges = preview?.when === 'now' && preview.amountDueCents > 0;
   const until = sub.currentPeriodEnd ? longDate(sub.currentPeriodEnd) : '';
 
   useEffect(() => {
@@ -404,6 +382,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
         prorationDate: preview.prorationDate,
         expectedAmountCents: preview.amountDueCents,
         expectedPriceCents: preview.tier.priceCents,
+        ...(charges && { withdrawalWaiver: true as const }),
       });
       if (res.confirmUrl) {
         setRedirecting(true);
@@ -437,7 +416,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={{ ...footerBtn, minHeight: 44 }}>
             Annuler
           </button>
-          <button type="button" onClick={() => void confirm()} disabled={pending || !preview} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
+          <button type="button" onClick={() => void confirm()} disabled={pending || !preview || (charges && !waived)} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
             {cta}
           </button>
         </>
@@ -476,6 +455,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
               : `Le passage prévu est annulé : vous gardez le palier ${sub.tier.name}, ${euros(sub.tier.priceCents)} par mois.`}
         </p>
       )}
+      {charges && <WithdrawalWaiver checked={waived} onChange={setWaived} />}
       {redirecting && (
         <p role="status" style={{ ...note, color: 'var(--ink)', fontWeight: 700 }}>
           Votre banque demande une confirmation du paiement : redirection vers sa page…

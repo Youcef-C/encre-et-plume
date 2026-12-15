@@ -64,6 +64,7 @@ function makePrisma() {
     donation: { findMany: jest.fn().mockResolvedValue([]) },
     payout: { findMany: jest.fn().mockResolvedValue([{ id: 'po-1', grossCents: 1500, netCents: 1356, status: 'paid' }]) },
     payoutMethod: { findUnique: jest.fn().mockResolvedValue({ ibanLast4: '0189', verified: true }) },
+    payment: { findMany: jest.fn().mockResolvedValue([{ id: 'pay-1', kind: 'donation', amountCents: 500, status: 'paid', receiptNumber: 42, refundRequests: [{ reason: 'other', details: 'Doublon', status: 'pending' }] }]) },
     earning: {
       findMany: jest.fn().mockResolvedValue([
         { id: 'e-1', amountCents: 1000, split: { version: 3, shares: [{ accountId: 'acc-2', pct: 40 }, { accountId: ACCOUNT_ID, pct: 60 }] } },
@@ -320,6 +321,18 @@ describe('DataExportProcessor', () => {
     expect((await zip.files['README.txt']!.async('string'))).toContain('payouts.json');
   });
 
+  it('MR-7: its payments with their receipt number and its refund requests, no provider reference nor staff id', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'payments.json')).toEqual([
+      { id: 'pay-1', kind: 'donation', amountCents: 500, status: 'paid', receiptNumber: 'EP-000042', refundRequests: [{ reason: 'other', details: 'Doublon', status: 'pending' }] },
+    ]);
+    const sel = prisma.payment.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, unknown> };
+    expect(sel.where).toEqual({ payerId: ACCOUNT_ID });
+    for (const k of ['providerRef', 'paymentIntentRef', 'earningId']) expect(sel.select).not.toHaveProperty(k);
+    expect(JSON.stringify(sel.select)).not.toContain('decidedById');
+    expect((await zip.files['README.txt']!.async('string'))).toContain('payments.json');
+  });
+
   it('contest entries: rank and scores only once results are published; votes carry their contest', async () => {
     const zip = await archived();
     const entries = await json(zip, 'contest-entries.json');
@@ -348,6 +361,21 @@ describe('DataExportProcessor', () => {
     expect(args.select.participants.select).toEqual({ account: { select: { displayName: true } } });
     expect(await json(zip, 'messages.json')).toEqual([
       { id: 'cv-1', type: 'dm', name: null, participants: ['Léa Martin'], messages: [{ id: 'm-1', body: 'Bonjour Léa' }] },
+    ]);
+  });
+
+  it('MC-10 × AD-5: its own removed messages keep the original body, flagged with when the editorial staff removed them', async () => {
+    prisma.conversation.findMany.mockResolvedValue([
+      {
+        id: 'cv-1', type: 'dm', name: null, participants: [{ account: { displayName: 'Léa Martin' } }],
+        messages: [{ id: 'm-1', body: 'Bonjour Léa', removedAt: null }, { id: 'm-2', body: 'Texte retiré', removedAt: new Date('2026-12-15T09:00:00.000Z') }],
+      },
+    ]);
+    const zip = await archived();
+    expect(prisma.conversation.findMany.mock.calls.at(-1)[0].select.messages.select).toMatchObject({ body: true, removedAt: true });
+    expect((await json(zip, 'messages.json'))[0].messages).toEqual([
+      { id: 'm-1', body: 'Bonjour Léa' },
+      { id: 'm-2', body: 'Texte retiré', removedAt: '2026-12-15T09:00:00.000Z', moderation: 'retiré par la modération le 15 décembre 2026' },
     ]);
   });
 

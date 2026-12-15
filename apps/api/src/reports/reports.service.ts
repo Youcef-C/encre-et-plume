@@ -92,6 +92,16 @@ export class ReportsService {
         const excerpt = r.text.length > 80 ? `${r.text.slice(0, 80)}…` : r.text;
         return { targetTitle: excerpt || `Avis sur ${t.title}`, targetPath: t.path, targetOwnerName: r.author?.displayName ?? r.authorName };
       }
+      case 'message': {
+        // MC-10: a participant reports a message someone else sent. The snapshot keeps no text: staff read
+        // the message in its conversation through AD-11, where every read is logged with this report as purpose.
+        const m = await this.prisma.message.findFirst({
+          where: { id, conversation: { participants: { some: { accountId: reporterId } } }, sender: { deletedAt: null } },
+          select: { senderId: true, conversationId: true, sender: { select: { displayName: true } } },
+        });
+        if (m?.senderId === reporterId) throw new BadRequestException('Vous ne pouvez pas signaler votre propre message.');
+        return m && { targetTitle: null, targetPath: `/admin/messages/${m.conversationId}`, targetOwnerName: m.sender.displayName };
+      }
       default:
         return null;
     }
@@ -99,7 +109,7 @@ export class ReportsService {
 }
 
 interface TargetSnapshot {
-  targetTitle: string;
+  targetTitle: string | null;
   targetPath: string;
   targetOwnerName: string | null;
 }

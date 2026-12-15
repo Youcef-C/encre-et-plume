@@ -28,7 +28,7 @@ export class HomeController {
   @UseGuards(OptionalSessionGuard)
   async featured(@Req() req: AuthRequest): Promise<FeaturedWork[]> {
     const items = await this.homeService.getFeatured();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((w) => !hc.workIds.has(w.id)) : items;
   }
 
@@ -36,7 +36,7 @@ export class HomeController {
   @UseGuards(OptionalSessionGuard)
   async trendingThisWeek(@Req() req: AuthRequest): Promise<TrendingWork[]> {
     const items = await this.homeService.getTrendingThisWeek();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((w) => !hc.workIds.has(w.id)) : items;
   }
 
@@ -49,7 +49,7 @@ export class HomeController {
   @UseGuards(OptionalSessionGuard)
   async scheduledReleases(@Req() req: AuthRequest): Promise<ScheduledRelease[]> {
     const items = await this.homeService.getScheduledReleases();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((r) => !hc.workIds.has(r.workId)) : items;
   }
 
@@ -57,7 +57,7 @@ export class HomeController {
   @UseGuards(OptionalSessionGuard)
   async rankingAllTime(@Req() req: AuthRequest): Promise<RankingRow[]> {
     const items = await this.homeService.getRankingAllTime();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((w) => !hc.workIds.has(w.id)) : items;
   }
 

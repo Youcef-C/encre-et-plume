@@ -278,8 +278,13 @@ describe('MR-6 the automatic payout (the 1st of each month)', () => {
     await worker().process({ payoutId: made[0].id }, job(PAYOUT_JOB));
     await expect(runScheduledPayouts(prisma as never, queue as never, mine)).resolves.toBe(0);
     expect(await prisma.payout.count({ where: { creatorId: ids.E } })).toBe(1);
-    // Today's: « en attente », and the reason « Retirer maintenant » waits says so.
-    expect(await service().balance(ids.E)).toMatchObject({ availableCents: 0, pendingCents: 700, blocked: 'pending' });
+    // Today's 7 € is « en attente », but even once available it stays under the minimum: that is the reason given
+    // (MR-7 carry), never « en attente » alone.
+    expect(await service().balance(ids.E)).toMatchObject({ availableCents: 0, pendingCents: 700, blocked: 'below_minimum' });
+    // Money « en attente » that WILL reach the minimum: the wait is the reason.
+    const split = await prisma.revenueSplit.findFirstOrThrow({ where: { scope: 'profile', scopeId: ids.E } });
+    await prisma.earning.create({ data: { kind: 'donation', scope: 'profile', scopeId: ids.E, amountCents: 500, earnedAt: new Date(), providerRef: `mr6_e_more_${tag}`, splitId: split.id } });
+    expect(await service().balance(ids.E)).toMatchObject({ availableCents: 0, pendingCents: 1200, blocked: 'pending' });
     // D is under the minimum: nothing.
     expect(await prisma.payout.count({ where: { creatorId: ids.D } })).toBe(0);
   });

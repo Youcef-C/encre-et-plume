@@ -8,6 +8,7 @@ import Link from 'next/link';
 import type { WorkChapterDto, WorkChaptersResponse } from '@encre-et-plume/shared';
 import { WORK_CHAPTER_PREVIEW } from '@encre-et-plume/shared';
 import { getWorkChapters } from '../../lib/api';
+import { useFetchState } from '../../lib/useFetchState';
 import { coverStyle } from '../../lib/cover';
 import { chapterDateLabel } from '../../lib/work';
 import { sectionTitle } from './SynopsisBlock';
@@ -55,49 +56,40 @@ function ChapterRow({ slug, chapter, zebra }: { slug: string; chapter: WorkChapt
   );
 }
 
+/** Every page after the first, in order. ponytail: sequential page fetches; an "all chapters" endpoint if a series ever reaches hundreds. */
+async function remainingChapters(slug: string, first: WorkChaptersResponse): Promise<WorkChapterDto[]> {
+  const extra: WorkChapterDto[] = [];
+  for (let p = first.page, tp = first.totalPages; p < tp; ) {
+    const next = await getWorkChapters(slug, p + 1);
+    extra.push(...next.items);
+    p = next.page;
+    tp = next.totalPages;
+  }
+  return extra;
+}
+
 export default function ChapterList({ slug, initialData }: { slug: string; initialData: WorkChaptersResponse }) {
-  const [items, setItems] = useState<WorkChapterDto[]>(initialData.items);
-  const [page, setPage] = useState(initialData.page);
-  const [totalPages, setTotalPages] = useState(initialData.totalPages);
   const total = initialData.total;
   const [expanded, setExpanded] = useState(false);
   const [reversed, setReversed] = useState(false);
-  const [loadingMore, setLoadingMore] = useState(false);
+  // Expanding AND reading newest-first both need every chapter: the remaining pages load once, through the
+  // DR-14 hook (a transient failure keeps the skeleton and retries on its own).
+  const [wantAll, setWantAll] = useState(false);
+  const rest = useFetchState(() => (wantAll ? remainingChapters(slug, initialData) : Promise.resolve([])), [slug, wantAll]);
+  const loadingMore = wantAll && rest.state === 'loading';
 
   if (total === 0) return null;
 
-  // Expanding AND reading newest-first both need every chapter, so load the remaining pages once.
-  // ponytail: sequential page fetches; an "all chapters" endpoint if a series ever reaches hundreds.
-  async function loadAll() {
-    if (loadingMore || page >= totalPages) return;
-    setLoadingMore(true);
-    try {
-      let p = page;
-      let tp = totalPages;
-      const extra: WorkChapterDto[] = [];
-      while (p < tp) {
-        const next = await getWorkChapters(slug, p + 1);
-        extra.push(...next.items);
-        p = next.page;
-        tp = next.totalPages;
-      }
-      setItems((prev) => [...prev, ...extra]);
-      setPage(p);
-      setTotalPages(tp);
-    } finally {
-      setLoadingMore(false);
-    }
-  }
+  const items = rest.data?.length ? [...initialData.items, ...rest.data] : initialData.items;
 
   function toggleExpanded() {
-    const next = !expanded;
-    setExpanded(next);
-    if (next) void loadAll();
+    setExpanded((e) => !e);
+    setWantAll(true);
   }
 
   function toggleReversed() {
     setReversed((r) => !r);
-    void loadAll();
+    setWantAll(true);
   }
 
   const ordered = reversed ? [...items].reverse() : items;
@@ -136,8 +128,22 @@ export default function ChapterList({ slug, initialData }: { slug: string; initi
           <ChapterRow key={chapter.id} slug={slug} chapter={chapter} zebra={i % 2 === 1} />
         ))}
         {loadingMore && (
-          <div role="status" style={{ padding: '12px 16px', fontSize: 13, color: 'var(--muted)' }}>
-            Chargement…
+          <div role="status" aria-label="Chargement des chapitres…" className="ep-skeleton-delayed">
+            {[0, 1].map((i) => (
+              <div
+                key={i}
+                aria-hidden="true"
+                style={{ height: 73, borderBottom: '1px solid var(--line)', background: 'repeating-linear-gradient(45deg,var(--hatch) 0 2px,transparent 2px 7px)' }}
+              />
+            ))}
+          </div>
+        )}
+        {wantAll && rest.state === 'error' && (
+          <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 16px', borderBottom: '1px solid var(--line)' }}>
+            <span style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13 }}>Impossible de charger les chapitres.</span>
+            <button type="button" onClick={rest.retry} className="ep-btn-secondary" style={{ minHeight: 44, padding: '0 16px', fontSize: 12 }}>
+              Réessayer
+            </button>
           </div>
         )}
         {showToggle && (

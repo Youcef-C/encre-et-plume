@@ -161,7 +161,10 @@ async function seedStudioDemo(prisma) {
   });
 
   // ── Wipe the previous demo board (dependency order) ─────────────────────────
-  const oldKeys = (await prisma.media.findMany({ where: { bucketKey: { startsWith: KEY_PREFIX } }, select: { bucketKey: true } })).map((m) => m.bucketKey);
+  const oldKeys = (await prisma.media.findMany({ where: { bucketKey: { startsWith: KEY_PREFIX } }, select: { bucketKey: true, variants: true } })).flatMap((m) => [
+    m.bucketKey,
+    ...Object.values(m.variants ?? {}).filter((k) => typeof k === 'string' && k !== m.bucketKey),
+  ]);
   await prisma.correction.deleteMany({ where: { page: { projectId: project.id } } });
   await prisma.relayEvent.deleteMany({ where: { projectId: project.id } });
   await prisma.assetPageLink.deleteMany({ where: { asset: { projectId: project.id } } });
@@ -198,7 +201,17 @@ async function seedStudioDemo(prisma) {
       });
       const key = `${KEY_PREFIX}${media.id}.png`;
       await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: key, Body: body, ContentType: 'image/png' }));
-      await prisma.media.update({ where: { id: media.id }, data: { bucketKey: key } });
+      // The F-10 derivatives the image-processing worker would write (320w thumb, 1280w web): the chemin
+      // de fer draws the planche from them. Private media → the variants hold bucket keys, signed on read.
+      const sharp = require('sharp');
+      const variants = { orig: key };
+      for (const [name, width] of [['thumb', 320], ['web', 1280]]) {
+        const vKey = `${KEY_PREFIX}${media.id}-${name}.webp`;
+        const vBody = await sharp(body).resize(width, undefined, { withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+        await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: vKey, Body: vBody, ContentType: 'image/webp' }));
+        variants[name] = vKey;
+      }
+      await prisma.media.update({ where: { id: media.id }, data: { bucketKey: key, variants } });
       uploads++;
       return media;
     } catch (err) {
@@ -251,7 +264,7 @@ async function seedStudioDemo(prisma) {
     await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
     await prisma.page.update({ where: { id: page.id }, data: { linkedFileIds: [asset.id] } });
     for (let i = 0; i < (spec.corrections ?? 0); i++) {
-      await prisma.correction.create({
+      const correction = await prisma.correction.create({
         data: {
           pageId: page.id,
           assetId: asset.id,
@@ -265,6 +278,10 @@ async function seedStudioDemo(prisma) {
           createdAt: at(-1 - i),
         },
       });
+      // Studio 1D « Répondre »: the first one already has its thread (the redesign's example).
+      if (i === 0) {
+        await prisma.correctionReply.create({ data: { correctionId: correction.id, authorId: yuki.id, text: 'Je redécoupe la bulle en deux, ça tient.', createdAt: at(0, -2) } });
+      }
     }
     return page;
   }

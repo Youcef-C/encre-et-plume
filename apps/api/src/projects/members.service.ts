@@ -143,6 +143,8 @@ export function canManageProject(project: ProjectWithGroupRoles, accountId: stri
 export async function lockGroup(tx: Prisma.TransactionClient, projectId: string, workId: string): Promise<void> {
   await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId}::uuid FOR NO KEY UPDATE`;
   await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${workId}::uuid FOR NO KEY UPDATE`;
+  // The live credits too, in a fixed order: they are read and redistributed under this lock (the revoke race fix).
+  await tx.$queryRaw`SELECT "id" FROM "WorkCreator" WHERE "workId" = ${workId}::uuid AND "retiredAt" IS NULL ORDER BY "id" FOR UPDATE`;
 }
 
 /** Who decides for the group: the owner and every current leader / co-leader (the « gérer le groupe » set). */
@@ -598,11 +600,12 @@ export class MembersService {
    * split no longer matches the split in force, and a proposal about this person is moot: both are cancelled.
    */
   private async retire(tx: Prisma.TransactionClient, project: GroupProject, memberId: string, actorId: string | null, leaving: boolean): Promise<Notice[]> {
-    const row = await tx.workCreator.findFirst({
-      where: { id: memberId, retiredAt: null },
-      select: { accountId: true, groupRole: true, permissions: true, sharePct: true },
+    // What it holds NOW, read under the lock (another change may have moved it since the load).
+    const row = await tx.workCreator.findUnique({
+      where: { id: memberId },
+      select: { accountId: true, groupRole: true, permissions: true, sharePct: true, retiredAt: true },
     });
-    if (!row) throw new NotFoundException('Membre introuvable');
+    if (!row || row.retiredAt) throw new NotFoundException('Membre introuvable');
     // MR-1 « attributed when EARNED »: pin the split in force before the change, version the new one after.
     await snapshotSplit(tx, 'project', project.workId);
     // Guarded on `retiredAt: null`: a concurrent second revoke matches no row and stops here instead of transferring
@@ -616,9 +619,12 @@ export class MembersService {
     // MC-9's /conversations/:id/messages authorizes on the participant row alone, so a row left
     // behind is read+write access to the team thread for an account that is no longer a member.
     await setProjectConversationMember(tx as never, project.id, row.accountId, 'remove');
-    // The share read just above, under the lock (a split applied meanwhile is seen); the owner's row never retires.
-    // N2: an atomic increment, never a precomputed sum.
-    const ownerRow = project.work?.creators.find((c) => c.accountId === project.ownerId);
+    // The share read just above, under the lock (a split applied meanwhile is seen), goes to who owns the project NOW,
+    // if their credit is still live (an erasure may have passed the project on, and retired the owner's row, since the
+    // load): never a stale snapshot's row. N2: an atomic increment, never a precomputed sum.
+    const ownerId = (await tx.project.findUnique({ where: { id: project.id }, select: { ownerId: true } }))?.ownerId;
+    if (ownerId === row.accountId) throw new BadRequestException('Impossible de révoquer la personne propriétaire du projet.');
+    const ownerRow = ownerId ? await tx.workCreator.findFirst({ where: { workId: project.workId, accountId: ownerId, retiredAt: null }, select: { id: true } }) : null;
     if (ownerRow && row.sharePct > 0) {
       await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
     } else if (row.sharePct > 0) {

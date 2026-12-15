@@ -119,6 +119,10 @@ export const getProfile = (slug: string): Promise<ProfileResponse> =>
 export const getProfilePortfolio = (slug: string): Promise<PortfolioItemResponse[]> =>
   request<PortfolioItemResponse[]>(`/profiles/${slug}/portfolio`);
 
+// F-3 / PUB-3: the profile « Avis » tab (the person's published reviews, newest first).
+export const getProfileReviews = (slug: string, cursor?: string): Promise<import('@encre-et-plume/shared').ProfileReviewsResponse> =>
+  request(`/profiles/${encodeURIComponent(slug)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
 export const updateMyProfile = (body: UpdateProfileRequest): Promise<ProfileResponse> =>
   request<ProfileResponse>('/profiles/me', { method: 'PATCH', body: JSON.stringify(body) });
 
@@ -449,7 +453,7 @@ export const getRankingByCategory = (category: RankingCategory): Promise<Ranking
   request<RankingEntry[]>(`/ranking?category=${encodeURIComponent(category)}`);
 
 /** Build a srcset string from MediaVariants for responsive img rendering (no next/image). */
-export function buildSrcSet(variants: MediaVariants): string {
+export function buildSrcSet(variants: { thumb?: MediaVariants['thumb'] | null; web?: MediaVariants['web'] | null }): string {
   const parts: string[] = [];
   if (variants.thumb) parts.push(`${variants.thumb} 320w`);
   if (variants.web) parts.push(`${variants.web} 1280w`);
@@ -493,6 +497,23 @@ export const getMyFavorites = (): Promise<FavoriteWorkDto[]> => request<Favorite
 
 export const putReadingProgress = (body: ReadingProgressInput): Promise<void> =>
   request<void>('/me/reading-progress', { method: 'PUT', body: JSON.stringify(body) });
+
+// DR-3 ⋯ menu: « Marquer comme lu » and « Masquer cette série » (the session account's own).
+// DR-4 « Sens de lecture », per reader and per work (a visitor keeps it in localStorage instead).
+export const getReadingDirection = (slug: string): Promise<import('@encre-et-plume/shared').ReadingDirectionState> =>
+  request(`/me/reading-progress/${encodeURIComponent(slug)}/direction`);
+
+export const setReadingDirection = (slug: string, direction: import('@encre-et-plume/shared').ReadingDirection): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/direction`, { method: 'PUT', body: JSON.stringify({ direction }) });
+
+export const markWorkRead = (slug: string): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/read`, { method: 'PUT' });
+
+export const getWorkHidden = (slug: string): Promise<{ hidden: boolean }> =>
+  request<{ hidden: boolean }>(`/me/hidden-works/${encodeURIComponent(slug)}`);
+
+export const setWorkHidden = (slug: string, hidden: boolean): Promise<void> =>
+  request<void>(`/me/hidden-works/${encodeURIComponent(slug)}`, { method: hidden ? 'PUT' : 'DELETE' });
 
 // ─── Reading history & resume (DR-11) ─────────────────────────────────────────
 import type { ReadingHistoryResponse, ReadingHistoryEntry } from '@encre-et-plume/shared';
@@ -1332,6 +1353,11 @@ export const addChapterScenarioComment = (chapterId: string, caseNo: number, bod
   request<CaseCommentDto>(`${chapterScenario(chapterId)}/cases/${caseNo}/comments`, { method: 'POST', body: JSON.stringify(body) });
 export const deleteChapterScenarioComment = (chapterId: string, commentId: string): Promise<DeleteCaseCommentResponse> =>
   request<DeleteCaseCommentResponse>(`${chapterScenario(chapterId)}/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
+// Studio 1B « Découper depuis le scénario du chapitre »: the proposal, then the cut.
+import type { ApplyDecoupageRequest, DecoupageProposal, DecoupageResult } from '@encre-et-plume/shared';
+export const getDecoupage = (chapterId: string): Promise<DecoupageProposal> => request<DecoupageProposal>(`${chapterScenario(chapterId)}/decoupage`);
+export const applyDecoupage = (chapterId: string, body: ApplyDecoupageRequest): Promise<DecoupageResult> =>
+  request<DecoupageResult>(`${chapterScenario(chapterId)}/decoupage`, { method: 'POST', body: JSON.stringify(body) });
 
 // ─── CS-5 Révision & corrections ──────────────────────────────────────────────
 import type {
@@ -1386,6 +1412,13 @@ export const updateCorrection = (id: string, body: UpdateCorrectionRequest): Pro
 // the correction is not corrigé, idempotent).
 export const verifyCorrection = (id: string): Promise<CorrectionDto> =>
   request<CorrectionDto>(`/corrections/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+// Studio 1D « Répondre »: a reply in the thread under a correction.
+import type { CorrectionReplyDto, CreateCorrectionReplyRequest } from '@encre-et-plume/shared';
+export const replyToCorrection = (id: string, body: CreateCorrectionReplyRequest): Promise<CorrectionReplyDto> =>
+  request<CorrectionReplyDto>(`/corrections/${encodeURIComponent(id)}/replies`, { method: 'POST', body: JSON.stringify(body) });
+import type { CorrectionRepliesResponse } from '@encre-et-plume/shared';
+export const listCorrectionReplies = (id: string, cursor?: string): Promise<CorrectionRepliesResponse> =>
+  request<CorrectionRepliesResponse>(`/corrections/${encodeURIComponent(id)}/replies${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
 
 // CS-24 — resolve a notification's bare uuid refId to the review screen that shows it (404 when the
 // id is not a correction, which is how the resolver route falls back to /projets).
@@ -1699,6 +1732,41 @@ import type {
   SubscribersResponse,
   TierChangePreview,
 } from '@encre-et-plume/shared';
+
+// ─── MR-7 « Mes paiements » ──────────────────────────────────────────────────
+import type { CreateRefundRequestBody, PaymentDto, PaymentsResponse } from '@encre-et-plume/shared';
+
+/** My payments (receipts, refund requests), newest first; `cursor` pages on. */
+export const getMyPayments = (cursor?: string): Promise<PaymentsResponse> =>
+  request(`/me/payments${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** A refund request on one of my payments: a reason and optional details, never an amount (the staff decides). */
+export const requestRefund = (id: string, body: CreateRefundRequestBody): Promise<PaymentDto> =>
+  request(`/me/payments/${encodeURIComponent(id)}/refund-request`, { method: 'POST', body: JSON.stringify(body) });
+
+/**
+ * The receipt PDF (the session cookie authenticates it), saved as « recu-EP-000123.pdf ». Fetched rather than linked
+ * so the page can say it is being made and when it failed.
+ */
+export const downloadReceipt = (id: string, receiptNumber: string): Promise<void> =>
+  downloadPdf(`/me/payments/${encodeURIComponent(id)}/receipt`, `recu-${receiptNumber}.pdf`);
+
+/** The credit note (« avoir ») of a refund settled on one of my payments, saved as « avoir-AV-000012.pdf ». */
+export const downloadCreditNote = (id: string, refundId: string, number: string): Promise<void> =>
+  downloadPdf(`/me/payments/${encodeURIComponent(id)}/credit-notes/${encodeURIComponent(refundId)}`, `avoir-${number}.pdf`);
+
+async function downloadPdf(path: string, fileName: string): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, { credentials: 'include' });
+  if (!res.ok) {
+    throw (await res.json().catch(() => ({ statusCode: res.status, message: 'Erreur réseau', error: 'NETWORK_ERROR' }))) as ApiError;
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: fileName });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 /** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
 export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>

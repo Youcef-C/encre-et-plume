@@ -17,6 +17,13 @@ describe('MaintenanceModule (F-25)', () => {
     expect(queue.schedule).toHaveBeenCalledWith('maintenance', 'scenario-compaction', {}, { pattern: '*/10 * * * *' });
   });
 
+  it('F-16 · registers the weekly activity digest (Monday 07:00 UTC) on the same queue', async () => {
+    const queue = { schedule: jest.fn().mockResolvedValue(undefined) };
+    await new MaintenanceModule(queue as unknown as QueueService).onModuleInit();
+
+    expect(queue.schedule).toHaveBeenCalledWith('maintenance', 'activity-digest', {}, { pattern: '0 7 * * 1' });
+  });
+
   it('B2 · a Redis outage at boot is not fatal', async () => {
     const queue = { schedule: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) };
     await expect(

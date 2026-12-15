@@ -6,6 +6,10 @@ import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-results-job';
 import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
+import { EmailService } from '../../email/email.service';
+import { webOrigin } from '../../payments/payment-provider';
+import { BlocksService } from '../../blocks/blocks.service';
+import { PUBLIC_CONTENT } from '../../moderation/visibility';
 
 const RESULTS_BATCH = 500;
 
@@ -27,6 +31,10 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     private readonly notifications: NotificationsService,
     private readonly prisma: PrismaService,
     private readonly queues: QueueService,
+    // F-16: the new-chapter e-mail and its send-time block check. Typed optional for the older specs; Nest still
+    // injects them (no @Optional).
+    private readonly email?: EmailService,
+    private readonly blocks?: BlocksService,
   ) {}
 
   async process(data: NotificationsFanoutJob | ContestResultsFanoutJob, job: Job): Promise<void> {
@@ -34,6 +42,9 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     if (job.name === CONTEST_CLOSED_JOB) return this.contestClosed(data as ContestResultsFanoutJob);
     if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
     const d = data as NotificationsFanoutJob;
+    // F-16: the idempotent e-mail FIRST (keyed per chapter and person), then the in-app row: a retry after a failed
+    // enqueue redoes both and the key drops the second e-mail, never a second notice before it.
+    if (job.name === 'release' && d.refId) await this.mailNewChapter(d.recipientId, d.refId);
     await this.notifications.create({
       recipientId: d.recipientId,
       type: d.type,
@@ -41,6 +52,30 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
       sourceUserId: d.sourceUserId,
       message: d.message,
     });
+  }
+
+  /**
+   * PUB-1/PUB-4 × F-16: one follower's new-chapter e-mail (opt-out « Nouveaux chapitres »). Checked again AT SEND TIME,
+   * since the job may run long after the announce: the chapter is still published and its work public (AD-4
+   * PUBLIC_CONTENT), and the follower is in no block pair with a current creator (MC-10, through BlocksService).
+   */
+  private async mailNewChapter(recipientId: string, chapterId: string): Promise<void> {
+    const c = await this.prisma.chapter.findFirst({
+      where: { id: chapterId, status: 'published', work: PUBLIC_CONTENT },
+      select: { number: true, title: true, work: { select: { title: true, slug: true, creators: { where: { retiredAt: null }, select: { accountId: true } } } } },
+    });
+    if (!c) return;
+    for (const { accountId } of c.work.creators) if (await this.blocks?.isBlockedPair(recipientId, accountId)) return;
+    await this.email?.sendToAccount(
+      'new_chapter',
+      recipientId,
+      {
+        workTitle: c.work.title,
+        chapter: c.title ? `Chapitre ${c.number} : ${c.title}` : `Chapitre ${c.number}`,
+        url: `${webOrigin()}/lecteur/${c.work.slug}?chapitre=${c.number}`,
+      },
+      { idempotencyKey: `new-chapter-${chapterId}-${recipientId}` },
+    );
   }
 
   /** One entrant's results notice: skipped when that exact notice already exists (the job may be re-added by a later sweep window). */

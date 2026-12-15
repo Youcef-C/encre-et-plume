@@ -1,6 +1,8 @@
-// DR-4 delta — per-work reading direction ("Sens de lecture") + browser-local persistence.
-// FE-only: derived from Work.format, overridable by the reader, remembered per work on the device.
-export type ReadingDirection = 'ltr' | 'rtl';
+// DR-4 delta — per-work reading direction ("Sens de lecture"). Derived from Work.format, overridable by the
+// reader and remembered per reader and per work: on the server for a signed-in reader (Reader.tsx), in this
+// browser-local key for a visitor only.
+import type { ReadingDirection } from '@encre-et-plume/shared';
+export type { ReadingDirection };
 
 const storageKey = (slug: string) => `ep:reading-direction:${slug}`;
 
@@ -17,8 +19,6 @@ export function readStoredDirection(slug: string): ReadingDirection | null {
 
 export function writeStoredDirection(slug: string, direction: ReadingDirection): void {
   if (typeof window === 'undefined') return;
-  // ponytail: per-device localStorage, no cross-device roaming. Upgrade path: mirror into
-  // accounts/me/preferences if roaming is ever requested (anonymous readers still need this key).
   try {
     window.localStorage.setItem(storageKey(slug), direction);
   } catch {

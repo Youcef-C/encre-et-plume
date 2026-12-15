@@ -25,6 +25,10 @@ import { RevenueService } from './revenue.service';
 import { RevenueController } from './revenue.controller';
 import { PayoutsService } from './payouts.service';
 import { PayoutsController } from './payouts.controller';
+import { RefundsService } from './refunds.service';
+import { MyPaymentsController } from './my-payments.controller';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { EmailModule } from '../email/email.module';
 import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB } from './payouts';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
@@ -33,7 +37,8 @@ import type { PaymentProvider } from './payment-provider';
 /**
  * MR-1 payments: support tiers, subscriptions, the provider seam and the webhook; MR-2 goals; MR-3 donations;
  * MR-4 subscriptions management (« Mes abonnements », the owner's roster); MR-5 the « Revenus » read-side; MR-6 « Versements »
- * (payouts: the transfer is the `payouts` worker's, queue/processors/payouts.processor.ts). The money write itself is the
+ * (payouts: the transfer is the `payouts` worker's, queue/processors/payouts.processor.ts); MR-7 « Mes paiements » (receipts,
+ * refund requests; a refund is the `payouts` worker's `refund` job, payments/refunds.ts). The money write itself is the
  * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
  * QueueService comes from the @Global QueueModule.
  */
@@ -42,8 +47,20 @@ import type { PaymentProvider } from './payment-provider';
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
     BlocksModule, // MC-10 visibility gate on support pages / subscribing
     MessagingModule, // MR-3: « Remercier » is an MC-9 direct message
+    NotificationsModule, // MR-7: a refund decision is told to the payer
+    EmailModule, // MR-7: …and e-mailed (F-16)
   ],
-  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController, RevenueController, PayoutsController],
+  controllers: [
+    TiersController,
+    GoalsController,
+    SubscriptionsController,
+    SubscribersController,
+    DonationsController,
+    WebhooksController,
+    RevenueController,
+    PayoutsController,
+    MyPaymentsController,
+  ],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     PaymentEventsService,
@@ -54,6 +71,7 @@ import type { PaymentProvider } from './payment-provider';
     SubscribersService,
     RevenueService, // MR-5 « Revenus » read-side
     PayoutsService, // MR-6 « Versements »
+    RefundsService, // MR-7 « Mes paiements » (receipts, refund requests) + AD-12's refund seam
     PrismaService,
     RedisService,
     SessionGuard,

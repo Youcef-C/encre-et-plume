@@ -60,3 +60,11 @@ export interface ReadingProgressInput {
   chapterNumber: number;
   page: number; // 1-based
 }
+
+/** DR-4 « Sens de lecture », remembered per reader and per work (GET/PUT /me/reading-progress/:workSlug/direction). */
+export const READING_DIRECTIONS = ['ltr', 'rtl'] as const;
+export type ReadingDirection = (typeof READING_DIRECTIONS)[number];
+export interface ReadingDirectionState {
+  /** null: no choice yet, the reader falls back to the format default. */
+  direction: ReadingDirection | null;
+}

@@ -421,6 +421,7 @@ export class MediaService {
     const msg = await this.prisma.message.findFirst({
       where: {
         attachmentIds: { has: mediaId },
+        removedAt: null, // MC-10 × AD-5: a removed message's files are no longer served to participants
         conversation: { participants: { some: { accountId } } },
       },
       select: { id: true },

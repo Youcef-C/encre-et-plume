@@ -433,6 +433,15 @@ describe('MediaService', () => {
       expect(result.url).toBe('https://minio/signed-get');
     });
 
+    it('MC-10 × AD-5: an attachment of a message removed by moderation is no longer served to participants', async () => {
+      prisma.media.findUnique.mockResolvedValue(
+        makeMedia({ visibility: 'private', ownerId: 'other', kind: 'attachment', bucketKey: 'attachment/other/media-1.png' }),
+      );
+      prisma.message.findFirst.mockResolvedValue(null);
+      await expect(service.signedUrl('acc-1', 'media-1')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.message.findFirst.mock.calls[0][0].where).toMatchObject({ attachmentIds: { has: 'media-1' }, removedAt: null });
+    });
+
     it('MC-9: still 403 for a non-owner attachment when the caller participates in NO such conversation', async () => {
       prisma.media.findUnique.mockResolvedValue(
         makeMedia({ visibility: 'private', ownerId: 'other', kind: 'attachment', bucketKey: 'attachment/other/media-1.png' }),

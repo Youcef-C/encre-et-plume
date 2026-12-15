@@ -3,6 +3,7 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -40,6 +41,10 @@ import { BlocksService } from '../blocks/blocks.service';
 import type { CreateCallDto } from './dto/create-call.dto';
 import type { UpdateCallDto } from './dto/update-call.dto';
 import type { ApplyToCallDto } from './dto/apply-to-call.dto';
+import { EmailService } from '../email/email.service';
+import { webOrigin } from '../payments/payment-provider';
+
+const logger = new Logger('CallsService');
 
 const CALLS_DEFAULT_LIMIT = 2;
 const CALLS_MAX_LIMIT = 6;
@@ -176,6 +181,8 @@ export class CallsService {
     private readonly queue: QueueService,
     private readonly notifications: NotificationsService,
     private readonly blocks: BlocksService,
+    // F-16: the call owner's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   // ── MC-1 preview (unchanged): newest open calls, limited ─────────────────────
@@ -588,7 +595,7 @@ export class CallsService {
   // ── MC-5 apply "Candidater" (MC-4X: role-gated, server-derived appliedAs, multi-sample) ─────
   async apply(viewerId: string, callId: string, dto: ApplyToCallDto): Promise<ApplicationDto> {
     const call = (await this.prisma.projectCall.findUnique({ where: { id: callId } })) as
-      | Pick<CallRow, 'authorId' | 'status' | 'closesAt' | 'seekingRoles'>
+      | Pick<CallRow, 'authorId' | 'status' | 'closesAt' | 'seekingRoles' | 'title'>
       | null;
     if (!call) throw new NotFoundException('Cet appel est introuvable.');
     // MC-10: a blocked pair 404s exactly like an unknown call — the blocked applicant can't diff it.
@@ -663,6 +670,15 @@ export class CallsService {
           refId: row.id,
           sourceUserId: viewerId,
         });
+        // F-16 (opt-out « Demandes & candidatures »). Best-effort: the application is committed.
+        await this.email
+          ?.sendToAccount(
+            'application_received',
+            call.authorId,
+            { applicantName: row.applicant.displayName, callTitle: call.title, url: `${webOrigin()}/candidatures-recues` },
+            { idempotencyKey: `application-received-${row.id}` },
+          )
+          .catch((e: Error) => logger.error(`application ${row.id} e-mail failed: ${e.message}`));
       }
       return toApplicationDto(row);
     } catch (e) {

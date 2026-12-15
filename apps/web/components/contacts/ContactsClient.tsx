@@ -25,7 +25,7 @@ import { useMessaging } from '../../lib/messaging';
 import * as api from '../../lib/api';
 import { ROLE_LABEL } from '../../lib/calls';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
-import { usePersonalAction } from '../../lib/usePersonalAction';
+import { useReport } from '../../lib/useReport';
 import { relativeTime } from '../../lib/notifications';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
 import InviteModal from '../collab/InviteModal';
@@ -443,8 +443,8 @@ export default function ContactsClient() {
 
   const [actionError, setActionError] = useState('');
   const [announce, setAnnounce] = useState('');
-  // PUB-6 « Signaler » is not built yet: the app-wide personal-action stub (« Bientôt disponible »).
-  const report = usePersonalAction(account);
+  // MC-8 « Signaler » a contact: the PUB-6 report modal on their profile.
+  const report = useReport(account);
 
   // MC-3 Mode A — recipient-less "Proposer une collab" launches InviteModal in picker mode.
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -709,9 +709,9 @@ export default function ContactsClient() {
         })}
       </div>
 
-      {(actionError || report.notice) && (
-        <p role={actionError ? 'alert' : 'status'} style={{ color: actionError ? 'var(--red-text)' : 'var(--muted)', fontWeight: 700, fontSize: 13, margin: '14px 24px 0' }}>
-          {actionError || 'Bientôt disponible'}
+      {actionError && (
+        <p role="alert" style={{ color: 'var(--red-text)', fontWeight: 700, fontSize: 13, margin: '14px 24px 0' }}>
+          {actionError}
         </p>
       )}
 
@@ -759,7 +759,7 @@ export default function ContactsClient() {
                     <>
                       <ul className="ct-list">
                         {contacts.map((c) => (
-                          <ContactRow key={c.userId} contact={c} onRemove={removeContact} onBlock={blockContact} onReport={report.trigger} />
+                          <ContactRow key={c.userId} contact={c} onRemove={removeContact} onBlock={blockContact} onReport={() => report.open({ type: 'profile', id: c.userId })} />
                         ))}
                       </ul>
                       <div style={{ padding: '13px 16px', fontSize: 12, fontWeight: 700, color: 'var(--muted2)', textAlign: 'center' }}>
@@ -878,6 +878,7 @@ export default function ContactsClient() {
       </div>
 
       {inviteOpen && <InviteModal onClose={() => setInviteOpen(false)} />}
+      {report.element}
     </div>
   );
 }

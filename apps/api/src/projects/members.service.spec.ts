@@ -89,6 +89,7 @@ describe('MembersService', () => {
         ),
         count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 0 }),
+        // (A revoke re-reads the owner's LIVE credit under its locks (MR-7 fix round 1): the findFirst above resolves it.)
         // N3: the revenue-split save re-reads the member set INSIDE its transaction.
         findMany: jest.fn().mockResolvedValue([{ id: 'wc-owner' }, { id: 'wc-yuki' }]),
         update: jest.fn().mockResolvedValue({}),
@@ -591,8 +592,35 @@ describe('MembersService', () => {
       });
     });
 
+    it('locks Project, then Work, then the live credits, before any read or write of the shares (MR-7 carry)', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      await service.revokeMember('acc-me', 'wc-yuki');
+      const sql = prisma.$queryRaw.mock.calls.map((c: [TemplateStringsArray]) => c[0].join('?'));
+      expect(sql.slice(0, 3)).toEqual([
+        'SELECT "id" FROM "Project" WHERE "id" = ?::uuid FOR NO KEY UPDATE',
+        'SELECT "id" FROM "Work" WHERE "id" = ?::uuid FOR NO KEY UPDATE',
+        'SELECT "id" FROM "WorkCreator" WHERE "workId" = ?::uuid AND "retiredAt" IS NULL ORDER BY "id" FOR UPDATE',
+      ]);
+      expect(prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(prisma.workCreator.updateMany.mock.invocationCallOrder[0]);
+    });
+
+    it('MR-7 fix round 1: the project passed on since the read (an erasure): the share goes to the owner of NOW, never to the revoked member as owner', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
+      prisma.project.findUnique.mockResolvedValueOnce({ ownerId: 'acc-heir' }); // the in-transaction re-read
+      prisma.workCreator.findFirst.mockResolvedValue({ id: 'wc-heir' });
+      await service.revokeMember('acc-me', 'wc-yuki');
+      expect(prisma.workCreator.findFirst).toHaveBeenCalledWith({ where: { workId: 'work-1', accountId: 'acc-heir', retiredAt: null }, select: { id: true } });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-heir' }, data: { sharePct: { increment: 40 } } });
+
+      prisma.project.findUnique.mockResolvedValueOnce({ ownerId: 'acc-yuki' });
+      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow('Impossible de révoquer la personne propriétaire du projet.');
+    });
+
     it('records the removal in the group history — what they held, by whom', async () => {
       setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      // The share it leaves is re-read under the locks (MR-7 carry): what it holds at that moment (the row, its rights).
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', permissions: ['ecriture', 'corrections'], sharePct: 40 });
       await service.revokeMember('acc-me', 'wc-yuki');
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
         data: {
@@ -894,8 +922,8 @@ describe('MembersService', () => {
       await expect(
         service.updateRevenueSplit('acc-me', 'lames-de-brume', { shares: [{ memberId: 'wc-owner', pct: 60 }, { memberId: 'wc-yuki', pct: 40 }] }),
       ).rejects.toThrow(new BadRequestException('Chaque membre du groupe doit avoir une part.'));
-      // Project, then Work, then the credit rows (CS-11 / erasure lock order).
-      expect(seen).toEqual(['tx-open', 'lock', 'lock', 'member-set-read']);
+      // Project, then Work, then the live credit rows (CS-11 / erasure lock order), before the member set is read.
+      expect(seen).toEqual(['tx-open', 'lock', 'lock', 'lock', 'member-set-read']);
     });
 
     it('400s (French) when a member was revoked mid-flight — never a raw P2025/500', async () => {

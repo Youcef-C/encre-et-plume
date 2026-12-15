@@ -7,6 +7,7 @@ const mkTx = (count = 1, role: string | null = 'maintainer', history: History = 
   review: { updateMany: jest.fn().mockResolvedValue({ count }) },
   work: { updateMany: jest.fn().mockResolvedValue({ count }) },
   illustration: { updateMany: jest.fn().mockResolvedValue({ count }) },
+  message: { updateMany: jest.fn().mockResolvedValue({ count }) },
   account: { findUnique: jest.fn().mockResolvedValue(role && { role }) },
   moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue(history) }, // newest first
 });
@@ -41,6 +42,21 @@ describe('applyModeration', () => {
     expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: kind, targetId: 'x1', action: 'hide', note: 'Plagiat', actorWasStaff: true });
     expect(await applyModeration(tx as never, kind, 'x1', 'unhide', 'staff')).toBe('visible');
     expect(tx[kind].updateMany).toHaveBeenLastCalledWith({ where: { id: 'x1', moderationStatus: 'hidden' }, data: { moderationStatus: 'visible' } });
+  });
+
+  it('MC-10 × AD-5: a message is removed (tombstoned, never hard-deleted) with its report, and a restore clears both', async () => {
+    const tx = mkTx();
+    expect(await applyModeration(tx as never, 'message', 'm1', 'delete', 'staff', { reportId: 'rep1', note: 'Insultes' })).toBe('deleted');
+    expect(tx.message.updateMany).toHaveBeenCalledWith({ where: { id: 'm1', removedAt: null }, data: { removedAt: expect.any(Date), removalReportId: 'rep1' } });
+    expect(tx.moderationAction.create.mock.calls[0][0].data).toMatchObject({ targetType: 'message', targetId: 'm1', action: 'delete', reportId: 'rep1', note: 'Insultes', actorWasStaff: true });
+    expect(await applyModeration(tx as never, 'message', 'm1', 'unhide', 'staff', { reportId: 'rep1' })).toBe('visible');
+    expect(tx.message.updateMany).toHaveBeenLastCalledWith({ where: { id: 'm1', removedAt: { not: null } }, data: { removedAt: null, removalReportId: null } });
+  });
+
+  it('MC-10: a message is removed, never « hidden »', async () => {
+    const tx = mkTx();
+    await expect(applyModeration(tx as never, 'message', 'm1', 'hide', 'staff')).rejects.toThrow(BadRequestException);
+    expect(tx.message.updateMany).not.toHaveBeenCalled();
   });
 
   it('AD-4: a work or an illustration is never deleted (credits and earnings stay)', async () => {

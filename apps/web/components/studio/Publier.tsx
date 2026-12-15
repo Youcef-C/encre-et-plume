@@ -393,7 +393,8 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                   <option value="premium">Soutiens seulement</option>
                 </OnBrandSelect>
                 <div className="ep-pub-hint">
-                  {premium ? 'Verrouillé pour les lecteurs : l’accès des soutiens arrive avec les abonnements.' : 'Gratuit pour tous les lecteurs.'}
+                  {/* MR-1: a premium chapter opens for an active supporter of the work, for no one else (chapter-access.ts). */}
+                  {premium ? 'Réservé aux personnes qui soutiennent l’œuvre : pour le reste du lectorat, le chapitre reste verrouillé.' : 'Gratuit pour tout le lectorat.'}
                 </div>
               </div>
             </div>
@@ -402,7 +403,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
               <fieldset className="ep-pub-set">
                 <legend className="ep-pub-k">Prévenir</legend>
                 <OnBrandCheckbox
-                  label={`Les ${(ws.favoriteCount ?? 0).toLocaleString('fr-FR')} abonnés de l’œuvre`}
+                  label={`Les ${(ws.favoriteCount ?? 0).toLocaleString('fr-FR')} personnes qui suivent l’œuvre`}
                   checked={notifyFollowers}
                   disabled={published || !canManage}
                   onChange={(e) => setNotifyFollowers(e.target.checked)}
@@ -434,7 +435,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
 
             <div className="ep-pub-foot">
               <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, flex: '1 1 260px' }}>
-                Publier est irréversible pour les 24 premières heures : passé ce délai, un chapitre peut être retiré mais reste dans l&apos;historique des lecteurs.
+                Publier est irréversible pour les 24 premières heures : passé ce délai, un chapitre peut être retiré mais reste dans l’historique du lectorat.
               </span>
               <div className="ep-pub-foot-btns">
                 <button type="button" className="ep-btn-secondary ep-pub-tap" disabled={!canManage || busy !== null} onClick={() => void saveDraft()} style={{ fontSize: 12, padding: '11px 16px' }}>
@@ -464,7 +465,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
         <aside className="ep-pub-aside" aria-label="Aperçu de la publication" style={{ '--pub-aside': `${aside.size}px` } as React.CSSProperties}>
           <Splitter {...aside} edge="start" label="Redimensionner la colonne de droite" minViewport={1100} />
           <section className="ep-pub-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 11 }}>
-            <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: 0 }}>Ce que verra le lecteur</h2>
+            <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: 0 }}>Ce que verra le lectorat</h2>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <span aria-hidden="true" style={{ width: 56, height: 74, border: '1px solid var(--line)', flex: '0 0 auto', ...coverStyle(chapter.id, chapter.coverImage ?? null) }} />
               <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, lineHeight: 1.45 }}>

@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import type {
   ArchiveProjectResponse,
   CreateProjectRequest,
   CreateProjectResponse,
   CreatorRole,
+  PlancheArt,
   MyProjectItem,
   MyProjectsResponse,
   MyProjectsSummary,
@@ -19,8 +20,6 @@ import type {
   UpdateProjectInfoRequest,
   UpdateProjectInfoResponse,
   WorkspaceMember,
-  WorkspaceReview,
-  WorkspaceReviewSummary,
 } from '@encre-et-plume/shared';
 import {
   CATALOG_AUDIENCE_RATINGS,
@@ -41,7 +40,8 @@ import { snapshotSplit } from '../payments/ledger';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission, isGroupLeader } from './members.service';
-import { WORKSPACE_PAGE_INCLUDE, toWorkspacePage } from './pages.service';
+import { WORKSPACE_PAGE_INCLUDE, artCandidates, toWorkspacePage } from './pages.service';
+import { AssetsService } from './assets.service';
 import { createProjectConversation } from './project-conversation';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
@@ -174,6 +174,9 @@ export class ProjectsService {
     private readonly media: MediaService,
     private readonly invitations: InvitationsService,
     private readonly calls: CallsService,
+    // Chemin de fer artwork goes through CS-3's ONE public/signed resolution. forwardRef: assets.service
+    // imports isMemberOf from this file. Optional for the direct-construction specs.
+    @Optional() @Inject(forwardRef(() => AssetsService)) private readonly assets?: AssetsService,
   ) {}
 
   /**
@@ -666,7 +669,6 @@ export class ProjectsService {
             },
             // Studio 5F « Dernière publication · N planches » — the reader pages, counted in the same read.
             chapters: { orderBy: { number: 'asc' }, include: { _count: { select: { pages: true } } } },
-            reviews: { orderBy: { createdAt: 'desc' } },
           },
         },
         // R8-1 — slot order, so the board's columns and the Chapitres strip agree on placement.
@@ -695,15 +697,20 @@ export class ProjectsService {
     });
     const members = gate.work.creators.map(toMember);
 
-    const allReviews = work.reviews.map(mapWorkspaceReview);
     // Studio 6A/6B — a novel's chapters carry their own stage / la main / signes (2 queries, novels only).
     const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
     // CS-11 « Avant de publier »: the members still to accept the rights in force (the server gate re-checks).
     const rightsPending = isMember ? (await rightsStatus(this.prisma, work.id)).pending.length : 0;
+    // Chemin de fer artwork: each planche's drawings (best first) rode the read above; ONE batched F-10
+    // resolution for the whole project signs only the file each tile draws. Members only: project files
+    // are member-gated (CS-3), never signed for a visitor.
+    const art: (PlancheArt | null)[] =
+      isMember && this.assets ? await this.assets.stripArt(project.pages.map((p) => artCandidates(p as never).map((a) => a.mediaId!))) : [];
     return {
       id: project.id,
       slug: project.slug ?? slug,
       workSlug: work.slug,
+      workId: work.id,
       title: work.title,
       synopsis: work.synopsis ?? '',
       hashtags: work.hashtags,
@@ -745,9 +752,8 @@ export class ProjectsService {
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
-      pages: project.pages.map((p) => toWorkspacePage(p as never)),
+      pages: project.pages.map((p, i) => ({ ...toWorkspacePage(p as never), art: art[i] ?? null })),
       labels: project.labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
-      reviews: { summary: reviewSummary(allReviews), items: allReviews.slice(0, 20) },
       // CS-10 B-4: the Fichiers panel offers upload/version/delete, all « Écriture »-gated server-side.
       // Ship the viewer's answer so the UI can disable them instead of dead-ending on a 403.
       // `canManage` (leader ∪ co-leader ∪ owner) is the leadership half of the D-1 card-delete rule —
@@ -925,37 +931,6 @@ export function isMemberOf(
   if (project.deletedAt) return false;
   if (project.ownerId === accountId) return true;
   return project.work?.creators.some((c) => c.accountId === accountId) ?? false;
-}
-
-function mapWorkspaceReview(r: {
-  id: string;
-  authorName: string;
-  storyRating: number;
-  artRating: number;
-  text: string;
-  hidden: boolean;
-  createdAt: Date;
-}): WorkspaceReview {
-  return {
-    id: r.id,
-    authorName: r.authorName,
-    storyRating: r.storyRating,
-    artRating: r.artRating,
-    text: r.hidden ? '' : r.text, // blank hidden review text (moderation) — mirrors DR-3
-    hidden: r.hidden,
-    createdAt: r.createdAt.toISOString(),
-  };
-}
-
-/** DR-3 review math, mirrored: overall = mean of per-review (story+art)/2; story/art = column means. */
-function reviewSummary(reviews: WorkspaceReview[]): WorkspaceReviewSummary {
-  const mean = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0);
-  return {
-    overall: mean(reviews.map((r) => (r.storyRating + r.artRating) / 2)),
-    story: mean(reviews.map((r) => r.storyRating)),
-    art: mean(reviews.map((r) => r.artRating)),
-    count: reviews.length,
-  };
 }
 
 function strip(row: MyProjectItem & { _createdAt: number; _workId?: string; _workPublished?: boolean }): MyProjectItem {

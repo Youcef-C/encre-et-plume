@@ -4,6 +4,8 @@
 // P14 redesign: a zebra row per category (label + a hint that spells out where it is delivered), the
 // controls on the right. Mandatory categories (account, moderation) read « Toujours envoyé ».
 // Optimistic toggle: flip local state → PATCH → status on success, revert on error.
+// F-16: an e-mail-only category (the weekly digest) shows the E-mail switch alone (induced deviation: P14 draws
+// two channels per row, the digest has no in-app side).
 
 import { useEffect, useRef, useState } from 'react';
 import { NOTIFICATION_TYPES } from '@encre-et-plume/shared';
@@ -99,7 +101,7 @@ export default function PreferencesNotifications() {
 
       {NOTIFICATION_TYPES.map((meta) => {
         const row = rows?.find((r) => r.type === meta.type);
-        const inApp = row?.inApp ?? meta.defaultInApp;
+        const inApp = meta.emailOnly ? false : (row?.inApp ?? meta.defaultInApp);
         const email = row?.email ?? meta.defaultEmail;
         const current = row ?? { type: meta.type, group: meta.group, mandatory: false, inApp, email };
         const titleId = `pref-${meta.type}-title`;
@@ -118,16 +120,18 @@ export default function PreferencesNotifications() {
               ) : (
                 <>
                   {/* The caption names the channel on screen; the switch carries the full name. */}
-                  <span className="ep-set-chan">
-                    <span aria-hidden="true">Site</span>
-                    <OnBrandSwitch
-                      id={`${meta.type}-inapp`}
-                      label={`${meta.group}, dans l'app`}
-                      checked={inApp}
-                      onChange={() => void handleToggle(current, 'in_app')}
-                      hideLabel
-                    />
-                  </span>
+                  {!meta.emailOnly && (
+                    <span className="ep-set-chan">
+                      <span aria-hidden="true">Site</span>
+                      <OnBrandSwitch
+                        id={`${meta.type}-inapp`}
+                        label={`${meta.group}, dans l'app`}
+                        checked={inApp}
+                        onChange={() => void handleToggle(current, 'in_app')}
+                        hideLabel
+                      />
+                    </span>
+                  )}
                   <span className="ep-set-chan">
                     <span aria-hidden="true">E-mail</span>
                     <OnBrandSwitch

@@ -34,6 +34,7 @@ export const ACTION_TYPES = [
   'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened (a bank-confirmed upgrade: by the ledger)
   'subscription_change',
   'subscription_resume',
+  'refund_requested', // MR-7, recorded by RefundsService when the payer asks
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -65,6 +66,7 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   subscription_cancel: 'Soutien résilié',
   subscription_change: 'Palier de soutien modifié',
   subscription_resume: 'Soutien réactivé',
+  refund_requested: 'Remboursement demandé',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {
@@ -80,6 +82,7 @@ export const ACTION_TARGET_LABEL: Record<string, string> = {
   article: 'Article',
   support_ticket: "Ticket d'assistance",
   conversation: 'Conversation',
+  payment: 'Paiement',
 };
 
 /**
