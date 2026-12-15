@@ -190,7 +190,7 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
     expect(await prisma.balanceAdjustment.count({ where: { creatorId: live.id } })).toBe(0);
   });
 
-    it('the reconciliation does not flag it: no provider movement, no ledger row it compares', async () => {
+  it('the reconciliation does not flag it: no provider movement, no ledger row it compares', async () => {
     if (!dbAvailable) return;
     const yesterday = new Date(Date.now() - DAY);
     const charges = (await prisma.earning.findMany({ where: { scopeId: ids.OLD } })).map((e) => ({ ref: e.providerRef!, amountCents: e.amountCents, at: yesterday }));

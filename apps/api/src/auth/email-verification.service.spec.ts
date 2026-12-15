@@ -22,6 +22,7 @@ describe('EmailVerificationService', () => {
       update: jest.Mock;
     };
     account: { update: jest.Mock; findUnique: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
   let emailService: { send: jest.Mock };
@@ -37,6 +38,7 @@ describe('EmailVerificationService', () => {
         update: jest.fn(),
       },
       account: { update: jest.fn(), findUnique: jest.fn() },
+      $queryRaw: jest.fn().mockResolvedValue([]), // fix round 2: the normal-form fallback finds nobody
       $transaction: jest.fn(),
     };
     emailService = { send: jest.fn().mockResolvedValue(undefined) };

@@ -24,6 +24,7 @@ describe('email denylist (AD-6 × F-14: no re-signup after a ban)', () => {
     expect(normaliseEmail('John.Doe+promo@Example.fr')).toBe('john.doe+promo@example.fr');
     expect(normaliseEmail('john.doe@gmail.com.evil.fr')).toBe('john.doe@gmail.com.evil.fr');
     expect(normaliseEmail('no-at-sign')).toBe('no-at-sign');
+    expect(normaliseEmail(' ÉLODIE.Æøå@Exemple.FR ')).toBe('élodie.æøå@exemple.fr'); // non-ASCII: JS and a UTF-8 DB ctype agree
     expect(emailHash('John.Doe+x@googlemail.com', PROD)).toBe(emailHash('johndoe@gmail.com', PROD));
   });
 
@@ -45,6 +46,16 @@ describe('email denylist (AD-6 × F-14: no re-signup after a ban)', () => {
     const sql = (db.$queryRaw.mock.calls[2][0] as string[]).join('?');
     expect(sql).toContain('ep_email_key(email)');
     expect(db.$queryRaw.mock.calls[2]).toContain('other@example.fr');
+  });
+
+  it('no timing oracle: BOTH lookups run every time, always in the same order (taken, then denylist), whatever the answer', async () => {
+    for (const [taken, banned] of [[[{ id: 'a1' }], { id: 'b1' }], [[{ id: 'a1' }], null], [[], { id: 'b1' }], [[], null]] as const) {
+      const db = { $queryRaw: jest.fn().mockResolvedValue(taken), bannedEmail: { findFirst: jest.fn().mockResolvedValue(banned) } };
+      await emailUnavailable(db as never, 'yuki@example.fr');
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(db.bannedEmail.findFirst).toHaveBeenCalledTimes(1);
+      expect(db.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(db.bannedEmail.findFirst.mock.invocationCallOrder[0]);
+    }
   });
 });
 

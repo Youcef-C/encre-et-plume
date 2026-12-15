@@ -6,6 +6,7 @@ import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import { PASSWORD_RESET_TOKEN_INVALID, PASSWORD_RESET_TOKEN_EXPIRED } from '@encre-et-plume/shared';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
+import { accountByEmail } from '../accounts/email-denylist';
 
 const TOKEN_TTL_MS = 60 * 60 * 1000;   // 1h
 const DEV_STASH_TTL_S = 3600;
@@ -31,10 +32,10 @@ export class PasswordResetService {
    * Caller always gets void — non-enumeration: no existence signal leaks.
    */
   async requestReset(email: string): Promise<void> {
-    const account = await this.prisma.account.findUnique({
-      where: { email },
-      select: { id: true, email: true, displayName: true },
-    });
+    // Fix round 2: a variant of the address reaches the one account holding its normal form; the mail goes to the stored one.
+    const account = await accountByEmail(this.prisma, email, (where) =>
+      this.prisma.account.findUnique({ where, select: { id: true, email: true, displayName: true } }),
+    );
     if (!account) return; // ponytail: non-enumeration — silently return
     await this.issueToken(account);
   }

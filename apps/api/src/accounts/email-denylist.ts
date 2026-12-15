@@ -26,6 +26,10 @@ const GMAIL = new Set(['gmail.com', 'googlemail.com']);
  * before any hash is stored: a stored hash cannot be re-normalised), the local part loses its dots and its +suffix and
  * the domain is gmail.com. MUST stay identical to the SQL ep_email_key() (migration 20261221040000): the taken check
  * compares this against that function's index; a real-Postgres test checks the two agree.
+ * Assumptions where the two could part: JS trim() strips every Unicode space while SQL btrim() strips ASCII spaces only
+ * (an address never holds others: the DTOs' IsEmail refuses whitespace); JS toLowerCase() folds non-ASCII letters, SQL
+ * lower() only under a UTF-8 LC_CTYPE, so the production database MUST use a UTF-8 ctype (en_US.UTF-8, C.UTF-8...;
+ * under ctype C, « É » would not fold and a non-ASCII variant would escape the taken check).
  */
 export function normaliseEmail(email: string): string {
   const n = email.trim().toLowerCase();
@@ -42,14 +46,32 @@ export const emailHash = (email: string, env: Env = process.env): string =>
  * Sign-up and e-mail change: the address is unavailable when an account (another one than `exceptAccountId`) holds it
  * in its normal form, or when it is denylisted. ONE answer for both, which the callers turn into their own « déjà
  * utilisé » 409: a ban is never told apart from a taken address (no ban oracle), whatever the case or the Gmail variant.
+ * Both lookups ALWAYS run, in the same order (no timing oracle either).
  * The taken lookup is indexed on ep_email_key(email). ponytail: a check, not a constraint (existing rows may already
  * share a normal form): two sign-ups racing with variants of one address can both pass; the exact unique still holds.
  */
 export async function emailUnavailable(db: Db & Pick<PrismaClient, '$queryRaw'>, email: string, exceptAccountId?: string): Promise<boolean> {
   const other = exceptAccountId ? Prisma.sql`AND id <> ${exceptAccountId}::uuid` : Prisma.empty;
   const taken = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE ep_email_key(email) = ${normaliseEmail(email)} ${other} LIMIT 1`;
-  if (taken.length) return true;
-  return !!(await db.bannedEmail.findFirst({ where: { emailHash: emailHash(email) }, select: { id: true } }));
+  const banned = await db.bannedEmail.findFirst({ where: { emailHash: emailHash(email) }, select: { id: true } });
+  return taken.length > 0 || banned !== null;
+}
+
+/**
+ * Login, the password reset and the verification re-send (fix round 2): sign-up refuses every variant of a live address,
+ * so a person who signed up as « Jean@x.fr » or « jean.dupont@gmail.com » must get in with « jean@x.fr » or
+ * « jeandupont@gmail.com ». The exact address first; else the account holding its normal form when exactly ONE does
+ * (with several, the exact address only: never a guess between two people). `find` reads the account by a unique key.
+ */
+export async function accountByEmail<T>(
+  db: Pick<PrismaClient, '$queryRaw'>,
+  email: string,
+  find: (where: { email: string } | { id: string }) => Promise<T | null>,
+): Promise<T | null> {
+  const exact = await find({ email });
+  if (exact) return exact;
+  const rows = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE ep_email_key(email) = ${normaliseEmail(email)} LIMIT 2`;
+  return rows.length === 1 ? find({ id: rows[0].id }) : null;
 }
 
 /** A ban (and an erasure of a banned account, for the bans older than this table) denylists the account's address. */

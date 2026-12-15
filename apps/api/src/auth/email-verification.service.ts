@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
 import { EMAIL_TOKEN_INVALID, EMAIL_TOKEN_EXPIRED } from '@encre-et-plume/shared';
+import { accountByEmail } from '../accounts/email-denylist';
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const DEV_STASH_TTL_S = 3600;
@@ -52,10 +53,10 @@ export class EmailVerificationService {
 
   /** BE-3: public resend — non-enumerating like PasswordResetService.requestReset. */
   async requestByEmail(email: string): Promise<void> {
-    const account = await this.prisma.account.findUnique({
-      where: { email },
-      select: { id: true, email: true, displayName: true, emailVerifiedAt: true },
-    });
+    // Fix round 2: a variant of the address reaches the one account holding its normal form; the mail goes to the stored one.
+    const account = await accountByEmail(this.prisma, email, (where) =>
+      this.prisma.account.findUnique({ where, select: { id: true, email: true, displayName: true, emailVerifiedAt: true } }),
+    );
     if (!account || account.emailVerifiedAt !== null) return; // ponytail: non-enumeration — silently return
     await this.issueToken(account);
   }

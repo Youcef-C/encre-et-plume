@@ -25,7 +25,7 @@ import { Prisma } from '@prisma/client';
 import type { Account } from '@prisma/client';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
 import { activeSanction } from '../accounts/sanction';
-import { emailUnavailable } from '../accounts/email-denylist';
+import { accountByEmail, emailUnavailable } from '../accounts/email-denylist';
 
 const BCRYPT_ROUNDS = 10;
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
@@ -190,7 +190,8 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<{ account: AccountSummary; token: string } | TwoFactorRequiredResponse> {
-    const account = await this.prisma.account.findUnique({ where: { email: dto.email } });
+    // Fix round 2: the exact address, else the one account holding its normal form (sign-up refuses variants: no lockout).
+    const account = await accountByEmail(this.prisma, dto.email, (where) => this.prisma.account.findUnique({ where }));
     const valid =
       account !== null && (await bcrypt.compare(dto.password, account.passwordHash));
 
