@@ -494,6 +494,16 @@ export const getMyFavorites = (): Promise<FavoriteWorkDto[]> => request<Favorite
 export const putReadingProgress = (body: ReadingProgressInput): Promise<void> =>
   request<void>('/me/reading-progress', { method: 'PUT', body: JSON.stringify(body) });
 
+// DR-3 ⋯ menu: « Marquer comme lu » and « Masquer cette série » (the session account's own).
+export const markWorkRead = (slug: string): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/read`, { method: 'PUT' });
+
+export const getWorkHidden = (slug: string): Promise<{ hidden: boolean }> =>
+  request<{ hidden: boolean }>(`/me/hidden-works/${encodeURIComponent(slug)}`);
+
+export const setWorkHidden = (slug: string, hidden: boolean): Promise<void> =>
+  request<void>(`/me/hidden-works/${encodeURIComponent(slug)}`, { method: hidden ? 'PUT' : 'DELETE' });
+
 // ─── Reading history & resume (DR-11) ─────────────────────────────────────────
 import type { ReadingHistoryResponse, ReadingHistoryEntry } from '@encre-et-plume/shared';
 

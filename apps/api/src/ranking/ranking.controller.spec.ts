@@ -19,14 +19,14 @@ const hc = (o: Partial<{ workIds: Set<string>; illustrationIds: Set<string> }> =
 describe('RankingController', () => {
   let controller: RankingController;
   let service: { getAllTime: jest.Mock; getByCategory: jest.Mock };
-  let blocks: { hiddenContent: jest.Mock };
+  let blocks: { discoveryHidden: jest.Mock };
 
   beforeEach(async () => {
     service = {
       getAllTime: jest.fn().mockResolvedValue([{ id: 'w1', rank: 1 }]),
       getByCategory: jest.fn().mockResolvedValue([{ id: 'w1', rank: 1 }]),
     };
-    blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
+    blocks = { discoveryHidden: jest.fn().mockResolvedValue(null) };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [RankingController],
@@ -80,31 +80,31 @@ describe('RankingController', () => {
 
     it('drops all-time works by id', async () => {
       service.getAllTime.mockResolvedValue([{ id: 'w1' }, { id: 'w2' }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
       expect((await controller.allTime(req, undefined)).map((w) => w.id)).toEqual(['w2']);
     });
 
     it('drops mangas/romans entries by work id', async () => {
       service.getByCategory.mockResolvedValue([{ id: 'w1' }, { id: 'w2' }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w2']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w2']) }));
       expect((await controller.byCategory(req, 'mangas')).map((e) => e.id)).toEqual(['w1']);
     });
 
     it('drops illustrations entries by illustration id', async () => {
       service.getByCategory.mockResolvedValue([{ id: 'i1' }, { id: 'i2' }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ illustrationIds: new Set(['i1']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ illustrationIds: new Set(['i1']) }));
       expect((await controller.byCategory(req, 'illustrations')).map((e) => e.id)).toEqual(['i2']);
     });
 
     it('leaves the createurs tab untouched (D9 — pointer rows)', async () => {
       service.getByCategory.mockResolvedValue([{ id: 'acc-x' }, { id: 'acc-y' }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['acc-x']), illustrationIds: new Set(['acc-x']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['acc-x']), illustrationIds: new Set(['acc-x']) }));
       expect((await controller.byCategory(req, 'createurs')).map((e) => e.id)).toEqual(['acc-x', 'acc-y']);
     });
 
-    it('does not consult hiddenContent for an anonymous viewer', async () => {
+    it('does not consult discoveryHidden for an anonymous viewer', async () => {
       await controller.allTime(ANON, undefined);
-      expect(blocks.hiddenContent).not.toHaveBeenCalled();
+      expect(blocks.discoveryHidden).not.toHaveBeenCalled();
     });
   });
 });

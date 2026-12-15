@@ -349,11 +349,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Sanction (AD-6) about it → KEEP whole: the moderation audit and the statement of reasons (DSA
       //   art. 17) outlive the account; the rows name the tombstone id. Where it ACTED as staff (actorId,
       //   liftedById) → null, like every other audit row above (done with AD-13's appeals, higher up).
-      // ReadingProgress (DR-4), WatchlistItem (DR-8) → DELETE: its own reading state, no purpose left (the
-      //   trending score reads progress over a rolling 7 days, a score, not a record of the past).
+      // ReadingProgress (DR-4), WatchlistItem (DR-8), WorkPreference (DR-3 hidden series) → DELETE: its own reading
+      //   state, no purpose left (the trending score reads progress over a rolling 7 days, a score, not a record of the past).
       // UserBlock (MC-10), Connection (MC-8), both directions → DELETE: personal relations, same rule as Follow.
       await p.readingProgress.deleteMany({ where: { accountId } });
       await p.watchlistItem.deleteMany({ where: { accountId } });
+      await p.workPreference.deleteMany({ where: { accountId } });
       await p.userBlock.deleteMany({ where: { OR: [{ blockerId: accountId }, { blockedId: accountId }] } });
       await p.connection.deleteMany({ where: { OR: [{ requesterId: accountId }, { addresseeId: accountId }] } });
       // Favorite (DR-9), Reaction (DR-9), MessageLike (MC-15) → KEEP: they feed counts others see

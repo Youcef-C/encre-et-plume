@@ -163,6 +163,7 @@ model Account {
   emailChangeTokens          EmailChangeToken[] // F-18: pending email-change requests
   workCredits                WorkCreator[] // DR-3: works this account is credited on
   releaseFollows             ReleaseFollow[] // DR-15
+  workPreferences            WorkPreference[] // DR-3 / DR-4
   favorites                  Favorite[] // DR-4: favorited works (reads only; DR-9 owns the toggle write)
   readingProgress            ReadingProgress[] // DR-4: per-chapter reading position (feeds DR-8)
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
@@ -718,6 +719,7 @@ model Work {
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
   releaseFollows  ReleaseFollow[] // DR-15
+  preferences     WorkPreference[] // DR-3 / DR-4
   favoritedBy     Favorite[] // DR-4 reads this list; DR-9 owns the toggle write + favoriteCount increment
   readingProgress ReadingProgress[]
 
@@ -876,6 +878,22 @@ model ReleaseFollow {
 
   @@unique([accountId, workId])
   @@index([workId])
+}
+
+// DR-3: one reader's own settings for one work. `hidden` = « Masquer cette série » (dropped from that person's
+// discovery lists, never from the work page, search, Ma liste or history).
+model WorkPreference {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  hidden    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([accountId, workId]) // also serves the per-account lookup (accountId first)
+  @@index([workId]) // FK
 }
 
 model ReadingProgress {

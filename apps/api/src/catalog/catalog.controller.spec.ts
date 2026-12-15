@@ -23,7 +23,7 @@ describe('CatalogController', () => {
     getActiveContest: jest.Mock;
     getEditorPicks: jest.Mock;
   };
-  let blocks: { hiddenContent: jest.Mock };
+  let blocks: { discoveryHidden: jest.Mock };
 
   beforeEach(async () => {
     service = {
@@ -32,7 +32,7 @@ describe('CatalogController', () => {
       getActiveContest: jest.fn().mockResolvedValue(null),
       getEditorPicks: jest.fn().mockResolvedValue([{ id: 'ep1', workSlug: 'encre-blanche', blurb: 'blurb' }]),
     };
-    blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
+    blocks = { discoveryHidden: jest.fn().mockResolvedValue(null) };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [CatalogController],
@@ -89,20 +89,20 @@ describe('CatalogController', () => {
         pageSize: 12,
         totalPages: 1,
       });
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
       const res = await controller.catalog({}, { accountId: 'acc-1' } as AuthRequest);
       expect(res.items).toEqual([{ id: 'w2' }]);
       expect(res.total).toBe(2); // D10: global
     });
 
-    it('does not consult hiddenContent for an anonymous viewer', async () => {
+    it('does not consult discoveryHidden for an anonymous viewer', async () => {
       await controller.catalog({}, ANON);
-      expect(blocks.hiddenContent).not.toHaveBeenCalled();
+      expect(blocks.discoveryHidden).not.toHaveBeenCalled();
     });
 
     it('drops trending works by id', async () => {
       service.getTrending.mockResolvedValue([{ id: 'w1', rank: 1 }, { id: 'w2', rank: 2 }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w2']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w2']) }));
       const res = await controller.trending({ accountId: 'acc-1' } as AuthRequest);
       expect(res.map((w) => w.id)).toEqual(['w1']);
     });
@@ -112,7 +112,7 @@ describe('CatalogController', () => {
         { id: 'ep1', workSlug: 'a', blurb: '' },
         { id: 'ep2', workSlug: 'b', blurb: '' },
       ]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workSlugs: new Set(['b']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workSlugs: new Set(['b']) }));
       const res = await controller.editorPick({ accountId: 'acc-1' } as AuthRequest);
       expect(res.map((p) => p.workSlug)).toEqual(['a']);
     });

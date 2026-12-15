@@ -94,6 +94,7 @@ function makePrisma() {
     // RGPD follow-up part 2 (2026-12-14)
     readingProgress: makeTxModel('readingProgress'),
     watchlistItem: makeTxModel('watchlistItem'),
+    workPreference: makeTxModel('workPreference'),
     userBlock: makeTxModel('userBlock'),
     connection: makeTxModel('connection'),
     favorite: makeTxModel('favorite'),
@@ -679,6 +680,7 @@ describe('AccountErasureProcessor', () => {
     await run();
     expect(prisma._tx.readingProgress.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
     expect(prisma._tx.watchlistItem.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.workPreference.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } }); // DR-3 hidden series
     expect(prisma._tx.userBlock.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ blockerId: ACCOUNT_ID }, { blockedId: ACCOUNT_ID }] } });
     expect(prisma._tx.connection.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ requesterId: ACCOUNT_ID }, { addresseeId: ACCOUNT_ID }] } });
   });

@@ -27,6 +27,10 @@ vi.mock('../lib/api', async (importOriginal) => {
     getMyProjects: vi.fn(),
     createInvitation: vi.fn(),
     getSupportTiers: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'w1', canEdit: false, mySubscription: null, tiers: [] }),
+    // DR-3 ⋯ menu
+    getWorkHidden: vi.fn().mockResolvedValue({ hidden: false }),
+    setWorkHidden: vi.fn(),
+    markWorkRead: vi.fn(),
   };
 });
 
@@ -165,13 +169,71 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('authed clicking a not-yet-built action shows a "Bientôt disponible" affordance', async () => {
-    const user = userEvent.setup();
-    render(<WorkHero work={work} account={admin} />);
-    await user.click(screen.getByRole('button', { name: "Plus d'actions sur l'œuvre" }));
-    await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
-    expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
-    expect(push).not.toHaveBeenCalled();
+  describe('DR-3 ⋯ menu commands', () => {
+    const openMenu = async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: "Plus d'actions sur l'œuvre" }));
+
+    it('« Marquer comme lu » records the work as read and confirms it', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.markWorkRead).mockResolvedValue(undefined);
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
+      expect(api.markWorkRead).toHaveBeenCalledWith('lames-de-brume');
+      expect(await screen.findByText('Série marquée comme lue')).toBeInTheDocument();
+      expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
+    });
+
+    it('« Marquer comme lu » says so when it fails', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.markWorkRead).mockRejectedValue({ statusCode: 404, message: "Aucun chapitre n'est encore paru." });
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
+      expect(await screen.findByText("Aucun chapitre n'est encore paru.")).toBeInTheDocument();
+    });
+
+    it('« Copier vers Ma liste » saves the work once (no second toggle when already saved)', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.saveReaction).mockResolvedValue({ active: true, count: 341 });
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Copier vers Ma liste' }));
+      await waitFor(() => expect(api.saveReaction).toHaveBeenCalledWith({ targetType: 'work', targetId: 'lames-de-brume' }));
+      expect(await screen.findByRole('button', { name: 'Retirer de ma liste' })).toBeInTheDocument();
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: /Copier vers Ma liste/ }));
+      expect(await screen.findByText('Déjà dans Ma liste')).toBeInTheDocument();
+      expect(api.saveReaction).toHaveBeenCalledTimes(1);
+      expect(api.unsaveReaction).not.toHaveBeenCalled();
+    });
+
+    it('« Masquer cette série » hides it from the person’s discovery lists, then offers to show it again', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.getWorkHidden).mockResolvedValue({ hidden: false });
+      vi.mocked(api.setWorkHidden).mockResolvedValue(undefined);
+      render(<WorkHero work={work} account={admin} />);
+      await waitFor(() => expect(api.getWorkHidden).toHaveBeenCalledWith('lames-de-brume'));
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Masquer cette série' }));
+      expect(api.setWorkHidden).toHaveBeenCalledWith('lames-de-brume', true);
+      expect(await screen.findByText('Série masquée de vos listes de découverte')).toBeInTheDocument();
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Ne plus masquer cette série' }));
+      expect(api.setWorkHidden).toHaveBeenLastCalledWith('lames-de-brume', false);
+    });
+
+    it('signed out, the three commands send to sign-in', async () => {
+      const user = userEvent.setup();
+      render(<WorkHero work={work} account={null} />);
+      for (const name of ['Marquer comme lu', 'Masquer cette série']) {
+        await openMenu(user);
+        await user.click(screen.getByRole('menuitem', { name }));
+      }
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(api.markWorkRead).not.toHaveBeenCalled();
+      expect(api.setWorkHidden).not.toHaveBeenCalled();
+      expect(api.getWorkHidden).not.toHaveBeenCalled();
+    });
   });
 
   it('DR-9: ♥ "j\'aime" toggles aria-pressed and increments the shown count', async () => {
