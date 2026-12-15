@@ -152,6 +152,7 @@ model Account {
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")
   appeals                    Appeal[]                  @relation("AppealUser") // AD-13
   appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
+  bannedEmails               BannedEmail[] // AD-6 × F-14: its denylisted addresses (owner, 2026-12-15)
   actionLog                  UserActionLog[]           @relation("ActionLogActor") // AD-10
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
@@ -2560,6 +2561,22 @@ model Sanction { // AD-10: issue, lift and acknowledgement mirrored into UserAct
   @@index([actorId])
   @@index([liftedById])
   @@index([reportId])
+}
+
+// AD-6 × F-14 (owner, 2026-12-15): a banned person cannot sign up again with the same e-mail, even once the account is
+// erased. Only a keyed hash of the normalised address is kept (HMAC-SHA256 with EMAIL_DENYLIST_SECRET), never the
+// address; sign-up and an e-mail change look it up. Written by the ban (and by the erasure of a banned account, for bans
+// older than this table); removed by the unban, directly or through a lifted appeal (AD-13), via the account id, which
+// survives the erasure as the tombstone.
+model BannedEmail {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  emailHash String // HMAC-SHA256 (hex) of the trimmed, lower-cased address
+  accountId String?  @db.Uuid // SetNull: the denylist survives a hard account delete
+  account   Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+
+  @@unique([emailHash, accountId])
+  @@index([accountId])
 }
 
 // ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───

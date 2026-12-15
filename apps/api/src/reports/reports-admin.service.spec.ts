@@ -32,6 +32,7 @@ function make() {
     moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     account: { findUnique: jest.fn().mockResolvedValue({ role: 'maintainer' }), findFirst: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     sanction: { create: jest.fn().mockResolvedValue({ id: 's1' }) },
+    bannedEmail: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, // owner 2026-12-15: the denylist
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'a1' }, { id: 'a2' }]),
   };
   const prisma = {

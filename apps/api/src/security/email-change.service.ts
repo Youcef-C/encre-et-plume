@@ -14,6 +14,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
+import { assertEmailAllowed } from '../accounts/email-denylist';
 import {
   INVALID_PASSWORD,
   EMAIL_CHANGE_TOKEN_INVALID,
@@ -76,6 +77,8 @@ export class EmailChangeService {
         error: 'EMAIL_TAKEN',
       });
     }
+    // Owner 2026-12-15: the address of a banned (even erased) account, refused with the generic message (after the taken check).
+    await assertEmailAllowed(this.prisma, newEmail);
 
     const raw = randomBytes(32).toString('base64url');
     const tokenHash = sha256(raw);
@@ -142,6 +145,7 @@ export class EmailChangeService {
         error: 'EMAIL_TAKEN',
       });
     }
+    await assertEmailAllowed(this.prisma, row.newEmail); // denylisted since the request
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {

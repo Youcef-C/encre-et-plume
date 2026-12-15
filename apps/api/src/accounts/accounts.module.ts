@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Module, type OnModuleInit } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
 import { AccountsController, AdminUsersController } from './accounts.controller';
@@ -17,6 +17,7 @@ import { MediaModule } from '../media/media.module';
 import { ConnectionsModule } from '../connections/connections.module';
 import { BlocksModule } from '../blocks/blocks.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { emailDenylistSecret } from './email-denylist';
 
 @Module({
   imports: [
@@ -36,4 +37,9 @@ import { NotificationsModule } from '../notifications/notifications.module';
   providers: [AccountsService, BansService, SanctionsService, SessionGuard, RolesGuard, PrismaService, RedisService],
   exports: [BansService, SanctionsService], // AD-2: the report « Bannir / Avertir / Suspendre » actions
 })
-export class AccountsModule {}
+export class AccountsModule implements OnModuleInit {
+  /** Owner 2026-12-15: the banned e-mails' hash key. The API and the worker (the erasure) both load this module, so both refuse to boot without it in production. */
+  onModuleInit(): void {
+    emailDenylistSecret();
+  }
+}

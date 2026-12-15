@@ -5,6 +5,7 @@ function make() {
   const tx = {
     account: { findUnique: jest.fn(({ where }: { where: { id: string } }) => Promise.resolve(where.id === 'u1' ? { role: 'admin' } : { id: 'u2', role: 'utilisateur', email: 'a@b.fr', displayName: 'Aya', deletedAt: null, bannedAt: null })), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     sanction: { create: jest.fn().mockResolvedValue({ id: 's1' }) },
+    bannedEmail: { createMany: jest.fn().mockResolvedValue({ count: 1 }) }, // owner 2026-12-15: the denylist
     work: { findMany: jest.fn().mockResolvedValue([{ id: 'w1' }]) },
     illustration: { findMany: jest.fn().mockResolvedValue([]) },
     comment: { findMany: jest.fn().mockResolvedValue([]) },

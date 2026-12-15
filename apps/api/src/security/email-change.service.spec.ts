@@ -8,6 +8,7 @@ jest.mock('bcryptjs', () => ({
 import { Test, TestingModule } from '@nestjs/testing';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { EmailChangeService } from './email-change.service';
+import { emailHash } from '../accounts/email-denylist';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
@@ -29,6 +30,7 @@ describe('EmailChangeService', () => {
   let prisma: {
     account: { findUnique: jest.Mock; update: jest.Mock };
     emailChangeToken: { create: jest.Mock; findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
+    bannedEmail: { findFirst: jest.Mock };
     $transaction: jest.Mock;
   };
   let emailService: { send: jest.Mock };
@@ -43,6 +45,7 @@ describe('EmailChangeService', () => {
         update: jest.fn(),
         updateMany: jest.fn(),
       },
+      bannedEmail: { findFirst: jest.fn().mockResolvedValue(null) },
       $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({
         emailChangeToken: {
           update: jest.fn().mockResolvedValue({}),
@@ -99,6 +102,17 @@ describe('EmailChangeService', () => {
       expect(result.pendingEmail).toBe('new@test.com');
       expect(prisma.emailChangeToken.create).toHaveBeenCalled();
       expect(emailService.send).toHaveBeenCalledWith('email_change_verification', 'new@test.com', expect.any(Object));
+    });
+
+    it('owner 2026-12-15: refuses the address of a banned (even erased) account with the generic message, sends nothing', async () => {
+      prisma.account.findUnique.mockResolvedValueOnce({ ...MOCK_ACCOUNT }).mockResolvedValueOnce(null);
+      prisma.bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
+      await expect(service.request('acc-1', 'Banned@test.com', 'password123')).rejects.toMatchObject({
+        response: { statusCode: 400, message: 'Cette adresse ne peut pas être utilisée.', error: 'EMAIL_REFUSED' },
+      });
+      expect(prisma.bannedEmail.findFirst).toHaveBeenCalledWith({ where: { emailHash: emailHash('banned@test.com') }, select: { id: true } });
+      expect(prisma.emailChangeToken.create).not.toHaveBeenCalled();
+      expect(emailService.send).not.toHaveBeenCalled();
     });
 
     it('stashes the dev-latest token in Redis when ENABLE_DEV_AUTH_SEAMS=true', async () => {
@@ -174,6 +188,17 @@ describe('EmailChangeService', () => {
 
       expect(result.emailChanged).toBe(true);
       expect(emailService.send).toHaveBeenCalledWith('email_change_notice', 'old@test.com', expect.any(Object));
+    });
+
+    it('owner 2026-12-15: an address denylisted since the request is refused at confirmation too, nothing changes', async () => {
+      prisma.emailChangeToken.findUnique.mockResolvedValue({
+        id: 't1', accountId: 'acc-1', newEmail: 'banned@test.com', expiresAt: FUTURE, consumedAt: null,
+        account: { email: 'old@test.com', displayName: 'Yuki' },
+      });
+      prisma.account.findUnique.mockResolvedValue(null);
+      prisma.bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
+      await expect(service.confirm('valid-token')).rejects.toThrow(BadRequestException);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
     it('throws 409 EMAIL_TAKEN on TOCTOU collision during confirm', async () => {

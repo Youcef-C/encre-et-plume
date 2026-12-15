@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { applyBan, applyUnban, reconcileBanFlags, syncBanFlag } from './ban';
+import { emailHash } from './email-denylist';
 
 const UID = '11111111-1111-4111-8111-111111111111';
 const target = (over: Record<string, unknown> = {}) => ({ id: 'u2', role: 'utilisateur', email: 'a@b.fr', displayName: 'Aya', deletedAt: null, bannedAt: null, ...over });
@@ -21,6 +22,7 @@ function make(over: { actorRole?: string; target?: unknown; admins?: number } = 
     comment: { findMany: jest.fn().mockResolvedValue([{ id: 'c1' }, { id: 'c2' }]) },
     review: { findMany: jest.fn().mockResolvedValue([{ id: 'r1', work: { slug: 'neon' } }]) },
     appeal: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    bannedEmail: { createMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
     moderationAction: { createMany: jest.fn().mockResolvedValue({ count: 0 }), findMany: jest.fn().mockResolvedValue([]) },
     $queryRaw: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
       const sql = strings.join('?');
@@ -52,6 +54,13 @@ describe('applyBan', () => {
     expect(redis.setOrThrow).toHaveBeenCalledWith('banned:u2', '1');
     expect(redis.setOrThrow).toHaveBeenCalledWith('session-epoch-ms:u2', expect.any(String), expect.any(Number));
     expect(r.touched).toEqual({ work: ['w1'], illustration: ['i1'], comment: ['c1', 'c2'], review: ['r1'], reviewSlugs: ['neon'] });
+  });
+
+  it('owner 2026-12-15: denylists the keyed hash of the address in the same transaction, never the address itself', async () => {
+    const { tx, ban } = make();
+    await ban();
+    expect(tx.bannedEmail.createMany).toHaveBeenCalledWith({ data: [{ accountId: 'u2', emailHash: emailHash('a@b.fr') }], skipDuplicates: true });
+    expect(JSON.stringify(tx.bannedEmail.createMany.mock.calls)).not.toContain('a@b.fr');
   });
 
   it('Redis is the last step: nothing is written when the cascade fails, and an outage fails the ban', async () => {
@@ -126,6 +135,12 @@ describe('applyUnban', () => {
     expect(redis.delOrThrow).toHaveBeenCalledWith('banned:u2');
     expect(r.touched.work).toEqual(['work-1']);
     expect(r.touched.illustration).toEqual([]);
+  });
+
+  it('owner 2026-12-15: frees every address the account had denylisted (an unban, or an appeal lifted through it)', async () => {
+    const { tx, redis } = make({ target: target({ bannedAt: new Date() }) });
+    await applyUnban(tx as never, redis as never, 'u1', 'u2', null);
+    expect(tx.bannedEmail.deleteMany).toHaveBeenCalledWith({ where: { accountId: 'u2' } });
   });
 
   it('409s when the account is not banned and is admin only', async () => {

@@ -52,6 +52,13 @@ describe('legal-content (seed source loader)', () => {
     expect(byKind['charte']!.content).toContain('fait partie intégrante des');
   });
 
+  it('AD-6 (owner 2026-12-15): the privacy policy states how long a banned address is kept, as a keyed hash, after the erasure', () => {
+    const privacy = byKind['privacy']!.content;
+    expect(privacy).toContain('Prévention de la réinscription après un bannissement');
+    expect(privacy).toContain('Tant que le bannissement est en vigueur, y compris après la suppression du Compte');
+    expect(privacy).toContain('jamais l&#39;adresse elle-même');
+  });
+
   it('AD-11: the CGU and the privacy policy disclose that staff may read conversations, for a report or a safety or legal matter only, every read logged', () => {
     for (const kind of ['cgu', 'privacy']) {
       const text = byKind[kind]!.content;

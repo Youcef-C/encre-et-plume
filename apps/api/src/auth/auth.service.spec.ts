@@ -1,8 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { EMAIL_NOT_VERIFIED } from '@encre-et-plume/shared';
 import { AuthService } from './auth.service';
+import { emailHash } from '../accounts/email-denylist';
 import { PrismaService } from '../prisma/prisma.service';
 import { SlugService } from '../slug/slug.service';
 import { EmailVerificationService } from './email-verification.service';
@@ -48,6 +49,7 @@ describe('AuthService', () => {
         create: jest.fn(),
       },
       sanction: { findMany: jest.fn().mockResolvedValue([]) }, // AD-13: the notice folded into me()
+      bannedEmail: { findFirst: jest.fn().mockResolvedValue(null) }, // owner 2026-12-15: no re-signup after a ban
     } as never;
     slugService = {
       slugify: jest.fn().mockReturnValue('yuki-moreau'),
@@ -178,6 +180,26 @@ describe('AuthService', () => {
     it('throws 409 ConflictException on duplicate email', async () => {
       prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
 
+      await expect(
+        service.signup({ displayName: 'X', email: 'yuki@test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true }),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('owner 2026-12-15: refuses the address of a banned (even erased) account with the generic message, creates nothing', async () => {
+      prisma.account.findUnique.mockResolvedValue(null);
+      (prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
+      const err = await service
+        .signup({ displayName: 'X', email: ' Yuki@Test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect((err as BadRequestException).getResponse()).toMatchObject({ message: 'Cette adresse ne peut pas être utilisée.', error: 'EMAIL_REFUSED' });
+      expect((prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst).toHaveBeenCalledWith({ where: { emailHash: emailHash('yuki@test.com') }, select: { id: true } });
+      expect(prisma.account.create).not.toHaveBeenCalled();
+    });
+
+    it('owner 2026-12-15: an address a live account holds answers « déjà utilisé » as before, so a ban is never told apart', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      (prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
       await expect(
         service.signup({ displayName: 'X', email: 'yuki@test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true }),
       ).rejects.toBeInstanceOf(ConflictException);
