@@ -181,22 +181,23 @@ function ProjectRow({ row: r }: { row: RevenueProjectRow }) {
   const name =
     r.scope === 'profile' ? (
       <Link href="/revenus/ma-page">Ma page de soutien</Link>
-    ) : r.slug ? (
+    ) : r.slug && r.state !== 'deleted' ? (
       <Link href={`/soutenir/oeuvre/${r.slug}`}>{r.title}</Link>
     ) : (
       r.title
     );
   const role = r.role ? capitalize(creditLabel(r.role)) : 'Profil';
+  const ended = r.state === 'left' ? 'ancien membre' : r.state === 'deleted' ? 'projet supprimé' : null;
   return (
     <tr role="row">
       <td role="cell" data-label="Projet" className="ep-rev-td-name">
         {name}
       </td>
-      <td role="cell" data-label="Rôle">{r.retired ? <Parts items={[role, 'ancien membre']} /> : role}</td>
+      <td role="cell" data-label="Rôle">{ended ? <Parts items={[role, ended]} /> : role}</td>
       <td role="cell" data-label="Abonnements">{r.subscriberCount ?? NA}</td>
       <td role="cell" data-label="Brut /mois">{r.grossMonthlyCents === null ? NA : euros(r.grossMonthlyCents)}</td>
       <td role="cell" data-label="Ma part" className="ep-rev-td-share">
-        {r.retired ? NA : r.mySharePct === null ? 'à définir' : pct(r.mySharePct)}
+        {ended ? NA : r.mySharePct === null ? 'à définir' : pct(r.mySharePct)}
       </td>
       <td role="cell" data-label="= /mois" className="ep-rev-td-mine">
         {euros(r.myMonthlyCents)}
@@ -228,7 +229,8 @@ function Trend({ t }: { t: RevenueTrend }) {
         </h2>
         <span style={muted}>{n} derniers mois</span>
         {yoy !== null && (
-          <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
+          // The rise in the accent the design draws; a fall in the neutral ink (never red, a state colour).
+          <span style={{ marginLeft: 'auto', fontSize: 12, fontWeight: 700, color: yoy >= 0 ? 'var(--red-text)' : 'var(--muted)' }}>
             <span aria-hidden="true">{`${yoy >= 0 ? '+' : '−'}${pct(Math.abs(yoy))} sur l'année`}</span>
             <span className="ep-rev-sr">{`${yoy >= 0 ? 'en hausse' : 'en baisse'} de ${pct(Math.abs(yoy))} sur un an`}</span>
           </span>

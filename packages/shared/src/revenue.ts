@@ -23,6 +23,8 @@ export interface RevenueOverview {
   nextPayoutDate: string;
 }
 
+export type RevenueProjectState = 'current' | 'left' | 'deleted';
+
 /** One row of « Mes projets : revenus & parts ». */
 export interface RevenueProjectRow {
   scope: SupportScope;
@@ -33,8 +35,11 @@ export interface RevenueProjectRow {
   slug: string | null;
   /** My credit on the work (WorkCreator.role); null for my own support page. */
   role: string | null;
-  /** I left the project: only my share of what was earned while a member shows, the project's figures do not. */
-  retired: boolean;
+  /**
+   * `current`: a project I am a member of. `left`: I left it (CS-10 retired credit); `deleted`: its project
+   * was deleted or purged (CS-16). Either way only my share of what was earned shows, not its figures.
+   */
+  state: RevenueProjectState;
   subscriberCount: number | null;
   grossMonthlyCents: number | null;
   /**

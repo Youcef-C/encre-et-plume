@@ -7,6 +7,7 @@
  * now A 70 / M 30 (version 2). B keeps what was earned under version 1, never more; M never gets any of it.
  */
 import { randomUUID } from 'node:crypto';
+import { BadRequestException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { RevenueService } from './revenue.service';
 import { SubscribersService } from './subscribers.service';
@@ -112,19 +113,52 @@ beforeAll(async () => {
     ].map((x) => ({ kind: 'donation', scope: 'profile', scopeId: c.id, amountCents: x.amount, earnedAt: x.at, providerRef: `mr5_${x.ref}_${tag}`, splitId: vc.id })),
   });
   ids['vc'] = vc.id;
+
+  // D: two live projects at 50 % each (333 earned on each: 166,5 cents of D's, a half-cent apiece), one whose
+  // project was deleted (CS-16 grace) and one purged (the work stays, its project row is gone).
+  const d = await account('d');
+  ids.D = d.id;
+  const work = (k: string, title: string) => prisma.work.create({ data: { slug: `mr5-${k}-${tag}`, title, genre: 'Seinen', publishedAt: new Date() } });
+  const [wd1, wd2, wd3, wd4] = await Promise.all([work('wd1', 'Brumes MR5'), work('wd2', 'Cendres MR5'), work('wd3', 'Marées MR5'), work('wd4', 'Ressacs MR5')]);
+  Object.assign(ids, { WD1: wd1.id, WD2: wd2.id, WD3: wd3.id, WD4: wd4.id });
+  const projs = await Promise.all(
+    [wd1, wd2, wd3].map((x, i) => prisma.project.create({ data: { ownerId: d.id, title: x.title, slug: x.slug, workId: x.id, ...(i === 2 && { deletedAt: ago(1) }) } })),
+  );
+  ids.PD = projs.map((x) => x.id).join(',');
+  await prisma.workCreator.createMany({ data: [wd1, wd2, wd3, wd4].map((x) => ({ workId: x.id, accountId: d.id, role: 'scenariste', groupRole: 'leader', sharePct: 100 })) });
+  const split = (x: { id: string }, shares: object[]) => prisma.revenueSplit.create({ data: { scope: 'project', scopeId: x.id, version: 1, shares: shares as never } });
+  const half = [{ accountId: d.id, pct: 50 }, { accountId: a.id, pct: 50 }];
+  const [s1, s2, s3, s4] = await Promise.all([split(wd1, half), split(wd2, half), split(wd3, [{ accountId: d.id, pct: 100 }]), split(wd4, [{ accountId: d.id, pct: 100 }])]);
+  const dTier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: wd1.id, name: 'Lecture', priceCents: 300 } });
+  const d3Tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: wd3.id, name: 'Lecture', priceCents: 300 } });
+  // Activity: a cancellation 10 days ago (shown), one 100 days ago (past the 90-day feed), one on the deleted project.
+  const dSub = (scopeId: string, tierId: string, cancelledDays: number, supporter: string) =>
+    prisma.subscription.create({ data: { supporterId: supporter, scope: 'project', scopeId, tierId, status: 'cancelled', startedAt: ago(200), cancelledAt: ago(cancelledDays), currentPeriodEnd: ago(cancelledDays - 20) } });
+  const [, , oldSub] = await Promise.all([dSub(wd1.id, dTier.id, 10, f1.id), dSub(wd3.id, d3Tier.id, 3, f1.id), dSub(wd1.id, dTier.id, 100, s.id)]);
+  await prisma.earning.createMany({
+    data: [
+      { scopeId: wd1.id, amount: 333, splitId: s1.id, days: 4 },
+      { scopeId: wd2.id, amount: 333, splitId: s2.id, days: 4 },
+      { scopeId: wd3.id, amount: 5000, splitId: s3.id, days: 4 },
+      { scopeId: wd4.id, amount: 1000, splitId: s4.id, days: 4 },
+    ].map((x, i) => ({ kind: 'subscription', reason: 'renewal', scope: 'project', scopeId: x.scopeId, amountCents: x.amount, earnedAt: ago(x.days), providerRef: `mr5_d${i}_${tag}`, splitId: x.splitId })),
+  });
+  // A first charge 100 days ago on WD1: past the 90-day feed too.
+  await prisma.earning.create({ data: { kind: 'subscription', scope: 'project', scopeId: wd1.id, amountCents: 300, earnedAt: ago(100), providerRef: `mr5_dold_${tag}`, splitId: s1.id, subscriptionId: oldSub.id, tierId: dTier.id, reason: 'first' } });
 });
 
 afterAll(async () => {
   if (dbAvailable && ids.W) {
-    await prisma.earning.deleteMany({ where: { scopeId: { in: [ids.W, ids.C] } } });
+    const works = ['W', 'W2', 'WD1', 'WD2', 'WD3', 'WD4'].map((k) => ids[k]).filter(Boolean);
+    await prisma.earning.deleteMany({ where: { scopeId: { in: [...works, ids.C] } } });
     await prisma.donation.deleteMany({ where: { id: ids.donation } });
-    await prisma.subscription.deleteMany({ where: { scopeId: ids.W } });
-    await prisma.supportTier.deleteMany({ where: { scopeId: ids.W } });
-    await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: [ids.W, ids.W2, ids.C] } } });
-    await prisma.workCreator.deleteMany({ where: { workId: { in: [ids.W, ids.W2] } } });
-    await prisma.project.deleteMany({ where: { id: { in: [ids.P, ids.P2] } } });
-    await prisma.work.deleteMany({ where: { id: { in: [ids.W, ids.W2] } } });
-    await prisma.account.deleteMany({ where: { id: { in: ['A', 'B', 'M', 'F1', 'F2', 'S', 'C'].map((k) => ids[k]) } } });
+    await prisma.subscription.deleteMany({ where: { scopeId: { in: works } } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: { in: works } } });
+    await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: [...works, ids.C] } } });
+    await prisma.workCreator.deleteMany({ where: { workId: { in: works } } });
+    await prisma.project.deleteMany({ where: { id: { in: [ids.P, ids.P2, ...(ids.PD ?? '').split(',').filter(Boolean)] } } });
+    await prisma.work.deleteMany({ where: { id: { in: works } } });
+    await prisma.account.deleteMany({ where: { id: { in: ['A', 'B', 'M', 'F1', 'F2', 'S', 'C', 'D'].map((k) => ids[k]).filter(Boolean) } } });
   }
   await prisma.$disconnect();
 });
@@ -166,7 +200,7 @@ describe('MR-5 « Revenus » read-side (real Postgres)', () => {
     const res = await service().projects(ids.A, {});
     const w = res.items.find((r) => r.scopeId === ids.W)!;
     expect(w).toEqual({
-      scope: 'project', scopeId: ids.W, title: 'Lames de Brume MR5', slug: `mr5-w-${tag}`, role: 'scenariste', retired: false,
+      scope: 'project', scopeId: ids.W, title: 'Lames de Brume MR5', slug: `mr5-w-${tag}`, role: 'scenariste', state: 'current',
       subscriberCount: 1, grossMonthlyCents: 3950, myMonthlyCents: 2125, mySharePct: 53.8,
     });
     const w2 = res.items.find((r) => r.scopeId === ids.W2)!;
@@ -180,7 +214,7 @@ describe('MR-5 « Revenus » read-side (real Postgres)', () => {
     if (!dbAvailable) return;
     const res = await service().projects(ids.B, {});
     expect(res.items).toEqual([
-      { scope: 'project', scopeId: ids.W, title: 'Lames de Brume MR5', slug: `mr5-w-${tag}`, role: 'dessinateur', retired: true, subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 1600 },
+      { scope: 'project', scopeId: ids.W, title: 'Lames de Brume MR5', slug: `mr5-w-${tag}`, role: 'dessinateur', state: 'left', subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 1600 },
     ]);
     expect(res.totals).toEqual({ subscriberCount: 0, grossMonthlyCents: 0, myMonthlyCents: 1600 });
     expect((await service().projects(ids.S, {})).items).toEqual([]);
@@ -250,5 +284,42 @@ describe('MR-5 « Revenus » read-side (real Postgres)', () => {
     const rest = await service().activity(ids.A, { cursor: first.nextCursor! }, 3);
     expect(rest.items.map((x) => x.type)).toEqual(['new_sub']);
     expect(rest.nextCursor).toBeNull();
+  });
+
+  it('a deleted or purged project is not current: my share stays mine, as a row with my part only; its figures go', async () => {
+    if (!dbAvailable) return;
+    const res = await service().projects(ids.D, {});
+    expect(res.items.map((r) => [r.scopeId, r.state])).toEqual([
+      [ids.WD1, 'current'],
+      [ids.WD2, 'current'],
+      [ids.WD3, 'deleted'], // soft-deleted (CS-16 grace)
+      [ids.WD4, 'deleted'], // purged: the work and the credit stay, the project is gone
+    ]);
+    expect(res.items[2]).toMatchObject({ subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 5000 });
+    const o = await service().overview(ids.D);
+    expect(o).toMatchObject({ projectCount: 2, grossCents: 666 });
+    // Never broken down nor followed, even when it earned the most.
+    expect((await service().byTier(ids.D)).scopeId).not.toBe(ids.WD3);
+    expect((await service().activity(ids.D, {})).items.some((x) => x.scopeId === ids.WD3)).toBe(false);
+  });
+
+  it('each row\'s « = /mois » is rounded once and the Total and « Ma part mensuelle » are the sum of those very cents', async () => {
+    if (!dbAvailable) return;
+    const res = await service().projects(ids.D, {});
+    expect(res.items.map((r) => r.myMonthlyCents)).toEqual([167, 167, 5000, 1000]); // 166,5 twice
+    const sum = res.items.reduce((s, r) => s + r.myMonthlyCents, 0);
+    expect(res.totals.myMonthlyCents).toBe(sum);
+    expect((await service().overview(ids.D)).myMonthlyCents).toBe(sum);
+  });
+
+  it('activity covers the last 90 days only', async () => {
+    if (!dbAvailable) return;
+    const items = (await service().activity(ids.D, {})).items;
+    expect(items.map((x) => x.type)).toEqual(['cancellation']); // the one 10 days ago; not the 100-day-old cancel nor first charge
+  });
+
+  it('a cursor that matches the format but is no date answers 400, never 500', async () => {
+    if (!dbAvailable) return;
+    await expect(service().activity(ids.A, { cursor: `2026-13-45T10:00:00.000Z~${ids.A}` })).rejects.toBeInstanceOf(BadRequestException);
   });
 });

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   REVENUE_WINDOW_DAYS,
@@ -8,6 +8,7 @@ import {
   type RevenueByTier,
   type RevenueOverview,
   type RevenueProjectRow,
+  type RevenueProjectState,
   type RevenueProjectsResponse,
   type RevenueTrend,
   type SupportScope,
@@ -20,6 +21,8 @@ import { monthStart } from './donations.service';
 
 const DAY_MS = 24 * 3600 * 1000;
 const PAGE = 20;
+/** « Activité récente » looks this far back: both feeds range-scan their (scope, scopeId, date) index. */
+const ACTIVITY_DAYS = 90;
 
 const windowStart = () => new Date(Date.now() - REVENUE_WINDOW_DAYS * DAY_MS);
 const addMonths = (d: Date, n: number) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1));
@@ -41,11 +44,21 @@ const ofScopes = (alias: string, me: string, workIds: string[]) => {
 
 interface Memberships {
   /** Every project I hold or held a credit on (a removed member keeps its credit: CS-10). */
-  projects: { workId: string; role: string; retired: boolean }[];
-  /** Every project, for MY share: what I earned while a member stays mine. */
+  projects: { workId: string; role: string; state: RevenueProjectState }[];
+  /** Every project, for MY share: what I earned while a member, or before the project went, stays mine. */
   all: string[];
-  /** The projects I am a member of now: the project's own figures. */
+  /** The live projects I am a member of now: the project's own figures. */
   current: string[];
+}
+
+/** One scope's money over the window (and since the 1st, for « Ce mois-ci »), my share under each recorded version. */
+interface ScopeMoney {
+  scope: SupportScope;
+  scopeId: string;
+  gross: number;
+  mine: number;
+  subs: number;
+  dons: number;
 }
 
 interface ActivityRow {
@@ -77,30 +90,22 @@ export class RevenueService {
   async overview(me: string): Promise<RevenueOverview> {
     const m = await this.memberships(me);
     const win = windowStart();
-    const month = monthStart();
     const scopes = currentScopes(me, m);
-    const [[money], count, started, stopped] = await Promise.all([
-      this.prisma.$queryRaw<{ mine: number; subs: number; dons: number; gross: number }[]>`
-        SELECT
-          COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${win}), 0)::float8 / 100 AS mine,
-          COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${month} AND e.kind = 'subscription'), 0)::float8 / 100 AS subs,
-          COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${month} AND e.kind = 'donation'), 0)::float8 / 100 AS dons,
-          COALESCE(SUM(e."amountCents") FILTER (WHERE e."earnedAt" >= ${win} AND ${ofScopes('e', me, m.current)}), 0)::float8 AS gross
-        FROM "Earning" e
-        JOIN "RevenueSplit" rs ON rs.id = e."splitId"
-        ${myPct(me)}
-        WHERE ${ofScopes('e', me, m.all)} AND e."earnedAt" >= ${win < month ? win : month}`,
+    const [money, count, started, stopped] = await Promise.all([
+      this.scopeMoney(me, m),
       this.prisma.subscription.count({ where: { OR: scopes, ...isRecurring() } }),
       this.prisma.subscription.count({ where: { OR: scopes, startedAt: { gte: win } } }),
       this.prisma.subscription.count({ where: { OR: scopes, cancelledAt: { gte: win } } }),
     ]);
-    const [subs, dons] = [Math.round(money.subs), Math.round(money.dons)];
+    const live = new Set(m.current);
+    const [subs, dons] = [Math.round(sum(money, (r) => r.subs)), Math.round(sum(money, (r) => r.dons))];
     const now = new Date();
     return {
-      myMonthlyCents: Math.round(money.mine),
+      // The same cents as the projects table's Total (each scope rounded once, then summed).
+      myMonthlyCents: sum(money, (r) => Math.round(r.mine)),
       thisMonth: { totalCents: subs + dons, subscriptionsCents: subs, donationsCents: dons },
       subscribers: { count, delta: started - stopped },
-      grossCents: Math.round(money.gross),
+      grossCents: sum(money, (r) => (r.scope === 'profile' || live.has(r.scopeId) ? Math.round(r.gross) : 0)),
       projectCount: m.current.length,
       // ponytail: MR-6 owns the payout schedule; until then a monthly run on the 1st.
       nextPayoutDate: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString(),
@@ -108,22 +113,16 @@ export class RevenueService {
   }
 
   /**
-   * GET /revenue/projects — my current projects (with their figures), the ones I left that still brought me
-   * something over the window (my share only), and my own page when it earned or holds subscribers.
+   * GET /revenue/projects — my current projects (with their figures), the ones I left or whose project is
+   * gone that still brought me something over the window (my share only), and my own page when it earned or
+   * holds subscribers.
    * ponytail: computed over all my memberships (a few dozen at most) and sliced by offset; keyset in SQL if
    * an account ever holds hundreds.
    */
   async projects(me: string, q: { cursor?: string }, pageSize = PAGE): Promise<RevenueProjectsResponse> {
     const m = await this.memberships(me);
-    const win = windowStart();
     const [money, subs, latest, works] = await Promise.all([
-      this.prisma.$queryRaw<{ scope: SupportScope; scopeId: string; gross: number; mine: number }[]>`
-        SELECT e.scope, e."scopeId", SUM(e."amountCents")::float8 AS gross, SUM(e."amountCents" * my.pct)::float8 / 100 AS mine
-        FROM "Earning" e
-        JOIN "RevenueSplit" rs ON rs.id = e."splitId"
-        ${myPct(me)}
-        WHERE ${ofScopes('e', me, m.all)} AND e."earnedAt" >= ${win}
-        GROUP BY e.scope, e."scopeId"`,
+      this.scopeMoney(me, m),
       this.prisma.subscription.groupBy({ by: ['scope', 'scopeId'], where: { OR: currentScopes(me, m), ...isRecurring() }, _count: { _all: true } }),
       // The share I hold now, for a project that earned nothing over the window: the latest RECORDED version.
       this.prisma.$queryRaw<{ scopeId: string; pct: number }[]>`
@@ -140,46 +139,48 @@ export class RevenueService {
     const latestOf = new Map(latest.map((r) => [r.scopeId, r.pct]));
     const workOf = new Map(works.map((w) => [w.id, w]));
 
-    const row = (scope: SupportScope, scopeId: string, role: string | null, retired: boolean): RevenueProjectRow => {
+    const row = (scope: SupportScope, scopeId: string, role: string | null, state: RevenueProjectState): RevenueProjectRow => {
       const mo = moneyOf.get(key(scope, scopeId));
       const gross = mo?.gross ?? 0;
       const mine = mo?.mine ?? 0;
       const work = scope === 'project' ? workOf.get(scopeId) : undefined;
+      const live = state === 'current';
       return {
         scope,
         scopeId,
         title: work?.title ?? null,
         slug: work?.slug ?? null,
         role,
-        retired,
-        subscriberCount: retired ? null : (subsOf.get(key(scope, scopeId)) ?? 0),
-        grossMonthlyCents: retired ? null : Math.round(gross),
-        mySharePct: retired ? null : gross > 0 ? pct1(mine / gross) : scope === 'profile' ? 100 : (latestOf.get(scopeId) ?? null),
+        state,
+        subscriberCount: live ? (subsOf.get(key(scope, scopeId)) ?? 0) : null,
+        grossMonthlyCents: live ? Math.round(gross) : null,
+        mySharePct: !live ? null : gross > 0 ? pct1(mine / gross) : scope === 'profile' ? 100 : (latestOf.get(scopeId) ?? null),
         myMonthlyCents: Math.round(mine),
       };
     };
     const byGross = (a: RevenueProjectRow, b: RevenueProjectRow) =>
       (b.grossMonthlyCents ?? 0) - (a.grossMonthlyCents ?? 0) || (a.title ?? '').localeCompare(b.title ?? '', 'fr');
-    const current = m.projects.filter((p) => !p.retired).map((p) => row('project', p.workId, p.role, false));
-    const left = m.projects
-      .filter((p) => p.retired)
-      .map((p) => row('project', p.workId, p.role, true))
+    const current = m.projects.filter((p) => p.state === 'current').map((p) => row('project', p.workId, p.role, p.state));
+    const ended = m.projects
+      .filter((p) => p.state !== 'current')
+      .map((p) => row('project', p.workId, p.role, p.state))
       .filter((r) => r.myMonthlyCents > 0);
-    const page = row('profile', me, null, false);
+    const page = row('profile', me, null, 'current');
     const rows = [
       ...current.sort(byGross),
-      ...left.sort((a, b) => b.myMonthlyCents - a.myMonthlyCents),
+      ...ended.sort((a, b) => b.myMonthlyCents - a.myMonthlyCents),
       ...((page.grossMonthlyCents ?? 0) > 0 || (page.subscriberCount ?? 0) > 0 ? [page] : []),
     ];
 
     const offset = Number(q.cursor ?? 0);
-    const shown = rows.filter((r) => !r.retired);
+    const shown = rows.filter((r) => r.state === 'current');
     return {
       items: rows.slice(offset, offset + pageSize),
       totals: {
-        subscriberCount: shown.reduce((s, r) => s + (r.subscriberCount ?? 0), 0),
-        grossMonthlyCents: shown.reduce((s, r) => s + (r.grossMonthlyCents ?? 0), 0),
-        myMonthlyCents: Math.round(money.reduce((s, r) => s + r.mine, 0)),
+        subscriberCount: sum(shown, (r) => r.subscriberCount ?? 0),
+        grossMonthlyCents: sum(shown, (r) => r.grossMonthlyCents ?? 0),
+        // Every row's cents as shown, summed (a scope with no row rounds to 0 cents of mine).
+        myMonthlyCents: sum(money, (r) => Math.round(r.mine)),
       },
       nextCursor: offset + pageSize < rows.length ? String(offset + pageSize) : null,
     };
@@ -252,7 +253,11 @@ export class RevenueService {
   async activity(me: string, q: { cursor?: string }, pageSize = PAGE): Promise<RevenueActivityResponse> {
     const m = await this.memberships(me);
     const [cursorAt, cursorId] = q.cursor ? q.cursor.split('~') : [];
-    const before = (at: string, id: string) => (q.cursor ? Prisma.sql`AND (${Prisma.raw(at)}, ${Prisma.raw(id)}) < (${new Date(cursorAt)}, ${cursorId}::uuid)` : Prisma.empty);
+    const cursorDate = new Date(cursorAt);
+    // The DTO checks the shape; a shaped string can still name no date (month 13).
+    if (q.cursor && Number.isNaN(cursorDate.getTime())) throw new BadRequestException('Curseur de pagination invalide.');
+    const before = (at: string, id: string) => (q.cursor ? Prisma.sql`AND (${Prisma.raw(at)}, ${Prisma.raw(id)}) < (${cursorDate}, ${cursorId}::uuid)` : Prisma.empty);
+    const since = new Date(Date.now() - ACTIVITY_DAYS * DAY_MS);
     const n = pageSize + 1;
     const rows = await this.prisma.$queryRaw<ActivityRow[]>`
       SELECT * FROM (
@@ -263,13 +268,15 @@ export class RevenueService {
          LEFT JOIN "Donation" d ON d.id = e."donationId"
          LEFT JOIN "Subscription" s ON s.id = e."subscriptionId"
          LEFT JOIN "SupportTier" t ON t.id = e."tierId"
-         WHERE ${ofScopes('e', me, m.current)} AND (e.kind = 'donation' OR e.reason IN ('first', 'upgrade')) ${before('e."earnedAt"', 'e.id')}
+         WHERE ${ofScopes('e', me, m.current)} AND e."earnedAt" >= ${since} AND (e.kind = 'donation' OR e.reason IN ('first', 'upgrade')) ${before('e."earnedAt"', 'e.id')}
          ORDER BY e."earnedAt" DESC, e.id DESC LIMIT ${n})
         UNION ALL
+        -- A cancellation names the row's tier: the one in force when it stopped renewing (no renewal follows a
+        -- cancel; only a confirmation-pending upgrade paid after it could move it, to the tier then paid for).
         (SELECT s.id, s."cancelledAt", 'cancellation', t."priceCents", s.scope, s."scopeId", s."supporterId", t.name
          FROM "Subscription" s
          JOIN "SupportTier" t ON t.id = s."tierId"
-         WHERE ${ofScopes('s', me, m.current)} AND s."cancelledAt" IS NOT NULL ${before('s."cancelledAt"', 's.id')}
+         WHERE ${ofScopes('s', me, m.current)} AND s."cancelledAt" >= ${since} ${before('s."cancelledAt"', 's.id')}
          ORDER BY s."cancelledAt" DESC, s.id DESC LIMIT ${n})
       ) a
       ORDER BY a.at DESC, a.id DESC
@@ -309,17 +316,43 @@ export class RevenueService {
     };
   }
 
-  /** My credits, current and past (WorkCreator is retired, never deleted). */
+  /**
+   * My credits, current and past (WorkCreator is retired, never deleted). A work whose project was deleted
+   * (CS-16 grace) or purged (the work and its credits stay, the project row goes) is no live project.
+   */
   private async memberships(me: string): Promise<Memberships> {
     const rows = await this.prisma.workCreator.findMany({
       where: { accountId: me },
-      select: { workId: true, role: true, retiredAt: true },
+      select: { workId: true, role: true, retiredAt: true, work: { select: { project: { select: { deletedAt: true } } } } },
       orderBy: { workId: 'asc' },
     });
-    const projects = rows.map((r) => ({ workId: r.workId, role: r.role, retired: !!r.retiredAt }));
-    return { projects, all: projects.map((p) => p.workId), current: projects.filter((p) => !p.retired).map((p) => p.workId) };
+    const projects = rows.map((r) => ({
+      workId: r.workId,
+      role: r.role,
+      state: (r.retiredAt ? 'left' : !r.work.project || r.work.project.deletedAt ? 'deleted' : 'current') as RevenueProjectState,
+    }));
+    return { projects, all: projects.map((p) => p.workId), current: projects.filter((p) => p.state === 'current').map((p) => p.workId) };
+  }
+
+  /** Per scope I hold or held a share in: gross and my share over the window, and my share since the 1st by kind. */
+  private scopeMoney(me: string, m: Memberships): Promise<ScopeMoney[]> {
+    const win = windowStart();
+    const month = monthStart();
+    return this.prisma.$queryRaw<ScopeMoney[]>`
+      SELECT e.scope, e."scopeId",
+        COALESCE(SUM(e."amountCents") FILTER (WHERE e."earnedAt" >= ${win}), 0)::float8 AS gross,
+        COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${win}), 0)::float8 / 100 AS mine,
+        COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${month} AND e.kind = 'subscription'), 0)::float8 / 100 AS subs,
+        COALESCE(SUM(e."amountCents" * my.pct) FILTER (WHERE e."earnedAt" >= ${month} AND e.kind = 'donation'), 0)::float8 / 100 AS dons
+      FROM "Earning" e
+      JOIN "RevenueSplit" rs ON rs.id = e."splitId"
+      ${myPct(me)}
+      WHERE ${ofScopes('e', me, m.all)} AND e."earnedAt" >= ${win < month ? win : month}
+      GROUP BY e.scope, e."scopeId"`;
   }
 }
+
+const sum = <T>(rows: T[], f: (r: T) => number) => rows.reduce((s, r) => s + f(r), 0);
 
 /** My current projects and my page, as Prisma scope filters. */
 function currentScopes(me: string, m: Memberships): Prisma.SubscriptionWhereInput[] {

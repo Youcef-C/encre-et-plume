@@ -45,9 +45,10 @@ const overview = (over: Partial<RevenueOverview> = {}): RevenueOverview => ({
 });
 const projects = (over: Partial<RevenueProjectsResponse> = {}): RevenueProjectsResponse => ({
   items: [
-    { scope: 'project', scopeId: 'w1', title: 'Lames de Brume', slug: 'lames-de-brume', role: 'dessinateur', retired: false, subscriberCount: 87, grossMonthlyCents: 58_400, mySharePct: 50, myMonthlyCents: 29_200 },
-    { scope: 'project', scopeId: 'w2', title: "Spectres d'Avril", slug: 'spectres-avril', role: 'scenariste', retired: true, subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 4_000 },
-    { scope: 'profile', scopeId: 'acc-me', title: null, slug: null, role: null, retired: false, subscriberCount: 25, grossMonthlyCents: 14_000, mySharePct: 100, myMonthlyCents: 14_000 },
+    { scope: 'project', scopeId: 'w1', title: 'Lames de Brume', slug: 'lames-de-brume', role: 'dessinateur', state: 'current', subscriberCount: 87, grossMonthlyCents: 58_400, mySharePct: 50, myMonthlyCents: 29_200 },
+    { scope: 'project', scopeId: 'w2', title: "Spectres d'Avril", slug: 'spectres-avril', role: 'scenariste', state: 'left', subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 4_000 },
+    { scope: 'project', scopeId: 'w3', title: 'Carnets de la marée', slug: 'carnets-de-la-maree', role: 'scenariste', state: 'deleted', subscriberCount: null, grossMonthlyCents: null, mySharePct: null, myMonthlyCents: 1_500 },
+    { scope: 'profile', scopeId: 'acc-me', title: null, slug: null, role: null, state: 'current', subscriberCount: 25, grossMonthlyCents: 14_000, mySharePct: 100, myMonthlyCents: 14_000 },
   ],
   totals: { subscriberCount: 112, grossMonthlyCents: 72_400, myMonthlyCents: 47_200 },
   nextCursor: null,
@@ -143,8 +144,13 @@ describe('« Revenus » › « Aperçu » (MR-5)', () => {
     expect(within(rows[1]).getByRole('link', { name: 'Lames de Brume' })).toHaveAttribute('href', '/soutenir/oeuvre/lames-de-brume');
     expect(cells(rows[2])[1]).toBe('Scénario ancien membre');
     expect(cells(rows[2])[5]).toBe('40 €');
-    expect(within(rows[3]).getByRole('link', { name: 'Ma page de soutien' })).toHaveAttribute('href', '/revenus/ma-page');
-    expect(cells(rows[4])).toEqual(['Total', '', '112', '724 €', '', '472 €']);
+    // A deleted project: my part only, and no link to a page that no longer exists.
+    expect(cells(rows[3])[0]).toBe('Carnets de la marée');
+    expect(within(rows[3]).queryByRole('link')).not.toBeInTheDocument();
+    expect(cells(rows[3])[1]).toBe('Scénario projet supprimé');
+    expect(cells(rows[3])[5]).toBe('15 €');
+    expect(within(rows[4]).getByRole('link', { name: 'Ma page de soutien' })).toHaveAttribute('href', '/revenus/ma-page');
+    expect(cells(rows[5])).toEqual(['Total', '', '112', '724 €', '', '472 €']);
   });
 
   it('the 8-month chart has its yearly change announced and a table alternative', async () => {
@@ -156,6 +162,15 @@ describe('« Revenus » › « Aperçu » (MR-5)', () => {
     expect(within(alt).getAllByRole('row')).toHaveLength(8);
     expect(within(alt).getAllByRole('row')[7]).toHaveTextContent('Déc 2026800 €');
     expect(api.getRevenueTrend).toHaveBeenCalledWith(8);
+    expect(within(chart).getByText("+132 % sur l'année")).toHaveStyle({ color: 'var(--red-text)' });
+  });
+
+  it('a yearly fall reads as such, in the neutral colour (red stays for the rise the design draws)', async () => {
+    vi.mocked(api.getRevenueTrend).mockResolvedValue(trend({ yearOverYearPct: -12.5 }));
+    renderApercu();
+    const chart = await screen.findByRole('figure', { name: /Ma part mensuelle/ });
+    expect(within(chart).getByText("−12,5 % sur l'année")).toHaveStyle({ color: 'var(--muted)' });
+    expect(within(chart).getByText('en baisse de 12,5 % sur un an')).toBeInTheDocument();
   });
 
   it('« Par palier »: the project, its subscriptions per tier and the retention', async () => {

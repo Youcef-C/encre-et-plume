@@ -1835,6 +1835,8 @@ model Subscription {
   @@index([tierId, status])
   @@index([scope, scopeId, status])
   @@index([nextTierId])
+  @@index([scope, scopeId, startedAt]) // MR-5: the overview's « started » count over the window
+  @@index([scope, scopeId, cancelledAt]) // MR-5: the overview's « cancelled » count, the activity's cancellations
 }
 
 // Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction
