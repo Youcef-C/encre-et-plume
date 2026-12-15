@@ -3,8 +3,8 @@
 // Studio 1D « Atelier » — the right panel's cards and the two floating panels the redesign draws under
 // the frame (« Nouvelle correction », « Passer la main · pl. NN »). UI only: the Atelier owns the data
 // and every write. Floating-layer rule: both panels hang off their trigger via useAnchoredPopover.
-import { useState } from 'react';
-import { CORRECTION_STATUS_LABELS, PAGE_STAGES, type CorrectionDto, type PageStage } from '@encre-et-plume/shared';
+import { useEffect, useRef, useState } from 'react';
+import { CORRECTION_REPLY_MAX, CORRECTION_STATUS_LABELS, PAGE_STAGES, type CorrectionDto, type PageStage } from '@encre-et-plume/shared';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
@@ -77,6 +77,7 @@ export function CorrectionCard({
   onVerify,
   onAssign,
   onDelete,
+  onReply,
 }: {
   c: CorrectionDto;
   caseNo: number | null;
@@ -92,8 +93,21 @@ export function CorrectionCard({
   onVerify: () => void;
   onAssign: (trigger: HTMLElement) => void;
   onDelete: () => void;
+  /** Studio 1D « Répondre » — resolves true once the reply is saved (the field then closes). */
+  onReply: (text: string) => Promise<boolean>;
 }) {
   const isAuthor = c.authorId === meId;
+  const replies = c.replies ?? [];
+  // « Répondre » opens the field; with text in it, the same button (or Enter) sends.
+  const [draft, setDraft] = useState<string | null>(null);
+  const fieldRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (draft === '') fieldRef.current?.focus();
+  }, [draft]);
+  const send = async () => {
+    if (!draft?.trim()) return;
+    if (await onReply(draft.trim())) setDraft(null);
+  };
   // Server rule (PATCH /corrections/:id): the author or the assignee changes status / assignee.
   const canStatus = isAuthor || c.assigneeId === meId;
   const resolved = c.status === 'corrige';
@@ -128,6 +142,7 @@ export function CorrectionCard({
                 c.resolvedInVersion != null && `v${c.resolvedInVersion}`,
                 // CS-19 — resolved in a version a responsable has not integrated (yet): not addressed.
                 c.addressed === false && c.resolvedInVersion != null && c.resolvedInVersion > c.filedAgainstVersion && 'pas encore intégrée',
+                replies.length > 0 && `${replies.length} réponse${replies.length > 1 ? 's' : ''}`,
               ]}
             />
           </div>
@@ -179,13 +194,60 @@ export function CorrectionCard({
               </span>
             )}
           </div>
-          {canStatus && (
-            <div className="ep-atelier-card-actions">
+          {(replies.length > 0 || draft !== null) && (
+            <div className="ep-atelier-thread">
+              {replies.length > 0 && (
+                <ul aria-label="Réponses">
+                  {replies.map((r) => (
+                    <li key={r.id}>
+                      <div className="ep-atelier-thread-head">
+                        <Avatar person={{ displayName: r.authorName, avatar: r.authorAvatar }} />
+                        <b>{firstName(r.authorName)}</b>
+                        <span className="ep-atelier-card-meta">{relativeTime(r.createdAt)}</span>
+                      </div>
+                      <div className="ep-atelier-thread-text">{r.text}</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {draft !== null && (
+                <textarea
+                  ref={fieldRef}
+                  className="ep-atelier-thread-field"
+                  aria-label="Répondre à la correction"
+                  placeholder="Répondre…"
+                  rows={2}
+                  maxLength={CORRECTION_REPLY_MAX}
+                  value={draft}
+                  disabled={busy}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void send();
+                    }
+                    if (e.key === 'Escape') setDraft(null);
+                  }}
+                />
+              )}
+            </div>
+          )}
+          <div className="ep-atelier-card-actions">
+            {canStatus && (
               <button type="button" className="ep-btn-compact ep-btn-compact--dark ep-atelier-mini" style={{ flex: 1 }} onClick={onResolve} disabled={busy}>
                 {busy ? '…' : 'Résoudre'}
               </button>
-            </div>
-          )}
+            )}
+            <button
+              type="button"
+              className="ep-btn-compact ep-btn-compact--secondary ep-atelier-mini"
+              style={{ flex: 1 }}
+              onClick={() => (draft === null ? setDraft('') : void send())}
+              disabled={busy || (draft !== null && !draft.trim())}
+            >
+              Répondre
+            </button>
+          </div>
         </>
       )}
       {error && (

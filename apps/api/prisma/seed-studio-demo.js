@@ -230,7 +230,7 @@ async function seedStudioDemo(prisma) {
     await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
     await prisma.page.update({ where: { id: page.id }, data: { linkedFileIds: [asset.id] } });
     for (let i = 0; i < (spec.corrections ?? 0); i++) {
-      await prisma.correction.create({
+      const correction = await prisma.correction.create({
         data: {
           pageId: page.id,
           assetId: asset.id,
@@ -244,6 +244,10 @@ async function seedStudioDemo(prisma) {
           createdAt: at(-1 - i),
         },
       });
+      // Studio 1D « Répondre »: the first one already has its thread (the redesign's example).
+      if (i === 0) {
+        await prisma.correctionReply.create({ data: { correctionId: correction.id, authorId: yuki.id, text: 'Je redécoupe la bulle en deux, ça tient.', createdAt: at(0, -2) } });
+      }
     }
     return page;
   }

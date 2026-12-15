@@ -398,6 +398,27 @@
 }
 .ep-atelier-card-body { cursor: default; }
 .ep-atelier-tagrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+/* Redesign 1D: the replies hang under the correction on a 2px rule. */
+.ep-atelier-thread { border-left: 2px solid var(--line); padding: 4px 0 0 9px; margin-left: 4px; display: flex; flex-direction: column; gap: 8px; }
+.ep-atelier-thread ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ep-atelier-thread li { display: flex; flex-direction: column; gap: 4px; }
+.ep-atelier-thread-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ep-atelier-thread-head b { font-size: 11px; }
+.ep-atelier-thread-head .ep-atelier-card-meta { font-size: 10px; }
+.ep-atelier-thread-text { color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ep-atelier-thread-field {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.ep-atelier-thread-field::placeholder { color: var(--muted2); font-weight: 700; font-size: 11px; }
 .ep-atelier-tag {
   font-size: 10px;
   font-weight: 700;

@@ -59,7 +59,27 @@ export interface CorrectionDto {
   /** CS-19 — CS-5's « addressed » (resolvedInVersion > filedAgainstVersion) AND that version is integrated: a
    *  fix still waiting for « Fusion », or rejected, addresses nothing. Optional for older fixtures. */
   addressed?: boolean;
+  /** Studio 1D « Répondre »: the thread under the correction, oldest first (the first
+   *  CORRECTION_REPLIES_SHOWN). Optional for older fixtures. */
+  replies?: CorrectionReplyDto[];
 }
+
+export interface CorrectionReplyDto {
+  id: string;
+  authorId: string;
+  authorName: string;
+  authorAvatar: string | null;
+  text: string;
+  createdAt: string; // ISO
+}
+
+/** POST /corrections/:id/replies — member-written. */
+export interface CreateCorrectionReplyRequest {
+  text: string;
+}
+export const CORRECTION_REPLY_MAX = 2000;
+/** ponytail: a correction's thread is a few lines; past this the oldest ones are read in the editor history. */
+export const CORRECTION_REPLIES_SHOWN = 50;
 
 export type CreateCorrectionRequest =
   | { type: 'scenario'; anchor: ScenarioAnchor; description: string; caseNo?: number; caseRef?: string; assigneeId?: string }

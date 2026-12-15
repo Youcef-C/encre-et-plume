@@ -375,6 +375,21 @@ export default function Atelier({ pageId }: { pageId: string }) {
       setBusy(null);
     }
   };
+  // Studio 1D « Répondre »: the reply joins the card's thread; a refusal stays on the card, text kept.
+  const reply = async (c: CorrectionDto, text: string): Promise<boolean> => {
+    setBusy({ id: c.id });
+    setRowError(null);
+    try {
+      const r = await api.replyToCorrection(c.id, { text });
+      setAll((list) => list.map((x) => (x.id === c.id ? { ...x, replies: [...(x.replies ?? []), r] } : x)));
+      return true;
+    } catch (e) {
+      setRowError({ id: c.id, message: errMessage(e, 'Réponse refusée.') });
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
   const verify = async (c: CorrectionDto) => {
     setBusy({ id: c.id });
     setRowError(null);
@@ -563,6 +578,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
         setAssignMenu({ at: { x: r.left, y: r.bottom + 4 }, c });
       }}
       onDelete={() => setConfirmDel({ kind: 'correction', id: c.id })}
+      onReply={(text) => reply(c, text)}
     />
   );
   const renderComment = (n: CommentNote) => (

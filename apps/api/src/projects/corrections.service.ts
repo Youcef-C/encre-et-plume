@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
   CorrectionDto,
+  CorrectionReplyDto,
+  CreateCorrectionReplyRequest,
   CorrectionListQuery,
   CorrectionLocationResponse,
   CorrectionListResponse,
@@ -14,7 +16,7 @@ import type {
   UpdateCorrectionRequest,
   ValidateReviewResponse,
 } from '@encre-et-plume/shared';
-import { CORRECTION_STATUSES, CORRECTIONS_PAGE_SIZE } from '@encre-et-plume/shared';
+import { CORRECTION_REPLIES_SHOWN, CORRECTION_REPLY_MAX, CORRECTION_STATUSES, CORRECTIONS_PAGE_SIZE } from '@encre-et-plume/shared';
 import type { CaseCommentDto } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -70,13 +72,19 @@ type CorrectionRow = {
   createdAt: Date;
   author: { displayName: string };
   resolvedBy?: { displayName: string } | null;
+  replies?: ReplyRow[];
 };
+
+type ReplyRow = { id: string; authorId: string; text: string; createdAt: Date; author: { displayName: string; avatar: string | null } };
+const REPLY_AUTHOR = { author: { select: { displayName: true, avatar: true } } } as const;
 
 // CS-24 — every correction read carries the filer AND the resolver's display name (the row the
 // « en attente de vérification » marker names). One include constant so the two never drift.
 const CORRECTION_INCLUDE = {
   author: { select: { displayName: true } },
   resolvedBy: { select: { displayName: true } },
+  // Studio 1D « Répondre »: the thread rides the same batched read (no per-correction query).
+  replies: { orderBy: { createdAt: 'asc' as const }, take: CORRECTION_REPLIES_SHOWN, include: REPLY_AUTHOR },
 } as const;
 
 /**
@@ -323,6 +331,26 @@ export class CorrectionsService {
     }
   }
 
+  // ── Studio 1D « Répondre » (POST /corrections/:id/replies) — member-written ──
+  // A reply is a comment-like affordance, so membership is the gate (like a case comment), not the
+  // « Corrections » permission that filing and resolving need. The filer and the assignee are told.
+  async reply(accountId: string, correctionId: string, dto: CreateCorrectionReplyRequest): Promise<CorrectionReplyDto> {
+    const text = (dto.text ?? '').trim();
+    if (!text) throw new BadRequestException('La réponse ne peut pas être vide');
+    if (text.length > CORRECTION_REPLY_MAX) throw new BadRequestException(`La réponse dépasse ${CORRECTION_REPLY_MAX} caractères`);
+    const correction = await this.prisma.correction.findUnique({ where: { id: correctionId }, select: { pageId: true, authorId: true, assigneeId: true, description: true } });
+    if (!correction) throw new NotFoundException('Demande introuvable');
+    const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage; // membership gate
+    const row = (await this.prisma.correctionReply.create({
+      data: { correctionId, authorId: accountId, text },
+      include: REPLY_AUTHOR,
+    })) as unknown as ReplyRow;
+    const recipients = new Set([correction.authorId, correction.assigneeId].filter((id): id is string => !!id));
+    recipients.delete(accountId);
+    await this.notifyUsers([...recipients], accountId, page.projectId, `Réponse à la correction « ${short(correction.description)} »`, correctionId);
+    return toReplyDto(row);
+  }
+
   // ── list (GET /pages/:id/corrections?type=&status=&page=) — paginated ─────
   async list(accountId: string, pageId: string, query: CorrectionListQuery): Promise<CorrectionListResponse> {
     await this.pages.loadMemberPage(accountId, pageId);
@@ -551,8 +579,13 @@ export class CorrectionsService {
       verifiedAt: c.verifiedAt?.toISOString() ?? null,
       createdAt: c.createdAt.toISOString(),
       addressed,
+      replies: (c.replies ?? []).map(toReplyDto),
     };
   }
+}
+
+function toReplyDto(r: ReplyRow): CorrectionReplyDto {
+  return { id: r.id, authorId: r.authorId, authorName: r.author.displayName, authorAvatar: r.author.avatar, text: r.text, createdAt: r.createdAt.toISOString() };
 }
 
 /**

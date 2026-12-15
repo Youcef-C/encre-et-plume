@@ -1,6 +1,7 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   CorrectionDto,
+  CorrectionReplyDto,
   CorrectionListResponse,
   CorrectionLocationResponse,
   CorrectionStatus,
@@ -10,7 +11,7 @@ import type {
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { CorrectionsService } from './corrections.service';
-import { CreateCorrectionDto, UpdateCorrectionDto } from './dto/correction.dto';
+import { CreateCorrectionDto, CreateCorrectionReplyDto, UpdateCorrectionDto } from './dto/correction.dto';
 
 /** Optional positive int from a query string; undefined when absent/blank. */
 function toInt(v?: string): number | undefined {
@@ -77,6 +78,12 @@ export class CorrectionsController {
   @Patch(':id')
   updateStatus(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: UpdateCorrectionDto): Promise<CorrectionDto> {
     return this.corrections.updateStatus(req.accountId, id, dto);
+  }
+
+  /** Studio 1D « Répondre » — any project member adds to the thread under a correction. */
+  @Post(':id/replies')
+  reply(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateCorrectionReplyDto): Promise<CorrectionReplyDto> {
+    return this.corrections.reply(req.accountId, id, dto);
   }
 
   /** CS-24 — the filer acknowledges the fix: stamps verifiedAt, leaves the status alone.

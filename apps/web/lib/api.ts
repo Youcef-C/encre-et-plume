@@ -1384,6 +1384,10 @@ export const updateCorrection = (id: string, body: UpdateCorrectionRequest): Pro
 // the correction is not corrigé, idempotent).
 export const verifyCorrection = (id: string): Promise<CorrectionDto> =>
   request<CorrectionDto>(`/corrections/${encodeURIComponent(id)}/verify`, { method: 'POST' });
+// Studio 1D « Répondre »: a reply in the thread under a correction.
+import type { CorrectionReplyDto, CreateCorrectionReplyRequest } from '@encre-et-plume/shared';
+export const replyToCorrection = (id: string, body: CreateCorrectionReplyRequest): Promise<CorrectionReplyDto> =>
+  request<CorrectionReplyDto>(`/corrections/${encodeURIComponent(id)}/replies`, { method: 'POST', body: JSON.stringify(body) });
 
 // CS-24 — resolve a notification's bare uuid refId to the review screen that shows it (404 when the
 // id is not a correction, which is how the resolver route falls back to /projets).

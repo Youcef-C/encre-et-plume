@@ -460,6 +460,57 @@ describe('CorrectionsService', () => {
     });
   });
 
+  // ── Studio 1D « Répondre »: a thread under a correction (owner 2026-12-15) ──
+  describe('replies', () => {
+    const REPLY = (o: Record<string, unknown> = {}) => ({
+      id: 'rep-1', correctionId: 'corr-1', authorId: 'acc-yuki', text: 'Je redécoupe la bulle en deux.',
+      createdAt: new Date('2026-12-15T09:00:00Z'), author: { displayName: 'Yuki', avatar: null }, ...o,
+    });
+    beforeEach(() => {
+      prisma.correctionReply = { create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(REPLY({ ...data }))) };
+      prisma.correction.findUnique.mockResolvedValue(CORRECTION({ assigneeId: 'acc-noa' }));
+    });
+
+    it('every correction read carries its replies, oldest first, bounded, with their authors', async () => {
+      prisma.correction.findMany.mockResolvedValue([CORRECTION({ replies: [REPLY()] })]);
+      const res = await service.list('acc-me', 'page-1', {});
+      expect(prisma.correction.findMany.mock.calls[0][0].include.replies).toEqual({
+        orderBy: { createdAt: 'asc' },
+        take: 50,
+        include: { author: { select: { displayName: true, avatar: true } } },
+      });
+      expect(res.items[0]!.replies).toEqual([
+        { id: 'rep-1', authorId: 'acc-yuki', authorName: 'Yuki', authorAvatar: null, text: 'Je redécoupe la bulle en deux.', createdAt: '2026-12-15T09:00:00.000Z' },
+      ]);
+    });
+
+    it('a member replies (trimmed); the filer and the assignee are told, never the replier', async () => {
+      const dto = await service.reply('acc-yuki', 'corr-1', { text: '  Je redécoupe la bulle en deux.  ' });
+      expect(pages.loadMemberPage).toHaveBeenCalledWith('acc-yuki', 'page-1'); // the membership gate
+      expect(prisma.correctionReply.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: { correctionId: 'corr-1', authorId: 'acc-yuki', text: 'Je redécoupe la bulle en deux.' },
+      }));
+      expect(dto).toMatchObject({ id: 'rep-1', authorName: 'Yuki', text: 'Je redécoupe la bulle en deux.' });
+      const recipients = notifications.create.mock.calls.map((c: any[]) => c[0].recipientId).sort();
+      expect(recipients).toEqual(['acc-me', 'acc-noa']);
+      expect(notifications.create.mock.calls[0][0]).toMatchObject({ type: 'project_activity', refId: 'corr-1', sourceUserId: 'acc-yuki' });
+    });
+
+    it('refuses an empty or too long reply (400) and an unknown correction (404)', async () => {
+      await expect(service.reply('acc-me', 'corr-1', { text: '   ' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.reply('acc-me', 'corr-1', { text: 'x'.repeat(2001) })).rejects.toBeInstanceOf(BadRequestException);
+      prisma.correction.findUnique.mockResolvedValue(null);
+      await expect(service.reply('acc-me', 'nope', { text: 'Oui' })).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.correctionReply.create).not.toHaveBeenCalled();
+    });
+
+    it('a non-member gets the membership gate’s refusal and nothing is written', async () => {
+      pages.loadMemberPage.mockRejectedValue(new ForbiddenException());
+      await expect(service.reply('stranger', 'corr-1', { text: 'Oui' })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.correctionReply.create).not.toHaveBeenCalled();
+    });
+  });
+
   // ── validate ───────────────────────────────────────────────────────────────
   describe('validate', () => {
     it('409 with the unresolved count when a correction is not corrige', async () => {

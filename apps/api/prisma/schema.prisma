@@ -212,6 +212,7 @@ model Account {
   scenarioComments           ScenarioComment[]           @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
   corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
   correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
+  correctionReplies          CorrectionReply[]           @relation("CorrectionReplyAuthor") // Studio 1D: replies under a correction
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
   relayActs                  RelayEvent[]                @relation("RelayActor")
   relayReceived              RelayEvent[]                @relation("RelayTo")
@@ -1755,6 +1756,7 @@ model Correction {
   // path) cascades this correction. Legacy scenario corrections keep commentId = null (no comment).
   commentId           String?          @unique @db.Uuid
   comment             ScenarioComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  replies             CorrectionReply[] // Studio 1D « Répondre »: the thread under the correction
   createdAt           DateTime         @default(now())
 
   @@index([pageId, type, status, createdAt])
@@ -1764,6 +1766,21 @@ model Correction {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([authorId])
   @@index([resolvedById])
+}
+
+/// Studio 1D « Répondre » (owner 2026-12-15): a reply in the thread under a correction. Member-written,
+/// kept with the project (deleted with its correction, cascaded from the page or the project).
+model CorrectionReply {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  correctionId String     @db.Uuid
+  correction   Correction @relation(fields: [correctionId], references: [id], onDelete: Cascade)
+  authorId     String     @db.Uuid
+  author       Account    @relation("CorrectionReplyAuthor", fields: [authorId], references: [id])
+  text         String
+  createdAt    DateTime   @default(now())
+
+  @@index([correctionId, createdAt]) // the thread, oldest first; also the FK's index
+  @@index([authorId])
 }
 
 // ── F-23 Audience measurement (cookieless, consent-exempt) ────────────────────
