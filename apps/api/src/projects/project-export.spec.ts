@@ -112,6 +112,15 @@ describe('buildProjectExport', () => {
     expect(s).toContain('/MediaBox [0 0 997.8 708.66]');
   });
 
+  it.each(['chapter-pdf', 'tome-dossier'] as const)('%s: a planche failing mid-way closes the PDF file before the error goes up', async (format) => {
+    const abort = jest.spyOn(writers.PdfFile.prototype, 'abort');
+    const { deps: d, s3 } = deps();
+    s3.getObjectBuffer.mockImplementation((key: string) => (key.includes('m2') ? Promise.reject(new Error('S3 down')) : Promise.resolve(images[key]!)));
+    await expect(buildProjectExport(d, { format, projectId: 'proj-1', chapterId: 'c2' })).rejects.toThrow('S3 down');
+    expect(abort).toHaveBeenCalledTimes(1);
+    abort.mockRestore();
+  });
+
   it('chapter-png: a zip of numbered PNGs, a double planche spans two numbers', async () => {
     const { deps: d } = deps();
     const file = await buildProjectExport(d, { format: 'chapter-png', projectId: 'proj-1', chapterId: 'c2' });

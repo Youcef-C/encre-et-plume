@@ -237,9 +237,13 @@ export async function buildProjectExport(deps: ExportDeps, job: ExportJob, dir: 
       ]);
       const path = join(dir, 'dossier.pdf');
       const pdf = await PdfFile.create(path, `${project.title}, dossier éditeur`, font);
-      for (const page of fiche) await pdf.addPage(page);
-      for (const r of rows.filter((x) => x.key)) await pdf.addPage(await planchePage(deps, r, false));
-      await pdf.close();
+      const withArt = rows.filter((x) => x.key);
+      await pdf.fill(
+        (async function* () {
+          yield* fiche;
+          for (const r of withArt) yield await planchePage(deps, r, false);
+        })(),
+      );
       return pdfFile(path, `${base}-dossier-editeur`);
     }
 
@@ -254,8 +258,11 @@ const pdfFile = (path: string, name: string): ExportFile => ({ body: { path }, c
 async function planchesPdf(deps: ExportDeps, dir: string, rows: PlancheRow[], title: string, name: string, print: boolean): Promise<ExportFile> {
   const path = join(dir, 'planches.pdf');
   const pdf = await PdfFile.create(path, title);
-  for (const r of rows) await pdf.addPage(await planchePage(deps, r, print));
-  await pdf.close();
+  await pdf.fill(
+    (async function* () {
+      for (const r of rows) yield await planchePage(deps, r, print);
+    })(),
+  );
   return pdfFile(path, name);
 }
 

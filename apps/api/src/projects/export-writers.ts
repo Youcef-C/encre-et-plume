@@ -189,6 +189,7 @@ export class PdfFont {
 export class PdfFile {
   private pos = 0;
   private count = 0;
+  private closed = false;
   private readonly offsets: number[] = [];
   private readonly kids: number[] = [];
   private readonly catalog: number;
@@ -262,8 +263,16 @@ export class PdfFile {
     this.kids.push(page);
   }
 
+  /** Closes the file as it is (no trailer): the caller failed and drops it. Safe to call twice. */
+  async abort(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    await this.fh.close();
+  }
+
   /** Writes the trailer objects and the xref, closes the file; returns its size in bytes. */
   async close(): Promise<number> {
+    if (this.closed) throw new Error('PdfFile: already closed');
     try {
       if (this.font) await this.font.write(this.put, () => this.alloc(), this.fontRef);
       await this.put(this.pages, ascii(`<< /Type /Pages /Kids [${this.kids.map((k) => `${k} 0 R`).join(' ')}] /Count ${this.kids.length} >>`));
@@ -275,8 +284,21 @@ export class PdfFile {
       await this.raw(ascii(`xref\n0 ${this.count + 1}\n0000000000 65535 f \n${rows}trailer\n<< /Size ${this.count + 1} /Root ${this.catalog} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`));
       return this.pos;
     } finally {
+      this.closed = true;
       await this.fh.close();
     }
+  }
+
+  /** Adds `pages` (produced one at a time) and closes; on any failure the file handle is closed, then the error
+   *  goes up. */
+  async fill(pages: AsyncIterable<PdfPage> | Iterable<PdfPage | Promise<PdfPage>>): Promise<number> {
+    try {
+      for await (const page of pages) await this.addPage(page);
+    } catch (e) {
+      await this.abort();
+      throw e;
+    }
+    return this.close();
   }
 }
 

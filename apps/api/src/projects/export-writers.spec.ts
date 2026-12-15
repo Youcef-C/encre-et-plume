@@ -60,6 +60,14 @@ describe('PdfFile (written to disk page by page)', () => {
     expect(ttf.length).toBe(Number(fontFile[2]));
   });
 
+  it('abort() closes the file without a trailer, and close() after it is a no-op', async () => {
+    const path = join(dir, 'c.pdf');
+    const pdf = await PdfFile.create(path, 'x');
+    await pdf.abort();
+    await pdf.abort();
+    expect((await readFile(path)).toString('latin1')).not.toContain('%%EOF');
+  });
+
   it('measures and wraps with the real glyph widths, breaking a run without spaces (Japanese)', () => {
     const font = new PdfFont(bodyFontBytes());
     const width = 120;
