@@ -33,6 +33,7 @@ import { assertScopeVisible, resolveSupportScope } from './scope';
 import { heldSubscription } from './entitlement';
 import { renewLapsedSimulated } from './ledger';
 import { ActionLogService } from '../action-log/action-log.service';
+import { recordFinanceAudit } from './finance-audit';
 
 const MONTH_S = 30 * 24 * 3600;
 const PAGE = 20;
@@ -293,10 +294,15 @@ export class SubscriptionsService {
    * POST /subscriptions/:id/cancel — the future only: a running subscription stops renewing and keeps its
    * access until the end of the paid period; a failing one ends now (nothing paid is left to run, and the
    * provider stops retrying the card). Earnings already recorded are untouched, nothing is refunded.
+   * AD-12 `staff`: an admin cancels it on the supporter's behalf (motif, idempotency key): the audit row is written in the
+   * same transaction as the cancel, and logged as the admin's action, not the supporter's.
    */
-  async cancel(accountId: string, id: string): Promise<MySubscriptionItem> {
+  async cancel(accountId: string, id: string, staff?: { adminId: string; reason: string; idempotencyKey: string }): Promise<MySubscriptionItem> {
     return this.exclusive(accountId, id, async (sub) => {
-      if (sub.status === 'cancelled') return (await this.items(this.prisma, [sub]))[0];
+      if (sub.status === 'cancelled') {
+        if (staff) throw new ConflictException('Cet abonnement est déjà résilié.');
+        return (await this.items(this.prisma, [sub]))[0];
+      }
       if (sub.status !== 'active' && sub.status !== 'past_due') throw new ConflictException("Ce soutien n'a pas encore été payé.");
       this.assertLinked(sub);
       if (sub.providerRef) {
@@ -305,13 +311,17 @@ export class SubscriptionsService {
           .catch((e) => this.providerError(e, sub.id, UNREACHABLE));
       }
       // Guarded: still running (the worker may have flipped active / past_due meanwhile: still the supporter's cancel).
-      const { count } = await this.prisma.subscription.updateMany({
-        where: { id, status: { in: ['active', 'past_due'] } },
-        data: { status: 'cancelled', cancelledAt: new Date() },
-      });
+      const stop = (db: Db) => db.subscription.updateMany({ where: { id, status: { in: ['active', 'past_due'] } }, data: { status: 'cancelled', cancelledAt: new Date() } });
+      const { count } = staff
+        ? await this.prisma.$transaction(async (tx) => {
+            const res = await stop(tx);
+            await recordFinanceAudit(tx, { actorId: staff.adminId, action: 'subscription_cancelled_by_staff', targetType: 'subscription', targetId: id, reason: staff.reason, idempotencyKey: staff.idempotencyKey });
+            return res;
+          })
+        : await stop(this.prisma);
       const after = await this.owned(this.prisma, accountId, id);
       if (count !== 1 && after.status !== 'cancelled') this.moved(sub.id, 'cancelled at the provider');
-      await this.logged(accountId, 'subscription_cancel', sub);
+      if (!staff) await this.logged(accountId, 'subscription_cancel', sub);
       return (await this.items(this.prisma, [after]))[0];
     });
   }

@@ -153,7 +153,8 @@ describe('reconciliation (daily, yesterday UTC)', () => {
     // Kept in Redis with the run's time: the gauge any instance exposes is this run's.
     const [key, value] = redis.set.mock.calls[0];
     expect(key).toBe('reconciliation:last');
-    expect(JSON.parse(value)).toEqual({ at: NOW.toISOString(), drift });
+    // AD-12: with up to 10 ids per kind found, for the « Transactions » view (ids only, no personal data).
+    expect(JSON.parse(value)).toEqual({ at: NOW.toISOString(), drift, ids: expect.objectContaining({ tier_tag: ['sub-stale'], earning_missing: ['in_missing'] }) });
   });
 
   it('fix round 1: payouts still in flight two hours later are counted (the re-drive stops after 7 days)', async () => {

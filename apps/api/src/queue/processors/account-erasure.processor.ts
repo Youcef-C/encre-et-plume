@@ -345,8 +345,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   the tombstone: its unpaid shares. PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
       //   account: bank details, no purpose left; the payout keeps its destination). Payout / PayoutItem →
       //   KEEP (accounting retention, L123-22), naming the tombstone id only.
+      //   AD-12: payouts frozen by an admin → no final payout either: the balance stays owed to the tombstone, the
+      //   freeze (kept) tells the staff why.
       const method = await p.payoutMethod.findUnique({ where: { accountId } });
-      if (method?.verified && !(await p.payout.count({ where: { creatorId: accountId, status: 'processing' } }))) {
+      const frozen = await p.payoutFreeze.count({ where: { accountId } });
+      if (method?.verified && !frozen && !(await p.payout.count({ where: { creatorId: accountId, status: 'processing' } }))) {
         await createPayout(p, accountId, { destinationRef: method.providerRef });
       }
       await p.payoutMethod.deleteMany({ where: { accountId } });

@@ -29,7 +29,10 @@ export function storedEvent(event: ProviderEvent): unknown {
   // MR-7: a chargeback's evidence describes the payer (name, addresses, IP, free text): an allowlist too.
   if (event.type.startsWith('charge.dispute.')) {
     const keep = ['id', 'object', 'amount', 'currency', 'status', 'reason', 'payment_intent', 'charge'] as const;
-    return { id: event.id, type: event.type, created: event.created, data: { object: pick(Object.fromEntries(keep.map((k) => [k, o[k]]))) } };
+    // AD-12: the evidence deadline only (the rest of evidence_details is the provider's bookkeeping).
+    const dueBy = (o['evidence_details'] as { due_by?: number } | null | undefined)?.due_by;
+    const kept = pick({ ...Object.fromEntries(keep.map((k) => [k, o[k]])), evidence_details: dueBy ? { due_by: dueBy } : undefined });
+    return { id: event.id, type: event.type, created: event.created, data: { object: kept } };
   }
   if (!ACCOUNT_EVENT.test(event.type)) return withoutPersonalData(event);
   return pick({

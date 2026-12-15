@@ -11,6 +11,7 @@
 // method the card offers « Ajouter un IBAN »; the first row is this period's balance, « À venir ».
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  PAYOUTS_FROZEN_MESSAGE,
   PAYOUT_COMMISSION_PCT,
   PAYOUT_PENDING_DAYS,
   PAYOUT_VAT_PCT,
@@ -35,6 +36,7 @@ const shortDate = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { d
 const longDate = (d: Date) => d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 const BLOCKED: Record<PayoutBlock, string> = {
+  frozen: PAYOUTS_FROZEN_MESSAGE, // AD-12
   no_method: 'Ajoutez un IBAN pour retirer vos gains.',
   unverified: 'Votre IBAN est en cours de vérification.',
   in_flight: 'Un versement est déjà en cours.',

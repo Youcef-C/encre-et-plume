@@ -158,4 +158,17 @@ describe('MR-7: a dispute event keeps only what the ledger reads (its evidence d
     });
     for (const pii of ['Lilas', 'Léa', '203.0.113.9']) expect(JSON.stringify(stored)).not.toContain(pii);
   });
+
+  it('AD-12: the evidence deadline is kept (the staff worklist shows it), nothing else of evidence_details', async () => {
+    const { service, prisma, provider } = makeDeps();
+    provider.verifyEvent.mockReturnValue({
+      id: 'evt_dp2',
+      type: 'charge.dispute.updated',
+      created: 1_767_600_000,
+      data: { object: { id: 'dp_1', object: 'dispute', amount: 1200, status: 'needs_response', evidence_details: { due_by: 1_768_000_000, has_evidence: false, submission_count: 0 } } },
+    });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    const stored = prisma.paymentEvent.createMany.mock.calls[0][0].data[0].payload;
+    expect(stored.data.object.evidence_details).toEqual({ due_by: 1_768_000_000 });
+  });
 });

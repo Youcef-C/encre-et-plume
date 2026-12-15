@@ -308,6 +308,22 @@ export function renderRefundUpdateEmail(params: Record<string, string>): { subje
   };
 }
 
+/** AD-12: an admin change to the person's money (payouts frozen or reactivated, balance adjusted, support cancelled). */
+export function renderFinanceNoticeEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Un changement sur votre argent | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      params['notice'] ?? '',
+      ``,
+      `Vos revenus et vos versements sont dans « Revenus », vos paiements dans « Mes paiements ». Une question : écrivez-nous depuis la page d'aide.`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -396,6 +412,9 @@ export function renderEmail(
       break;
     case 'refund_update': // MR-7
       raw = renderRefundUpdateEmail(params);
+      break;
+    case 'finance_notice': // AD-12
+      raw = renderFinanceNoticeEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

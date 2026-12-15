@@ -96,6 +96,7 @@ afterAll(async () => {
     const accounts = [ids.A, ids.B, ids.F];
     await prisma.payout.deleteMany({ where: { creatorId: { in: accounts } } }); // items cascade
     await prisma.refund.deleteMany({ where: { payment: { payerId: ids.F } } });
+    await prisma.dispute.deleteMany({ where: { payment: { payerId: ids.F } } }); // AD-12: the dispute events' worklist rows
     await prisma.payment.deleteMany({ where: { payerId: ids.F } });
     await prisma.earning.deleteMany({ where: { scopeId: ids.W } });
     await prisma.donation.deleteMany({ where: { donorId: ids.F } });
@@ -398,6 +399,7 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     if (!dbAvailable) return;
     const subs = (await prisma.subscription.findMany({ where: { supporterId: ids.F }, select: { id: true } })).map((s) => s.id);
     await prisma.refund.deleteMany({ where: { payment: { refId: { in: subs } } } });
+    await prisma.dispute.deleteMany({ where: { payment: { refId: { in: subs } } } });
     await prisma.payment.deleteMany({ where: { refId: { in: subs } } });
     await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs } } });
     await prisma.subscription.deleteMany({ where: { id: { in: subs } } });
@@ -518,6 +520,7 @@ describe('MR-7 fix round 1: a subscription charge knows its provider payment; di
     if (!dbAvailable) return;
     const subs = (await prisma.subscription.findMany({ where: { supporterId: { in: [ids.F, ...payers] }, scopeId: ids.W }, select: { id: true } })).map((s) => s.id);
     await prisma.refund.deleteMany({ where: { payment: { refId: { in: subs } } } });
+    await prisma.dispute.deleteMany({ where: { payment: { refId: { in: subs } } } });
     await prisma.payment.deleteMany({ where: { refId: { in: subs } } });
     await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs } } });
     await prisma.subscription.deleteMany({ where: { id: { in: subs } } });

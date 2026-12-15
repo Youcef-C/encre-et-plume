@@ -35,6 +35,16 @@ export const ACTION_TYPES = [
   'subscription_change',
   'subscription_resume',
   'refund_requested', // MR-7, recorded by RefundsService when the payer asks
+  // AD-12: the admin's financial actions, mirrored from FinanceAudit by a trigger (migration 20261218234000)
+  'refund_issued',
+  'refund_request_approved',
+  'refund_request_denied',
+  'payout_frozen',
+  'payout_unfrozen',
+  'balance_adjusted',
+  'dispute_updated',
+  'subscription_cancelled_by_staff',
+  'finance_view', // AD-12: an admin read of one person's financial data, recorded by the endpoint (fail-closed)
 ] as const;
 export type ActionType = (typeof ACTION_TYPES)[number];
 
@@ -67,6 +77,15 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   subscription_change: 'Palier de soutien modifié',
   subscription_resume: 'Soutien réactivé',
   refund_requested: 'Remboursement demandé',
+  refund_issued: 'Remboursement émis',
+  refund_request_approved: 'Demande de remboursement approuvée',
+  refund_request_denied: 'Demande de remboursement refusée',
+  payout_frozen: 'Versements gelés',
+  payout_unfrozen: 'Versements réactivés',
+  balance_adjusted: 'Solde ajusté',
+  dispute_updated: 'Litige mis à jour',
+  subscription_cancelled_by_staff: "Abonnement résilié par l'équipe",
+  finance_view: 'Données financières consultées',
 };
 
 export const ACTION_TARGET_LABEL: Record<string, string> = {
@@ -83,6 +102,8 @@ export const ACTION_TARGET_LABEL: Record<string, string> = {
   support_ticket: "Ticket d'assistance",
   conversation: 'Conversation',
   payment: 'Paiement',
+  dispute: 'Litige',
+  subscription: 'Abonnement',
 };
 
 /**

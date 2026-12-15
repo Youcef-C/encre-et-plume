@@ -147,6 +147,8 @@ function makeDb(payload: unknown) {
       create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    // AD-12: the staff's dispute worklist row.
+    dispute: { createMany: jest.fn().mockResolvedValue({ count: 1 }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     revenueSplit: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockImplementation(({ data }) => Promise.resolve({ id: `split-v${data.version}`, ...data })),
@@ -1056,6 +1058,11 @@ describe('StripeEventsProcessor', () => {
       await runMr7(prisma, 'evt_dp');
       expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, providerRef: 'dp_1', reason: 'dispute', splitId: 'split-v1', reversesId: 'earn-1' }) });
       expect(tx.refund.create).not.toHaveBeenCalled();
+      // AD-12: its worklist row, in the same transaction.
+      expect(tx.dispute.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ paymentId: 'pay-1', pspDisputeId: 'dp_1', status: 'evidence_required', amountCents: 1200, resolvedAt: null })],
+        skipDuplicates: true,
+      });
     });
 
     it('…won: the hold is released (the reverse entry); lost: the payer\'s refund is recorded, the hold staying its reversal', async () => {

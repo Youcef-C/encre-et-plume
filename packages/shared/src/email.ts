@@ -24,7 +24,8 @@ export type EmailTemplateKey =
   | 'appeal_decided' // AD-13
   | 'support_page_closed' // MR-6 × F-14: an erasure closed a page the person supported
   | 'payment_receipt' // MR-7: the receipt of a payment, sent when it is paid
-  | 'refund_update'; // MR-7: a refund of one of the person's payments (the decision, or a refund started)
+  | 'refund_update' // MR-7: a refund of one of the person's payments (the decision, or a refund started)
+  | 'finance_notice'; // AD-12: an admin change to the person's money (payouts frozen or reactivated, balance adjusted, support cancelled)
 
 export interface EmailCatalogEntry {
   key: EmailTemplateKey;
@@ -57,6 +58,8 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   // MR-7: proof of payment and the outcome of a refund are owed to the payer, never opted out of.
   payment_receipt: { key: 'payment_receipt', group: 'argent', mandatory: true },
   refund_update: { key: 'refund_update', group: 'argent', mandatory: true },
+  // AD-12: nothing consequential to someone's money is silent.
+  finance_notice: { key: 'finance_notice', group: 'argent', mandatory: true },
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -196,4 +199,5 @@ export type EmailDataByTemplate = {
   support_page_closed: SupportPageClosedEmailData; // MR-6 × F-14
   payment_receipt: PaymentReceiptEmailData; // MR-7
   refund_update: RefundUpdateEmailData; // MR-7
+  finance_notice: RefundUpdateEmailData; // AD-12 (the same shape: a name and the notice)
 };

@@ -219,6 +219,7 @@ async function main() {
     const paymentIds = payments.map((x) => x.id);
     await prisma.refund.deleteMany({ where: { paymentId: { in: paymentIds } } });
     await prisma.refundRequest.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.dispute.deleteMany({ where: { paymentId: { in: paymentIds } } }); // AD-12
     await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
   }
 

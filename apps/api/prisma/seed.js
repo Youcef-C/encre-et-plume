@@ -1692,6 +1692,46 @@ async function main() {
     }
   }
 
+  // AD-12 « Finances »: a chargeback on one of the gifts to « Lames de Brume » (the bank says the card was used without
+  // its holder's consent; evidence due in 9 days), held from Camille's balance as the ledger does it (an entry reversing
+  // the earning against its own split version); and one correction of Camille's balance by the admin (the commission
+  // of November's payout was taken twice), with its audit row (the AD-10 log gets it from the trigger). Written once.
+  {
+    const admin = await prisma.account.findFirst({ where: { role: 'admin', deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+    const camille = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const lames = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    const lea = await prisma.account.findUnique({ where: { profileSlug: 'mc1-lea-b' }, select: { id: true } });
+    const pspDisputeId = 'dp_seed_lames_1';
+    if (lames && !(await prisma.dispute.findUnique({ where: { pspDisputeId } }))) {
+      const p = await prisma.payment.findFirst({
+        where: { scope: 'project', scopeId: lames.id, status: 'paid', kind: 'donation', earningId: { not: null }, refundedCents: 0, ...(lea && { payerId: { not: lea.id } }), disputes: { none: {} } },
+        orderBy: { paidAt: 'desc' },
+        include: { earning: true },
+      });
+      if (p?.earning) {
+        const at = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+        const o = p.earning;
+        await prisma.earning.create({
+          data: {
+            kind: o.kind, scope: o.scope, scopeId: o.scopeId, amountCents: -p.amountCents, currency: o.currency, earnedAt: at, providerRef: pspDisputeId,
+            subscriptionId: o.subscriptionId, donationId: o.donationId, tierId: o.tierId, reason: 'dispute', splitId: o.splitId, reversesId: o.id,
+          },
+        });
+        await prisma.dispute.create({
+          data: { paymentId: p.id, pspDisputeId, status: 'evidence_required', amountCents: p.amountCents, reason: 'fraudulent', dueBy: new Date(Date.now() + 9 * 24 * 3600 * 1000), createdAt: at },
+        });
+      }
+    }
+    const key = '00000000-0000-7000-8000-00000000ad12';
+    if (admin && camille && !(await prisma.financeAudit.findUnique({ where: { idempotencyKey: key } }))) {
+      const reason = "Commission prélevée deux fois sur le versement du 1er novembre : remboursement de l'écart.";
+      await prisma.$transaction([
+        prisma.balanceAdjustment.create({ data: { creatorId: camille.id, amountCents: 640, reason, adminId: admin.id } }),
+        prisma.financeAudit.create({ data: { actorId: admin.id, action: 'balance_adjusted', targetType: 'account', targetId: camille.id, amountCents: 640, reason, idempotencyKey: key } }),
+      ]);
+    }
+  }
+
   // DR-9: pre-active chapter/illustration Reaction fixtures — upsert on the model's own unique key
   // so reseeding never accumulates duplicates.
   for (const r of REACTIONS) {

@@ -132,7 +132,9 @@ export async function reconcile(
   const counts: Partial<Record<DriftKind, number>> = { event_unapplied: unapplied, payout_unsettled: unsettled };
   const drift = Object.fromEntries(DRIFT_KINDS.map((k) => [k, counts[k] ?? found[k].length])) as Record<DriftKind, number>;
   for (const k of DRIFT_KINDS) metrics?.setReconciliationDrift(k, drift[k]);
-  await deps.redis?.set(RECONCILIATION_KEY, JSON.stringify({ at: now.toISOString(), drift }), 'EX', 8 * 24 * 3600);
+  // AD-12: the ids found (up to 10 per kind) go with it, for the admin « Transactions » view.
+  const ids = Object.fromEntries(DRIFT_KINDS.filter((k) => found[k].length).map((k) => [k, found[k].slice(0, 10)]));
+  await deps.redis?.set(RECONCILIATION_KEY, JSON.stringify({ at: now.toISOString(), drift, ids }), 'EX', 8 * 24 * 3600);
   const day = from.toISOString().slice(0, 10);
   if (DRIFT_KINDS.some((k) => drift[k] > 0)) {
     // Provider and ledger ids only (RGPD): enough to open each case at the provider and in the database.

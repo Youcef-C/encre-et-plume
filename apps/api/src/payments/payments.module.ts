@@ -27,6 +27,8 @@ import { PayoutsService } from './payouts.service';
 import { PayoutsController } from './payouts.controller';
 import { RefundsService } from './refunds.service';
 import { MyPaymentsController } from './my-payments.controller';
+import { AdminFinanceService } from './admin-finance.service';
+import { AdminFinanceController } from './admin-finance.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
 import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB } from './payouts';
@@ -40,7 +42,8 @@ import type { PaymentProvider } from './payment-provider';
  * MR-4 subscriptions management (« Mes abonnements », the owner's roster); MR-5 the « Revenus » read-side; MR-6 « Versements »
  * (payouts: the transfer is the `payouts` worker's, queue/processors/payouts.processor.ts); MR-7 « Mes paiements » (receipts,
  * refund requests; a refund is the `payouts` worker's `refund` job, payments/refunds.ts). The money write itself is the
- * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
+ * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts). AD-12 « Finances »: the admin's
+ * financial administration over all of it (admin-finance.controller.ts).
  * QueueService comes from the @Global QueueModule.
  */
 @Module({
@@ -61,6 +64,7 @@ import type { PaymentProvider } from './payment-provider';
     RevenueController,
     PayoutsController,
     MyPaymentsController,
+    AdminFinanceController, // AD-12 « Finances » (admin only)
   ],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
@@ -73,6 +77,7 @@ import type { PaymentProvider } from './payment-provider';
     RevenueService, // MR-5 « Revenus » read-side
     PayoutsService, // MR-6 « Versements »
     RefundsService, // MR-7 « Mes paiements » (receipts, refund requests) + AD-12's refund seam
+    AdminFinanceService, // AD-12
     PrismaService,
     RedisService,
     SessionGuard,

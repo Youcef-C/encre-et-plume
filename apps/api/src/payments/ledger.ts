@@ -162,7 +162,7 @@ export interface EventHints {
  * - a one-off checkout (MR-3 donation): paid → the donation, its Earning and its Payment; expired / failed → failed.
  * - `account.updated` (MR-6, a payout account): its method is verified when the provider can pay it.
  * - `refund.*` (MR-7): a refund the provider made (ours, or one from its dashboard) settles; `charge.dispute.*`: the
- *   disputed amount is held, then released (won) or kept as a refund (lost).
+ *   disputed amount is held, then released (won) or kept as a refund (lost); every one of them moves its AD-12 worklist row.
  * Everything else is acknowledged and ignored. User-initiated changes (cancel, resume, tier) are written
  * by the API once the provider confirmed them, so `customer.subscription.updated` is not mirrored: no
  * other writer exists (drift is MR-6's reconciliation).
@@ -660,7 +660,33 @@ interface DisputeObject {
   id: string;
   amount: number;
   status?: string;
+  reason?: string | null;
   payment_intent?: string | { id: string } | null;
+  evidence_details?: { due_by?: number | null } | null;
+}
+
+/** AD-12: the provider's dispute status, as the staff's worklist reads it (won and lost are final). */
+const DISPUTE_STATUS: Record<string, 'received' | 'evidence_required' | 'won' | 'lost'> = {
+  warning_needs_response: 'evidence_required',
+  needs_response: 'evidence_required',
+  warning_under_review: 'received',
+  under_review: 'received',
+  warning_closed: 'won',
+  won: 'won',
+  lost: 'lost',
+};
+
+/**
+ * AD-12: the dispute's worklist row, created by its first event and moved by every later one, never out of a final
+ * state (events arrive in any order: a late « updated » never reopens a lost dispute). Not money: the hold is.
+ */
+async function trackDispute(tx: Tx, d: DisputeObject, paymentId: string, at: Date): Promise<void> {
+  const status = DISPUTE_STATUS[d.status ?? ''] ?? 'received';
+  const final = status === 'won' || status === 'lost';
+  const dueBy = d.evidence_details?.due_by ? new Date(d.evidence_details.due_by * 1000) : null;
+  const data = { status, amountCents: d.amount, reason: d.reason ?? null, ...(dueBy && { dueBy }), resolvedAt: final ? at : null };
+  const { count } = await tx.dispute.createMany({ data: [{ paymentId, pspDisputeId: d.id, createdAt: at, ...data }], skipDuplicates: true });
+  if (!count) await tx.dispute.updateMany({ where: { pspDisputeId: d.id, status: { notIn: ['won', 'lost'] } }, data });
 }
 
 /**
@@ -687,7 +713,6 @@ async function paymentOf(tx: Tx, paymentIntent: string | { id: string } | null |
  * « created » finds its hold and adds nothing.
  */
 async function applyDisputeEvent(tx: Tx, event: ProviderEvent, hints: EventHints): Promise<Notice[]> {
-  if (event.type !== 'charge.dispute.created' && event.type !== 'charge.dispute.closed') return [];
   const d = event.data.object as unknown as DisputeObject;
   const payment = await paymentOf(tx, d.payment_intent, hints);
   if (!payment?.earningId) {
@@ -695,6 +720,8 @@ async function applyDisputeEvent(tx: Tx, event: ProviderEvent, hints: EventHints
     return [];
   }
   const at = new Date(event.created * 1000);
+  await trackDispute(tx, d, payment.id, at);
+  if (event.type !== 'charge.dispute.created' && event.type !== 'charge.dispute.closed') return [];
   const holdOnce = async () => {
     const existing = await tx.earning.findUnique({ where: { providerRef: d.id }, select: { amountCents: true } });
     if (existing) return -existing.amountCents;

@@ -707,6 +707,22 @@ describe('SubscriptionsService', () => {
         expect(item).toMatchObject({ status: 'cancelled', currentPeriodEnd: ACTIVE.currentPeriodEnd.toISOString() });
       });
 
+      it('AD-12: an admin cancels on the supporter\'s behalf: the same provider cancel, its audit row in the cancel\'s transaction, never logged as the supporter; twice is a 409', async () => {
+        const { service, prisma, provider, actionLog } = makeDeps();
+        const audit = { create: jest.fn().mockResolvedValue({}) };
+        const tx = { subscription: prisma.subscription, financeAudit: audit };
+        Object.assign(prisma, { $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)) });
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce({ ...ACTIVE, status: 'cancelled', cancelledAt: new Date() });
+        await service.cancel('acc-fan', 'sub-1', { adminId: 'acc-admin', reason: "Perte d'accès au compte", idempotencyKey: 'k-1' });
+        expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: true });
+        expect(audit.create).toHaveBeenCalledWith({
+          data: { actorId: 'acc-admin', action: 'subscription_cancelled_by_staff', targetType: 'subscription', targetId: 'sub-1', reason: "Perte d'accès au compte", idempotencyKey: 'k-1', amountCents: null },
+        });
+        expect(actionLog.record).not.toHaveBeenCalled();
+        prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, status: 'cancelled', cancelledAt: new Date() });
+        await expect(service.cancel('acc-fan', 'sub-1', { adminId: 'acc-admin', reason: 'Encore', idempotencyKey: 'k-2' })).rejects.toBeInstanceOf(ConflictException);
+      });
+
       it('a failing (past_due) one ends now: nothing paid is left to run, and the provider stops retrying the card', async () => {
         const { service, prisma, provider } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValue({ ...ACTIVE, status: 'past_due' });

@@ -238,6 +238,11 @@ model Account {
   refundRequests             RefundRequest[] @relation("RefundRequester") // MR-7: its own requests
   refundDecisions            RefundRequest[] @relation("RefundDecider") // AD-12: staff decisions (nulled on erasure)
   refundsIssued              Refund[] // AD-12: refunds a staff member started (nulled on erasure)
+  balanceAdjustments         BalanceAdjustment[] @relation("BalanceAdjusted") // AD-12: corrections of its creator balance
+  balanceAdjustmentsMade     BalanceAdjustment[] @relation("BalanceAdjuster") // AD-12: the admin's
+  payoutFreeze               PayoutFreeze?       @relation("PayoutFrozen") // AD-12: its payouts are frozen while it exists
+  payoutFreezesMade          PayoutFreeze[]      @relation("PayoutFreezer")
+  financeActions             FinanceAudit[] // AD-12: the admin's financial actions (mirrored into UserActionLog)
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -2047,8 +2052,10 @@ model PayoutItem {
   id          String  @id @default(uuid(7)) @db.Uuid
   payoutId    String  @db.Uuid
   payout      Payout  @relation(fields: [payoutId], references: [id], onDelete: Cascade)
-  earningId   String  @db.Uuid
-  earning     Earning @relation(fields: [earningId], references: [id])
+  earningId   String? @db.Uuid // an earning's share, or (AD-12) a balance adjustment: exactly one (CHECK in SQL)
+  earning     Earning? @relation(fields: [earningId], references: [id], onDelete: Restrict)
+  adjustmentId String? @unique @db.Uuid // AD-12: an adjustment is its creator's alone, paid once
+  adjustment  BalanceAdjustment? @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
   accountId   String  @db.Uuid // the payee (= the payout's creator): one share of an earning per payee, paid once
   amountCents Int
 
@@ -2102,6 +2109,7 @@ model Payment {
   createdAt        DateTime        @default(now())
   refundRequests   RefundRequest[]
   refunds          Refund[]
+  disputes         Dispute[] // AD-12
 
   @@index([payerId, createdAt])
   @@index([paymentIntentRef])
@@ -2163,6 +2171,75 @@ model Refund {
   @@index([requestId])
   @@index([actorId])
   @@index([status, createdAt])
+}
+
+// ── AD-12 « Finances »: the admin's financial administration ─────────────────────────────────────────
+// A chargeback on one of our payments, the staff's worklist (« Litiges »). Created and moved by the `charge.dispute.*`
+// events (ledger.ts); its money is the hold, release or lost refund the ledger already writes (never this row).
+model Dispute {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  paymentId    String    @db.Uuid
+  payment      Payment   @relation(fields: [paymentId], references: [id])
+  pspDisputeId String    @unique // the provider's dispute id (= the hold Earning's providerRef)
+  status       String // received | evidence_required | won | lost (CHECK in SQL)
+  amountCents  Int // disputed
+  reason       String? // the provider's reason code (fraudulent, duplicate...)
+  dueBy        DateTime? // evidence due by
+  resolvedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+}
+
+// A manual correction of a creator's balance (± cents, never 0), append-only: a correction is a new entry. Counted by
+// MR-6 unpaidShares at once, paid out once (PayoutItem.adjustmentId).
+model BalanceAdjustment {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  creatorId   String       @db.Uuid
+  creator     Account      @relation("BalanceAdjusted", fields: [creatorId], references: [id])
+  amountCents Int
+  reason      String
+  adminId     String       @db.Uuid
+  admin       Account      @relation("BalanceAdjuster", fields: [adminId], references: [id])
+  createdAt   DateTime     @default(now())
+  payoutItems PayoutItem[]
+
+  @@index([creatorId, createdAt])
+  @@index([adminId])
+  @@index([createdAt])
+}
+
+// A creator's payouts frozen by an admin: while the row exists no payout is made (withdraw, the monthly run); earnings
+// keep accruing. Lifting it deletes the row; the history is FinanceAudit's (payout_frozen / payout_unfrozen).
+model PayoutFreeze {
+  accountId  String   @id @db.Uuid
+  account    Account  @relation("PayoutFrozen", fields: [accountId], references: [id])
+  reason     String
+  frozenById String   @db.Uuid
+  frozenBy   Account  @relation("PayoutFreezer", fields: [frozenById], references: [id])
+  frozenAt   DateTime @default(now())
+
+  @@index([frozenById])
+}
+
+// Every admin financial action, append-only, written in the same transaction as the change it records (its
+// idempotency key: a replay finds it), and mirrored into UserActionLog by a trigger (AD-10, keep its column names).
+model FinanceAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id             String   @id @default(uuid(7)) @db.Uuid
+  actorId        String   @db.Uuid
+  actor          Account  @relation(fields: [actorId], references: [id])
+  action         String // AdminFinanceAction (packages/shared admin-finance.ts)
+  targetType     String // payment | account | dispute | subscription
+  targetId       String   @db.Uuid
+  amountCents    Int?
+  reason         String
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId])
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───

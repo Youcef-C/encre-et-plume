@@ -1,6 +1,7 @@
-import { BadGatewayException, BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
+  PAYOUTS_FROZEN_MESSAGE,
   PAYOUT_MIN_CENTS,
   isValidIban,
   maskIban,
@@ -45,14 +46,17 @@ export class PayoutsService {
 
   /** GET /payouts/balance */
   async balance(me: string): Promise<PayoutBalance> {
-    const [shares, method, inFlight] = await Promise.all([
+    const [shares, method, inFlight, frozen] = await Promise.all([
       unpaidShares(this.prisma, me),
       this.prisma.payoutMethod.findUnique({ where: { accountId: me }, select: { verified: true } }),
       this.prisma.payout.count({ where: { creatorId: me, status: 'processing' } }),
+      this.prisma.payoutFreeze.count({ where: { accountId: me } }),
     ]);
     const before = payoutAvailableBefore();
-    const cents = shares.filter((s) => s.earnedAt < before).reduce((sum, s) => sum + s.cents, 0);
-    const pending = shares.filter((s) => s.earnedAt >= before).reduce((sum, s) => sum + s.cents, 0);
+    // AD-12: an adjustment is available at once (unpaidShares).
+    const available = (s: { earnedAt: Date; adjustmentId: string | null }) => !!s.adjustmentId || s.earnedAt < before;
+    const cents = shares.filter(available).reduce((sum, s) => sum + s.cents, 0);
+    const pending = shares.filter((s) => !available(s)).reduce((sum, s) => sum + s.cents, 0);
     return {
       availableCents: cents,
       pendingCents: pending,
@@ -62,7 +66,7 @@ export class PayoutsService {
       breakdown: payoutBreakdown(cents),
       minimumCents: PAYOUT_MIN_CENTS,
       // « En attente » is the reason only when the money waiting will bring the balance to the minimum.
-      blocked: !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
+      blocked: frozen ? 'frozen' : !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
     };
   }
 
@@ -87,6 +91,8 @@ export class PayoutsService {
    * queued; a lost enqueue is picked up by the re-drive sweep.
    */
   async withdraw(me: string, amountCents: number): Promise<PayoutRow> {
+    // AD-12: the clear answer; createPayout refuses it again inside the transaction.
+    if (await this.prisma.payoutFreeze.count({ where: { accountId: me } })) throw new ForbiddenException(PAYOUTS_FROZEN_MESSAGE);
     const method = await this.prisma.payoutMethod.findUnique({ where: { accountId: me } });
     if (!method) throw new BadRequestException('Ajoutez un IBAN avant de retirer vos gains.');
     if (!method.verified) throw new BadRequestException('Votre méthode de versement est en cours de vérification.');

@@ -128,6 +128,7 @@ function makePrisma() {
       findUnique: jest.fn().mockResolvedValue(null),
       deleteMany: jest.fn((args: unknown) => { txCalls.push({ model: 'payoutMethod', op: 'deleteMany', args }); return Promise.resolve({ count: 0 }); }),
     },
+    payoutFreeze: { findUnique: jest.fn().mockResolvedValue(null), count: jest.fn().mockResolvedValue(0) }, // AD-12
     payout: {
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn((args: { data: Record<string, unknown> }) => { txCalls.push({ model: 'payout', op: 'create', args }); return Promise.resolve({ id: 'po-final', ...args.data }); }),
@@ -807,6 +808,15 @@ describe('AccountErasureProcessor', () => {
       await run();
       expect(payoutModel().create).not.toHaveBeenCalled();
       expect(callsOn('payoutMethod')).toHaveLength(3);
+    });
+
+    it('AD-12: payouts frozen by an admin: no final payout (the money stays owed to the tombstone, for the staff), and the erasure still completes', async () => {
+      owed();
+      methodModel().findUnique.mockResolvedValue({ accountId: ACCOUNT_ID, verified: true, providerRef: 'acct_1', ibanLast4: '0189' });
+      (prisma._tx as unknown as { payoutFreeze: { count: jest.Mock } }).payoutFreeze.count.mockResolvedValue(1);
+      await run();
+      expect(payoutModel().create).not.toHaveBeenCalled();
+      expect(callsOn('payoutMethod')).toEqual([{ model: 'payoutMethod', op: 'deleteMany', args: { where: { accountId: ACCOUNT_ID } } }]);
     });
 
     it('its payouts in flight are queued AFTER commit, keyed by the payout (a retry on the tombstone re-queues the same key)', async () => {

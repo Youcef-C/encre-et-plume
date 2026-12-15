@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary, PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse } from '@encre-et-plume/shared';
-import { payoutBreakdown, payoutPeriodLabel } from '@encre-et-plume/shared';
+import { PAYOUTS_FROZEN_MESSAGE, payoutBreakdown, payoutPeriodLabel } from '@encre-et-plume/shared';
 
 const { session } = vi.hoisted(() => ({ session: { account: null as AccountSummary | null, loading: false } }));
 vi.mock('next/link', () => ({
@@ -153,6 +153,14 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(withdraw).toBeDisabled();
     expect(withdraw).toHaveAccessibleDescription('Ajoutez un IBAN pour retirer vos gains.');
     expect(within(screen.getByRole('region', { name: 'Méthode de versement' })).getByRole('button', { name: 'Ajouter un IBAN' })).toBeInTheDocument();
+  });
+
+  it('AD-12: payouts frozen by the staff: disabled, sending the creator to the support (the motif stays the staff\'s)', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ blocked: 'frozen' }));
+    render(<VersementsClient />);
+    const withdraw = await screen.findByRole('button', { name: 'Retirer maintenant' });
+    expect(withdraw).toBeDisabled();
+    expect(withdraw).toHaveAccessibleDescription(PAYOUTS_FROZEN_MESSAGE);
   });
 
   it('only « en attente » money: disabled, saying when it becomes available', async () => {

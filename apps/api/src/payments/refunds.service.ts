@@ -18,6 +18,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../email/email.service';
 import { ActionLogService } from '../action-log/action-log.service';
 import { enqueueRefund, eurosLabel, openRefund } from './refunds';
+import { recordFinanceAudit } from './finance-audit';
 import { creditNoteFileName, creditNotePdf, frenchDate, receiptFileName, receiptPdf, recipientsOf } from './receipts';
 
 const PAGE = 20;
@@ -136,11 +137,13 @@ export class RefundsService {
    * AD-12's seam: the staff's decision on a pending request. Approved: the refund is opened in the same transaction
    * (the remainder unless an amount is given, capped server-side) and queued after commit. Refused: the motif is required
    * and sent to the payer. The caller enforces the admin role. Returns the refund opened (null on a refusal).
+   * `idempotencyKey` (AD-12): the decision's audit row, in the same transaction (a second one with the key rolls back).
    */
   async decide(
     requestId: string,
     staffId: string,
     d: { approve: true; amountCents?: number; note?: string } | { approve: false; note: string },
+    idempotencyKey?: string,
   ): Promise<Refund | null> {
     const note = d.note?.trim() || null;
     if (!d.approve && !note) throw new BadRequestException('Le motif du refus est obligatoire.');
@@ -154,6 +157,17 @@ export class RefundsService {
         data: { status: d.approve ? 'approved' : 'denied', decidedById: staffId, decidedAt: new Date(), decisionNote: note },
       });
       const opened = d.approve ? await openRefund(tx, request.paymentId, { amountCents: d.amountCents, reason: 'request', requestId, actorId: staffId }) : null;
+      if (idempotencyKey) {
+        await recordFinanceAudit(tx, {
+          actorId: staffId,
+          action: d.approve ? 'refund_request_approved' : 'refund_request_denied',
+          targetType: 'payment',
+          targetId: request.paymentId,
+          amountCents: opened?.amountCents,
+          reason: note ?? 'Demande acceptée',
+          idempotencyKey,
+        });
+      }
       return { refund: opened, paymentId: request.paymentId };
     });
     if (refund) await this.queued(refund);
@@ -166,10 +180,16 @@ export class RefundsService {
   }
 
   /** AD-12's seam: a refund the staff starts on any payment (motif required, sent to the payer). Same machinery. */
-  async refundPayment(paymentId: string, staffId: string, o: { amountCents?: number; note: string }): Promise<Refund> {
+  async refundPayment(paymentId: string, staffId: string, o: { amountCents?: number; note: string }, idempotencyKey?: string): Promise<Refund> {
     const note = o.note?.trim();
     if (!note) throw new BadRequestException('Le motif du remboursement est obligatoire.');
-    const refund = await this.prisma.$transaction((tx) => openRefund(tx, paymentId, { amountCents: o.amountCents, reason: 'admin', actorId: staffId }));
+    const refund = await this.prisma.$transaction(async (tx) => {
+      const opened = await openRefund(tx, paymentId, { amountCents: o.amountCents, reason: 'admin', actorId: staffId });
+      if (idempotencyKey) {
+        await recordFinanceAudit(tx, { actorId: staffId, action: 'refund_issued', targetType: 'payment', targetId: paymentId, amountCents: opened.amountCents, reason: note, idempotencyKey });
+      }
+      return opened;
+    });
     await this.queued(refund);
     await this.tell(paymentId, (when) => `Votre paiement du ${when} vous est remboursé à hauteur de ${eurosLabel(refund.amountCents)} : ${note}`);
     return refund;

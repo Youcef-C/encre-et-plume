@@ -50,6 +50,7 @@ export * from './subscriptions.js'; // MR-1
 export * from './revenue.js'; // MR-5
 export * from './payouts.js'; // MR-6
 export * from './payments.js'; // MR-7
+export * from './admin-finance.js';
 export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';

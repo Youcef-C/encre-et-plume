@@ -36,10 +36,14 @@ export function payoutBreakdown(grossCents: number): PayoutBreakdown {
 }
 
 /**
- * Why « Retirer maintenant » is disabled: no IBAN, not verified yet, a payout already in flight, under the minimum
- * until money « en attente » becomes available (it will reach the minimum), or under the minimum (even with it).
+ * Why « Retirer maintenant » is disabled: the payouts are frozen by an admin (AD-12), no IBAN, not verified yet, a payout
+ * already in flight, under the minimum until money « en attente » becomes available (it will reach the minimum), or under
+ * the minimum (even with it).
  */
-export type PayoutBlock = 'no_method' | 'unverified' | 'in_flight' | 'pending' | 'below_minimum';
+export type PayoutBlock = 'frozen' | 'no_method' | 'unverified' | 'in_flight' | 'pending' | 'below_minimum';
+
+/** AD-12: what a creator whose payouts are frozen reads (the motif stays the staff's). */
+export const PAYOUTS_FROZEN_MESSAGE = "Vos versements sont suspendus par l'équipe Encre & Plume : écrivez à l'assistance pour en savoir plus.";
 
 /** GET /payouts/balance */
 export interface PayoutBalance {

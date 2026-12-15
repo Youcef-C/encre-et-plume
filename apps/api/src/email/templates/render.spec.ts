@@ -209,6 +209,16 @@ describe('renderEmail — MR-7 receipts and refunds', () => {
     expect(renderEmail('payment_receipt', base).text).not.toContain('rétractation'); // a gift asks for nothing
   });
 
+  it('AD-12 finance_notice: an admin change to the person\'s money (payouts frozen, a balance adjusted, a support cancelled), mandatory', () => {
+    const notice = "Votre solde de versements a été ajusté de +7,50 € par l'équipe Encre & Plume : écart de rapprochement.";
+    const { subject, text, html } = renderEmail('finance_notice', { displayName: 'Léa', notice });
+    expect(subject).toBe('Un changement sur votre argent | Encre & Plume');
+    expect(text).toContain(notice);
+    expect(text).toContain('« Revenus »');
+    expect(html).not.toContain('Se désabonner');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
   it('refund_update: the notice, mandatory, without em dash or point médian', () => {
     const notice = 'Votre demande de remboursement de 5,00 € est acceptée : le remboursement est en cours.';
     const { subject, text } = renderEmail('refund_update', { displayName: 'Léa', notice });

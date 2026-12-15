@@ -1,6 +1,6 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma, type Payout, type PrismaClient } from '@prisma/client';
-import { PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
+import { PAYOUTS_FROZEN_MESSAGE, PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
 import type { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 import { enqueueRefund } from './refunds';
@@ -15,7 +15,10 @@ export const MONEY_REDRIVE_JOB = 'money-redrive';
 export const RECONCILE_JOB = 'reconcile';
 
 export interface UnpaidShare {
-  earningId: string;
+  /** The earning whose share this is; null for a balance adjustment. */
+  earningId: string | null;
+  /** AD-12: a manual correction of my balance (available at once, whatever its date). */
+  adjustmentId: string | null;
   cents: number;
   earnedAt: Date;
 }
@@ -33,6 +36,8 @@ export interface UnpaidShare {
  * cancels each share to the cent. It counts as of its ORIGINAL earning's date: a refund of a share still « en attente »
  * cancels it there, one of a share already available or paid out is due at once (deducted from my next payout, never
  * outrun by a withdrawal).
+ * AD-12: plus every balance adjustment of mine not paid out yet (± cents, dated when made), available at once: the
+ * 7-day wait is the provider's card availability, which an admin's correction does not have (`before` skips them).
  * ponytail: re-reads every earning of mine each time (anti-join on PayoutItem); a settled-through watermark
  * per account if a creator ever holds hundreds of thousands.
  */
@@ -65,13 +70,19 @@ export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<
     ), ranked AS (
       SELECT *, abs(amt) - SUM(base) OVER (PARTITION BY id, k) AS leftover, ROW_NUMBER() OVER (PARTITION BY id, k ORDER BY rem DESC, acc COLLATE "C") AS rk
       FROM part
+    ), mine AS (
+      SELECT id AS "earningId", NULL::uuid AS "adjustmentId", "earnedAt", SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
+      FROM ranked
+      WHERE acc = ${accountId}
+      GROUP BY id, "earnedAt"
+      HAVING SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)) <> 0
+      UNION ALL
+      SELECT NULL::uuid, a.id, a."createdAt", a."amountCents"
+      FROM "BalanceAdjustment" a
+      WHERE a."creatorId" = ${accountId}::uuid
+        AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."adjustmentId" = a.id)
     )
-    SELECT id AS "earningId", "earnedAt", SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
-    FROM ranked
-    WHERE acc = ${accountId}
-    GROUP BY id, "earnedAt"
-    HAVING SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)) <> 0
-    ORDER BY "earnedAt", id`;
+    SELECT * FROM mine ORDER BY "earnedAt", COALESCE("earningId", "adjustmentId")`;
 }
 
 /**
@@ -79,13 +90,14 @@ export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<
  * items (an earning's share is paid once: unique per earning and payee), and only one payout may be in
  * flight per creator (partial unique index): a concurrent one fails here with a 409 and rolls back.
  * `expectCents`: the gross the person confirmed must still be the balance. Null under the minimum.
- * The seam AD-12 hangs an admin payout freeze on.
+ * AD-12: no payout while an admin froze them (403); the shares keep accruing.
  */
 export async function createPayout(
   tx: Tx,
   accountId: string,
   opts: { before?: Date; expectCents?: number; destinationRef: string | null },
 ): Promise<Payout | null> {
+  if (await tx.payoutFreeze.findUnique({ where: { accountId }, select: { accountId: true } })) throw new ForbiddenException(PAYOUTS_FROZEN_MESSAGE);
   const shares = await unpaidShares(tx, accountId, opts.before);
   const gross = shares.reduce((sum, s) => sum + s.cents, 0);
   if (opts.expectCents !== undefined && gross !== opts.expectCents) throw new ConflictException('Votre solde a changé : vérifiez le nouveau montant.');
@@ -100,7 +112,9 @@ export async function createPayout(
         destinationRef: opts.destinationRef,
       },
     });
-    await tx.payoutItem.createMany({ data: shares.map((s) => ({ payoutId: payout.id, earningId: s.earningId, accountId, amountCents: s.cents })) });
+    await tx.payoutItem.createMany({
+      data: shares.map((s) => ({ payoutId: payout.id, earningId: s.earningId, adjustmentId: s.adjustmentId, accountId, amountCents: s.cents })),
+    });
     return payout;
   } catch (e) {
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') throw inFlight();
@@ -219,8 +233,8 @@ export async function redriveMoney(
 
 /**
  * The automatic payout (the 1st of each month): every verified method's unpaid shares earned BEFORE the month
- * began (this month's wait for the next run), settled and queued like a withdrawal. Under the minimum, or with a
- * payout in flight, it waits. Idempotent by the data: run twice, the second finds nothing unpaid.
+ * began (this month's wait for the next run), settled and queued like a withdrawal. Under the minimum, with a
+ * payout in flight, or frozen by an admin (AD-12), it waits. Idempotent by the data: run twice, the second finds nothing unpaid.
  * @returns how many payouts it made.
  */
 export async function runScheduledPayouts(
@@ -236,7 +250,7 @@ export async function runScheduledPayouts(
   return sweepPaged(
     (cursor) =>
       prisma.payoutMethod.findMany({
-        where: { ...where, verified: true, ...afterCursor(cursor) },
+        where: { ...where, verified: true, account: { payoutFreeze: null }, ...afterCursor(cursor) },
         select: { id: true, accountId: true, providerRef: true },
         orderBy: { id: 'asc' },
         take: SWEEP_PAGE,
@@ -247,7 +261,7 @@ export async function runScheduledPayouts(
         const payout = await prisma
           .$transaction((tx) => createPayout(tx, m.accountId, { before, destinationRef: m.providerRef }))
           .catch((e: unknown) => {
-            if (e instanceof ConflictException) return null; // one in flight already: the next run
+            if (e instanceof ConflictException || e instanceof ForbiddenException) return null; // one in flight, or frozen since the read: the next run
             throw e;
           });
         if (!payout) continue;
