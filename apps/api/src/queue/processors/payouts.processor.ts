@@ -8,7 +8,8 @@ import { QueueService } from '../queue.service';
 import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
 import { SWEEP_PAGE } from '../../maintenance/sweep';
-import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, enqueuePayout, failPayout, runScheduledPayouts } from '../../payments/payouts';
+import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, enqueuePayout, failPayout, runScheduledPayouts } from '../../payments/payouts';
+import { reconcile } from '../../payments/reconciliation';
 
 /** One payout's provider calls (list + create transfer: 2 x 2 attempts x 15 s) and the database, with room. */
 const PAYOUT_MUTEX_S = 120;
@@ -29,6 +30,8 @@ const REDRIVE_BUCKET_MS = 60 * 60_000;
  *   re-queueing the same key is a silent no-op; this re-queues the payment events still unapplied and the
  *   payouts still in flight with a FRESH id (key + hour). The money writes stay idempotent through the
  *   database (the event claim on processedAt; the payout's status guard and the provider's key).
+ * - `reconcile` (daily): the ledger against the provider's own record (payments/reconciliation.ts); it
+ *   alerts, it never corrects money.
  */
 @Injectable()
 export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
@@ -46,6 +49,10 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
   async process(data: { payoutId?: string }, job: Job): Promise<void> {
     if (job?.name === PAYOUT_RUN_JOB) return this.runScheduled();
     if (job?.name === MONEY_REDRIVE_JOB) return this.redrive();
+    if (job?.name === RECONCILE_JOB) {
+      await reconcile(this.prisma, this.provider, this.metrics);
+      return;
+    }
     if (job?.name === PAYOUT_JOB && data.payoutId) return this.pay(data.payoutId);
   }
 

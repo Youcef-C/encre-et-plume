@@ -38,6 +38,14 @@ describe('MetricsService', () => {
     expect(text).toMatch(/signups_total \d/);
   });
 
+  it('MR-6: setReconciliationDrift sets payments_reconciliation_drift per kind (the alert reads > 0)', async () => {
+    metrics.setReconciliationDrift('earning_missing', 3);
+    metrics.setReconciliationDrift('payout_unknown', 0);
+    const text = await metrics.expose();
+    expect(text).toContain('payments_reconciliation_drift{kind="earning_missing"} 3');
+    expect(text).toContain('payments_reconciliation_drift{kind="payout_unknown"} 0');
+  });
+
   it('setDbUp/setRedisUp reflect in db_up and redis_up gauges', async () => {
     metrics.setDbUp(true);
     metrics.setRedisUp(false);

@@ -24,6 +24,7 @@ export class MetricsService {
   private readonly redisUp: Gauge;
   private readonly signupsTotal: Counter;
   readonly paymentsTotal: Counter; // declared; MR wires status='succeeded'|'failed'
+  private readonly reconciliationDrift: Gauge;
   private readonly emailSentTotal: Counter;
   private readonly emailFailedTotal: Counter;
 
@@ -107,6 +108,14 @@ export class MetricsService {
       registers: [this.register],
     });
 
+    // MR-6: the daily reconciliation's findings, per kind (0 = the ledger matches the provider).
+    this.reconciliationDrift = new Gauge({
+      name: 'payments_reconciliation_drift',
+      help: 'Ledger vs provider mismatches found by the last daily reconciliation, by kind',
+      labelNames: ['kind'],
+      registers: [this.register],
+    });
+
     // F-16: e-mail delivery counters
     this.emailSentTotal = new Counter({
       name: 'email_sent_total',
@@ -151,6 +160,10 @@ export class MetricsService {
 
   incPayment(status: string): void {
     this.paymentsTotal.inc({ status });
+  }
+
+  setReconciliationDrift(kind: string, count: number): void {
+    this.reconciliationDrift.set({ kind }, count);
   }
 
   incEmailSent(template: string): void {

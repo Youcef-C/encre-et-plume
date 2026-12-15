@@ -29,6 +29,7 @@ Operational health signals for Encre & Plume. Dashboards and alerts live in exte
 | `redis_up` | — | 1 = Redis reachable, 0 = down |
 | `signups_total` | — | Business counter: user signups |
 | `payments_total` | `status` | Business counter: declared, wired by MR epic |
+| `payments_reconciliation_drift` | `kind` | MR-6: mismatches the last daily reconciliation found (ledger vs provider): `earning_missing`, `earning_amount`, `payout_missing`, `payout_amount`, `payout_unknown`, `event_unapplied` |
 
 ---
 
@@ -41,6 +42,7 @@ Alert rules live in Grafana/hosted tooling. Wire these PromQL expressions to you
 | Error-rate spike | `http_requests_total{status=~"5.."}` | `rate(http_requests_total{status=~"5.."}[5m]) > 0.05` | Check Sentry for traces; inspect recent deploys |
 | Elevated latency | `http_request_duration_seconds` | `histogram_quantile(0.95, rate(http_request_duration_seconds_bucket[5m])) > 2` | Profile slow routes; check DB query times |
 | Dead-letter queue growth | `jobs_dead_letter_total`, `queue_depth{state="failed"}` | `rate(jobs_dead_letter_total[10m]) > 0` | Inspect dead-letter queue via `GET /admin/queues/health`; check processor logs |
+| Money drift (MR-6) | `payments_reconciliation_drift` | `max(payments_reconciliation_drift) > 0` | Read the `Reconciliation` error log (provider and ledger ids); open each case at the provider; never patch money by hand without a second person |
 | Failed-payment/webhook backlog | `queue_depth{queue="stripe-events"}` | `queue_depth{queue="stripe-events",state="waiting"} > 100` | Check Stripe webhook logs; verify `STRIPE_WEBHOOK_SECRET` |
 | DB down | `db_up`, `/health/ready` 503 | `db_up == 0` | Check Postgres connection pool; verify `DATABASE_URL` |
 | Redis down | `redis_up`, `/health/ready` 503 | `redis_up == 0` | Check Redis; verify `REDIS_URL` |

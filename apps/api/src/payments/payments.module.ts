@@ -25,7 +25,7 @@ import { RevenueService } from './revenue.service';
 import { RevenueController } from './revenue.controller';
 import { PayoutsService } from './payouts.service';
 import { PayoutsController } from './payouts.controller';
-import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB } from './payouts';
+import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB } from './payouts';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
 import type { PaymentProvider } from './payment-provider';
@@ -77,6 +77,8 @@ export class PaymentsModule implements OnModuleInit {
       await this.queue.schedule('payouts', PAYOUT_RUN_JOB, {}, { pattern: '0 6 1 * *' });
       // The dead-letter re-drive: payment events and payouts a lost or exhausted job left behind.
       await this.queue.schedule('payouts', MONEY_REDRIVE_JOB, {}, { pattern: '*/10 * * * *' });
+      // The daily reconciliation of yesterday (UTC) against the provider: alerts, never corrects.
+      await this.queue.schedule('payouts', RECONCILE_JOB, {}, { pattern: '0 5 * * *' });
       if (this.provider.simulated) await this.queue.schedule('stripe-events', SUBSCRIPTION_RENEWAL_JOB, {}, { pattern: '*/5 * * * *' });
     } catch {
       // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy renewal on the
