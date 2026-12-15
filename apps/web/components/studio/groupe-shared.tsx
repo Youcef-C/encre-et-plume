@@ -177,10 +177,10 @@ export function PendingProposal({
       </div>
       {p.viewerCanAnswer && (
         <div style={{ display: 'flex', gap: 6 }}>
-          <button type="button" className="ep-btn-compact ep-btn-compact--primary" style={{ flex: 1 }} disabled={busy} onClick={() => onAnswer('accept')}>
+          <button type="button" className="ep-btn-compact ep-btn-compact--primary ep-groupe-act" style={{ flex: 1 }} disabled={busy} onClick={() => onAnswer('accept')}>
             Approuver
           </button>
-          <button type="button" className="ep-btn-compact ep-btn-compact--secondary" style={{ flex: 1 }} disabled={busy} onClick={() => onAnswer('refuse')}>
+          <button type="button" className="ep-btn-compact ep-btn-compact--secondary ep-groupe-act" style={{ flex: 1 }} disabled={busy} onClick={() => onAnswer('refuse')}>
             Refuser
           </button>
         </div>
@@ -290,7 +290,7 @@ export function SplitHistory({ slug, reloadKey }: { slug: string; reloadKey: num
         </ul>
       )}
       {next !== null && !error && (
-        <button type="button" className="ep-btn-compact ep-btn-compact--secondary" style={{ marginTop: 11 }} onClick={() => void more()}>
+        <button type="button" className="ep-btn-compact ep-btn-compact--secondary ep-groupe-act" style={{ marginTop: 11 }} onClick={() => void more()}>
           Voir plus
         </button>
       )}
