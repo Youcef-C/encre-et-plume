@@ -61,14 +61,14 @@ describe('SupprimerCompteModal', () => {
   });
 
   describe('owner 2026-12-15: an unpaid balance is told before the confirmation', () => {
-    it('says what is owed, that it can be withdrawn first, and that otherwise it is held 12 months then goes to the platform', async () => {
+    it('says what is owed, that it can be withdrawn first, and that otherwise it is held 6 months then goes to the platform', async () => {
       vi.mocked(api.getPayoutBalance).mockResolvedValue(balance(1240, 300));
       const { dialog } = await open();
       const notice = await within(dialog).findByRole('note');
       expect(notice).toHaveTextContent('Revenus non versés : 15,40 €.');
       expect(notice).toHaveTextContent('Retirez-les avant de supprimer votre compte');
       expect(within(notice).getByRole('link', { name: 'Revenus, onglet Versements' })).toHaveAttribute('href', '/revenus/versements');
-      expect(notice).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+      expect(notice).toHaveTextContent('reste dû pendant 6 mois, puis revient à la plateforme');
       expect(notice.textContent).not.toMatch(/—|·/);
     });
 
@@ -87,7 +87,7 @@ describe('SupprimerCompteModal', () => {
       const { dialog } = await open();
       const notice = await within(dialog).findByRole('note');
       expect(notice).toHaveTextContent('Si des revenus vous sont encore dus');
-      expect(notice).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+      expect(notice).toHaveTextContent('reste dû pendant 6 mois, puis revient à la plateforme');
     });
 
     it('a read that hangs gives up after 8 s: « Confirmer » comes back, with the rule stated', async () => {
@@ -104,7 +104,7 @@ describe('SupprimerCompteModal', () => {
           vi.advanceTimersByTime(BALANCE_READ_TIMEOUT_MS);
         });
         expect(BALANCE_READ_TIMEOUT_MS).toBe(8000);
-        expect(await screen.findByRole('note')).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+        expect(await screen.findByRole('note')).toHaveTextContent('reste dû pendant 6 mois, puis revient à la plateforme');
         expect(screen.getByRole('button', { name: /confirmer la suppression/i })).not.toBeDisabled();
       } finally {
         vi.useRealTimers();
