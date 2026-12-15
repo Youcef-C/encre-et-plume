@@ -253,6 +253,21 @@ export function renderAppealDecidedEmail(params: Record<string, string>): { subj
   };
 }
 
+export function renderSupportPageClosedEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre abonnement de soutien est arrêté | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      params['notice'] ?? '',
+      ``,
+      `Vous n'avez rien à faire. Vos autres soutiens sont dans « Mes abonnements ».`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -332,6 +347,9 @@ export function renderEmail(
       break;
     case 'appeal_decided': // AD-13
       raw = renderAppealDecidedEmail(params);
+      break;
+    case 'support_page_closed': // MR-6 × F-14
+      raw = renderSupportPageClosedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

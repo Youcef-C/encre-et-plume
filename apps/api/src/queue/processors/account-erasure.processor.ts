@@ -13,6 +13,7 @@ import { ProjectDeletionService } from '../../projects/project-deletion.service'
 import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
 import { createPayout, enqueuePayout } from '../../payments/payouts';
+import { EmailService } from '../../email/email.service';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -51,6 +52,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     private readonly deletion: ProjectDeletionService,
     private readonly queues: QueueService,
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
+    private readonly email: EmailService,
   ) {}
 
   async process(data: AccountErasureJob | SubscriptionCancelJob | CheckoutExpireJob, job: Job): Promise<void> {
@@ -383,18 +385,38 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
   /**
    * What the committed erasure decided, queued (never called inline: each job retries while the provider is
-   * down; each is keyed, so queueing twice is a no-op): one provider cancel per subscription it stopped, now
-   * rather than at the period end (nobody is left to use the access, or to earn), and its final payout.
+   * down; each is keyed, so queueing twice is a no-op): its final payout; one provider cancel per subscription
+   * it stopped, now rather than at the period end (nobody is left to use the access, or to earn); and, to each
+   * OTHER live person whose subscription it stopped, an in-app notice and the mandatory e-mail (MR-6): the page
+   * closed, no further charge. Sent once: keyed by the subscription.
    */
   private async afterCommit(accountId: string): Promise<void> {
     const payouts = await this.prisma.payout.findMany({ where: { creatorId: accountId, status: 'processing' }, select: { id: true } });
     for (const p of payouts) await enqueuePayout(this.queues, p.id);
     const stopped = await this.prisma.subscription.findMany({
-      where: { cancelledByErasure: accountId, providerRef: { not: null } },
-      select: { id: true, providerRef: true },
+      where: { cancelledByErasure: accountId },
+      select: {
+        id: true, providerRef: true, supporterId: true, scope: true, scopeId: true,
+        tier: { select: { priceCents: true } },
+        supporter: { select: { email: true, displayName: true, deletedAt: true } },
+      },
     });
+    const told = stopped.filter((s) => s.supporterId !== accountId && !s.supporter.deletedAt);
+    const titles = new Map(
+      (await this.prisma.work.findMany({ where: { id: { in: told.filter((s) => s.scope === 'project').map((s) => s.scopeId) } }, select: { id: true, title: true } })).map((w) => [w.id, w.title]),
+    );
     for (const sub of stopped) {
-      await this.queues.enqueue<SubscriptionCancelJob>('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef! }, { idempotencyKey: `erasure-cancel-${sub.id}`, ...RETRY });
+      if (sub.providerRef) {
+        await this.queues.enqueue<SubscriptionCancelJob>('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef }, { idempotencyKey: `erasure-cancel-${sub.id}`, ...RETRY });
+      }
+    }
+    for (const sub of told) {
+      const euros = (sub.tier.priceCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: sub.tier.priceCents % 100 ? 2 : 0 });
+      // The erased creator is never named: its page is « une page de soutien »; a work keeps its title.
+      const page = sub.scope === 'project' && titles.has(sub.scopeId) ? `La page de soutien de « ${titles.get(sub.scopeId)} »` : 'Une page de soutien que vous suiviez';
+      const notice = `${page} a fermé : votre abonnement de ${euros} € par mois est arrêté, aucun autre prélèvement ne sera effectué.`;
+      await this.queues.enqueue('notifications-fanout', 'support', { recipientId: sub.supporterId, type: 'support', refId: sub.id, message: notice }, { idempotencyKey: `erasure-notice-${sub.id}` });
+      await this.email.send('support_page_closed', sub.supporter.email, { displayName: sub.supporter.displayName, notice }, { idempotencyKey: `erasure-notice-mail-${sub.id}` });
     }
   }
 

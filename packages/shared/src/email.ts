@@ -21,7 +21,8 @@ export type EmailTemplateKey =
   | 'account_warned' // AD-13
   | 'account_suspended' // AD-13
   | 'sanction_lifted' // AD-13
-  | 'appeal_decided'; // AD-13
+  | 'appeal_decided' // AD-13
+  | 'support_page_closed'; // MR-6 × F-14: an erasure closed a page the person supported
 
 export interface EmailCatalogEntry {
   key: EmailTemplateKey;
@@ -49,6 +50,8 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   account_suspended: { key: 'account_suspended', group: 'moderation', mandatory: true }, // AD-13
   sanction_lifted: { key: 'sanction_lifted', group: 'moderation', mandatory: true }, // AD-13
   appeal_decided: { key: 'appeal_decided', group: 'moderation', mandatory: true }, // AD-13
+  // MR-6 × F-14: a subscription stopped by an erasure (money: the person must know no further charge comes).
+  support_page_closed: { key: 'support_page_closed', group: 'argent', mandatory: true },
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -133,6 +136,12 @@ export interface AppealDecidedEmailData {
   note: string;
 }
 
+/** MR-6 × F-14: `notice` is the in-app sentence (which page, the amount, no further charge). */
+export interface SupportPageClosedEmailData {
+  displayName: string;
+  notice: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -157,4 +166,5 @@ export type EmailDataByTemplate = {
   account_suspended: AccountSanctionEmailData; // AD-13
   sanction_lifted: SanctionLiftedEmailData; // AD-13
   appeal_decided: AppealDecidedEmailData; // AD-13
+  support_page_closed: SupportPageClosedEmailData; // MR-6 × F-14
 };

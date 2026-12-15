@@ -134,8 +134,9 @@ function makePrisma() {
     },
     // MR-4 seam: its open checkouts (before), the subscriptions the erasure marked (after commit).
     subscription: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
-    // MR-6: its payouts in flight, queued after commit.
+    // MR-6: its payouts in flight, queued after commit; the titles of the works whose page closed.
     payout: { findMany: jest.fn().mockResolvedValue([]) },
+    work: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
       await cb(tx);
@@ -164,6 +165,7 @@ describe('AccountErasureProcessor', () => {
   let deletion: ReturnType<typeof makeDeletion>;
   let queue: { enqueue: jest.Mock };
   let provider: { cancelSubscription: jest.Mock; expireCheckout: jest.Mock };
+  let email: { send: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrisma();
@@ -172,7 +174,8 @@ describe('AccountErasureProcessor', () => {
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
     provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined), expireCheckout: jest.fn().mockResolvedValue(undefined) };
 
-    processor = new AccountErasureProcessor(prisma as never, media as never, deletion as never, queue as never, provider as never);
+    email = { send: jest.fn().mockResolvedValue(undefined) };
+    processor = new AccountErasureProcessor(prisma as never, media as never, deletion as never, queue as never, provider as never, email as never);
   });
 
   it('has queue = "account-erasure"', () => {
@@ -502,9 +505,14 @@ describe('AccountErasureProcessor', () => {
       OR: [{ supporterId: ACCOUNT_ID }, { scope: 'profile', scopeId: ACCOUNT_ID }, { scope: 'project', scopeId: { in: works } }],
     });
     const enqueued = (name: string) => queue.enqueue.mock.calls.filter((c) => c[1] === name);
+    // Subscriptions the erased person itself paid (no notice to send: MR-6 tests that part below).
     const marked = (subs: { id: string; providerRef: string }[]) =>
       prisma.subscription.findMany.mockImplementation(({ where }: { where: Record<string, unknown> }) =>
-        Promise.resolve(where['cancelledByErasure'] ? subs : []),
+        Promise.resolve(
+          where['cancelledByErasure']
+            ? subs.map((sub) => ({ supporterId: ACCOUNT_ID, scope: 'profile', scopeId: 'acc-other', tier: { priceCents: 500 }, supporter: { email: 'yuki@test.com', displayName: 'Yuki', deletedAt: null }, ...sub }))
+            : [],
+        ),
       );
 
     it('inside the transaction: lock the works it is a live member of (and their credits), THEN decide who was the last live member', async () => {
@@ -547,7 +555,7 @@ describe('AccountErasureProcessor', () => {
     it('the PSP cancels are queued AFTER commit, from the marker, one per stopped subscription, keyed by its id', async () => {
       marked([{ id: 'sub-1', providerRef: 'sub_stripe_1' }]);
       await run();
-      expect(prisma.subscription.findMany).toHaveBeenCalledWith({ where: { cancelledByErasure: ACCOUNT_ID, providerRef: { not: null } }, select: { id: true, providerRef: true } });
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { cancelledByErasure: ACCOUNT_ID } }));
       expect(enqueued('subscription-cancel')).toEqual([
         ['account-erasure', 'subscription-cancel', { providerRef: 'sub_stripe_1' }, expect.objectContaining({ idempotencyKey: 'erasure-cancel-sub-1', attempts: expect.any(Number) })],
       ]);
@@ -761,6 +769,47 @@ describe('AccountErasureProcessor', () => {
       prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
       await run();
       expect(queue.enqueue.mock.calls.filter((c) => c[0] === 'payouts').map((c) => c[3].idempotencyKey)).toEqual(['payout-po-final']);
+    });
+  });
+
+  describe('MR-6 × F-14: the supporters whose subscription the erasure stopped are told, once', () => {
+    const marked = (subs: object[]) =>
+      prisma.subscription.findMany.mockImplementation(({ where }: { where: Record<string, unknown> }) => Promise.resolve(where['cancelledByErasure'] ? subs : []));
+    const SUPPORTER = { email: 'lea@test.com', displayName: 'Léa Martin', deletedAt: null };
+    const notices = () => queue.enqueue.mock.calls.filter((c) => c[0] === 'notifications-fanout');
+
+    it('an in-app notice and the mandatory e-mail, from the after-commit path, keyed by the subscription; never to the erased person itself', async () => {
+      marked([
+        { id: 'sub-page', providerRef: 'sub_1', supporterId: 'acc-lea', scope: 'profile', scopeId: ACCOUNT_ID, tier: { priceCents: 500 }, supporter: SUPPORTER },
+        { id: 'sub-work', providerRef: null, supporterId: 'acc-lea', scope: 'project', scopeId: 'w-solo', tier: { priceCents: 450 }, supporter: SUPPORTER },
+        { id: 'sub-mine', providerRef: 'sub_3', supporterId: ACCOUNT_ID, scope: 'profile', scopeId: 'acc-other', tier: { priceCents: 300 }, supporter: { ...SUPPORTER, displayName: 'Yuki Moreau' } },
+      ]);
+      prisma.work.findMany.mockResolvedValue([{ id: 'w-solo', title: 'Carnet seul' }]);
+      await run();
+      const page = 'Une page de soutien que vous suiviez a fermé : votre abonnement de 5 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      const work = 'La page de soutien de « Carnet seul » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      expect(notices()).toEqual([
+        ['notifications-fanout', 'support', { recipientId: 'acc-lea', type: 'support', refId: 'sub-page', message: page }, { idempotencyKey: 'erasure-notice-sub-page' }],
+        ['notifications-fanout', 'support', { recipientId: 'acc-lea', type: 'support', refId: 'sub-work', message: work }, { idempotencyKey: 'erasure-notice-sub-work' }],
+      ]);
+      expect(email.send.mock.calls).toEqual([
+        ['support_page_closed', 'lea@test.com', { displayName: 'Léa Martin', notice: page }, { idempotencyKey: 'erasure-notice-mail-sub-page' }],
+        ['support_page_closed', 'lea@test.com', { displayName: 'Léa Martin', notice: work }, { idempotencyKey: 'erasure-notice-mail-sub-work' }],
+      ]);
+      // The provider cancels still go only where there is a provider subscription.
+      expect(queue.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel').map((c) => c[3].idempotencyKey)).toEqual(['erasure-cancel-sub-page', 'erasure-cancel-sub-mine']);
+      expect(queue.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(prisma.$transaction.mock.invocationCallOrder[0]);
+    });
+
+    it('a retry on the tombstone sends them again under the SAME keys (a re-queue is a no-op); a deleted supporter gets none', async () => {
+      marked([
+        { id: 'sub-page', providerRef: null, supporterId: 'acc-lea', scope: 'profile', scopeId: ACCOUNT_ID, tier: { priceCents: 500 }, supporter: SUPPORTER },
+        { id: 'sub-gone', providerRef: null, supporterId: 'acc-gone', scope: 'profile', scopeId: ACCOUNT_ID, tier: { priceCents: 500 }, supporter: { ...SUPPORTER, deletedAt: new Date() } },
+      ]);
+      prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
+      await run();
+      expect(notices().map((c) => c[3].idempotencyKey)).toEqual(['erasure-notice-sub-page']);
+      expect(email.send.mock.calls.map((c) => c[3].idempotencyKey)).toEqual(['erasure-notice-mail-sub-page']);
     });
   });
 

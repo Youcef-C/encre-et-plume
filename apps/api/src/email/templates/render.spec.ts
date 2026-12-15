@@ -168,3 +168,15 @@ describe('renderEmail — AD-13 sanctions and appeals', () => {
     expect(renderEmail('sanction_lifted', { displayName: 'Aya', level: 'Avertissement', note: 'Erreur' }).text).toContain('Erreur');
   });
 });
+
+describe('renderEmail — MR-6 × F-14 support page closed', () => {
+  it('support_page_closed: the notice and « no further charge », mandatory, without em dash or point médian', () => {
+    const notice = 'Une page de soutien que vous suiviez a fermé : votre abonnement de 5 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+    const { subject, text, html } = renderEmail('support_page_closed', { displayName: 'Léa', notice });
+    expect(subject).toBe('Votre abonnement de soutien est arrêté | Encre & Plume');
+    expect(text).toContain('Bonjour Léa,');
+    expect(text).toContain(notice);
+    expect(html).toContain('aucun autre prélèvement');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+});

@@ -45,7 +45,8 @@ const s3 = { deleteObject: jest.fn().mockResolvedValue(undefined), presignGet: j
 let media: MediaService;
 let deletion: ProjectDeletionService;
 /** The erasure processor with the real media + CS-16 services, the given queue and the faked provider. */
-const eraserWith = (q: { enqueue: jest.Mock }) => new AccountErasureProcessor(prisma as never, media, deletion, q as never, provider as never);
+const email = { send: jest.fn().mockResolvedValue(undefined) };
+const eraserWith = (q: { enqueue: jest.Mock }) => new AccountErasureProcessor(prisma as never, media, deletion, q as never, provider as never, email as never);
 
 beforeAll(async () => {
   try {
@@ -563,6 +564,23 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
       });
     }
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.subW2 } })).toMatchObject({ status: 'active', cancelledAt: null, cancelledByErasure: null });
+  });
+
+  it('MR-6: the other person, whose subscriptions to my page and to W3 stopped, is told in-app and by e-mail, once each', async () => {
+    if (!dbAvailable) return;
+    const told = queue.enqueue.mock.calls.filter((c) => c[0] === 'notifications-fanout' && c[2].recipientId === ids.other);
+    expect(told.map((c) => c[3].idempotencyKey).sort()).toEqual([`erasure-notice-${ids.subPage}`, `erasure-notice-${ids.subW3}`].sort());
+    expect(told.map((c) => c[2].message)).toEqual(
+      expect.arrayContaining([
+        'Une page de soutien que vous suiviez a fermé : votre abonnement de 3 € par mois est arrêté, aucun autre prélèvement ne sera effectué.',
+        'La page de soutien de « Carnet seul » a fermé : votre abonnement de 6 € par mois est arrêté, aucun autre prélèvement ne sera effectué.',
+      ]),
+    );
+    const mails = email.send.mock.calls.filter((c) => c[1] === `rgpd-other-${tag}@example.test`);
+    expect(mails.map((c) => [c[0], c[3].idempotencyKey]).sort()).toEqual(
+      [['support_page_closed', `erasure-notice-mail-${ids.subPage}`], ['support_page_closed', `erasure-notice-mail-${ids.subW3}`]].sort(),
+    );
+    expect(email.send.mock.calls.filter((c) => c[1] === `rgpd-me-${tag}@example.test`)).toEqual([]); // never the erased person
   });
 
   it('MR-4 seam: a retry after commit (the account is a tombstone) queues the same cancels again, same keys', async () => {
