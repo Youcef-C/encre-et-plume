@@ -11,6 +11,7 @@ import { QueueService } from '../queue.service';
 import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-provider';
 import { ProjectDeletionService } from '../../projects/project-deletion.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
+import { redistributeShare, snapshotSplit } from '../../payments/ledger';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -237,9 +238,6 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.comment.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.review.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.roleChangeAudit.updateMany({ where: { changedBy: accountId }, data: { changedBy: null } });
-      // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
-      //   Rows where it is only the target (an admin's decision about it) are the admin's record: untouched.
-      await p.userActionLog.updateMany({ where: { actorId: accountId }, data: { actorId: null, ip: null, userAgent: null } });
       // AD-8: the article trail it acted in, same rule (its title snapshot is the article's, not personal data).
       await p.articleEvent.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       await p.editorVerificationRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
@@ -291,10 +289,25 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         // The durable mark: their provider cancels are queued from it after commit, and again on a retry.
         data: { status: 'cancelled', cancelledAt: new Date(), cancelledByErasure: accountId },
       });
+      // WorkCreator on the works that KEEP live members (ruling, MR-6) → RETIRED, never deleted (the credit
+      //   stays: droit de paternité, CPI L121-1); its share goes to the remaining live members pro rata, in a
+      //   new split version marked 'account_erased', so no future revenue accrues to the tombstone; the group's
+      //   append-only history records the departure and every share it moved. What was earned before keeps its
+      //   recorded version. Under the same locks as the decision above.
+      const retiring = await p.workCreator.findMany({
+        where: { accountId, retiredAt: null, workId: { notIn: orphaned.map((w) => w.workId) } },
+        select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true, work: { select: { project: { select: { id: true } } } } },
+      });
+      for (const row of retiring) await retireErasedMember(p, accountId, row);
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
       // ContractProposal / ContractEvent (PE-4) → KEEP untouched (see the checklist above).
+
+      // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
+      //   Rows where it is only the target (an admin's decision about it) are the admin's record: untouched.
+      //   Last of the steps: the group events above are mirrored into this log by a trigger, in its name.
+      await p.userActionLog.updateMany({ where: { actorId: accountId }, data: { actorId: null, ip: null, userAgent: null } });
 
       // RGPD follow-up part 2 (2026-12-14). Model → action → reason.
       // Sanction (AD-6) about it → KEEP whole: the moderation audit and the statement of reasons (DSA
@@ -396,4 +409,37 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       data: { status: 'cancelled', cancelledAt: new Date(), cancelledByErasure: sub.supporterId },
     });
   }
+}
+
+type Tx = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
+
+/**
+ * F-14 × CS-10 (ruling, MR-6): the erased member leaves a work that keeps live members. Its credit is retired
+ * like a CS-10 departure (rights and share zeroed, role and order kept); its percentage goes to the remaining
+ * live members pro rata (redistributeShare), versioned before and after (reason 'account_erased'); the group
+ * history gets its 'left' and each 'share_changed', in its name (the tombstone).
+ */
+async function retireErasedMember(
+  tx: Tx,
+  accountId: string,
+  row: { id: string; workId: string; groupRole: string; permissions: string[]; sharePct: number; work: { project: { id: string } | null } },
+): Promise<void> {
+  await snapshotSplit(tx, 'project', row.workId); // the split in force until now
+  const others = await tx.workCreator.findMany({
+    where: { workId: row.workId, retiredAt: null, accountId: { not: accountId }, account: { deletedAt: null } },
+    select: { id: true, accountId: true, sharePct: true },
+    orderBy: { accountId: 'asc' },
+  });
+  const next = redistributeShare(row.sharePct, others.map((o) => ({ accountId: o.accountId, pct: o.sharePct })));
+  await tx.workCreator.update({ where: { id: row.id }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } });
+  const moved = others.map((o, i) => ({ ...o, to: next[i].pct })).filter((o) => o.to !== o.sharePct);
+  for (const o of moved) await tx.workCreator.update({ where: { id: o.id }, data: { sharePct: o.to } });
+  await snapshotSplit(tx, 'project', row.workId, 'account_erased');
+  const at = { projectId: row.work.project?.id ?? null, workId: row.workId, actorId: accountId };
+  await tx.groupEvent.createMany({
+    data: [
+      { ...at, subjectId: accountId, kind: 'left', before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct }, after: { reason: 'account_erased' } },
+      ...moved.map((o) => ({ ...at, subjectId: o.accountId, kind: 'share_changed', before: { sharePct: o.sharePct }, after: { sharePct: o.to, reason: 'account_erased' } })),
+    ],
+  });
 }

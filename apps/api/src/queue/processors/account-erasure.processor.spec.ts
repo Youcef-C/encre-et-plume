@@ -113,7 +113,9 @@ function makePrisma() {
     }),
     workCreator: {
       findMany: jest.fn((args: unknown) => { txCalls.push({ model: 'workCreator', op: 'findMany', args }); return Promise.resolve([]); }),
+      update: jest.fn((args: unknown) => { txCalls.push({ model: 'workCreator', op: 'update', args }); return Promise.resolve({}); }),
     },
+    groupEvent: { createMany: jest.fn((args: unknown) => { txCalls.push({ model: 'groupEvent', op: 'createMany', args }); return Promise.resolve({ count: 1 }); }) },
   });
 
   return {
@@ -494,9 +496,9 @@ describe('AccountErasureProcessor', () => {
       );
 
     it('inside the transaction: lock the works it is a live member of (and their credits), THEN decide who was the last live member', async () => {
-      (prisma._tx.workCreator as unknown as { findMany: jest.Mock }).findMany.mockImplementation((args: unknown) => {
+      (prisma._tx.workCreator as unknown as { findMany: jest.Mock }).findMany.mockImplementation((args: { where: Record<string, unknown> }) => {
         prisma._txCalls.push({ model: 'workCreator', op: 'findMany', args });
-        return Promise.resolve([{ workId: 'w-solo' }]);
+        return Promise.resolve(args.where['work'] ? [{ workId: 'w-solo' }] : []);
       });
       await run();
       const lock = callsOn('$queryRaw');
@@ -514,6 +516,8 @@ describe('AccountErasureProcessor', () => {
             select: { workId: true },
           },
         },
+        // …then, under the same lock, the works that keep live members (its credit is retired there).
+        expect.objectContaining({ op: 'findMany', args: expect.objectContaining({ where: { accountId: ACCOUNT_ID, retiredAt: null, workId: { notIn: ['w-solo'] } } }) }),
       ]);
       const order = prisma._txCalls.map((c) => c.model);
       expect(order.indexOf('$queryRaw')).toBeLessThan(order.indexOf('workCreator'));
@@ -670,6 +674,35 @@ describe('AccountErasureProcessor', () => {
     expect(deleteSoleProjects).toHaveBeenCalledWith(prisma, media, deletion, ACCOUNT_ID);
     // projects first: the attachments of a deleted project chat are unreferenced by then, so they go too
     expect(order).toEqual(['projects', 'media', 'tx']);
+  });
+
+  it('F-14 × CS-10: on a work that keeps live members, its credit is retired and its share redistributed, under the lock, before the action log is nulled', async () => {
+    const wc = prisma._tx.workCreator as unknown as { findMany: jest.Mock };
+    wc.findMany.mockImplementation((args: { where: Record<string, unknown> }) => {
+      prisma._txCalls.push({ model: 'workCreator', op: 'findMany', args });
+      const w = args.where;
+      if (w['work']) return Promise.resolve([]); // the « last live member » decision: none here
+      if (w['accountId'] === ACCOUNT_ID) return Promise.resolve([{ id: 'wc-me', workId: 'w-shared', groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30, work: { project: { id: 'p-1' } } }]);
+      if ((w['accountId'] as { not?: string } | undefined)?.not === ACCOUNT_ID) return Promise.resolve([{ id: 'wc-a', accountId: 'acc-a', sharePct: 50 }, { id: 'wc-b', accountId: 'acc-b', sharePct: 20 }]);
+      return Promise.resolve([]); // the live split read by snapshotSplit (none totals 100 here: no version)
+    });
+    await run();
+    expect(callsOn('workCreator').filter((c) => c.op === 'update').map((c) => c.args)).toEqual([
+      { where: { id: 'wc-me' }, data: { retiredAt: expect.any(Date), groupRole: 'member', permissions: [], sharePct: 0 } },
+      { where: { id: 'wc-a' }, data: { sharePct: 71 } },
+      { where: { id: 'wc-b' }, data: { sharePct: 29 } },
+    ]);
+    expect(callsOn('groupEvent')[0].args).toEqual({
+      data: [
+        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: ACCOUNT_ID, kind: 'left', before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30 }, after: { reason: 'account_erased' } },
+        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-a', kind: 'share_changed', before: { sharePct: 50 }, after: { sharePct: 71, reason: 'account_erased' } },
+        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-b', kind: 'share_changed', before: { sharePct: 20 }, after: { sharePct: 29, reason: 'account_erased' } },
+      ],
+    });
+    const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
+    expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
+    // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.
+    expect(order.lastIndexOf('groupEvent.createMany')).toBeLessThan(order.indexOf('userActionLog.updateMany'));
   });
 
   it('everything runs inside the ONE erasure transaction', async () => {

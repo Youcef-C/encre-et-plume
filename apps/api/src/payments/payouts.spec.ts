@@ -1,5 +1,6 @@
 /**
- * MR-6 « Versements »: the pure rules shared by the API and the web (fees, IBAN, labels, schedule).
+ * MR-6 « Versements »: the pure rules shared by the API and the web (fees, IBAN, labels, schedule), and the
+ * F-14 × CS-10 pro rata redistribution of an erased member's share.
  */
 import {
   PAYOUT_COMMISSION_PCT,
@@ -11,6 +12,7 @@ import {
   payoutBreakdown,
   payoutPeriodLabel,
 } from '@encre-et-plume/shared';
+import { redistributeShare } from './ledger';
 
 describe('MR-6 fees: net = gross − 8 % commission − VAT on the commission', () => {
   it('the drawn rates', () => {
@@ -56,5 +58,30 @@ describe('MR-6 period labels and schedule (UTC)', () => {
   it('the automatic payout runs on the 1st of the next month', () => {
     expect(nextPayoutDate(new Date('2026-06-15T12:00:00Z'))).toBe('2026-07-01T00:00:00.000Z');
     expect(nextPayoutDate(new Date('2026-12-31T23:00:00Z'))).toBe('2027-01-01T00:00:00.000Z');
+  });
+});
+
+describe('F-14 × CS-10: an erased member\'s share goes to the remaining live members, pro rata', () => {
+  it('largest remainder: whole percentages that still total what was there', () => {
+    // A 50, B 20, erased 30: A 50 + 30 x 5/7 = 71.43, B 20 + 30 x 2/7 = 28.57.
+    expect(redistributeShare(30, [{ accountId: 'a', pct: 50 }, { accountId: 'b', pct: 20 }])).toEqual([
+      { accountId: 'a', pct: 71 },
+      { accountId: 'b', pct: 29 },
+    ]);
+  });
+
+  it('nothing to give: unchanged', () => {
+    expect(redistributeShare(0, [{ accountId: 'a', pct: 60 }, { accountId: 'b', pct: 40 }])).toEqual([
+      { accountId: 'a', pct: 60 },
+      { accountId: 'b', pct: 40 },
+    ]);
+  });
+
+  it('the erased member held everything: an equal split (no weights to follow), ties to the first in order', () => {
+    expect(redistributeShare(100, [{ accountId: 'a', pct: 0 }, { accountId: 'b', pct: 0 }, { accountId: 'c', pct: 0 }])).toEqual([
+      { accountId: 'a', pct: 34 },
+      { accountId: 'b', pct: 33 },
+      { accountId: 'c', pct: 33 },
+    ]);
   });
 });

@@ -70,8 +70,8 @@ beforeAll(async () => {
   await prisma.workCreator.createMany({
     data: [
       { workId: work.id, accountId: other.id, role: 'scenariste' },
-      { workId: work2.id, accountId: me.id, role: 'dessinateur' },
-      { workId: work2.id, accountId: other.id, role: 'scenariste', order: 1 },
+      { workId: work2.id, accountId: me.id, role: 'dessinateur', sharePct: 40, groupRole: 'coleader', permissions: ['ecriture'] },
+      { workId: work2.id, accountId: other.id, role: 'scenariste', order: 1, sharePct: 60, groupRole: 'leader' },
     ],
   });
   const illus = await prisma.illustration.create({ data: { title: 'Brume', artistId: me.id, artistName: NAME, category: 'personnages', publishedAt: new Date() } });
@@ -149,6 +149,12 @@ beforeAll(async () => {
     othersSub('project', work3.id, tierW3.id, 'sub_rgpd_w3'),
     othersSub('project', work2.id, tierW2.id, 'sub_rgpd_w2'),
   ]);
+  // F-14 × CS-10: W2 earned under version 1 (me 40 / other 60) before the erasure.
+  // (Shares in account id order, as the ledger writes them: an unordered copy would read as a change.)
+  const w2Shares = [{ accountId: me.id, pct: 40 }, { accountId: other.id, pct: 60 }].sort((a, b) => (a.accountId < b.accountId ? -1 : 1));
+  const w2Split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: work2.id, version: 1, shares: w2Shares, createdAt: new Date(Date.now() - 86_400_000) } });
+  const w2Earning = await prisma.earning.create({ data: { kind: 'subscription', scope: 'project', scopeId: work2.id, amountCents: 400, earnedAt: new Date(Date.now() - 3_600_000), providerRef: `rgpd_w2_${tag}`, splitId: w2Split.id, subscriptionId: subW2.id, tierId: tierW2.id, reason: 'first' } });
+  Object.assign(ids, { w2Split: w2Split.id, w2Earning: w2Earning.id });
   const myOpenSub = await prisma.subscription.create({ data: { supporterId: me.id, scope: 'profile', scopeId: other.id, tierId: tier.id, status: 'pending', checkoutRef: `cs_rgpd_sub_${tag}` } });
   const myOpenDon = await prisma.donation.create({ data: { donorId: me.id, scope: 'profile', scopeId: other.id, amountCents: 300, status: 'pending', checkoutRef: `cs_rgpd_don_${tag}` } });
   Object.assign(ids, {
@@ -283,7 +289,8 @@ afterAll(async () => {
     const works = [ids.work, ids.work2, ids.work3, ids.w3, ids.w4, ids.w5, ids.w6];
     await prisma.conversation.deleteMany({ where: { id: { in: [ids.dm, ids.salon, ids.chat, ids.p3Chat] } } }); // participants, messages, likes cascade
     await prisma.projectCall.deleteMany({ where: { id: { in: [ids.openCall, ids.doneCall] } } }); // applications cascade
-    await prisma.earning.deleteMany({ where: { id: ids.p5Earning } });
+    await prisma.earning.deleteMany({ where: { id: { in: [ids.p5Earning, ids.w2Earning] } } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: ids.work2 } });
     await prisma.revenueSplit.deleteMany({ where: { id: ids.p5Split } });
     await prisma.asset.deleteMany({ where: { projectId: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } }); // versions cascade
     await prisma.project.deleteMany({ where: { id: { in: [ids.p3, ids.p4, ids.p5, ids.p6] } } });
@@ -582,6 +589,37 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
   });
 });
 
+describe('F-14 × CS-10: an erased member of a work that still has live members (real Postgres)', () => {
+  it('its credit is RETIRED, never deleted: role and order stay, access, rights and share go', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.workCreator.findUniqueOrThrow({ where: { workId_accountId: { workId: ids.work2, accountId: ids.me } } })).toMatchObject({
+      role: 'dessinateur', retiredAt: expect.any(Date), sharePct: 0, groupRole: 'member', permissions: [],
+    });
+  });
+
+  it('its share goes to the remaining live members pro rata, in a NEW split version marked account_erased; the past keeps its version', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.workCreator.findUniqueOrThrow({ where: { workId_accountId: { workId: ids.work2, accountId: ids.other } } })).toMatchObject({ sharePct: 100, retiredAt: null });
+    const versions = await prisma.revenueSplit.findMany({ where: { scope: 'project', scopeId: ids.work2 }, orderBy: { version: 'asc' } });
+    expect(versions.map((v) => [v.version, v.shares, v.reason])).toEqual([
+      [1, [{ accountId: ids.me, pct: 40 }, { accountId: ids.other, pct: 60 }].sort((a, b) => (a.accountId < b.accountId ? -1 : 1)), null],
+      [2, [{ accountId: ids.other, pct: 100 }], 'account_erased'],
+    ]);
+    expect(await prisma.earning.findUniqueOrThrow({ where: { id: ids.w2Earning } })).toMatchObject({ splitId: ids.w2Split });
+  });
+
+  it('the group\'s append-only history says so: its departure and the share it moved', async () => {
+    if (!dbAvailable) return;
+    const events = await prisma.groupEvent.findMany({ where: { workId: ids.work2 }, orderBy: { kind: 'asc' } });
+    expect(events.map((e) => ({ kind: e.kind, projectId: e.projectId, actorId: e.actorId, subjectId: e.subjectId, before: e.before, after: e.after }))).toEqual([
+      { kind: 'left', projectId: ids.project, actorId: ids.me, subjectId: ids.me, before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 40 }, after: { reason: 'account_erased' } },
+      { kind: 'share_changed', projectId: ids.project, actorId: ids.me, subjectId: ids.other, before: { sharePct: 60 }, after: { sharePct: 100, reason: 'account_erased' } },
+    ]);
+    // AD-10: those events are mirrored into the action log, which still never names the erased account.
+    expect(await prisma.userActionLog.count({ where: { actorId: ids.me } })).toBe(0);
+  });
+});
+
 describe('MR-4 seam × CS-10: « last live member » is decided under lock (real Postgres)', () => {
   const race: Record<string, string> = {};
 
@@ -589,6 +627,8 @@ describe('MR-4 seam × CS-10: « last live member » is decided under lock (real
     if (!dbAvailable || !race.work) return;
     await prisma.subscription.deleteMany({ where: { scopeId: race.work } });
     await prisma.supportTier.deleteMany({ where: { scopeId: race.work } });
+    await prisma.groupEvent.deleteMany({ where: { workId: race.work } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: race.work } });
     await prisma.workCreator.deleteMany({ where: { workId: race.work } });
     await prisma.work.deleteMany({ where: { id: race.work } });
     await prisma.account.deleteMany({ where: { id: { in: [race.solo, race.joiner, race.fan] } } });
@@ -642,6 +682,11 @@ describe('MR-4 seam × CS-10: « last live member » is decided under lock (real
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).toMatchObject({ status: 'active', cancelledAt: null, cancelledByErasure: null });
     expect(raceQueue.enqueue.mock.calls.filter((c) => c[1] === 'subscription-cancel')).toEqual([]);
     expect(await prisma.account.findUniqueOrThrow({ where: { id: solo.id } })).toMatchObject({ displayName: ANONYMIZED_DISPLAY_NAME });
+    // …and, a live member being there, the erased one's credit is retired and its share is the joiner's.
+    expect(await prisma.workCreator.findMany({ where: { workId: work.id }, orderBy: { order: 'asc' }, select: { accountId: true, retiredAt: true, sharePct: true } })).toEqual([
+      { accountId: solo.id, retiredAt: expect.any(Date), sharePct: 0 },
+      { accountId: joiner.id, retiredAt: null, sharePct: 100 },
+    ]);
   });
 });
 

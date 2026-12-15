@@ -60,6 +60,21 @@ export async function snapshotSplit(tx: Tx, scope: string, scopeId: string, reas
   return shares && appendIfMoved(tx, scope, scopeId, shares, reason);
 }
 
+/**
+ * F-14 × CS-10 (ruling): an erased member's `freed` percentage goes to the remaining live members pro rata of
+ * what they hold (equally when they hold nothing), in whole percentages by largest remainder, ties to the
+ * first in `members` order. The total is kept (Σ before + freed).
+ */
+export function redistributeShare(freed: number, members: Share[]): Share[] {
+  const held = members.reduce((sum, m) => sum + m.pct, 0);
+  const exact = members.map((m) => m.pct + (freed * (held > 0 ? m.pct : 1)) / (held > 0 ? held : members.length));
+  const out = exact.map(Math.floor);
+  let left = held + freed - out.reduce((a, b) => a + b, 0);
+  const byRemainder = exact.map((x, i) => ({ i, r: x - Math.floor(x) })).sort((a, b) => b.r - a.r || a.i - b.i);
+  for (const { i } of byRemainder) if (left-- > 0) out[i] += 1;
+  return members.map((m, i) => ({ accountId: m.accountId, pct: out[i] }));
+}
+
 /** The live split, versioned; a project split that does not total 100 % fails the job (retry, then dead-letter). */
 export async function splitInForce(tx: Tx, scope: string, scopeId: string) {
   const version = await snapshotSplit(tx, scope, scopeId);
