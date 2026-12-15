@@ -1,0 +1,147 @@
+import { BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import {
+  OVERSIGHT_CONVERSATIONS_PAGE_SIZE,
+  OVERSIGHT_MESSAGES_PAGE_SIZE,
+  type ConversationType,
+  type MessageAttachment,
+  type OversightConversationItem,
+  type OversightConversationsResponse,
+  type OversightMessageItem,
+  type OversightThreadResponse,
+} from '@encre-et-plume/shared';
+import { PrismaService } from '../prisma/prisma.service';
+import { ActionLogService, type ActionLogEntry } from '../action-log/action-log.service';
+import { S3StorageService } from '../media/s3-storage.service';
+import { SIGNED_URL_TTL } from '../media/media.service';
+
+interface ListQuery {
+  participantId?: string;
+  type?: ConversationType;
+  page?: number;
+  limit?: number;
+}
+
+// Members are loaded for a DM or a group only: the salon's membership is public and unbounded (counted instead).
+const CONVERSATION_SELECT = {
+  id: true,
+  type: true,
+  name: true,
+  projectId: true,
+  lastMessageAt: true,
+  participants: {
+    where: { conversation: { type: { not: 'salon' } } },
+    orderBy: { createdAt: 'asc' },
+    select: { accountId: true, account: { select: { displayName: true } } },
+  },
+  _count: { select: { messages: true, participants: true } },
+} satisfies Prisma.ConversationSelect;
+type ConversationRow = Prisma.ConversationGetPayload<{ select: typeof CONVERSATION_SELECT }>;
+
+/**
+ * AD-11. Staff read access to any conversation (DM, group or CS-8 project chat, the MC-11 salon), reusing the
+ * MC-9 storage. Reached by person (or for the public salon): there is no browse-all list of private conversations.
+ * Every read of private data (a person's conversation list, a thread) is written to the AD-10 action log BEFORE
+ * anything is served, fail-closed: no log row, no read. The log holds ids and the type, never message content.
+ */
+@Injectable()
+export class OversightService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly actionLog: ActionLogService,
+    private readonly s3: S3StorageService,
+  ) {}
+
+  async list(staffId: string, q: ListQuery): Promise<OversightConversationsResponse> {
+    if (!q.participantId && q.type !== 'salon') throw new BadRequestException('Choisissez une personne.');
+    let person: OversightConversationsResponse['person'] = null;
+    if (q.participantId) {
+      const p = await this.prisma.account.findUnique({ where: { id: q.participantId }, select: { id: true, displayName: true, deletedAt: true } });
+      if (!p || p.deletedAt) throw new NotFoundException('Compte introuvable.');
+      person = { id: p.id, displayName: p.displayName };
+      // Who someone talks to is personal data too: listing it is logged like a thread read.
+      await this.logged({ actorId: staffId, action: 'message_oversight_view', targetType: 'account', targetId: p.id });
+    }
+    const page = q.page ?? 1;
+    const pageSize = q.limit ?? OVERSIGHT_CONVERSATIONS_PAGE_SIZE;
+    const where: Prisma.ConversationWhereInput = {
+      ...(q.type ? { type: q.type } : {}),
+      ...(q.participantId ? { participants: { some: { accountId: q.participantId } } } : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.conversation.findMany({ where, orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }], skip: (page - 1) * pageSize, take: pageSize, select: CONVERSATION_SELECT }),
+      this.prisma.conversation.count({ where }),
+    ]);
+    return { items: await this.items(rows), page, pageSize, total, person };
+  }
+
+  async thread(staffId: string, id: string, q: { page?: number; limit?: number }): Promise<OversightThreadResponse> {
+    const conv = await this.prisma.conversation.findUnique({ where: { id }, select: CONVERSATION_SELECT });
+    if (!conv) throw new NotFoundException('Conversation introuvable.');
+    await this.logged({
+      actorId: staffId,
+      action: 'message_oversight_view',
+      targetType: 'conversation',
+      targetId: id,
+      metadata: conv.type === 'salon' ? { type: conv.type } : { type: conv.type, participantIds: conv.participants.map((p) => p.accountId) },
+    });
+    const page = q.page ?? 1;
+    const pageSize = q.limit ?? OVERSIGHT_MESSAGES_PAGE_SIZE;
+    // Page 1 is the most recent slice (an investigation starts at the latest messages), served oldest first.
+    const rows = await this.prisma.message.findMany({
+      where: { conversationId: id },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      select: { id: true, senderId: true, body: true, attachments: true, attachmentIds: true, createdAt: true, editedAt: true, sender: { select: { displayName: true } } },
+    });
+    const urls = await this.attachmentUrls(rows.flatMap((m) => m.attachmentIds));
+    const [conversation] = await this.items([conv]);
+    const items = rows.toReversed().map(
+      (m): OversightMessageItem => ({
+        id: m.id,
+        senderId: m.senderId,
+        senderName: m.sender.displayName, // an erased account's name is already anonymized (F-14)
+        body: m.body,
+        attachments: (Array.isArray(m.attachments) ? (m.attachments as unknown as MessageAttachment[]) : []).map((a) => ({ ...a, url: urls.get(a.mediaId) ?? null })),
+        createdAt: m.createdAt.toISOString(),
+        editedAt: m.editedAt?.toISOString() ?? null,
+      }),
+    );
+    return { conversation, items, page, pageSize, total: conv._count.messages };
+  }
+
+  /** Fail-closed: the 503 never carries the driver's message (it can quote the row). */
+  private async logged(entry: ActionLogEntry): Promise<void> {
+    await this.actionLog.recordOrFail(entry).catch(() => {
+      throw new ServiceUnavailableException('Consultation impossible pour le moment, réessayez.');
+    });
+  }
+
+  /** The CS-8 project titles of the page in one query (no N+1). */
+  private async items(rows: ConversationRow[]): Promise<OversightConversationItem[]> {
+    const projectIds = [...new Set(rows.map((r) => r.projectId).filter((p): p is string => !!p))];
+    const projects = projectIds.length ? await this.prisma.project.findMany({ where: { id: { in: projectIds } }, select: { id: true, title: true } }) : [];
+    const title = new Map(projects.map((p) => [p.id, p.title]));
+    return rows.map((r) => ({
+      id: r.id,
+      type: r.type as ConversationType,
+      name: r.type === 'dm' ? null : r.name,
+      participants: r.participants.map((p) => ({ id: p.accountId, displayName: p.account.displayName })),
+      participantCount: r._count.participants,
+      project: r.projectId && title.has(r.projectId) ? { id: r.projectId, title: title.get(r.projectId)! } : null,
+      lastMessageAt: r.lastMessageAt.toISOString(),
+      messageCount: r._count.messages,
+    }));
+  }
+
+  /** One media query for the page; each private file a short-lived signed URL (staff are not participants, so the MC-9 media gate would refuse them). */
+  private async attachmentUrls(ids: string[]): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const media = await this.prisma.media.findMany({ where: { id: { in: [...new Set(ids)] } }, select: { id: true, bucketKey: true, visibility: true } });
+    const ttl = SIGNED_URL_TTL();
+    return new Map(
+      await Promise.all(media.map(async (m) => [m.id, m.visibility === 'public' ? this.s3.publicUrl(m.bucketKey) : await this.s3.presignGet(m.bucketKey, ttl)] as const)),
+    );
+  }
+}

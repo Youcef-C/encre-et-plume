@@ -268,22 +268,30 @@ export const appealByToken = (token: string, message: string): Promise<AppealDto
 // ─── User action log (AD-10) ──────────────────────────────────────────────────
 import type { ActionLogPage, ActionLogPeopleResponse, ActionLogQuery } from '@encre-et-plume/shared';
 
-const actionLogQs = (q: ActionLogQuery) => {
+/** `?k=v&…` from the defined, non-empty fields ('' when none). */
+const queryOf = (q: object) => {
   const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params.set(k, String(v));
+  for (const [k, v] of Object.entries(q as Record<string, unknown>)) if (v !== undefined && v !== '') params.set(k, String(v));
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 };
 
 /** The caller's own log (the actor is the session). */
-export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${actionLogQs(q)}`);
+export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${queryOf(q)}`);
 
 /** Staff (admin + maintainer): one person's log. */
 export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
-  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${actionLogQs(q)}`);
+  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${queryOf(q)}`);
 
 export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
+
+// AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
+import type { ConversationType, OversightConversationsResponse, OversightThreadResponse } from '@encre-et-plume/shared';
+export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number }): Promise<OversightConversationsResponse> =>
+  request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
+export const getOversightThread = (id: string, page: number): Promise<OversightThreadResponse> =>
+  request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages?page=${page}`);
 
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {

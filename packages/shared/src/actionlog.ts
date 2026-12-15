@@ -26,6 +26,7 @@ export const ACTION_TYPES = [
   'contract_status', // PE-4 ContractEvent
   'article_action', // AD-8 ArticleEvent
   'support_ticket_action', // AD-14 SupportTicketEvent
+  'message_oversight_view', // AD-11 staff read of someone's conversations, recorded by the endpoint (fail-closed)
   'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened
   'subscription_change',
   'subscription_resume',
@@ -53,6 +54,7 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   contract_status: 'Contrat mis à jour',
   article_action: "Gestion d'un article",
   support_ticket_action: "Suivi d'un ticket d'assistance",
+  message_oversight_view: 'Messages consultés (modération)',
   subscription_cancel: 'Soutien résilié',
   subscription_change: 'Palier de soutien modifié',
   subscription_resume: 'Soutien réactivé',
@@ -70,6 +72,7 @@ export const ACTION_TARGET_LABEL: Record<string, string> = {
   contract: 'Contrat',
   article: 'Article',
   support_ticket: "Ticket d'assistance",
+  conversation: 'Conversation',
 };
 
 /**
@@ -126,6 +129,8 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     delete: 'Article supprimé',
   },
   support_ticket_action: { status: 'Statut modifié', assign: 'Responsable modifié', reply: 'Réponse envoyée', note: 'Note interne ajoutée' },
+  // AD-11: by the conversation's type (`metadata.type`); a person's list (target `account`) carries none.
+  message_oversight_view: { dm: 'Conversation privée', group: 'Groupe', salon: 'Le Comptoir', list: 'Liste des conversations' },
 };
 
 export const ACTION_LOG_PAGE_SIZE = 20;

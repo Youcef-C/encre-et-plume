@@ -55,6 +55,8 @@ export function actionDetail(i: UserActionLogItem): string | null {
       return m['kind'] === 'status'
         ? `Statut : ${label(SUPPORT_STATUS_LABELS, m['from']) ?? ''} → ${label(SUPPORT_STATUS_LABELS, m['to']) ?? ''}`
         : label(ACTION_DETAIL_LABEL.support_ticket_action ?? {}, m['kind']);
+    case 'message_oversight_view':
+      return label(ACTION_DETAIL_LABEL.message_oversight_view ?? {}, i.targetType === 'account' ? 'list' : m['type']);
     default:
       return null;
   }

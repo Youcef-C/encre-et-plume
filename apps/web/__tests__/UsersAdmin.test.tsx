@@ -72,6 +72,11 @@ describe('UsersAdmin (AD-1)', () => {
     expect(screen.getByRole('combobox', { name: 'Rôle de Sam Roche' })).toBeInTheDocument();
   });
 
+  it("AD-11: each row opens the person's conversations in « Surveillance des messages »", async () => {
+    render(<UsersAdmin />);
+    expect(await screen.findByRole('link', { name: 'Conversations de Yuki Moreau' })).toHaveAttribute('href', '/admin/messages/personne/u1');
+  });
+
   it('asks for confirmation before changing a role, then persists it', async () => {
     api.changeUserRole.mockResolvedValue({});
     const user = userEvent.setup();

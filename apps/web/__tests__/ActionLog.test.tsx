@@ -90,6 +90,10 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'status', from: 'new', to: 'open' } }))).toBe('Statut : Nouveau → Ouvert');
     expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'assign', assigneeId: 'a1' } }))).toBe('Responsable modifié');
     expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'reply' } }))).toBe('Réponse envoyée');
+    // AD-11: which kind of conversation was read, or a person's list; never content (the log holds none).
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'conversation', metadata: { type: 'dm', participantIds: ['a', 'b'] } }))).toBe('Conversation privée');
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'conversation', metadata: { type: 'salon' } }))).toBe('Le Comptoir');
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'account' }))).toBe('Liste des conversations');
   });
 
   it('the table keeps its table semantics on every width (never display: block on table parts)', () => {

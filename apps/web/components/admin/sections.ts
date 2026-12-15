@@ -20,6 +20,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/concours', label: 'Concours', roles: ['admin', 'maintainer'] },
   { href: '/admin/articles', label: 'Actualités', roles: ['admin', 'maintainer'] },
   { href: '/admin/journal', label: "Journal d'activité", roles: ['admin', 'maintainer'] }, // AD-10
+  { href: '/admin/messages', label: 'Surveillance des messages', roles: ['admin', 'maintainer'] }, // AD-11
   { href: '/admin/comptes-editeurs', label: 'Comptes éditeurs', roles: ['admin'], badge: 'editors' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', roles: ['admin'] },
   { href: '/admin/statistiques', label: 'Statistiques', roles: ['admin'] },

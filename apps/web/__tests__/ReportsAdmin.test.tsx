@@ -53,6 +53,7 @@ describe('ReportsAdmin (AD-2)', () => {
     expect(await within(dialog).findByRole('link', { name: /Néon Sutra/ })).toHaveAttribute('href', '/oeuvre/neon-sutra');
     expect(within(dialog).getByText('Pub répétée')).toBeInTheDocument();
     expect(within(dialog).getByText('Sam')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('link', { name: 'Lire ses conversations' })).not.toBeInTheDocument(); // AD-11: a profile report only
   });
 
   it('takes a report up, and refetches the queue', async () => {
@@ -235,6 +236,11 @@ describe('ReportsAdmin (AD-6 ban action)', () => {
       expect(!!within(dialog).queryByRole('button', { name: 'Bannir ce compte' })).toBe(shown);
       unmount();
     }
+  });
+
+  it("AD-11: a profile report opens the reported person's conversations (read-only, logged)", async () => {
+    const { dialog } = await panel('maintainer');
+    expect(await within(dialog).findByRole('link', { name: 'Lire ses conversations' })).toHaveAttribute('href', '/admin/messages/personne/u9');
   });
 
   it('is offered to an admin only, on a profile that is not banned yet', async () => {

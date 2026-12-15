@@ -2277,7 +2277,7 @@ model UserActionLog {
   actorId    String?  @db.Uuid
   actor      Account? @relation("ActionLogActor", fields: [actorId], references: [id], onDelete: SetNull)
   action     String // ActionType (packages/shared actionlog.ts)
-  targetType String? // account | work | illustration | comment | review | report | sanction | contest | contract
+  targetType String? // account | work | illustration | comment | review | report | sanction | contest | contract | article | support_ticket | conversation
   targetId   String?  @db.Uuid
   metadata   Json?
   ip         String?
