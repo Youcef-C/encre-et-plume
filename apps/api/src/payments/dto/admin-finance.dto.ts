@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min, NotEquals } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsISO8601, IsNotEmpty, IsOptional, IsString, IsUUID, Max, MaxLength, Min, NotEquals } from 'class-validator';
 import { ADJUSTMENT_MAX_CENTS, DISPUTE_STATUSES, FINANCE_REASON_MAX, FINANCE_TX_STATUSES, FINANCE_TX_TYPES } from '@encre-et-plume/shared';
 import type { DisputeStatus, FinanceTxStatus, FinanceTxType, RefundRequestStatus } from '@encre-et-plume/shared';
 
@@ -102,8 +102,8 @@ export class UpdateDisputeDto extends FinanceActionDto {
   note!: string;
 
   @IsOptional()
-  @IsIn(['received', 'evidence_required'])
-  status?: 'received' | 'evidence_required';
+  @IsBoolean()
+  evidenceSubmitted?: boolean;
 }
 
 export class BalanceAdjustmentDto extends FinanceReasonDto {

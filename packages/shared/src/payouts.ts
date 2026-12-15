@@ -19,20 +19,26 @@ export const payoutAvailableBefore = (now = new Date()) => new Date(now.getTime(
  * `upcoming` (« À venir »: requested, the transfer not done yet), `paid` (« Versé »), `failed` (the money went back to
  * the balance), `bank_failed` (transferred, but the bank refused the provider's payout: it waits on the payout account).
  */
-export type PayoutStatus = 'upcoming' | 'paid' | 'failed' | 'bank_failed';
+export type PayoutStatus = 'upcoming' | 'held' | 'paid' | 'failed' | 'bank_failed';
 
 export interface PayoutBreakdown {
+  /** The revenue shares (the commission's base). */
   grossCents: number;
   commissionCents: number;
   vatCents: number;
+  /** AD-12: Σ balance adjustments, paid as they are (a correction is not revenue: no commission nor VAT). */
+  adjustmentCents: number;
   netCents: number;
 }
 
-/** net = gross − commission − VAT on the commission, in cents (each part rounded once; they add back up to the gross). */
-export function payoutBreakdown(grossCents: number): PayoutBreakdown {
+/**
+ * net = gross − commission − VAT on the commission + adjustments, in cents (each part rounded once; gross, fees and net add
+ * back up). AD-12 ruling: an adjustment is a correction, not revenue, so it is outside the commission's base.
+ */
+export function payoutBreakdown(grossCents: number, adjustmentCents = 0): PayoutBreakdown {
   const commissionCents = Math.round((grossCents * PAYOUT_COMMISSION_PCT) / 100);
   const vatCents = Math.round((commissionCents * PAYOUT_VAT_PCT) / 100);
-  return { grossCents, commissionCents, vatCents, netCents: grossCents - commissionCents - vatCents };
+  return { grossCents, commissionCents, vatCents, adjustmentCents, netCents: grossCents - commissionCents - vatCents + adjustmentCents };
 }
 
 /**

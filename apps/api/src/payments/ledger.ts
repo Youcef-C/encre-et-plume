@@ -677,16 +677,19 @@ const DISPUTE_STATUS: Record<string, 'received' | 'evidence_required' | 'won' | 
 };
 
 /**
- * AD-12: the dispute's worklist row, created by its first event and moved by every later one, never out of a final
- * state (events arrive in any order: a late « updated » never reopens a lost dispute). Not money: the hold is.
+ * AD-12: the dispute's worklist row, created by its first event and moved by later ones as the provider says. Events
+ * arrive in any order: a final state (won, lost) is never left, and a non-final event older than the last one applied
+ * (the provider's event time; the same second applies) never moves the status back. Not money: the hold is.
  */
 async function trackDispute(tx: Tx, d: DisputeObject, paymentId: string, at: Date): Promise<void> {
   const status = DISPUTE_STATUS[d.status ?? ''] ?? 'received';
   const final = status === 'won' || status === 'lost';
   const dueBy = d.evidence_details?.due_by ? new Date(d.evidence_details.due_by * 1000) : null;
-  const data = { status, amountCents: d.amount, reason: d.reason ?? null, ...(dueBy && { dueBy }), resolvedAt: final ? at : null };
+  const data = { status, amountCents: d.amount, reason: d.reason ?? null, ...(dueBy && { dueBy }), resolvedAt: final ? at : null, providerEventAt: at };
   const { count } = await tx.dispute.createMany({ data: [{ paymentId, pspDisputeId: d.id, createdAt: at, ...data }], skipDuplicates: true });
-  if (!count) await tx.dispute.updateMany({ where: { pspDisputeId: d.id, status: { notIn: ['won', 'lost'] } }, data });
+  if (count) return;
+  const notOlder = final ? {} : { OR: [{ providerEventAt: null }, { providerEventAt: { lte: at } }] };
+  await tx.dispute.updateMany({ where: { pspDisputeId: d.id, status: { notIn: ['won', 'lost'] }, ...notOlder }, data });
 }
 
 /**

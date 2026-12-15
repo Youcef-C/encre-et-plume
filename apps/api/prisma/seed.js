@@ -1695,7 +1695,8 @@ async function main() {
   // AD-12 « Finances »: a chargeback on one of the gifts to « Lames de Brume » (the bank says the card was used without
   // its holder's consent; evidence due in 9 days), held from Camille's balance as the ledger does it (an entry reversing
   // the earning against its own split version); and one correction of Camille's balance by the admin (the commission
-  // of November's payout was taken twice), with its audit row (the AD-10 log gets it from the trigger). Written once.
+  // of November's payout was taken twice: the excess goes back to her as it is, a correction being no revenue, so no new
+  // commission on it), with its audit row (the AD-10 log gets it from the trigger). Written once.
   {
     const admin = await prisma.account.findFirst({ where: { role: 'admin', deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } });
     const camille = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
@@ -1724,7 +1725,7 @@ async function main() {
     }
     const key = '00000000-0000-7000-8000-00000000ad12';
     if (admin && camille && !(await prisma.financeAudit.findUnique({ where: { idempotencyKey: key } }))) {
-      const reason = "Commission prélevée deux fois sur le versement du 1er novembre : remboursement de l'écart.";
+      const reason = "Commission du versement du 1er novembre prélevée deux fois : l'écart vous est reversé tel quel, sans nouvelle commission.";
       await prisma.$transaction([
         prisma.balanceAdjustment.create({ data: { creatorId: camille.id, amountCents: 640, reason, adminId: admin.id } }),
         prisma.financeAudit.create({ data: { actorId: admin.id, action: 'balance_adjusted', targetType: 'account', targetId: camille.id, amountCents: 640, reason, idempotencyKey: key } }),

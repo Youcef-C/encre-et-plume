@@ -2030,8 +2030,9 @@ model Payout {
   grossCents      Int // Σ items
   commissionCents Int // 8 % of gross
   vatCents        Int // VAT on the commission
-  netCents        Int // gross − commission − VAT: what is transferred
-  status          String       @default("processing") // processing (« À venir ») | paid (« Versé ») | failed
+  adjustmentCents Int          @default(0) // AD-12: Σ balance adjustments it carries (no commission nor VAT on them)
+  netCents        Int // gross − commission − VAT + adjustments: what is transferred
+  status          String       @default("processing") // processing (« À venir ») | held (AD-12: frozen before its transfer) | paid (« Versé ») | failed
   destinationRef  String? // the provider payout account, snapshot at creation (a method change or an erasure never redirects it)
   providerRef     String?      @unique // the provider transfer
   requestedAt     DateTime     @default(now())
@@ -2046,6 +2047,7 @@ model Payout {
   @@index([creatorId, requestedAt])
   @@index([status, requestedAt])
   @@index([status, paidAt]) // the reconciliation's « paid yesterday »
+  @@index([requestedAt]) // AD-12: the « Transactions » window
 }
 
 model PayoutItem {
@@ -2113,6 +2115,7 @@ model Payment {
 
   @@index([payerId, createdAt])
   @@index([paymentIntentRef])
+  @@index([createdAt]) // AD-12: the « Transactions » window
 }
 
 // The rows numbering receipts (id = 1) and credit notes (id = 2). Locked by the UPDATE that takes the next number.
@@ -2171,6 +2174,7 @@ model Refund {
   @@index([requestId])
   @@index([actorId])
   @@index([status, createdAt])
+  @@index([createdAt]) // AD-12: the « Transactions » window
 }
 
 // ── AD-12 « Finances »: the admin's financial administration ─────────────────────────────────────────
@@ -2186,6 +2190,8 @@ model Dispute {
   reason       String? // the provider's reason code (fraudulent, duplicate...)
   dueBy        DateTime? // evidence due by
   resolvedAt   DateTime?
+  evidenceSubmittedAt DateTime? // the staff's « Preuves envoyées » (its own flag: the status stays the provider's)
+  providerEventAt DateTime? // the provider time of the last status applied (an older non-final event never moves it back)
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

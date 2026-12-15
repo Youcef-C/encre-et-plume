@@ -1,6 +1,6 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
 import { Prisma, type Payout, type PrismaClient } from '@prisma/client';
-import { PAYOUTS_FROZEN_MESSAGE, PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
+import { PAYOUTS_FROZEN_MESSAGE, PAYOUT_MIN_CENTS, nextPayoutDate, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
 import type { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 import { enqueueRefund } from './refunds';
@@ -86,29 +86,54 @@ export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<
 }
 
 /**
+ * AD-12: the payee's row lock, taken by every transaction that makes a payout (createPayout) and by a freeze or its
+ * lifting: a withdrawal never commits after a freeze that it did not see. `FOR NO KEY UPDATE`: rows that merely point at
+ * the account (an FK check's KEY SHARE) are not blocked. A row lock, not a session advisory lock (PgBouncer).
+ */
+export async function lockPayee(tx: Tx, accountId: string): Promise<void> {
+  await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ${accountId}::uuid FOR NO KEY UPDATE`;
+}
+
+/** The revenue shares (the commission's base) and the adjustments (paid as they are) of a set of unpaid shares. */
+export function splitShares(shares: Pick<UnpaidShare, 'cents' | 'adjustmentId'>[]): { revenueCents: number; adjustmentCents: number } {
+  let revenueCents = 0;
+  let adjustmentCents = 0;
+  for (const s of shares) {
+    if (s.adjustmentId) adjustmentCents += s.cents;
+    else revenueCents += s.cents;
+  }
+  return { revenueCents, adjustmentCents };
+}
+
+/**
  * Settles my unpaid shares into a payout (`processing`), in the caller's transaction: the shares become its
  * items (an earning's share is paid once: unique per earning and payee), and only one payout may be in
  * flight per creator (partial unique index): a concurrent one fails here with a 409 and rolls back.
- * `expectCents`: the gross the person confirmed must still be the balance. Null under the minimum.
- * AD-12: no payout while an admin froze them (403); the shares keep accruing.
+ * `expectCents`: the balance the person confirmed must still be the balance. Null under the minimum.
+ * AD-12: no payout while an admin froze them (403, under the payee lock); the shares keep accruing. The commission and
+ * its VAT are on the revenue shares only; the adjustments are paid as they are. Null when that would pay nothing.
  */
 export async function createPayout(
   tx: Tx,
   accountId: string,
   opts: { before?: Date; expectCents?: number; destinationRef: string | null },
 ): Promise<Payout | null> {
+  await lockPayee(tx, accountId);
   if (await tx.payoutFreeze.findUnique({ where: { accountId }, select: { accountId: true } })) throw new ForbiddenException(PAYOUTS_FROZEN_MESSAGE);
   const shares = await unpaidShares(tx, accountId, opts.before);
-  const gross = shares.reduce((sum, s) => sum + s.cents, 0);
-  if (opts.expectCents !== undefined && gross !== opts.expectCents) throw new ConflictException('Votre solde a changé : vérifiez le nouveau montant.');
-  if (gross < PAYOUT_MIN_CENTS) return null;
+  const { revenueCents, adjustmentCents } = splitShares(shares);
+  const total = revenueCents + adjustmentCents;
+  if (opts.expectCents !== undefined && total !== opts.expectCents) throw new ConflictException('Votre solde a changé : vérifiez le nouveau montant.');
+  const breakdown = payoutBreakdown(revenueCents, adjustmentCents);
+  // ponytail: a large negative adjustment against revenue near the minimum could leave nothing to pay: it waits.
+  if (total < PAYOUT_MIN_CENTS || breakdown.netCents <= 0) return null;
   try {
     const payout = await tx.payout.create({
       data: {
         creatorId: accountId,
         periodStart: shares[0].earnedAt,
         periodEnd: shares[shares.length - 1].earnedAt,
-        ...payoutBreakdown(gross),
+        ...breakdown,
         destinationRef: opts.destinationRef,
       },
     });
@@ -183,6 +208,7 @@ export async function redriveMoney(
     prisma.payout.findMany({
       where: {
         status: 'processing',
+        creator: { payoutFreeze: null }, // AD-12: a frozen creator's payout is parked by pay(), never re-driven
         requestedAt: { lt: new Date(now - PAYOUT_WAIT_MS), gte: new Date(now - REDRIVE_MAX_AGE_MS) },
         OR: waited(PAYOUT_WAIT_MS),
         ...(opts.payoutIds && { id: { in: opts.payoutIds } }),
@@ -243,10 +269,7 @@ export async function runScheduledPayouts(
   where: Prisma.PayoutMethodWhereInput = {},
   now = new Date(),
 ): Promise<number> {
-  // Earned before the month began AND at least 7 days ago (« En attente » until then).
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const available = payoutAvailableBefore(now);
-  const before = available < monthStart ? available : monthStart;
+  const before = scheduledCutoff(now);
   return sweepPaged(
     (cursor) =>
       prisma.payoutMethod.findMany({
@@ -273,6 +296,56 @@ export async function runScheduledPayouts(
   );
 }
 
+/** The monthly run settles what was earned before the month began AND at least 7 days ago (« En attente » until then). */
+export function scheduledCutoff(now = new Date()): Date {
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const available = payoutAvailableBefore(now);
+  return available < monthStart ? available : monthStart;
+}
+
+/**
+ * AD-12 « Versements »: what the next monthly run would pay if it ran now, with the same selection as
+ * runScheduledPayouts (verified methods; frozen, in-flight and under-the-minimum creators counted apart). Writes nothing.
+ * ponytail: one unpaidShares per verified method, paged; a stored projection if creators reach the thousands.
+ */
+export async function projectScheduledPayouts(
+  prisma: Pick<PrismaClient, 'payoutMethod' | 'payout' | 'payoutFreeze' | '$queryRaw'>,
+  now = new Date(),
+  where: Prisma.PayoutMethodWhereInput = {},
+) {
+  const before = scheduledCutoff(now);
+  const out = { payouts: 0, grossCents: 0, adjustmentCents: 0, netCents: 0, frozen: 0, inFlight: 0, belowMinimum: 0 };
+  await sweepPaged(
+    (cursor) => prisma.payoutMethod.findMany({ where: { ...where, verified: true, ...afterCursor(cursor) }, select: { id: true, accountId: true }, orderBy: { id: 'asc' }, take: SWEEP_PAGE }),
+    async (methods) => {
+      const ids = methods.map((m) => m.accountId);
+      const [frozen, flying] = await Promise.all([
+        prisma.payoutFreeze.findMany({ where: { accountId: { in: ids } }, select: { accountId: true } }),
+        prisma.payout.findMany({ where: { creatorId: { in: ids }, status: { in: ['processing', 'held'] } }, select: { creatorId: true } }),
+      ]);
+      const isFrozen = new Set(frozen.map((f) => f.accountId));
+      const isFlying = new Set(flying.map((f) => f.creatorId));
+      for (const id of ids) {
+        if (isFrozen.has(id)) out.frozen++;
+        else if (isFlying.has(id)) out.inFlight++;
+        else {
+          const { revenueCents, adjustmentCents } = splitShares(await unpaidShares(prisma, id, before));
+          const b = payoutBreakdown(revenueCents, adjustmentCents);
+          if (revenueCents + adjustmentCents < PAYOUT_MIN_CENTS || b.netCents <= 0) out.belowMinimum++;
+          else {
+            out.payouts++;
+            out.grossCents += b.grossCents;
+            out.adjustmentCents += b.adjustmentCents;
+            out.netCents += b.netCents;
+          }
+        }
+      }
+      return 0;
+    },
+  );
+  return { runDate: nextPayoutDate(now), ...out };
+}
+
 export function toPayoutRow(p: Payout): PayoutRow {
   return {
     id: p.id,
@@ -282,8 +355,9 @@ export function toPayoutRow(p: Payout): PayoutRow {
     grossCents: p.grossCents,
     commissionCents: p.commissionCents,
     vatCents: p.vatCents,
+    adjustmentCents: p.adjustmentCents,
     netCents: p.netCents,
-    status: p.status === 'processing' ? 'upcoming' : p.bankFailedAt ? 'bank_failed' : (p.status as 'paid' | 'failed'),
+    status: p.status === 'processing' ? 'upcoming' : p.status === 'held' ? 'held' : p.bankFailedAt ? 'bank_failed' : (p.status as 'paid' | 'failed'),
     requestedAt: p.requestedAt.toISOString(),
     paidAt: p.paidAt?.toISOString() ?? null,
   };

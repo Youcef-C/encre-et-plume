@@ -10,6 +10,7 @@ import type {
   FinanceTransactionsResponse,
   FinanceUserSummary,
   PayoutFreezesResponse,
+  PayoutProjection,
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -39,8 +40,10 @@ import {
 export class AdminFinanceController {
   constructor(private readonly finance: AdminFinanceService) {}
 
+  // The section reads log the visit (AD-10, once per admin per 15 minutes and section) before answering.
   @Get('transactions')
-  transactions(@Query() q: FinanceTransactionsQueryDto): Promise<FinanceTransactionsResponse> {
+  async transactions(@Req() req: AuthRequest, @Query() q: FinanceTransactionsQueryDto): Promise<FinanceTransactionsResponse> {
+    await this.finance.visited(req.accountId, 'transactions');
     return this.finance.transactions(q);
   }
 
@@ -56,8 +59,8 @@ export class AdminFinanceController {
 
   @Get('payments/:id/receipt')
   @Header('Cache-Control', 'private, no-store')
-  async receipt(@Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
-    const { fileName, pdf } = await this.finance.receipt(id);
+  async receipt(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<StreamableFile> {
+    const { fileName, pdf } = await this.finance.receipt(req.accountId, id);
     return new StreamableFile(pdf, { type: 'application/pdf', disposition: `attachment; filename="${fileName}"`, length: pdf.length });
   }
 
@@ -77,7 +80,8 @@ export class AdminFinanceController {
   }
 
   @Get('refund-requests')
-  refundRequests(@Query() q: RefundRequestsQueryDto): Promise<AdminRefundRequestsResponse> {
+  async refundRequests(@Req() req: AuthRequest, @Query() q: RefundRequestsQueryDto): Promise<AdminRefundRequestsResponse> {
+    await this.finance.visited(req.accountId, 'refund_requests');
     return this.finance.refundRequests(q);
   }
 
@@ -92,7 +96,8 @@ export class AdminFinanceController {
   }
 
   @Get('disputes')
-  disputes(@Query() q: DisputesQueryDto): Promise<FinanceDisputesResponse> {
+  async disputes(@Req() req: AuthRequest, @Query() q: DisputesQueryDto): Promise<FinanceDisputesResponse> {
+    await this.finance.visited(req.accountId, 'disputes');
     return this.finance.disputes(q);
   }
 
@@ -102,8 +107,14 @@ export class AdminFinanceController {
   }
 
   @Get('payout-freezes')
-  freezes(@Query() q: FinancePageQueryDto): Promise<PayoutFreezesResponse> {
+  async freezes(@Req() req: AuthRequest, @Query() q: FinancePageQueryDto): Promise<PayoutFreezesResponse> {
+    await this.finance.visited(req.accountId, 'payouts');
     return this.finance.freezes(q);
+  }
+
+  @Get('payout-projection')
+  projection(): Promise<PayoutProjection> {
+    return this.finance.projection();
   }
 
   @Post('creators/:id/payout-freeze')
@@ -117,7 +128,8 @@ export class AdminFinanceController {
   }
 
   @Get('adjustments')
-  adjustments(@Query() q: AdjustmentsQueryDto): Promise<BalanceAdjustmentsResponse> {
+  async adjustments(@Req() req: AuthRequest, @Query() q: AdjustmentsQueryDto): Promise<BalanceAdjustmentsResponse> {
+    await this.finance.visited(req.accountId, 'adjustments');
     return this.finance.adjustments(q);
   }
 

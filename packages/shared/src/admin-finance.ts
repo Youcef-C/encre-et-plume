@@ -14,10 +14,11 @@ export const FINANCE_TX_TYPE_LABEL: Record<FinanceTxType, string> = {
 };
 
 /** One status set across the three ledgers (a payout « À venir » and a refund asked of the provider are both `pending`). */
-export const FINANCE_TX_STATUSES = ['pending', 'succeeded', 'failed', 'partially_refunded', 'refunded'] as const;
+export const FINANCE_TX_STATUSES = ['pending', 'held', 'succeeded', 'failed', 'partially_refunded', 'refunded'] as const;
 export type FinanceTxStatus = (typeof FINANCE_TX_STATUSES)[number];
 export const FINANCE_TX_STATUS_LABEL: Record<FinanceTxStatus, string> = {
   pending: 'En cours',
+  held: 'Bloqué', // a payout parked by a freeze before its transfer
   succeeded: 'Réussi',
   failed: 'Échec',
   partially_refunded: 'Remboursé en partie',
@@ -45,6 +46,9 @@ export interface FinanceTransaction {
   /** The payment the row is about (a refund's payment); null for a payout. */
   paymentId: string | null;
 }
+
+/** Without a start date, the « Transactions » list reads the last 90 days. */
+export const FINANCE_DEFAULT_WINDOW_DAYS = 90;
 
 export interface FinanceTransactionsQuery {
   type?: FinanceTxType;
@@ -170,6 +174,8 @@ export interface FinanceDispute {
   payment: { id: string; description: string; amountCents: number; payer: { id: string; displayName: string } };
   /** Held from the creators while it runs; on a lost dispute, the clawback executed on their balance. */
   heldCents: number;
+  /** The staff's own « Preuves envoyées » (the status stays the provider's). */
+  evidenceSubmittedAt: string | null;
   timeline: FinanceTimelineEntry[];
 }
 
@@ -319,8 +325,8 @@ export interface AdminRefundBody extends FinanceActionBody {
 }
 export interface UpdateDisputeBody extends FinanceActionBody {
   note: string;
-  /** Only the worklist states: won and lost come from the provider (they move money). */
-  status?: 'received' | 'evidence_required';
+  /** « Preuves envoyées »: the staff's own flag; the status is the provider's alone. */
+  evidenceSubmitted?: boolean;
 }
 export interface FinanceReasonBody extends FinanceActionBody {
   reason: string;
@@ -338,7 +344,26 @@ export interface FinanceActionResult {
   reason: string;
   createdAt: string;
   replayed: boolean;
+  /** A freeze: the payouts it parked before their transfer (one may already be at the provider: the reconciliation says). */
+  heldPayouts?: { id: string; netCents: number }[];
 }
+
+/** « Versements »: what the next automatic run would pay, as of now. */
+export interface PayoutProjection {
+  runDate: string;
+  /** Payouts it would make, and what they total. */
+  payouts: number;
+  grossCents: number;
+  adjustmentCents: number;
+  netCents: number;
+  /** Creators it would skip: frozen, a payout already in flight, under the minimum. */
+  frozen: number;
+  inFlight: number;
+  belowMinimum: number;
+}
+
+/** No self-service: an admin never acts on money that is their own (as payer, payee or the creator concerned). */
+export const FINANCE_SELF_ACTION_MESSAGE = "Cette action concerne votre propre argent : une autre personne de l'administration doit s'en charger.";
 
 export const FINANCE_PAGE_SIZE = 20;
 export const FINANCE_REASON_MAX = 500;

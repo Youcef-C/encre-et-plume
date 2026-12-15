@@ -1,7 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Dispute, FinanceAudit, Payout } from '@prisma/client';
 import {
+  FINANCE_DEFAULT_WINDOW_DAYS,
   FINANCE_PAGE_SIZE,
+  FINANCE_SELF_ACTION_MESSAGE,
   PAYOUTS_FROZEN_MESSAGE,
   REFUND_REASON_LABEL,
   creditNoteNumberLabel,
@@ -37,12 +39,14 @@ import {
   type PaymentKind,
   type PayoutFreezeDto,
   type PayoutFreezesResponse,
+  type PayoutProjection,
   type RefundReason,
   type RefundRequestStatus,
   type UpdateDisputeBody,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { QueueService } from '../queue/queue.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { EmailService } from '../email/email.service';
 import { ActionLogService } from '../action-log/action-log.service';
@@ -53,10 +57,14 @@ import { SubscriptionsService } from './subscriptions.service';
 import { onceByKey, recordFinanceAudit } from './finance-audit';
 import { eurosLabel } from './refunds';
 import { receiptFileName, receiptPdf, recipientsOf } from './receipts';
-import { toPayoutRow } from './payouts';
+import { enqueuePayout, lockPayee, projectScheduledPayouts, toPayoutRow } from './payouts';
 
 const PAGE = FINANCE_PAGE_SIZE;
 const OPEN_DISPUTE: DisputeStatus[] = ['received', 'evidence_required'];
+const DAY_MS = 24 * 3600 * 1000;
+/** A section's opening is logged once per admin in this window (AD-10 « access to this tab is itself logged »). */
+const VIEW_DEDUPE_MS = 15 * 60 * 1000;
+export type FinanceSection = 'transactions' | 'refund_requests' | 'disputes' | 'payouts' | 'adjustments';
 
 /** One row of the unified ledger read (raw SQL), before its parties are named. */
 interface TxRow {
@@ -117,6 +125,7 @@ export class AdminFinanceService {
     private readonly email: EmailService,
     private readonly actionLog: ActionLogService,
     private readonly redis: RedisService,
+    private readonly queue: QueueService,
   ) {}
 
   // ── Reads ────────────────────────────────────────────────────────────────────────────────────────
@@ -124,11 +133,13 @@ export class AdminFinanceService {
   /**
    * GET /admin/finance/transactions — payments, refunds and payouts in one list, newest first. A person matches as
    * payer, as payee (their page, a work they hold or held a credit on) or as the creator paid out.
-   * ponytail: a UNION scan with OFFSET paging; per-ledger keyset paging if the ledgers outgrow an admin page.
+   * Without a start date it reads the last 90 days; each ledger is narrowed by its own indexed date first (a row's date
+   * is never after its creation, so `createdAt >= from` keeps every row of the window).
+   * ponytail: OFFSET paging inside the window; per-ledger keyset paging if a window outgrows an admin page.
    */
   async transactions(q: FinanceTransactionsQuery): Promise<FinanceTransactionsResponse> {
     const { page, skip } = paged(q.page);
-    const from = q.from ? new Date(q.from) : null;
+    const from = q.from ? new Date(q.from) : new Date(Date.now() - FINANCE_DEFAULT_WINDOW_DAYS * DAY_MS);
     const to = q.to ? new Date(q.to) : null;
     const rows = await this.prisma.$queryRaw<TxRow[]>`
       WITH t AS (
@@ -136,23 +147,23 @@ export class AdminFinanceService {
           COALESCE(p."paidAt", p."createdAt") AS at, p."amountCents" AS amount, p."payerId" AS "fromId",
           p.scope AS "toScope", p."scopeId" AS "toId", p.id AS "paymentId",
           p."payerId", p.scope, p."scopeId", NULL::uuid AS "creatorId"
-        FROM "Payment" p
+        FROM "Payment" p WHERE p."createdAt" >= ${from}::timestamp
         UNION ALL
         SELECT r.id, 'refund', r.status, r."createdAt", r."amountCents", NULL, 'profile', p."payerId", p.id,
           p."payerId", p.scope, p."scopeId", NULL
-        FROM "Refund" r JOIN "Payment" p ON p.id = r."paymentId"
+        FROM "Refund" r JOIN "Payment" p ON p.id = r."paymentId" WHERE r."createdAt" >= ${from}::timestamp
         UNION ALL
         SELECT o.id, 'payout',
-          CASE WHEN o.status = 'processing' THEN 'pending' WHEN o.status = 'paid' AND o."bankFailedAt" IS NULL THEN 'succeeded' ELSE 'failed' END,
+          CASE WHEN o.status = 'processing' THEN 'pending' WHEN o.status = 'held' THEN 'held' WHEN o.status = 'paid' AND o."bankFailedAt" IS NULL THEN 'succeeded' ELSE 'failed' END,
           o."requestedAt", o."netCents", NULL, 'profile', o."creatorId", NULL,
           NULL, NULL, NULL, o."creatorId"
-        FROM "Payout" o
+        FROM "Payout" o WHERE o."requestedAt" >= ${from}::timestamp
       )
       SELECT t.id, t.type, t.status, t.at, t.amount, t."fromId", t."toScope", t."toId", t."paymentId", COUNT(*) OVER()::int AS total
       FROM t
       WHERE (${q.type ?? null}::text IS NULL OR t.type = ${q.type ?? null}::text)
         AND (${q.status ?? null}::text IS NULL OR t.status = ${q.status ?? null}::text)
-        AND (${from}::timestamp IS NULL OR t.at >= ${from}::timestamp)
+        AND t.at >= ${from}::timestamp
         AND (${to}::timestamp IS NULL OR t.at <= ${to}::timestamp)
         AND (${q.userId ?? null}::uuid IS NULL
           OR t."payerId" = ${q.userId ?? null}::uuid
@@ -235,10 +246,11 @@ export class AdminFinanceService {
     return { transaction, payout: toPayoutRow(o), providerRef: o.providerRef, destinationRef: o.destinationRef, bankFailureCode: o.bankFailureCode, timeline };
   }
 
-  /** GET /admin/finance/payments/:id/receipt — the receipt as it was issued (its frozen columns). */
-  async receipt(id: string): Promise<{ fileName: string; pdf: Buffer }> {
+  /** GET /admin/finance/payments/:id/receipt — the receipt as it was issued (its frozen columns); the download is logged. */
+  async receipt(adminId: string, id: string): Promise<{ fileName: string; pdf: Buffer }> {
     const p = await this.prisma.payment.findUnique({ where: { id } });
     if (!p?.receiptNumber || !p.paidAt) throw new NotFoundException('Reçu introuvable.');
+    await this.actionLog.recordOrFail({ actorId: adminId, action: 'finance_view', targetType: 'payment', targetId: id, metadata: { document: 'receipt' } });
     return { fileName: receiptFileName(p.receiptNumber), pdf: await receiptPdf({ ...p, receiptNumber: p.receiptNumber, paidAt: p.paidAt }) };
   }
 
@@ -392,6 +404,7 @@ export class AdminFinanceService {
   /** POST /admin/finance/refund-requests/:id/approve — the remainder unless an amount is given (capped server-side). */
   async approve(adminId: string, requestId: string, b: ApproveRefundRequestBody): Promise<FinanceActionResult> {
     const paymentId = await this.requestPayment(requestId);
+    await this.notMyPayment(adminId, paymentId);
     return onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'refund_request_approved', targetId: paymentId }, () =>
       this.refunds.decide(requestId, adminId, { approve: true, amountCents: b.amountCents, note: b.note }, b.idempotencyKey),
     );
@@ -400,6 +413,7 @@ export class AdminFinanceService {
   /** POST /admin/finance/refund-requests/:id/deny — the motif is required and sent to the requester. */
   async deny(adminId: string, requestId: string, b: DenyRefundRequestBody): Promise<FinanceActionResult> {
     const paymentId = await this.requestPayment(requestId);
+    await this.notMyPayment(adminId, paymentId);
     return onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'refund_request_denied', targetId: paymentId }, () =>
       this.refunds.decide(requestId, adminId, { approve: false, note: b.note }, b.idempotencyKey),
     );
@@ -407,54 +421,71 @@ export class AdminFinanceService {
 
   /** POST /admin/finance/payments/:id/refund — an admin-initiated refund, the same execution path as an approval. */
   async refund(adminId: string, paymentId: string, b: AdminRefundBody): Promise<FinanceActionResult> {
+    await this.notMyPayment(adminId, paymentId);
     return onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'refund_issued', targetId: paymentId }, () =>
       this.refunds.refundPayment(paymentId, adminId, { amountCents: b.amountCents, note: b.reason }, b.idempotencyKey),
     );
   }
 
   /**
-   * PATCH /admin/finance/disputes/:id — the staff's note on an open dispute (evidence sent, a call made), and its
-   * worklist state. Won and lost are the provider's word only (they move money); a closed dispute takes no update.
+   * PATCH /admin/finance/disputes/:id — the staff's note on an open dispute (a call made, evidence sent), and its own
+   * « Preuves envoyées » flag. The status is the provider's alone (won and lost move money); a closed dispute takes none.
    */
   async updateDispute(adminId: string, id: string, b: UpdateDisputeBody): Promise<FinanceActionResult> {
     const reason = required(b.note, 'La note');
     if (!(await this.prisma.dispute.findUnique({ where: { id }, select: { id: true } }))) throw new NotFoundException('Litige introuvable.');
     return onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'dispute_updated', targetId: id }, () =>
       this.prisma.$transaction(async (tx) => {
-        const { count } = await tx.dispute.updateMany({ where: { id, status: { in: OPEN_DISPUTE } }, data: { updatedAt: new Date(), ...(b.status && { status: b.status }) } });
+        const { count } = await tx.dispute.updateMany({ where: { id, status: { in: OPEN_DISPUTE } }, data: { updatedAt: new Date(), ...(b.evidenceSubmitted && { evidenceSubmittedAt: new Date() }) } });
         if (!count) throw new ConflictException('Ce litige est clos : le prestataire a tranché.');
         await recordFinanceAudit(tx, { actorId: adminId, action: 'dispute_updated', targetType: 'dispute', targetId: id, reason, idempotencyKey: b.idempotencyKey });
       }),
     );
   }
 
-  /** POST /admin/finance/creators/:id/payout-freeze — no payout until lifted; earnings keep accruing. */
+  /**
+   * POST /admin/finance/creators/:id/payout-freeze — no payout until lifted; earnings keep accruing. Under the payee lock
+   * (the one createPayout takes): a withdrawal either committed before (its payout is parked here) or is refused after.
+   * A payout still in flight is parked (« held »): the job never transfers it; one the provider may already have
+   * received is named in the answer (the reconciliation tells if it was).
+   */
   async freeze(adminId: string, creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> {
     const reason = required(b.reason);
+    this.notMe(adminId, creatorId);
     await this.person(creatorId);
     const res = await onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'payout_frozen', targetId: creatorId }, () =>
       this.prisma.$transaction(async (tx) => {
+        await lockPayee(tx, creatorId);
         const { count } = await tx.payoutFreeze.createMany({ data: [{ accountId: creatorId, reason, frozenById: adminId }], skipDuplicates: true });
         if (!count) throw new ConflictException('Les versements de cette personne sont déjà gelés.');
+        await tx.payout.updateMany({ where: { creatorId, status: 'processing' }, data: { status: 'held' } });
         await recordFinanceAudit(tx, { actorId: adminId, action: 'payout_frozen', targetType: 'account', targetId: creatorId, reason, idempotencyKey: b.idempotencyKey });
       }),
     );
     // The motif stays the staff's (it may be a fraud suspicion): the creator is told to ask the support.
     if (!res.replayed) await this.tell(creatorId, 'payout', PAYOUTS_FROZEN_MESSAGE, res.id);
-    return res;
+    const held = await this.prisma.payout.findMany({ where: { creatorId, status: 'held' }, select: { id: true, netCents: true }, orderBy: { requestedAt: 'asc' } });
+    return { ...res, heldPayouts: held };
   }
 
   /** POST /admin/finance/creators/:id/payout-unfreeze */
   async unfreeze(adminId: string, creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> {
     const reason = required(b.reason);
+    this.notMe(adminId, creatorId);
     await this.person(creatorId);
+    let parked: { id: string; redriveCount: number }[] = [];
     const res = await onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'payout_unfrozen', targetId: creatorId }, () =>
       this.prisma.$transaction(async (tx) => {
+        await lockPayee(tx, creatorId);
         const { count } = await tx.payoutFreeze.deleteMany({ where: { accountId: creatorId } });
-        if (!count) throw new ConflictException("Les versements de cette personne ne sont pas gelés.");
+        if (!count) throw new ConflictException('Les versements de cette personne ne sont pas gelés.');
+        // The parked payouts go on (a fresh job key each: the first job finished when it parked them).
+        await tx.payout.updateMany({ where: { creatorId, status: 'held' }, data: { status: 'processing', redriveCount: { increment: 1 }, redrivenAt: new Date() } });
+        parked = await tx.payout.findMany({ where: { creatorId, status: 'processing' }, select: { id: true, redriveCount: true } });
         await recordFinanceAudit(tx, { actorId: adminId, action: 'payout_unfrozen', targetType: 'account', targetId: creatorId, reason, idempotencyKey: b.idempotencyKey });
       }),
     );
+    for (const p of parked) await enqueuePayout(this.queue, p.id, p.redriveCount).catch((e: Error) => this.logger.error(`payout ${p.id} not queued (the re-drive will): ${e.message}`));
     if (!res.replayed) await this.tell(creatorId, 'payout', 'Vos versements sont de nouveau actifs : vos gains disponibles peuvent être versés.', res.id);
     return res;
   }
@@ -463,6 +494,7 @@ export class AdminFinanceService {
   async adjust(adminId: string, creatorId: string, b: BalanceAdjustmentBody): Promise<FinanceActionResult> {
     const reason = required(b.reason);
     if (!Number.isInteger(b.amountCents) || b.amountCents === 0) throw new BadRequestException("Le montant de l'ajustement doit être un nombre de centimes non nul.");
+    this.notMe(adminId, creatorId);
     await this.person(creatorId);
     const res = await onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'balance_adjusted', targetId: creatorId }, () =>
       this.prisma.$transaction(async (tx) => {
@@ -472,7 +504,7 @@ export class AdminFinanceService {
     );
     if (!res.replayed) {
       const signed = `${b.amountCents > 0 ? '+' : '-'}${eurosLabel(Math.abs(b.amountCents))}`;
-      await this.tell(creatorId, 'payout', `Votre solde de versements a été ajusté de ${signed} par l'équipe Encre & Plume : ${reason}`, res.id);
+      await this.tell(creatorId, 'payout', `Votre solde de versements a été ajusté de ${signed} par l'équipe Encre & Plume (versé tel quel, sans commission) : ${reason}`, res.id);
     }
     return res;
   }
@@ -482,6 +514,8 @@ export class AdminFinanceService {
     const reason = required(b.reason);
     const sub = await this.prisma.subscription.findUnique({ where: { id }, select: { supporterId: true, scope: true, scopeId: true } });
     if (!sub) throw new NotFoundException('Abonnement introuvable.');
+    this.notMe(adminId, sub.supporterId);
+    await this.notMyScope(adminId, sub);
     const res = await onceByKey(this.prisma, { idempotencyKey: b.idempotencyKey, action: 'subscription_cancelled_by_staff', targetId: id }, () =>
       this.subscriptions.cancel(sub.supporterId, id, { adminId, reason, idempotencyKey: b.idempotencyKey }),
     );
@@ -492,7 +526,42 @@ export class AdminFinanceService {
     return res;
   }
 
+  /** GET /admin/finance/payout-projection — what the next monthly run would pay if it ran now (« Versements »). */
+  projection(): Promise<PayoutProjection> {
+    return projectScheduledPayouts(this.prisma);
+  }
+
+  /**
+   * AD-10 « access to this tab is itself logged »: a section's list read is logged once per admin per 15 minutes (a
+   * filter change or a page turn is the same visit), fail-closed like every finance read.
+   */
+  async visited(adminId: string, section: FinanceSection): Promise<void> {
+    const recent = await this.prisma.userActionLog.findFirst({
+      where: { actorId: adminId, action: 'finance_view', targetType: null, createdAt: { gte: new Date(Date.now() - VIEW_DEDUPE_MS) }, metadata: { path: ['section'], equals: section } },
+      select: { id: true },
+    });
+    if (!recent) await this.actionLog.recordOrFail({ actorId: adminId, action: 'finance_view', metadata: { section } });
+  }
+
   // ── Helpers ──────────────────────────────────────────────────────────────────────────────────────
+
+  /** No self-service: an admin never acts on money that is their own; another admin must. */
+  private notMe(adminId: string, accountId: string): void {
+    if (adminId === accountId) throw new ForbiddenException(FINANCE_SELF_ACTION_MESSAGE);
+  }
+
+  /** …nor on a payment they made or that went to them (their page, a work they hold or held a credit on). */
+  private async notMyPayment(adminId: string, paymentId: string): Promise<void> {
+    const p = await this.prisma.payment.findUnique({ where: { id: paymentId }, select: { payerId: true, scope: true, scopeId: true } });
+    if (!p) return; // the action answers its own 404
+    this.notMe(adminId, p.payerId);
+    await this.notMyScope(adminId, p);
+  }
+
+  private async notMyScope(adminId: string, s: { scope: string; scopeId: string }): Promise<void> {
+    if (s.scope === 'profile') return this.notMe(adminId, s.scopeId);
+    if (await this.prisma.workCreator.count({ where: { workId: s.scopeId, accountId: adminId } })) throw new ForbiddenException(FINANCE_SELF_ACTION_MESSAGE);
+  }
 
   /** AD-12 × AD-11: a read of one person's money is logged before anything is served (fail-closed). */
   private viewed(adminId: string, targetType: 'payment' | 'account', targetId: string): Promise<void> {
@@ -518,7 +587,7 @@ export class AdminFinanceService {
   }
 
   private payoutRow(o: Payout): TxRow {
-    const status: FinanceTxStatus = o.status === 'processing' ? 'pending' : o.status === 'paid' && !o.bankFailedAt ? 'succeeded' : 'failed';
+    const status: FinanceTxStatus = o.status === 'processing' ? 'pending' : o.status === 'held' ? 'held' : o.status === 'paid' && !o.bankFailedAt ? 'succeeded' : 'failed';
     return { id: o.id, type: 'payout', status, at: o.requestedAt, amount: o.netCents, fromId: null, toScope: 'profile', toId: o.creatorId, paymentId: null };
   }
 
@@ -568,6 +637,7 @@ export class AdminFinanceService {
       createdAt: d.createdAt.toISOString(),
       payment: { id: d.payment.id, description: d.payment.description, amountCents: d.payment.amountCents, payer: d.payment.payer },
       heldCents: held.get(d.pspDisputeId) ?? 0,
+      evidenceSubmittedAt: iso(d.evidenceSubmittedAt),
       timeline: [
         entry(d.createdAt, 'dispute_opened', { amountCents: d.amountCents, note: d.reason }),
         ...audits.filter((a) => a.targetId === d.id).map(audited),

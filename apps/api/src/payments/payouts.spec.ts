@@ -21,13 +21,18 @@ describe('MR-6 fees: net = gross − 8 % commission − VAT on the commission', 
   });
 
   it('cents, never floats; the parts always add back up to the gross', () => {
-    expect(payoutBreakdown(124_000)).toEqual({ grossCents: 124_000, commissionCents: 9920, vatCents: 1984, netCents: 112_096 });
-    expect(payoutBreakdown(1001)).toEqual({ grossCents: 1001, commissionCents: 80, vatCents: 16, netCents: 905 });
+    expect(payoutBreakdown(124_000)).toEqual({ grossCents: 124_000, commissionCents: 9920, vatCents: 1984, adjustmentCents: 0, netCents: 112_096 });
+    expect(payoutBreakdown(1001)).toEqual({ grossCents: 1001, commissionCents: 80, vatCents: 16, adjustmentCents: 0, netCents: 905 });
     for (const g of [0, 1, 7, 999, 1250, 33_333]) {
       const b = payoutBreakdown(g);
       expect(b.commissionCents + b.vatCents + b.netCents).toBe(g);
       expect(Number.isInteger(b.netCents)).toBe(true);
     }
+  });
+
+  it('AD-12 ruling: a balance adjustment is a correction, not revenue: paid as is, no commission nor VAT on it', () => {
+    expect(payoutBreakdown(0, 640)).toEqual({ grossCents: 0, commissionCents: 0, vatCents: 0, adjustmentCents: 640, netCents: 640 });
+    expect(payoutBreakdown(124_000, -300)).toEqual({ grossCents: 124_000, commissionCents: 9920, vatCents: 1984, adjustmentCents: -300, netCents: 111_796 });
   });
 });
 

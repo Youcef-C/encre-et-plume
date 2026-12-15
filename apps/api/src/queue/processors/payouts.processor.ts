@@ -68,7 +68,13 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refun
     if (!(await this.redis.setNx(key, token, PAYOUT_MUTEX_S))) throw new Error(`payout ${payoutId} is being paid elsewhere`);
     try {
       const p = await this.prisma.payout.findUnique({ where: { id: payoutId } });
-      if (!p || p.status !== 'processing') return; // paid or failed already
+      if (!p || p.status !== 'processing') return; // paid, failed, or parked by a freeze already
+      // AD-12: frozen since it was made: parked (« held »), never transferred; lifting the freeze queues it again.
+      if (await this.prisma.payoutFreeze.count({ where: { accountId: p.creatorId } })) {
+        await this.prisma.payout.updateMany({ where: { id: p.id, status: 'processing' }, data: { status: 'held' } });
+        this.logger.warn(`payout ${p.id} parked: its creator's payouts are frozen`);
+        return;
+      }
       let ref: string;
       try {
         ({ ref } = await this.provider.payOut({ payoutId: p.id, accountRef: p.destinationRef, amountCents: p.netCents }));

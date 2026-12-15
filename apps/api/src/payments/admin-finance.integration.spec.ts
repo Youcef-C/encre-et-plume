@@ -9,9 +9,10 @@
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
-import { PAYOUTS_FROZEN_MESSAGE, RECEIPT_ISSUER } from '@encre-et-plume/shared';
+import { FINANCE_SELF_ACTION_MESSAGE, PAYOUTS_FROZEN_MESSAGE, RECEIPT_ISSUER, payoutBreakdown } from '@encre-et-plume/shared';
 import { createPaymentProvider } from './payment-provider';
-import { createPayout, runScheduledPayouts, unpaidShares } from './payouts';
+import { createPayout, lockPayee, projectScheduledPayouts, runScheduledPayouts, unpaidShares } from './payouts';
+import { PayoutsProcessor } from '../queue/processors/payouts.processor';
 import { PayoutsService } from './payouts.service';
 import { RefundsService } from './refunds.service';
 import { AdminFinanceService } from './admin-finance.service';
@@ -39,8 +40,10 @@ const actionLog = new ActionLogService(prisma as never);
 const refunds = new RefundsService(prisma as never, queue as never, notifications as never, email as never, actionLog);
 const payouts = new PayoutsService(prisma as never, queue as never, fake, redis as never);
 const subscriptions = { cancel: jest.fn() };
-const service = new AdminFinanceService(prisma as never, refunds, payouts, subscriptions as never, notifications as never, email as never, actionLog, redis as never);
+const service = new AdminFinanceService(prisma as never, refunds, payouts, subscriptions as never, notifications as never, email as never, actionLog, redis as never, queue as never);
 const sum = (rows: { cents: number }[]) => rows.reduce((s, r) => s + r.cents, 0);
+/** A paid payment carries its receipt number (Payment_receipt_check). */
+const receiptNumber = async () => (await prisma.$queryRaw<{ value: number }[]>`UPDATE "ReceiptCounter" SET value = value + 1 WHERE id = 1 RETURNING value`)[0].value;
 
 async function payment(k: string, amount: number) {
   const don = await prisma.donation.create({ data: { donorId: ids.F, scope: 'profile', scopeId: ids.C, amountCents: amount, status: 'paid', paidAt: ago(10) } });
@@ -119,9 +122,12 @@ describe('AD-12 balance adjustments (append-only, feeding the MR-6 balance)', ()
     if (!dbAvailable) return;
     const shares = await unpaidShares(prisma as never, ids.C);
     expect(sum(shares)).toBe(2000 + 3000 + 750);
-    expect((await payouts.balance(ids.C)).availableCents).toBe(5750);
+    const balance = await payouts.balance(ids.C);
+    expect(balance.availableCents).toBe(5750);
+    // Ruling (fix round 1): a correction is not revenue: the commission and its VAT are on the 5000 of revenue only.
+    expect(balance.breakdown).toEqual(payoutBreakdown(5000, 750));
     const payout = await prisma.$transaction((tx) => createPayout(tx, ids.C, { destinationRef: null }));
-    expect(payout!.grossCents).toBe(5750);
+    expect(payout).toMatchObject({ grossCents: 5000, commissionCents: 400, vatCents: 80, adjustmentCents: 750, netCents: 5000 - 400 - 80 + 750 });
     const items = await prisma.payoutItem.findMany({ where: { payoutId: payout!.id } });
     expect(items.filter((i) => i.adjustmentId)).toHaveLength(1);
     expect(sum(await unpaidShares(prisma as never, ids.C))).toBe(0); // paid once
@@ -166,6 +172,8 @@ describe('AD-12 payout freeze: blocks withdrawals and the monthly run, never acc
     await expect(service.unfreeze(ids.ADMIN, ids.C, { reason: 'Encore', idempotencyKey: key() })).rejects.toBeInstanceOf(ConflictException);
     expect((await payouts.balance(ids.C)).blocked).toBeNull();
     expect(await runScheduledPayouts(prisma as never, queue as never, { accountId: ids.C })).toBe(1);
+    // -3,00 €, +3,00 € and +25,00 € of adjustments and no revenue: paid exactly as they are, no commission.
+    expect(await prisma.payout.findFirstOrThrow({ where: { creatorId: ids.C, status: 'processing' } })).toMatchObject({ grossCents: 0, commissionCents: 0, vatCents: 0, adjustmentCents: 2500, netCents: 2500 });
     const logged = await prisma.userActionLog.findMany({ where: { actorId: ids.ADMIN, action: { in: ['payout_frozen', 'payout_unfrozen'] } }, orderBy: { createdAt: 'asc' } });
     expect(logged.map((l) => l.action)).toEqual(['payout_frozen', 'payout_unfrozen']);
   });
@@ -229,7 +237,9 @@ describe('AD-12 disputes: rows written by the charge.dispute.* events', () => {
     await prisma.$transaction((tx) => applyPaymentEvent(tx, event('charge.dispute.updated', 'under_review')));
     expect((await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } })).status).toBe('received');
 
-    await service.updateDispute(ids.ADMIN, row.id, { note: 'Preuves envoyées depuis le tableau de bord', status: 'received', idempotencyKey: key() });
+    // « Preuves envoyées » is the staff's own flag: the status stays what the provider said.
+    await service.updateDispute(ids.ADMIN, row.id, { note: 'Preuves envoyées depuis le tableau de bord', evidenceSubmitted: true, idempotencyKey: key() });
+    expect(await prisma.dispute.findUniqueOrThrow({ where: { id: row.id } })).toMatchObject({ status: 'received', evidenceSubmittedAt: expect.any(Date) });
     await expect(service.updateDispute(ids.ADMIN, row.id, { note: '', idempotencyKey: key() })).rejects.toBeInstanceOf(BadRequestException);
 
     await prisma.$transaction((tx) => applyPaymentEvent(tx, event('charge.dispute.closed', 'lost')));
@@ -266,5 +276,158 @@ describe('AD-12 transactions: one read across payments, refunds and payouts', ()
     expect(pending.total).toBe(pending.items.length);
     const none = await service.transactions({ userId: ids.C, from: new Date(Date.now() + DAY).toISOString() });
     expect(none).toMatchObject({ items: [], total: 0 });
+  });
+});
+
+describe('AD-12 fix round 1: no self-service (another admin must act)', () => {
+  const made: Record<string, string> = {};
+  const pay = async (k: string, payerId: string, scope: 'profile' | 'project', scopeId: string) => {
+    made[k] = (
+      await prisma.payment.create({
+        data: { payerId, kind: 'donation', refId: randomUUID(), scope, scopeId, amountCents: 1500, status: 'paid', receiptNumber: await receiptNumber(), providerRef: `pi_ad12_self_${k}_${tag}`, paidAt: ago(2), description: 'Don : AD12', issuer: RECEIPT_ISSUER },
+      })
+    ).id;
+  };
+  afterAll(async () => {
+    if (!dbAvailable) return;
+    await prisma.refundRequest.deleteMany({ where: { paymentId: { in: [made.mine, made.toMe, made.toMyWork].filter(Boolean) } } });
+    await prisma.payment.deleteMany({ where: { id: { in: [made.mine, made.toMe, made.toMyWork].filter(Boolean) } } });
+    await prisma.subscription.deleteMany({ where: { supporterId: ids.ADMIN } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: ids.C, name: 'AD12 palier' } });
+    if (made.work) {
+      await prisma.workCreator.deleteMany({ where: { workId: made.work } });
+      await prisma.work.deleteMany({ where: { id: made.work } });
+    }
+  });
+
+  it('adjust, freeze and unfreeze on one\'s own account; refund, approve, deny on a payment one made or received; cancel one\'s own subscription: all 403', async () => {
+    if (!dbAvailable) return;
+    const self = new ForbiddenException(FINANCE_SELF_ACTION_MESSAGE);
+    await expect(service.adjust(ids.ADMIN, ids.ADMIN, { amountCents: 100, reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
+    await expect(service.freeze(ids.ADMIN, ids.ADMIN, { reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
+    await expect(service.unfreeze(ids.ADMIN, ids.ADMIN, { reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
+
+    const work = await prisma.work.create({ data: { slug: `ad12-w-${tag}`, title: 'Atelier AD12', genre: 'Seinen', publishedAt: new Date() } });
+    made.work = work.id;
+    await prisma.workCreator.create({ data: { workId: work.id, accountId: ids.ADMIN, role: 'scenariste', groupRole: 'leader', sharePct: 100 } });
+    await pay('mine', ids.ADMIN, 'profile', ids.C); // the admin paid it
+    await pay('toMe', ids.F, 'profile', ids.ADMIN); // the admin's own page received it
+    await pay('toMyWork', ids.F, 'project', work.id); // a work the admin holds a credit on received it
+    for (const p of [made.mine, made.toMe, made.toMyWork]) {
+      await expect(service.refund(ids.ADMIN, p, { reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
+    }
+    const req = await prisma.refundRequest.create({ data: { paymentId: made.toMe, requesterId: ids.F, reason: 'other' } });
+    await expect(service.approve(ids.ADMIN, req.id, { idempotencyKey: key() })).rejects.toThrow(self);
+    await expect(service.deny(ids.ADMIN, req.id, { note: 'Non', idempotencyKey: key() })).rejects.toThrow(self);
+
+    const tier = await prisma.supportTier.create({ data: { scope: 'profile', scopeId: ids.C, name: 'AD12 palier', priceCents: 500 } });
+    const sub = await prisma.subscription.create({ data: { supporterId: ids.ADMIN, scope: 'profile', scopeId: ids.C, tierId: tier.id, status: 'active', startedAt: ago(3), currentPeriodEnd: new Date(Date.now() + 20 * DAY) } });
+    await expect(service.cancelSubscription(ids.ADMIN, sub.id, { reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
+    expect(subscriptions.cancel).not.toHaveBeenCalled();
+    // Nothing was written: no refund, no decision, no audit row.
+    expect(await prisma.refund.count({ where: { paymentId: { in: [made.mine, made.toMe, made.toMyWork] } } })).toBe(0);
+    expect(await prisma.refundRequest.findUniqueOrThrow({ where: { id: req.id } })).toMatchObject({ status: 'pending' });
+    expect(await prisma.financeAudit.count({ where: { reason: 'Moi' } })).toBe(0);
+  });
+});
+
+describe('AD-12 fix round 1: the freeze and a payout serialize on the payee lock; a frozen payout is parked, never transferred', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const settleInFlight = () => prisma.payout.updateMany({ where: { creatorId: ids.C, status: { in: ['processing', 'held'] } }, data: { status: 'paid', paidAt: new Date() } });
+
+  it('a payout made first is parked by the freeze that waited for it, named in the answer; the job never transfers it; lifting queues it again', async () => {
+    if (!dbAvailable) return;
+    await settleInFlight();
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: 5000, reason: 'Régularisation', idempotencyKey: key() });
+    const making = prisma.$transaction(async (tx) => {
+      const p = await createPayout(tx, ids.C, { destinationRef: 'acct_x' });
+      await sleep(400); // still uncommitted while the freeze starts
+      return p;
+    });
+    await sleep(100);
+    const frozen = await service.freeze(ids.ADMIN, ids.C, { reason: 'Contrôle', idempotencyKey: key() });
+    const made = (await making)!;
+    expect(frozen.heldPayouts).toEqual([{ id: made.id, netCents: made.netCents }]);
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: made.id } })).toMatchObject({ status: 'held' });
+
+    const transfer = jest.spyOn(fake, 'payOut');
+    const worker = new PayoutsProcessor(prisma as never, queue as never, fake, redis as never);
+    await worker.process({ payoutId: made.id }, { name: 'payout' } as never);
+    expect(transfer).not.toHaveBeenCalled();
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: made.id } })).toMatchObject({ status: 'held' });
+
+    queue.enqueue.mockClear();
+    await service.unfreeze(ids.ADMIN, ids.C, { reason: 'Contrôle terminé', idempotencyKey: key() });
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: made.id } })).toMatchObject({ status: 'processing', redriveCount: 1 });
+    expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'payout', { payoutId: made.id }, expect.objectContaining({ idempotencyKey: `payout-${made.id}-redrive-1` }));
+    transfer.mockRestore();
+  });
+
+  it('a withdrawal racing a freeze that committed first is refused (it waited on the lock, then saw the freeze)', async () => {
+    if (!dbAvailable) return;
+    await settleInFlight();
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: 4000, reason: 'Régularisation', idempotencyKey: key() });
+    const amount = (await payouts.balance(ids.C)).availableCents;
+    const freezing = prisma.$transaction(async (tx) => {
+      await lockPayee(tx, ids.C);
+      await tx.payoutFreeze.create({ data: { accountId: ids.C, reason: 'Course', frozenById: ids.ADMIN } });
+      await sleep(400);
+    });
+    await sleep(100);
+    await expect(payouts.withdraw(ids.C, amount)).rejects.toThrow(new ForbiddenException(PAYOUTS_FROZEN_MESSAGE));
+    await freezing;
+    expect(await prisma.payout.count({ where: { creatorId: ids.C, status: { in: ['processing', 'held'] } } })).toBe(0);
+    await prisma.payoutFreeze.delete({ where: { accountId: ids.C } });
+  });
+
+  it('a negative adjustment nets exactly (no commission refunded on it either); the projection of the next run says what it would pay', async () => {
+    if (!dbAvailable) return;
+    await settleInFlight();
+    // 4000 of adjustment still unpaid from above, then -1250: 2750, paid as it is.
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: -1250, reason: 'Trop-perçu', idempotencyKey: key() });
+    const projected = await projectScheduledPayouts(prisma as never, new Date(), { accountId: ids.C });
+    expect(projected).toMatchObject({ payouts: 1, grossCents: 0, adjustmentCents: 2750, netCents: 2750, frozen: 0, inFlight: 0, belowMinimum: 0 });
+    const payout = await prisma.$transaction((tx) => createPayout(tx, ids.C, { destinationRef: null }));
+    expect(payout).toMatchObject({ adjustmentCents: 2750, netCents: 2750 });
+    await settleInFlight();
+  });
+});
+
+describe('AD-12 fix round 1: disputes, the window and the access log', () => {
+  const at = (s: number) => Math.floor(Date.now() / 1000) + s;
+  const ev = (id: string, type: string, status: string, created: number) => ({
+    id: `evt_ad12_order_${id}_${tag}`,
+    type,
+    created,
+    data: { object: { id: `dp_ad12_order_${tag}`, object: 'dispute', amount: 500, currency: 'eur', status, reason: 'duplicate', payment_intent: `pi_ad12_p1_${tag}` } },
+  });
+
+  it('a non-final event older than the last one applied never moves the status back', async () => {
+    if (!dbAvailable) return;
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev('1', 'charge.dispute.created', 'needs_response', at(-60))));
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev('2', 'charge.dispute.updated', 'under_review', at(-10))));
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, ev('3', 'charge.dispute.updated', 'needs_response', at(-30)))); // late, older
+    expect((await prisma.dispute.findUniqueOrThrow({ where: { pspDisputeId: `dp_ad12_order_${tag}` } })).status).toBe('received');
+  });
+
+  it('without a start date the list reads the last 90 days; an explicit start reaches further', async () => {
+    if (!dbAvailable) return;
+    const old = await prisma.payment.create({
+      data: { payerId: ids.F, kind: 'donation', refId: randomUUID(), scope: 'profile', scopeId: ids.C, amountCents: 700, status: 'paid', receiptNumber: await receiptNumber(), providerRef: `pi_ad12_old_${tag}`, paidAt: ago(100), createdAt: ago(100), description: 'Don : ancien', issuer: RECEIPT_ISSUER },
+    });
+    expect((await service.transactions({ userId: ids.F })).items.map((t) => t.id)).not.toContain(old.id);
+    expect((await service.transactions({ userId: ids.F, from: ago(120).toISOString() })).items.map((t) => t.id)).toContain(old.id);
+  });
+
+  it('opening a section is logged once per 15 minutes; a receipt download is logged before the PDF is served', async () => {
+    if (!dbAvailable) return;
+    await service.visited(ids.ADMIN, 'disputes');
+    await service.visited(ids.ADMIN, 'disputes');
+    await service.visited(ids.ADMIN, 'adjustments');
+    const views = await prisma.userActionLog.findMany({ where: { actorId: ids.ADMIN, action: 'finance_view', targetType: null } });
+    expect(views.map((v) => (v.metadata as { section: string }).section).sort()).toEqual(['adjustments', 'disputes']);
+    const { pdf } = await service.receipt(ids.ADMIN, ids.pay_p1);
+    expect(pdf.length).toBeGreaterThan(0);
+    expect(await prisma.userActionLog.count({ where: { actorId: ids.ADMIN, action: 'finance_view', targetId: ids.pay_p1, metadata: { path: ['document'], equals: 'receipt' } } })).toBe(1);
   });
 });

@@ -19,7 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
 import { RedisService } from '../redis/redis.service';
 import { PAYMENT_PROVIDER, type PaymentProvider, webOrigin } from './payment-provider';
-import { createPayout, enqueuePayout, inFlight, toPayoutRow, unpaidShares } from './payouts';
+import { createPayout, enqueuePayout, inFlight, splitShares, toPayoutRow, unpaidShares } from './payouts';
 
 const PAGE = 20;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,17 +53,17 @@ export class PayoutsService {
       this.prisma.payoutFreeze.count({ where: { accountId: me } }),
     ]);
     const before = payoutAvailableBefore();
-    // AD-12: an adjustment is available at once (unpaidShares).
-    const available = (s: { earnedAt: Date; adjustmentId: string | null }) => !!s.adjustmentId || s.earnedAt < before;
-    const cents = shares.filter(available).reduce((sum, s) => sum + s.cents, 0);
-    const pending = shares.filter((s) => !available(s)).reduce((sum, s) => sum + s.cents, 0);
+    // AD-12: an adjustment is available at once (unpaidShares) and paid as it is (no commission on a correction).
+    const { revenueCents, adjustmentCents } = splitShares(shares.filter((s) => !!s.adjustmentId || s.earnedAt < before));
+    const cents = revenueCents + adjustmentCents;
+    const pending = splitShares(shares.filter((s) => !s.adjustmentId && s.earnedAt >= before)).revenueCents;
     return {
       availableCents: cents,
       pendingCents: pending,
       currency: 'eur',
       nextScheduledDate: nextPayoutDate(),
       since: shares[0]?.earnedAt.toISOString() ?? null,
-      breakdown: payoutBreakdown(cents),
+      breakdown: payoutBreakdown(revenueCents, adjustmentCents),
       minimumCents: PAYOUT_MIN_CENTS,
       // « En attente » is the reason only when the money waiting will bring the balance to the minimum.
       blocked: frozen ? 'frozen' : !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
