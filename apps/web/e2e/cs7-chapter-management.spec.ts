@@ -263,7 +263,8 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () 
     await page.setViewportSize({ width: 375, height: 800 });
     await expect(planche(page, '01')).toBeVisible();
     expect((await planche(page, '01').boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    expect(await noHorizontalOverflow(page)).toBe(true);
+    // Polled: the Studio's resize handles unmount a render after the viewport change (Resizable.tsx).
+    await expect.poll(() => noHorizontalOverflow(page)).toBe(true);
   });
 
   test('CS7-E9: the auto-named chapters are listed and renamable from « La fiche du chapitre »', async ({ page }) => {

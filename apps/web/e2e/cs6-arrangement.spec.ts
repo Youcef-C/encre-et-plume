@@ -79,13 +79,13 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
     // The workspace loads client-side; click once the Studio is drawn, not while it is still booting.
     await expect(page.getByRole('region', { name: 'Chemin de fer' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('link', { name: 'Tout le tome' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
+    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 20_000 }); // client navigation, slow under a loaded run
     await expect(page.getByRole('heading', { level: 1, name: 'Tout le tome' })).toBeVisible();
 
     await page.goto(`/projet/${slug}`);
     await expect(page.getByRole('region', { name: 'Chemin de fer' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('group', { name: 'Vue' }).getByRole('link', { name: 'Table' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
+    await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 20_000 }); // client navigation, slow under a loaded run
   });
 
   test('1E-E2: one group row per chapter — a finished one collapsed — and rows that open the Atelier', async ({ page }) => {

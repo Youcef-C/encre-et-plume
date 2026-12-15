@@ -48,6 +48,19 @@ async function loginAsCamille(page: Page) {
 
 const board = (page: Page) => page.locator('.ep-call-board-card');
 const cardByTitle = (page: Page, title: string) => board(page).filter({ hasText: title });
+/**
+ * An older seeded call's card. The board pages by 10, newest first, and the seed fills page 1 exactly: a
+ * call another worker's spec posts meanwhile pushes the oldest seeded ones to page 2, so load more until
+ * the card shows.
+ */
+async function boardCard(page: Page, title: string) {
+  const card = cardByTitle(page, title);
+  await expect(async () => {
+    if ((await card.count()) === 0) await page.getByRole('button', { name: 'Charger plus' }).click({ timeout: 2_000 });
+    expect(await card.count()).toBeGreaterThan(0);
+  }).toPass({ timeout: 20_000 });
+  return card;
+}
 
 // Redesign P5: the card shows the deadline as a short date ("Clôture le 30 sept."). Seed deadlines are
 // `now + N days` (seed.js inDays) and a posted call's is local midnight of today + N → same calendar day.
@@ -128,7 +141,7 @@ test.describe('Appels à projets — signed in (dr1-camille-roux)', () => {
     // role. (Not "One-shot fantastique": that call is mc5-apply-call.spec.ts's dedicated apply
     // happy-path target — reading its Candidater state here would race that file's mutation of it
     // under parallel workers.)
-    const otherCard = cardByTitle(page, 'Comédie douce-amère');
+    const otherCard = await boardCard(page, 'Comédie douce-amère');
     await expect(otherCard.getByRole('button', { name: 'Candidater' })).toBeEnabled();
   });
 
@@ -371,7 +384,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     // (calls.service.spec.ts: "exposes seats, acceptedByRole ... " / findDetail team test). This
     // e2e proves the LIVE rendering pipeline (real seat numbers reaching the DOM) + that ÉQUIPE
     // lists the accepted applicant regardless of appliedAs (team dedup is by userId/status only).
-    const card = cardByTitle(page, 'Comédie douce-amère');
+    const card = await boardCard(page, 'Comédie douce-amère');
     await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Comédie douce-amère', level: 2 })).toBeVisible({ timeout: 10_000 });
@@ -410,7 +423,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     // Comédie douce-amère (not "One-shot fantastique" — that's mc5-apply-call.spec.ts's own
     // dedicated apply happy-path target; applying to it here too would race that file's mutation
     // of the same call under parallel workers).
-    const card = cardByTitle(page, 'Comédie douce-amère');
+    const card = await boardCard(page, 'Comédie douce-amère');
     await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Comédie douce-amère', level: 2 })).toBeVisible({ timeout: 10_000 });
@@ -428,7 +441,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     await expect(applyDialog.getByRole('status').filter({ hasText: 'Candidature envoyée !' })).toBeVisible({ timeout: 10_000 });
     await applyDialog.getByText('Fermer', { exact: true }).click();
 
-    const updatedCard = cardByTitle(page, 'Comédie douce-amère');
+    const updatedCard = await boardCard(page, 'Comédie douce-amère');
     await expect(updatedCard.getByText('Candidature envoyée')).toBeVisible();
   });
 
