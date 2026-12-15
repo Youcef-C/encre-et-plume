@@ -707,6 +707,7 @@ export class ProjectsService {
       id: project.id,
       slug: project.slug ?? slug,
       workSlug: work.slug,
+      workId: work.id,
       title: work.title,
       synopsis: work.synopsis ?? '',
       hashtags: work.hashtags,

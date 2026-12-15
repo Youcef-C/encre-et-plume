@@ -376,6 +376,8 @@ export interface ProjectWorkspaceResponse {
   id: string;
   slug: string;
   workSlug: string;
+  /** The œuvre's id: Infos « Avis du lectorat » reads GET /works/:workId/reviews. Optional for old fixtures. */
+  workId?: string;
   title: string;
   synopsis: string;
   hashtags: string[];

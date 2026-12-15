@@ -910,6 +910,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       const res = await service.getWorkspace('acc-me', 'lames-de-brume');
       expect(res.title).toBe('Lames de Brume');
       expect(res.workSlug).toBe('lames-de-brume');
+      expect(res.workId).toBe('work-1'); // Infos « Avis du lectorat » reads /works/:workId/reviews
       expect(res.members.map((m) => m.accountId)).toEqual(['acc-me', 'acc-yuki']);
       // Both profile roles → both icons for acc-me; single role for acc-yuki.
       expect(res.members.map((m) => m.roles)).toEqual([['scenariste', 'dessinateur'], ['dessinateur']]);

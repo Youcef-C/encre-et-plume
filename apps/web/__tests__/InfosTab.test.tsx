@@ -19,6 +19,14 @@ vi.mock('next/navigation', () => ({
 vi.mock('../components/studio/StudioProject', () => ({ useStudioProject: () => h.ctx }));
 vi.mock('../lib/api', () => ({ updateProjectInfo: vi.fn(), updateChapter: vi.fn() }));
 vi.mock('../lib/attachmentUpload', () => ({ uploadMediaFile: vi.fn().mockResolvedValue('m1') }));
+// The Œuvre page's « Avis du lectorat » is reused as is (its own suite covers it): here only its wiring.
+vi.mock('../components/oeuvre/ReviewsSection', () => ({
+  default: ({ work }: { work: { id: string; team: { id: string }[] } }) => (
+    <section aria-label="Avis du lectorat">
+      {work.id} {work.team.map((t) => t.id).join(',')}
+    </section>
+  ),
+}));
 
 import * as api from '../lib/api';
 import InfosTab from '../components/studio/InfosTab';
@@ -66,6 +74,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   projectPatch().mockImplementation(async (_slug: string, delta: object) => ({ ...workspace(), ...delta }));
   chapterPatch().mockImplementation(async (id: string, delta: object) => ({ ...chapter(), id, ...delta }));
+});
+
+// CS-2 « Retours du lectorat » (owner 2026-12-15): the reader reviews of the online work, with the AD-5
+// moderation the creators hold, in the Infos tab. Not drawn in 5C: the Œuvre page's section is reused.
+describe('CS-2 « Avis du lectorat » in Infos', () => {
+  it('lists the reviews of an online work, the current team as its creators', () => {
+    mount(workspace({ workId: 'w1' }));
+    expect(screen.getByRole('region', { name: 'Avis du lectorat' })).toHaveTextContent('w1 theo,maya');
+  });
+
+  it('shows nothing while no chapter is online (a work nobody can review yet)', () => {
+    mount(workspace({ workId: 'w1', chapters: [chapter()] }));
+    expect(screen.queryByRole('region', { name: 'Avis du lectorat' })).toBeNull();
+  });
 });
 
 describe('CS-14 « Statut » En cours / Terminé', () => {
