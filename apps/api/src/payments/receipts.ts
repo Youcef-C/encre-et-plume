@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { Logger } from '@nestjs/common';
 import type { PrismaClient } from '@prisma/client';
 import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
@@ -40,10 +41,19 @@ export const creditNoteFileName = (n: number) => `avoir-${creditNoteNumberLabel(
 type Line = { text: string; size: number; gap?: number };
 
 /**
- * Zen Kaku Gothic New (SIL OFL 1.1, assets/fonts/OFL.txt): the app's body face, which also covers Japanese. Found from
- * the package root, two levels above this file in src/ and in dist/ alike, so the build ships it as it is.
+ * Zen Kaku Gothic New (SIL OFL 1.1, assets/fonts/OFL.txt): the app's body face, which also covers Japanese. The build
+ * copies assets/ into dist/assets (nest-cli.json), so dist ships it; from src/ (tests) it is the package's own assets/.
  */
-export const RECEIPT_FONT_PATH = resolve(__dirname, '..', '..', 'assets', 'fonts', 'ZenKakuGothicNew-Regular.ttf');
+const FONT_FILE = join('assets', 'fonts', 'ZenKakuGothicNew-Regular.ttf');
+export const RECEIPT_FONT_PATH = [resolve(__dirname, '..', FONT_FILE), resolve(__dirname, '..', '..', FONT_FILE)].find((p) => existsSync(p)) ?? resolve(__dirname, '..', FONT_FILE);
+
+/** Boot check (PaymentsModule): an API or worker without the receipt font fails to start, never at a payer's download. */
+export function assertReceiptFont(path = RECEIPT_FONT_PATH): void {
+  if (existsSync(path)) return;
+  const message = `receipt font missing at ${path}: the build must copy apps/api/assets into dist/assets (nest-cli.json)`;
+  new Logger('Receipts').error(message);
+  throw new Error(message);
+}
 let fontBytes: Buffer | null = null;
 const font = () => (fontBytes ??= readFileSync(RECEIPT_FONT_PATH));
 

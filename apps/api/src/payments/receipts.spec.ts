@@ -5,7 +5,7 @@
 import { existsSync } from 'node:fs';
 import fontkit from '@pdf-lib/fontkit';
 import { RECEIPT_ISSUER } from '@encre-et-plume/shared';
-import { RECEIPT_FONT_PATH, creditNotePdf, receiptPdf } from './receipts';
+import { RECEIPT_FONT_PATH, assertReceiptFont, creditNotePdf, receiptPdf } from './receipts';
 import { embedded, textOf } from './pdf-text.testing';
 
 const RECEIPT = {
@@ -22,6 +22,11 @@ describe('receipt and credit note PDFs (MR-7 font round)', () => {
   it('the font ships with the API, found from the package root (src and dist alike)', () => {
     expect(RECEIPT_FONT_PATH).toMatch(/assets\/fonts\/ZenKakuGothicNew-Regular\.ttf$/);
     expect(existsSync(RECEIPT_FONT_PATH)).toBe(true);
+  });
+
+  it('the boot check passes with the font and fails fast, naming the file, without it', () => {
+    expect(() => assertReceiptFont()).not.toThrow();
+    expect(() => assertReceiptFont('/nowhere/ZenKakuGothicNew-Regular.ttf')).toThrow(/ZenKakuGothicNew-Regular\.ttf/);
   });
 
   it('a Japanese title prints as written: every glyph maps back to its character, none is « ? »', async () => {

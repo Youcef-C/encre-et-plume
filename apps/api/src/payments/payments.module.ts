@@ -30,6 +30,7 @@ import { MyPaymentsController } from './my-payments.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { EmailModule } from '../email/email.module';
 import { MONEY_REDRIVE_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB } from './payouts';
+import { assertReceiptFont } from './receipts';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
 import type { PaymentProvider } from './payment-provider';
@@ -91,6 +92,7 @@ export class PaymentsModule implements OnModuleInit {
    * repeatable job too; a real provider's own renewal events do that instead.
    */
   async onModuleInit(): Promise<void> {
+    assertReceiptFont(); // MR-7: fail fast at boot (API and worker), not at a payer's receipt download
     try {
       await this.queue.schedule('payouts', PAYOUT_RUN_JOB, {}, { pattern: '0 6 1 * *' });
       // The dead-letter re-drive: payment events and payouts a lost or exhausted job left behind.
