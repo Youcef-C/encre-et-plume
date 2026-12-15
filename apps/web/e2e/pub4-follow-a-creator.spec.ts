@@ -28,18 +28,32 @@ test.describe('PUB-4 follow a creator', () => {
 
   test('a signed-in viewer follows and unfollows, count and state persist', async ({ page }) => {
     await login(page, YUKI_EMAIL);
+    // The server-rendered profile shows the count before React hydrates; the client's own profile read is
+    // the sign the Suivre button is live (a click before it is lost).
+    const hydrated = page.waitForResponse((r) => r.url().includes('/profiles/dr1-camille-roux') && r.request().method() === 'GET');
     await page.goto('/dr1-camille-roux');
+    await hydrated;
+    // Until the session resolves the button treats the viewer as a visitor (« Suivre » → /connexion).
+    await expect(page.getByRole('button', { name: /^Menu de / })).toBeVisible({ timeout: 10_000 });
     await expect(followers(page)).toHaveText('3');
 
+    // The button is optimistic: wait for the write itself, or the reload below can abort it in flight.
+    const followed = page.waitForResponse((r) => r.url().endsWith('/follows') && r.request().method() === 'POST');
     await page.getByRole('button', { name: /^Suivre Camille/ }).click();
+    expect((await followed).ok()).toBe(true);
     await expect(followers(page)).toHaveText('4');
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toHaveAttribute('aria-pressed', 'true');
 
+    const rehydrated = page.waitForResponse((r) => r.url().includes('/profiles/dr1-camille-roux') && r.request().method() === 'GET');
     await page.reload();
+    await rehydrated;
+    await expect(page.getByRole('button', { name: /^Menu de / })).toBeVisible({ timeout: 10_000 });
     await expect(followers(page)).toHaveText('4');
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toBeVisible();
 
+    const unfollowed = page.waitForResponse((r) => r.url().includes('/follows') && r.request().method() === 'DELETE');
     await page.getByRole('button', { name: /^Ne plus suivre Camille/ }).click();
+    expect((await unfollowed).ok()).toBe(true); // leaves the seed state as found
     await expect(followers(page)).toHaveText('3');
     await expect(page.getByRole('button', { name: /^Suivre Camille/ })).toHaveAttribute('aria-pressed', 'false');
   });

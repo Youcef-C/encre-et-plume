@@ -101,6 +101,8 @@ export default function ContractProposalModal({
     } catch (e) {
       const reason = apiErrorMessage(e, '');
       setError(reason ? `${FAILED} ${reason}` : FAILED);
+      // The disabled send button dropped focus to <body>: keep it in the dialog so Escape still closes it.
+      dialogRef.current?.focus();
     } finally {
       setPending(false);
     }
@@ -126,6 +128,7 @@ export default function ContractProposalModal({
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-label={`Proposition de contrat, ${talent.name}`}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {

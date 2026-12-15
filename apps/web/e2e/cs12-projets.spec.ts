@@ -51,7 +51,7 @@ test.describe('Studio 3A — signed in (e2e-cs12-owner)', () => {
   test('CS12-E1: eyebrow, title, Importer, Trier, the column heads, project + collection rows', async ({ page }) => {
     await loginAsOwner(page);
     await page.goto('/projets');
-    await expect(page.getByText('Studio · mes projets')).toBeVisible();
+    await expect(page.getByText('Studio mes projets')).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Ce que tu produis' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Importer' })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Trier les projets' })).toHaveText(/Trier : activité/);
@@ -72,7 +72,7 @@ test.describe('Studio 3A — signed in (e2e-cs12-owner)', () => {
     await loginAsOwner(page);
     await page.goto('/projets');
     const carnet = row(page, 'E2E CS12 · Carnet');
-    await expect(carnet.getByText('Collection · 3 illustrations')).toBeVisible();
+    await expect(carnet.getByText('Collection 3 illustrations')).toBeVisible();
     await expect(carnet.getByText('3 / 3')).toBeVisible();
     await expect(carnet.getByText('En ligne', { exact: true })).toBeVisible();
     await expect(carnet.getByRole('link', { name: 'Ouvrir E2E CS12 · Carnet' })).toHaveAttribute('href', /\/collection\/.+\/gerer/);
@@ -118,7 +118,7 @@ test.describe('Studio 3A — signed in (e2e-cs12-owner)', () => {
     await page.getByRole('button', { name: 'Actions pour E2E CS12 · Publié' }).click();
     await page.getByRole('menuitem', { name: 'Archiver' }).click();
 
-    await expect(page.getByText(/^Archivés · \d+$/)).toBeVisible();
+    await expect(page.getByText(/^Archivés \d+$/)).toBeVisible();
     await expect(page.getByText('Hors ligne, modifiables')).toBeVisible();
     await expect(archivedList(page).getByText('E2E CS12 · Publié')).toBeVisible();
     await expect(row(page, 'E2E CS12 · Publié')).toHaveCount(0);
@@ -155,9 +155,12 @@ test.describe('Studio 3A — signed in (e2e-cs12-owner)', () => {
     await page.getByRole('combobox', { name: 'Trier les projets' }).click();
     await page.getByRole('option', { name: 'Trier : titre' }).click();
     await expect(page.getByRole('combobox', { name: 'Trier les projets' })).toHaveText(/Trier : titre/);
-    const titles = await activeList(page).locator('li.ep-projets-row b').allTextContents();
-    expect(titles.indexOf('E2E CS12 · Carnet')).toBeLessThan(titles.indexOf('E2E CS12 · Publié'));
-    expect(titles.indexOf('E2E CS12 · En cours')).toBeLessThan(titles.indexOf('E2E CS12 · En révision'));
+    // The label flips at once; the rows follow when the re-sorted list arrives, so read them until they do.
+    const order = async () => {
+      const titles = await activeList(page).locator('li.ep-projets-row b').allTextContents();
+      return ['E2E CS12 · Carnet', 'E2E CS12 · En cours', 'E2E CS12 · En révision', 'E2E CS12 · Publié'].map((t) => titles.indexOf(t));
+    };
+    await expect.poll(async () => (await order()).every((i, k, all) => i >= 0 && (k === 0 || all[k - 1]! < i)), { timeout: 10_000 }).toBe(true);
   });
 
   test('CS12-E8: « ＋ Nouveau projet » opens the /creer wizard (CS-1)', async ({ page }) => {

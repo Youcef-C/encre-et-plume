@@ -153,7 +153,12 @@ test.describe('F-22 — clickable genre tags & freetext hashtags', () => {
     await page.getByRole('link', { name: 'Filtrer par Yōkai' }).click();
 
     await expect(page).toHaveURL('/galerie?genre=yokai');
+    // The selected genre counts on the « Genre » trigger; its removable chip lives inside the popover.
+    const genre = page.getByRole('button', { name: /^Genre \(1\) ▾$/ });
+    await expect(genre).toBeVisible();
+    await genre.click();
     await expect(page.getByRole('button', { name: 'Retirer Yōkai' })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(page.getByText('Onibi · Esprit du feu')).toBeVisible();
     await expect(page.getByText('Lames de Brume — Ch.2')).not.toBeVisible();
   });

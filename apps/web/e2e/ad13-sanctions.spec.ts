@@ -64,11 +64,11 @@ test('a maintainer reviews the appeals queue: the response note is required, the
     await route.fulfill({ status: 204 });
   });
   await page.goto('/admin/appels');
-  await expect(page.getByText('Hugo Meyer')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Hugo Meyer' })).toBeVisible();
   await page.getByRole('combobox', { name: 'Décision pour Hugo Meyer' }).click();
   await page.getByRole('option', { name: 'Lever' }).click();
   await page.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }).click();
-  await expect(page.getByRole('alert')).toContainText('Écrivez la réponse');
+  await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toContainText('Écrivez la réponse');
   await page.getByLabel('Réponse envoyée à la personne').fill('Première infraction');
   await page.getByRole('button', { name: 'Enregistrer la décision pour Hugo Meyer' }).click();
   await expect.poll(() => body).toEqual({ status: 'lifted', decisionNote: 'Première infraction' });
@@ -76,7 +76,7 @@ test('a maintainer reviews the appeals queue: the response note is required, the
 
 test('the console issues a suspension through the sanction dialog', async ({ page }) => {
   await as(page, 'admin');
-  await page.route(`${API}/admin/users?**`, (route) =>
+  await page.route(`${API}/admin/users**`, (route) =>
     route.fulfill({ json: { items: [{ id: 'u1', displayName: 'Yuki Moreau', email: 'y@x.fr', role: 'utilisateur', slug: 'yuki', createdAt: '2026-01-01T00:00:00.000Z', status: 'active', banReason: null, bannedAt: null, suspendedUntil: null }], page: 1, pageSize: 20, total: 1 } }),
   );
   let body: unknown = null;

@@ -152,7 +152,11 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [override, setOverride] = useState<(OrganizerContestDto & { owner?: string | null }) | null>(null);
-  const c = override ?? contest.data;
+  // A refresh re-reads the contest (data drops to null meanwhile): keep showing the last one, or the whole page would
+  // swap to the skeleton and remount, losing what the user is typing in the panels (the jury search).
+  const lastContest = useRef(contest.data);
+  if (contest.data) lastContest.current = contest.data;
+  const c = override ?? contest.data ?? (lastContest.current?.id === id ? lastContest.current : null);
 
   // Loads `pages` pages from the start (a refresh keeps what was already loaded), then adopts the server ranks.
   const load = useCallback(async (pages: number) => {

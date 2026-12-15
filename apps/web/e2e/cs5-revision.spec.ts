@@ -152,7 +152,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     // No tab row on this route; the bar carries « Planche 01 » + the displayed file.
     await expect(page.getByText('Planche 01', { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('navigation', { name: 'Sections du projet' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Fichier affiché : ENCRAGE · v1' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Fichier affiché : ENCRAGE, v1' })).toBeVisible();
 
     // Left: the planche's cases, from its scenario document.
     const left = page.getByRole('complementary', { name: 'Scénario de la planche' });
@@ -194,7 +194,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await expect(row.getByText('Correction', { exact: true })).toBeVisible();
     const pin = page.locator('[data-dessin-surface] [data-correction-id]').first();
     expect(await pin.evaluate((el) => (el as HTMLElement).style.left)).toBe('39.5%');
-    await expect(page.getByRole('tab', { name: 'Corrections · 1' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Corrections 1' })).toBeVisible();
 
     await page.screenshot({ path: 'e2e/screenshots/atelier-1280.png', fullPage: true });
   });
@@ -210,10 +210,10 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await modal.getByLabel('Choisir un fichier pour la nouvelle version').setInputFiles(plancheFile('planche-01-v2.png'));
     await expect(modal.getByText('v2')).toBeVisible({ timeout: 15_000 });
     await modal.getByRole('button', { name: 'Fermer' }).click();
-    await expect(page.getByRole('button', { name: 'Fichier affiché : ENCRAGE · v2' })).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('button', { name: 'Fichier affiché : ENCRAGE, v2' })).toBeVisible({ timeout: 10_000 });
 
     // Versions tab → Comparer: both panes + the onion-skin (opacity over two untouched images, no canvas).
-    await page.getByRole('tab', { name: /^Versions · / }).click();
+    await page.getByRole('tab', { name: /^Versions / }).click();
     await page.getByRole('button', { name: 'Comparer' }).click();
     await expect(page.getByAltText('Planche révisée (v1)')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByAltText('Nouvelle planche (v2)')).toBeVisible();
@@ -224,9 +224,9 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await page.getByRole('button', { name: 'Fermer la comparaison' }).click();
 
     // « Sélectionner » an older version: read-only (no drawing, no « ＋ Corriger ») until « Revenir sur v2 ».
-    await page.getByRole('tab', { name: /^Versions · / }).click();
+    await page.getByRole('tab', { name: /^Versions / }).click();
     await page.locator('.ep-atelier-version').filter({ hasText: 'Encrage v1' }).getByRole('button', { name: 'Sélectionner' }).click();
-    await expect(page.getByText('Lecture seule · Encrage v1')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Lecture seule Encrage v1')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('application', { name: 'Tracer une zone de correction' })).toHaveCount(0);
     await page.getByRole('button', { name: 'Revenir sur v2' }).click();
     await expect(page.getByAltText('Planche (v2)')).toBeVisible({ timeout: 10_000 });
@@ -260,7 +260,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await expect(caseBlock(page, 1)).toBeVisible({ timeout: 10_000 });
     await caseBlock(page, 1).locator('[data-case-description] p').first().click({ clickCount: 3 });
     await page.getByLabel('Commenter la sélection').fill("Remplacer « abandonné, noyé d'ombre » — trop chargé.");
-    await page.getByRole('button', { name: 'Demander une correction' }).click();
+    await page.getByRole('button', { name: 'Corriger', exact: true }).click(); // 2B: « Corriger » files the correction
     await expect(page.getByText('Demande de correction envoyée')).toBeVisible({ timeout: 10_000 });
 
     // The Atelier lists BOTH (the scenario one on its case), and the left panel flags case 1.
@@ -269,7 +269,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     const scenarioRow = page.locator('.ep-atelier-card').filter({ hasText: 'Remplacer « abandonné' });
     await expect(dessinRow).toBeVisible({ timeout: 10_000 });
     await expect(scenarioRow).toContainText('Case 1');
-    await expect(page.getByRole('tab', { name: 'Corrections · 2' })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Corrections 2' })).toBeVisible();
 
     // Direct API: 409 with the unresolved count (≥2).
     const forbidden = await page.request.post(`${API}/pages/${pageId1}/review/validate`);
@@ -291,9 +291,9 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await page.goto(`/projet/${MULTI_SLUG}/editeur/${pageId1}`);
     const scenarioComment = page.locator('aside .ep-comments-scroll > div').filter({ hasText: 'Remplacer « abandonné' });
     await expect(scenarioComment).toBeVisible({ timeout: 10_000 });
-    await scenarioComment.getByRole('combobox', { name: 'Statut de la correction' }).click();
-    await page.getByRole('option', { name: 'Corrigé' }).click();
-    await expect(scenarioComment.getByText('Correction · Corrigé')).toBeVisible({ timeout: 10_000 });
+    // 2B redesign: the status picker became one « Résoudre » (→ Corrigé) on the correction card.
+    await scenarioComment.getByRole('button', { name: 'Résoudre' }).click();
+    await expect(scenarioComment.getByText(/^Résolu par /)).toBeVisible({ timeout: 10_000 });
 
     // Now the Propre step moves the planche.
     await page.goto(`/projet/${MULTI_SLUG}/revision/${pageId1}`);
@@ -310,9 +310,12 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
 
     await page.goto(`/projet/${MULTI_SLUG}/revision/${pageId1}`);
     await page.getByRole('button', { name: /^Passer la main/ }).click();
-    const dialog = page.getByRole('dialog', { name: 'Passer la main · Pl. 01' });
+    const dialog = page.getByRole('dialog', { name: 'Passer la main, Pl. 01' });
     await expect(dialog).toBeVisible({ timeout: 10_000 });
-    await dialog.getByRole('radio', { name: new RegExp(`^${other.displayName.split(' ')[0]}`) }).click();
+    // The rows show first names only, and both fixture members are « E2E … »: pick the collaborator's row by
+    // its place in the member list (the popover keeps the workspace's order).
+    const otherIndex = (ws.members as { accountId: string }[]).findIndex((m) => m.accountId === other.accountId);
+    await dialog.getByRole('radiogroup', { name: 'À qui' }).getByRole('radio').nth(otherIndex).click();
     await dialog.getByLabel('Échéance').fill('2027-09-12');
     const patched = page.waitForResponse((r) => r.url().endsWith(`/pages/${pageId1}`) && r.request().method() === 'PATCH');
     await dialog.getByRole('button', { name: 'Passer la main' }).click();
@@ -397,7 +400,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await caseBlock(page, 1).locator('[data-case-description] p').first().click({ clickCount: 3 });
     await page.getByLabel('Commenter la sélection').fill('Revoir cette case avant validation.');
     const createResp = page.waitForResponse((r) => r.url().includes('/corrections') && r.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Demander une correction' }).click();
+    await page.getByRole('button', { name: 'Corriger', exact: true }).click(); // 2B: « Corriger » files the correction
     const correctionId = (await (await createResp).json()).id as string;
 
     // The vignette pre-empts the block with its count.
@@ -414,7 +417,8 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     expect((await blocked.json()).unresolved).toBe(1);
     for (const width of [375, 768, 1280]) {
       await page.setViewportSize({ width, height: 900 });
-      expect(await noHorizontalOverflow(page)).toBe(true);
+      // Polled: the Atelier's resize handles unmount on the viewport change a render later (Resizable.tsx).
+      await expect.poll(() => noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `e2e/screenshots/cs26-valide-blocked-${width}.png`, fullPage: true });
     }
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -442,7 +446,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
     await caseBlock(page, 1).locator('[data-case-description] p').first().click({ clickCount: 3 });
     await page.getByLabel('Commenter la sélection').fill('À revoir — filed against the current head.');
     const createResp = page.waitForResponse((r) => r.url().includes('/corrections') && r.request().method() === 'POST');
-    await page.getByRole('button', { name: 'Demander une correction' }).click();
+    await page.getByRole('button', { name: 'Corriger', exact: true }).click(); // 2B: « Corriger » files the correction
     await createResp;
 
     const blocked = await page.request.patch(`${API}/pages/${pid}/stage`, { data: { stage: 'valide' } });
@@ -521,7 +525,7 @@ test.describe('Studio 1D Atelier — CS-5 corrections, CS-24, CS-26', () => {
 
     for (const width of [1280, 768, 375]) {
       await owner.setViewportSize({ width, height: 900 });
-      expect(await noHorizontalOverflow(owner)).toBe(true);
+      await expect.poll(() => noHorizontalOverflow(owner)).toBe(true); // see CS26: the handles unmount a render later
       await owner.screenshot({ path: `e2e/screenshots/cs24-verification-${width}.png`, fullPage: true });
     }
     await owner.setViewportSize({ width: 1280, height: 900 });

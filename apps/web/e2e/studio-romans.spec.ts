@@ -64,7 +64,7 @@ test.describe('Studio romans — signed in (e2e-cs12-owner)', () => {
     await expect(tabs.getByRole('link', { name: 'Chapitres' })).toHaveAttribute('aria-current', 'page');
     await expect(tabs.getByRole('link', { name: 'Illustrations' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Chemin de fer' })).toBeVisible();
-    await expect(page.getByText(/0 signes · 0 chapitre validé sur 3/)).toBeVisible();
+    await expect(page.getByText(/0 signes 0 chapitre validé sur 3/)).toBeVisible();
     await expect(card(page, '01')).toContainText('Le quai');
     await expect(card(page, '01')).toContainText('signes sur 5');
     await expect(card(page, '01').getByRole('link', { name: 'Commencer le chapitre 01' })).toBeVisible();
@@ -117,27 +117,27 @@ test.describe('Studio romans — signed in (e2e-cs12-owner)', () => {
     await page.goto(`/projet/${slug}`);
     await page.getByRole('group', { name: 'Vue' }).getByRole('link', { name: 'Éditeur' }).click();
     await expect(page).toHaveURL(/view=editeur/);
-    await expect(page.getByText(/^Manuscrit · ch\. \d+$/)).toBeVisible();
+    await expect(page.getByText(/^Manuscrit ch\. \d+$/)).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Chapitres du manuscrit' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Insérer une illustration' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Petites capitales' })).toBeVisible();
 
     // « La chambre 12 » is ch. 3 since 6B-4's move; open it from the rail and write in it.
     await page.getByRole('navigation', { name: 'Chapitres du manuscrit' }).getByRole('button', { name: /La chambre 12/ }).click();
-    await expect(page.getByText('Manuscrit · ch. 3')).toBeVisible();
+    await expect(page.getByText('Manuscrit ch. 3')).toBeVisible();
     await expect(page.getByRole('heading', { name: 'La chambre 12' })).toBeVisible();
     const editor = page.getByRole('textbox', { name: 'Manuscrit' });
     await expect(editor).toHaveAttribute('contenteditable', 'true', { timeout: 15_000 });
     await editor.click();
     await page.keyboard.type('Aya descendit l’échelle rouillée.');
-    await expect(page.getByText(/^33 signes · 1 min de lecture$/)).toBeVisible();
+    await expect(page.getByText(/^33 signes 1 min de lecture$/)).toBeVisible();
 
     await page.getByRole('button', { name: 'Enregistrer une version' }).click();
     await page.getByRole('dialog').getByRole('button', { name: /Enregistrer/ }).last().click();
     await expect(page.getByText('Nouvelle version enregistrée')).toBeVisible();
 
     // The dark chapter bar: statut, la main, « Passer la main ».
-    await expect(page.getByText('Statut · Corrections à traiter')).toBeVisible();
+    await expect(page.getByText('Statut Corrections à traiter')).toBeVisible();
     await expect(page.getByText(/La main est à/)).toBeVisible();
     await expect(page.getByRole('button', { name: /Passer la main/ })).toBeEnabled();
   });

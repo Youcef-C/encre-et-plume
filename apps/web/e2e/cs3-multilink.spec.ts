@@ -42,8 +42,8 @@ async function assetId(page: Page, slug: string, filename: string): Promise<stri
   const assets = await (await page.request.get(`${API}/projects/${slug}/assets?q=${encodeURIComponent(filename)}`)).json();
   return assets.items[0].id as string;
 }
-async function link(page: Page, slug: string, filename: string, pageId: string) {
-  expect((await page.request.post(`${API}/assets/${await assetId(page, slug, filename)}/link`, { data: { pageId } })).ok()).toBe(true);
+async function link(page: Page, slug: string, filename: string, pageId: string, type?: 'dessin') {
+  expect((await page.request.post(`${API}/assets/${await assetId(page, slug, filename)}/link`, { data: { pageId, type } })).ok()).toBe(true);
 }
 /** The server-derived truth: the filenames linked to a planche. */
 async function linkedTo(page: Page, slug: string, pageId: string): Promise<string[]> {
@@ -137,7 +137,8 @@ test.describe('CS-3 multi-link — signed in (e2e-cs12-owner)', () => {
 
   test('ML-6: single-type (dessin) re-link still REPLACES — byte-identical to pre-multilink behavior (A2, non-regression)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await link(page, slug, 'avatar-50x50.jpg', p1);
+    // The 5A import files the image as a « Ressource » (ref, multi-link): the first link declares it a dessin (B8 re-type).
+    await link(page, slug, 'avatar-50x50.jpg', p1, 'dessin');
     expect(await linkedTo(page, slug, p1)).toContain('avatar-50x50.jpg');
     await link(page, slug, 'avatar-50x50.jpg', p2);
     // Replaced, not added: Planche 01 loses it, Planche 02 gains it.

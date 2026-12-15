@@ -17,7 +17,8 @@ export function focusTrap(e: KeyboardEvent, dialogRef: RefObject<HTMLDivElement 
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
   if (e.shiftKey) {
-    if (document.activeElement === first) {
+    // Focus parked on the dialog itself (after a failed send disabled the button) counts as the start.
+    if (document.activeElement === first || document.activeElement === dialogRef.current) {
       e.preventDefault();
       last.focus();
     }

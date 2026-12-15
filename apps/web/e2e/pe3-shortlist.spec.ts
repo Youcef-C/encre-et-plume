@@ -48,7 +48,7 @@ test('a failed save rolls the star back and shows the error', async ({ page }) =
   await page.route(`${API}/editeur/shortlist`, (route) => route.fulfill({ status: 500, json: { message: 'boom' } }));
   await page.goto('/espace-editeur/talents');
   await page.getByRole('button', { name: 'Ajouter à la shortlist' }).click();
-  await expect(page.getByRole('alert')).toContainText("Impossible d'enregistrer dans la shortlist.");
+  await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toContainText("Impossible d'enregistrer dans la shortlist.");
   await expect(page.getByRole('button', { name: 'Ajouter à la shortlist' })).toBeEnabled();
 });
 

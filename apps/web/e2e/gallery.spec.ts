@@ -68,7 +68,7 @@ test.describe('Galerie illustration gallery', () => {
   test('renders header derived counts, chips, sort, the trending band and the grid', async ({ page }) => {
     await page.goto('/galerie');
     await expect(page.getByRole('heading', { name: 'Galerie' })).toBeVisible();
-    await expect(page.getByText('14 illustrations · 7 artistes')).toBeVisible();
+    await expect(page.getByText('14 illustrations 7 artistes')).toBeVisible();
     await expect(page.getByRole('button', { name: 'Tout' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Tri :')).toBeVisible();
     // Redesign P6: ONE trending band (rank #1 only).

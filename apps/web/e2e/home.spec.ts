@@ -82,7 +82,7 @@ test.describe('Accueil (redesign 4A)', () => {
 
   test('hero credits bar names the team along the cover and links each profile', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('.acc-hero-eyebrow')).toHaveText(/^Chapitre 1 · publié/);
+    await expect(page.locator('.acc-hero-eyebrow')).toHaveText(/^Chapitre 1 publié/);
     const credits = page.locator('.acc-hero-credits');
     await expect(credits.getByRole('link', { name: /Maya Chen dessin/ })).toHaveAttribute('href', '/maya-chen');
     await expect(credits.getByRole('link', { name: /Théo Lambert scénario/ })).toHaveAttribute('href', '/theo-lambert');

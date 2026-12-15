@@ -13,13 +13,14 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useSession } from '../lib/session';
+import { safeRedirect } from './LoginForm';
 
 export default function GuestOnly({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { account, loading } = useSession();
 
   useEffect(() => {
-    if (!loading && account) router.replace('/');
+    if (!loading && account) router.replace(safeRedirect(new URLSearchParams(window.location.search).get('redirect')));
   }, [account, loading, router]);
 
   if (!loading && account) return null;

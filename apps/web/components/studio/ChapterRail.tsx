@@ -50,7 +50,7 @@ export default function ChapterRail({ showScenarioCard = true }: { showScenarioC
     try {
       const created = await createChapter(slug, {});
       reload();
-      setChapterId(created.id);
+      setChapterId(created.id, created.number);
     } catch {
       setError('Le chapitre n’a pas pu être créé. Réessaie.');
     } finally {

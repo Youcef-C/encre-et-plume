@@ -26,6 +26,8 @@ test('PUB6-E0: POST /reports is mounted and needs a session', async ({ request }
 test('PUB6-E1: a member reports a work with a reason', async ({ page }) => {
   await login(page, ACCOUNTS['MC10_A'].email);
   await page.goto('/oeuvre/lames-de-brume');
+  // Until the session resolves the page treats the viewer as a visitor (« Signaler » → /connexion).
+  await expect(page.getByRole('button', { name: /^Menu de / })).toBeVisible({ timeout: 10_000 });
   await page.getByRole('button', { name: "Plus d'actions sur l'œuvre" }).click();
   await page.getByRole('menuitem', { name: "Signaler l'œuvre" }).click();
 

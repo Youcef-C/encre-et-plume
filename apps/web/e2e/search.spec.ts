@@ -230,7 +230,7 @@ test('F7-UI-2: single-char query → stays idle, no results rendered', async ({ 
   await input.fill('a');
 
   // Idle prompt must still be visible
-  await expect(page.getByText(/recherchez une œuvre/i)).toBeVisible({ timeout: 3_000 });
+  await expect(page.getByText(/recherchez des œuvres, des artistes/i)).toBeVisible({ timeout: 3_000 });
   // No listbox (results) yet
   await expect(page.getByRole('listbox')).not.toBeVisible();
 });
@@ -369,7 +369,7 @@ test('F7-UI-9: Œuvres and Illustrations groups render when the corpora match', 
   const input = page.getByRole('combobox', { name: /rechercher/i });
   await input.fill('E2E MC10');
 
-  await expect(page.getByText('Œuvres')).toBeVisible({ timeout: 8_000 });
+  await expect(page.getByText('Œuvres', { exact: true })).toBeVisible({ timeout: 8_000 });
   await expect(page.getByRole('option', { name: /E2E MC10 Œuvre A/i })).toBeVisible();
   await expect(page.getByText('Illustrations', { exact: true })).toBeVisible();
   await expect(page.getByRole('option', { name: /E2E MC10 Illustration A/i })).toBeVisible();
