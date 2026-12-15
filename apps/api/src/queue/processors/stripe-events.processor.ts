@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
 import { EmailService } from '../../email/email.service';
-import { enqueueRefund, eurosLabel } from '../../payments/refunds';
+import { enqueueRefund, eurosLabel, tellRefundFailed } from '../../payments/refunds';
 import { frenchDate } from '../../payments/receipts';
 import { receiptNumberLabel } from '@encre-et-plume/shared';
 import { webOrigin } from '../../payments/payment-provider';
@@ -75,6 +75,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice);
       else if (notice.kind === 'receipt') await this.sendReceipt(notice.paymentId);
       else if (notice.kind === 'closed_refund') await this.refundClosed(notice);
+      else if (notice.kind === 'refund_failed') await tellRefundFailed({ prisma: this.prisma, notifications: this.notifications, email: this.email! }, notice.refundId);
       else await this.notifyOwner(notice);
     }
   }

@@ -9,7 +9,9 @@ import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
 import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, failPayout, redriveMoney, runScheduledPayouts } from '../../payments/payouts';
 import { reconcile } from '../../payments/reconciliation';
-import { REFUND_JOB, executeRefund } from '../../payments/refunds';
+import { REFUND_JOB, executeRefund, tellRefundFailed } from '../../payments/refunds';
+import { NotificationsService } from '../../notifications/notifications.service';
+import { EmailService } from '../../email/email.service';
 
 /** One payout's provider calls (list + create transfer: 2 x 2 attempts x 15 s) and the database, with room. */
 const PAYOUT_MUTEX_S = 120;
@@ -39,6 +41,8 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refun
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly redis: RedisService,
     @Optional() private readonly metrics?: MetricsService,
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly email?: EmailService,
   ) {}
 
   async process(data: { payoutId?: string; refundId?: string }, job: Job): Promise<void> {
@@ -52,6 +56,8 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refun
     if (job?.name === REFUND_JOB && data.refundId) {
       const outcome = await executeRefund({ prisma: this.prisma, provider: this.provider, redis: this.redis }, data.refundId);
       if (outcome === 'succeeded' || outcome === 'failed') this.metrics?.incPayment(`refund_${outcome}`);
+      // The payer was promised this money: told it did not go through (fix round 1).
+      if (outcome === 'failed' && this.notifications && this.email) await tellRefundFailed({ prisma: this.prisma, notifications: this.notifications, email: this.email }, data.refundId);
     }
   }
 

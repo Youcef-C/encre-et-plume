@@ -2,6 +2,8 @@ import { BadRequestException, ConflictException, Logger, NotFoundException } fro
 import { randomUUID } from 'node:crypto';
 import type { Prisma, PrismaClient, Refund } from '@prisma/client';
 import type { QueueService } from '../queue/queue.service';
+import type { NotificationsService } from '../notifications/notifications.service';
+import type { EmailService } from '../email/email.service';
 import type { RedisService } from '../redis/redis.service';
 import { RefundRejectedError, type PaymentProvider } from './payment-provider';
 
@@ -32,7 +34,7 @@ export const eurosLabel = (cents: number) => `${(cents / 100).toLocaleString('fr
 export async function reverseEarning(
   tx: Tx,
   earningId: string,
-  e: { amountCents: number; providerRef: string; reason: 'refund' | 'dispute' | 'dispute_release'; at: Date },
+  e: { amountCents: number; providerRef: string; reason: 'refund' | 'refund_failed' | 'dispute' | 'dispute_release'; at: Date },
 ): Promise<boolean> {
   if (await tx.earning.findUnique({ where: { providerRef: e.providerRef }, select: { id: true } })) return false;
   const o = await tx.earning.findUniqueOrThrow({ where: { id: earningId } });
@@ -105,6 +107,30 @@ export async function settleRefund(tx: Tx, refundId: string, providerRef: string
   return true;
 }
 
+/**
+ * MR-7 fix round 1: a refund the provider reports failed AFTER it succeeded (a bank sent it back) is undone, once: the
+ * refund is failed (its credit note stays issued: a numbered document is never withdrawn), the payment owed again, and
+ * the earning reversed back (an entry of its own, so each payee's share returns). Returns whether it undid anything.
+ */
+export async function unsettleRefund(tx: Tx, refundId: string, code: string, at: Date): Promise<boolean> {
+  const [row] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "Refund" WHERE id = ${refundId}::uuid FOR UPDATE`;
+  if (row?.status !== 'succeeded') return false;
+  const r = await tx.refund.update({
+    where: { id: refundId },
+    data: { status: 'failed', failureCode: code.slice(0, 60) },
+    select: { amountCents: true, reason: true, paymentId: true, providerRef: true, payment: { select: { earningId: true } } },
+  });
+  await tx.$executeRaw`
+    UPDATE "Payment" SET
+      "refundedCents" = GREATEST(0, "refundedCents" - ${r.amountCents}),
+      "status" = CASE WHEN "refundedCents" - ${r.amountCents} <= 0 THEN 'paid' ELSE 'partially_refunded' END
+    WHERE id = ${r.paymentId}::uuid`;
+  if (r.reason !== 'dispute_lost' && r.payment.earningId && r.providerRef) {
+    await reverseEarning(tx, r.payment.earningId, { amountCents: r.amountCents, providerRef: `${r.providerRef}_failed`, reason: 'refund_failed', at });
+  }
+  return true;
+}
+
 /** The provider will not refund it (already refunded, a disputed charge, nothing to refund): failed, for a human (AD-12). */
 export async function failRefund(db: Pick<PrismaClient, 'refund'>, refundId: string, code: string): Promise<void> {
   await db.refund.updateMany({ where: { id: refundId, status: 'pending' }, data: { status: 'failed', failureCode: code.slice(0, 60) } });
@@ -165,5 +191,28 @@ export async function executeRefund(
     return 'succeeded';
   } finally {
     await redis.delIfEquals(key, token);
+  }
+}
+
+/**
+ * MR-7 fix round 1: a refund the payer was promised (an approved request, a staff refund, a closed page's) did not go
+ * through: the payer is told, in-app and by e-mail, best-effort (the failed refund is the staff's to handle in AD-12).
+ */
+export async function tellRefundFailed(
+  deps: { prisma: Pick<PrismaClient, 'refund'>; notifications: Pick<NotificationsService, 'create'>; email: Pick<EmailService, 'send'> },
+  refundId: string,
+): Promise<void> {
+  try {
+    const r = await deps.prisma.refund.findUnique({
+      where: { id: refundId },
+      select: { reason: true, amountCents: true, payment: { select: { id: true, payerId: true, paidAt: true, createdAt: true, payer: { select: { email: true, displayName: true, deletedAt: true } } } } },
+    });
+    if (!r || !['request', 'admin', 'closed'].includes(r.reason) || r.payment.payer.deletedAt) return;
+    const when = (r.payment.paidAt ?? r.payment.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
+    const notice = `Le remboursement de ${eurosLabel(r.amountCents)} de votre paiement du ${when} n'a pas pu être effectué : l'équipe Encre & Plume reprend contact avec vous.`;
+    await deps.notifications.create({ recipientId: r.payment.payerId, type: 'payment', refId: r.payment.id, message: notice });
+    await deps.email.send('refund_update', r.payment.payer.email, { displayName: r.payment.payer.displayName, notice }, { idempotencyKey: `refund-failed-${refundId}` });
+  } catch (e) {
+    logger.error(`refund ${refundId}: the failure notice was not sent: ${(e as Error).message}`);
   }
 }

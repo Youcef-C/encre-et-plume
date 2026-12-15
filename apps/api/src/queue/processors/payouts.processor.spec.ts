@@ -62,12 +62,23 @@ describe('PayoutsProcessor', () => {
       expect(r.delIfEquals).toHaveBeenCalled();
     });
 
-    it('a refund the provider will never make is failed for the staff, not retried', async () => {
+    it('a refund the provider will never make is failed for the staff, not retried; the payer it was promised to is told', async () => {
       const { prisma } = db();
+      Object.assign(prisma.refund, {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce(pending)
+          .mockResolvedValueOnce({ reason: 'request', amountCents: 500, payment: { id: 'pay-1', payerId: 'acc-fan', paidAt: new Date('2026-12-03T10:00:00Z'), createdAt: new Date(), payer: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } } }),
+      });
       const provider = { refund: jest.fn().mockRejectedValue(new RefundRejectedError('already refunded', 'charge_already_refunded')) };
-      await run(prisma, provider);
+      const notifications = { create: jest.fn().mockResolvedValue(null) };
+      const email = { send: jest.fn().mockResolvedValue(undefined) };
+      await new PayoutsProcessor(prisma as never, {} as never, provider as never, redis() as never, undefined, notifications as never, email as never).process({ refundId: 'ref-1' } as never, { name: REFUND_JOB } as never);
       expect(prisma.refund.updateMany).toHaveBeenCalledWith({ where: { id: 'ref-1', status: 'pending' }, data: { status: 'failed', failureCode: 'charge_already_refunded' } });
       expect(prisma.$transaction).not.toHaveBeenCalled();
+      const message = "Le remboursement de 5,00 € de votre paiement du 3 décembre 2026 n'a pas pu être effectué : l'équipe Encre & Plume reprend contact avec vous.";
+      expect(notifications.create).toHaveBeenCalledWith({ recipientId: 'acc-fan', type: 'payment', refId: 'pay-1', message });
+      expect(email.send).toHaveBeenCalledWith('refund_update', 'lea@example.test', { displayName: 'Léa', notice: message }, { idempotencyKey: 'refund-failed-ref-1' });
     });
 
     it('a provider outage rejects (the queue retries); the mutex taken elsewhere rejects too', async () => {

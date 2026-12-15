@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ProviderEvent } from './payment-provider';
-import { openRefund, reverseEarning, settleRefund } from './refunds';
+import { openRefund, reverseEarning, settleRefund, unsettleRefund } from './refunds';
 import { paymentDescription } from './receipts';
 import { webOrigin } from './payment-provider';
 import { RECEIPT_ISSUER, type PaymentKind } from '@encre-et-plume/shared';
@@ -25,7 +25,9 @@ export type Notice =
   | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number }
   // MR-7: the payer's receipt, e-mailed; a payment to a page or work nobody is left to receive, refunded in full.
   | { kind: 'receipt'; paymentId: string }
-  | { kind: 'closed_refund'; refundId: string; paymentId: string };
+  | { kind: 'closed_refund'; refundId: string; paymentId: string }
+  // Fix round 1: a refund the payer was promised did not go through (failed at the provider, before or after it succeeded).
+  | { kind: 'refund_failed'; refundId: string };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -629,8 +631,12 @@ async function applyRefundEvent(tx: Tx, event: ProviderEvent, hints: EventHints)
     ? await tx.refund.findUnique({ where: { id: ours }, select: { id: true } })
     : await tx.refund.findUnique({ where: { providerRef: r.id }, select: { id: true } });
   if (r.status === 'failed' || r.status === 'canceled') {
-    if (known) await tx.refund.updateMany({ where: { id: known.id, status: 'pending' }, data: { status: 'failed', failureCode: r.status } });
-    return [];
+    if (!known) return [];
+    const at = new Date(event.created * 1000);
+    // Pending → failed; succeeded → undone (re-credited). Either way the payer was promised this money: told.
+    const { count } = await tx.refund.updateMany({ where: { id: known.id, status: 'pending' }, data: { status: 'failed', failureCode: r.status } });
+    const changed = count > 0 || (await unsettleRefund(tx, known.id, r.status, at));
+    return changed ? [{ kind: 'refund_failed', refundId: known.id }] : [];
   }
   if (r.status !== 'succeeded') return [];
   const at = new Date(event.created * 1000);

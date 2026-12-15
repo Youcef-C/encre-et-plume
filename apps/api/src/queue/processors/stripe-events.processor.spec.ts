@@ -1014,11 +1014,16 @@ describe('StripeEventsProcessor', () => {
       expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, reversesId: 'earn-1', reason: 'refund' }) });
     });
 
-    it('a refund of ours the provider could not make is failed (for the staff); a pending one waits', async () => {
+    it('a refund of ours the provider could not make is failed (for the staff) and its payer told; a pending one waits', async () => {
       const failed = mr7Db(refundEvent({ status: 'failed', metadata: { refundId: OURS } }));
       failed.tx.refund.findUnique.mockResolvedValue({ id: OURS });
+      // After commit, the notice reads the refund (outside the transaction).
+      Object.assign(failed.prisma, {
+        refund: { findUnique: jest.fn().mockResolvedValue({ reason: 'admin', amountCents: 1200, payment: { id: 'pay-1', payerId: 'acc-fan', paidAt: new Date('2026-12-03T10:00:00Z'), createdAt: new Date(), payer: { email: 'theo@example.test', displayName: 'Théo', deletedAt: null } } }) },
+      });
       await runMr7(failed.prisma, 'evt_r1');
       expect(failed.tx.refund.updateMany).toHaveBeenCalledWith({ where: { id: OURS, status: 'pending' }, data: { status: 'failed', failureCode: 'failed' } });
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-fan', type: 'payment', message: expect.stringContaining("n'a pas pu être effectué") }));
 
       const pending = mr7Db(refundEvent({ status: 'pending', metadata: { refundId: OURS } }));
       pending.tx.refund.findUnique.mockResolvedValue({ id: OURS });

@@ -650,3 +650,35 @@ describe('MR-7 fix round 1: partial refunds are allocated CUMULATIVELY against t
     expect([await mine(a.id), await mine(b.id), await mine(c.id)]).toEqual([32, 32, 33]);
   });
 });
+
+describe('MR-7 fix round 1: a refund the provider reports failed AFTER it succeeded is undone', () => {
+  it('the payment is owed again (status, refunded amount), the payees\' shares come back; the payer is told (a notice)', async () => {
+    if (!dbAvailable) return;
+    const donor = await prisma.account.create({ data: { displayName: 'MR7 undo', email: `mr7-undo-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-undo-${tag}` } });
+    const don = await prisma.donation.create({ data: { donorId: donor.id, scope: 'project', scopeId: ids.W, amountCents: 1000 } });
+    const at = Math.floor(Date.now() / 1000);
+    const paid = { id: `evt_mr7_${tag}_undo`, type: 'checkout.session.completed', created: at, data: { object: { id: `cs_mr7_undo_${tag}`, mode: 'payment', payment_status: 'paid', amount_total: 1000, currency: 'eur', metadata: { donationId: don.id }, payment_intent: `pi_mr7_undo_${tag}` } } };
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, paid as never));
+    const p = await prisma.payment.findUniqueOrThrow({ where: { providerRef: `pi_mr7_undo_${tag}` } });
+    const sharesBefore = sum(await unpaidShares(prisma as never, ids.A));
+    const r = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'request' }));
+    await prisma.$transaction((tx) => settleRefund(tx, r.id, `re_mr7_undo_${tag}`, new Date()));
+    expect(sum(await unpaidShares(prisma as never, ids.A))).toBeLessThan(sharesBefore);
+
+    const failed = { id: `evt_mr7_${tag}_undo_f`, type: 'refund.failed', created: at + 60, data: { object: { id: `re_mr7_undo_${tag}`, amount: 1000, status: 'failed', payment_intent: `pi_mr7_undo_${tag}`, metadata: { refundId: r.id } } } };
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, failed as never));
+    expect(notices).toEqual([{ kind: 'refund_failed', refundId: r.id }]);
+    expect(await prisma.refund.findUniqueOrThrow({ where: { id: r.id } })).toMatchObject({ status: 'failed', failureCode: 'failed' });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ status: 'paid', refundedCents: 0 });
+    expect(sum(await unpaidShares(prisma as never, ids.A))).toBe(sharesBefore);
+    // Applied once: a redelivery changes nothing more.
+    await prisma.$transaction((tx) => applyPaymentEvent(tx, { ...failed, id: `${failed.id}_again` } as never));
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ refundedCents: 0 });
+
+    await prisma.refund.deleteMany({ where: { paymentId: p.id } });
+    await prisma.payment.delete({ where: { id: p.id } });
+    await prisma.earning.deleteMany({ where: { donationId: don.id } });
+    await prisma.donation.delete({ where: { id: don.id } });
+    await prisma.account.delete({ where: { id: donor.id } });
+  });
+});
