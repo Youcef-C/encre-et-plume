@@ -324,6 +324,7 @@ export class AssetsService {
     const row = await this.loadVersionRow(assetId, version);
     if (row.status === 'integree') return this.getAssetItem(assetId); // idempotent no-op
     const integrated = await this.prisma.$transaction(async (tx) => {
+      await this.lockAndAssertMerge(tx, asset, accountId);
       // Conditional: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
       const { count } = await tx.assetVersion.updateMany({ where: { assetId, version, status: 'proposee' }, data: { status: 'integree' } });
       if (count === 0) return false;
@@ -360,6 +361,18 @@ export class AssetsService {
     if (!blobStillUsed) await this.media.deleteMediaById(row.mediaId).catch(() => {}); // best effort, like deleteVersion
     if (row.authorId !== accountId) await this.notifyOne(row.authorId, accountId, asset.projectId, `Votre version ${version} de ${asset.filename} a été rejetée`);
     return this.getAssetItem(assetId);
+  }
+
+  /**
+   * CS-19 — the « Fusion » gate again, inside the integration's transaction: take the group lock (the order every
+   * group writer takes, so a permission change in flight commits first), then re-read the caller's right. One revoked
+   * while the request waited is refused with the same 403 as if it had never been held.
+   */
+  private async lockAndAssertMerge(tx: Prisma.TransactionClient, asset: { projectId: string; project: ProjectWithCreators }, accountId: string): Promise<void> {
+    await lockGroup(tx, asset.projectId, (asset.project as ProjectWithCreators & { workId: string }).workId);
+    const gate = await tx.project.findUnique({ where: { id: asset.projectId }, select: { ownerId: true, work: { select: { creators: GROUP_GATE_CREATORS } } } });
+    if (!gate) throw new NotFoundException('Fichier introuvable');
+    assertCanMerge(gate, accountId);
   }
 
   private async loadVersionRow(assetId: string, version: number) {
@@ -578,8 +591,7 @@ export class AssetsService {
     }
     const page = await this.loadLinkTarget(asset.projectId, pageId);
     const integrated = await this.prisma.$transaction(async (tx) => {
-      // The group lock first (the order every group writer takes), so a Fusion right revoked meanwhile is settled first.
-      await lockGroup(tx, asset.projectId, (asset.project as ProjectWithCreators & { workId: string }).workId);
+      await this.lockAndAssertMerge(tx, asset, accountId);
       // Claim: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
       const { count } = await tx.assetLinkProposal.deleteMany({ where: { id: proposal.id } });
       if (count === 0) return false;

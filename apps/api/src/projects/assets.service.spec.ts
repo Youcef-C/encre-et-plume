@@ -1472,6 +1472,16 @@ describe('AssetsService', () => {
     describe('integrateVersion', () => {
       beforeEach(() => prisma.assetVersion.findUnique.mockResolvedValue(row(3, 'proposee')));
 
+      it('re-reads the « Fusion » right under the group lock: revoked meanwhile → 403, nothing integrated', async () => {
+        // The request passed the gate; by the time it holds the group lock, a manager untoggled « Fusion ».
+        const revoked = ROSTER.map((m) => (m.accountId === 'acc-fus' ? { ...m, permissions: ['ecriture', 'corrections'] } : m));
+        prisma.project.findUnique.mockResolvedValue(PROJECT({ ownerId: 'acc-lead', work: { id: 'work-1', creators: revoked } }));
+        await expect(service.integrateVersion('acc-fus', 'asset-1', 3)).rejects.toThrow(new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet."));
+        expect(prisma.$queryRaw).toHaveBeenCalled(); // the group lock was taken first
+        expect(prisma.assetVersion.updateMany).not.toHaveBeenCalled();
+        expect(prisma.asset.updateMany).not.toHaveBeenCalled();
+      });
+
       it('flips the proposal to integree and repoints the head, then tells the proposer', async () => {
         await service.integrateVersion('acc-fus', 'asset-1', 3);
         expect(prisma.assetVersion.updateMany).toHaveBeenCalledWith({ where: { assetId: 'asset-1', version: 3, status: 'proposee' }, data: { status: 'integree' } });
@@ -1836,6 +1846,15 @@ describe('AssetsService', () => {
     });
 
     describe('integrateLink', () => {
+      it('re-reads the « Fusion » right under the group lock: revoked meanwhile → 403, nothing claimed or linked', async () => {
+        const revoked = ROSTER.map((m) => (m.accountId === 'acc-fus' ? { ...m, permissions: ['ecriture', 'corrections'] } : m));
+        prisma.project.findUnique.mockResolvedValue(PROJECT({ ownerId: 'acc-lead', work: { id: 'work-1', creators: revoked } }));
+        await expect(service.integrateLink('acc-fus', 'asset-1', PG)).rejects.toThrow(new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet."));
+        expect(prisma.$queryRaw).toHaveBeenCalled();
+        expect(prisma.assetLinkProposal.deleteMany).not.toHaveBeenCalled();
+        expect(prisma.assetPageLink.createMany).not.toHaveBeenCalled();
+      });
+
       it('takes the group lock, then re-reads the planche inside the transaction: a link made meanwhile is kept', async () => {
         const order: string[] = [];
         prisma.$queryRaw = jest.fn(async () => (order.push('lock'), []));
