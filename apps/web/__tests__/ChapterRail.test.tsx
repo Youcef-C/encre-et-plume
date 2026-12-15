@@ -5,7 +5,7 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ProjectWorkspaceResponse } from '@encre-et-plume/shared';
 
-vi.mock('../lib/api', () => ({ createChapter: vi.fn().mockResolvedValue({ id: 'c4' }) }));
+vi.mock('../lib/api', () => ({ createChapter: vi.fn().mockResolvedValue({ id: 'c4', number: 3 }) }));
 const setChapterId = vi.fn();
 const reload = vi.fn();
 const chapters = [
@@ -64,6 +64,8 @@ describe('ChapterRail (every Studio tab)', () => {
     await userEvent.click(screen.getByRole('button', { name: '＋ Nouveau chapitre' }));
     expect(api.createChapter).toHaveBeenCalledWith('lame-de-fond', {});
     expect(reload).toHaveBeenCalled();
-    expect(setChapterId).toHaveBeenCalledWith('c4');
+    // The workspace in hand predates the new chapter (reload is async): its number goes along so the
+    // selection does not depend on the reload having landed.
+    expect(setChapterId).toHaveBeenCalledWith('c4', 3);
   });
 });

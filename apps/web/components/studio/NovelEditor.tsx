@@ -144,7 +144,7 @@ function Rail({ slug, current, liveSignes }: { slug: string; current: WorkspaceC
             try {
               const created = await createChapter(slug, {});
               reload();
-              setChapterId(created.id);
+              setChapterId(created.id, created.number);
             } finally {
               setBusy(false);
             }

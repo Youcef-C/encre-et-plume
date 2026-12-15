@@ -49,7 +49,8 @@ interface StudioProjectCtx {
   /** Replace the workspace locally after an optimistic write. */
   setWorkspace: (w: ProjectWorkspaceResponse) => void;
   chapter: WorkspaceChapter | null;
-  setChapterId: (id: string) => void;
+  /** `number` lets a caller select a chapter it just created, before the reloaded workspace lists it. */
+  setChapterId: (id: string, number?: number) => void;
   /** The current chapter's planches, in reading order. */
   chapterPages: WorkspacePage[];
   /** Put screen-specific controls in the Studio bar after « Tout le tome » (the Atelier's planche and
@@ -131,11 +132,11 @@ export default function StudioProject({ children }: { children: React.ReactNode 
   }, [workspace, chParam]);
 
   const setChapterId = useCallback(
-    (id: string) => {
-      const c = workspace?.chapters.find((x) => x.id === id);
-      if (!c) return;
+    (id: string, number?: number) => {
+      const n = workspace?.chapters.find((x) => x.id === id)?.number ?? number;
+      if (n === undefined) return;
       const qs = new URLSearchParams(search.toString());
-      qs.set('ch', String(c.number));
+      qs.set('ch', String(n));
       router.replace(`${pathname}?${qs.toString()}`, { scroll: false });
     },
     [workspace, search, pathname, router],
