@@ -23,6 +23,7 @@ import { CommentsService } from '../comments/comments.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
 import { MembersService } from '../projects/members.service';
 import { ContestsService } from '../contests/contests.service';
+import { NotificationsFanoutProcessor } from '../queue/processors/notifications-fanout.processor';
 import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] = (
@@ -530,7 +531,11 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     // The co-created entry stays in the running contest, its person served as « Utilisateur supprimé ».
     const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, { assertMayView18Plus: jest.fn() } as never, { create: jest.fn() } as never);
     const kept = (await contests.entries(ids.k1, ids.other, false)).items.find((i) => i.id === ids.myEntryOpen);
-    expect(kept).toMatchObject({ participant: { id: ids.me, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }, canWithdraw: true });
+    expect(kept).toMatchObject({ participant: { id: ids.me, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }, isOwn: true, canWithdraw: true });
+    // Its notices go to the remaining live co-author, who also enters on their own: told once.
+    const fanout = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    await new NotificationsFanoutProcessor({ create: jest.fn() } as never, prisma as never, fanout as never).process({ contestId: ids.k1 } as never, { name: 'contest-closed' } as never);
+    expect(fanout.enqueue.mock.calls.map((c) => [c[2].recipientId, c[3].idempotencyKey])).toEqual([[ids.other, `contest-closed-${ids.myEntryOpen}-${ids.other}-first`]]);
     // The remaining co-author (W2's leader) withdraws it: gone with the votes on it, recorded in the contest audit.
     await contests.withdraw(ids.other, ids.k1, ids.myEntryOpen);
     expect(await prisma.contestEntry.findUnique({ where: { id: ids.myEntryOpen } })).toBeNull();

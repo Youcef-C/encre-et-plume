@@ -37,11 +37,21 @@ type ContestRow = { id: string; endsAt: Date | null; active: boolean; publicVoti
 export const entrant = (p: { id: string; displayName: string; profileSlug: string; avatar: string | null; deletedAt: Date | null }) =>
   p.deletedAt ? { id: p.id, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null } : { id: p.id, name: p.displayName, slug: p.profileSlug, avatar: p.avatar };
 
-/** Who may withdraw an entry: its participant, or (owner 2026-12-15) a live current co-author of its work once the
- *  participant's account is erased. */
-const withdrawableBy = (accountId: string): Prisma.ContestEntryWhereInput => ({
+/** Who acts for an entry (withdraws it, reads its feedback): its participant, or (owner 2026-12-15) a live current
+ *  co-author of its work once the participant's account is erased. */
+const actsFor = (accountId: string): Prisma.ContestEntryWhereInput => ({
   OR: [{ participantId: accountId }, { participant: { deletedAt: { not: null } }, work: { creators: { some: { accountId, retiredAt: null } } } }],
 });
+
+/** Who hears about an entry (owner 2026-12-15): its participant; once erased, the live current co-authors of its work
+ *  instead (nobody for an erased artist's illustration). Select `ENTRY_AUDIENCE` with the entry. */
+export const ENTRY_AUDIENCE = {
+  participantId: true,
+  participant: { select: { deletedAt: true } },
+  work: { select: { creators: { where: { retiredAt: null, account: { deletedAt: null } }, select: { accountId: true } } } },
+} as const;
+export const entryAudience = (e: { participantId: string; participant: { deletedAt: Date | null }; work: { creators: { accountId: string }[] } | null }): string[] =>
+  e.participant.deletedAt ? (e.work?.creators ?? []).map((c) => c.accountId) : [e.participantId];
 
 /** Public voting is only open while the contest is, and until results are out. */
 function assertVotingOpen(c: ContestRow): void {
@@ -219,8 +229,8 @@ export class ContestsService {
       : [[], []];
     const votes = new Map(tally.map((t) => [t.entryId, t._count._all]));
     const voted = new Set(mine.map((m) => m.entryId));
-    // The works of erased participants' entries the viewer co-authors (live, current): those entries are theirs to withdraw.
-    const orphans = viewerId && !results ? [...new Set(page.filter((r) => r.participant.deletedAt && r.workId).map((r) => r.workId!))] : [];
+    // The works of erased participants' entries the viewer co-authors (live, current): the viewer acts for those entries.
+    const orphans = viewerId ? [...new Set(page.filter((r) => r.participant.deletedAt && r.workId).map((r) => r.workId!))] : [];
     const coAuthored = new Set(
       orphans.length
         ? (await this.prisma.workCreator.findMany({ where: { accountId: viewerId, retiredAt: null, workId: { in: orphans } }, select: { workId: true } })).map((w) => w.workId)
@@ -229,6 +239,7 @@ export class ContestsService {
     const items: ContestEntryItem[] = page.map((r) => {
       const w = r.work;
       const i = r.illustration;
+      const own = r.participantId === viewerId || (!!r.participant.deletedAt && coAuthored.has(r.workId!));
       return {
         id: r.id,
         participant: entrant(r.participant),
@@ -237,8 +248,8 @@ export class ContestsService {
           : { type: 'illustration', id: i!.id, title: i!.title, image: i!.image, href: `/illustration/${i!.id}`, likes: i!.likeCount },
         votes: c.publicVoting ? (votes.get(r.id) ?? 0) : null,
         hasVoted: voted.has(r.id),
-        isOwn: r.participantId === viewerId,
-        canWithdraw: !results && (r.participantId === viewerId || (!!r.participant.deletedAt && coAuthored.has(r.workId!))),
+        isOwn: own,
+        canWithdraw: !results && own,
         rank: results ? r.rank : null,
       };
     });
@@ -281,7 +292,7 @@ export class ContestsService {
   async withdraw(accountId: string, contestId: string, entryId: string): Promise<void> {
     const c = await this.find(contestId);
     const e = await this.prisma.contestEntry.findFirst({
-      where: { id: entryId, contestId, ...withdrawableBy(accountId) },
+      where: { id: entryId, contestId, ...actsFor(accountId) },
       select: { id: true, work: { select: { title: true } }, illustration: { select: { title: true } } },
     });
     if (!e) throw new NotFoundException('Cette participation est introuvable.');
@@ -304,11 +315,12 @@ export class ContestsService {
     }
   }
 
-  /** Owner-scoped. Internal reviewer notes (`visibleToApplicant: false`) are never selected. */
+  /** Owner-scoped (`actsFor`: the co-authors of an erased participant's entry read it too, they are told of its comments).
+   *  Internal reviewer notes (`visibleToApplicant: false`) are never selected. */
   async feedback(accountId: string, contestId: string, entryId: string): Promise<ContestEntryFeedback> {
     const c = await this.find(contestId);
     const e = await this.prisma.contestEntry.findFirst({
-      where: { id: entryId, contestId, participantId: accountId },
+      where: { id: entryId, contestId, ...actsFor(accountId) },
       select: {
         rank: true, scores: true,
         comments: { where: { visibleToApplicant: true }, orderBy: { id: 'asc' }, take: 100, select: { id: true, body: true, createdAt: true } },

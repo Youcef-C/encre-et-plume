@@ -39,6 +39,8 @@ export interface ContestEntryItem {
   /** Null unless the contest has public voting. */
   votes: number | null;
   hasVoted: boolean;
+  /** The viewer acts for this entry: their own, or (owner 2026-12-15) the entry of an erased participant whose work they
+   *  co-author (no vote on it, its feedback readable). */
   isOwn: boolean;
   /** AD-9 (owner 2026-12-15): the viewer may withdraw this entry (their own, one staff added for them included), until
    *  the results are published. */

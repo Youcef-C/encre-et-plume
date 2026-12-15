@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-results-job';
+import { ENTRY_AUDIENCE, entryAudience } from '../../contests/contests.service';
 import type { ContestResultsFanoutJob, NotificationsFanoutJob, SupportScope } from '@encre-et-plume/shared';
 import { GOAL_REACHED_JOB, type GoalReachedJob } from '../../payments/goals';
 import { isRecurring } from '../../payments/entitlement';
@@ -135,16 +136,27 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     }
   }
 
-  /** One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. */
+  /**
+   * One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. The kept entry of an
+   * erased participant (owner 2026-12-15) is announced to its work's live co-authors instead, `%` = entry id and
+   * co-author. Each person is told once per run (in entry order, so a retry builds the same keys); `contestResult`
+   * also drops a notice already delivered.
+   */
   private async tellEntrants(contestId: string, message: string, key: string): Promise<void> {
+    const told = new Set<string>();
     for (let cursor: string | undefined; ; ) {
       const batch = await this.prisma.contestEntry.findMany({
-        where: { contestId, accepted: true, participant: { deletedAt: null } },
-        orderBy: { id: 'asc' }, take: RESULTS_BATCH, select: { id: true, participantId: true },
+        where: { contestId, accepted: true },
+        orderBy: { id: 'asc' }, take: RESULTS_BATCH, select: { id: true, ...ENTRY_AUDIENCE },
         ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       });
       for (const e of batch) {
-        await this.queues.enqueue('notifications-fanout', 'contest-result', { recipientId: e.participantId, type: 'contest', refId: contestId, message }, { idempotencyKey: key.replace('%', e.id) });
+        for (const r of entryAudience(e)) {
+          if (told.has(r)) continue;
+          told.add(r);
+          const k = key.replace('%', r === e.participantId ? e.id : `${e.id}-${r}`);
+          await this.queues.enqueue('notifications-fanout', 'contest-result', { recipientId: r, type: 'contest', refId: contestId, message }, { idempotencyKey: k });
+        }
       }
       if (batch.length < RESULTS_BATCH) break;
       cursor = batch[batch.length - 1].id;

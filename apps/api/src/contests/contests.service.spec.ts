@@ -152,6 +152,14 @@ describe('ContestsService.entries visibility', () => {
     expect(out.items[0]!.participant).toEqual({ id: 'p1', name: 'Utilisateur supprimé', slug: null, avatar: null });
   });
 
+  it("the co-author of an erased participant's entry acts for it after the results too (its feedback), but no longer withdraws it", async () => {
+    const { service, prisma } = build({ contest: contest({ resultsPublishedAt: PAST }) });
+    prisma.contestEntry.findMany.mockResolvedValue([entryRow({ id: 'e1', participant: { id: 'p1', displayName: 'Utilisateur supprimé', profileSlug: 'deleted-p1', avatar: null, deletedAt: new Date() }, workId: 'w1' })]);
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1' }]);
+    const [item] = (await service.entries('c1', 'co1', false)).items;
+    expect(item).toMatchObject({ isOwn: true, canWithdraw: false });
+  });
+
   it("a remaining co-author may withdraw the entry of an erased participant (owner 2026-12-15); a live one's stays theirs", async () => {
     const { service, prisma } = build();
     const gone = { id: 'p1', displayName: 'Utilisateur supprimé', profileSlug: 'deleted-p1', avatar: null, deletedAt: new Date() };
@@ -162,7 +170,7 @@ describe('ContestsService.entries visibility', () => {
     prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1' }]);
     const out = await service.entries('c1', 'co1', false);
     expect(prisma.workCreator.findMany.mock.calls.at(-1)[0].where).toEqual({ accountId: 'co1', retiredAt: null, workId: { in: ['w1'] } });
-    expect(out.items.map((i) => [i.id, i.canWithdraw])).toEqual([['e1', true], ['e2', false]]);
+    expect(out.items.map((i) => [i.id, i.isOwn, i.canWithdraw])).toEqual([['e1', true, true], ['e2', false, false]]);
   });
 
   it('hides 18+ entries from a minor but keeps the rest', async () => {
@@ -256,7 +264,7 @@ describe('ContestsService.vote', () => {
 });
 
 describe('ContestsService.feedback', () => {
-  it('is owner-scoped and returns only applicant-visible comments', async () => {
+  it('is owner-scoped (or, once the participant is erased, its work live co-authors) and returns only applicant-visible comments', async () => {
     const { service, prisma } = build();
     prisma.contestEntry.findFirst.mockResolvedValue({
       rank: 2, scores: { Dessin: 8 },
@@ -264,7 +272,10 @@ describe('ContestsService.feedback', () => {
     });
     const out = await service.feedback('a', 'c1', 'e1');
     expect(prisma.contestEntry.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'e1', contestId: 'c1', participantId: 'a' } }),
+      expect.objectContaining({ where: { id: 'e1', contestId: 'c1', OR: [
+        { participantId: 'a' },
+        { participant: { deletedAt: { not: null } }, work: { creators: { some: { accountId: 'a', retiredAt: null } } } },
+      ] } }),
     );
     expect(JSON.stringify(prisma.contestEntry.findFirst.mock.calls[0][0].select.comments)).toContain('visibleToApplicant');
     expect(out.comments).toHaveLength(1);

@@ -11,6 +11,7 @@ const brief = (over: Partial<ContestBrief> = {}): ContestBrief => ({
   prizes: ['1re place : une rencontre éditoriale'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, ...over,
 });
 const actor = { accountId: 'ed1', organizerId: 'ed1' as string | null };
+const liveEntry = { id: 'e1', participantId: 'p1', participant: { deletedAt: null }, work: null };
 
 function setup() {
   const tx: Record<string, any> = {};
@@ -236,7 +237,7 @@ describe('ContestOrganizerService', () => {
   it('a decision is audited with who and notifies the entrant', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+    prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
     await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
     expect(prisma.contestEntry.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ accepted: false }) }));
     expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'ed1', entryId: 'e1', action: 'reject' });
@@ -246,7 +247,7 @@ describe('ContestOrganizerService', () => {
   it('rejects a score outside the scale or the rubric', async () => {
     const { svc, prisma } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+    prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
     await expect(svc.decide(actor, 'c1', 'e1', { scores: { Narration: 11 } })).rejects.toBeInstanceOf(BadRequestException);
     await expect(svc.decide(actor, 'c1', 'e1', { scores: { Autre: 5 } })).rejects.toBeInstanceOf(BadRequestException);
   });
@@ -254,7 +255,7 @@ describe('ContestOrganizerService', () => {
   it('notifies only for comments the applicant may read', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+    prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
     await svc.comment(actor, 'c1', 'e1', { body: 'Note interne', visibleToApplicant: false });
     expect(queue.enqueue).not.toHaveBeenCalled();
     await svc.comment(actor, 'c1', 'e1', { body: 'Bravo', visibleToApplicant: true });
@@ -366,10 +367,24 @@ describe('ContestOrganizerService', () => {
     expect(r.items[0]!.participant).toEqual({ id: 'p', name: 'Utilisateur supprimé', slug: null, avatar: null });
   });
 
+  it("owner 2026-12-15: an erased participant's kept entry: decisions and released comments go to its work's live co-authors", async () => {
+    const { svc, prisma, queue } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'x1', participant: { deletedAt: new Date() }, work: { creators: [{ accountId: 'co1' }, { accountId: 'co2' }] } });
+    await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
+    await svc.comment(actor, 'c1', 'e1', { body: 'Bravo', visibleToApplicant: true });
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].select.work.select.creators.where).toEqual({ retiredAt: null, account: { deletedAt: null } });
+    expect(queue.enqueue.mock.calls.map((c: any) => [c[2].recipientId, c[3].idempotencyKey])).toEqual([
+      ['co1', 'contest-decision-e1-reject-co1'], ['co2', 'contest-decision-e1-reject-co2'],
+      ['co1', 'contest-comment-cm1-co1'], ['co2', 'contest-comment-cm1-co2'],
+    ]);
+    expect(queue.enqueue.mock.calls.some((c: any) => c[2].recipientId === 'x1')).toBe(false);
+  });
+
   it('a decision notification key does not change when toggled (no spam)', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+    prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
     await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
     await svc.decide(actor, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
     const keys = queue.enqueue.mock.calls.map((c: any) => c[3].idempotencyKey);
@@ -395,7 +410,7 @@ describe('ContestOrganizerService', () => {
     it("a reviewer's scores are their own rows; nothing is written to the shared entry (no lost update between jurors)", async () => {
       const { svc, prisma } = setup();
       prisma.contest.findFirst.mockResolvedValue(live());
-      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
       await svc.decide(reviewer, 'c1', 'e1', { scores: { Narration: 8 } });
       expect(prisma.contestEntryScore.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { entryId_reviewerId_criterion: { entryId: 'e1', reviewerId: 'rv1', criterion: 'Narration' } } }));
       expect(prisma.contestEntry.update).not.toHaveBeenCalled();
@@ -415,14 +430,14 @@ describe('ContestOrganizerService', () => {
     it('rejects a non-integer score', async () => {
       const { svc, prisma } = setup();
       prisma.contest.findFirst.mockResolvedValue(live());
-      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
       await expect(svc.decide(reviewer, 'c1', 'e1', { scores: { Narration: 7.5 } })).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('disqualifying always needs a reason, even for the organizer, recorded in the audit', async () => {
       const { svc, prisma } = setup();
       prisma.contest.findFirst.mockResolvedValue(live());
-      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
       await expect(svc.decide(actor, 'c1', 'e1', { accepted: false })).rejects.toBeInstanceOf(BadRequestException);
       await svc.decide(reviewer, 'c1', 'e1', { accepted: false, reason: 'Hors sujet' });
       expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ action: 'reject', detail: { reason: 'Hors sujet' } });
@@ -570,7 +585,7 @@ describe('ContestOrganizerService', () => {
     it('entryScores lists each juror and the mean', async () => {
       const { svc, prisma } = setup();
       prisma.contest.findFirst.mockResolvedValue(live());
-      prisma.contestEntry.findFirst.mockResolvedValue({ id: 'e1', participantId: 'p1' });
+      prisma.contestEntry.findFirst.mockResolvedValue(liveEntry);
       prisma.contestEntryScore.findMany.mockResolvedValue([{ criterion: 'Narration', value: 8, reviewer: { id: 'r1', displayName: 'Mina' } }]);
       prisma.contestEntryScore.groupBy.mockResolvedValue([{ entryId: 'e1', criterion: 'Narration', _avg: { value: 8 } }]);
       expect(await svc.entryScores(actor, 'c1', 'e1')).toEqual({ reviewers: [{ accountId: 'r1', name: 'Mina', scores: { Narration: 8 } }], mean: { Narration: 8 } });

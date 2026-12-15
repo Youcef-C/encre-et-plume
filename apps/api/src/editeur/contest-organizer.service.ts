@@ -26,7 +26,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
-import { CONTEST_RIGHTS_REFUSED, entrant } from '../contests/contests.service';
+import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, entrant, entryAudience } from '../contests/contests.service';
 import { houseNameOf } from './editeur.service';
 
 /**
@@ -326,7 +326,8 @@ export class ContestOrganizerService {
       });
     });
     if (dto.accepted !== undefined) {
-      await this.notify(e.participantId, id, dto.accepted ? `Votre participation à « ${c.title} » a été acceptée.` : `Votre participation à « ${c.title} » n'a pas été retenue.`, `decision-${entryId}-${dto.accepted ? 'accept' : 'reject'}`);
+      const message = dto.accepted ? `Votre participation à « ${c.title} » a été acceptée.` : `Votre participation à « ${c.title} » n'a pas été retenue.`;
+      await this.tellEntry(e, id, message, `decision-${entryId}-${dto.accepted ? 'accept' : 'reject'}`);
     }
   }
 
@@ -484,7 +485,13 @@ export class ContestOrganizerService {
       return m;
     });
     // Internal notes stay internal: only a comment the entrant may read is announced to them.
-    if (dto.visibleToApplicant) await this.notify(e.participantId, id, `Nouveau commentaire sur votre participation à « ${c.title} ».`, `comment-${created.id}`);
+    if (dto.visibleToApplicant) await this.tellEntry(e, id, `Nouveau commentaire sur votre participation à « ${c.title} ».`, `comment-${created.id}`);
+  }
+
+  /** An entry's notice: to its participant (the key as is), or, once erased, to each live co-author of its work (owner
+   *  2026-12-15; one key per co-author, so a retry never tells anyone twice). */
+  private async tellEntry(e: Parameters<typeof entryAudience>[0], contestId: string, message: string, key: string) {
+    for (const r of entryAudience(e)) await this.notify(r, contestId, message, r === e.participantId ? key : `${key}-${r}`);
   }
 
   /** Changes only the ranks it is given (`null` clears one); every other entry keeps its rank, so a filtered or paged client cannot wipe the rest. */
@@ -579,7 +586,7 @@ export class ContestOrganizerService {
   private async entry(a: ContestActor, contestId: string, entryId: string, identityDegraded = false) {
     const e = await this.prisma.contestEntry.findFirst({
       where: { id: entryId, contestId, ...(await this.visible(a)) },
-      select: { id: true, participantId: true, work: { select: { audienceRating: true } }, illustration: { select: { genres: true } } },
+      select: { id: true, ...ENTRY_AUDIENCE, work: { select: { audienceRating: true, ...ENTRY_AUDIENCE.work.select } }, illustration: { select: { genres: true } } },
     });
     if (!e) throw new NotFoundException('Participation introuvable.');
     if (e.work ? isWork18Plus(e.work.audienceRating) : hasPlus18Genre(e.illustration?.genres ?? [])) {
