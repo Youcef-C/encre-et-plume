@@ -19,6 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MessagesService } from '../messaging/messages.service';
 import { TalentsService } from './talents.service';
+import { voidContract, voidNotice } from './contract-void';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere, rightsStatusMany, summarizeRights, type RightsState } from '../projects/rights';
 
@@ -27,7 +28,7 @@ const INCLUDE = {
   // role + verified: a proposal from an editor who lost verification can no longer be signed.
   editor: { select: { ...PARTY, role: true, verified: true } },
   talent: { select: PARTY },
-  events: { orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { status: true, at: true, actorId: true } },
+  events: { orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { status: true, at: true, actorId: true, reason: true } },
   // CS-11: the bound title and its rights-holders (current AND former co-authors, an erased account excepted), who
   // must all sign. The group's rights base comes from `rightsStatusMany` for the whole page (no N+1).
   work: {
@@ -91,8 +92,10 @@ export function toContractDto(r: Row, rights?: RightsState): ContractDto {
     history: r.events.map((e) => ({
       status: e.status as ContractStatus,
       at: e.at.toISOString(),
-      side: e.actorId === r.editorId ? 'editor' : 'talent',
-      actorId: e.actorId,
+      // CS-11: no actor = the platform (a void), never attributed to a person.
+      side: e.actorId === null ? 'system' : e.actorId === r.editorId ? 'editor' : 'talent',
+      ...(e.actorId !== null && { actorId: e.actorId }),
+      ...(e.reason && { reason: e.reason }),
     })),
     work: r.work
       ? { id: r.work.id, title: r.work.title, slug: r.work.slug, rights: summarizeRights(rights) }
@@ -304,7 +307,7 @@ export class ContractsService {
       sourceUserId: actorId,
       message: MOVE_COPY[side][to]!(toEditor ? party(coauthor ? row.work!.creators.find((c) => c.accountId === actorId)!.account : row.talent).name : row.houseName),
     });
-    return this.dto({ ...row, status: to, signedAt, events: [...row.events, { status: to, at, actorId }] });
+    return this.dto({ ...row, status: to, signedAt, events: [...row.events, { status: to, at, actorId, reason: null }] });
   }
 
   /** The DTOs of a page, with each bound title's rights base read in one batch. */
@@ -338,8 +341,7 @@ export class ContractsService {
       // The addressee's account was erased and at most one rights-holder remains: nobody can sign it any more (one
       // co-author never signs alone for the person it was addressed to). Close it as void, recorded.
       if (!required && erased) {
-        await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'declined', updatedAt: at } });
-        await tx.contractEvent.create({ data: { contractId: row.id, status: 'declined', actorId, at } });
+        await voidContract(tx, row.id, at); // recorded as the platform's act, not the person who tried to sign
         return 'void' as const;
       }
       const signers = required ?? [row.talentId]; // one rights-holder: the talent signs alone
@@ -352,7 +354,8 @@ export class ContractsService {
       return true;
     });
     if (done === 'void') {
-      await this.notify({ recipientId: row.editorId, type: 'contract_reply', refId: row.id, message: `Proposition close : compte supprimé (« ${row.work!.title} »)` });
+      // After commit, best-effort (`notify` catches and logs without personal data): the answer stays this 409.
+      await this.notify({ recipientId: row.editorId, type: 'contract_reply', refId: row.id, message: voidNotice(row.work!.title) });
       throw new ConflictException('Proposition close : compte supprimé.');
     }
     if (done) {

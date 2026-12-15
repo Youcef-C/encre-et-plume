@@ -2,14 +2,18 @@ import type { RightsSummary } from './rights.js';
 
 // PE-4: a verified editor proposes a contract to a talent; the talent answers in-app (no e-signature
 // provider). CS-11 builds on these: parties, scope, terms, and an append-only status history.
-export const CONTRACT_STATUSES = ['proposed', 'negotiation', 'signed', 'declined'] as const;
+/** `void` (CS-11): closed by the platform, never by a person (the addressee's account was erased, nobody can sign). */
+export const CONTRACT_STATUSES = ['proposed', 'negotiation', 'signed', 'declined', 'void'] as const;
 export type ContractStatus = (typeof CONTRACT_STATUSES)[number];
 export const CONTRACT_STATUS_LABEL: Record<ContractStatus, string> = {
   proposed: 'Proposé',
   negotiation: 'En négociation',
   signed: 'Signé',
   declined: 'Refusé',
+  void: 'Close',
 };
+/** CS-11: the history line of a proposal the platform closed, by reason. */
+export const CONTRACT_VOID_LABEL: Record<string, string> = { account_erased: 'Proposition close : compte supprimé' };
 
 export const CONTRACT_TYPES = ['edition', 'commande', 'licence'] as const;
 export type ContractType = (typeof CONTRACT_TYPES)[number];
@@ -26,13 +30,14 @@ export type ContractSide = 'editor' | 'talent';
 /**
  * The only moves, and who may make each (the server enforces this, the UI only offers these).
  * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral.
- * Either side may decline before signature (the editor withdrawing is a decline too). Terminal: signed, declined.
+ * Either side may decline before signature (the editor withdrawing is a decline too). Terminal: signed, declined, void.
  */
 export const CONTRACT_TRANSITIONS: Record<ContractStatus, Partial<Record<ContractStatus, readonly ContractSide[]>>> = {
   proposed: { negotiation: ['editor', 'talent'], declined: ['editor', 'talent'] },
   negotiation: { signed: ['talent'], declined: ['editor', 'talent'] },
   signed: {},
   declined: {},
+  void: {}, // only the platform enters it (CS-11), nobody moves out of it
 };
 
 export const CONTRACT_SCOPE_MAX = 200;
@@ -102,7 +107,10 @@ export interface ContractParty {
 export interface ContractEventDto {
   status: ContractStatus;
   at: string;
-  side: ContractSide;
+  /** `system`: the platform (a void), no person acted. */
+  side: ContractSide | 'system';
+  /** CS-11: why the platform moved it (`account_erased`). */
+  reason?: string | null;
   /** CS-11: who moved it (on the talent side, a co-author may sign or refuse). Always sent; optional for old fixtures. */
   actorId?: string;
 }

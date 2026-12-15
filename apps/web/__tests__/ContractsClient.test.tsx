@@ -142,6 +142,25 @@ describe('ContractsClient, talent side (PE-4)', () => {
   });
 });
 
+describe('ContractsClient, a proposal closed by the platform (CS-11)', () => {
+  it('reads « Close », its history says why without naming anyone, and nothing can move it', async () => {
+    vi.mocked(api.getEditorContracts).mockResolvedValue(page([contract({
+      status: 'void',
+      history: [
+        { status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor', actorId: 'ed' },
+        { status: 'void', at: '2026-12-05T10:00:00.000Z', side: 'system', reason: 'account_erased' },
+      ],
+    })]));
+    render(<ContractsClient side="editor" />);
+    const row = (await screen.findByRole('link', { name: 'Yuki Moreau' })).closest('li')!;
+    expect(within(row).getByText('Close')).toBeInTheDocument();
+    const history = within(row).getByRole('list', { name: 'Historique' });
+    expect(history).toHaveTextContent('Proposition close : compte supprimé, le 5 déc. 2026');
+    expect(history.lastElementChild).not.toHaveTextContent('par'); // the platform's act: no person named
+    expect(within(row).queryByRole('button')).toBeNull();
+  });
+});
+
 describe('ContractsClient, a shared title (CS-11)', () => {
   const shared = (over: Partial<ContractDto> = {}) =>
     contract({

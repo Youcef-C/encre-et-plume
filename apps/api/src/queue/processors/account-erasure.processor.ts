@@ -9,6 +9,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
 import { ProjectDeletionService } from '../../projects/project-deletion.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
+import { QueueService } from '../queue.service';
+import { voidContractsOfErasedTalent, voidNotice } from '../../editeur/contract-void';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -23,6 +25,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     private readonly prisma: PrismaService,
     private readonly media: MediaService,
     private readonly deletion: ProjectDeletionService,
+    private readonly queues: QueueService,
   ) {}
 
   async process(data: AccountErasureJob, _job: Job): Promise<void> {
@@ -86,6 +89,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
+    let voided: { id: string; editorId: string; title: string | null }[] = [];
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
 
@@ -253,6 +257,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
       await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
 
+      // 8b. CS-11: the open contract proposals addressed to this person that nobody can sign any more (at most one
+      //   other rights-holder of the bound title left, or no title) are closed as VOID here, at the source, recorded
+      //   as the platform's act (no actor, reason account_erased). Nobody has to try signing first.
+      voided = await voidContractsOfErasedTalent(tx, accountId, new Date());
+
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)
       await p.account.update({
@@ -270,6 +279,21 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
       // ConsentRecord intentionally untouched — RGPD legal proof
     });
+
+    // CS-11: each editor whose proposal was closed is told, after commit, best-effort: a queue outage never fails the
+    // erasure, and the log names the contract id only (no personal data).
+    for (const c of voided) {
+      try {
+        await this.queues.enqueue(
+          'notifications-fanout',
+          'contract-void',
+          { recipientId: c.editorId, type: 'contract_reply', refId: c.id, message: voidNotice(c.title) },
+          { idempotencyKey: `contract-void-${c.id}` },
+        );
+      } catch {
+        this.logger.warn(`contract ${c.id} void notice not queued`);
+      }
+    }
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);

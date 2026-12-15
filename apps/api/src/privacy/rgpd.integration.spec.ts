@@ -28,6 +28,7 @@ process.env['DATABASE_URL'] = (
 ).replace('localhost:5433', 'localhost:5436');
 
 const prisma = new PrismaClient();
+const erasureQueue = { enqueue: jest.fn().mockResolvedValue(undefined) }; // CS-11: the editors' void notices
 let dbAvailable = false;
 const tag = randomUUID().slice(0, 8);
 const NAME = `Yuki Moreau ${tag}`; // the erased person
@@ -239,7 +240,7 @@ beforeAll(async () => {
 
   media = new MediaService(prisma as never, s3 as never, {} as never, {} as never);
   const deletion = new ProjectDeletionService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
-  const eraser = new AccountErasureProcessor(prisma as never, media, deletion);
+  const eraser = new AccountErasureProcessor(prisma as never, media, deletion, erasureQueue as never);
   await eraser.process({ accountId: me.id }, {} as never);
 });
 
@@ -480,7 +481,14 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).toMatchObject({ status: 'active', supporterId: ids.me });
     expect(await prisma.earning.findUniqueOrThrow({ where: { id: ids.earning } })).toMatchObject({ amountCents: 1000, splitId: ids.split });
     expect((await prisma.revenueSplit.findUniqueOrThrow({ where: { id: ids.split } })).shares).toEqual([{ accountId: ids.me, pct: 100 }]);
-    expect(await prisma.contractProposal.findUniqueOrThrow({ where: { id: ids.contract } })).toMatchObject({ talentId: ids.me, message: 'Ravis de vous lire' });
+    // CS-11: the record is KEPT, but the open proposal addressed to me (bound to no title: nobody else can sign) is closed
+    // as VOID at the source, as the platform's act, and the editor is told without my name.
+    expect(await prisma.contractProposal.findUniqueOrThrow({ where: { id: ids.contract } })).toMatchObject({ talentId: ids.me, message: 'Ravis de vous lire', status: 'void' });
+    const events = await prisma.contractEvent.findMany({ where: { contractId: ids.contract }, orderBy: { at: 'asc' } });
+    expect(events.map((e) => [e.status, e.actorId, e.reason])).toEqual([['proposed', ids.other, null], ['void', null, 'account_erased']]);
+    expect(erasureQueue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contract-void', { recipientId: ids.other, type: 'contract_reply', refId: ids.contract, message: 'Proposition close : compte supprimé' }, { idempotencyKey: `contract-void-${ids.contract}` });
+    // AD-10: nobody's action (no actor), so no action-log row for the void.
+    expect(await prisma.userActionLog.count({ where: { targetId: ids.contract, action: 'contract_status', metadata: { path: ['status'], equals: 'void' } } })).toBe(0);
     expect(await prisma.workCreator.count({ where: { workId: ids.work2, accountId: ids.me } })).toBe(1);
   });
 

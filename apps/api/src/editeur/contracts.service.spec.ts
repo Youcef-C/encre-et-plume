@@ -328,11 +328,22 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
     const { service, tx, notifications } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
     tx.account.findUnique.mockResolvedValue({ id: TA, deletedAt: new Date() });
     tx.workCreator.findMany.mockResolvedValue([{ accountId: CO }]); // the talent's credit went with the erasure
+    // The editor's notice fails after commit: the answer is still the 409, never a 500.
+    notifications.create.mockRejectedValue(new Error('db hiccup'));
     await expect(service.transition('c1', CO, 'talent', 'signed')).rejects.toThrow('Proposition close : compte supprimé.');
     expect(tx.contractSignature.createMany).not.toHaveBeenCalled(); // one co-author never signs alone for the addressee
-    expect(tx.contractProposal.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', status: 'negotiation' }, data: { status: 'declined', updatedAt: expect.any(Date) } });
-    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'declined', actorId: CO, at: expect.any(Date) } });
-    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', message: expect.stringContaining('Proposition close : compte supprimé') }));
+    // Recorded as itself: status void, the platform's event (no actor, never the person who tried) with its reason.
+    expect(tx.contractProposal.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } });
+    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) } });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', message: 'Proposition close : compte supprimé (« Les Marées »)' }));
+  });
+
+  it('a void reads as the platform in the history: « system », its reason, no person', () => {
+    const dto = toContractDto(row({ status: 'void', events: [
+      { status: 'proposed', at: new Date('2026-12-01T10:00:00Z'), actorId: ED, reason: null },
+      { status: 'void', at: new Date('2026-12-05T10:00:00Z'), actorId: null, reason: 'account_erased' },
+    ] }) as never);
+    expect(dto.history[1]).toEqual({ status: 'void', at: '2026-12-05T10:00:00.000Z', side: 'system', reason: 'account_erased' });
   });
 
   it('erased addressee but two rights-holders left: they sign between them', async () => {

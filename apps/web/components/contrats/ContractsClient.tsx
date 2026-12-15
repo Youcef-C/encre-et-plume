@@ -14,6 +14,7 @@ import {
   CONTRACT_STATUS_LABEL,
   CONTRACT_TRANSITIONS,
   CONTRACT_TYPE_LABEL,
+  CONTRACT_VOID_LABEL,
   RIGHTS_OWNERSHIP_LABEL,
   type ContractDto,
   type ContractEventDto,
@@ -68,6 +69,11 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
     .map(([to]) => [to, MOVES[side][to]!] as const);
   const who = (h: ContractEventDto) =>
     h.side === 'editor' ? c.houseName : (c.cosigners.find((x) => x.party.id === h.actorId)?.party.name ?? c.talent.name);
+  // CS-11: the platform's act (a void) says why, never « par » someone.
+  const line = (h: ContractEventDto) =>
+    h.side === 'system'
+      ? `${CONTRACT_VOID_LABEL[h.reason ?? ''] ?? CONTRACT_STATUS_LABEL[h.status]}, le ${date(h.at)}`
+      : `${h.status === 'declined' && h.side === 'editor' ? 'Retirée' : CONTRACT_STATUS_LABEL[h.status]} le ${date(h.at)} par ${who(h)}`;
 
   async function move(to: ContractStatus) {
     setBusy(true);
@@ -159,7 +165,7 @@ function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: Con
       <ol aria-label="Historique" style={{ listStyle: 'none', margin: 0, padding: 0, fontSize: 11, color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
         {c.history.map((h, i) => (
           <li key={i}>
-            {h.status === 'declined' && h.side === 'editor' ? 'Retirée' : CONTRACT_STATUS_LABEL[h.status]} le {date(h.at)} par {who(h)}
+            {line(h)}
           </li>
         ))}
       </ol>

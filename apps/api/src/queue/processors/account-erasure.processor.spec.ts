@@ -136,13 +136,15 @@ describe('AccountErasureProcessor', () => {
   let prisma: ReturnType<typeof makePrisma>;
   let media: ReturnType<typeof makeMedia>;
   let deletion: ReturnType<typeof makeDeletion>;
+  let queue: { enqueue: jest.Mock };
 
   beforeEach(() => {
     prisma = makePrisma();
     media = makeMedia();
     deletion = makeDeletion();
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
 
-    processor = new AccountErasureProcessor(prisma as never, media as never, deletion as never);
+    processor = new AccountErasureProcessor(prisma as never, media as never, deletion as never, queue as never);
   });
 
   it('has queue = "account-erasure"', () => {
@@ -457,7 +459,34 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.donation.deleteMany).not.toHaveBeenCalled();
   });
 
+  it('CS-11: open proposals addressed to me that nobody can sign any more are closed as VOID, at the source, as the platform; editors told after commit, best-effort', async () => {
+    const tx = prisma._tx as any;
+    tx.contractProposal.findMany = jest.fn().mockResolvedValue([
+      { id: 'k1', editorId: 'ed-1', work: null }, // bound to no title: nobody else can sign
+      { id: 'k2', editorId: 'ed-1', work: { title: 'Les Marées', creators: [{ accountId: 'co-1' }] } }, // one other rights-holder
+      { id: 'k3', editorId: 'ed-2', work: { title: 'Onibi', creators: [{ accountId: 'a' }, { accountId: 'b' }] } }, // two: they sign between them
+    ]);
+    tx.contractProposal.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    tx.contractEvent.create = jest.fn().mockResolvedValue({});
+    queue.enqueue.mockRejectedValueOnce(new Error('redis down')); // a queue outage never fails the erasure
+    await run();
+    expect(tx.contractProposal.findMany.mock.calls[0][0].where).toEqual({ talentId: ACCOUNT_ID, status: { in: ['proposed', 'negotiation'] } });
+    expect(tx.contractProposal.updateMany.mock.calls.map((c: any[]) => c[0])).toEqual([
+      { where: { id: 'k1', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } },
+      { where: { id: 'k2', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } },
+    ]);
+    expect(tx.contractEvent.create.mock.calls.map((c: any[]) => c[0].data)).toEqual([
+      { contractId: 'k1', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) },
+      { contractId: 'k2', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) },
+    ]);
+    expect(queue.enqueue.mock.calls.map((c: any[]) => c[2])).toEqual([
+      { recipientId: 'ed-1', type: 'contract_reply', refId: 'k1', message: 'Proposition close : compte supprimé' },
+      { recipientId: 'ed-1', type: 'contract_reply', refId: 'k2', message: 'Proposition close : compte supprimé (« Les Marées »)' },
+    ]);
+  });
+
   it('money and credit records are never touched: subscriptions, earnings, splits, contracts, hearts', async () => {
+    // (No open proposal is addressed to this account here: an unsignable open one is closed as void, tested above.)
     await run();
     for (const m of ['subscription', 'earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
       expect(callsOn(m)).toHaveLength(0);

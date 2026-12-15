@@ -2255,7 +2255,7 @@ model ContractProposal {
   royaltyBps   Int? // royalty rate in hundredths of a percent (850 = 8,5 %)
   currency     String          @default("eur")
   message      String?
-  status       String          @default("proposed") // proposed | negotiation | signed | declined
+  status       String          @default("proposed") // proposed | negotiation | signed | declined | void (CS-11: closed by the platform)
   createdAt    DateTime        @default(now())
   updatedAt    DateTime        @updatedAt
   signedAt     DateTime?
@@ -2337,8 +2337,9 @@ model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep i
   contractId String           @db.Uuid
   contract   ContractProposal @relation(fields: [contractId], references: [id])
   status     String // the status entered
-  actorId    String           @db.Uuid
-  actor      Account          @relation("ContractEventActor", fields: [actorId], references: [id])
+  actorId    String?          @db.Uuid // CS-11: null = the platform (a proposal closed as void), never a person
+  actor      Account?         @relation("ContractEventActor", fields: [actorId], references: [id], onDelete: Restrict) // accounts are tombstoned, never deleted
+  reason     String? // CS-11: why the platform moved it (`account_erased` for a void)
   at         DateTime         @default(now())
 
   @@index([contractId, at])
