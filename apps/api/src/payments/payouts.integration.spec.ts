@@ -13,7 +13,7 @@ import { PrismaClient } from '@prisma/client';
 import { PAYOUT_MIN_CENTS, payoutBreakdown } from '@encre-et-plume/shared';
 import { createPaymentProvider, PayoutRejectedError } from './payment-provider';
 import { PayoutsService } from './payouts.service';
-import { PAYOUT_JOB, runScheduledPayouts, unpaidShares } from './payouts';
+import { MONEY_REDRIVE_JOB, PAYOUT_JOB, runScheduledPayouts, unpaidShares } from './payouts';
 import { PayoutsProcessor } from '../queue/processors/payouts.processor';
 
 process.env['DATABASE_URL'] = (
@@ -258,6 +258,34 @@ describe('MR-6 the automatic payout (the 1st of each month)', () => {
     expect((await service().balance(ids.E)).availableCents).toBe(700); // this month's, for the next run
     // D is under the minimum: nothing.
     expect(await prisma.payout.count({ where: { creatorId: ids.D } })).toBe(0);
+  });
+});
+
+describe('carry: dead-letter re-drive, with a FRESH job id', () => {
+  it('re-queues payment events left unapplied and payouts left in flight for 10 minutes; recent or applied ones are left alone', async () => {
+    if (!dbAvailable) return;
+    const old = new Date(Date.now() - 15 * 60_000);
+    await prisma.paymentEvent.createMany({
+      data: [
+        { eventId: `evt_mr6_${tag}_stuck`, type: 'invoice.paid', payload: {}, receivedAt: old },
+        { eventId: `evt_mr6_${tag}_done`, type: 'invoice.paid', payload: {}, receivedAt: old, processedAt: old },
+        { eventId: `evt_mr6_${tag}_fresh`, type: 'invoice.paid', payload: {} },
+      ],
+    });
+    // A payout whose job was lost (or dead-lettered): still in flight 15 minutes later.
+    const inFlight = await prisma.payout.create({
+      data: { creatorId: ids.C, periodStart: old, periodEnd: old, ...payoutBreakdown(1000), requestedAt: old },
+    });
+
+    await worker().process({}, job(MONEY_REDRIVE_JOB));
+    const calls = queue.enqueue.mock.calls;
+    const events = calls.filter((c) => c[0] === 'stripe-events').map((c) => [c[2].eventId, c[3].idempotencyKey]);
+    expect(events).toContainEqual([`evt_mr6_${tag}_stuck`, expect.stringMatching(new RegExp(`^evt_mr6_${tag}_stuck-redrive-\\d+$`))]);
+    expect(events.map((e) => e[0])).not.toContain(`evt_mr6_${tag}_done`);
+    expect(events.map((e) => e[0])).not.toContain(`evt_mr6_${tag}_fresh`);
+    const payouts = calls.filter((c) => c[0] === 'payouts').map((c) => [c[2].payoutId, c[3].idempotencyKey]);
+    expect(payouts).toContainEqual([inFlight.id, expect.stringMatching(new RegExp(`^payout-${inFlight.id}-\\d+$`))]);
+    await prisma.payout.delete({ where: { id: inFlight.id } });
   });
 });
 

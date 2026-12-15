@@ -1905,6 +1905,8 @@ model PaymentEvent {
   payload     Json // the verified event as received
   receivedAt  DateTime  @default(now())
   processedAt DateTime? // null = stored + enqueued, not applied yet
+
+  // + partial index (migration SQL): receivedAt WHERE processedAt IS NULL, for the MR-6 re-drive sweep.
 }
 
 // CS-10 « Revenue is attributed when EARNED »: append-only versions of who shares a scope's revenue.
