@@ -34,15 +34,18 @@ async function liveShares(tx: Tx, scope: string, scopeId: string): Promise<Share
 const sameShares = (a: Share[], b: Share[]) =>
   a.length === b.length && a.every((s, i) => s.accountId === b[i].accountId && s.pct === b[i].pct);
 
-async function appendIfMoved(tx: Tx, scope: string, scopeId: string, shares: Share[]) {
+async function appendIfMoved(tx: Tx, scope: string, scopeId: string, shares: Share[], reason?: SplitReason) {
   const latest = await tx.revenueSplit.findFirst({ where: { scope, scopeId }, orderBy: { version: 'desc' } });
   if (latest && sameShares(latest.shares as unknown as Share[], shares)) return latest;
   // A concurrent append of the same version hits @@unique([scope, scopeId, version]): the transaction
   // rolls back (a payment job retries; a CS-10 change answers an error and can be redone).
   return tx.revenueSplit.create({
-    data: { scope, scopeId, version: (latest?.version ?? 0) + 1, shares: shares as unknown as Prisma.InputJsonValue },
+    data: { scope, scopeId, version: (latest?.version ?? 0) + 1, shares: shares as unknown as Prisma.InputJsonValue, reason },
   });
 }
+
+/** Why a version was appended, when it was not a CS-10 change (RevenueSplit.reason). */
+export type SplitReason = 'account_erased';
 
 /**
  * CLAUDE.md « Revenue is attributed when EARNED »: RevenueSplit is append-only and versioned AT EVERY
@@ -52,9 +55,9 @@ async function appendIfMoved(tx: Tx, scope: string, scopeId: string, shares: Sha
  * Lenient on purpose: a project whose shares do not total 100 % gets no version rather than a failed
  * membership change (a payment on it then fails loudly instead, see splitAt).
  */
-export async function snapshotSplit(tx: Tx, scope: string, scopeId: string) {
+export async function snapshotSplit(tx: Tx, scope: string, scopeId: string, reason?: SplitReason) {
   const shares = await liveShares(tx, scope, scopeId);
-  return shares && appendIfMoved(tx, scope, scopeId, shares);
+  return shares && appendIfMoved(tx, scope, scopeId, shares, reason);
 }
 
 /** The live split, versioned; a project split that does not total 100 % fails the job (retry, then dead-letter). */
@@ -110,6 +113,7 @@ interface SubscriptionObject {
  * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
  *   retries did) → cancelled.
  * - a one-off checkout (MR-3 donation): paid → the donation and its Earning; expired / failed → failed.
+ * - `account.updated` (MR-6, a payout account): its method is verified when the provider can pay it.
  * Everything else is acknowledged and ignored. User-initiated changes (cancel, resume, tier) are written
  * by the API once the provider confirmed them, so `customer.subscription.updated` is not mirrored: no
  * other writer exists (drift is MR-6's reconciliation).
@@ -118,6 +122,11 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   if (event.type.startsWith('checkout.session.')) return applyDonationEvent(tx, event);
   if (event.type === 'invoice.payment_failed') return applyPaymentFailed(tx, event);
   if (event.type === 'customer.subscription.deleted') return applySubscriptionEnded(tx, event);
+  if (event.type === 'account.updated') {
+    const account = event.data.object as { id: string; payouts_enabled?: boolean };
+    await tx.payoutMethod.updateMany({ where: { providerRef: account.id }, data: { verified: !!account.payouts_enabled } });
+    return null;
+  }
   if (event.type !== 'invoice.paid') return null;
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;

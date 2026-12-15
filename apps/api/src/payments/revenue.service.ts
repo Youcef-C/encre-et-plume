@@ -2,6 +2,7 @@ import { BadRequestException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import {
   REVENUE_WINDOW_DAYS,
+  nextPayoutDate,
   type RevenueActivityItem,
   type RevenueActivityResponse,
   type RevenueActivityType,
@@ -99,7 +100,6 @@ export class RevenueService {
     ]);
     const live = new Set(m.current);
     const [subs, dons] = [Math.round(sum(money, (r) => r.subs)), Math.round(sum(money, (r) => r.dons))];
-    const now = new Date();
     return {
       // The same cents as the projects table's Total (each scope rounded once, then summed).
       myMonthlyCents: sum(money, (r) => Math.round(r.mine)),
@@ -107,8 +107,7 @@ export class RevenueService {
       subscribers: { count, delta: started - stopped },
       grossCents: sum(money, (r) => (r.scope === 'profile' || live.has(r.scopeId) ? Math.round(r.gross) : 0)),
       projectCount: m.current.length,
-      // ponytail: MR-6 owns the payout schedule; until then a monthly run on the 1st.
-      nextPayoutDate: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString(),
+      nextPayoutDate: nextPayoutDate(), // MR-6: the automatic payout, the 1st of each month
     };
   }
 

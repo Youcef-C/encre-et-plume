@@ -1,5 +1,6 @@
 import { ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { SIMULATED_SCA_FROM_CENTS, createPaymentProvider, simulatedProration, stripeProvider, webOrigin } from './payment-provider';
+import Stripe from 'stripe';
+import { PayoutRejectedError, SIMULATED_SCA_FROM_CENTS, createPaymentProvider, simulatedProration, stripeProvider, webOrigin } from './payment-provider';
 
 const CHECKOUT = {
   subscriptionId: 'sub-1',
@@ -315,6 +316,132 @@ describe('payment provider seam', () => {
         message: 'Le paiement du complément a été refusé : votre palier ne change pas.',
       });
       expect(products.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('MR-6 payouts: a payout account holding the bank account, a transfer per payout', () => {
+    const IBAN = 'FR7630006000011234567890189';
+    const SAVE = { accountId: 'acc-1', accountRef: null, iban: IBAN, returnUrl: 'http://localhost:3000/revenus/versements' };
+
+    it('the fake: an account at once, verified; a payout is a transfer marked paid; no ledger of its own to reconcile', async () => {
+      const fake = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
+      const saved = await fake.savePayoutAccount(SAVE);
+      expect(saved).toEqual({ accountRef: expect.stringMatching(/^acct_sim_/), verified: true, verificationUrl: null });
+      // A new IBAN on an existing account keeps the account.
+      await expect(fake.savePayoutAccount({ ...SAVE, accountRef: saved.accountRef })).resolves.toMatchObject({ accountRef: saved.accountRef });
+      await expect(fake.payOut({ payoutId: 'po-1', accountRef: saved.accountRef, amountCents: 905 })).resolves.toEqual({ ref: 'tr_sim_po-1' });
+      await expect(fake.moneyBetween(new Date(0), new Date())).resolves.toBeNull();
+      await expect(fake.payoutAccountLink('acct_sim_1', SAVE.returnUrl)).resolves.toBeNull();
+      await expect(fake.retagTier('sub_1', 'sub-1', 'tier-4')).resolves.toBeUndefined();
+    });
+
+    it('production without a key: no payout either (503)', async () => {
+      const off = createPaymentProvider({ NODE_ENV: 'production' });
+      await expect(off.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.toBeInstanceOf(ServiceUnavailableException);
+      await expect(off.savePayoutAccount(SAVE)).rejects.toBeInstanceOf(ServiceUnavailableException);
+    });
+
+    const stripeConnect = (account: object = { id: 'acct_1', payouts_enabled: false }) => {
+      const accounts = {
+        create: jest.fn().mockResolvedValue(account),
+        createExternalAccount: jest.fn().mockResolvedValue({ id: 'ba_2' }),
+        retrieve: jest.fn().mockResolvedValue(account),
+      };
+      const accountLinks = { create: jest.fn().mockResolvedValue({ url: 'https://connect.stripe.com/setup/c/acct_1/x' }) };
+      const transfers = { list: jest.fn().mockResolvedValue({ data: [] }), create: jest.fn().mockResolvedValue({ id: 'tr_1' }) };
+      const subscriptions = { update: jest.fn().mockResolvedValue({}) };
+      return { provider: stripeProvider({ accounts, accountLinks, transfers, subscriptions } as never, 'whsec_1'), accounts, accountLinks, transfers, subscriptions };
+    };
+
+    it('with a key: a new payout account carries the IBAN as its EUR bank account; unverified, the provider\'s identity check is linked', async () => {
+      const { provider, accounts, accountLinks } = stripeConnect();
+      await expect(provider.savePayoutAccount(SAVE)).resolves.toEqual({ accountRef: 'acct_1', verified: false, verificationUrl: 'https://connect.stripe.com/setup/c/acct_1/x' });
+      expect(accounts.create).toHaveBeenCalledWith({
+        type: 'custom',
+        country: 'FR',
+        business_type: 'individual',
+        capabilities: { transfers: { requested: true } },
+        external_account: { object: 'bank_account', country: 'FR', currency: 'eur', account_number: IBAN },
+        metadata: { accountId: 'acc-1' },
+      });
+      expect(accountLinks.create).toHaveBeenCalledWith({ account: 'acct_1', type: 'account_onboarding', refresh_url: SAVE.returnUrl, return_url: SAVE.returnUrl });
+    });
+
+    it('with a key: a new IBAN on an existing account becomes its default EUR bank account; verified, no link', async () => {
+      const { provider, accounts, accountLinks } = stripeConnect({ id: 'acct_1', payouts_enabled: true });
+      await expect(provider.savePayoutAccount({ ...SAVE, accountRef: 'acct_1', iban: 'DE89370400440532013000' })).resolves.toEqual({ accountRef: 'acct_1', verified: true, verificationUrl: null });
+      expect(accounts.create).not.toHaveBeenCalled();
+      expect(accounts.createExternalAccount).toHaveBeenCalledWith('acct_1', {
+        external_account: { object: 'bank_account', country: 'DE', currency: 'eur', account_number: 'DE89370400440532013000' },
+        default_for_currency: true,
+      });
+      expect(accountLinks.create).not.toHaveBeenCalled();
+    });
+
+    it('with a key: a payout is ONE transfer, found again by its group on a retry (idempotent past the 24 h key window)', async () => {
+      const { provider, transfers } = stripeConnect();
+      await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).resolves.toEqual({ ref: 'tr_1' });
+      expect(transfers.create).toHaveBeenCalledWith(
+        { amount: 905, currency: 'eur', destination: 'acct_1', transfer_group: 'po-1', metadata: { payoutId: 'po-1' } },
+        { idempotencyKey: 'payout-po-1' },
+      );
+      transfers.create.mockClear();
+      transfers.list.mockResolvedValue({ data: [{ id: 'tr_1' }] });
+      await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).resolves.toEqual({ ref: 'tr_1' });
+      expect(transfers.list).toHaveBeenCalledWith({ transfer_group: 'po-1', limit: 1 });
+      expect(transfers.create).not.toHaveBeenCalled();
+    });
+
+    it('with a key: an account the provider refuses to pay is a PayoutRejectedError (final); a network failure is not (retried)', async () => {
+      const { provider, transfers } = stripeConnect();
+      transfers.create.mockRejectedValueOnce(new Stripe.errors.StripeInvalidRequestError({ message: 'Your destination account needs to have at least one of the following capabilities enabled: transfers', type: 'invalid_request_error' }));
+      await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.toBeInstanceOf(PayoutRejectedError);
+      transfers.create.mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ message: 'timeout', type: 'api_error' }));
+      await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.not.toBeInstanceOf(PayoutRejectedError);
+      await expect(provider.payOut({ payoutId: 'po-1', accountRef: null, amountCents: 905 })).rejects.toBeInstanceOf(PayoutRejectedError);
+    });
+
+    it('MR-4 × MR-6: retagging a subscription names the tier its next invoices pay for, the upgrade tag cleared', async () => {
+      const { provider, subscriptions } = stripeConnect();
+      await provider.retagTier('sub_stripe_1', 'sub-1', 'tier-4');
+      expect(subscriptions.update).toHaveBeenCalledWith('sub_stripe_1', { metadata: { subscriptionId: 'sub-1', tierId: 'tier-4', upgradeTierId: '' } });
+    });
+
+    it('reconciliation: the provider\'s own record of our charges (subscription invoices, donation payments) and payout transfers', async () => {
+      const list = (rows: object[]) => jest.fn(() => ({ async *[Symbol.asyncIterator]() { yield* rows; } }));
+      const stripe = {
+        invoices: { list: list([
+          { id: 'in_1', amount_paid: 1200, created: 100, parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } },
+          { id: 'in_other', amount_paid: 900, created: 100, parent: null }, // not one of ours
+        ]) },
+        checkout: { sessions: { list: list([
+          { id: 'cs_1', mode: 'payment', payment_status: 'paid', amount_total: 500, payment_intent: 'pi_1', created: 200, metadata: { donationId: 'don-1' } },
+          { id: 'cs_2', mode: 'payment', payment_status: 'unpaid', amount_total: 500, payment_intent: null, created: 200, metadata: { donationId: 'don-2' } },
+          { id: 'cs_3', mode: 'subscription', payment_status: 'paid', amount_total: 300, created: 200, metadata: {} },
+        ]) } },
+        transfers: { list: list([{ id: 'tr_1', amount: 905, created: 300, metadata: { payoutId: 'po-1' } }, { id: 'tr_x', amount: 50, created: 300, metadata: {} }]) },
+      };
+      const provider = stripeProvider(stripe as never, 'whsec_1');
+      await expect(provider.moneyBetween(new Date(0), new Date(1_000_000))).resolves.toEqual({
+        charges: [
+          { ref: 'in_1', amountCents: 1200, at: new Date(100_000) },
+          { ref: 'pi_1', amountCents: 500, at: new Date(200_000) },
+        ],
+        transfers: [
+          { ref: 'tr_1', amountCents: 905, at: new Date(300_000), payoutId: 'po-1' },
+          { ref: 'tr_x', amountCents: 50, at: new Date(300_000), payoutId: null },
+        ],
+      });
+      expect(stripe.invoices.list).toHaveBeenCalledWith({ status: 'paid', created: { gte: 0, lt: 1000 }, limit: 100 });
+    });
+
+    it('with a key: Connect events (payout accounts) verify against their own endpoint secret', () => {
+      const sign = (payload: string, secret: string) => Stripe.webhooks.generateTestHeaderString({ payload, secret });
+      const provider = stripeProvider(new Stripe('sk_test_1') as never, 'whsec_main', 'whsec_connect');
+      const body = JSON.stringify({ id: 'evt_1', type: 'account.updated', created: 1, data: { object: {} } });
+      expect(provider.verifyEvent(Buffer.from(body), sign(body, 'whsec_main')).id).toBe('evt_1');
+      expect(provider.verifyEvent(Buffer.from(body), sign(body, 'whsec_connect')).id).toBe('evt_1');
+      expect(() => provider.verifyEvent(Buffer.from(body), sign(body, 'whsec_other'))).toThrow();
     });
   });
 

@@ -48,6 +48,7 @@ export * from './analytics.js';
 export * from './sitemap.js';
 export * from './subscriptions.js'; // MR-1
 export * from './revenue.js'; // MR-5
+export * from './payouts.js'; // MR-6
 export * from './admin.js';
 export * from './share.js';
 export * from './reports.js';

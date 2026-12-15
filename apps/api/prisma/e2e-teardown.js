@@ -195,12 +195,21 @@ async function main() {
     await prisma.application.deleteMany({ where: { applicantId: { in: accountIds } } });
   }
 
+  // 4i2. MR-6: the throwaway accounts' payouts (their items cascade) and payout methods (Payout and
+  // PayoutMethod RESTRICT Account deletion; PayoutItem RESTRICTs Earning deletion, below).
+  if (accountIds.length > 0) {
+    await prisma.payout.deleteMany({ where: { creatorId: { in: accountIds } } });
+    await prisma.payoutMethod.deleteMany({ where: { accountId: { in: accountIds } } });
+  }
+
   // 4j. MR-1: a throwaway supporter's subscriptions, and the TEST earnings behind them (Earning →
   // Subscription is RESTRICT and Earning has no Account FK, so the safety net below cannot reach it).
   // Their profile-scope tiers go too (polymorphic scopeId, no FK). Test data only: real earnings are
   // never deleted.
   if (accountIds.length > 0) {
     const subs = await prisma.subscription.findMany({ where: { supporterId: { in: accountIds } }, select: { id: true } });
+    // MR-6: a seeded creator's payout may have settled a test earning (Camille is paid on the 1st).
+    await prisma.payoutItem.deleteMany({ where: { earning: { subscriptionId: { in: subs.map((s) => s.id) } } } });
     await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs.map((s) => s.id) } } });
     await prisma.subscription.deleteMany({ where: { supporterId: { in: accountIds } } });
     await prisma.supportTier.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, subscriptions: { none: {} } } });
@@ -215,6 +224,7 @@ async function main() {
       select: { id: true },
     });
     const donationIds = dons.map((d) => d.id);
+    await prisma.payoutItem.deleteMany({ where: { earning: { donationId: { in: donationIds } } } });
     await prisma.earning.deleteMany({ where: { donationId: { in: donationIds } } });
     await prisma.donation.deleteMany({ where: { id: { in: donationIds } } });
     await prisma.revenueSplit.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, earnings: { none: {} } } });

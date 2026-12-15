@@ -8,6 +8,7 @@ import { WebhooksController } from './webhooks.controller';
 import { DonationsController } from './donations.controller';
 import { SubscribersController } from './subscribers.controller';
 import { RevenueController } from './revenue.controller';
+import { PayoutsController } from './payouts.controller';
 
 const guardsOf = (proto: object, method: string) =>
   (Reflect.getMetadata(GUARDS_METADATA, (proto as Record<string, unknown>)[method] as object) ?? []) as unknown[];
@@ -113,6 +114,24 @@ describe('payments controllers', () => {
     expect(revenue.byTier).toHaveBeenCalledWith('acc-me');
     await ctrl.activity({}, req);
     expect(revenue.activity).toHaveBeenCalledWith('acc-me', { cursor: undefined });
+  });
+
+  it('MR-6 authorization: « Versements » needs a session and acts on the CALLER\'s own balance, payouts and method only', async () => {
+    const methods = ['balance', 'history', 'withdraw', 'method', 'saveMethod'] as const;
+    for (const m of methods) expect(guardsOf(PayoutsController.prototype, m)).toContain(SessionGuard);
+    const payouts = Object.fromEntries(methods.map((m) => [m, jest.fn().mockResolvedValue({})]));
+    const ctrl = new PayoutsController(payouts as never);
+    const req = { accountId: 'acc-me' } as never;
+    await ctrl.balance(req);
+    expect(payouts.balance).toHaveBeenCalledWith('acc-me');
+    await ctrl.history({ cursor: 'c' }, req);
+    expect(payouts.history).toHaveBeenCalledWith('acc-me', { cursor: 'c' });
+    await ctrl.withdraw({ amountCents: 1500 }, req);
+    expect(payouts.withdraw).toHaveBeenCalledWith('acc-me', 1500);
+    await ctrl.method(req);
+    expect(payouts.method).toHaveBeenCalledWith('acc-me');
+    await ctrl.saveMethod({ iban: 'FR7630006000011234567890189' }, req);
+    expect(payouts.saveMethod).toHaveBeenCalledWith('acc-me', 'FR7630006000011234567890189');
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {

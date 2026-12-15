@@ -13,6 +13,7 @@ import { CloseCallProcessor } from './processors/close-call.processor';
 import { TrendingProcessor } from './processors/trending.processor';
 import { MaintenanceProcessor } from './processors/maintenance.processor';
 import { StripeEventsProcessor } from './processors/stripe-events.processor';
+import { PayoutsProcessor } from './processors/payouts.processor';
 import { QUEUE_PROCESSORS } from './job-processor';
 import { QueueHealthController } from './queue-health.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -55,6 +56,7 @@ import { ProjectDeletionService } from '../projects/project-deletion.service';
     TrendingProcessor,       // DR-13
     MaintenanceProcessor,    // F-25
     StripeEventsProcessor,   // MR-1: payment events → the money write (one transaction, idempotent)
+    PayoutsProcessor,        // MR-6: payouts (transfer under a Redis mutex, idempotent), the monthly run
     // F-16: EMAIL_TRANSPORT in QueueModule (not EmailModule) — avoids circular dep:
     // EmailService (in EmailModule) injects QueueService (in QueueModule @Global).
     { provide: EMAIL_TRANSPORT, useFactory: createEmailTransport },
@@ -85,8 +87,9 @@ import { ProjectDeletionService } from '../projects/project-deletion.service';
         trending: TrendingProcessor,
         maintenance: MaintenanceProcessor,
         stripeEvents: StripeEventsProcessor,
-      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance, stripeEvents],
-      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor, StripeEventsProcessor],
+        payouts: PayoutsProcessor,
+      ) => [fanout, imgProc, emailProc, dataExport, accountErasure, closeCall, trending, maintenance, stripeEvents, payouts],
+      inject: [NotificationsFanoutProcessor, ImageProcessingProcessor, EmailProcessor, DataExportProcessor, AccountErasureProcessor, CloseCallProcessor, TrendingProcessor, MaintenanceProcessor, StripeEventsProcessor, PayoutsProcessor],
     },
     PrismaService,
     SessionGuard,

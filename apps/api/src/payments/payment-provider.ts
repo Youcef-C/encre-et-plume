@@ -77,6 +77,33 @@ export function simulatedProration(i: Pick<TierChangeInput, 'amountCents' | 'cur
  */
 export const SIMULATED_SCA_FROM_CENTS = 3000;
 
+/** MR-6: the creator's payout account at the provider, holding the bank account its payouts go to. */
+export interface PayoutAccountInput {
+  accountId: string;
+  /** The account already opened for this creator (a new IBAN replaces its bank account), or null. */
+  accountRef: string | null;
+  /** Normalised (no spaces, upper case), checksum already checked. */
+  iban: string;
+  /** Web URL the provider's identity check returns to. */
+  returnUrl: string;
+}
+export interface PayoutAccount {
+  accountRef: string;
+  /** The provider can pay it (identity and bank account checked). */
+  verified: boolean;
+  /** While not verified: the provider's identity check page. */
+  verificationUrl: string | null;
+}
+/** MR-6 reconciliation: one money movement as the provider recorded it. */
+export interface ProviderMoney {
+  ref: string;
+  amountCents: number;
+  at: Date;
+}
+
+/** MR-6: the provider will never pay this payout (no payout account, or one it refuses): final, not retried. */
+export class PayoutRejectedError extends Error {}
+
 export interface PaymentProvider {
   /** The local fake: no money moves. */
   readonly simulated: boolean;
@@ -97,6 +124,19 @@ export interface PaymentProvider {
   previewTierChange(input: TierChangeInput): Promise<{ amountDueCents: number }>;
   /** MR-4: the tier change (see TierChangeInput.prorate); the upgrade's charge comes back as `invoice.paid`. */
   changeSubscriptionTier(input: TierChangeInput): Promise<TierChangeOutcome>;
+  /** MR-4 × MR-6: the tier the subscription's next invoices pay for, once an upgrade was paid (the upgrade tag cleared). */
+  retagTier(providerRef: string, subscriptionId: string, tierId: string): Promise<void>;
+  /** MR-6: opens the creator's payout account, or gives an existing one a new bank account. */
+  savePayoutAccount(input: PayoutAccountInput): Promise<PayoutAccount>;
+  /** MR-6: the identity check page of a payout account not verified yet (null: nothing to check). */
+  payoutAccountLink(accountRef: string, returnUrl: string): Promise<string | null>;
+  /**
+   * MR-6: moves `amountCents` to the payout account, ONCE per payout id whatever the retries. Throws
+   * PayoutRejectedError when the provider will never pay it; any other error is worth retrying.
+   */
+  payOut(input: { payoutId: string; accountRef: string | null; amountCents: number }): Promise<{ ref: string }>;
+  /** MR-6 reconciliation: our charges and payout transfers the provider recorded in [from, to); null: the fake keeps none. */
+  moneyBetween(from: Date, to: Date): Promise<{ charges: ProviderMoney[]; transfers: (ProviderMoney & { payoutId: string | null })[] } | null>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
   /** Fake only: signs a payload the way the provider does, so it can enter the real webhook path. */
@@ -112,7 +152,7 @@ export function webOrigin(env: Env = process.env): string {
 
 const logger = new Logger('PaymentProvider');
 
-export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentProvider {
+export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSecret?: string): PaymentProvider {
   // Our checkouts hold one item, priced inline on a product of its own.
   const onlyItem = async (ref: string) => {
     const sub = await stripe.subscriptions.retrieve(ref);
@@ -125,6 +165,8 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
       () => undefined,
       (e: Error) => logger.warn(`product ${product} not renamed after a tier change: ${e.message}`),
     );
+  const onboardingLink = async (account: string, returnUrl: string) =>
+    (await stripe.accountLinks.create({ account, type: 'account_onboarding', refresh_url: returnUrl, return_url: returnUrl })).url;
   return {
     simulated: false,
     async createSubscriptionCheckout(i) {
@@ -240,7 +282,79 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string): PaymentPr
       await renameBestEffort(product, i.label);
       return { status: 'applied' };
     },
-    verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', webhookSecret) as unknown as ProviderEvent,
+    async retagTier(ref, subscriptionId, tierId) {
+      await stripe.subscriptions.update(ref, { metadata: { subscriptionId, tierId, upgradeTierId: '' } });
+    },
+    // MR-6: a Connect « custom » account per creator (country FR: the platform's market), the IBAN as its EUR
+    // bank account; the provider runs the identity check on its own page and pays the bank automatically.
+    async savePayoutAccount(i) {
+      const bank = { object: 'bank_account' as const, country: i.iban.slice(0, 2), currency: 'eur', account_number: i.iban };
+      let account: Stripe.Account;
+      if (i.accountRef) {
+        await stripe.accounts.createExternalAccount(i.accountRef, { external_account: bank, default_for_currency: true });
+        account = await stripe.accounts.retrieve(i.accountRef);
+      } else {
+        account = await stripe.accounts.create({
+          type: 'custom',
+          country: 'FR',
+          business_type: 'individual',
+          capabilities: { transfers: { requested: true } },
+          external_account: bank,
+          metadata: { accountId: i.accountId },
+        });
+      }
+      const verified = !!account.payouts_enabled;
+      return { accountRef: account.id, verified, verificationUrl: verified ? null : await onboardingLink(account.id, i.returnUrl) };
+    },
+    payoutAccountLink: onboardingLink,
+    async payOut({ payoutId, accountRef, amountCents }) {
+      if (!accountRef) throw new PayoutRejectedError(`payout ${payoutId} has no payout account`);
+      // The transfer group is the payout id: a retry after Stripe's 24 h idempotency window still finds it.
+      const existing = (await stripe.transfers.list({ transfer_group: payoutId, limit: 1 })).data[0];
+      if (existing) return { ref: existing.id };
+      try {
+        const t = await stripe.transfers.create(
+          { amount: amountCents, currency: 'eur', destination: accountRef, transfer_group: payoutId, metadata: { payoutId } },
+          { idempotencyKey: `payout-${payoutId}` },
+        );
+        return { ref: t.id };
+      } catch (e) {
+        // Refused for good (no transfers capability, a closed account): nothing moved. Anything else is retried.
+        if (e instanceof Stripe.errors.StripeInvalidRequestError || e instanceof Stripe.errors.StripePermissionError) {
+          throw new PayoutRejectedError(`payout ${payoutId} refused by the provider: ${e.message}`);
+        }
+        throw e;
+      }
+    },
+    async moneyBetween(from, to) {
+      const created = { gte: Math.floor(from.getTime() / 1000), lt: Math.floor(to.getTime() / 1000) };
+      const at = (s: number) => new Date(s * 1000);
+      const charges: ProviderMoney[] = [];
+      const transfers: (ProviderMoney & { payoutId: string | null })[] = [];
+      // Our subscription invoices (tagged at checkout) and donation payments (tagged sessions), as the ledger keys them.
+      for await (const inv of stripe.invoices.list({ status: 'paid', created, limit: 100 })) {
+        if (inv.parent?.subscription_details?.metadata?.['subscriptionId'] && inv.amount_paid > 0) charges.push({ ref: inv.id!, amountCents: inv.amount_paid, at: at(inv.created) });
+      }
+      for await (const cs of stripe.checkout.sessions.list({ created, limit: 100 })) {
+        if (cs.mode === 'payment' && cs.metadata?.['donationId'] && cs.payment_status === 'paid') {
+          const ref = typeof cs.payment_intent === 'string' ? cs.payment_intent : (cs.payment_intent?.id ?? cs.id);
+          charges.push({ ref, amountCents: cs.amount_total ?? 0, at: at(cs.created) });
+        }
+      }
+      for await (const t of stripe.transfers.list({ created, limit: 100 })) {
+        transfers.push({ ref: t.id, amountCents: t.amount, at: at(t.created), payoutId: t.metadata?.['payoutId'] ?? null });
+      }
+      return { charges, transfers };
+    },
+    // Payout accounts' events (Connect) come signed with their own endpoint secret.
+    verifyEvent: (raw, sig) => {
+      try {
+        return stripe.webhooks.constructEvent(raw, sig ?? '', webhookSecret) as unknown as ProviderEvent;
+      } catch (e) {
+        if (!connectSecret) throw e;
+        return stripe.webhooks.constructEvent(raw, sig ?? '', connectSecret) as unknown as ProviderEvent;
+      }
+    },
     signEvent: () => {
       throw new Error('only the simulated provider signs events');
     },
@@ -292,6 +406,12 @@ function simulatedProvider(env: Env): PaymentProvider {
       );
       return { status: 'requires_confirmation', confirmUrl: page.url, sessionId: page.sessionId };
     },
+    retagTier: async () => undefined,
+    // MR-6: no identity check and no bank here: the account is verified at once, and a payout is paid at once.
+    savePayoutAccount: async (i) => ({ accountRef: i.accountRef ?? `acct_sim_${randomUUID()}`, verified: true, verificationUrl: null }),
+    payoutAccountLink: async () => null,
+    payOut: async ({ payoutId }) => ({ ref: `tr_sim_${payoutId}` }),
+    moneyBetween: async () => null,
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
     signEvent: (payload) => stripe.webhooks.generateTestHeaderString({ payload, secret }),
   };
@@ -310,6 +430,11 @@ function unavailableProvider(): PaymentProvider {
     resumeSubscription: async () => off(),
     previewTierChange: async () => off(),
     changeSubscriptionTier: async () => off(),
+    retagTier: async () => off(),
+    savePayoutAccount: async () => off(),
+    payoutAccountLink: async () => off(),
+    payOut: async () => off(),
+    moneyBetween: async () => off(),
     verifyEvent: off,
     signEvent: off,
   };
@@ -324,7 +449,8 @@ export function createPaymentProvider(env: Env = process.env): PaymentProvider {
     const secret = env['STRIPE_WEBHOOK_SECRET'];
     if (!secret) throw new Error('STRIPE_WEBHOOK_SECRET is required when STRIPE_SECRET_KEY is set');
     // A bounded call: a provider brownout fails a request in ~30 s instead of the SDK's 80 s default x 2 retries.
-    return stripeProvider(new Stripe(key, { timeout: 15_000, maxNetworkRetries: 1 }), secret);
+    // MR-6: payout accounts' (Connect) events may arrive on their own endpoint, with its own secret.
+    return stripeProvider(new Stripe(key, { timeout: 15_000, maxNetworkRetries: 1 }), secret, env['STRIPE_CONNECT_WEBHOOK_SECRET']);
   }
   return paymentsSimulated(env) ? simulatedProvider(env) : unavailableProvider();
 }

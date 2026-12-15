@@ -12,7 +12,7 @@
 const { e2ePrisma } = require('./_e2e-prisma');
 const bcrypt = require('bcryptjs');
 // F-22: single source of truth for hashtag shape — seeded tags match the BE `tag` filter & FE chips.
-const { normalizeHashtags } = require('@encre-et-plume/shared');
+const { normalizeHashtags, payoutBreakdown } = require('@encre-et-plume/shared');
 // F-13: the four legal documents are derived from `legal/*.md` at seed time — that folder stays the
 // editable source of truth, so the published rows can never drift from the reviewed text.
 const { loadLegalDocuments } = require('./legal-content');
@@ -1619,6 +1619,60 @@ async function main() {
       await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: {} });
       const earning = { kind: 'donation', scope: d.scope, scopeId, amountCents: d.amountCents, currency: 'eur', earnedAt: paidAt, donationId: d.id, splitId: split.id };
       await prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: {} });
+    }
+  }
+
+  // MR-6 « Versements »: Camille Roux (100 % of « Lames de Brume ») has her IBAN on file (the prototype's
+  // « ····4471 », verified) and was paid on the 1st of each of the last three months, plus one first payout
+  // for everything older; this month's earnings are her « Solde disponible ». Yuki Moreau has no method yet
+  // (the « Ajoutez un IBAN » state). Written once: skipped when Camille already has payouts (a payout settles
+  // fixed earnings; a reseed next month must not move them).
+  {
+    const camille = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const lames = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    if (camille && lames) {
+      const method = { ibanLast4: '4471', providerRef: 'acct_seed_camille', verified: true };
+      await prisma.payoutMethod.upsert({ where: { accountId: camille.id }, create: { accountId: camille.id, ...method }, update: method });
+      if ((await prisma.payout.count({ where: { creatorId: camille.id } })) === 0) {
+        const now = new Date();
+        const monthStart = (back) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+        const earnings = await prisma.earning.findMany({
+          where: { scope: 'project', scopeId: lames.id, earnedAt: { lt: monthStart(0) } },
+          select: { id: true, amountCents: true, earnedAt: true, split: { select: { shares: true } } },
+          orderBy: { earnedAt: 'asc' },
+        });
+        // Her share under each earning's own version (every seeded version gives her 100 %).
+        const mine = earnings
+          .map((e) => ({ ...e, cents: Math.floor((e.amountCents * (e.split.shares.find((x) => x.accountId === camille.id)?.pct ?? 0)) / 100) }))
+          .filter((e) => e.cents > 0);
+        // Payout k settles [from, to) and is paid on `to` (the 1st); k = 3 takes everything before three months ago.
+        const slots = [
+          { from: new Date(0), to: monthStart(3) },
+          { from: monthStart(3), to: monthStart(2) },
+          { from: monthStart(2), to: monthStart(1) },
+          { from: monthStart(1), to: monthStart(0) },
+        ];
+        for (const slot of slots) {
+          const items = mine.filter((e) => e.earnedAt >= slot.from && e.earnedAt < slot.to);
+          const gross = items.reduce((sum, e) => sum + e.cents, 0);
+          if (gross === 0) continue;
+          const paidAt = new Date(slot.to.getTime() + 6 * 3600 * 1000); // the 06:00 UTC run
+          await prisma.payout.create({
+            data: {
+              creatorId: camille.id,
+              periodStart: items[0].earnedAt,
+              periodEnd: items[items.length - 1].earnedAt,
+              ...payoutBreakdown(gross),
+              status: 'paid',
+              destinationRef: method.providerRef,
+              providerRef: `tr_seed_${slot.to.toISOString().slice(0, 7)}`,
+              requestedAt: paidAt,
+              paidAt,
+              items: { create: items.map((e) => ({ earningId: e.id, accountId: camille.id, amountCents: e.cents })) },
+            },
+          });
+        }
+      }
     }
   }
 

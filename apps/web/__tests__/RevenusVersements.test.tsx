@@ -1,0 +1,194 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import type { AccountSummary, PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse } from '@encre-et-plume/shared';
+import { payoutBreakdown, payoutPeriodLabel } from '@encre-et-plume/shared';
+
+const { session } = vi.hoisted(() => ({ session: { account: null as AccountSummary | null, loading: false } }));
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}));
+vi.mock('../lib/session', () => ({ useSession: () => session }));
+vi.mock('next/navigation', () => ({ usePathname: () => '/revenus/versements' }));
+vi.mock('../lib/api', () => ({
+  getPayoutBalance: vi.fn(),
+  getPayouts: vi.fn(),
+  getPayoutMethod: vi.fn(),
+  savePayoutMethod: vi.fn(),
+  withdrawPayout: vi.fn(),
+  getRevenueOverview: vi.fn(),
+}));
+
+import * as api from '../lib/api';
+import VersementsClient from '../components/revenus/VersementsClient';
+import RevenusShell from '../components/revenus/RevenusShell';
+
+const balance = (over: Partial<PayoutBalance> = {}): PayoutBalance => ({
+  availableCents: 124_000,
+  currency: 'eur',
+  nextScheduledDate: '2026-07-01T00:00:00.000Z',
+  since: '2026-06-02T10:00:00.000Z',
+  breakdown: payoutBreakdown(124_000),
+  minimumCents: 1000,
+  blocked: null,
+  ...over,
+});
+const row = (over: Partial<PayoutRow> = {}): PayoutRow => ({
+  id: 'po-1',
+  periodLabel: 'Mai 2026',
+  periodStart: '2026-05-02T10:00:00.000Z',
+  periodEnd: '2026-05-30T10:00:00.000Z',
+  ...payoutBreakdown(68_000),
+  status: 'paid',
+  requestedAt: '2026-06-01T06:00:00.000Z',
+  paidAt: '2026-06-01T06:00:05.000Z',
+  ...over,
+});
+const history = (items: PayoutRow[] = [row(), row({ id: 'po-0', periodLabel: 'Avril 2026', ...payoutBreakdown(59_800) })]): PayoutsResponse => ({ items, nextCursor: null });
+const method = (over: Partial<NonNullable<PayoutMethodResponse['method']>> | null = {}): PayoutMethodResponse => ({
+  method: over === null ? null : { ibanMasked: '····4471', verified: true, verificationUrl: null, ...over },
+});
+
+describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    session.account = { id: 'acc-owner', displayName: 'Camille Roux', slug: 'camille' } as AccountSummary;
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance());
+    vi.mocked(api.getPayouts).mockResolvedValue(history());
+    vi.mocked(api.getPayoutMethod).mockResolvedValue(method());
+    vi.mocked(api.getRevenueOverview).mockResolvedValue({
+      myMonthlyCents: 0, thisMonth: { totalCents: 0, subscriptionsCents: 0, donationsCents: 0 }, subscribers: { count: 0, delta: 0 }, grossCents: 0, projectCount: 0, nextPayoutDate: '2026-07-01T00:00:00.000Z',
+    });
+  });
+
+  it('the « Versements » tab joins the « Revenus » tab row, current', async () => {
+    render(
+      <RevenusShell>
+        <VersementsClient />
+      </RevenusShell>,
+    );
+    expect(screen.getByRole('link', { name: 'Versements' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Versements' })).toHaveAttribute('href', '/revenus/versements');
+  });
+
+  it('« Solde disponible » prominently, with the next automatic payout and both actions', async () => {
+    render(<VersementsClient />);
+    const card = await screen.findByRole('region', { name: 'Solde disponible' });
+    expect(within(card).getByText(/1\s240\s€/)).toBeInTheDocument();
+    expect(card).toHaveTextContent('Prochain versement automatique le 1 juil.');
+    expect(within(card).getByRole('button', { name: 'Retirer maintenant' })).toBeEnabled();
+    expect(within(card).getByRole('button', { name: 'Calendrier' })).toBeEnabled();
+  });
+
+  it('« Méthode de versement »: the masked IBAN (read as « se terminant par »), « Modifier » and the fee note', async () => {
+    render(<VersementsClient />);
+    const card = await screen.findByRole('region', { name: 'Méthode de versement' });
+    expect(card).toHaveTextContent('IBAN ····4471');
+    expect(within(card).getByText('IBAN se terminant par 4471')).toHaveClass('ep-rev-sr');
+    expect(within(card).getByRole('button', { name: 'Modifier' })).toBeInTheDocument();
+    expect(card).toHaveTextContent('Commission plateforme 8 % + TVA');
+  });
+
+  it('the history: Période / Brut / Net versé / Statut, this period first « À venir », then the payouts « Versé », status as text', async () => {
+    const since = new Date().toISOString();
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ since }));
+    render(<VersementsClient />);
+    const table = await screen.findByRole('table', { name: 'Historique des versements' });
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Période', 'Brut', 'Net versé', 'Statut']);
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(3);
+    expect(rows[0]).toHaveTextContent(payoutPeriodLabel(since, since));
+    expect(rows[0]).toHaveTextContent(/1\s240\s€/);
+    expect(rows[0]).toHaveTextContent(/1\s120,96\s€/); // net of 8 % + VAT on it
+    expect(within(rows[0]).getByText('À venir')).toBeInTheDocument();
+    expect(rows[1]).toHaveTextContent('Mai 2026');
+    expect(within(rows[1]).getByText('Versé')).toBeInTheDocument();
+  });
+
+  it('« Retirer maintenant »: a confirmation with the gross, the 8 % commission, the VAT and the net; confirmed, the exact gross is sent', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.withdrawPayout).mockResolvedValue(row({ id: 'po-2', status: 'upcoming', paidAt: null, ...payoutBreakdown(124_000) }));
+    render(<VersementsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Retirer maintenant' }));
+    const dialog = screen.getByRole('dialog', { name: 'Retirer maintenant' });
+    const line = (term: string) => within(dialog).getByText(term).closest('div')!;
+    expect(line('Brut')).toHaveTextContent(/1\s240\s€/);
+    expect(line('Commission (8 %)')).toHaveTextContent('99,20 €');
+    expect(line('TVA sur la commission (20 %)')).toHaveTextContent('19,84 €');
+    expect(line('Net versé')).toHaveTextContent(/1\s120,96\s€/);
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 0, breakdown: payoutBreakdown(0), since: null, blocked: 'in_flight' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmer le retrait' }));
+    expect(api.withdrawPayout).toHaveBeenCalledWith(124_000);
+    expect(await screen.findByRole('status')).toHaveTextContent('Retrait demandé');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('no method: « Retirer maintenant » is disabled with its reason, and the method card prompts to add an IBAN', async () => {
+    vi.mocked(api.getPayoutMethod).mockResolvedValue(method(null));
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ blocked: 'no_method' }));
+    render(<VersementsClient />);
+    const withdraw = await screen.findByRole('button', { name: 'Retirer maintenant' });
+    expect(withdraw).toBeDisabled();
+    expect(withdraw).toHaveAccessibleDescription('Ajoutez un IBAN pour retirer vos gains.');
+    expect(within(screen.getByRole('region', { name: 'Méthode de versement' })).getByRole('button', { name: 'Ajouter un IBAN' })).toBeInTheDocument();
+  });
+
+  it('a low balance: disabled with the minimum named', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 450, breakdown: payoutBreakdown(450), blocked: 'below_minimum' }));
+    render(<VersementsClient />);
+    expect(await screen.findByRole('button', { name: 'Retirer maintenant' })).toHaveAccessibleDescription('Retrait possible à partir de 10 €.');
+  });
+
+  it('« Modifier »: the IBAN is checked here (format and checksum) before it is sent; saved, the masked value shows', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.savePayoutMethod).mockResolvedValue(method({ ibanMasked: '····0189' }));
+    render(<VersementsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Modifier' }));
+    const dialog = screen.getByRole('dialog', { name: 'Méthode de versement' });
+    const input = within(dialog).getByLabelText('IBAN');
+    await user.type(input, 'FR76 3000 6000 0112 3456 7890 188');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent("Cet IBAN n'est pas valide : vérifiez-le.");
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(api.savePayoutMethod).not.toHaveBeenCalled();
+    await user.clear(input);
+    await user.type(input, 'FR76 3000 6000 0112 3456 7890 189');
+    await user.click(within(dialog).getByRole('button', { name: 'Enregistrer' }));
+    expect(api.savePayoutMethod).toHaveBeenCalledWith('FR76 3000 6000 0112 3456 7890 189');
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('region', { name: 'Méthode de versement' })).toHaveTextContent('IBAN ····0189');
+  });
+
+  it('a method the provider still checks: « en cours de vérification », with its page to finish it', async () => {
+    vi.mocked(api.getPayoutMethod).mockResolvedValue(method({ verified: false, verificationUrl: 'https://connect.stripe.com/setup/x' }));
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ blocked: 'unverified' }));
+    render(<VersementsClient />);
+    const card = await screen.findByRole('region', { name: 'Méthode de versement' });
+    expect(card).toHaveTextContent('Vérification en cours');
+    expect(within(card).getByRole('link', { name: 'Terminer la vérification' })).toHaveAttribute('href', 'https://connect.stripe.com/setup/x');
+    expect(screen.getByRole('button', { name: 'Retirer maintenant' })).toHaveAccessibleDescription('Votre IBAN est en cours de vérification.');
+  });
+
+  it('« Calendrier »: the automatic payout dates and the rules', async () => {
+    const user = userEvent.setup();
+    render(<VersementsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Calendrier' }));
+    const dialog = screen.getByRole('dialog', { name: 'Calendrier des versements' });
+    expect(within(dialog).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['1 juillet 2026', '1 août 2026', '1 septembre 2026']);
+    expect(dialog).toHaveTextContent('à partir de 10 €');
+  });
+
+  it('nothing earned yet: the empty history; an error is terminal with « Réessayer »', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 0, breakdown: payoutBreakdown(0), since: null, blocked: 'below_minimum' }));
+    vi.mocked(api.getPayouts).mockResolvedValue(history([]));
+    const { unmount } = render(<VersementsClient />);
+    expect(await screen.findByText("Aucun versement pour l'instant")).toBeInTheDocument();
+    unmount();
+    vi.mocked(api.getPayoutBalance).mockRejectedValue({ statusCode: 403, message: 'Interdit' });
+    render(<VersementsClient />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de charger vos versements.');
+    expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
+  });
+});

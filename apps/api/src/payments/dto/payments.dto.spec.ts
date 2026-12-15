@@ -2,6 +2,9 @@ import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
 import {
   ChangeSubscriptionTierDto,
+  PayoutMethodDto,
+  PayoutsQueryDto,
+  WithdrawDto,
   CreateDonationDto,
   MySubscriptionsQueryDto,
   RevenueActivityQueryDto,
@@ -117,5 +120,28 @@ describe('MR-5 « Revenus » queries', () => {
     for (const months of ['0', '25', 'huit', '1.5']) {
       expect(await messages(RevenueTrendQueryDto, { months })).toContain('La période va de 1 à 24 mois.');
     }
+  });
+});
+
+describe('MR-6 « Versements » bodies and queries', () => {
+  const id = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
+  it('an IBAN is checked (format and checksum) before anything reaches the provider', async () => {
+    expect(await messages(PayoutMethodDto, { iban: 'FR76 3000 6000 0112 3456 7890 189' })).toEqual([]);
+    for (const iban of ['FR76 3000 6000 0112 3456 7890 188', 'pas un iban', '', 42]) {
+      expect(await messages(PayoutMethodDto, { iban })).toContain("Cet IBAN n'est pas valide : vérifiez-le.");
+    }
+  });
+
+  it('a withdrawal names the cents it confirmed: a positive integer', async () => {
+    expect(await messages(WithdrawDto, { amountCents: 124_000 })).toEqual([]);
+    for (const amountCents of [0, -5, 1.5, 'tout']) {
+      expect(await messages(WithdrawDto, { amountCents })).toContain('Le montant du retrait est invalide.');
+    }
+  });
+
+  it('the history pages on a (time, id) keyset', async () => {
+    expect(await messages(PayoutsQueryDto, {})).toEqual([]);
+    expect(await messages(PayoutsQueryDto, { cursor: `2026-12-01T10:00:00.000Z~${id}` })).toEqual([]);
+    expect(await messages(PayoutsQueryDto, { cursor: '20' })).toContain('Curseur de pagination invalide.');
   });
 });

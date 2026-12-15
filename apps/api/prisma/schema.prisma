@@ -226,6 +226,8 @@ model Account {
   heldChapters               Chapter[]                   @relation("ChapterHolder")
   subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
   donations                  Donation[] // MR-3: one-off donations this account sent
+  payouts                    Payout[] // MR-6: what it was paid out (kept on the tombstone: accounting)
+  payoutMethod               PayoutMethod? // MR-6: its bank account at the provider (deleted on erasure)
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -1913,6 +1915,7 @@ model RevenueSplit {
   scopeId   String    @db.Uuid
   version   Int
   shares    Json // [{ accountId, pct }], Σ pct = 100
+  reason    String? // why this version: null = a CS-10 change; 'account_erased' = F-14 redistributed an erased member's share
   createdAt DateTime  @default(now())
   earnings  Earning[]
 
@@ -1941,6 +1944,7 @@ model Earning {
   reason         String?
   splitId        String        @db.Uuid
   split          RevenueSplit  @relation(fields: [splitId], references: [id])
+  payoutItems    PayoutItem[] // MR-6: the shares of it already paid out
   createdAt      DateTime      @default(now())
 
   @@index([scope, scopeId, earnedAt])
@@ -1970,6 +1974,58 @@ model Donation {
 
   @@index([scope, scopeId, status, paidAt])
   @@index([donorId])
+}
+
+// ── MR-6 « Versements » ──────────────────────────────────────────────────────────────────────────
+// A creator is paid its share of each Earning under the split version RECORDED on that earning (never the
+// live split). A Payout settles a set of those shares (PayoutItem, one per earning and payee: an earning's
+// share is paid once); a failed one releases them (its items go, its row stays). Kept on erasure (accounting,
+// C. com. L123-22): the rows name the tombstone id only.
+model Payout {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  creatorId       String       @db.Uuid
+  creator         Account      @relation(fields: [creatorId], references: [id])
+  periodStart     DateTime // the earliest earning it settles
+  periodEnd       DateTime // the latest
+  grossCents      Int // Σ items
+  commissionCents Int // 8 % of gross
+  vatCents        Int // VAT on the commission
+  netCents        Int // gross − commission − VAT: what is transferred
+  status          String       @default("processing") // processing (« À venir ») | paid (« Versé ») | failed
+  destinationRef  String? // the provider payout account, snapshot at creation (a method change or an erasure never redirects it)
+  providerRef     String?      @unique // the provider transfer
+  requestedAt     DateTime     @default(now())
+  paidAt          DateTime?
+  items           PayoutItem[]
+
+  // + partial unique index (migration SQL): one payout in flight per creator.
+  @@index([creatorId, requestedAt])
+  @@index([status, requestedAt]) // the re-drive sweep
+}
+
+model PayoutItem {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  payoutId    String  @db.Uuid
+  payout      Payout  @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  earningId   String  @db.Uuid
+  earning     Earning @relation(fields: [earningId], references: [id])
+  accountId   String  @db.Uuid // the payee (= the payout's creator): one share of an earning per payee, paid once
+  amountCents Int
+
+  @@unique([earningId, accountId])
+  @@index([payoutId])
+}
+
+// Where a creator is paid: a provider payout account holding the bank account. Only the IBAN's last 4
+// digits are kept here; the full IBAN goes to the provider and nowhere else.
+model PayoutMethod {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  accountId   String   @unique @db.Uuid
+  account     Account  @relation(fields: [accountId], references: [id])
+  ibanLast4   String
+  providerRef String?  @unique // the provider payout account
+  verified    Boolean  @default(false) // the provider can pay it (identity + bank checked)
+  updatedAt   DateTime @updatedAt
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───

@@ -187,3 +187,30 @@
 }
 .ep-rev-disc--red { background: var(--red); border-color: var(--red); color: #fff; }
 .ep-rev-disc--ink { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* ── MR-6 « Versements » ─────────────────────────────────────────────────────── */
+.ep-pay-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@media (min-width: 768px) {
+  .ep-pay-top { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+}
+.ep-pay-balance { background: var(--ink); border-color: var(--ink); color: var(--paper); padding: 20px; }
+.ep-pay-balance .ep-rev-stat-label { color: var(--paper); opacity: 0.8; }
+.ep-pay-amount { font-family: var(--font-display); font-size: clamp(40px, 9vw, 52px); line-height: 1; margin-top: 8px; overflow-wrap: anywhere; }
+.ep-pay-method { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
+.ep-pay-swatch {
+  width: 42px;
+  height: 30px;
+  flex: none;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  background-color: var(--red);
+  background-image: radial-gradient(var(--ink) 1.3px, transparent 1.4px);
+  background-size: 5px 5px;
+}
+/* Status pills: the text is the status, the fill only repeats it. */
+.ep-pay-status { display: inline-block; font-size: 12px; font-weight: 700; border: 1px solid var(--ink); border-radius: 4px; padding: 2px 9px; color: var(--ink); white-space: nowrap; }
+.ep-pay-status--paid { background: var(--red); border-color: var(--red); color: #fff; }
+.ep-pay-status--failed { border-color: var(--line); color: var(--muted); }
+.ep-pay-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ep-pay-line dt, .ep-pay-line dd { margin: 0; }
+.ep-pay-line--total { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 700; font-size: 15px; }

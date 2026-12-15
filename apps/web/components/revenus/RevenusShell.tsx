@@ -5,7 +5,7 @@
 // actions (« ↗ Ma page publique », the red « Gérer un projet → »), the summary line (counts told apart by
 // hierarchy, never « · »), then the tab row. It loads the overview once for the whole section; the
 // « Aperçu » tab reads it from here (useRevenueOverview).
-// Recorded deviations: « Versements » (MR-6) joins the tab row with its story; « abonné·es » becomes the
+// Recorded deviations: « abonné·es » becomes the
 // neutral « abonnements »; the eyebrow « Espace créateur·rice » the neutral « Espace création ».
 import { createContext, useContext, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -25,6 +25,7 @@ const TABS = [
   { href: '/revenus', label: 'Aperçu' },
   { href: '/revenus/ma-page', label: 'Ma page de soutien' },
   { href: '/revenus/dons', label: 'Dons' },
+  { href: '/revenus/versements', label: 'Versements' },
 ];
 
 const OverviewContext = createContext<FetchResult<RevenueOverview> | null>(null);

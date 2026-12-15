@@ -1,0 +1,112 @@
+// MR-6 « Revenus » › « Versements »: a creator's share of the earnings ledger, paid out. Every share is the
+// one in the split version RECORDED ON EACH EARNING (CS-10, « attributed when EARNED »), never the live split.
+
+/** « commission 8 % + TVA »: the platform keeps 8 % of the gross, plus the VAT on that commission. */
+export const PAYOUT_COMMISSION_PCT = 8;
+/** French standard VAT rate, applied to the commission only. */
+export const PAYOUT_VAT_PCT = 20;
+/** Below this gross balance nothing is paid out (ruling, story « designer-confirm »): it carries over. */
+export const PAYOUT_MIN_CENTS = 1000;
+
+/** `upcoming` (« À venir »: requested, the transfer not done yet), `paid` (« Versé »), `failed` (the money went back to the balance). */
+export type PayoutStatus = 'upcoming' | 'paid' | 'failed';
+
+export interface PayoutBreakdown {
+  grossCents: number;
+  commissionCents: number;
+  vatCents: number;
+  netCents: number;
+}
+
+/** net = gross − commission − VAT on the commission, in cents (each part rounded once; they add back up to the gross). */
+export function payoutBreakdown(grossCents: number): PayoutBreakdown {
+  const commissionCents = Math.round((grossCents * PAYOUT_COMMISSION_PCT) / 100);
+  const vatCents = Math.round((commissionCents * PAYOUT_VAT_PCT) / 100);
+  return { grossCents, commissionCents, vatCents, netCents: grossCents - commissionCents - vatCents };
+}
+
+/** Why « Retirer maintenant » is disabled: no IBAN, not verified yet, a payout already in flight, or under the minimum. */
+export type PayoutBlock = 'no_method' | 'unverified' | 'in_flight' | 'below_minimum';
+
+/** GET /payouts/balance */
+export interface PayoutBalance {
+  /** « Solde disponible »: my unpaid share, gross (cents). */
+  availableCents: number;
+  currency: 'eur';
+  /** The next automatic payout (ISO): the 1st of next month. */
+  nextScheduledDate: string;
+  /** The earliest unpaid earning (ISO), the « À venir » row's period start; null with nothing unpaid. */
+  since: string | null;
+  /** What « Retirer maintenant » pays now. */
+  breakdown: PayoutBreakdown;
+  minimumCents: number;
+  blocked: PayoutBlock | null;
+}
+
+/** One row of the history (Période / Brut / Net versé / Statut). */
+export interface PayoutRow extends PayoutBreakdown {
+  id: string;
+  periodLabel: string;
+  periodStart: string;
+  periodEnd: string;
+  status: PayoutStatus;
+  requestedAt: string;
+  paidAt: string | null;
+}
+
+/** GET /payouts */
+export interface PayoutsResponse {
+  items: PayoutRow[];
+  nextCursor: string | null;
+}
+
+export interface PayoutMethodView {
+  /** « ····4471 »: never more than the last 4 digits. */
+  ibanMasked: string;
+  verified: boolean;
+  /** The provider's identity check, while it is not done (null with the local fake, or once verified). */
+  verificationUrl: string | null;
+}
+
+/** GET / PATCH /payouts/method */
+export interface PayoutMethodResponse {
+  method: PayoutMethodView | null;
+}
+
+export interface UpdatePayoutMethodRequest {
+  iban: string;
+}
+
+/** POST /payouts/withdraw: the gross the person confirmed (the whole available balance). */
+export interface WithdrawRequest {
+  amountCents: number;
+}
+
+/** Spaces out, upper case: the form the provider receives. */
+export const normalizeIban = (iban: string) => iban.replace(/\s+/g, '').toUpperCase();
+
+/** ISO 13616: country, check digits, 11 to 30 alphanumerics, and the mod-97 checksum equal to 1. */
+export function isValidIban(iban: string): boolean {
+  const s = normalizeIban(iban);
+  if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(s)) return false;
+  const digits = (s.slice(4) + s.slice(0, 4)).replace(/[A-Z]/g, (c) => String(c.charCodeAt(0) - 55));
+  let rest = 0;
+  for (const d of digits) rest = (rest * 10 + Number(d)) % 97;
+  return rest === 1;
+}
+
+export const maskIban = (last4: string) => `····${last4}`;
+
+const monthName = (d: Date) => d.toLocaleDateString('fr-FR', { month: 'long', timeZone: 'UTC' });
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** « Juin 2026 », « Mai à juin 2026 », « Décembre 2025 à janvier 2026 » (UTC months). */
+export function payoutPeriodLabel(start: Date | string, end: Date | string): string {
+  const [a, b] = [new Date(start), new Date(end)];
+  const [ya, yb] = [a.getUTCFullYear(), b.getUTCFullYear()];
+  if (ya === yb && a.getUTCMonth() === b.getUTCMonth()) return `${cap(monthName(a))} ${ya}`;
+  return ya === yb ? `${cap(monthName(a))} à ${monthName(b)} ${yb}` : `${cap(monthName(a))} ${ya} à ${monthName(b)} ${yb}`;
+}
+
+/** The automatic payout: the 1st of the next month, UTC (ISO). */
+export const nextPayoutDate = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();

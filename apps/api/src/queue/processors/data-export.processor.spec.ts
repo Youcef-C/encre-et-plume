@@ -62,6 +62,8 @@ function makePrisma() {
     contractProposal: { findMany: jest.fn().mockResolvedValue([]) },
     subscription: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
+    payout: { findMany: jest.fn().mockResolvedValue([{ id: 'po-1', grossCents: 1500, netCents: 1356, status: 'paid' }]) },
+    payoutMethod: { findUnique: jest.fn().mockResolvedValue({ ibanLast4: '0189', verified: true }) },
     earning: {
       findMany: jest.fn().mockResolvedValue([
         { id: 'e-1', amountCents: 1000, split: { version: 3, shares: [{ accountId: 'acc-2', pct: 40 }, { accountId: ACCOUNT_ID, pct: 60 }] } },
@@ -305,6 +307,17 @@ describe('DataExportProcessor', () => {
   it('earnings: its own share of the recorded split version, never the other members\' shares', async () => {
     const zip = await archived();
     expect(await json(zip, 'earnings.json')).toEqual([{ id: 'e-1', amountCents: 1000, splitVersion: 3, sharePct: 60 }]);
+  });
+
+  it('MR-6: its payouts (amounts, status, dates) and its payout method as it is shown (last 4 digits), no provider reference', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'payouts.json')).toEqual([{ id: 'po-1', grossCents: 1500, netCents: 1356, status: 'paid' }]);
+    expect(await json(zip, 'payout-method.json')).toEqual([{ ibanMasked: '····0189', verified: true }]);
+    const sel = (prisma.payout.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, boolean> });
+    expect(sel.where).toEqual({ creatorId: ACCOUNT_ID });
+    expect(sel.select).not.toHaveProperty('destinationRef');
+    expect(sel.select).not.toHaveProperty('providerRef');
+    expect((await zip.files['README.txt']!.async('string'))).toContain('payouts.json');
   });
 
   it('contest entries: rank and scores only once results are published; votes carry their contest', async () => {

@@ -114,6 +114,10 @@ const SPECS = [
   // with their subscriptions, test earnings and profile tiers.
   { key: 'MR4_FAN', email: 'qa_e2e_mr4_fan@test.com', slug: 'e2e-mr4-fan' },
   { key: 'MR4_OWNER', email: 'qa_e2e_mr4_owner@test.com', slug: 'e2e-mr4-owner' },
+  // MR-6 « Versements » — a donor and a creator who adds an IBAN, receives the donation and withdraws it.
+  // Swept by the teardown with their payouts, payout method, donations and test earnings.
+  { key: 'MR6_FAN', email: 'qa_e2e_mr6_fan@test.com', slug: 'e2e-mr6-fan' },
+  { key: 'MR6_OWNER', email: 'qa_e2e_mr6_owner@test.com', slug: 'e2e-mr6-owner' },
 ];
 
 async function main() {

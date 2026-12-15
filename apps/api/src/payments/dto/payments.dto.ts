@@ -13,6 +13,7 @@ import {
   Max,
   MaxLength,
   Min,
+  ValidateBy,
   ValidateIf,
 } from 'class-validator';
 import {
@@ -22,6 +23,7 @@ import {
   MESSAGE_MAX_LENGTH,
   SUBSCRIBER_FILTERS,
   SUPPORT_SCOPES,
+  isValidIban,
   type SubscriberFilter,
   type SupportScope,
 } from '@encre-et-plume/shared';
@@ -189,6 +191,8 @@ const DON_MESSAGE_MAX = { message: `Le message ne peut pas dépasser ${DONATION_
 const THANKS_EMPTY = { message: 'Écrivez votre message de remerciement.' };
 const THANKS_MAX = { message: `Le message ne peut pas dépasser ${MESSAGE_MAX_LENGTH} caractères.` };
 const CURSOR = { message: 'Curseur de pagination invalide.' };
+/** A « <ISO time>~<uuid> » keyset cursor. */
+const KEYSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export class CreateDonationDto {
   @IsIn([...SUPPORT_SCOPES], SCOPE)
@@ -300,7 +304,7 @@ export class RevenuePageQueryDto {
 /** GET /revenue/activity — the keyset « <ISO time>~<uuid> » handed back in `nextCursor`. */
 export class RevenueActivityQueryDto {
   @IsOptional()
-  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z~[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, CURSOR)
+  @Matches(KEYSET, CURSOR)
   cursor?: string;
 }
 
@@ -309,4 +313,26 @@ export class RevenueTrendQueryDto {
   @IsOptional()
   @Matches(/^([1-9]|1\d|2[0-4])$/, { message: 'La période va de 1 à 24 mois.' })
   months?: string;
+}
+
+// ── MR-6 « Versements » ────────────────────────────────────────────────────────
+
+/** PATCH /payouts/method — format and mod-97 checksum here; the provider runs its own checks after. */
+export class PayoutMethodDto {
+  @ValidateBy({ name: 'isIban', validator: { validate: (v: unknown) => typeof v === 'string' && isValidIban(v) } }, { message: "Cet IBAN n'est pas valide : vérifiez-le." })
+  iban!: string;
+}
+
+/** POST /payouts/withdraw — the gross the person confirmed (the service checks it is still the balance). */
+export class WithdrawDto {
+  @IsInt({ message: 'Le montant du retrait est invalide.' })
+  @Min(1, { message: 'Le montant du retrait est invalide.' })
+  amountCents!: number;
+}
+
+/** GET /payouts — the keyset « <ISO time>~<uuid> » handed back in `nextCursor`. */
+export class PayoutsQueryDto {
+  @IsOptional()
+  @Matches(KEYSET, CURSOR)
+  cursor?: string;
 }

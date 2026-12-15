@@ -1617,6 +1617,25 @@ export const getRevenueActivity = (cursor?: string): Promise<RevenueActivityResp
 export const thankDonation = (id: string, message: string): Promise<DonationItem> =>
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
 
+// ─── MR-6 · « Revenus » › « Versements » ────────────────────────────────────────────────────────
+import type { PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse } from '@encre-et-plume/shared';
+
+/** My unpaid share (« Solde disponible »), what a withdrawal pays now, and why it may not. */
+export const getPayoutBalance = (): Promise<PayoutBalance> => request('/payouts/balance');
+
+/** My payouts, newest first; `cursor` pages on. */
+export const getPayouts = (cursor?: string): Promise<PayoutsResponse> => request(`/payouts${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** « Retirer maintenant »: the whole balance, as confirmed (`amountCents`: the gross shown). */
+export const withdrawPayout = (amountCents: number): Promise<PayoutRow> =>
+  request('/payouts/withdraw', { method: 'POST', body: JSON.stringify({ amountCents }) });
+
+export const getPayoutMethod = (): Promise<PayoutMethodResponse> => request('/payouts/method');
+
+/** The IBAN goes to the provider; only its last 4 digits come back. */
+export const savePayoutMethod = (iban: string): Promise<PayoutMethodResponse> =>
+  request('/payouts/method', { method: 'PATCH', body: JSON.stringify({ iban }) });
+
 // ─── MR-4 · subscriptions management: « Mes abonnements » + the owner's roster ──────────────────
 import type {
   ChangeSubscriptionTierRequest,

@@ -619,6 +619,15 @@ describe('StripeEventsProcessor', () => {
       expect(tx.subscription.updateMany).not.toHaveBeenCalled();
     });
 
+    it('MR-6: a payout account the provider (re)checked: its method follows `payouts_enabled`, matched by the provider account id', async () => {
+      const event = { id: 'evt_acct', type: 'account.updated', created: 1_767_600_000, data: { object: { id: 'acct_1', object: 'account', payouts_enabled: true } } };
+      const { tx, prisma } = makeDb(event);
+      Object.assign(tx, { payoutMethod: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } });
+      await run(prisma, 'evt_acct');
+      expect((tx as unknown as { payoutMethod: { updateMany: jest.Mock } }).payoutMethod.updateMany).toHaveBeenCalledWith({ where: { providerRef: 'acct_1' }, data: { verified: true } });
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
     it('the worker LOCKS the subscription row before reading it (short event transaction, no network call): a concurrent cancel is never overwritten', async () => {
       const ID = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b';
       const e = invoicePaid({ eventId: 'evt_l', invoiceId: 'in_l' });

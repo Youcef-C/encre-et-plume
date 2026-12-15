@@ -23,13 +23,17 @@ import { SubscribersService } from './subscribers.service';
 import { SubscribersController } from './subscribers.controller';
 import { RevenueService } from './revenue.service';
 import { RevenueController } from './revenue.controller';
+import { PayoutsService } from './payouts.service';
+import { PayoutsController } from './payouts.controller';
+import { PAYOUT_RUN_JOB } from './payouts';
 import { QueueService } from '../queue/queue.service';
 import { SUBSCRIPTION_RENEWAL_JOB } from '../queue/processors/stripe-events.processor';
 import type { PaymentProvider } from './payment-provider';
 
 /**
  * MR-1 payments: support tiers, subscriptions, the provider seam and the webhook; MR-2 goals; MR-3 donations;
- * MR-4 subscriptions management (« Mes abonnements », the owner's roster); MR-5 the « Revenus » read-side. The money write itself is the
+ * MR-4 subscriptions management (« Mes abonnements », the owner's roster); MR-5 the « Revenus » read-side; MR-6 « Versements »
+ * (payouts: the transfer is the `payouts` worker's, queue/processors/payouts.processor.ts). The money write itself is the
  * `stripe-events` worker (queue/processors/stripe-events.processor.ts → ledger.ts).
  * QueueService comes from the @Global QueueModule.
  */
@@ -39,7 +43,7 @@ import type { PaymentProvider } from './payment-provider';
     BlocksModule, // MC-10 visibility gate on support pages / subscribing
     MessagingModule, // MR-3: « Remercier » is an MC-9 direct message
   ],
-  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController, RevenueController],
+  controllers: [TiersController, GoalsController, SubscriptionsController, SubscribersController, DonationsController, WebhooksController, RevenueController, PayoutsController],
   providers: [
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
     PaymentEventsService,
@@ -49,6 +53,7 @@ import type { PaymentProvider } from './payment-provider';
     DonationsService,
     SubscribersService,
     RevenueService, // MR-5 « Revenus » read-side
+    PayoutsService, // MR-6 « Versements »
     PrismaService,
     RedisService,
     SessionGuard,
@@ -63,13 +68,14 @@ export class PaymentsModule implements OnModuleInit {
   ) {}
 
   /**
-   * MR-4: the fake provider charges no card, so its renewals are a repeatable job (BullMQ dedupes the
-   * repeatable; API and worker both register it). A real provider's own renewal events do that instead.
+   * The money crons (BullMQ dedupes a repeatable; API and worker both register them). MR-6: the automatic
+   * payout on the 1st of each month, 06:00 UTC. MR-4: the fake provider charges no card, so its renewals are a
+   * repeatable job too; a real provider's own renewal events do that instead.
    */
   async onModuleInit(): Promise<void> {
-    if (!this.provider.simulated) return;
     try {
-      await this.queue.schedule('stripe-events', SUBSCRIPTION_RENEWAL_JOB, {}, { pattern: '*/5 * * * *' });
+      await this.queue.schedule('payouts', PAYOUT_RUN_JOB, {}, { pattern: '0 6 1 * *' });
+      if (this.provider.simulated) await this.queue.schedule('stripe-events', SUBSCRIPTION_RENEWAL_JOB, {}, { pattern: '*/5 * * * *' });
     } catch {
       // Non-fatal, like the other crons: Redis may be unavailable at boot; the lazy renewal on the
       // supporter's own reads and new checkouts still applies.
