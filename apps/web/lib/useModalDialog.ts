@@ -30,6 +30,9 @@ export function useModalDialog(dialogRef: RefObject<HTMLElement | null>, onClose
       const first = f[0];
       const last = f[f.length - 1];
       if (!dialogRef.current.contains(document.activeElement)) {
+        // A modal opened over this one (AD-12: a confirmation over a drawer) owns the focus: leave it there.
+        const other = (document.activeElement as HTMLElement | null)?.closest('[aria-modal="true"]');
+        if (other && other !== dialogRef.current) return;
         e.preventDefault();
         first.focus();
       } else if (e.shiftKey && document.activeElement === first) {

@@ -24,5 +24,6 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/comptes-editeurs', label: 'Comptes éditeurs', roles: ['admin'], badge: 'editors' },
   { href: '/admin/utilisateurs', label: 'Utilisateurs', roles: ['admin'] },
   { href: '/admin/statistiques', label: 'Statistiques', roles: ['admin'] },
+  { href: '/admin/finances', label: 'Finances', roles: ['admin'] }, // AD-12: financial data stays the admin's
   { href: '/admin/queues', label: "Files d'attente", roles: ['admin'] },
 ];

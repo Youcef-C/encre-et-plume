@@ -61,6 +61,7 @@ describe('AdminNav', () => {
     expect(screen.getByRole('link', { name: /Signalements/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: "Files d'attente" })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Finances' })).not.toBeInTheDocument(); // AD-12: financial data is the admin's
   });
 });
 
@@ -75,6 +76,11 @@ describe('UsersAdmin (AD-1)', () => {
   it("AD-11: each row opens the person's conversations in « Surveillance des messages »", async () => {
     render(<UsersAdmin />);
     expect(await screen.findByRole('link', { name: 'Conversations de Yuki Moreau' })).toHaveAttribute('href', '/admin/messages/personne/u1');
+  });
+
+  it("AD-12: each row opens the person's financial summary in « Finances »", async () => {
+    render(<UsersAdmin />);
+    expect(await screen.findByRole('link', { name: 'Finances de Yuki Moreau' })).toHaveAttribute('href', '/admin/finances/utilisateurs/u1');
   });
 
   it('asks for confirmation before changing a role, then persists it', async () => {
