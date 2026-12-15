@@ -93,6 +93,24 @@ describe('ContractProposalModal (PE-4)', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Envoyer la proposition' })).toBeEnabled());
   });
 
+  it('after a failed send, focus stays in the dialog: Escape closes it and Shift+Tab does not leave it', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.proposeContract).mockRejectedValue({ statusCode: 500, message: 'Erreur' });
+    const onClose = vi.fn();
+    render(<><button type="button">Dehors</button><ContractProposalModal talent={talent} onClose={onClose} /></>);
+    const dialog = screen.getByRole('dialog', { name: 'Proposition de contrat, Yuki Moreau' });
+    await user.type(screen.getByLabelText('Objet du contrat'), 'Les Marées');
+    await user.type(screen.getByLabelText('Montant garanti (€)'), '3000');
+    await user.click(screen.getByRole('button', { name: 'Envoyer la proposition' }));
+    await screen.findByRole('alert');
+    expect(document.activeElement).toBe(dialog);
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await user.tab({ shift: true });
+    expect(dialog).toContainElement(document.activeElement as HTMLElement);
+    expect(document.activeElement).not.toBe(dialog);
+  });
+
   it('is a labelled modal dialog dismissible with Esc and Annuler', async () => {
     const user = userEvent.setup();
     const { onClose, dialog } = open();
