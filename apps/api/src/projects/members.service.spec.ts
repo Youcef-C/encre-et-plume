@@ -68,6 +68,8 @@ describe('MembersService', () => {
       workCreator: {
         create: jest.fn().mockResolvedValue({}),
         findUnique: jest.fn().mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 0 }),
+        // A revoke re-reads the owner's LIVE credit under its locks (MR-7 fix round 1).
+        findFirst: jest.fn().mockResolvedValue({ id: 'wc-owner' }),
         // N3: the revenue-split save re-reads the member set INSIDE its transaction.
         findMany: jest.fn().mockResolvedValue([{ id: 'wc-owner' }, { id: 'wc-yuki' }]),
         update: jest.fn().mockResolvedValue({}),
@@ -573,6 +575,19 @@ describe('MembersService', () => {
         'SELECT id FROM "WorkCreator" WHERE "workId" = ?::uuid AND "retiredAt" IS NULL ORDER BY id FOR UPDATE',
       ]);
       expect(prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(prisma.workCreator.updateMany.mock.invocationCallOrder[0]);
+    });
+
+    it('MR-7 fix round 1: the project passed on since the read (an erasure): the share goes to the owner of NOW, never to the revoked member as owner', async () => {
+      setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
+      prisma.project.findUnique.mockResolvedValueOnce({ ownerId: 'acc-heir' }); // the in-transaction re-read
+      prisma.workCreator.findFirst.mockResolvedValue({ id: 'wc-heir' });
+      await service.revokeMember('acc-me', 'wc-yuki');
+      expect(prisma.workCreator.findFirst).toHaveBeenCalledWith({ where: { workId: 'work-1', accountId: 'acc-heir', retiredAt: null }, select: { id: true } });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-heir' }, data: { sharePct: { increment: 40 } } });
+
+      prisma.project.findUnique.mockResolvedValueOnce({ ownerId: 'acc-yuki' });
+      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow('Impossible de révoquer la personne propriétaire du projet.');
     });
 
     it('records the removal in the group history — what they held, by whom', async () => {

@@ -689,16 +689,17 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
 
   afterAll(async () => {
     if (!dbAvailable || !g.work) return;
-    const works = [g.work, g.work2, g.work3].filter(Boolean);
-    const projects = [g.project, g.project2, g.project3].filter(Boolean);
+    const works = [g.work, g.work2, g.work3, g.work4].filter(Boolean);
+    const projects = [g.project, g.project2, g.project3, g.project4].filter(Boolean);
     await prisma.groupEvent.deleteMany({ where: { workId: { in: works } } });
     await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: { in: works } } });
     await prisma.conversation.deleteMany({ where: { projectId: { in: projects } } });
     await prisma.project.deleteMany({ where: { id: { in: projects } } });
     await prisma.workCreator.deleteMany({ where: { workId: { in: works } } });
     await prisma.work.deleteMany({ where: { id: { in: works } } });
-    await prisma.userActionLog.deleteMany({ where: { actorId: { in: (g.r ?? '').split(',').filter(Boolean) } } });
-    await prisma.account.deleteMany({ where: { id: { in: [g.owner, g.lead, g.m1, g.m2, ...(g.r ?? '').split(',').filter(Boolean)] } } });
+    const extra = [...(g.r ?? '').split(','), ...(g.r4 ?? '').split(',')].filter(Boolean);
+    await prisma.userActionLog.deleteMany({ where: { actorId: { in: extra } } });
+    await prisma.account.deleteMany({ where: { id: { in: [g.owner, g.lead, g.m1, g.m2, ...extra] } } });
   });
 
   it('ownership goes to the earliest live co-leader (recorded); GET members works for the others; a revoke keeps the shares at 100', async () => {
@@ -754,6 +755,53 @@ describe('F-14 × CS-10 (fix round 1): the project of an erased OWNER passes on,
     const shares = await prisma.workCreator.findMany({ where: { workId: work.id, retiredAt: null }, select: { accountId: true, sharePct: true } });
     expect(shares.reduce((s, r) => s + r.sharePct, 0)).toBe(100);
     expect(shares.find((r) => r.accountId === g.m1)?.sharePct).toBe(50 + Math.round((30 * 50) / 70)); // 71: pro rata of 50 / 20
+  });
+
+  it('MR-7 fix round 1: the OWNER is erased between a departure\'s read and its transaction: its share goes to who owns it NOW, the shares stay at 100', async () => {
+    if (!dbAvailable) return;
+    const t = randomUUID().slice(0, 8);
+    const mk = (n: string) => prisma.account.create({ data: { displayName: `Race4 ${n} ${t}`, email: `race4-${n}-${t}@example.test`, passwordHash: 'x', profileSlug: `race4-${n}-${t}` } });
+    const [owner, heir, leaver] = await Promise.all([mk('owner'), mk('heir'), mk('leaver')]);
+    g.r4 = [owner.id, heir.id, leaver.id].join(',');
+    const work = await prisma.work.create({ data: { slug: `own4-${t}`, title: 'Atelier en relais', genre: 'Seinen', publishedAt: new Date() } });
+    const project = await prisma.project.create({ data: { ownerId: owner.id, title: 'Atelier en relais', workId: work.id, slug: `own4-${t}` } });
+    Object.assign(g, { work4: work.id, project4: project.id });
+    await prisma.workCreator.createMany({
+      data: [
+        { workId: work.id, accountId: owner.id, role: 'scenariste', groupRole: 'leader', sharePct: 40, order: 0 },
+        { workId: work.id, accountId: heir.id, role: 'dessinateur', groupRole: 'coleader', sharePct: 30, order: 1 },
+        { workId: work.id, accountId: leaver.id, role: 'dessinateur', groupRole: 'member', sharePct: 30, order: 2 },
+      ],
+    });
+    // The departure reads the group (the owner still live), then waits at its transaction while the erasure commits.
+    let reached!: () => void;
+    let open!: () => void;
+    const atGate = new Promise<void>((r) => (reached = r));
+    const gate = new Promise<void>((r) => (open = r));
+    const gated = new Proxy(prisma, {
+      get(target, key) {
+        if (key === '$transaction') {
+          return async (...args: unknown[]) => {
+            reached();
+            await gate;
+            return (target.$transaction as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        const v = (target as unknown as Record<string | symbol, unknown>)[key];
+        return typeof v === 'function' ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const row = await prisma.workCreator.findFirstOrThrow({ where: { workId: work.id, accountId: leaver.id } });
+    const leaving = new MembersService(gated as never, { create: jest.fn().mockResolvedValue(null) } as never).revokeMember(leaver.id, row.id);
+    await atGate;
+    await prisma.account.update({ where: { id: owner.id }, data: { deletedAt: new Date() } });
+    await eraserWith({ enqueue: jest.fn().mockResolvedValue(undefined) }).process({ accountId: owner.id }, {} as never);
+    open();
+    await leaving;
+
+    const live = await prisma.workCreator.findMany({ where: { workId: work.id, retiredAt: null }, select: { accountId: true, sharePct: true } });
+    expect(live).toEqual([{ accountId: heir.id, sharePct: 100 }]);
+    expect(await prisma.workCreator.findFirstOrThrow({ where: { workId: work.id, accountId: owner.id } })).toMatchObject({ sharePct: 0 }); // never the retired owner's
   });
 
   it('MR-7 carry: two members of such a project leave AT ONCE: the credits are locked (Project, Work, then WorkCreator), the shares stay at 100', async () => {

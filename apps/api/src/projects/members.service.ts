@@ -369,7 +369,6 @@ export class MembersService {
 
     // The "sum = 100" invariant must survive every membership change: the revoked share goes back to
     // the owner's row (new members always join at 0 %).
-    const ownerRow = project.work?.creators.find((c) => c.accountId === project.ownerId);
     await this.prisma.$transaction(async (tx) => {
       // The group's live credits are read and redistributed below: lock them FIRST, in the order every writer uses
       // (Project, then Work, then WorkCreator: the erasure, CS-11), so two departures at once never both read the
@@ -379,8 +378,13 @@ export class MembersService {
       await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${project.id}::uuid FOR NO KEY UPDATE`;
       await tx.$queryRaw`SELECT id FROM "Work" WHERE id = ${project.workId}::uuid FOR NO KEY UPDATE`;
       await tx.$queryRaw`SELECT id FROM "WorkCreator" WHERE "workId" = ${project.workId}::uuid AND "retiredAt" IS NULL ORDER BY id FOR UPDATE`;
-      // The share it leaves is the one it holds NOW (another change may have moved it since the read above).
+      // The share it leaves is the one it holds NOW (another change may have moved it since the read above), and it goes
+      // to who owns the project NOW, if their credit is still live (an erasure may have passed the project on, and
+      // retired the owner's row, since the read above): never a stale snapshot's row.
       const share = (await tx.workCreator.findUnique({ where: { id: memberId }, select: { sharePct: true } }))?.sharePct ?? row.sharePct;
+      const ownerId = (await tx.project.findUnique({ where: { id: project.id }, select: { ownerId: true } }))?.ownerId;
+      if (ownerId === row.accountId) throw new BadRequestException('Impossible de révoquer la personne propriétaire du projet.');
+      const ownerRow = ownerId ? await tx.workCreator.findFirst({ where: { workId: project.workId, accountId: ownerId, retiredAt: null }, select: { id: true } }) : null;
       // MR-1 « attributed when EARNED »: pin the split in force before the change, version the new one after.
       await snapshotSplit(tx, 'project', project.workId);
       // RETIRE, never delete (CLAUDE.md): the credit (role, order) stays on the work; access, toggles and
@@ -401,8 +405,8 @@ export class MembersService {
         // pre-transaction snapshot loses one transfer when two revokes race (sum ≠ 100).
         await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: share } } });
       } else if (share > 0) {
-        // F-14 fallback: the owner holds no live row (erased before its project passed on): the share goes to the
-        // remaining live members pro rata, as an erasure does, read inside this transaction under the locks above.
+        // F-14 fallback: the owner holds no live row (erased before its project passed on, or since the read above): the
+        // share goes to the remaining live members pro rata, as an erasure does, read inside this transaction under the locks.
         const others = await tx.workCreator.findMany({
           where: { workId: project.workId, retiredAt: null },
           select: { id: true, accountId: true, sharePct: true },
