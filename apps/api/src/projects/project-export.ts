@@ -1,13 +1,13 @@
 // CS-9 / 5F « Exporter » — what each export of the menu contains, built by the `project-jobs` worker (never on
 // the request path). Reads the project with Prisma and the bytes with S3; returns one file. Dependency-light
 // like chapter-release.ts: the worker calls it, the request path only validates and queues.
-import type { Readable } from 'node:stream';
-import JSZip from 'jszip';
+import { join } from 'node:path';
 import sharp from 'sharp';
 import { DOCX_CONTENT_TYPE, chapterPageNumbers, plancheArt, type PageFileTag, type ProjectExportFormat } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { S3StorageService } from '../media/s3-storage.service';
-import { B5, MM, ZIP_MAX_BYTES, buildCsv, buildDocx, buildPdf, wrapText, zipLength, zipStream, type DocxParagraph, type PdfPage, type PdfText } from './export-writers';
+import { bodyFontBytes } from '../payments/receipts';
+import { B5, MM, PdfFile, PdfFont, buildCsv, buildDocx, wrapText, writeZip, type DocxParagraph, type PdfPage, type PdfText } from './export-writers';
 import { deriveCases, plainText } from './scenario-documents.service';
 
 /** A refusal the person can act on: the job fails with this French message, without retrying. */
@@ -18,7 +18,8 @@ export interface ExportDeps {
   s3: Pick<S3StorageService, 'getObjectBuffer' | 'getObjectStream'>;
 }
 export interface ExportFile {
-  body: Buffer | { stream: Readable; length: number };
+  /** Small files in memory; PDF and ZIP are written to a file in the job's temp folder (the worker removes it). */
+  body: Buffer | { path: string };
   contentType: string;
   ext: string;
   downloadName: string;
@@ -30,6 +31,11 @@ export interface ExportJob {
 }
 
 const BLEED = 3 * MM; // « fonds perdus »
+/** Backstop: a PDF / PNG export reads at most this many planches (a tome is a few hundred). */
+export const MAX_EXPORT_PLANCHES = 500;
+const tooMany = (n: number) => {
+  if (n > MAX_EXPORT_PLANCHES) throw new ExportRefused(`Au plus ${MAX_EXPORT_PLANCHES} planches par export : exportez chapitre par chapitre.`);
+};
 const CRAFT: Record<string, string> = { scenariste: 'Scénario', dessinateur: 'Dessin', lettreur: 'Lettrage' };
 const chapterLabel = (n: number) => (n === 0 ? 'Prologue' : `Ch. ${n}`);
 const chapterSlug = (n: number) => (n === 0 ? 'prologue' : `ch${n}`);
@@ -100,7 +106,8 @@ async function planchePage(deps: ExportDeps, row: PlancheRow, print: boolean): P
 
 // ── The export ──────────────────────────────────────────────────────────────────────────────────────────
 
-export async function buildProjectExport(deps: ExportDeps, job: ExportJob): Promise<ExportFile> {
+/** @param dir the job's temp folder: PDF and ZIP exports are written there, never held whole in memory. */
+export async function buildProjectExport(deps: ExportDeps, job: ExportJob, dir: string): Promise<ExportFile> {
   const { prisma } = deps;
   const project = (await prisma.project.findUnique({
     where: { id: job.projectId },
@@ -141,17 +148,19 @@ export async function buildProjectExport(deps: ExportDeps, job: ExportJob): Prom
     case 'chapter-png': {
       const rows = (await loadPlanches(prisma, [chapter!])).filter((r) => r.key);
       if (rows.length === 0) throw new ExportRefused('Aucune planche de ce chapitre n’a encore de dessin.');
+      tooMany(rows.length);
       if (job.format === 'chapter-pdf') {
-        const pages: PdfPage[] = [];
-        for (const r of rows) pages.push(await planchePage(deps, r, false));
-        return pdfFile(buildPdf(pages, `${project.title}, ${chapterLabel(chapter!.number)}`), `${chapterName}-planches`);
+        return planchesPdf(deps, dir, rows, `${project.title}, ${chapterLabel(chapter!.number)}`, `${chapterName}-planches`, false);
       }
-      const zip = new JSZip();
-      for (const r of rows) {
-        const img = await rasterizePlanche(await deps.s3.getObjectBuffer(r.key!), { watermark: !r.validated, format: 'png' });
-        zip.file(`P${r.label.split('-').map((n) => n.padStart(2, '0')).join('-')}.png`, img.data, { createFolders: false });
-      }
-      return { body: await zip.generateAsync({ type: 'nodebuffer' }), contentType: 'application/zip', ext: 'zip', downloadName: `${chapterName}-planches.zip` };
+      const path = join(dir, 'planches.zip');
+      await writeZip(
+        path,
+        rows.map((r) => ({
+          name: `P${r.label.split('-').map((n) => n.padStart(2, '0')).join('-')}.png`,
+          open: async () => (await rasterizePlanche(await deps.s3.getObjectBuffer(r.key!), { watermark: !r.validated, format: 'png' })).data,
+        })),
+      );
+      return { body: { path }, contentType: 'application/zip', ext: 'zip', downloadName: `${chapterName}-planches.zip` };
     }
 
     case 'chapter-docx':
@@ -200,18 +209,19 @@ export async function buildProjectExport(deps: ExportDeps, job: ExportJob): Prom
     case 'tome-print': {
       const rows = await loadPlanches(prisma, chapters);
       if (rows.length === 0 || rows.some((r) => !r.validated || !r.key)) throw new ExportRefused('L’export prêt-presse demande toutes les planches validées.');
-      const pages: PdfPage[] = [];
-      for (const r of rows) pages.push(await planchePage(deps, r, true));
-      return pdfFile(buildPdf(pages, project.title), `${base}-pret-presse`);
+      tooMany(rows.length);
+      return planchesPdf(deps, dir, rows, project.title, `${base}-pret-presse`, true);
     }
 
     case 'tome-dossier': {
       const rows = await loadPlanches(prisma, chapters);
+      tooMany(rows.filter((r) => r.key).length);
       const counts = new Map<number, number>();
       for (const r of rows) counts.set(r.chapterNumber, (counts.get(r.chapterNumber) ?? 0) + 1);
       const w = project.work;
       const credits = (w?.creators ?? []).filter((c) => !c.account.deletedAt).map((c) => `${c.account.displayName} : ${CRAFT[c.role] ?? c.role}`);
-      const fiche = fichePages([
+      const font = new PdfFont(bodyFontBytes()); // Unicode: « Shōnen », kana and kanji print as written
+      const fiche = fichePages(font, [
         { text: 'Dossier éditeur', size: 9, bold: true, gap: 10 },
         { text: project.title, size: 22, bold: true, gap: 6 },
         { text: [w?.format, w?.genre, w?.audienceRating].filter(Boolean).join(', '), size: 11, gap: 18 },
@@ -225,27 +235,39 @@ export async function buildProjectExport(deps: ExportDeps, job: ExportJob): Prom
           return { text: `${chapterLabel(c.number)}${c.title ? ` : ${c.title}` : ''}, ${n} planche${n > 1 ? 's' : ''}`, size: 10.5, gap: 2 };
         }),
       ]);
-      const pages = [...fiche];
-      for (const r of rows.filter((x) => x.key)) pages.push(await planchePage(deps, r, false));
-      return pdfFile(buildPdf(pages, `${project.title}, dossier éditeur`), `${base}-dossier-editeur`);
+      const path = join(dir, 'dossier.pdf');
+      const pdf = await PdfFile.create(path, `${project.title}, dossier éditeur`, font);
+      for (const page of fiche) await pdf.addPage(page);
+      for (const r of rows.filter((x) => x.key)) await pdf.addPage(await planchePage(deps, r, false));
+      await pdf.close();
+      return pdfFile(path, `${base}-dossier-editeur`);
     }
 
     case 'project-archive':
-      return projectArchive(deps, job.projectId, project.title, base, chapters);
+      return projectArchive(deps, dir, job.projectId, project.title, base, chapters);
   }
 }
 
-const pdfFile = (body: Buffer, name: string): ExportFile => ({ body, contentType: 'application/pdf', ext: 'pdf', downloadName: `${name}.pdf` });
+const pdfFile = (path: string, name: string): ExportFile => ({ body: { path }, contentType: 'application/pdf', ext: 'pdf', downloadName: `${name}.pdf` });
 
-/** The dossier's fiche: lines flowed top-down on B5 pages, a new page when one is full. */
-function fichePages(blocks: { text: string; size: number; bold?: boolean; gap: number; before?: number }[]): PdfPage[] {
+/** Planche pages written to disk one at a time (peak memory: one planche). */
+async function planchesPdf(deps: ExportDeps, dir: string, rows: PlancheRow[], title: string, name: string, print: boolean): Promise<ExportFile> {
+  const path = join(dir, 'planches.pdf');
+  const pdf = await PdfFile.create(path, title);
+  for (const r of rows) await pdf.addPage(await planchePage(deps, r, print));
+  await pdf.close();
+  return pdfFile(path, name);
+}
+
+/** The dossier's fiche: lines flowed top-down on B5 pages (wrapped as measured in the font), a new page when full. */
+function fichePages(font: PdfFont, blocks: { text: string; size: number; bold?: boolean; gap: number; before?: number }[]): PdfPage[] {
   const margin = 50;
   const width = B5.width - 2 * margin;
   const pages: PdfText[][] = [[]];
   let y = B5.height - margin;
   for (const b of blocks) {
     y -= b.before ?? 0;
-    for (const line of wrapText(b.text, b.size, width)) {
+    for (const line of wrapText(b.text, b.size, width, font)) {
       y -= b.size * 1.35;
       if (y < margin) {
         pages.push([]);
@@ -258,8 +280,9 @@ function fichePages(blocks: { text: string; size: number; bold?: boolean; gap: n
   return pages.map((texts) => ({ ...B5, texts }));
 }
 
-/** « Sources complètes » / « Exporter le projet »: projet.json + every file's current version, streamed. */
-async function projectArchive(deps: ExportDeps, projectId: string, title: string, base: string, chapters: { number: number; title: string | null }[]): Promise<ExportFile> {
+/** « Sources complètes » / « Exporter le projet »: projet.json + every file's current version, each streamed from
+ *  storage into the archive file at whatever size its bytes really are (a recorded size is never trusted). */
+async function projectArchive(deps: ExportDeps, dir: string, projectId: string, title: string, base: string, chapters: { number: number; title: string | null }[]): Promise<ExportFile> {
   const { prisma } = deps;
   // ponytail: one unpaged read of the project's files (a background job; a project holds hundreds, not millions).
   const assets = (await prisma.asset.findMany({
@@ -268,7 +291,7 @@ async function projectArchive(deps: ExportDeps, projectId: string, title: string
     select: { filename: true, kind: true, type: true, currentVersion: true, mediaId: true, chapter: { select: { number: true } }, pageLinks: { select: { page: { select: { title: true } } } } },
   })) as unknown as { filename: string; kind: string | null; type: string; currentVersion: number; mediaId: string; chapter: { number: number } | null; pageLinks: { page: { title: string } }[] }[];
   const media = assets.length
-    ? ((await prisma.media.findMany({ where: { id: { in: assets.map((a) => a.mediaId) } }, select: { id: true, bucketKey: true, size: true } })) as unknown as { id: string; bucketKey: string; size: number }[])
+    ? ((await prisma.media.findMany({ where: { id: { in: assets.map((a) => a.mediaId) } }, select: { id: true, bucketKey: true } })) as unknown as { id: string; bucketKey: string }[])
     : [];
   const byId = new Map(media.map((m) => [m.id, m]));
   const files = assets
@@ -286,7 +309,6 @@ async function projectArchive(deps: ExportDeps, projectId: string, title: string
           chemin: f.path,
           type: f.kind ?? f.type,
           version: f.currentVersion,
-          taille: f.media.size,
           chapitre: f.chapter?.number ?? null,
           planches: f.pageLinks.map((l) => l.page.title),
         })),
@@ -296,10 +318,15 @@ async function projectArchive(deps: ExportDeps, projectId: string, title: string
     ),
   );
   const entries = [
-    { name: 'projet.json', size: manifest.length, open: async () => manifest },
-    ...files.map((f) => ({ name: f.path, size: f.media.size, open: () => deps.s3.getObjectStream(f.media.bucketKey) })),
+    { name: 'projet.json', open: async () => manifest },
+    ...files.map((f) => ({ name: f.path, open: () => deps.s3.getObjectStream(f.media.bucketKey) })),
   ];
-  const length = zipLength(entries);
-  if (length > ZIP_MAX_BYTES || entries.length > 0xffff) throw new ExportRefused('Les sources dépassent 4 Go : téléchargez les fichiers depuis l’onglet Fichiers.');
-  return { body: { stream: zipStream(entries), length }, contentType: 'application/zip', ext: 'zip', downloadName: `${base}-sources.zip` };
+  const path = join(dir, 'sources.zip');
+  try {
+    await writeZip(path, entries);
+  } catch (e) {
+    if (e instanceof RangeError) throw new ExportRefused('Les sources dépassent 4 Go : téléchargez les fichiers depuis l’onglet Fichiers.');
+    throw e;
+  }
+  return { body: { path }, contentType: 'application/zip', ext: 'zip', downloadName: `${base}-sources.zip` };
 }

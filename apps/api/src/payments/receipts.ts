@@ -46,6 +46,8 @@ type Line = { text: string; size: number; gap?: number };
 export const RECEIPT_FONT_PATH = resolve(__dirname, '..', '..', 'assets', 'fonts', 'ZenKakuGothicNew-Regular.ttf');
 let fontBytes: Buffer | null = null;
 const font = () => (fontBytes ??= readFileSync(RECEIPT_FONT_PATH));
+/** The same face for the other generated PDFs (CS-9 exports), read once. */
+export const bodyFontBytes = (): Buffer => font();
 
 type GlyphSubset = { glyf: Uint8Array[]; offset: number; _addGlyph(gid: number): number };
 const PADDED = Symbol('padded');
@@ -56,7 +58,7 @@ const PADDED = Symbol('padded');
  * TrueType rule for short offsets (trailing glyph bytes are ignored). Patched once, on the subsetter's prototype; drop it
  * when fontkit pads its glyphs itself.
  */
-function padSubsetGlyphs(): void {
+export function padSubsetGlyphs(): void {
   const proto = Object.getPrototypeOf(fontkit.create(new Uint8Array(font())).createSubset()) as GlyphSubset & { [PADDED]?: true };
   if (proto[PADDED]) return;
   const addGlyph = proto._addGlyph;

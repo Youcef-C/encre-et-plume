@@ -1,4 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { Job } from 'bullmq';
 import type { ProjectExportFormat, ProjectJobPayload } from '@encre-et-plume/shared';
 import type { JobProcessor } from '../job-processor';
@@ -32,13 +35,16 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     const row = await this.prisma.projectJob.findUnique({ where: { id: jobId } });
     if (!row || row.status === 'ready') return;
     const fail = (error: string) => this.prisma.projectJob.update({ where: { id: jobId }, data: { status: 'failed', error } });
+    // Files are built in a temp folder of the job's own, removed whatever happens.
+    const dir = await mkdtemp(join(tmpdir(), 'ep-job-'));
     try {
       if (row.format === 'duplicate') return await this.duplicate(row.id, row.projectId, row.requestedById);
       const file = await buildProjectExport(
         { prisma: this.prisma, s3: this.s3 },
         { format: row.format as ProjectExportFormat, projectId: row.projectId, chapterId: row.chapterId },
+        dir,
       );
-      const { mediaId } = await this.media.createPrivateFile(row.requestedById, file.body, file);
+      const { mediaId } = await this.media.createPrivateFile(row.requestedById, file.body, file, row.id);
       await this.prisma.projectJob.update({ where: { id: jobId }, data: { status: 'ready', mediaId, readyAt: new Date(), error: null } });
     } catch (err) {
       if (err instanceof ExportRefused) {
@@ -49,6 +55,8 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
       this.logger.warn(`project job ${jobId} (${row.format}) failed${last ? '' : ', retrying'}: ${(err as Error).message}`);
       if (last) await fail(row.format === 'duplicate' ? 'La copie a échoué. Réessayez dans un instant.' : 'L’export a échoué. Réessayez dans un instant.');
       throw err;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   }
 

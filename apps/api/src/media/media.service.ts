@@ -6,7 +6,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import type { Readable } from 'node:stream';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import sharp from 'sharp';
 import mammoth from 'mammoth';
 import sanitizeHtml from 'sanitize-html';
@@ -367,16 +368,17 @@ export class MediaService {
     }
 
     // BE-11: Strip EXIF by re-encoding with sharp (auto-rotates for EXIF orientation, no withMetadata = no EXIF)
-    const stripped = await sharp(buffer).rotate().toBuffer();
+    const { data: stripped, info } = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true });
     await this.s3.putObject(bucketKey, stripped, declaredContentType);
 
-    // Persist real dimensions; keep status=pending (worker flips to ready)
+    // Persist what is STORED: the stripped bytes' size (the upload's head size is stale once re-encoded; the
+    // sources archive and the storage quota read it) and the dimensions after the EXIF rotation.
     const updated = await this.prisma.media.update({
       where: { id: mediaId },
       data: {
-        width: metadata.width ?? null,
-        height: metadata.height ?? null,
-        size: head.size || declaredSize,
+        width: info.width ?? metadata.width ?? null,
+        height: info.height ?? metadata.height ?? null,
+        size: stripped.length,
       },
     });
 
@@ -589,20 +591,27 @@ export class MediaService {
 
   /**
    * CS-9 5F exports: a generated file stored as a private, ready attachment of `ownerId` (signed download,
-   * owner-gated by `signedUrl`). A buffer or a stream of known length; served with
+   * owner-gated by `signedUrl`). A buffer, or a file on disk streamed at its stat size; served with
    * `Content-Disposition: attachment` under `downloadName` (header-safe ASCII, it is built from a slug).
+   * `jobId` tags the media with the job that made it (the orphan sweep reads it).
    */
   async createPrivateFile(
     ownerId: string,
-    body: Buffer | { stream: Readable; length: number },
+    body: Buffer | { path: string },
     file: { contentType: string; ext: string; downloadName: string },
+    jobId?: string,
   ): Promise<{ mediaId: string }> {
     const mediaId = uuidv7();
     const bucketKey = `attachment/${ownerId}/${mediaId}.${file.ext}`;
     const disposition = `attachment; filename="${file.downloadName.replace(/[^A-Za-z0-9._-]+/g, '_')}"`;
-    const size = body.length;
-    if (Buffer.isBuffer(body)) await this.s3.putObject(bucketKey, body, file.contentType, disposition);
-    else await this.s3.putObjectStream(bucketKey, body.stream, body.length, file.contentType, disposition);
+    let size: number;
+    if (Buffer.isBuffer(body)) {
+      size = body.length;
+      await this.s3.putObject(bucketKey, body, file.contentType, disposition);
+    } else {
+      size = (await stat(body.path)).size;
+      await this.s3.putObjectStream(bucketKey, createReadStream(body.path), size, file.contentType, disposition);
+    }
     await this.prisma.media.create({
       data: {
         id: mediaId,
@@ -613,7 +622,7 @@ export class MediaService {
         size,
         status: 'ready' as never,
         visibility: 'private' as never,
-        variants: {},
+        variants: jobId ? { projectJob: jobId } : {},
       },
     });
     return { mediaId };
@@ -647,9 +656,10 @@ export class MediaService {
       if ((metadata.width ?? 0) > MAX_IMAGE_DIMENSION || (metadata.height ?? 0) > MAX_IMAGE_DIMENSION) {
         throw new BadRequestException(`Image dimensions exceed ${MAX_IMAGE_DIMENSION}px`);
       }
-      width = metadata.width ?? null;
-      height = metadata.height ?? null;
-      stored = await sharp(buffer).rotate().toBuffer(); // strip EXIF
+      const out = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true }); // strip EXIF
+      stored = out.data;
+      width = out.info.width ?? metadata.width ?? null; // after the EXIF rotation, like finalize
+      height = out.info.height ?? metadata.height ?? null;
       await this.s3.putObject(bucketKey, stored, contentType);
     } else {
       // Verify magic bytes (client-supplied URL is not trusted).

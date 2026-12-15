@@ -1,17 +1,20 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import JSZip from 'jszip';
 import mammoth from 'mammoth';
 import sharp from 'sharp';
-import { ExportRefused, buildProjectExport, rasterizePlanche, type ExportDeps } from './project-export';
+import * as writers from './export-writers';
+import { ExportRefused, MAX_EXPORT_PLANCHES, buildProjectExport as build, rasterizePlanche, type ExportDeps, type ExportJob } from './project-export';
 
 const png = (w: number, h: number, color = '#808080') => sharp({ create: { width: w, height: h, channels: 3, background: color } }).png().toBuffer();
-const collect = async (body: unknown) => {
-  if (Buffer.isBuffer(body)) return body;
-  const { stream } = body as { stream: Readable };
-  const chunks: Buffer[] = [];
-  for await (const c of stream) chunks.push(c as Buffer);
-  return Buffer.concat(chunks);
-};
+/** A generated file is a Buffer (small) or a path in the job's temp folder (PDF, ZIP: written to disk). */
+const collect = async (body: unknown) => (Buffer.isBuffer(body) ? body : readFile((body as { path: string }).path));
+let dir: string;
+const buildProjectExport = (d: ExportDeps, job: ExportJob) => build(d, job, dir);
+/** The lines the fiche lays out (its text is glyph codes in the PDF). */
+const ficheLines = jest.spyOn(writers, 'wrapText');
 
 const PROJECT = {
   id: 'proj-1',
@@ -44,8 +47,9 @@ function deps(over: Record<string, unknown> = {}): { deps: ExportDeps; prisma: R
     chapter: { findMany: jest.fn().mockResolvedValue(CHAPTERS) },
     page: { findMany: jest.fn(({ where }: { where: { chapterId: { in: string[] } } }) => Promise.resolve(PAGES.filter((p) => where.chapterId.in.includes(p['chapterId'] as string)))) },
     media: {
+      // `size` is deliberately stale (an upload's pre-strip size): the archive never trusts it.
       findMany: jest.fn(({ where }: { where: { id: { in: string[] } } }) =>
-        Promise.resolve(where.id.in.map((id) => ({ id, bucketKey: `asset/u/${id}.png`, contentType: 'image/png', size: images[`asset/u/${id}.png`]?.length ?? 0, variants: { orig: `asset/u/${id}.png` } }))),
+        Promise.resolve(where.id.in.map((id) => ({ id, bucketKey: `asset/u/${id}.png`, contentType: 'image/png', size: 999_999, variants: { orig: `asset/u/${id}.png` } }))),
       ),
       findUnique: jest.fn(),
     },
@@ -67,7 +71,10 @@ beforeAll(async () => {
   };
 });
 
-beforeEach(() => {
+afterEach(() => rm(dir, { recursive: true, force: true }));
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'ep-export-spec-'));
+  ficheLines.mockClear();
   PAGES = [
     { chapterId: 'c2', title: 'Le quai', stage: 'valide', fileTags: [], assetLinks: [link('m1')] },
     { chapterId: 'c2', title: 'Il ne viendra pas', stage: 'encrage', fileTags: ['double'], assetLinks: [link('m2')] },
@@ -88,6 +95,13 @@ describe('rasterizePlanche', () => {
 });
 
 describe('buildProjectExport', () => {
+  it('backstop: refuses a PDF or PNG export past MAX_EXPORT_PLANCHES planches, before reading any', async () => {
+    PAGES = Array.from({ length: MAX_EXPORT_PLANCHES + 1 }, (_, i) => ({ chapterId: 'c2', title: `P${i}`, stage: 'valide', fileTags: [], assetLinks: [link('m1')] }));
+    const { deps: d, s3 } = deps();
+    await expect(buildProjectExport(d, { format: 'chapter-png', projectId: 'proj-1', chapterId: 'c2' })).rejects.toThrow(ExportRefused);
+    expect(s3.getObjectBuffer).not.toHaveBeenCalled();
+  });
+
   it('chapter-pdf: one B5 page per planche with art, a double planche on a double-width page', async () => {
     const { deps: d } = deps();
     const file = await buildProjectExport(d, { format: 'chapter-pdf', projectId: 'proj-1', chapterId: 'c2' });
@@ -134,13 +148,13 @@ describe('buildProjectExport', () => {
     const { deps: d } = deps();
     const file = await buildProjectExport(d, { format: 'tome-dossier', projectId: 'proj-1', chapterId: null });
     expect(file.downloadName).toBe('lame-de-fond-dossier-editeur.pdf');
+    expect((file.body as { path: string }).path.startsWith(dir)).toBe(true); // written to the job's temp folder
     const s = (await collect(file.body)).toString('latin1');
-    expect(s).toContain('(Lame de fond)');
-    expect(s).toContain('(Une ville portuaire, deux s');
-    expect(s).toContain('(Maya Chen : Scénario)'.replace('é', 'é'));
-    expect(s).not.toContain('Compte supprim');
-    expect(s).toContain('(Ch. 2 : La rencontre, 3 planches)');
     expect(s).toContain('/Count 4'); // fiche + 3 planches with art
+    expect(s).toContain('/Subtype /Type0'); // the fiche's text, in the embedded Unicode face
+    const shown = ficheLines.mock.calls.flatMap((c) => c[0] as string);
+    expect(shown).toEqual(expect.arrayContaining(['Lame de fond', 'Une ville portuaire, deux sœurs, une tempête.', 'Maya Chen : Scénario', 'Ch. 2 : La rencontre, 3 planches']));
+    expect(shown.join('\n')).not.toContain('Compte supprimé');
   });
 
   const DOC = {
@@ -201,7 +215,7 @@ describe('buildProjectExport', () => {
     expect(csv).toContain('"2";"\'=Gros plan";""');
   });
 
-  it('project-archive: projet.json and every current file, streamed with its exact length', async () => {
+  it('project-archive: projet.json and every current file, written to disk at the size the bytes really are', async () => {
     const assets = [
       { filename: 'P01_encrage.png', kind: 'encrage', type: 'dessin', currentVersion: 3, mediaId: 'm1', chapter: { number: 2 }, pageLinks: [{ page: { title: 'Le quai' } }] },
       { filename: '../../decor.png', kind: 'ressource', type: 'dessin', currentVersion: 1, mediaId: 'm3', chapter: null, pageLinks: [] },
@@ -209,9 +223,7 @@ describe('buildProjectExport', () => {
     const { deps: d } = deps({ asset: { findFirst: jest.fn(), findMany: jest.fn().mockResolvedValue(assets) } });
     const file = await buildProjectExport(d, { format: 'project-archive', projectId: 'proj-1', chapterId: null });
     expect(file).toMatchObject({ contentType: 'application/zip', downloadName: 'lame-de-fond-sources.zip' });
-    const bytes = await collect(file.body);
-    expect(bytes.length).toBe((file.body as { length: number }).length);
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await JSZip.loadAsync(await collect(file.body), { checkCRC32: true });
     expect(Object.keys(zip.files).sort()).toEqual(['fichiers/.._.._decor.png', 'fichiers/P01_encrage.png', 'projet.json']);
     const manifest = JSON.parse(await zip.file('projet.json')!.async('string'));
     expect(manifest).toMatchObject({

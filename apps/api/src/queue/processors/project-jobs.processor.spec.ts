@@ -1,3 +1,6 @@
+import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { ProjectJobsProcessor } from './project-jobs.processor';
 import * as builder from '../../projects/project-export';
 
@@ -31,8 +34,8 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     build.mockResolvedValue(file);
     const { proc, prisma, media } = setup();
     await proc.process({ jobId: 'job-1' }, bull(0));
-    expect(build).toHaveBeenCalledWith(expect.anything(), { format: 'chapter-pdf', projectId: 'proj-1', chapterId: 'c2' });
-    expect(media.createPrivateFile).toHaveBeenCalledWith('acc-me', file.body, file);
+    expect(build).toHaveBeenCalledWith(expect.anything(), { format: 'chapter-pdf', projectId: 'proj-1', chapterId: 'c2' }, expect.any(String));
+    expect(media.createPrivateFile).toHaveBeenCalledWith('acc-me', file.body, file, 'job-1'); // tagged with its job (orphan sweep)
     expect(prisma.projectJob.update).toHaveBeenCalledWith({ where: { id: 'job-1' }, data: { status: 'ready', mediaId: 'm-1', readyAt: expect.any(Date), error: null } });
   });
 
@@ -50,6 +53,25 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
       message: 'Maya Chen a dupliqué le projet : vous êtes membre de « Lame de fond (copie) ».',
     });
     expect(build).not.toHaveBeenCalled();
+  });
+
+  it('builds in a temp folder of its own and removes it, success or failure', async () => {
+    let dir = '';
+    build.mockImplementation(async (_d: unknown, _j: unknown, d: string) => {
+      dir = d;
+      await writeFile(join(d, 'planches.pdf'), '%PDF');
+      return { body: { path: join(d, 'planches.pdf') }, contentType: 'application/pdf', ext: 'pdf', downloadName: 'x.pdf' };
+    });
+    const ok = setup();
+    await ok.proc.process({ jobId: 'job-1' }, bull(0));
+    expect(dir).toContain('ep-job-');
+    expect(existsSync(dir)).toBe(false);
+    build.mockImplementation(async (_d: unknown, _j: unknown, d: string) => {
+      dir = d;
+      throw new builder.ExportRefused('non');
+    });
+    await setup().proc.process({ jobId: 'job-1' }, bull(0));
+    expect(existsSync(dir)).toBe(false);
   });
 
   it('is idempotent: a ready or missing job is left alone', async () => {

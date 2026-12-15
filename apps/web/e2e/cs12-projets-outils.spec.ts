@@ -9,6 +9,7 @@
  * timestamp so reruns never collide. The worker runs from playwright.config's webServer.
  * Split-test convention: run this spec + the auth/nav smoke only.
  */
+import { readFileSync } from 'node:fs';
 import { test, expect, type Page } from '@playwright/test';
 import { plancheFile } from './fixtures/png';
 
@@ -67,12 +68,20 @@ test.describe.serial('CS-12 Projets: search, filters, Importer, Dupliquer, Expor
     await expect(page).toHaveURL(/\/projet\/import-/, { timeout: 60_000 });
   });
 
-  test('« Exporter le projet » downloads its sources archive', async ({ page }) => {
+  test('« Exporter le projet » downloads a sound sources archive of the UPLOADED (re-encoded) images', async ({ page }) => {
     await page.goto(`/projets?q=${encodeURIComponent(imported)}`);
     await page.getByRole('button', { name: `Actions pour ${imported}` }).click();
     const download = page.waitForEvent('download', { timeout: 60_000 });
     await page.getByRole('menuitem', { name: 'Exporter le projet' }).click();
-    expect((await download).suggestedFilename()).toMatch(/^import-.*-sources\.zip$/);
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/^import-.*-sources\.zip$/);
+    // The uploads were EXIF-stripped on finalize (their stored size differs from the upload's): the archive must
+    // still be whole. End-of-central-directory: projet.json + the two planches, and the directory where it says.
+    const zip = readFileSync((await file.path())!);
+    const end = zip.subarray(zip.length - 22);
+    expect(end.readUInt32LE(0)).toBe(0x06054b50);
+    expect(end.readUInt16LE(10)).toBe(3);
+    expect(zip.readUInt32LE(end.readUInt32LE(16))).toBe(0x02014b50);
   });
 
   test('« Dupliquer » builds a copy of the project and lists it', async ({ page }) => {
