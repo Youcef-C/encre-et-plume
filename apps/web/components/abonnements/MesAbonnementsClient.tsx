@@ -23,6 +23,7 @@ import { formatPublishedDate as longDate } from '../../lib/illustration';
 import { DialogShell as Dialog, errText, footerBtn } from '../appels/modalShell';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import { TierOption } from '../soutien/TierCard';
+import WithdrawalWaiver from '../soutien/WithdrawalWaiver';
 import Parts from '../Parts';
 import '../revenus/revenus.css';
 
@@ -331,6 +332,9 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
   const [error, setError] = useState<string | null>(null);
   // Bumped when the server says the amount moved since the preview: the preview is fetched again.
   const [revision, setRevision] = useState(0);
+  // MR-7 (L221-28 13°): an upgrade charged at once opens its perks at once: the same waiver as subscribing.
+  const [waived, setWaived] = useState(false);
+  const charges = preview?.when === 'now' && preview.amountDueCents > 0;
   const until = sub.currentPeriodEnd ? longDate(sub.currentPeriodEnd) : '';
 
   useEffect(() => {
@@ -378,6 +382,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
         prorationDate: preview.prorationDate,
         expectedAmountCents: preview.amountDueCents,
         expectedPriceCents: preview.tier.priceCents,
+        ...(charges && { withdrawalWaiver: true as const }),
       });
       if (res.confirmUrl) {
         setRedirecting(true);
@@ -411,7 +416,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={{ ...footerBtn, minHeight: 44 }}>
             Annuler
           </button>
-          <button type="button" onClick={() => void confirm()} disabled={pending || !preview} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
+          <button type="button" onClick={() => void confirm()} disabled={pending || !preview || (charges && !waived)} className="ep-btn-primary" style={{ ...footerBtn, minHeight: 44 }}>
             {cta}
           </button>
         </>
@@ -450,6 +455,7 @@ function ChangeTierDialog({ sub, onClose, onDone }: { sub: MySubscriptionItem; o
               : `Le passage prévu est annulé : vous gardez le palier ${sub.tier.name}, ${euros(sub.tier.priceCents)} par mois.`}
         </p>
       )}
+      {charges && <WithdrawalWaiver checked={waived} onChange={setWaived} />}
       {redirecting && (
         <p role="status" style={{ ...note, color: 'var(--ink)', fontWeight: 700 }}>
           Votre banque demande une confirmation du paiement : redirection vers sa page…

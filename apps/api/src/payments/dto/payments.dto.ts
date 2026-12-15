@@ -32,6 +32,9 @@ import {
   type SupportScope,
 } from '@encre-et-plume/shared';
 
+/** MR-7 (C. conso L221-28 13°): the express request for immediate access and the waiver of withdrawal. COUNSEL REVIEW. */
+export const WAIVER_MESSAGE = "Cochez la case : vous demandez l'accès immédiat et renoncez à votre droit de rétractation.";
+
 // MR-1: shape validation at the trust boundary (global ValidationPipe, whitelist). Ownership, scope
 // membership and the « one popular tier » rule are the services' job.
 
@@ -131,7 +134,7 @@ export class CreateSubscriptionDto {
    * MR-7 fix round 1 (C. conso L221-28 13°, counsel review): the subscription opens premium chapters and perks at once,
    * so the right of withdrawal is lost only with the supporter's express request and waiver, given here.
    */
-  @Equals(true, { message: "Cochez la case : vous demandez l'accès immédiat et renoncez à votre droit de rétractation." })
+  @Equals(true, { message: WAIVER_MESSAGE })
   withdrawalWaiver!: true;
 }
 
@@ -266,6 +269,11 @@ export class ChangeSubscriptionTierDto {
   @IsInt(CHECK_AMOUNT)
   @Min(0, CHECK_AMOUNT)
   expectedPriceCents!: number;
+
+  /** MR-7: an upgrade charged at once asks for the waiver too (required by the service then). COUNSEL REVIEW. */
+  @IsOptional()
+  @Equals(true, { message: WAIVER_MESSAGE })
+  withdrawalWaiver?: true;
 }
 
 /** GET /subscriptions/:id/tier-change */

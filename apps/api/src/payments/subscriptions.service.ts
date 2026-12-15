@@ -23,6 +23,7 @@ import type {
   TierChangePreview,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { WAIVER_MESSAGE } from './dto/payments.dto';
 import { RedisService } from '../redis/redis.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { BlocksService } from '../blocks/blocks.service';
@@ -233,6 +234,12 @@ export class SubscriptionsService {
         throw new ConflictException('Le montant affiché a expiré : vérifiez-le à nouveau.');
       }
       if (plan.tier.priceCents !== req.expectedPriceCents) throw new ConflictException(STALE);
+      // MR-7 (C. conso L221-28 13°): an upgrade charged at once opens its perks at once: the same express request and
+      // waiver as subscribing, recorded with its time before anything is charged. A downgrade charges nothing now.
+      if (plan.kind === 'upgrade' && req.expectedAmountCents > 0) {
+        if (req.withdrawalWaiver !== true) throw new BadRequestException(WAIVER_MESSAGE);
+        await this.prisma.subscription.updateMany({ where: { id }, data: { withdrawalWaivedAt: new Date() } });
+      }
       const input = this.input(sub, plan, plan.kind === 'upgrade' ? req.prorationDate : now);
       // The amount, recomputed by the provider at the same instant, must be the one shown.
       const { amountDueCents } =

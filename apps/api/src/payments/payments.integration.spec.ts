@@ -252,6 +252,8 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     prorationDate: p.prorationDate,
     expectedAmountCents: p.amountDueCents,
     expectedPriceCents: p.tier.priceCents,
+    // MR-7: an upgrade charged at once comes with the waiver of withdrawal (the supporter ticks it in the dialog).
+    ...(p.amountDueCents > 0 && { withdrawalWaiver: true as const }),
   });
   // The API's own action-log writes (a stand-in); the worker's go to the real table, in the event's transaction.
   const apiLog = { record: jest.fn().mockResolvedValue(undefined) };
@@ -296,6 +298,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     const preview = await service().previewTierChange(ids.fan, ids.sub, atelier.id);
     expect(preview.when).toBe('now');
     const { subscription, confirmUrl } = await service().changeTier(ids.fan, ids.sub, seen(preview));
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).withdrawalWaivedAt).toEqual(expect.any(Date)); // its waiver, timestamped
     expect(confirmUrl).toBeNull();
     expect(subscription.tier.id).toBe(atelier.id);
     await processor.process({ eventId: lastEnqueued() }, {} as never);

@@ -79,6 +79,7 @@ test.describe('MR-4 subscriptions management', () => {
     await change.getByRole('button', { name: /^Mécène, 12 € \/ mois/ }).click();
     // The price is stated BEFORE commitment, and the button names the payment obligation.
     await expect(change.getByText(/pour la période en cours, prélevés maintenant/)).toBeVisible();
+    await change.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }).check(); // MR-7 fix round 2: the upgrade's waiver
     await change.getByRole('button', { name: /^Payer [\d,]+ € et changer de palier$/ }).click();
     await expect(change).toBeHidden();
     await expect(row.getByText('12 € / mois')).toBeVisible();

@@ -273,6 +273,8 @@ export interface ChangeSubscriptionTierRequest {
   prorationDate: number;
   expectedAmountCents: number;
   expectedPriceCents: number;
+  /** MR-7: an upgrade charged at once gives immediate access: the same waiver as subscribing (L221-28 13°), ticked. */
+  withdrawalWaiver?: true;
 }
 
 export interface ChangeSubscriptionTierResponse {
