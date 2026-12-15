@@ -266,7 +266,7 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: Eve
   // that a lost or racing provider cancel let through. Nobody is there to receive it, or to use it: the subscription
   // stops at once (the refunded period gives no access), the payment is refunded in full (the refund job also cancels
   // it at the provider), the payer is told. Recorded, so the receipt and the refund are in its history.
-  if (paymentId && (sub.supporter.deletedAt || (await scopeClosed(tx, sub.scope, sub.scopeId)))) {
+  if (paymentId && (await chargedAfterClosing(tx, sub.supporter.deletedAt, sub.scope, sub.scopeId, earnedAt))) {
     const now = new Date();
     await tx.subscription.update({
       where: { id: sub.id },
@@ -323,13 +323,29 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: Eve
   ];
 }
 
-/** MR-7 × F-14: nobody is left to receive money paid to this scope: an erased creator's page, a work with no live member. */
-async function scopeClosed(tx: Tx, scope: string, scopeId: string): Promise<boolean> {
+/**
+ * MR-7 × F-14: when the scope closed (nobody left to receive money paid to it), or null while it is open: an erased
+ * creator's page (its deletion time); a work with no live member (the last credit's retirement or its account's erasure;
+ * a work with no credit at all, long closed). Fix round 1: a charge is refunded only if it was MADE after that time (a
+ * renewal charged before an erasure but applied later is the creator's).
+ */
+async function closedAt(tx: Tx, scope: string, scopeId: string): Promise<Date | null> {
   if (scope === 'profile') {
     const owner = await tx.account.findUnique({ where: { id: scopeId }, select: { deletedAt: true } });
-    return !owner || !!owner.deletedAt;
+    return owner ? owner.deletedAt : new Date(0);
   }
-  return (await tx.workCreator.count({ where: { workId: scopeId, retiredAt: null, account: { deletedAt: null } } })) === 0;
+  const [w] = await tx.$queryRaw<{ open: boolean | null; closedAt: Date | null }[]>`
+    SELECT bool_or(wc."retiredAt" IS NULL AND a."deletedAt" IS NULL) AS open, max(COALESCE(wc."retiredAt", a."deletedAt")) AS "closedAt"
+    FROM "WorkCreator" wc JOIN "Account" a ON a.id = wc."accountId"
+    WHERE wc."workId" = ${scopeId}::uuid`;
+  return w?.open ? null : (w?.closedAt ?? new Date(0));
+}
+
+/** The charge was made after its payer was erased, or after its page or work closed: nobody is there to receive it. */
+async function chargedAfterClosing(tx: Tx, payerDeletedAt: Date | null, scope: string, scopeId: string, chargedAt: Date): Promise<boolean> {
+  if (payerDeletedAt && payerDeletedAt <= chargedAt) return true;
+  const closed = await closedAt(tx, scope, scopeId);
+  return !!closed && closed <= chargedAt;
 }
 
 interface PaymentRecord {
@@ -574,7 +590,7 @@ async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice[
     at: earnedAt,
   });
   // MR-7 × F-14: a gift to a page or work nobody is left to receive (or from an erased donor): refunded in full.
-  if (donation.donor.deletedAt || (await scopeClosed(tx, donation.scope, donation.scopeId))) {
+  if (await chargedAfterClosing(tx, donation.donor.deletedAt, donation.scope, donation.scopeId, earnedAt)) {
     const refund = await openRefund(tx, paymentId, { reason: 'closed' });
     return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];
   }

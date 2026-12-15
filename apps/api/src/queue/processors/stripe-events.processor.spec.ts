@@ -102,7 +102,8 @@ function makeDb(payload: unknown) {
     $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) => {
       const q = sql.join('');
       // The receipt / credit-note counters' UPDATE … RETURNING; a refund's claim (its row locked, still pending).
-      return Promise.resolve(q.includes('ReceiptCounter') ? [{ value: 42 }] : q.includes('FROM "Refund"') ? [{ status: 'pending' }] : []);
+      // A work's closure (MR-7): open (a live member) unless a test says otherwise.
+      return Promise.resolve(q.includes('ReceiptCounter') ? [{ value: 42 }] : q.includes('FROM "Refund"') ? [{ status: 'pending' }] : q.includes('bool_or') ? [{ open: true, closedAt: null }] : []);
     }),
     $executeRaw: jest.fn().mockResolvedValue(1),
     paymentEvent: {
@@ -764,7 +765,10 @@ describe('StripeEventsProcessor', () => {
       e.data.object.parent.subscription_details.metadata = { subscriptionId: ID, tierId: 'tier-3' };
       const { tx, prisma } = makeDb(e);
       const order: string[] = [];
-      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => (order.push(sql.join('?')), sql.join('').includes('ReceiptCounter') ? [{ value: 1 }] : []));
+      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => {
+        order.push(sql.join('?'));
+        return sql.join('').includes('ReceiptCounter') ? [{ value: 1 }] : sql.join('').includes('bool_or') ? [{ open: true }] : [];
+      });
       tx.subscription.findUnique.mockImplementation(async () => (order.push('read'), { ...SUB, id: ID }));
       await run(prisma, 'evt_l');
       expect(order[0]).toMatch(/SELECT id FROM "Subscription" WHERE id = \?::uuid FOR UPDATE/);
@@ -921,10 +925,14 @@ describe('StripeEventsProcessor', () => {
 
     it('F-14: a first payment for a work nobody is left on is refunded in full: the subscription stops with no access, no new-supporter notice', async () => {
       const { tx, prisma } = mr7Db(invoicePaid());
-      tx.workCreator.count.mockResolvedValue(0);
+      // The last member left a day before the charge.
+      tx.$queryRaw.mockImplementation((sql: TemplateStringsArray) => {
+        const q = sql.join('');
+        return Promise.resolve(q.includes('ReceiptCounter') ? [{ value: 42 }] : q.includes('bool_or') ? [{ open: false, closedAt: new Date((1_765_000_000 - 86_400) * 1000) }] : []);
+      });
       tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 1200, refundedCents: 0 });
       await runMr7(prisma);
-      expect(tx.workCreator.count).toHaveBeenCalledWith({ where: { workId: 'work-1', retiredAt: null, account: { deletedAt: null } } });
+      expect(tx.$queryRaw.mock.calls.some(([sql]: [TemplateStringsArray]) => sql.join('').includes('bool_or'))).toBe(true);
       const update = tx.subscription.update.mock.calls[0][0];
       expect(update.data.status).toBe('cancelled');
       expect(update.data.currentPeriodEnd).toEqual(update.data.cancelledAt); // access ends at once
@@ -943,7 +951,7 @@ describe('StripeEventsProcessor', () => {
 
     it('F-14: a first payment by an erased payer (in its checkouts\' expiry window) is refunded too, the payer told nothing', async () => {
       const { tx, prisma } = mr7Db(invoicePaid());
-      tx.subscription.findUnique.mockResolvedValue({ ...SUB, supporter: { displayName: 'Utilisateur supprimé', deletedAt: new Date() } });
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, supporter: { displayName: 'Utilisateur supprimé', deletedAt: new Date((1_765_000_000 - 60) * 1000) } });
       tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 1200, refundedCents: 0 });
       (prisma as unknown as { payment: { findUnique: jest.Mock } }).payment.findUnique.mockResolvedValue({
         kind: 'subscription', scope: 'project', scopeId: 'work-1', amountCents: 1200, payerId: 'acc-fan', payer: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() },
@@ -958,7 +966,7 @@ describe('StripeEventsProcessor', () => {
     it('F-14: a donation to an erased creator\'s page is refunded in full, the creator never notified', async () => {
       const { tx, prisma } = mr7Db(donationPaid());
       tx.donation.findUnique.mockResolvedValue({ ...DONATION, scope: 'profile', scopeId: 'acc-gone' });
-      tx.account.findUnique.mockResolvedValue({ deletedAt: new Date() });
+      tx.account.findUnique.mockResolvedValue({ deletedAt: new Date((1_765_000_000 - 60) * 1000) });
       tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 2000, refundedCents: 0 });
       await runMr7(prisma, 'evt_d1');
       expect(tx.payment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'donation', refId: 'don-1', paymentIntentRef: 'pi_1', providerRef: 'pi_1' }), select: { id: true } });

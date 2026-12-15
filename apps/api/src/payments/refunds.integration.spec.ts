@@ -376,16 +376,16 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     await prisma.payment.deleteMany({ where: { refId: { in: subs } } });
     await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs } } });
     await prisma.subscription.deleteMany({ where: { id: { in: subs } } });
-    await prisma.supportTier.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2].filter(Boolean) } } });
-    await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2].filter(Boolean) } } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2, ids.Y].filter(Boolean) } } });
+    await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2, ids.Y].filter(Boolean) } } });
     await prisma.workCreator.deleteMany({ where: { workId: ids.W2 } });
     await prisma.work.deleteMany({ where: { id: ids.W2 } });
-    await prisma.account.deleteMany({ where: { id: ids.X } });
+    await prisma.account.deleteMany({ where: { id: { in: [ids.X, ids.Y].filter(Boolean) } } });
   });
 
   it('an erased creator\'s page: the subscription stops with no access, the payment is refunded (its subscription ended at the provider), the tombstone keeps nothing', async () => {
     if (!dbAvailable) return;
-    ids.X = (await prisma.account.create({ data: { displayName: 'Utilisateur supprimé', email: `mr7-x-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-x-${tag}`, deletedAt: new Date() } })).id;
+    ids.X = (await prisma.account.create({ data: { displayName: 'Utilisateur supprimé', email: `mr7-x-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-x-${tag}`, deletedAt: ago(1) } })).id;
     const sub = await pending('profile', ids.X);
     const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, firstInvoice('x', sub) as never));
     expect(notices).toEqual([{ kind: 'closed_refund', refundId: expect.any(String), paymentId: expect.any(String) }]);
@@ -406,7 +406,7 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     if (!dbAvailable) return;
     const w2 = await prisma.work.create({ data: { slug: `mr7-w2-${tag}`, title: 'Collection retirée MR7', genre: 'Seinen' } });
     ids.W2 = w2.id;
-    await prisma.workCreator.create({ data: { workId: w2.id, accountId: ids.A, role: 'dessinateur', sharePct: 0, retiredAt: new Date() } });
+    await prisma.workCreator.create({ data: { workId: w2.id, accountId: ids.A, role: 'dessinateur', sharePct: 0, retiredAt: ago(1) } });
     await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: w2.id, version: 1, shares: [{ accountId: ids.A, pct: 100 }], createdAt: ago(20) } });
     const sub = await pending('project', w2.id);
     const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, firstInvoice('w2', sub) as never));
@@ -433,6 +433,22 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     const row = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
     expect(row).toMatchObject({ status: 'cancelled', startedAt }); // its history kept
     expect(row.currentPeriodEnd!.getTime()).toBeLessThanOrEqual(Date.now()); // the refunded month gives no access
+  });
+
+  it('MR-7 fix round 1: a charge made BEFORE the page closed, applied after (queue lag, re-drive), is not refunded: the creator earned it', async () => {
+    if (!dbAvailable) return;
+    const y = await prisma.account.create({ data: { displayName: 'MR7 late', email: `mr7-y-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-y-${tag}`, deletedAt: new Date() } });
+    ids.Y = y.id;
+    const tier = await prisma.supportTier.create({ data: { scope: 'profile', scopeId: y.id, name: 'Lecture', priceCents: 400 } });
+    const sub = await prisma.subscription.create({ data: { supporterId: ids.F, scope: 'profile', scopeId: y.id, tierId: tier.id, status: 'pending' } });
+    const charged = Math.floor(Date.now() / 1000) - 3600; // an hour before the erasure
+    const ev = {
+      id: `evt_mr7_${tag}_late`, type: 'invoice.paid', created: charged,
+      data: { object: { id: `in_mr7_late_${tag}`, amount_paid: 400, currency: 'eur', parent: { subscription_details: { subscription: `sub_sim_late_${tag}`, metadata: { subscriptionId: sub.id, tierId: tier.id } } }, lines: { data: [{ period: { end: charged + 30 * 86_400 } }] } } },
+    };
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, ev as never));
+    expect(notices.map((n) => n.kind)).not.toContain('closed_refund');
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('active');
   });
 
   it('a page with someone to receive it is untouched: active, a receipt, no refund', async () => {
