@@ -14,11 +14,13 @@ import { QueueService } from '../queue.service';
 import { EmailService } from '../../email/email.service';
 import { purgeAnonymousTickets, resendPendingReplies } from '../../support/support-sweeps';
 import { purgeDeletedProjects } from '../../projects/project-purge';
+import { purgeExpiredProjectJobs, purgeOrphanJobMedia } from '../../projects/project-jobs.service';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
 import { publishDueArticles } from '../../news/articles-admin.service';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
+import { ACTIVITY_DIGEST_JOB, sendActivityDigestPage, type ActivityDigestJob } from '../../notifications/activity-digest';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -113,6 +115,12 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       await resendPendingReplies(this.prisma, this.email);
       return;
     }
+    if (job?.name === ACTIVITY_DIGEST_JOB) {
+      // F-16: one page of the weekly digest (a full page queues the next). Same loud wiring check as above.
+      if (!this.email || !this.redis) throw new Error('activity-digest: EmailService is not wired into MaintenanceProcessor (or Redis)');
+      await sendActivityDigestPage(this.prisma, this.email, this.queueService, this.redis, data as ActivityDigestJob);
+      return;
+    }
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
       await this.reannounceContestClosures();
@@ -143,6 +151,8 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'action-log-client', run: () => this.sweepActionLogClient() }, // AD-10 retention
       { name: 'message-oversight-reads', run: () => this.purgeOversightReads() }, // AD-11 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
+      { name: 'project-jobs', run: () => purgeExpiredProjectJobs(this.prisma, this.media) }, // CS-9 5F exports past their TTL
+      { name: 'project-job-orphans', run: () => purgeOrphanJobMedia(this.prisma, this.media) }, // CS-9: files no job holds
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),

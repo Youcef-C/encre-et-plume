@@ -7,10 +7,11 @@ import { CardCollabController } from './card-collab.controller';
 import { AssetsController, AssetRootController } from './assets.controller';
 import { ChapterScenarioController, ScenarioDocumentsController } from './scenario-documents.controller';
 import { CorrectionsController, CorrectionsPagesController } from './corrections.controller';
-import { GroupMembersController, MembersController } from './members.controller';
+import { GroupMembersController, GroupProposalLocationController, MembersController } from './members.controller';
 import { RightsController, RightsLocationController } from './rights.controller';
 import { ChaptersController, ProjectChaptersController } from './chapters.controller';
 import { NovelChaptersController } from './novel-chapters.controller';
+import { ProjectJobsController } from './project-jobs.controller';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
 import { CardCollabService } from './card-collab.service';
@@ -23,6 +24,8 @@ import { ChaptersService } from './chapters.service';
 import { NovelChaptersService } from './novel-chapters.service';
 import { ProjectChatService } from './project-chat.service';
 import { ProjectDeletionService } from './project-deletion.service';
+import { ProjectJobsService } from './project-jobs.service';
+import { ProjectImportService } from './project-import.service';
 import { EditorGateway } from './editor.gateway';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -35,6 +38,7 @@ import { InvitationsModule } from '../invitations/invitations.module';
 import { CallsModule } from '../calls/calls.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { MessagingModule } from '../messaging/messaging.module';
+import { BlocksModule } from '../blocks/blocks.module';
 
 /**
  * CS-1 seam: authenticated GET /projects/mine — the sender's projects for MC-3's invite picker.
@@ -54,9 +58,10 @@ import { MessagingModule } from '../messaging/messaging.module';
     CallsModule, // CS-1 "Appel à projets" seed (MC-4)
     NotificationsModule, // CS-2 stage→corrections notify (F-5)
     MessagingModule, // CS-8: the Discussion tab DELEGATES to MC-9's MessagesService (no chat backend of its own)
+    BlocksModule, // MC-10: correction reply threads and their notifications honour blocks
   ],
-  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController],
-  providers: [ProjectsService, ProjectChatService, ProjectDeletionService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
+  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, GroupProposalLocationController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController, ProjectJobsController],
+  providers: [ProjectsService, ProjectChatService, ProjectDeletionService, ProjectJobsService, ProjectImportService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
   exports: [ProjectsService, MembersService],
 })
 export class ProjectsModule {}

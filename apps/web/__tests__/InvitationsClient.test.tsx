@@ -30,6 +30,7 @@ const now = new Date().toISOString();
 function inv(over: Partial<InvitationDto>): InvitationDto {
   return {
     id: 'i1',
+    kind: 'direct',
     from: { userId: 'u1', name: 'Camille Roux', slug: 'camille', avatarUrl: null, role: 'scenariste' },
     to: { userId: 'me', name: 'Moi', slug: 'moi', avatarUrl: null, role: 'dessinateur' },
     project: { id: 'p1', title: 'Lames de Brume', meta: 'Manga · Seinen · en cours', cover: null },
@@ -180,5 +181,50 @@ describe('InvitationsClient', () => {
     vi.mocked(api.listInvitations).mockRejectedValue(new Error('boom'));
     render(<InvitationsClient />);
     expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+
+  // MC-3 Mode B: a join request has no recipient; the leaders decide it, every one of them.
+  const joinReq = inv({
+    id: 'join-1',
+    kind: 'join',
+    to: null,
+    from: { userId: 'u9', name: 'Inès Roche', slug: 'ines', avatarUrl: null, role: 'dessinateur' },
+    decision: { needed: 2, accepted: 0, viewerAnswer: null },
+  });
+
+  it('a received join request reads as a request to join the project, with the leaders\' count', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([joinReq]));
+    render(<InvitationsClient />);
+    expect(await screen.findByText('Inès Roche')).toBeInTheDocument();
+    expect(screen.getByText('demande à rejoindre « Lames de Brume »')).toBeInTheDocument();
+    expect(screen.getByText('0 accord sur 2 : chaque responsable doit accepter')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Accepter' })).toBeInTheDocument();
+  });
+
+  it('after my acceptance the request waits for the other leaders: no buttons, my answer shown', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([joinReq]));
+    vi.mocked(api.respondInvitation).mockResolvedValue({ ...joinReq, decision: { needed: 2, accepted: 1, viewerAnswer: 'accepted' } });
+    render(<InvitationsClient />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Accepter' }));
+    expect(api.respondInvitation).toHaveBeenCalledWith('join-1', 'accepted');
+    expect(await screen.findByText('Vous avez accepté. 1 accord sur 2 : chaque responsable doit accepter')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accepter' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('listitem')).getByText('En attente')).toBeInTheDocument();
+  });
+
+  it('an expired join request reads « Expirée », with no answer to give', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([{ ...joinReq, status: 'expired', decision: undefined }]));
+    render(<InvitationsClient />);
+    expect(await screen.findByText('Expirée')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accepter' })).not.toBeInTheDocument();
+  });
+
+  it('a sent join request names the project, never a recipient', async () => {
+    vi.mocked(api.listInvitations).mockResolvedValue(resp([{ ...joinReq, from: { userId: 'me', name: 'Moi', slug: 'moi', avatarUrl: null, role: 'dessinateur' } }]));
+    render(<InvitationsClient />);
+    await screen.findByText('Moi');
+    await userEvent.click(screen.getByRole('button', { name: 'Envoyées' }));
+    expect(await screen.findByText('Votre demande pour rejoindre « Lames de Brume »')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Accepter' })).not.toBeInTheDocument();
   });
 });

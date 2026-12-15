@@ -10,6 +10,8 @@ import { ScenarioDocumentsService } from './scenario-documents.service';
 import { CorrectionsService } from './corrections.service';
 import { ChaptersService } from './chapters.service';
 import { ProjectChatService } from './project-chat.service';
+import { ProjectImportService } from './project-import.service';
+import { ProjectJobsService } from './project-jobs.service';
 
 describe('ProjectsModule DI wiring (no circular-require holes)', () => {
   it('ScenarioDocumentsService constructor paramtypes have no undefined entry', () => {
@@ -38,5 +40,14 @@ describe('ProjectsModule DI wiring (no circular-require holes)', () => {
     const params = Reflect.getMetadata('design:paramtypes', ProjectChatService) as unknown[];
     expect(params).toBeDefined();
     expect(params).not.toContain(undefined);
+  });
+
+  // CS-12 « Importer » / CS-9 exports: the import service reaches projects, chapters, pages and assets.
+  it('ProjectImportService and ProjectJobsService constructor paramtypes have no undefined entry', () => {
+    for (const svc of [ProjectImportService, ProjectJobsService]) {
+      const params = Reflect.getMetadata('design:paramtypes', svc) as unknown[];
+      expect(params).toBeDefined();
+      expect(params).not.toContain(undefined);
+    }
   });
 });

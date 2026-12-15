@@ -27,7 +27,7 @@ import ContestClient from '../components/concours/ContestClient';
 const contest = (over: Partial<ContestDetail> = {}): ContestDetail => ({
   id: 'c1', title: 'Prix du jeune mangaka 2026', description: 'Un prix.', theme: 'Ombre et lumière',
   deadline: new Date(Date.now() + 30 * 86_400_000).toISOString(), entryCount: 2, status: 'active',
-  rules: null, prizes: ['Contrat'], publicVoting: true, resultsPublished: false, myEntryId: null, isJuror: false, ...over,
+  rules: null, prizes: ['Contrat'], publicVoting: true, resultsPublished: false, myEntryId: null, isJuror: false, presentedBy: null, ...over,
 });
 const entry = (over: Partial<ContestEntryItem> = {}): ContestEntryItem => ({
   id: 'e1', participant: { id: 'p1', name: 'Mei', slug: 'mei', avatar: null },
@@ -62,6 +62,12 @@ describe('ContestClient', () => {
     expect(await screen.findByRole('heading', { level: 1, name: /Prix du jeune mangaka/ })).toBeInTheDocument();
     expect(screen.getAllByText(/Clôture dans 30 j/).length).toBeGreaterThan(0);
     expect(screen.getByText(/2 participations reçues/)).toBeInTheDocument();
+  });
+
+  it('PE-6: names who presents the contest (a house, or Encre & Plume for the platform)', async () => {
+    vi.mocked(api.getContest).mockResolvedValue(contest({ presentedBy: 'Maison Tsubaki' }));
+    render(<ContestClient id="c1" />);
+    expect(await screen.findByText('Présenté par Maison Tsubaki')).toBeInTheDocument();
   });
 
   it('asks a visitor to sign in instead of showing the form', async () => {

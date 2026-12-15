@@ -108,7 +108,8 @@ describe('GoalsService writes', () => {
     prisma.fundingGoal.findFirst.mockResolvedValue(row('g2', 1));
     tx.fundingGoal.findMany.mockResolvedValue([{ id: 'g1' }, { id: 'g2' }, { id: 'g3' }]);
     await service.update('acc-owner', 'g2', { title: ' Nouveau ', targetCents: 50000, order: 0 });
-    expect(tx.fundingGoal.update).toHaveBeenCalledWith({ where: { id: 'g2' }, data: { title: 'Nouveau', targetCents: 50000 } });
+    // A new target is a new milestone: it is announced again once reached.
+    expect(tx.fundingGoal.update).toHaveBeenCalledWith({ where: { id: 'g2' }, data: { title: 'Nouveau', targetCents: 50000, reachedAt: null } });
     expect(tx.fundingGoal.update).toHaveBeenCalledWith({ where: { id: 'g2' }, data: { order: 0 } });
     expect(tx.fundingGoal.update).toHaveBeenCalledWith({ where: { id: 'g1' }, data: { order: 1 } });
     await expect(service.update('intrus', 'g2', { title: 'x' })).rejects.toBeInstanceOf(ForbiddenException);

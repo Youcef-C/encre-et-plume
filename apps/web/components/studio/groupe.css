@@ -154,6 +154,8 @@
   margin-bottom: 12px;
 }
 .ep-groupe-activity { padding: 16px; }
+/* CS-10 « Modification en attente » (5D aside). */
+.ep-groupe-pending { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .ep-groupe-aside-title {
   font-size: 10px;
   letter-spacing: 0.16em;

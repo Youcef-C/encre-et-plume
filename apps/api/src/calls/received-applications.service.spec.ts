@@ -108,6 +108,7 @@ describe('ReceivedApplicationsService.decide', () => {
   let notifications: { create: jest.Mock };
   let connections: { ensureConnected: jest.Mock };
   let calls: { closeIfFilled: jest.Mock; reopenIfSeatFreed: jest.Mock };
+  let email: { sendToAccount: jest.Mock };
 
   const ROW = (o: Partial<Record<string, unknown>> = {}) => ({
     id: 'app-1',
@@ -141,12 +142,36 @@ describe('ReceivedApplicationsService.decide', () => {
     notifications = { create: jest.fn().mockResolvedValue(null) };
     connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
     calls = { closeIfFilled: jest.fn().mockResolvedValue(false), reopenIfSeatFreed: jest.fn() };
+    email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
     service = new ReceivedApplicationsService(
       prisma as unknown as PrismaService,
       notifications as unknown as NotificationsService,
       connections as unknown as ConnectionsService,
       calls as unknown as CallsService,
+      email as never,
     );
+  });
+
+  it('F-16: the applicant is e-mailed the answer (accepted or not retained), keyed by the application', async () => {
+    await service.decide('acc-owner', 'app-1', 'accepted');
+    expect(email.sendToAccount).toHaveBeenCalledWith(
+      'application_answered',
+      'usr-lea',
+      { callTitle: 'Polar nocturne', decision: 'accepted', url: 'http://localhost:3000/mes-candidatures' },
+      { idempotencyKey: 'application-answered-app-1' },
+    );
+    prisma.application.findUnique.mockResolvedValue(ROW({ id: 'app-2' }));
+    await service.decide('acc-owner', 'app-2', 'rejected');
+    expect(email.sendToAccount).toHaveBeenLastCalledWith('application_answered', 'usr-lea', expect.objectContaining({ decision: 'rejected' }), { idempotencyKey: 'application-answered-app-2' });
+  });
+
+  it('F-16: a refused decision (409, erased account) sends nothing; an e-mail failure never fails the decision', async () => {
+    prisma.application.findUnique.mockResolvedValue(ROW({ status: 'accepted' }));
+    await expect(service.decide('acc-owner', 'app-1', 'rejected')).rejects.toThrow(ConflictException);
+    expect(email.sendToAccount).not.toHaveBeenCalled();
+    prisma.application.findUnique.mockResolvedValue(ROW());
+    email.sendToAccount.mockRejectedValue(new Error('redis down'));
+    await expect(service.decide('acc-owner', 'app-1', 'rejected')).resolves.toMatchObject({ status: 'rejected' });
   });
 
   it('404s an unknown application', async () => {

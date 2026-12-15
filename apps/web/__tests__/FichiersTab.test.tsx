@@ -35,6 +35,7 @@ vi.mock('../lib/api', () => ({
   setAssetActiveVersion: vi.fn().mockResolvedValue({}),
   getMediaSignedUrl: vi.fn(),
   createProjectAsset: vi.fn().mockResolvedValue({}),
+  createProjectAssetFromUrl: vi.fn().mockResolvedValue({}),
   addAssetVersion: vi.fn().mockResolvedValue({}),
   requestUpload: vi.fn().mockResolvedValue({ mediaId: 'm9', uploadUrl: 'https://s3/put' }),
   finalizeMedia: vi.fn().mockResolvedValue({ id: 'm9', status: 'ready' }),
@@ -223,6 +224,28 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
       await waitFor(() =>
         expect(api.createProjectAsset).toHaveBeenLastCalledWith('lame-de-fond', { mediaId: 'm9', filename: 'trames.png', kind: 'ressource' }),
       );
+    });
+
+    it('CS-3 « Depuis un lien »: imports a URL into the same destination, nothing uploaded', async () => {
+      const dialog = await openImport();
+      await userEvent.click(within(dialog).getByRole('radio', { name: 'Références' }));
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Depuis un lien' }), 'https://exemple.fr/decor.png');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
+      await waitFor(() =>
+        expect(api.createProjectAssetFromUrl).toHaveBeenCalledWith('lame-de-fond', { url: 'https://exemple.fr/decor.png', kind: 'references', chapterId: 'c2' }),
+      );
+      expect(api.requestUpload).not.toHaveBeenCalled();
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Importer des fichiers' })).not.toBeInTheDocument());
+    });
+
+    it('CS-3 « Depuis un lien »: a refused link stays in the dialog with the server message', async () => {
+      vi.mocked(api.createProjectAssetFromUrl).mockRejectedValueOnce({ statusCode: 400, message: 'Format non pris en charge', error: 'Bad Request' });
+      const dialog = await openImport();
+      await userEvent.click(within(dialog).getByRole('radio', { name: 'Ressource' }));
+      await userEvent.type(within(dialog).getByRole('textbox', { name: 'Depuis un lien' }), 'https://exemple.fr/archive.zip');
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Importer 1 fichier' }));
+      expect(await within(dialog).findByRole('alert')).toHaveTextContent('Format non pris en charge');
+      expect(within(dialog).getByRole('textbox', { name: 'Depuis un lien' })).toHaveValue('https://exemple.fr/archive.zip');
     });
 
     it('rejects an unsupported file inline before any upload', async () => {

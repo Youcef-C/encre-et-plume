@@ -8,7 +8,7 @@ import UsersAdmin from '../components/admin/UsersAdmin';
 import AdminNav from '../components/admin/AdminNav';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
-const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn(), banUser: vi.fn(), unbanUser: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn() }));
+const api = vi.hoisted(() => ({ getAdminUsers: vi.fn(), changeUserRole: vi.fn(), banUser: vi.fn(), unbanUser: vi.fn(), getAdminReportCounts: vi.fn(), getAdminEditorAccountCounts: vi.fn(), getAdminContestCounts: vi.fn() }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
@@ -36,6 +36,7 @@ beforeEach(() => {
   api.unbanUser.mockReset().mockResolvedValue(undefined);
   api.getAdminReportCounts.mockReset().mockResolvedValue({ a_traiter: 3, en_cours: 0, resolu: 0 });
   api.getAdminEditorAccountCounts.mockReset().mockResolvedValue({ pending: 2 });
+  api.getAdminContestCounts.mockReset().mockResolvedValue({ pending: 1 });
 });
 
 const navAs = (role: UserRole) =>
@@ -55,9 +56,14 @@ describe('AdminNav', () => {
     expect(await screen.findByRole('link', { name: 'Signalements 3 à traiter' })).toBeInTheDocument();
   });
 
+  it('AD-9: the Concours tab counts the contests waiting for approval, for every staff member', async () => {
+    navAs('maintainer');
+    expect(await screen.findByRole('link', { name: 'Concours 1 à traiter' })).toBeInTheDocument();
+  });
+
   it('maintainer only sees the moderation sections', async () => {
     navAs('maintainer');
-    await screen.findByText('à traiter');
+    await screen.findAllByText('à traiter');
     expect(screen.getByRole('link', { name: /Signalements/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Utilisateurs' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: "Files d'attente" })).not.toBeInTheDocument();

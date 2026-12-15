@@ -209,6 +209,8 @@ describe('deleteSoleProjects (F-14 erasure, through the CS-16 path)', () => {
     it.each([
       ['a published chapter', [{ id: 'w1', coverImage: null, chapters: [{ status: 'published', announcedAt: null, coverImage: null }] }]],
       ['an announced chapter', [{ id: 'w1', coverImage: null, chapters: [{ status: 'draft', announcedAt: new Date(), coverImage: null }] }]],
+      // PUB-1: unpublished since (the Work lost its publishedAt), but it was public once.
+      ['a chapter that was once online', [{ id: 'w1', coverImage: null, chapters: [{ status: 'draft', announcedAt: null, firstPublishedAt: new Date('2026-11-01'), coverImage: null }] }]],
     ])('never touches a Work with %s', async (_n, rows) => {
       prisma.work.findMany.mockResolvedValue(rows);
       await deleteSoleProjects(prisma, media as never, deletion as never, 'acc');

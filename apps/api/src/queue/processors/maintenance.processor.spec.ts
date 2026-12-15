@@ -4,6 +4,7 @@
  */
 import type { Job } from 'bullmq';
 import { MaintenanceProcessor, SUPPORT_REPLY_SWEEP_JOB } from './maintenance.processor';
+import { ACTIVITY_DIGEST_JOB } from '../../notifications/activity-digest';
 import { SWEEP_PAGE, SWEEP_RUN_CAP } from '../../maintenance/sweep';
 import * as Y from 'yjs';
 
@@ -24,12 +25,14 @@ function makePrisma() {
     event: tokenModel(), // F-23 B14
     userActionLog: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), deleteMany: jest.fn() }, // AD-10 retention
     project: tokenModel(), // CS-16 purge scan
+    projectJob: tokenModel(), // CS-9 5F exports past their TTL
     supportTicket: tokenModel(), // AD-14 retention
     supportTicketEvent: tokenModel(), // AD-14 pending replies
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
     article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
     chapter: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, // CS-11 held releases
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+    $queryRaw: jest.fn().mockResolvedValue([]), // CS-9 orphan job files
   };
   return prisma;
 }
@@ -64,6 +67,13 @@ describe('MaintenanceProcessor (F-25)', () => {
     await p.process({}, { name: 'contest-results-sweep' } as Job);
     expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ id: { gt: 'ch-9' } });
     expect(redis.del).toHaveBeenCalledWith('cs11:unhold-cursor');
+  });
+
+  it('CS-9 · the nightly gc expires the project exports past their TTL', async () => {
+    await processor.process({}, { name: 'gc' } as Job);
+    const where = prisma.projectJob.findMany.mock.calls[0][0].where;
+    expect(Date.now() - where.createdAt.lt.getTime()).toBeGreaterThanOrEqual(7 * DAY - 1000);
+    expect((prisma.$queryRaw.mock.calls.map((c: unknown[]) => (c[0] as string[]).join('?')) as string[]).some((q) => q.includes(`variants ? 'projectJob'`))).toBe(true);
   });
 
   it('targets the maintenance queue', () => {
@@ -132,6 +142,16 @@ describe('MaintenanceProcessor (F-25)', () => {
     await processor.process({}, {} as Job);
     expect(prisma.supportTicketEvent.findMany).not.toHaveBeenCalled();
     expect(prisma.supportTicket.findMany).toHaveBeenCalled();
+  });
+
+  it('F-16 · the weekly digest job runs one digest page through EmailService, never inside the nightly gc', async () => {
+    const email = { send: jest.fn().mockResolvedValue(undefined) };
+    const redis = { zrangeByLexAfter: jest.fn().mockResolvedValue([]), hgetall: jest.fn() };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never, redis as never, email as never);
+    (prisma as unknown as { notification: { groupBy: jest.Mock } }).notification.groupBy = jest.fn().mockResolvedValue([]);
+    await p.process({}, { name: ACTIVITY_DIGEST_JOB } as Job);
+    expect((prisma as unknown as { notification: { groupBy: jest.Mock } }).notification.groupBy).toHaveBeenCalledTimes(1);
+    await expect(processor.process({}, { name: ACTIVITY_DIGEST_JOB } as Job)).rejects.toThrow(/EmailService is not wired/);
   });
 
   it('AD-14 · without EmailService the support-reply job rejects (a wiring gap is visible, not a silent skip)', async () => {

@@ -45,3 +45,19 @@ export interface CreateReviewRequest {
 export interface CreateReviewResponse extends ReviewAggregates {
   review: ReviewDto;
 }
+
+/** F-3 / PUB-3: one of a person's published reviews, on their profile « Avis » tab. */
+export interface ProfileReviewItem {
+  id: string;
+  work: { slug: string; title: string };
+  storyRating: number;
+  artRating: number;
+  text: string;
+  createdAt: string;
+}
+
+/** GET /profiles/:slug/reviews?cursor= (newest first, REVIEWS_PAGE_SIZE per page). */
+export interface ProfileReviewsResponse {
+  items: ProfileReviewItem[];
+  nextCursor: string | null;
+}

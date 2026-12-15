@@ -56,8 +56,11 @@ enum NotifType {
   donation // MR-3: someone sent you a one-off donation
   contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
   article_review // AD-8: an admin approved or refused your contest article
+  contest_review // AD-9: the staff approved or refused your contest
   sanction // AD-13: a sanction or an appeal decision on your account
   payout // MR-6: the bank refused one of your payouts
+  report_outcome // AD-2: the decision on a report you filed (the decision only, never the sanction)
+  message_removed // MC-10 × AD-5: the editorial staff removed one of your messages (motif + how to contest)
   payment // MR-7: a refund of one of your payments (decision, or refunded)
 }
 
@@ -143,6 +146,7 @@ model Account {
   birthdate                  DateTime?                   @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
   bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
+  unsubscribeKey             String?                     @unique // F-16: opaque e-mail unsubscribe key (keyed hash of the id, never the id), looked up by the one-click link
   sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
   sanctionsIssued            Sanction[]                @relation("SanctionActor")
   sanctionsLifted            Sanction[]                @relation("SanctionLifter")
@@ -163,6 +167,7 @@ model Account {
   emailChangeTokens          EmailChangeToken[] // F-18: pending email-change requests
   workCredits                WorkCreator[] // DR-3: works this account is credited on
   releaseFollows             ReleaseFollow[] // DR-15
+  workPreferences            WorkPreference[] // DR-3 / DR-4
   favorites                  Favorite[] // DR-4: favorited works (reads only; DR-9 owns the toggle write)
   readingProgress            ReadingProgress[] // DR-4: per-chapter reading position (feeds DR-8)
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
@@ -171,6 +176,7 @@ model Account {
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
@@ -186,6 +192,7 @@ model Account {
   projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
   invitationsReceived        Invitation[]                @relation("InvitationsReceived") // MC-3: collab invites received
+  invitationDecisions        InvitationDecision[] // MC-3 Mode B: answers to join requests
   applications               Application[] // MC-5: call applications this account submitted
   connectionsSent            Connection[]                @relation("ConnectionsSent") // MC-8: requests this account initiated
   following                  Follow[]                    @relation("Following") // PUB-4: creators this account follows
@@ -213,11 +220,16 @@ model Account {
   scenarioComments           ScenarioComment[]           @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
   corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
   correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
+  correctionReplies          CorrectionReply[]           @relation("CorrectionReplyAuthor") // Studio 1D: replies under a correction
+  chapterDecoupages          ChapterDecoupage[]          @relation("ChapterDecoupageAuthor") // Studio 1B: cuts this account applied
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
   relayActs                  RelayEvent[]                @relation("RelayActor")
   relayReceived              RelayEvent[]                @relation("RelayTo")
   groupEventsActed           GroupEvent[]                @relation("GroupEventActor")
   groupEventsAbout           GroupEvent[]                @relation("GroupEventSubject")
+  groupProposalsMade         GroupProposal[]             @relation("GroupProposalProposer") // CS-10
+  groupProposalsAbout        GroupProposal[]             @relation("GroupProposalSubject") // CS-10
+  groupProposalConsents      GroupProposalConsent[] // CS-10
   roleChangesAbout           RoleChangeAudit[]           @relation("RoleAuditUser") // AD-1
   roleChangesMade            RoleChangeAudit[]           @relation("RoleAuditActor") // AD-1
   reportsMade                Report[]                    @relation("ReportsMade") // PUB-6
@@ -247,6 +259,7 @@ model Account {
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
   @@index([bannedAt]) // AD-6: status filter of the admin user list
+  projectJobs ProjectJob[] // CS-9 / CS-12: the exports and duplicates this account asked for
 }
 
 // ── F-10 Media model ──────────────────────────────────────────────────────────
@@ -266,6 +279,7 @@ model Media {
   visibility  MediaVisibility @default(public)
   createdAt   DateTime        @default(now())
   dataExport  DataExport? // F-14: back-relation (one archive per export)
+  projectJob  ProjectJob? // CS-9 5F: the export file this media holds
 
   @@index([ownerId])
   @@index([status, createdAt])
@@ -378,6 +392,7 @@ model Notification {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([sourceUserId])
   @@index([createdAt]) // F-25: nightly read-notification retention sweep
+  // PUB-1: partial index ("refId") WHERE type = 'release' lives in the migration (Prisma cannot express it)
 }
 
 // ── MC-3: Collaboration invitations + CS-1 project seam ───────────────────────
@@ -386,6 +401,7 @@ enum InvitationStatus {
   pending
   accepted
   declined
+  expired // MC-3 Mode B: a join request past its `expiresAt`
 }
 
 // CS-1 seam: minimal project shell so MC-3's picker + ownership validation work.
@@ -429,30 +445,43 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  groupProposals      GroupProposal[] // CS-10
   // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
   // active list and every lookup; restorable by a leader until the grace window ends, then the
   // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
   deletedAt           DateTime?
   deletedById         String?        @db.Uuid
   deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  jobs                ProjectJob[]   @relation("ProjectJobs") // CS-9 exports / CS-12 duplicates of this project
+  jobResults          ProjectJob[]   @relation("ProjectJobResults") // CS-12: the duplicate job that made this project
 
   @@index([ownerId])
   @@index([deletedById])
   @@index([deletedAt]) // the purge sweep's « past the window » scan
 }
 
+// MC-3 Mode B: a `join` request asks to join a project's team. It has no single recipient (`toUserId` null, CHECK in
+// SQL): the whole team is told, and every leader decides (InvitationDecision). Direct rows always name `toUserId`.
+enum InvitationKind {
+  direct
+  join
+}
+
 model Invitation {
-  id          String           @id @default(uuid(7)) @db.Uuid
-  fromUserId  String           @db.Uuid
-  fromUser    Account          @relation("InvitationsSent", fields: [fromUserId], references: [id])
-  toUserId    String           @db.Uuid
-  toUser      Account          @relation("InvitationsReceived", fields: [toUserId], references: [id])
-  projectId   String?          @db.Uuid
-  project     Project?         @relation(fields: [projectId], references: [id])
-  message     String           @default("")
-  status      InvitationStatus @default(pending)
-  createdAt   DateTime         @default(now())
+  id          String               @id @default(uuid(7)) @db.Uuid
+  kind        InvitationKind       @default(direct)
+  fromUserId  String               @db.Uuid
+  fromUser    Account              @relation("InvitationsSent", fields: [fromUserId], references: [id])
+  toUserId    String?              @db.Uuid // null for a `join` request (the team decides, not one person)
+  toUser      Account?             @relation("InvitationsReceived", fields: [toUserId], references: [id])
+  projectId   String?              @db.Uuid // always set for a `join` request
+  project     Project?             @relation(fields: [projectId], references: [id])
+  message     String               @default("")
+  status      InvitationStatus     @default(pending)
+  createdAt   DateTime             @default(now())
   respondedAt DateTime?
+  expiresAt   DateTime? // `join` only: a pending request past it is closed as expired (10 days, like a proposal)
+  decisions   InvitationDecision[] // `join`: one row per leader who answered
 
   @@index([fromUserId, status])
   @@index([toUserId, status])
@@ -460,6 +489,22 @@ model Invitation {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([projectId])
+  // + partial unique index (migration SQL): one PENDING join request per (fromUserId, projectId).
+}
+
+// MC-3 × CS-10: a leader's answer to a join request. The request is accepted once EVERY current leader (owner,
+// leaders, co-leaders) accepted; any one declining closes it. Append-only.
+model InvitationDecision {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  invitationId String           @db.Uuid
+  invitation   Invitation       @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  accountId    String           @db.Uuid
+  account      Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision     InvitationStatus // accepted | declined (CHECK in SQL)
+  createdAt    DateTime         @default(now())
+
+  @@unique([invitationId, accountId])
+  @@index([accountId])
 }
 
 // ── MC-8: Contacts & connexions ───────────────────────────────────────────────
@@ -569,6 +614,11 @@ model Message {
   editedAt       DateTime? // MC-15: non-null ⇒ the bubble shows « modifié »
   likes          MessageLike[]
   shareRef       Json? // PUB-5: { targetType, targetId } of a DM-shared work/illustration/chapter
+  // MC-10 × AD-5: removed by the editorial staff from a report. Never a hard delete: participants read the
+  // tombstone (no body, no file), staff still read the original through AD-11; a restore clears both.
+  removedAt       DateTime?
+  removalReportId String?   @db.Uuid
+  removalReport   Report?   @relation("MessageRemovals", fields: [removalReportId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
   @@index([replyToId])
@@ -576,6 +626,7 @@ model Message {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([senderId])
+  @@index([removalReportId]) // FK
 }
 
 /// MC-15 — one like per person per message: the composite PK makes a double like unrepresentable
@@ -720,6 +771,7 @@ model Work {
   creators       WorkCreator[]
   planches       Planche[]
   groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
+  groupProposals GroupProposal[] // CS-10: split / leadership proposals, keyed on the work like the history
   rightsAgreements RightsAgreement[] // CS-11: the group's rights base, keyed on the work like the group history
   contracts      ContractProposal[] // CS-11: publisher contracts that bind this title
   fundingGoals   FundingGoal[]
@@ -727,6 +779,7 @@ model Work {
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
   releaseFollows  ReleaseFollow[] // DR-15
+  preferences     WorkPreference[] // DR-3 / DR-4
   favoritedBy     Favorite[] // DR-4 reads this list; DR-9 owns the toggle write + favoriteCount increment
   readingProgress ReadingProgress[]
 
@@ -766,6 +819,8 @@ model Chapter {
   // Consequence in the reader: a cover never pairs into a 2-page spread, it stands alone.
   hasCover    Boolean       @default(true)
   publishAt   DateTime      @default(now()) // future + status=scheduled → "Sorties programmées"
+  firstPublishedAt DateTime? // PUB-1: the first go-live, NEVER cleared: a chapter once online is a record (never hard-deleted)
+  onlineAt    DateTime? // PUB-1: the real go-live of the current publication (a rights-held release: when it went out); the 24 h unpublish lock
   createdAt   DateTime      @default(now())
   // DB pass 2026-08-02: `plancheCount` was DROPPED. It had no writer anywhere in apps/api, so it kept
   // whatever the seed put there while planches were added/removed underneath. Both readers now derive
@@ -799,6 +854,8 @@ model Chapter {
   targetChars     Int               @default(5000)
   assets          Asset[]           @relation("ChapterAssets") // 5A chapter-scoped files
   boardCards      Page[]            @relation("ChapterBoardCards") // CS-2 kanban cards attached to this chapter (distinct from `pages` above)
+  projectJobs     ProjectJob[] // CS-9 5F: the chapter exports
+  decoupages      ChapterDecoupage[] // Studio 1B « Découper »: the cuts applied, by idempotency key
   readingProgress ReadingProgress[]
 
   // CS-7 B5: chapter numbers are unique per project. `Project.workId` is 1:1, so work-scoped
@@ -887,6 +944,29 @@ model ReleaseFollow {
   @@index([workId])
 }
 
+enum ReadingDirection {
+  ltr
+  rtl
+}
+
+// DR-3: one reader's own settings for one work. `hidden` = « Masquer cette série » (dropped from that person's
+// discovery lists, never from the work page, search, Ma liste or history). DR-4: `readingDirection` = the reader's
+// « Sens de lecture » for this work (null = the format default).
+model WorkPreference {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  hidden    Boolean  @default(false)
+  readingDirection ReadingDirection?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([accountId, workId]) // also serves the per-account lookup (accountId first)
+  @@index([workId]) // FK
+}
+
 model ReadingProgress {
   id        String   @id @default(uuid(7)) @db.Uuid
   accountId String   @db.Uuid
@@ -955,6 +1035,7 @@ model FundingGoal {
   currentCents Int      @default(0)
   targetCents  Int // monthly target, EUR cents
   order        Int      @default(0)
+  reachedAt    DateTime? // MR-2: set once when the goal crossed 100 % (the announcement's claim); a new target clears it
 
   @@index([workId, order])
   @@index([accountId, order])
@@ -1139,6 +1220,9 @@ model Contest {
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
   closedAnnouncedAt  DateTime? // AD-9: set once the entrants were told the contest closed; the */10 sweep re-queues a closure never announced
   resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
+  submittedAt        DateTime? // AD-9: an editor asked the staff to approve it (pending while publishedAt is null)
+  rejectionReason    String? // AD-9: the staff's reason when they refused it (back to draft)
+  branding           String? // PE-6: « présenté par » the editor's verified house (snapshot); null = none (platform: Encre & Plume)
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
   contentTypes       String[]            @default([])
@@ -1159,6 +1243,7 @@ model Contest {
 
   @@index([active])
   @@index([organizerId])
+  @@index([submittedAt]) // AD-9: the staff's approval queue
 }
 
 // PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
@@ -1334,8 +1419,11 @@ model EditorPick {
   blurb     String // "« Encre Blanche » repéré par une maison partenaire"
   order     Int      @default(0)
   createdAt DateTime @default(now())
+  editorId  String?  @db.Uuid // PE-1: the editor whose vitrine this slot is (order 0..2); null = a platform pick
+  editor    Account? @relation("EditorVitrine", fields: [editorId], references: [id], onDelete: Cascade)
 
   @@index([order])
+  @@index([editorId, order])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
@@ -1675,6 +1763,9 @@ model ScenarioDocument {
   // "draft has unsaved edits" test. NULL on rows written before the column existed: those keep the
   // old updatedAt-vs-version-createdAt comparison (grace window included) — see hasUnsavedScenario.
   versionedAt DateTime?
+  // CS-12 « Dupliquer »: who wrote in this draft (every write path appends its author once). Empty on documents
+  // written before it existed: unknown, so never taken for one person's alone.
+  contributorIds String[] @default([]) @db.Uuid
   updates     ScenarioUpdate[]
   comments    ScenarioComment[]
 }
@@ -1765,6 +1856,7 @@ model Correction {
   // path) cascades this correction. Legacy scenario corrections keep commentId = null (no comment).
   commentId           String?          @unique @db.Uuid
   comment             ScenarioComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  replies             CorrectionReply[] // Studio 1D « Répondre »: the thread under the correction
   createdAt           DateTime         @default(now())
 
   @@index([pageId, type, status, createdAt])
@@ -1774,6 +1866,37 @@ model Correction {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([authorId])
   @@index([resolvedById])
+}
+
+/// Studio 1D « Répondre » (owner 2026-12-15): a reply in the thread under a correction. Member-written,
+/// kept with the project (deleted with its correction, cascaded from the page or the project).
+model CorrectionReply {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  correctionId String     @db.Uuid
+  correction   Correction @relation(fields: [correctionId], references: [id], onDelete: Cascade)
+  authorId     String     @db.Uuid
+  author       Account    @relation("CorrectionReplyAuthor", fields: [authorId], references: [id])
+  text         String
+  createdAt    DateTime   @default(now())
+
+  @@index([correctionId, createdAt]) // the thread, oldest first; also the FK's index
+  @@index([authorId])
+}
+
+/// Studio 1B « Découper depuis le scénario du chapitre »: one applied cut, keyed by the client's
+/// idempotency key, so a repeated POST returns the first result instead of cutting the chapter twice.
+model ChapterDecoupage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  chapterId String   @db.Uuid
+  chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  key       String   @db.Uuid
+  authorId  String   @db.Uuid
+  author    Account  @relation("ChapterDecoupageAuthor", fields: [authorId], references: [id])
+  created   Int // planches the cut added
+  createdAt DateTime @default(now())
+
+  @@unique([chapterId, key]) // the replay lookup; also the chapterId FK's index
+  @@index([authorId])
 }
 
 // ── F-23 Audience measurement (cookieless, consent-exempt) ────────────────────
@@ -1844,8 +1967,8 @@ model RelayEvent {
 // ── Group history — the append-only record of every consequential membership change ──
 // CLAUDE.md « nothing consequential is unilateral or silent »: a removal, a departure, a role /
 // leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
-// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
-// here: the accepted Invitation (status + respondedAt) already records them.
+// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. A join (`joined`, since
+// MC-3 Mode B) too; older joins are read from the accepted Invitation (status + respondedAt).
 model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
   // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
@@ -1868,6 +1991,53 @@ model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its 
   @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
+}
+
+// CS-10 « nothing consequential is unilateral »: a change that takes from someone waits for their consent.
+//  - split: a new revenue split; applies once every member whose share it REDUCES accepted (at once when it reduces
+//    nobody but the proposer), any refusal closes it; applying appends a RevenueSplit version (`appliedVersion`).
+//  - demote / revoke: a leader or co-leader, with their own consent OR every other leader's.
+// `expiresAt` is set only when it waited for consent; a pending row past it reads as expired. Never deleted.
+// + partial unique indexes (migration SQL): one pending split per work, one pending leadership proposal per subject.
+model GroupProposal {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  projectId      String?                @db.Uuid
+  project        Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId         String                 @db.Uuid // the durable key, like GroupEvent (CS-16: outlives a project purge)
+  work           Work                   @relation(fields: [workId], references: [id], onDelete: Cascade)
+  kind           String // 'split' | 'demote' | 'revoke' (CHECK in SQL)
+  proposerId     String?                @db.Uuid
+  proposer       Account?               @relation("GroupProposalProposer", fields: [proposerId], references: [id], onDelete: SetNull)
+  subjectId      String?                @db.Uuid // demote / revoke: the leader concerned
+  subject        Account?               @relation("GroupProposalSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  toGroupRole    String? // demote: 'coleader' | 'member'
+  before         Json? // split: the split in force when proposed, [{ accountId, pct }] over the current members
+  shares         Json? // split: the proposed split, same shape
+  baseVersion    Int? // split: the RevenueSplit version in force when proposed
+  appliedVersion Int? // split: the version it became
+  status         String                 @default("pending") // pending | applied | refused | expired | cancelled | withdrawn
+  createdAt      DateTime               @default(now())
+  expiresAt      DateTime? // null = applied at once (it needed nobody's consent)
+  decidedAt      DateTime?
+  consents       GroupProposalConsent[]
+
+  @@index([workId, createdAt])
+  @@index([projectId])
+  @@index([proposerId])
+  @@index([subjectId])
+}
+
+model GroupProposalConsent {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  proposalId String        @db.Uuid
+  proposal   GroupProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  accountId  String        @db.Uuid
+  account    Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision   String // 'accept' | 'refuse' (CHECK in SQL)
+  createdAt  DateTime      @default(now())
+
+  @@unique([proposalId, accountId])
+  @@index([accountId])
 }
 
 // ── MR-1: support tiers, subscriptions, the payments seam, the earnings ledger ──
@@ -2271,6 +2441,7 @@ enum ReportTargetType {
   comment
   profile
   review
+  message // MC-10: a private message (staff read it through AD-11 oversight)
 }
 
 enum ReportReason {
@@ -2311,6 +2482,7 @@ model Report {
   actions           ReportAction[]
   moderationActions ModerationAction[]
   sanctions         Sanction[] // AD-6
+  removedMessages   Message[]          @relation("MessageRemovals") // MC-10
   // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
 
   @@index([status, createdAt]) // AD-2: open reports, newest first
@@ -2338,7 +2510,7 @@ model ReportAction { // AD-10: mirrored into UserActionLog by a trigger (keep it
 // AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
 model ModerationAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id            String    @id @default(uuid(7)) @db.Uuid
-  targetType    String // comment | review | work | illustration
+  targetType    String // comment | review | work | illustration | message
   targetId      String    @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
   action        String // hide | unhide | delete
   note          String? // AD-4: the motif of a work or illustration revoke, sent to its creators
@@ -2639,4 +2811,40 @@ model UserActionLog {
   createdAt  DateTime @default(now())
 
   @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
+}
+
+// CS-9 / 5F « Exporter », CS-12 « Dupliquer » and « Importer »: a background job on a project (one export file,
+// a duplicate, the cards of an import), run by the `project-jobs` queue and polled by the person who asked (GET /project-jobs/:id).
+// `format`: PROJECT_EXPORT_FORMATS, 'duplicate' or 'import'. `status`: pending | ready | failed. An export's file is
+// a private Media owned by the requester (signed download); exports expire after PROJECT_EXPORT_TTL_DAYS.
+model ProjectJob {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  projectId       String    @db.Uuid
+  project         Project   @relation("ProjectJobs", fields: [projectId], references: [id], onDelete: Cascade)
+  chapterId       String?   @db.Uuid
+  chapter         Chapter?  @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  requestedById   String    @db.Uuid
+  requestedBy     Account   @relation(fields: [requestedById], references: [id])
+  format          String
+  status          String    @default("pending")
+  mediaId         String?   @unique @db.Uuid
+  media           Media?    @relation(fields: [mediaId], references: [id], onDelete: SetNull)
+  resultProjectId String?   @db.Uuid
+  resultProject   Project?  @relation("ProjectJobResults", fields: [resultProjectId], references: [id], onDelete: SetNull)
+  error           String?
+  note            String? // a finished job's caveat for its person (e.g. the shared scenario not copied)
+  // CS-12 « Importer »: the uploaded planches, in order ({ files: [{ mediaId, filename }] }), and the client's key.
+  input           Json?
+  idempotencyKey  String?
+  createdAt       DateTime  @default(now())
+  heartbeatAt     DateTime? // set by the worker when it starts the job, then every few minutes (staleness)
+  readyAt         DateTime?
+
+  @@unique([requestedById, idempotencyKey]) // a retried import returns its job (NULL keys never collide)
+  @@index([projectId])
+  @@index([chapterId])
+  @@index([requestedById, status]) // the per-person « jobs in flight » cap
+  // + partial unique index (migration SQL): one PENDING job per (requestedById, projectId, chapterId, format).
+  @@index([resultProjectId])
+  @@index([createdAt]) // the expiry sweep
 }

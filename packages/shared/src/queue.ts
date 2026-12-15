@@ -13,6 +13,7 @@ export const QUEUE_NAMES = [
   'calls',           // MC-4: auto-close an "Appels à projets" call at its deadline
   'analytics',       // DR-13: nightly trending recompute; F-23/AD-7 hang off the same cron
   'maintenance',     // F-25: nightly retention sweeps
+  'project-jobs',    // CS-9 5F exports + CS-12 « Dupliquer »: built off the request path
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -61,6 +62,11 @@ export type EmailTemplate = EmailTemplateKey;
 /** Payload for the `email` queue. Rendered + delivered by EmailProcessor. */
 export interface EmailJob {
   to: string;
+  /**
+   * F-16: the account it is addressed to (always set for an opt-out e-mail). The processor reads THIS account again
+   * at send time: its current address, its state, its preferences, its unsubscribe token.
+   */
+  accountId?: string;
   template: EmailTemplateKey;
   /** Template params (stringy wire payload; EmailService.send() takes typed data). */
   params: Record<string, string>;

@@ -33,6 +33,7 @@ export * from './chapters.js';
 export * from './manuscript.js';
 export * from './group.js';
 export * from './assets.js';
+export * from './project-jobs.js';
 export * from './editor.js';
 export * from './corrections.js';
 export * from './textdiff.js';

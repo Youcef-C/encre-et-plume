@@ -29,6 +29,8 @@ import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
 import ChapterSheet from './ChapterSheet';
 import DeleteProject from './DeleteProject';
+import ReviewsSection from '../oeuvre/ReviewsSection';
+import { useSession } from '../../lib/session';
 import {
   CHAPTER_RESUME_MIN,
   CoverColumn,
@@ -92,6 +94,7 @@ function toComplete(ws: ProjectWorkspaceResponse, chapter: WorkspaceChapter | nu
 function WorkSheet() {
   const aside = usePanelSize('infos-aside', 274, 200, 460); // the right column, resizable from 1100px
   const { slug, workspace: ws, setWorkspace, chapter } = useStudioProject();
+  const { account } = useSession();
   const readOnly = !ws.viewer.canWrite;
   const wsRef = useRef(ws);
   useEffect(() => {
@@ -400,6 +403,18 @@ function WorkSheet() {
             </ul>
             <div style={hintText}>L&apos;ordre vient de la page Groupe. Les invitées en attente n&apos;apparaissent pas.</div>
           </div>
+
+          {/* CS-2 « Retours du lectorat » (owner 2026-12-15; induced deviation, 5C draws none): the Œuvre
+              page's « Avis du lectorat », with the AD-5 moderation the work's creators hold. Reviews only
+              exist on an online work (Work.publishedAt: a chapter published or scheduled). */}
+          {ws.workId && ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled') && (
+            <div className="ep-infos-section" style={{ borderTop: '1px solid var(--line)', paddingTop: 18 }}>
+              <ReviewsSection
+                work={{ id: ws.workId, reviews: [], ratingAvg: 0, ratingStoryAvg: 0, ratingArtAvg: 0, reviewCount: 0, team: ws.members.map((m) => ({ id: m.accountId })) }}
+                account={account}
+              />
+            </div>
+          )}
         </div>
 
         <aside className="ep-infos-aside" aria-label="Publication de l'œuvre" style={{ '--infos-aside': `${aside.size}px` } as React.CSSProperties}>
@@ -440,6 +455,22 @@ function WorkSheet() {
                 Publier le {chapterChipLabel(chapter)}
               </Link>
             )}
+          </div>
+
+          {/* CS-2 « Demandes de collaboration » (MC-3 Mode B): not drawn in 5C, it has no other home (induced). Who may ask
+              to join is a leadership call, like the visibility above (server-enforced). */}
+          <div style={asideCard}>
+            <div style={asideHead}>Demandes de collaboration</div>
+            <OnBrandCheckbox
+              label="Accepter les demandes pour rejoindre le projet"
+              checked={ws.collabOpen}
+              disabled={!ws.viewer.canManage}
+              onChange={(e) => void saveNow({ collabOpen: e.target.checked })}
+            />
+            <div style={hintText}>
+              Depuis la page de l&apos;œuvre, une personne peut demander à rejoindre le groupe. Toute l&apos;équipe est prévenue et
+              chaque responsable doit accepter.
+            </div>
           </div>
 
           <div style={asideCard}>

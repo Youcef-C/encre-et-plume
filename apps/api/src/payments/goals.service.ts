@@ -54,10 +54,11 @@ export class GoalsService {
 
   async update(accountId: string, id: string, dto: UpdateFundingGoalRequest): Promise<FundingGoalsResponse> {
     const { goal, scope, scopeId, target } = await this.owned(accountId, id);
-    const data: { title?: string; description?: string; targetCents?: number } = {};
+    const data: { title?: string; description?: string; targetCents?: number; reachedAt?: null } = {};
     if (dto.title !== undefined) data.title = cleanTitle(dto.title);
     if (dto.description !== undefined) data.description = dto.description.trim();
-    if (dto.targetCents !== undefined) data.targetCents = dto.targetCents;
+    // A new target is a new milestone: re-armed, it is announced again once reached (MR-2 announceReachedGoals).
+    if (dto.targetCents !== undefined && dto.targetCents !== goal.targetCents) Object.assign(data, { targetCents: dto.targetCents, reachedAt: null });
 
     await this.prisma.$transaction(async (tx) => {
       if (Object.keys(data).length > 0) await tx.fundingGoal.update({ where: { id: goal.id }, data });

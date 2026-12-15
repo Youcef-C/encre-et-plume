@@ -24,7 +24,7 @@ async function asEditor(page: Page) {
   );
 }
 
-test('launches a contest as a draft, then publishes it', async ({ page }) => {
+test('launches a contest as a draft, then submits it for the staff\'s approval (AD-9)', async ({ page }) => {
   await asEditor(page);
   let created: Record<string, unknown> | null = null;
   await page.route(`${API}/editeur/contests`, (route) => {
@@ -37,7 +37,7 @@ test('launches a contest as a draft, then publishes it', async ({ page }) => {
   await page.route(`${API}/editeur/contests/${CONTEST.id}`, (route) => route.fulfill({ json: CONTEST }));
   await page.route(`${API}/editeur/contests/${CONTEST.id}/entries**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route(`${API}/editeur/contests/${CONTEST.id}/publish`, (route) =>
-    route.fulfill({ json: { ...CONTEST, state: 'live', publishedAt: new Date().toISOString() } }),
+    route.fulfill({ json: { ...CONTEST, state: 'pending', submittedAt: new Date().toISOString() } }),
   );
 
   await page.goto('/espace-editeur/concours');
@@ -52,6 +52,48 @@ test('launches a contest as a draft, then publishes it', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Prix du jeune mangaka' })).toBeVisible();
   expect(created).toMatchObject({ title: 'Prix du jeune mangaka', prizes: ['1re place : une rencontre éditoriale'] });
   await expect(page.getByText("Aucune participation pour l'instant.")).toBeVisible();
-  await page.getByRole('button', { name: 'Publier le concours' }).click();
-  await expect(page.getByText('En cours')).toBeVisible();
+  await page.getByRole('button', { name: "Soumettre à l'approbation" }).click();
+  await expect(page.getByText(/En attente d'approbation/)).toBeVisible();
+});
+
+test('the brief carries the house banner, an existing announcement article and the jury (PE-6)', async ({ page }) => {
+  await asEditor(page);
+  let created: Record<string, unknown> | null = null;
+  const jurors: string[] = [];
+  await page.route(`${API}/editeur/contests`, (route) => {
+    if (route.request().method() === 'POST') {
+      created = route.request().postDataJSON();
+      return route.fulfill({ json: CONTEST });
+    }
+    return route.fulfill({ json: { items: [], nextCursor: null } });
+  });
+  await page.route(`${API}/admin/articles?**`, (route) =>
+    route.fulfill({ json: { items: [{ id: 'a1a1a1a1-1111-4111-8111-111111111111', title: 'Le prix est lancé', category: 'concours', status: 'pending_review', rejected: false, author: { id: 'e1', displayName: 'Kana' }, contest: null, publishedAt: null, scheduledAt: null, updatedAt: new Date().toISOString() }], nextCursor: null } }),
+  );
+  await page.route(`${API}/people/search?**`, (route) => route.fulfill({ json: { items: [{ userId: 'b2b2b2b2-2222-4222-8222-222222222222', slug: 'mina', name: 'Mina Sato', avatarUrl: null, role: null, location: null, connectionState: 'none' }] } }));
+  await page.route(`${API}/contests/${CONTEST.id}/reviewers`, (route) => {
+    jurors.push((route.request().postDataJSON() as { accountId: string }).accountId);
+    return route.fulfill({ status: 204, body: '' });
+  });
+  await page.route(`${API}/editeur/contests/${CONTEST.id}`, (route) => route.fulfill({ json: CONTEST }));
+  await page.route(`${API}/editeur/contests/${CONTEST.id}/entries**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
+
+  await page.goto('/espace-editeur/concours');
+  await page.getByRole('button', { name: 'Lancer un concours' }).click();
+  await page.getByLabel('Titre').fill('Prix du jeune mangaka');
+  await page.getByLabel('Thème').fill('Premiers pas');
+  await page.getByLabel('Date limite').fill('2027-03-01');
+  await page.getByLabel('Récompense, 1re place').fill('une rencontre éditoriale');
+  await page.getByText('Présenter le concours sous la bannière de ma maison').click();
+  await page.getByRole('combobox', { name: "Article d'annonce" }).click();
+  await page.getByRole('option', { name: 'Lier un article existant' }).click();
+  await page.getByRole('combobox', { name: 'Article à lier' }).click();
+  await page.getByRole('option', { name: 'Le prix est lancé' }).click();
+  await page.getByLabel('Ajouter une personne au jury').fill('Mina');
+  await page.getByRole('button', { name: 'Ajouter Mina Sato au jury' }).click();
+  await page.getByRole('button', { name: 'Créer le brouillon' }).click();
+
+  await expect(page.getByRole('heading', { name: 'Prix du jeune mangaka' })).toBeVisible();
+  expect(created).toMatchObject({ branded: true, articleId: 'a1a1a1a1-1111-4111-8111-111111111111' });
+  expect(jurors).toEqual(['b2b2b2b2-2222-4222-8222-222222222222']);
 });

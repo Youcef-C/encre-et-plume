@@ -11,12 +11,12 @@ import type {
   AssetUsageResponse,
   AssetVersionItem,
   AssetVersionStatus,
+  CreateAssetFromUrlRequest,
   CreateAssetRequest,
   LinkAssetRequest,
+  PlancheArt,
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
-import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
 import {
   ASSET_ALLOWED_CONTENT_TYPES,
   ASSET_KIND_META,
@@ -35,6 +35,7 @@ import {
   isPlancheFormat,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { fetchPublic } from './public-fetch';
 import { MediaService, sanitizeDocxHtml } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { CorrectionsService } from './corrections.service';
@@ -45,6 +46,7 @@ import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, 
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
+const FETCH_TIMEOUT_MS = 15_000; // « Depuis un lien »: the whole fetch (every hop) has this budget
 
 const ASSET_ALLOWED_SET = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXT_SET = new Set<string>(DRAWING_SOURCE_EXTENSIONS);
@@ -112,25 +114,6 @@ function deriveAssetType(contentType: string, filename: string): AssetType {
   if (DRAWING_EXT_SET.has(ext)) return 'dessin';
   if (contentType.startsWith('image/')) return 'dessin';
   return /sc[eé]nario/i.test(filename) ? 'scenario' : 'texte';
-}
-
-/** D14: reject loopback / private / link-local / CGNAT ranges (IPv4 + IPv6) to block SSRF. */
-function isPrivateIp(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local (cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    return false;
-  }
-  const v = ip.toLowerCase();
-  if (v === '::1' || v === '::') return true;
-  if (v.startsWith('fc') || v.startsWith('fd')) return true; // unique-local
-  if (v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb')) return true; // link-local
-  if (v.startsWith('::ffff:')) return isPrivateIp(v.slice(7)); // IPv4-mapped
-  return false;
 }
 
 /**
@@ -231,51 +214,22 @@ export class AssetsService {
   }
 
   // ── B3: import from a URL (SSRF-guarded server-side fetch) ────────────────
-  async createFromUrl(accountId: string, slug: string, body: { url: string; filename?: string; type?: AssetType }): Promise<AssetItem> {
+  async createFromUrl(accountId: string, slug: string, body: CreateAssetFromUrlRequest): Promise<AssetItem> {
     // Gate BEFORE fetching — never fetch on behalf of a non-member, and never burn a server-side fetch
-    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1).
-    await this.resolveWritableProject(accountId, slug);
-    const { buffer, contentType } = await this.fetchGuarded(body.url);
+    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1). The
+    // Studio 5A destination is checked here too, for the same reason.
+    const project = await this.resolveWritableProject(accountId, slug);
+    await this.resolveDestination(project, body);
+    // SSRF boundary (public-fetch.ts): blocked literals, connect-time address check, ≤3 hops, one 15 s budget.
+    const { buffer, contentType } = await fetchPublic(body.url, {
+      maxBytes: MAX_UPLOAD_BYTES,
+      accept: (ct) => ASSET_ALLOWED_SET.has(ct),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
     const media = await this.media.ingestAsset(accountId, buffer, contentType);
     const filename = (body.filename ?? lastPathSegment(body.url)).trim() || 'fichier';
-    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type });
-  }
-
-  /** D14: http(s) only; DNS-resolve + IP-range check every hop; ≤3 redirects; hard byte cap; allowlist. */
-  private async fetchGuarded(url: string): Promise<{ buffer: Buffer; contentType: string }> {
-    let current = url;
-    for (let hop = 0; hop <= 3; hop++) {
-      await this.assertSafeUrl(current);
-      const res = await fetch(current, { redirect: 'manual' });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) throw new BadRequestException('Redirection invalide');
-        current = new URL(location, current).toString();
-        continue;
-      }
-      const contentType = (res.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
-      if (!ASSET_ALLOWED_SET.has(contentType)) throw new BadRequestException('Format non pris en charge');
-      const buffer = await readCapped(res, MAX_UPLOAD_BYTES);
-      return { buffer, contentType };
-    }
-    throw new BadRequestException('Trop de redirections');
-  }
-
-  private async assertSafeUrl(url: string): Promise<void> {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      throw new BadRequestException('URL invalide');
-    }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new BadRequestException('URL non autorisée');
-    const host = u.hostname.replace(/^\[|\]$/g, ''); // strip IPv6 brackets
-    if (isIP(host)) {
-      if (isPrivateIp(host)) throw new BadRequestException('URL non autorisée');
-      return;
-    }
-    const addrs = await lookup(host, { all: true });
-    for (const a of addrs) if (isPrivateIp(a.address)) throw new BadRequestException('URL non autorisée');
+    const { kind, chapterId, pageId, notifyGroup } = body;
+    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type, kind, chapterId, pageId, notifyGroup });
   }
 
   // ── B5: add a new version of an existing asset ────────────────────────────
@@ -848,20 +802,46 @@ export class AssetsService {
     return urls;
   }
 
+  /**
+   * Chemin de fer artwork, batched: `candidates[i]` is planche i's drawings, best first. ONE `Media`
+   * query for all of them; per planche the first one with a `thumb` derivative wins (a .psd or .clip has
+   * none) and ONLY that one is signed, its `thumb` (320w) and `web` (1280w) for the strip's srcset. No
+   * `web` derivative → null, never the original. Signed per 5-minute window (S3 presignGetStable), so a
+   * workspace reload keeps the same URLs and the browser cache holds.
+   */
+  async stripArt(candidates: string[][]): Promise<(PlancheArt | null)[]> {
+    const ids = [...new Set(candidates.flat())];
+    if (ids.length === 0) return candidates.map(() => null);
+    const rows = (await this.prisma.media.findMany({ where: { id: { in: ids } } })) as unknown as MediaRow[];
+    const byId = new Map(rows.map((m) => [m.id, m]));
+    return Promise.all(
+      candidates.map(async (list) => {
+        const m = list.map((id) => byId.get(id)).find((x) => x?.variants?.thumb);
+        if (!m) return null;
+        const web = m.variants.web;
+        return { thumb: await this.deliver(m, m.variants.thumb!, true), web: web ? await this.deliver(m, web, true) : null };
+      }),
+    );
+  }
+
   /** Thumbnail from the media's `thumb` variant — public → as stored, private → short-lived signed;
    *  documents/psd have no thumb variant → null (FE renders a placeholder tile). */
   private async resolveThumb(media: MediaRow | undefined): Promise<string | null> {
     const key = media?.variants?.thumb;
     if (!media || !key) return null;
-    if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return this.deliver(media, key);
   }
 
   /** Sign a variant key (fall back to `orig`); public media returns the stored URL as-is. */
   private async signVariant(media: MediaRow, variant: 'web' | 'orig'): Promise<string> {
-    const key = media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey;
+    return this.deliver(media, media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey);
+  }
+
+  /** F-10 delivery of one stored key: public media as stored (its CDN URL), private signed short-lived.
+   *  `stable` signs per 5-minute window, so repeated reads return the same URL. */
+  private async deliver(media: MediaRow, key: string, stable = false): Promise<string> {
     if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return stable ? this.s3.presignGetStable(key, SIGNED_URL_TTL()) : this.s3.presignGet(key, SIGNED_URL_TTL());
   }
 
   private async loadOwnReadyAssetMedia(accountId: string, mediaId: string): Promise<MediaRow> {
@@ -942,23 +922,3 @@ function lastPathSegment(url: string): string {
   }
 }
 
-/** Stream-read a fetch Response with a hard byte cap (aborts once exceeded). */
-async function readCapped(res: Response, cap: number): Promise<Buffer> {
-  const reader = res.body?.getReader();
-  if (!reader) return Buffer.alloc(0);
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.length;
-      if (total > cap) {
-        await reader.cancel().catch(() => {});
-        throw new BadRequestException('Fichier trop volumineux (max 10 Mo)');
-      }
-      chunks.push(Buffer.from(value));
-    }
-  }
-  return Buffer.concat(chunks);
-}

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   ADMIN_REPORT_FILTER_STATUSES,
   type AdminReportCounts,
@@ -19,7 +19,11 @@ import { BansService } from '../accounts/bans.service';
 import { SanctionsService } from '../accounts/sanctions.service';
 import { applyTemporary, syncSuspensionFlag, type SanctionResult } from '../accounts/sanction';
 import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
+import { NotificationsService } from '../notifications/notifications.service';
+import { MessagesService } from '../messaging/messages.service';
 import type { BanContext } from '@encre-et-plume/shared';
+import { EmailService } from '../email/email.service';
+import { frDay } from '../email/format';
 
 const PAGE_SIZE = 20;
 
@@ -36,17 +40,26 @@ const CONTENT_ACTION: Partial<Record<ReportAction, ModerationAction>> = { hide: 
 const SANCTIONS: string[] = ['ban', 'warn', 'suspend'];
 /** AD-6: where a report-driven sanction was triggered (comments and reviews have no listed context). */
 const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
-const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
+// MC-10: a message is removed (tombstone) or restored; « hide » is refused by applyModeration.
+const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration', 'message'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
+/** F-16: the reported thing in the reporter's e-mail sentence (« concernant un commentaire »). */
+const TARGET_WITH_ARTICLE: Record<string, string> = { work: 'une œuvre', illustration: 'une illustration', comment: 'un commentaire', profile: 'un profil', review: 'un avis', message: 'un message' };
 
 @Injectable()
 export class ReportsAdminService {
+  private readonly logger = new Logger(ReportsAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly contentModeration: ContentModerationService,
     private readonly bans: BansService,
     private readonly sanctions: SanctionsService,
+    private readonly notifications: NotificationsService,
+    private readonly messages: MessagesService,
+    // F-16: the reporter's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
@@ -55,6 +68,7 @@ export class ReportsAdminService {
     if (type === 'comment') return (await this.prisma.comment.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
     if (type === 'review') return (await this.prisma.review.findUnique({ where: { id }, select: { authorId: true } }))?.authorId ?? null;
     if (type === 'illustration') return (await this.prisma.illustration.findUnique({ where: { id }, select: { artistId: true } }))?.artistId ?? null;
+    if (type === 'message') return (await this.prisma.message.findUnique({ where: { id }, select: { senderId: true } }))?.senderId ?? null; // MC-10
     if (type === 'work') {
       const creators = await this.prisma.workCreator.findMany({ where: { workId: id, retiredAt: null }, select: { accountId: true }, take: 2 });
       return creators.length === 1 ? creators[0].accountId : null;
@@ -107,6 +121,7 @@ export class ReportsAdminService {
       : kind === 'review' ? await this.prisma.review.findUnique(find)
       : kind === 'work' ? await this.prisma.work.findUnique(byStatus).then((w) => w && { status: w.moderationStatus })
       : kind === 'illustration' ? await this.prisma.illustration.findUnique(byStatus).then((i) => i && { status: i.moderationStatus })
+      : kind === 'message' ? await this.prisma.message.findUnique({ where: { id: r.targetId }, select: { removedAt: true } }).then((m) => m && { status: m.removedAt ? 'deleted' : 'visible' })
       : null;
     return {
       ...toItem(r),
@@ -127,6 +142,26 @@ export class ReportsAdminService {
         createdAt: a.createdAt.toISOString(),
       })),
     };
+  }
+
+  /**
+   * F-16 (PUB-6 × AD-2): the person who reported hears the decision by e-mail, once (keyed by the report). What and
+   * when they reported, whether the team acted; never the staff note nor the measure. Post-commit, best-effort.
+   */
+  private async emailReporter(id: string, outcome: 'actioned' | 'dismissed'): Promise<void> {
+    try {
+      const r = await this.prisma.report.findUnique({ where: { id }, select: { reporterId: true, targetType: true, createdAt: true } });
+      if (!r?.reporterId) return; // the reporter's account is gone (SetNull)
+      await this.email?.sendToAccount(
+        'report_decided',
+        r.reporterId,
+        { target: TARGET_WITH_ARTICLE[r.targetType] ?? 'un contenu', date: frDay(r.createdAt), outcome },
+        { idempotencyKey: `report-decided-${id}` },
+      );
+    } catch (e) {
+      // The decision stands. Ids only in the log (RGPD).
+      this.logger.error(`report ${id} decision e-mail failed: ${(e as Error).message}`);
+    }
   }
 
   async act(id: string, actorId: string, dto: ReportActionRequest): Promise<AdminReportDetail> {
@@ -196,16 +231,38 @@ export class ReportsAdminService {
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
+    if (closes) await this.emailReporter(id, dto.action === 'dismiss' ? 'dismissed' : 'actioned'); // F-16: the e-mail
     if (banned) await this.bans.afterBan(banTarget, banned, note!);
     if (temp) await this.sanctions.afterTemporary(temp, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);
+    if (content && kind === 'message') await this.messages.afterModeration(targetId, content === 'delete', note); // MC-10: tombstone live + the sender told
     if (kind === 'review') {
       // Same as PATCH /reviews: the work page caches the review count and the average for 60 s. Post-commit
       // and best-effort (del is fail-open): the decision stands, the cache expires on its own.
       const r = await this.prisma.review.findUnique({ where: { id: targetId }, select: { work: { select: { slug: true } } } }).catch(() => null);
       if (r) await this.redis.del(`work:${r.work.slug}`);
     }
+    if (closes) await this.notifyReporter(id, dto.action === 'dismiss'); // AD-2: the in-app notice
     return this.detail(id);
+  }
+
+  /**
+   * AD-2: the person who filed the report hears the decision once it is closed: whether measures were taken,
+   * never which ones, the internal note or who was concerned. Post-commit and best-effort: the decision stands.
+   */
+  private async notifyReporter(id: string, dismissed: boolean): Promise<void> {
+    try {
+      const r = await this.prisma.report.findFirst({ where: { id, reporter: { deletedAt: null } }, select: { reporterId: true, targetTitle: true } });
+      if (!r?.reporterId) return;
+      const about = r.targetTitle ? ` sur « ${r.targetTitle} »` : '';
+      const outcome = dismissed
+        ? "l'équipe éditoriale n'a pas relevé de manquement aux règles."
+        : "l'équipe éditoriale a pris les mesures nécessaires. Merci de votre vigilance.";
+      await this.notifications.create({ recipientId: r.reporterId, type: 'report_outcome', refId: id, message: `Votre signalement${about} a été examiné : ${outcome}` });
+    } catch {
+      // Best-effort: the decision is committed and audited. The id only: never the reporter, the title or the driver message.
+      this.logger.warn(`reporter notice failed for report ${id}`);
+    }
   }
 }
 

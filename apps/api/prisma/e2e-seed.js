@@ -100,6 +100,11 @@ const SPECS = [
   // Round 2 (B8-R2): a third contact, connected to B, so the CS10-E15 probe can watch a promoted
   // CO-LEADER send a project invitation (the gate that used to 403 every non-owner).
   { key: 'CS10_C', email: 'qa_e2e_cs10_c@test.com', slug: 'e2e-cs10-c' }, // scenariste (B's contact)
+  // MC-3 Mode B « Rejoindre ce projet » — a published work whose project takes join requests, led by LEAD (owner)
+  // and CO (co-leader): ASKER asks to join, both leaders must accept. Dedicated: no other spec touches them.
+  { key: 'MC3J_LEAD', email: 'qa_e2e_mc3j_lead@test.com', slug: 'e2e-mc3j-lead' },
+  { key: 'MC3J_CO', email: 'qa_e2e_mc3j_co@test.com', slug: 'e2e-mc3j-co' },
+  { key: 'MC3J_ASKER', email: 'qa_e2e_mc3j_asker@test.com', slug: 'e2e-mc3j-asker' },
   // MR-1 « Paliers & récompenses » — a supporter of « Lames de Brume » (seed.js tiers, owner Camille
   // Roux) and a creator editing their own profile tiers. The teardown sweeps their subscriptions and
   // tiers with the accounts, so every run starts unsubscribed with no profile tier.
@@ -688,12 +693,47 @@ async function main() {
     });
     // B/C may have joined/been revoked in a previous local run — start each run with both absent.
     await prisma.workCreator.deleteMany({ where: { workId: work.id, accountId: { in: [b, c] } } });
+    // CS-10 proposals: every run starts with none (they count toward the per-person rate limit).
+    await prisma.groupProposal.deleteMany({ where: { workId: work.id } });
     await prisma.invitation.deleteMany({ where: { fromUserId: { in: [a, b] }, toUserId: { in: [b, c] } } });
     // Dedicated fixture accounts (no other spec references them) — safe to clear ALL their
     // project-activity / invitation notifications between runs.
     await prisma.notification.deleteMany({
       where: { recipientId: { in: [a, b, c] }, type: { in: ['project_activity', 'invitation'] } },
     });
+  }
+
+  // ── MC-3 Mode B: a published work whose project takes join requests (CS-2 « Demandes de collaboration ») ──
+  // mc3-join-request.spec.ts drives request → both leaders accept → membership, then closes the toggle. Hermetic:
+  // the asker is not a member and has no request at the start of every run.
+  {
+    const lead = accounts.MC3J_LEAD.id;
+    const co = accounts.MC3J_CO.id;
+    const asker = accounts.MC3J_ASKER.id;
+    for (const [id, role] of [[lead, 'scenariste'], [co, 'dessinateur'], [asker, 'dessinateur']]) {
+      await prisma.profile.upsert({ where: { accountId: id }, update: { creatorRoles: [role] }, create: { accountId: id, creatorRoles: [role] } });
+    }
+    const workData = {
+      slug: 'e2e-mc3-rejoindre', title: 'E2E MC3 Rejoindre', format: 'Manga', genre: 'Seinen', themes: [],
+      audienceRating: 'Tous publics', publishedAt: new Date('2026-06-01T09:00:00.000Z'), moderationStatus: 'visible',
+      synopsis: 'Une équipe ouverte aux demandes de collaboration.',
+    };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-mc3-rejoindre' }, create: workData, update: workData });
+    const projectData = {
+      ownerId: lead, title: 'E2E MC3 Rejoindre', kind: 'Manga', genre: 'Seinen', status: 'en cours',
+      slug: 'e2e-mc3-rejoindre', workId: work.id, visibility: 'public', collabOpen: true, deletedAt: null, archivedAt: null,
+    };
+    const project = await prisma.project.upsert({ where: { slug: 'e2e-mc3-rejoindre' }, create: projectData, update: projectData });
+    for (const [accountId, role, order, groupRole, sharePct] of [[lead, 'scenariste', 0, 'leader', 100], [co, 'dessinateur', 1, 'coleader', 0]]) {
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId } },
+        create: { workId: work.id, accountId, role, order, groupRole, sharePct },
+        update: { groupRole, sharePct, retiredAt: null },
+      });
+    }
+    await prisma.workCreator.deleteMany({ where: { workId: work.id, accountId: asker } });
+    await prisma.invitation.deleteMany({ where: { projectId: project.id } }); // decisions cascade
+    await prisma.notification.deleteMany({ where: { recipientId: { in: [lead, co, asker] }, type: { in: ['project_activity', 'invitation'] } } });
   }
 
   // ── CS-8: project Discussion fixture — a project with TWO members ──────────────────────────────

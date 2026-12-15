@@ -7,8 +7,9 @@ import type { PrismaService } from '../prisma/prisma.service';
  * AD-5: the one place a comment or a review changes moderation state. A soft delete only: the row stays
  * for the audit and `unhide` brings it back from hidden or deleted. Never a hard delete.
  * AD-4: works and illustrations go through the same place: hide = revoke, unhide = restore, never delete.
+ * MC-10: a reported message too: delete = remove (a tombstone for its participants, the row kept), unhide = restore.
  */
-export type ModerationKind = 'comment' | 'review' | 'work' | 'illustration';
+export type ModerationKind = 'comment' | 'review' | 'work' | 'illustration' | 'message';
 
 const FROM: Record<ModerationAction, ModerationStatus[]> = { hide: ['visible'], unhide: ['hidden', 'deleted'], delete: ['visible', 'hidden'] };
 const TO: Record<ModerationAction, ModerationStatus> = { hide: 'hidden', unhide: 'visible', delete: 'deleted' };
@@ -18,7 +19,16 @@ const STAFF = ['admin', 'maintainer'];
 const isStaff = (role?: string | null) => !!role && STAFF.includes(role);
 
 /** The compatibility check and the write are one statement: a stale click or a race gets a 409, never a double write. */
-async function write(tx: Prisma.TransactionClient, kind: ModerationKind, id: string, action: ModerationAction, actorId: string): Promise<number> {
+async function write(tx: Prisma.TransactionClient, kind: ModerationKind, id: string, action: ModerationAction, actorId: string, reportId: string | null): Promise<number> {
+  if (kind === 'message') {
+    // Never a hard delete: staff still read it (AD-11) for retention and the sender's appeal; the report is kept on the row.
+    if (action === 'hide') throw new BadRequestException('Un message se retire, il ne se masque pas.');
+    const args: Prisma.MessageUpdateManyArgs =
+      action === 'delete'
+        ? { where: { id, removedAt: null }, data: { removedAt: new Date(), removalReportId: reportId } }
+        : { where: { id, removedAt: { not: null } }, data: { removedAt: null, removalReportId: null } };
+    return (await tx.message.updateMany(args)).count;
+  }
   if (kind === 'work' || kind === 'illustration') {
     // Revocation is reversible and never touches credits or earned revenue (CLAUDE.md): there is no delete.
     if (action === 'delete') throw new BadRequestException('Une œuvre ou une illustration se révoque, elle ne se supprime pas.');
@@ -43,7 +53,7 @@ export async function applyModeration(
 ): Promise<ModerationStatus> {
   const actor = await tx.account.findUnique({ where: { id: actorId }, select: { role: true } });
   const staff = isStaff(actor?.role);
-  const written = await write(tx, kind, id, action, actorId);
+  const written = await write(tx, kind, id, action, actorId, reportId);
   // The staff lock is read AFTER the conditional write, which holds the row: a concurrent staff decision
   // is either already in the history or waits for this transaction. Throwing rolls the write back. It
   // also wins over a state mismatch: an owner acting on staff-moderated content hears why (403, not 409).

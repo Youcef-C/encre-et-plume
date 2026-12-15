@@ -1,6 +1,6 @@
 import { validate } from 'class-validator';
 import { plainToInstance } from 'class-transformer';
-import { ReadingProgressDto } from './reading-progress.dto';
+import { ReadingDirectionDto, ReadingProgressDto } from './reading-progress.dto';
 
 describe('ReadingProgressDto', () => {
   it('accepts a valid payload', async () => {
@@ -25,5 +25,12 @@ describe('ReadingProgressDto', () => {
     const dto = plainToInstance(ReadingProgressDto, { workSlug: '', chapterNumber: 1, page: 1 });
     const errors = await validate(dto);
     expect(errors.some((e) => e.property === 'workSlug')).toBe(true);
+  });
+});
+
+describe('ReadingDirectionDto (DR-4)', () => {
+  it('accepts ltr and rtl only', async () => {
+    expect(await validate(plainToInstance(ReadingDirectionDto, { direction: 'rtl' }))).toHaveLength(0);
+    expect(await validate(plainToInstance(ReadingDirectionDto, { direction: 'ttb' }))).not.toHaveLength(0);
   });
 });

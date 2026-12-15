@@ -119,4 +119,39 @@ describe('ChapterList (DR-3 FE-4)', () => {
     render(<ChapterList slug="lames-de-brume" initialData={{ ...page1, items: [chapter(1, { publishedAt: new Date().toISOString() }), chapter(2)] }} />);
     expect(screen.getAllByText('NOUVEAU')).toHaveLength(1);
   });
+
+  // DR-14: the page fetch goes through the shared useFetchState: a skeleton, never a bare « Chargement… »,
+  // and a transient failure keeps it while the hook retries on its own.
+  it('DR-14: shows skeleton rows (not a bare « Chargement… ») while the remaining chapters load', async () => {
+    let resolve: (v: WorkChaptersResponse) => void = () => {};
+    vi.mocked(api.getWorkChapters).mockReturnValue(new Promise((r) => (resolve = r)));
+    const user = userEvent.setup();
+    render(<ChapterList slug="lames-de-brume" initialData={page1} />);
+    await user.click(screen.getByRole('button', { name: 'Voir les 12 chapitres' }));
+    expect(screen.getByRole('status', { name: 'Chargement des chapitres…' })).toBeInTheDocument();
+    expect(screen.queryByText('Chargement…')).not.toBeInTheDocument();
+    resolve(page2);
+    await waitFor(() => expect(screen.getByText('Ch. 12')).toBeInTheDocument());
+    expect(screen.queryByRole('status', { name: 'Chargement des chapitres…' })).not.toBeInTheDocument();
+  });
+
+  it('DR-14: a transient failure keeps the skeleton and retries until the chapters arrive', async () => {
+    vi.mocked(api.getWorkChapters).mockRejectedValueOnce({ statusCode: 503, message: 'indisponible' }).mockResolvedValue(page2);
+    const user = userEvent.setup();
+    render(<ChapterList slug="lames-de-brume" initialData={page1} />);
+    await user.click(screen.getByRole('button', { name: 'Voir les 12 chapitres' }));
+    await waitFor(() => expect(screen.getByText('Ch. 12')).toBeInTheDocument(), { timeout: 4000 });
+    expect(api.getWorkChapters).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('DR-14: a terminal failure says so, with « Réessayer »', async () => {
+    vi.mocked(api.getWorkChapters).mockRejectedValueOnce({ statusCode: 404, message: 'Œuvre introuvable' }).mockResolvedValue(page2);
+    const user = userEvent.setup();
+    render(<ChapterList slug="lames-de-brume" initialData={page1} />);
+    await user.click(screen.getByRole('button', { name: 'Voir les 12 chapitres' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Impossible de charger les chapitres.');
+    await user.click(screen.getByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(screen.getByText('Ch. 12')).toBeInTheDocument());
+  });
 });

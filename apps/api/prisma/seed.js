@@ -823,7 +823,7 @@ async function main() {
     const work = await prisma.work.findUnique({ where: { slug: p.workSlug } });
     if (!work) continue;
     // Clear + recreate so reseeding doesn't accumulate duplicate picks for the same work.
-    await prisma.editorPick.deleteMany({ where: { workId: work.id } });
+    await prisma.editorPick.deleteMany({ where: { workId: work.id, editorId: null } }); // platform picks only: an editor's vitrine is theirs
     await prisma.editorPick.create({ data: { workId: work.id, blurb: p.blurb, order: p.order } });
   }
 
@@ -1180,6 +1180,24 @@ async function main() {
           status: inv.status,
           createdAt: inv.createdAt,
           respondedAt: inv.respondedAt ?? null,
+        },
+      });
+    }
+
+    // MC-3 Mode B × CS-2: Lames de Brume takes join requests (« Demandes de collaboration »), and Sora asks to join
+    // its team; Camille (the only leader) decides it from « Reçues ». Rebuilt each run.
+    await prisma.project.update({ where: { id: FID['mc3-proj-lames-de-brume'] }, data: { collabOpen: true } });
+    await prisma.invitation.deleteMany({ where: { kind: 'join', projectId: FID['mc3-proj-lames-de-brume'] } });
+    const sora = await prisma.account.findUnique({ where: { profileSlug: 'mc1-sora-t' }, select: { id: true } });
+    if (sora) {
+      await prisma.invitation.create({
+        data: {
+          kind: 'join',
+          fromUserId: sora.id,
+          projectId: FID['mc3-proj-lames-de-brume'],
+          status: 'pending',
+          createdAt: inDays(-1),
+          message: "Je suis votre série depuis le premier chapitre. J'encre au pinceau et je peux reprendre les décors de brume pour le tome 2, si l'équipe est partante.",
         },
       });
     }
@@ -1774,7 +1792,13 @@ async function seedReports() {
     if (exists) continue;
     const report = await prisma.report.create({ data: r });
     // The decision lands in the append-only history too.
-    if (r.resolutionAction) await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+    if (r.resolutionAction) {
+      await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+      // ...and the person who filed it heard the decision (same copy as ReportsAdminService.tellReporter).
+      await prisma.notification.create({
+        data: { recipientId: r.reporterId, type: 'report_outcome', refId: report.id, message: `Votre signalement sur « ${r.targetTitle} » a été examiné : l'équipe éditoriale n'a pas relevé de manquement aux règles.` },
+      });
+    }
   }
 }
 
@@ -1909,11 +1933,21 @@ async function seedEditorAccounts() {
   // creators gain readers 40 and 5 days ago so « abonnés » and « croissance » read like a real month.
   const tsubaki = await prisma.account.findUnique({ where: { email: 'maison.tsubaki@seed.encre-et-plume.local' }, select: { id: true } });
   if (tsubaki) await prisma.profile.upsert({ where: { accountId: tsubaki.id }, create: { accountId: tsubaki.id, tags: ['Seinen', 'Josei', 'Fantastique'] }, update: { tags: ['Seinen', 'Josei', 'Fantastique'] } });
-  // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one draft in preparation.
+  // PE-1 « Votre vitrine »: the house's three slots in the « Sélection éditeur » rail, in its editorial line.
+  if (tsubaki) {
+    await prisma.editorPick.deleteMany({ where: { editorId: tsubaki.id } });
+    const vitrine = [['lames-de-brume', 'Lames de Brume'], ['spectres-davril', "Spectres d'Avril"], ['encre-blanche', 'Encre Blanche']];
+    for (const [order, [slug, title]] of vitrine.entries()) {
+      const w = await prisma.work.findUnique({ where: { slug }, select: { id: true } });
+      if (w) await prisma.editorPick.create({ data: { editorId: tsubaki.id, workId: w.id, order, blurb: `« ${title} » repéré par Maison Tsubaki` } });
+    }
+  }
+  // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one contest in preparation,
+  // submitted yesterday for the staff's approval (AD-9 « En attente »).
   if (tsubaki) {
     const brief = { contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'court'], genres: ['Seinen'], level: 'ouvert', participation: 'solo', winnerCount: 3, judgingCriteria: ['Narration', 'Dessin', 'Originalité'], scoreScale: 10 };
-    await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { organizerId: tsubaki.id, ...brief } });
-    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
+    await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { organizerId: tsubaki.id, branding: 'Maison Tsubaki', ...brief } }); // PE-6: presented by the house
+    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, submittedAt: inDays(-1), ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
     await prisma.contest.upsert({ where: { id: '00000000-0000-7000-8000-000000000102' }, create: { id: '00000000-0000-7000-8000-000000000102', ...draft }, update: draft });
   }
   // AD-9: a platform contest (no organizer account, drafted by staff), and a jury member appointed to the seeded prize.
@@ -2064,6 +2098,12 @@ main()
   .then(() => seedRights().catch((err) => console.warn('[seed] rights failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .then(() => seedActionLog().catch((err) => console.warn('[seed] action log failed (non-fatal):', err.message)))
+  // PUB-1: every seeded chapter online carries its first-publication marker and go-live time, like the migration's backfill.
+  .then(() =>
+    prisma.$executeRaw`UPDATE "Chapter" SET "firstPublishedAt" = COALESCE("announcedAt", "publishAt"), "onlineAt" = COALESCE("onlineAt", "announcedAt", "publishAt") WHERE "status" = 'published' AND "firstPublishedAt" IS NULL`.catch((err) =>
+      console.warn('[seed] chapter publication markers failed (non-fatal):', err.message),
+    ),
+  )
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;

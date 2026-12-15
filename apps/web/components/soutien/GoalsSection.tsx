@@ -3,13 +3,14 @@
 // MR-2 « Objectifs de financement » on the support page: goal cards (title, description, progress bar and
 // percentage, « 180 € / 300 € par mois »), and for the owner « Modifier », « ✕ » and « Ajouter un
 // objectif ». The redesign draws the read-only aside card on the work page (oeuvre/Sidebar.tsx); the owner
-// controls are the prototype's, in the support page's section idiom (SupportPageClient).
+// controls are the prototype's, in the support page's section idiom (SupportPageClient); « Monter » /
+// « Descendre » reorder them like the tier cards (TierCard).
 import { useEffect, useState } from 'react';
 import type { FundingGoalDto, FundingGoalInput, FundingGoalsResponse, SupportScope } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { formatEuros } from '../../lib/work';
-import { CheckIcon, PlusIcon, XIcon } from '../icons';
+import { ArrowUpIcon, CheckIcon, PlusIcon, XIcon } from '../icons';
 import { errText } from '../appels/modalShell';
 import GoalEditorModal from './GoalEditorModal';
 
@@ -84,7 +85,7 @@ export default function GoalsSection({ scope, scopeId }: { scope: SupportScope; 
         </div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap: 16 }}>
-          {goals.map((g) => {
+          {goals.map((g, i) => {
             const reached = g.pct >= 100;
             return (
               <article key={g.id} style={{ background: 'var(--surface)', border: '1px solid var(--line)', borderRadius: 4, padding: 16, display: 'flex', flexDirection: 'column', gap: 9 }}>
@@ -117,6 +118,16 @@ export default function GoalsSection({ scope, scopeId }: { scope: SupportScope; 
                     <button type="button" onClick={() => setEditing(g)} aria-label={`Modifier l'objectif ${g.title}`} className="ep-btn-compact ep-btn-compact--secondary" style={{ minHeight: 36 }}>
                       Modifier
                     </button>
+                    {i > 0 && (
+                      <button type="button" onClick={() => void run(() => api.updateFundingGoal(g.id, { order: i - 1 }))} aria-label={`Monter l'objectif ${g.title}`} className="ep-btn-compact ep-btn-compact--secondary" style={{ minHeight: 36 }}>
+                        <ArrowUpIcon size={12} />
+                      </button>
+                    )}
+                    {i < goals.length - 1 && (
+                      <button type="button" onClick={() => void run(() => api.updateFundingGoal(g.id, { order: i + 1 }))} aria-label={`Descendre l'objectif ${g.title}`} className="ep-btn-compact ep-btn-compact--secondary" style={{ minHeight: 36 }}>
+                        <ArrowUpIcon size={12} style={{ transform: 'rotate(180deg)' }} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setConfirming(g.id)}

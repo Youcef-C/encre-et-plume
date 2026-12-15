@@ -11,6 +11,7 @@ BullMQ on the existing Redis ([[F-1]]), with a dedicated worker process that sha
 | `image-processing` | F-10 (media storage) | Named seam; processor lands with F-10 |
 | `stripe-events` | MR-1 (MR-3/MR-4/MR-6 extend) | **Live** — `StripeEventsProcessor` → `payments/ledger.ts` |
 | `payouts` | MR-3/MR-4 | **DEFERRED to MR** — see below |
+| `project-jobs` | CS-9 5F exports, CS-12 « Dupliquer » | **Live** — `ProjectJobsProcessor` (concurrency 1) |
 | `dead-letter` | all | Permanent failures land here; never silently dropped |
 
 ---

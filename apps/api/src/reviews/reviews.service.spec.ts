@@ -26,7 +26,10 @@ function make() {
       create: jest.fn().mockResolvedValue(row()),
       findFirstOrThrow: jest.fn().mockResolvedValue(row()),
     },
-    account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya', role: 'utilisateur' }) },
+    account: {
+      findUnique: jest.fn().mockResolvedValue({ displayName: 'Aya', profileSlug: 'aya', role: 'utilisateur' }),
+      findFirst: jest.fn().mockResolvedValue({ id: 'u1' }),
+    },
     moderationAction: { create: jest.fn().mockResolvedValue({}), findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(),
   };
@@ -199,5 +202,67 @@ describe('ReviewsService moderation (AD-5)', () => {
     const { svc, prisma } = make();
     prisma.review.findUnique.mockResolvedValue({ workId: W, work: { slug: 'brume' } });
     await expect(svc.moderate('reader', 'r1', 'delete')).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe('ReviewsService.byAuthor (F-3 / PUB-3 profile « Avis » tab)', () => {
+  const card = (o: Record<string, unknown> = {}) => ({ ...row(o), work: { slug: 'brume', title: 'Brume' } });
+  const where = (prisma: ReturnType<typeof make>['prisma']) => prisma.review.findMany.mock.calls[0][0].where;
+
+  it('lists the person’s visible reviews on public works, newest first, a page at a time', async () => {
+    const { svc, prisma } = make();
+    prisma.review.findMany.mockResolvedValue(Array.from({ length: 11 }, (_, i) => card({ id: `r${10 - i}` })));
+    const res = await svc.byAuthor('aya', undefined, undefined);
+    expect(prisma.account.findFirst).toHaveBeenCalledWith({ where: { profileSlug: 'aya', deletedAt: null, bannedAt: null }, select: { id: true } });
+    expect(prisma.review.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ orderBy: { id: 'desc' }, take: 11, select: expect.objectContaining({ work: { select: { slug: true, title: true } } }) }),
+    );
+    expect(where(prisma)).toMatchObject({ authorId: 'u1', status: 'visible', work: { publishedAt: { not: null }, moderationStatus: 'visible' } });
+    expect(res.items).toHaveLength(10);
+    expect(res.items[0]).toEqual({ id: 'r10', work: { slug: 'brume', title: 'Brume' }, storyRating: 5, artRating: 4, text: 'Superbe', createdAt: '2026-12-01T10:00:00.000Z' });
+    expect(res.nextCursor).toBe('r1');
+  });
+
+  it('pages with the cursor', async () => {
+    const { svc, prisma } = make();
+    await svc.byAuthor('aya', undefined, 'r5');
+    expect(where(prisma).id).toEqual({ lt: 'r5' });
+  });
+
+  it('404s on an unknown, erased or banned profile', async () => {
+    const { svc, prisma } = make();
+    prisma.account.findFirst.mockResolvedValue(null);
+    await expect(svc.byAuthor('nobody', undefined, undefined)).rejects.toThrow(NotFoundException);
+  });
+
+  it('leaves 18+ works out for a visitor, a minor, or when the identity is degraded; keeps them for an adult member', async () => {
+    const { svc, prisma, ageGate } = make();
+    await svc.byAuthor('aya', undefined, undefined);
+    expect(where(prisma).work.audienceRating).toEqual({ not: '18+' });
+    ageGate.assertMayView18Plus.mockRejectedValueOnce(new ForbiddenException());
+    await svc.byAuthor('aya', 'minor', undefined);
+    expect(prisma.review.findMany.mock.calls[1][0].where.work.audienceRating).toEqual({ not: '18+' });
+    await svc.byAuthor('aya', 'adult', undefined);
+    expect(ageGate.assertMayView18Plus).toHaveBeenLastCalledWith('adult', false);
+    expect(prisma.review.findMany.mock.calls[2][0].where.work.audienceRating).toBeUndefined();
+    await svc.byAuthor('aya', 'adult', undefined, true);
+    expect(ageGate.assertMayView18Plus).toHaveBeenLastCalledWith('adult', true);
+  });
+
+  it('a viewer who blocked or muted the person sees none; a blocked pair’s works are left out', async () => {
+    const { svc, prisma, blocks } = make();
+    blocks.hiddenAuthorIds.mockResolvedValue(new Set(['u1']));
+    expect(await svc.byAuthor('aya', 'viewer', undefined)).toEqual({ items: [], nextCursor: null });
+    expect(prisma.review.findMany).not.toHaveBeenCalled();
+    blocks.hiddenAuthorIds.mockResolvedValue(new Set());
+    blocks.hiddenContent.mockResolvedValue({ accountIds: new Set(), workIds: new Set(['w-x']), workSlugs: new Set(), illustrationIds: new Set() });
+    await svc.byAuthor('aya', 'viewer', undefined);
+    expect(where(prisma).workId).toEqual({ notIn: ['w-x'] });
+  });
+
+  it('the person always sees their own list', async () => {
+    const { svc, blocks } = make();
+    await svc.byAuthor('aya', 'u1', undefined);
+    expect(blocks.hiddenAuthorIds).not.toHaveBeenCalled();
   });
 });

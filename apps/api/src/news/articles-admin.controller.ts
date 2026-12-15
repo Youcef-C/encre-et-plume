@@ -17,8 +17,8 @@ export class ArticlesAdminController {
   constructor(private readonly service: ArticlesAdminService) {}
 
   @Get()
-  async list(@Req() req: AuthRequest, @Query('status') status?: string, @Query('category') category?: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string): Promise<AdminArticlesResponse> {
-    return this.service.list(await this.service.actor(req.accountId), { status, category, cursor });
+  async list(@Req() req: AuthRequest, @Query('status') status?: string, @Query('category') category?: string, @Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string, @Query('mine') mine?: string): Promise<AdminArticlesResponse> {
+    return this.service.list(await this.service.actor(req.accountId), { status, category, cursor, mine });
   }
 
   @Post('preview')

@@ -16,6 +16,7 @@ import { createPayout, enqueuePayout } from '../../payments/payouts';
 import { EmailService } from '../../email/email.service';
 import { voidContractsOfErasedTalent, voidNotice } from '../../editeur/contract-void';
 import { syncRightsOptOuts } from '../../projects/rights';
+import { joinOutcomeMessage, lockGroup, rightsConsentNotice, settleJoinRequests } from '../../projects/members.service';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -77,7 +78,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     const row = account as unknown as Record<string, unknown>;
     if (row['displayName'] === ANONYMIZED_DISPLAY_NAME) {
       this.logger.debug(`AccountErasure: account ${accountId} already tombstoned, idempotent skip`);
-      // A retry after commit (queueing failed): the marked subscriptions still get their provider cancels.
+      // A retry after commit (queueing or a settle failed): the join requests of the works it left are settled again
+      // (idempotent: only pending ones move), and the marked subscriptions still get their provider cancels.
+      const left = await this.prisma.workCreator.findMany({ where: { accountId, retiredAt: { not: null } }, select: { workId: true } });
+      await this.settleJoins(left.map((w) => w.workId));
       await this.afterCommit(accountId);
       return;
     }
@@ -148,6 +152,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
     let voided: { id: string; editorId: string; title: string | null }[] = [];
+    let leftWorks: string[] = []; // MC-3: works it left as a member, whose join requests are settled after commit
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
       // A single lock wait is bounded well inside the 60 s (transaction-scoped: PgBouncer-safe). Tripped: the
@@ -334,6 +339,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true },
       });
       for (const row of retiring) await retireErasedMember(p, accountId, row);
+      leftWorks = retiring.map((r) => r.workId);
       // Project (CS-10, ruling fix round 1) → a project it OWNS whose work keeps live members passes to the earliest
       //   joined live co-leader, else the earliest joined live member, who becomes its leader; the group history
       //   records it. The erased person acted (its own erasure): not a unilateral demotion. A project with no live
@@ -370,11 +376,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Sanction (AD-6) about it → KEEP whole: the moderation audit and the statement of reasons (DSA
       //   art. 17) outlive the account; the rows name the tombstone id. Where it ACTED as staff (actorId,
       //   liftedById) → null, like every other audit row above (done with AD-13's appeals, higher up).
-      // ReadingProgress (DR-4), WatchlistItem (DR-8) → DELETE: its own reading state, no purpose left (the
-      //   trending score reads progress over a rolling 7 days, a score, not a record of the past).
+      // ReadingProgress (DR-4), WatchlistItem (DR-8), WorkPreference (DR-3 hidden series) → DELETE: its own reading
+      //   state, no purpose left (the trending score reads progress over a rolling 7 days, a score, not a record of the past).
       // UserBlock (MC-10), Connection (MC-8), both directions → DELETE: personal relations, same rule as Follow.
       await p.readingProgress.deleteMany({ where: { accountId } });
       await p.watchlistItem.deleteMany({ where: { accountId } });
+      await p.workPreference.deleteMany({ where: { accountId } });
       await p.userBlock.deleteMany({ where: { OR: [{ blockerId: accountId }, { blockedId: accountId }] } });
       await p.connection.deleteMany({ where: { OR: [{ requesterId: accountId }, { addresseeId: accountId }] } });
       // Favorite (DR-9), Reaction (DR-9), MessageLike (MC-15) → KEEP: they feed counts others see
@@ -397,6 +404,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       }
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
       await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
+      // Invitation (MC-3) it sent or received, join requests included, still PENDING → closed as expired: nobody can
+      //   answer for it, and an accepted join request would hand the tombstone a membership. Decided ones are KEPT.
+      await p.invitation.updateMany({
+        where: { status: 'pending', OR: [{ fromUserId: accountId }, { toUserId: accountId }] },
+        data: { status: 'expired', respondedAt: new Date() },
+      });
 
       // 8b. CS-11: the open contract proposals addressed to this person that nobody can sign any more (at most one
       //   other rights-holder of the bound title left, or no title) are closed as VOID here, at the source, recorded
@@ -414,6 +427,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
           passwordHash: tombstoneHash,
           avatar: null,
           birthdate: null, // DR-10 PII: no purpose once the account is gone
+          unsubscribeKey: null, // F-16: no e-mail goes to a tombstone; its unsubscribe links stop resolving
           deletedAt: (row['deletedAt'] as Date | null) ?? new Date(),
         },
       });
@@ -437,12 +451,39 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       }
     }
 
+    // MC-3 × CS-10: one decider fewer on each work it left: its join requests settled after commit. A failure fails the
+    // job; the retry finds the tombstone and settles again (idempotent), then runs afterCommit.
+    await this.settleJoins(leftWorks);
+
     // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
     // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
     await this.afterCommit(accountId);
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
+  }
+
+  /**
+   * MC-3 Mode B: a join request every remaining leader had accepted would otherwise wait forever on the erased one.
+   * Each project in its own short transaction under the group lock (Project, then Work), never inside the erasure's,
+   * which holds the Work first. A failure fails the job: its retry (the tombstone path) settles again; idempotent.
+   */
+  private async settleJoins(workIds: string[]): Promise<void> {
+    if (workIds.length === 0) return;
+    const projects = await this.prisma.project.findMany({ where: { workId: { in: workIds }, deletedAt: null }, select: { id: true, workId: true } });
+    for (const project of projects) {
+      const outcomes = await this.prisma.$transaction(async (tx) => {
+        await lockGroup(tx, project.id, project.workId);
+        return settleJoinRequests(tx, project.id);
+      });
+      for (const o of outcomes) {
+        await this.queues.enqueue('notifications-fanout', 'join-outcome', { recipientId: o.fromUserId, type: 'invitation', refId: o.invitationId, message: joinOutcomeMessage(o) }, { idempotencyKey: `join-outcome-${o.invitationId}` });
+        const rights = o.joined ? await rightsConsentNotice(this.prisma, o.workId) : null;
+        if (rights) {
+          await this.queues.enqueue('notifications-fanout', 'rights-consent', { recipientId: o.fromUserId, type: 'project_activity', refId: rights.refId, message: rights.message }, { idempotencyKey: `rights-join-${rights.refId}-${o.fromUserId}` });
+        }
+      }
+    }
   }
 
   /**
@@ -580,4 +621,10 @@ async function retireErasedMember(
   // CS-11, as on any departure (members.service revoke): it can complete the rights agreement; keep the withdrawn
   // clauses and held releases in step. Work is already locked here (FOR UPDATE), so its NO KEY UPDATE adds no wait.
   await syncRightsOptOuts(tx, row.workId);
+  // CS-10, as on any departure (members.service retire): a pending split no longer matches the split in force, and a
+  // demotion / removal about this person is moot. An UPDATE of non-key columns, under the Work lock already held.
+  await tx.groupProposal.updateMany({
+    where: { workId: row.workId, status: 'pending', OR: [{ kind: 'split' }, { subjectId: accountId }] },
+    data: { status: 'cancelled', decidedAt: new Date() },
+  });
 }

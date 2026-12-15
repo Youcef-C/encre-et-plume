@@ -126,8 +126,45 @@ async function seedStudioDemo(prisma) {
     });
   }
 
+  // ── CS-10: the split's history and a change waiting for Yuki's consent (5D « Modification en attente ») ──
+  // Rebuilt each run like the board: the versions are upserted (append-only in the app), the proposals start over.
+  await prisma.groupProposal.deleteMany({ where: { workId: work.id } });
+  await prisma.groupEvent.deleteMany({ where: { workId: work.id, kind: { in: ['proposal_made', 'proposal_answered'] } } });
+  const byAccount = (xs) => [...xs].sort((a, b) => a.accountId.localeCompare(b.accountId));
+  const split1 = byAccount([{ accountId: camille.id, pct: 60 }, { accountId: yuki.id, pct: 40 }]);
+  const split2 = byAccount([{ accountId: camille.id, pct: 40 }, { accountId: yuki.id, pct: 40 }, { accountId: theo.id, pct: 20 }]);
+  for (const [version, shares, createdAt] of [[1, split1, at(-120)], [2, split2, at(-60)]]) {
+    await prisma.revenueSplit.upsert({
+      where: { scope_scopeId_version: { scope: 'project', scopeId: work.id, version } },
+      create: { scope: 'project', scopeId: work.id, version, shares, createdAt },
+      update: {},
+    });
+  }
+  // Théo joined at 0 %; Camille gave him 20 % from her own share: applied at once, no consent needed.
+  await prisma.groupProposal.create({
+    data: {
+      projectId: project.id, workId: work.id, kind: 'split', proposerId: camille.id,
+      before: [...split1, { accountId: theo.id, pct: 0 }], shares: split2, baseVersion: 1, appliedVersion: 2,
+      status: 'applied', createdAt: at(-60), decidedAt: at(-60),
+    },
+  });
+  // Now she proposes to take 5 % from Yuki for Théo: it waits for Yuki.
+  const proposed = byAccount([{ accountId: camille.id, pct: 40 }, { accountId: yuki.id, pct: 35 }, { accountId: theo.id, pct: 25 }]);
+  const pending = await prisma.groupProposal.create({
+    data: {
+      projectId: project.id, workId: work.id, kind: 'split', proposerId: camille.id, before: split2, shares: proposed,
+      baseVersion: 2, status: 'pending', createdAt: at(-2), expiresAt: at(8),
+    },
+  });
+  await prisma.groupEvent.create({
+    data: { projectId: project.id, workId: work.id, actorId: camille.id, kind: 'proposal_made', after: { proposalId: pending.id, kind: 'split', before: split2, shares: proposed }, createdAt: at(-2) },
+  });
+
   // ── Wipe the previous demo board (dependency order) ─────────────────────────
-  const oldKeys = (await prisma.media.findMany({ where: { bucketKey: { startsWith: KEY_PREFIX } }, select: { bucketKey: true } })).map((m) => m.bucketKey);
+  const oldKeys = (await prisma.media.findMany({ where: { bucketKey: { startsWith: KEY_PREFIX } }, select: { bucketKey: true, variants: true } })).flatMap((m) => [
+    m.bucketKey,
+    ...Object.values(m.variants ?? {}).filter((k) => typeof k === 'string' && k !== m.bucketKey),
+  ]);
   await prisma.correction.deleteMany({ where: { page: { projectId: project.id } } });
   await prisma.relayEvent.deleteMany({ where: { projectId: project.id } });
   await prisma.assetPageLink.deleteMany({ where: { asset: { projectId: project.id } } });
@@ -164,7 +201,17 @@ async function seedStudioDemo(prisma) {
       });
       const key = `${KEY_PREFIX}${media.id}.png`;
       await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: key, Body: body, ContentType: 'image/png' }));
-      await prisma.media.update({ where: { id: media.id }, data: { bucketKey: key } });
+      // The F-10 derivatives the image-processing worker would write (320w thumb, 1280w web): the chemin
+      // de fer draws the planche from them. Private media → the variants hold bucket keys, signed on read.
+      const sharp = require('sharp');
+      const variants = { orig: key };
+      for (const [name, width] of [['thumb', 320], ['web', 1280]]) {
+        const vKey = `${KEY_PREFIX}${media.id}-${name}.webp`;
+        const vBody = await sharp(body).resize(width, undefined, { withoutEnlargement: true }).webp({ quality: 80 }).toBuffer();
+        await store.client.send(new PutObjectCommand({ Bucket: store.bucket, Key: vKey, Body: vBody, ContentType: 'image/webp' }));
+        variants[name] = vKey;
+      }
+      await prisma.media.update({ where: { id: media.id }, data: { bucketKey: key, variants } });
       uploads++;
       return media;
     } catch (err) {
@@ -217,7 +264,7 @@ async function seedStudioDemo(prisma) {
     await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
     await prisma.page.update({ where: { id: page.id }, data: { linkedFileIds: [asset.id] } });
     for (let i = 0; i < (spec.corrections ?? 0); i++) {
-      await prisma.correction.create({
+      const correction = await prisma.correction.create({
         data: {
           pageId: page.id,
           assetId: asset.id,
@@ -231,6 +278,10 @@ async function seedStudioDemo(prisma) {
           createdAt: at(-1 - i),
         },
       });
+      // Studio 1D « Répondre »: the first one already has its thread (the redesign's example).
+      if (i === 0) {
+        await prisma.correctionReply.create({ data: { correctionId: correction.id, authorId: yuki.id, text: 'Je redécoupe la bulle en deux, ça tient.', createdAt: at(0, -2) } });
+      }
     }
     return page;
   }

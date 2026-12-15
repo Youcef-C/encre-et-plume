@@ -111,4 +111,35 @@ describe('S3StorageService', () => {
       expect(url).toBe('https://minio/presigned');
     });
   });
+
+  // A workspace reload after every Studio edit used to re-sign every private image with a fresh
+  // timestamp, so the browser re-downloaded all of them. One signature per 5-minute window instead.
+  describe('presignGetStable', () => {
+    const W = 5 * 60 * 1000;
+    const at = (iso: string) => new Date(iso).getTime();
+
+    it('signs at the window start and expires on the 5-minute boundary at least `ttl` away', async () => {
+      const svc = new S3StorageService();
+      await svc.presignGetStable('asset/k/thumb.webp', 300, at('2026-12-15T10:02:10Z'));
+      const opts = mockPresignedUrl.mock.calls[0][2];
+      expect(opts.signingDate).toEqual(new Date('2026-12-15T10:00:00Z'));
+      // now + 300 s = 10:07:10 → the next boundary is 10:10:00, i.e. 600 s after the 10:00 signature.
+      expect(opts.expiresIn).toBe(600);
+    });
+
+    it('gives the same signature inputs anywhere in one window, and new ones in the next', async () => {
+      const svc = new S3StorageService();
+      await svc.presignGetStable('k', 300, at('2026-12-15T10:00:01Z'));
+      await svc.presignGetStable('k', 300, at('2026-12-15T10:04:59Z'));
+      await svc.presignGetStable('k', 300, at('2026-12-15T10:05:00Z'));
+      const [a, b, c] = mockPresignedUrl.mock.calls.map((call) => call[2]);
+      expect(b).toEqual(a);
+      expect(c.signingDate).not.toEqual(a.signingDate);
+      // Never less than the ttl left at the moment of the read.
+      for (const [o, now] of [[a, '10:00:01'], [b, '10:04:59'], [c, '10:05:00']] as const) {
+        expect(o.signingDate.getTime() + o.expiresIn * 1000 - at(`2026-12-15T${now}Z`)).toBeGreaterThanOrEqual(300_000);
+        expect((o.signingDate.getTime() + o.expiresIn * 1000) % W).toBe(0);
+      }
+    });
+  });
 });

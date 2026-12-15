@@ -48,6 +48,7 @@ export class WorksService {
           // DR-12: a collection work's meta line counts its MEMBERS, not chapters — and it counts
           // every member, not just the publicly visible ones the grid above filters to.
           _count: { select: { collectionItems: true } },
+          project: { select: { collabOpen: true, deletedAt: true, archivedAt: true } }, // MC-3 Mode B
         },
       });
       if (!work) return null;
@@ -202,6 +203,7 @@ interface WorkRow {
   reviews: ReviewRow[];
   collectionItems?: CollectionItemRow[];
   _count?: { collectionItems: number };
+  project?: { collabOpen: boolean; deletedAt: Date | null; archivedAt: Date | null } | null;
 }
 
 interface CollectionItemRow {
@@ -255,6 +257,8 @@ function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, 
     reviewCount: stats._count._all,
     chapterCount,
     team,
+    // MC-3 Mode B: « Rejoindre ce projet » is offered while the live project takes requests (CS-2 toggle).
+    collabOpen: !!work.project && work.project.collabOpen && !work.project.deletedAt && !work.project.archivedAt,
     fundingGoals,
     reviews,
     // DR-12: member grid for a collection; null for every other format.

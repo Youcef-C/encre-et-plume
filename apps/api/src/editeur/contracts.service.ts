@@ -20,6 +20,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MessagesService } from '../messaging/messages.service';
 import { TalentsService } from './talents.service';
 import { voidContract, voidNotice } from './contract-void';
+import { houseNameOf } from './editeur.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllowWhere, rightsStatusMany, summarizeRights, type RightsState } from '../projects/rights';
 
@@ -170,16 +171,7 @@ export class ContractsService {
       : null;
     if (dto.workId && !work) throw new NotFoundException('Cette œuvre est introuvable.');
 
-    // There is no house entity: the name comes from the editor's approved verification (PE-1 / AD-3).
-    const [house, me] = await Promise.all([
-      this.prisma.editorVerificationRequest.findFirst({
-        where: { accountId: editorId, status: 'approved' },
-        orderBy: { decidedAt: 'desc' },
-        select: { houseName: true },
-      }),
-      this.prisma.account.findUnique({ where: { id: editorId }, select: { displayName: true } }),
-    ]);
-    const houseName = house?.houseName ?? me?.displayName ?? '';
+    const houseName = await houseNameOf(this.prisma, editorId);
 
     let row: Row;
     try {

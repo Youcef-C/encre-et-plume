@@ -1,6 +1,7 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { BlocksService } from './blocks.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const BLOCK = (o: Partial<Record<string, unknown>> = {}) => ({
   id: 'blk-1',
@@ -29,6 +30,13 @@ function makePrisma() {
     follow: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     workCreator: { findMany: jest.fn().mockResolvedValue([]) },
     illustration: { findMany: jest.fn().mockResolvedValue([]) },
+    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w-1' }) },
+    workPreference: {
+      findMany: jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn().mockResolvedValue(null),
+      upsert: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     // array-form $transaction: resolve each op's mocked promise in order.
     $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
   };
@@ -323,5 +331,51 @@ describe('BlocksService.create (PUB-4)', () => {
     const prisma = makePrisma();
     await build(prisma).create('acc-a', { userId: 'acc-b', kind: 'mute' });
     expect(prisma.follow.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe('DR-3 « Masquer cette série » (per viewer, discovery lists only)', () => {
+  it('discoveryHidden adds the hidden series to the block set, and is null when there is neither', async () => {
+    const prisma = makePrisma();
+    expect(await build(prisma).discoveryHidden('acc-a')).toBeNull();
+    prisma.workPreference.findMany.mockResolvedValue([{ work: { id: 'w-9', slug: 'brume' } }]);
+    const hc = await build(prisma).discoveryHidden('acc-a');
+    expect(prisma.workPreference.findMany).toHaveBeenCalledWith({ where: { accountId: 'acc-a', hidden: true }, select: { work: { select: { id: true, slug: true } } } });
+    expect(hc?.workIds).toEqual(new Set(['w-9']));
+    expect(hc?.workSlugs).toEqual(new Set(['brume']));
+    expect(hc?.accountIds.size).toBe(0);
+  });
+
+  it('keeps the block set when both apply', async () => {
+    const prisma = makePrisma();
+    prisma.userBlock.findMany.mockResolvedValue([{ blockerId: 'acc-a', blockedId: 'acc-b' }]);
+    prisma.workCreator.findMany.mockResolvedValue([{ work: { id: 'w-b', slug: 'de-b' } }]);
+    prisma.workPreference.findMany.mockResolvedValue([{ work: { id: 'w-9', slug: 'brume' } }]);
+    const hc = await build(prisma).discoveryHidden('acc-a');
+    expect(hc?.workIds).toEqual(new Set(['w-b', 'w-9']));
+    expect(hc?.accountIds).toEqual(new Set(['acc-b']));
+  });
+
+  it('hides and unhides a public work for the session account only', async () => {
+    const prisma = makePrisma();
+    await build(prisma).setWorkHidden('acc-a', 'brume', true);
+    expect(prisma.work.findFirst).toHaveBeenCalledWith({ where: { slug: 'brume', ...PUBLIC_CONTENT }, select: { id: true } });
+    expect(prisma.workPreference.upsert).toHaveBeenCalledWith({
+      where: { accountId_workId: { accountId: 'acc-a', workId: 'w-1' } },
+      create: { accountId: 'acc-a', workId: 'w-1', hidden: true },
+      update: { hidden: true },
+    });
+    await build(prisma).setWorkHidden('acc-a', 'brume', false);
+    expect(prisma.workPreference.updateMany).toHaveBeenCalledWith({ where: { accountId: 'acc-a', workId: 'w-1' }, data: { hidden: false } });
+  });
+
+  it('reads the state, and an unknown or non-public work is a 404', async () => {
+    const prisma = makePrisma();
+    expect(await build(prisma).workHidden('acc-a', 'brume')).toEqual({ hidden: false });
+    prisma.workPreference.findUnique.mockResolvedValue({ hidden: true });
+    expect(await build(prisma).workHidden('acc-a', 'brume')).toEqual({ hidden: true });
+    prisma.work.findFirst.mockResolvedValue(null);
+    await expect(build(prisma).setWorkHidden('acc-a', 'revoquee', true)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.workPreference.upsert).not.toHaveBeenCalled();
   });
 });

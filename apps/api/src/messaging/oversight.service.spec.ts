@@ -143,12 +143,21 @@ describe('OversightService (AD-11)', () => {
       });
       expect(prisma.message.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { conversationId: 'c-dm' }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: 0, take: 50 }));
       expect(res.items.map((m) => m.id)).toEqual(['m1', 'm2']);
-      expect(res.items[0]).toEqual({ id: 'm1', senderId: 'p-yuki', senderName: 'Yuki Moreau', body: 'Tu as vu la planche ?', attachments: [], createdAt: '2026-12-14T09:00:00.000Z', editedAt: '2026-12-14T09:05:00.000Z', replyTo: REPLY, share: null });
+      expect(res.items[0]).toEqual({ id: 'm1', senderId: 'p-yuki', senderName: 'Yuki Moreau', body: 'Tu as vu la planche ?', attachments: [], createdAt: '2026-12-14T09:00:00.000Z', editedAt: '2026-12-14T09:05:00.000Z', replyTo: REPLY, share: null, removedAt: null });
       // MC-15 quotes and PUB-5 share cards: one loader call per page (a share-only message is never empty).
       expect(loadMessageExtras).toHaveBeenCalledTimes(1);
       expect(loadShareCards).toHaveBeenCalledTimes(1);
       expect(res.items[1]).toMatchObject({ id: 'm2', replyTo: null, share: CARD });
       expect(res).toMatchObject({ page: 1, pageSize: 50, total: 12, conversation: { id: 'c-dm', type: 'dm', messageCount: 12 } });
+    });
+
+    it('MC-10 × AD-5: staff still read a message removed by moderation, original text and files, marked removed', async () => {
+      const { service, prisma } = make();
+      prisma.message.findMany.mockResolvedValue([
+        { id: 'm2', senderId: 'p-lea', body: 'Contenu retiré', attachments: [{ mediaId: 'med-1', name: 'planche.png', kind: 'image' }], attachmentIds: ['med-1'], createdAt: at('2026-12-14T10:00:00Z'), editedAt: null, removedAt: at('2026-12-15T08:00:00Z'), sender: { displayName: 'Léa Martin' } },
+      ]);
+      const res = await service.thread('staff-1', 'c-dm', { page: 1, ...SIG });
+      expect(res.items[0]).toMatchObject({ body: 'Contenu retiré', removedAt: '2026-12-15T08:00:00.000Z', attachments: [expect.objectContaining({ url: 'https://signed/attachment/med-1.png' })] });
     });
 
     it('attachments inline: one media query for the page, each private file a short-lived signed URL', async () => {

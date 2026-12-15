@@ -10,6 +10,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
 import { getProjectWorkspace } from '../../lib/api';
+import ExportMenu from './ExportMenu';
 import StudioBar from './StudioBar';
 import { fmt, novelHref, stateOf } from './novel-kit';
 import './studio.css';
@@ -210,6 +211,7 @@ export default function StudioProject({ children }: { children: React.ReactNode 
           tomeActive={novel ? search.get('view') === 'table' : pathname.startsWith(`/projet/${slug}/arrangement`)}
           tome={novel ? { label: 'Tout le manuscrit', href: novelHref(slug, chapter?.number, 'table') } : undefined}
           extra={barExtra}
+          exporter={<ExportMenu variant="bar" />}
         />
         {tab && (
           <nav className="ep-studio-tabs" aria-label="Sections du projet">

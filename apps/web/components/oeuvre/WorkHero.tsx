@@ -4,7 +4,10 @@
 // #p2): cover, status/age/genre badges, title,
 // credits, stat row, actions (Lire/Reprendre · ＋ Ma liste · Soutenir · ⋯) and the « Votre lecture »
 // box. DR-9: « j'aime » is a real like toggle and « ＋ Ma liste » the real save toggle (useReaction).
-// MC-3 « Proposer une collab » lives in the ⋯ menu (the redesign draws no button for it).
+// MC-3 « Proposer une collab » lives in the ⋯ menu (the redesign draws no button for it). The ⋯ menu's
+// « Copier vers Ma liste » saves to the one Ma liste (the platform has a single list, so the drawn « 3 listes »
+// hint is dropped), « Marquer comme lu » records the latest released chapter as read, « Masquer cette série »
+// drops it from this person's discovery lists (server-side) and flips to « Ne plus masquer cette série ».
 import BackButton from '../BackButton';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
@@ -17,6 +20,8 @@ import { usePersonalAction } from '../../lib/usePersonalAction';
 import { useReport } from '../../lib/useReport';
 import { useResumePosition } from '../../lib/useResumePosition';
 import { useReaction } from '../../lib/useReaction';
+import { useAuthGate } from '../../lib/useAuthGate';
+import Toast from '../Toast';
 import * as api from '../../lib/api';
 import { CheckIcon, HeartIcon, PlusIcon, FlagIcon, ShieldIcon, BanIcon } from '../icons';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
@@ -82,6 +87,14 @@ export default function WorkHero({
   onModerationChange?: (moderation: ContentModeration | null) => void;
 }) {
   const { trigger, notice } = usePersonalAction(account);
+  const gate = useAuthGate(account);
+  const [toast, setToast] = useState<string | null>(null);
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 3000);
+    return () => clearTimeout(t);
+  }, [toast]);
+  const fail = (e: unknown) => setToast((e as { message?: string })?.message ?? 'Une erreur est survenue, réessayez.');
   // AD-4: a revoked work reaches only its creators and the staff: read-only, with the notice.
   const revoked = work.moderation ?? null;
   const staff = isModerationStaff(account);
@@ -137,6 +150,30 @@ export default function WorkHero({
       cancelled = true;
     };
   }, [account, work.slug]);
+  // DR-3 « Masquer cette série »: the viewer's own flag, read once signed in.
+  const [hidden, setHidden] = useState(false);
+  useEffect(() => {
+    setHidden(false);
+    if (!account) return;
+    let cancelled = false;
+    api.getWorkHidden(work.slug).then((r) => !cancelled && setHidden(r.hidden)).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [account, work.slug]);
+  const toggleHidden = () =>
+    gate(() => {
+      const next = !hidden;
+      api
+        .setWorkHidden(work.slug, next)
+        .then(() => {
+          setHidden(next);
+          setToast(next ? 'Série masquée de vos listes de découverte' : 'Série de nouveau visible dans vos listes');
+        })
+        .catch(fail);
+    });
+  const markRead = () => gate(() => api.markWorkRead(work.slug).then(() => setToast('Série marquée comme lue')).catch(fail));
+
   const toggleReleaseFollow = () => {
     if (!account) return trigger(); // signed out: the shared redirect to sign-in
     const next = !followsReleases;
@@ -283,17 +320,19 @@ export default function WorkHero({
                 {(close) => (
                   <>
                     <MenuItem onClick={() => { close(); setShareOpen(true); }}>Partager le lien</MenuItem>
-                    <MenuItem onClick={() => { close(); trigger(); }}>Copier vers Ma liste</MenuItem>
+                    <MenuItem onClick={() => { close(); if (account && save.active) setToast('Déjà dans Ma liste'); else save.toggle(); }}>
+                      Copier vers Ma liste
+                    </MenuItem>
                     {menuRule}
                     <MenuItem onClick={() => { close(); toggleReleaseFollow(); }}>
                       <span style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
                         {followsReleases ? 'Ne plus suivre les sorties' : 'Suivre les sorties'}<span style={menuHint}>notification</span>
                       </span>
                     </MenuItem>
-                    <MenuItem onClick={() => { close(); trigger(); }}>Marquer comme lu</MenuItem>
+                    <MenuItem onClick={() => { close(); markRead(); }}>Marquer comme lu</MenuItem>
                     {menuRule}
                     <MenuItem onClick={() => { close(); report.open({ type: 'work', id: work.id }); }}>Signaler l&apos;œuvre</MenuItem>
-                    <MenuItem onClick={() => { close(); trigger(); }}>Masquer cette série</MenuItem>
+                    <MenuItem onClick={() => { close(); toggleHidden(); }}>{hidden ? 'Ne plus masquer cette série' : 'Masquer cette série'}</MenuItem>
                     {menuRule}
                     <MenuItem onClick={() => { close(); handleProposer(); }}>Proposer une collab</MenuItem>
                   </>
@@ -394,7 +433,11 @@ export default function WorkHero({
       {inviteOpen && (
         <InviteModal
           fromWork={{
+            workId: work.id,
             title: work.title,
+            collabOpen: !!work.collabOpen,
+            // MC-3 Mode B: a current member never asks to join their own team (a former co-author may).
+            member: work.team.some((c) => c.id === account?.id && !c.former),
             creators: otherCreators.map((c) => ({
               userId: c.id,
               name: c.name,
@@ -406,6 +449,7 @@ export default function WorkHero({
         />
       )}
       {report.element}
+      <Toast message={toast} />
       {moderation.element}{ban.element}
     </section>
   );

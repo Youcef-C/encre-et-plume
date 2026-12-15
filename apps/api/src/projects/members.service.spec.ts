@@ -1,5 +1,5 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { MembersService, canManageProject, hasGroupPermission, isGroupLeader } from './members.service';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { MembersService, canManageProject, groupDeciders, hasGroupPermission, isGroupLeader, proposalOutcome, reducedBy } from './members.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 
@@ -51,25 +51,45 @@ describe('MembersService', () => {
   let prisma: any;
   let notifications: { create: jest.Mock };
 
+  // The group the in-transaction re-reads (`workCreator.findFirst`) resolve against.
+  let current = PROJECT() as { work: { creators: { id: string; accountId: string }[] } };
   const setProject = (p: unknown) => {
+    current = p as typeof current;
     prisma.project.findUnique.mockResolvedValue(p);
     prisma.project.findFirst.mockResolvedValue(p);
   };
 
   const build = () => {
+    current = PROJECT() as typeof current;
     prisma = {
       project: {
         findUnique: jest.fn().mockResolvedValue(PROJECT()),
         findFirst: jest.fn().mockResolvedValue(PROJECT()),
       },
-      account: { findUnique: jest.fn().mockResolvedValue({ profile: { creatorRoles: ['scenariste'] } }) },
+      account: {
+        findUnique: jest.fn().mockResolvedValue({ profile: { creatorRoles: ['scenariste'] } }),
+        findMany: jest.fn().mockResolvedValue([]),
+      },
+      // CS-10: pending proposals (« Modification en attente ») and their consents.
+      groupProposal: {
+        findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: 'prop-1', ...data })),
+        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+        count: jest.fn().mockResolvedValue(0),
+      },
+      groupProposalConsent: { create: jest.fn().mockResolvedValue({}) },
       // Studio 5B « Activité du groupe » — the project's invitation events.
       invitation: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: {
         create: jest.fn().mockResolvedValue({}),
+        findFirst: jest.fn().mockImplementation(({ where }: { where: { id?: string; accountId?: string } }) =>
+          Promise.resolve(current.work.creators.find((c) => (!where.id || c.id === where.id) && (!where.accountId || c.accountId === where.accountId)) ?? null),
+        ),
+        count: jest.fn().mockResolvedValue(0),
         findUnique: jest.fn().mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 0 }),
-        // A revoke re-reads the owner's LIVE credit under its locks (MR-7 fix round 1).
-        findFirst: jest.fn().mockResolvedValue({ id: 'wc-owner' }),
+        // (A revoke re-reads the owner's LIVE credit under its locks (MR-7 fix round 1): the findFirst above resolves it.)
         // N3: the revenue-split save re-reads the member set INSIDE its transaction.
         findMany: jest.fn().mockResolvedValue([{ id: 'wc-owner' }, { id: 'wc-yuki' }]),
         update: jest.fn().mockResolvedValue({}),
@@ -275,6 +295,15 @@ describe('MembersService', () => {
       expect(item!.rightsChange).toEqual({ ownership: { from: 'equal', to: 'sole' }, granted: [], withdrawn: ['concours'], notesChanged: true });
     });
 
+    it('PUB-1: an unpublished chapter shows in the group activity, as the actor\'s own move', async () => {
+      prisma.invitation.findMany.mockResolvedValue([]);
+      prisma.groupEvent.findMany.mockResolvedValue([
+        { kind: 'chapter_unpublished', createdAt: new Date('2026-12-15T10:00:00.000Z'), actorId: 'acc-me', subjectId: null, actor: { displayName: 'Moi' }, subject: null, before: null, after: { chapterNumber: 3, title: 'La marée' } },
+      ]);
+      const [item] = (await service.getMembers('acc-me', 'lames-de-brume')).activity;
+      expect(item).toEqual({ kind: 'chapter_unpublished', at: '2026-12-15T10:00:00.000Z', actorName: 'Moi', targetName: null, creatorRole: null, chapterNumber: 3 });
+    });
+
     it('CS-11: the rights history reaches the whole group with its version', async () => {
       prisma.invitation.findMany.mockResolvedValue([]);
       const ev = (kind: string, at: string, actorId: string, subjectId: string | null, name: string) => ({
@@ -472,16 +501,23 @@ describe('MembersService', () => {
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { groupRole: 'member' } });
     });
 
-    it('403s demoting ANOTHER leader or co-leader — only with their consent', async () => {
-      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'leader' })]));
+    // CLAUDE.md « a leader / co-leader is demoted only with their consent or all other leaders' »: a proposal.
+    it('demoting ANOTHER leader opens a proposal: nothing written, they and the other leaders are asked', async () => {
+      const lea = YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2, groupRole: 'coleader', account: { id: 'acc-lea', displayName: 'Léa', avatar: null, profileSlug: 'lea' } });
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'leader' }), lea]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'leader', sharePct: 0 });
-      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' })).rejects.toThrow(
-        new ForbiddenException('Rétrograder une personne responsable exige son accord.'),
-      );
-      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
-      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
-      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' })).rejects.toThrow(ForbiddenException);
+      prisma.workCreator.findMany.mockResolvedValue([
+        { accountId: 'acc-me', groupRole: 'leader' },
+        { accountId: 'acc-yuki', groupRole: 'leader' },
+        { accountId: 'acc-lea', groupRole: 'coleader' },
+      ]);
+      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'member' });
       expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      expect(prisma.groupProposal.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ kind: 'demote', proposerId: 'acc-me', subjectId: 'acc-yuki', toGroupRole: 'member', expiresAt: expect.any(Date) }),
+      });
+      expect(prisma.groupProposalConsent.create).toHaveBeenCalledWith({ data: { proposalId: 'prop-1', accountId: 'acc-me', decision: 'accept' } });
+      expect(notifications.create.mock.calls.map((c: [{ recipientId: string }]) => c[0].recipientId).sort()).toEqual(['acc-lea', 'acc-yuki']);
     });
 
     it('a co-leader may step down to member', async () => {
@@ -570,9 +606,9 @@ describe('MembersService', () => {
       await service.revokeMember('acc-me', 'wc-yuki');
       const sql = prisma.$queryRaw.mock.calls.map((c: [TemplateStringsArray]) => c[0].join('?'));
       expect(sql.slice(0, 3)).toEqual([
-        'SELECT id FROM "Project" WHERE id = ?::uuid FOR NO KEY UPDATE',
-        'SELECT id FROM "Work" WHERE id = ?::uuid FOR NO KEY UPDATE',
-        'SELECT id FROM "WorkCreator" WHERE "workId" = ?::uuid AND "retiredAt" IS NULL ORDER BY id FOR UPDATE',
+        'SELECT "id" FROM "Project" WHERE "id" = ?::uuid FOR NO KEY UPDATE',
+        'SELECT "id" FROM "Work" WHERE "id" = ?::uuid FOR NO KEY UPDATE',
+        'SELECT "id" FROM "WorkCreator" WHERE "workId" = ?::uuid AND "retiredAt" IS NULL ORDER BY "id" FOR UPDATE',
       ]);
       expect(prisma.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(prisma.workCreator.updateMany.mock.invocationCallOrder[0]);
     });
@@ -592,8 +628,8 @@ describe('MembersService', () => {
 
     it('records the removal in the group history — what they held, by whom', async () => {
       setProject(PROJECT([CREATOR({ sharePct: 60 }), YUKI({ sharePct: 40 })]));
-      // The share it leaves is re-read under the locks (MR-7 carry): what it holds at that moment.
-      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', sharePct: 40 });
+      // The share it leaves is re-read under the locks (MR-7 carry): what it holds at that moment (the row, its rights).
+      prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'member', permissions: ['ecriture', 'corrections'], sharePct: 40 });
       await service.revokeMember('acc-me', 'wc-yuki');
       expect(prisma.groupEvent.create).toHaveBeenCalledWith({
         data: {
@@ -695,13 +731,19 @@ describe('MembersService', () => {
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
-    it('403s removing ANOTHER co-leader — only with their consent', async () => {
-      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' })]));
+    it('removing ANOTHER co-leader opens a proposal (their consent or every other leader\'s): nothing retired yet', async () => {
+      const lea = YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2, groupRole: 'coleader' });
+      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), lea]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-yuki', workId: 'work-1', accountId: 'acc-yuki', groupRole: 'coleader', sharePct: 0 });
-      await expect(service.revokeMember('acc-me', 'wc-yuki')).rejects.toThrow(
-        new ForbiddenException('Retirer une personne responsable du projet exige son accord.'),
-      );
+      prisma.workCreator.findMany.mockResolvedValue([
+        { accountId: 'acc-me', groupRole: 'leader' },
+        { accountId: 'acc-yuki', groupRole: 'coleader' },
+        { accountId: 'acc-lea', groupRole: 'coleader' },
+      ]);
+      await service.revokeMember('acc-me', 'wc-yuki');
       expect(prisma.workCreator.updateMany).not.toHaveBeenCalled();
+      expect(prisma.groupProposal.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'revoke', subjectId: 'acc-yuki' }) });
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'proposal_made', subjectId: 'acc-yuki' }) });
     });
 
     it('a co-leader may leave the project themself', async () => {
@@ -722,7 +764,11 @@ describe('MembersService', () => {
 
   // ── PATCH /projects/:slug/revenue-split ────────────────────────────────────
   describe('updateRevenueSplit', () => {
-    it('writes every share in one transaction when the total is 100', async () => {
+    it('writes every share in one transaction when the total is 100 and only the caller gives', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([
+        { id: 'wc-owner', accountId: 'acc-me', sharePct: 100 },
+        { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 0 },
+      ]);
       await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
         shares: [
           { memberId: 'wc-owner', pct: 60 },
@@ -732,6 +778,9 @@ describe('MembersService', () => {
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-owner' }, data: { sharePct: 60 } });
       expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-yuki' }, data: { sharePct: 40 } });
       expect(prisma.$transaction).toHaveBeenCalled();
+      // Still a proposal on the record (who proposed it), born applied: it needed nobody's consent.
+      expect(prisma.groupProposal.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'split', proposerId: 'acc-me', expiresAt: null }) });
+      expect(prisma.groupProposal.update).toHaveBeenCalledWith({ where: { id: 'prop-1' }, data: expect.objectContaining({ status: 'applied' }) });
       // The split is between CURRENT members: a retired row is not owed a share of future revenue.
       expect(prisma.workCreator.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workId: 'work-1', retiredAt: null } }));
     });
@@ -806,23 +855,32 @@ describe('MembersService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    // CLAUDE.md « a change that reduces someone's share needs their consent »: without a proposal
-    // model the only consent the server can verify is the caller's own — so a leader may give from
-    // their share, never take from someone else's.
-    it('403s a split that reduces ANOTHER member share', async () => {
+    // CLAUDE.md « a change that reduces someone's share needs their consent »: a proposal that waits for them.
+    it('a split that reduces ANOTHER member share waits for their consent: nothing written, they are asked', async () => {
       prisma.workCreator.findMany.mockResolvedValue([
         { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
         { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
       ]);
-      await expect(
-        service.updateRevenueSplit('acc-me', 'lames-de-brume', {
-          shares: [
-            { memberId: 'wc-owner', pct: 70 },
-            { memberId: 'wc-yuki', pct: 30 },
-          ],
-        }),
-      ).rejects.toThrow(new ForbiddenException('Seule la personne concernée peut réduire sa part.'));
+      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
+        shares: [
+          { memberId: 'wc-owner', pct: 70 },
+          { memberId: 'wc-yuki', pct: 30 },
+        ],
+      });
       expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      expect(prisma.groupProposal.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'split', expiresAt: expect.any(Date) }) });
+      expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'acc-yuki', refId: 'prop-1' }));
+    });
+
+    it('409s while another split waits for consent', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([
+        { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
+        { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
+      ]);
+      prisma.groupProposal.findFirst.mockResolvedValue({ id: 'prop-0' });
+      await expect(
+        service.updateRevenueSplit('acc-me', 'lames-de-brume', { shares: [{ memberId: 'wc-owner', pct: 70 }, { memberId: 'wc-yuki', pct: 30 }] }),
+      ).rejects.toThrow(ConflictException);
     });
 
     it('lets a leader give from their own share', async () => {
@@ -850,79 +908,37 @@ describe('MembersService', () => {
       ).rejects.toThrow(ForbiddenException);
     });
 
-    it('MR-1: pins the split in force before the change and versions the new one after, in the same transaction', async () => {
-      prisma.workCreator.findMany
-        .mockResolvedValueOnce([
-          { id: 'wc-owner', accountId: 'acc-me', sharePct: 100 },
-          { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 0 },
-        ]) // validation
-        .mockResolvedValueOnce([{ accountId: 'acc-me', sharePct: 100 }]) // before
-        .mockResolvedValueOnce([
-          { accountId: 'acc-me', sharePct: 60 },
-          { accountId: 'acc-yuki', sharePct: 40 },
-        ]); // after
-      prisma.revenueSplit.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'split-v1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] });
-      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
-        shares: [
-          { memberId: 'wc-owner', pct: 60 },
-          { memberId: 'wc-yuki', pct: 40 },
-        ],
-      });
-      expect(prisma.revenueSplit.create.mock.calls.map((c: [{ data: { version: number; shares: unknown } }]) => c[0].data)).toEqual([
-        { scope: 'project', scopeId: 'work-1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] },
-        {
-          scope: 'project',
-          scopeId: 'work-1',
-          version: 2,
-          shares: [
-            { accountId: 'acc-me', pct: 60 },
-            { accountId: 'acc-yuki', pct: 40 },
-          ],
-        },
-      ]);
-    });
+    // MR-1 (pin the split in force, version the new one, earnings keep theirs): group-proposals.integration.spec.ts.
 
     // T-API-8 (N3) — validation and writes must see ONE snapshot.
-    it('re-reads the member set INSIDE the transaction (not from the pre-transaction load)', async () => {
+    it('re-reads the member set INSIDE the transaction, under the group lock (not from the pre-transaction load)', async () => {
       const seen: string[] = [];
       prisma.$transaction.mockImplementation((cb: (tx: unknown) => Promise<unknown>) => {
         seen.push('tx-open');
         return cb({
+          $queryRaw: jest.fn().mockImplementation(() => {
+            seen.push('lock');
+            return Promise.resolve([]);
+          }),
           workCreator: {
             findMany: jest.fn().mockImplementation(() => {
               seen.push('member-set-read');
-              return Promise.resolve([
-                { id: 'wc-owner', accountId: 'acc-me', sharePct: 60 },
-                { id: 'wc-yuki', accountId: 'acc-yuki', sharePct: 40 },
-              ]);
-            }),
-            update: jest.fn().mockImplementation(() => {
-              seen.push('write');
-              return Promise.resolve({});
-            }),
-          },
-          revenueSplit: {
-            findFirst: jest.fn().mockResolvedValue(null),
-            create: jest.fn().mockImplementation(() => {
-              seen.push('split-version');
-              return Promise.resolve({ id: 'v', version: 1, shares: [] });
+              return Promise.resolve([{ id: 'wc-owner', accountId: 'acc-me', sharePct: 100 }]); // shrank since the load
             }),
           },
         });
       });
-      await service.updateRevenueSplit('acc-me', 'lames-de-brume', {
-        shares: [
-          { memberId: 'wc-owner', pct: 60 },
-          { memberId: 'wc-yuki', pct: 40 },
-        ],
-      });
-      // validation read, then the split in force is pinned (MR-1), the writes, and the new split versioned.
-      expect(seen).toEqual(['tx-open', 'member-set-read', 'member-set-read', 'split-version', 'write', 'write', 'member-set-read', 'split-version']);
+      await expect(
+        service.updateRevenueSplit('acc-me', 'lames-de-brume', { shares: [{ memberId: 'wc-owner', pct: 60 }, { memberId: 'wc-yuki', pct: 40 }] }),
+      ).rejects.toThrow(new BadRequestException('Chaque membre du groupe doit avoir une part.'));
+      // Project, then Work, then the live credit rows (CS-11 / erasure lock order), before the member set is read.
+      expect(seen).toEqual(['tx-open', 'lock', 'lock', 'lock', 'member-set-read']);
     });
 
     it('400s (French) when a member was revoked mid-flight — never a raw P2025/500', async () => {
       prisma.$transaction.mockImplementation((cb: (tx: unknown) => Promise<unknown>) =>
         cb({
+          $queryRaw: jest.fn().mockResolvedValue([]),
           workCreator: {
             // The member set shrank between the page load and the save.
             findMany: jest.fn().mockResolvedValue([{ id: 'wc-owner' }]),
@@ -955,12 +971,41 @@ describe('MembersService', () => {
     });
   });
 
-  // ── MC-3 Mode B seam (leaders + unanimity) ─────────────────────────────────
-  describe('getGroupLeaders', () => {
-    it('returns every leader and co-leader accountId (unanimity seam for MC-3 Mode B)', async () => {
-      setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2 })]));
-      await expect(service.getGroupLeaders('proj-1')).resolves.toEqual(['acc-me', 'acc-yuki']);
-    });
+});
+
+// ── CS-10 consent rules (pure) ───────────────────────────────────────────────
+describe('group deciders and proposal outcomes', () => {
+  it('groupDeciders: the owner and every current leader / co-leader, never a plain member (MC-3 Mode B unanimity)', () => {
+    const project = { ownerId: 'o', work: { creators: [{ accountId: 'o', groupRole: 'member' }, { accountId: 'c', groupRole: 'coleader' }, { accountId: 'm', groupRole: 'member' }, { accountId: 'l', groupRole: 'leader' }] } };
+    expect(groupDeciders(project).sort()).toEqual(['c', 'l', 'o']);
+  });
+
+  it('reducedBy: the members whose share goes down, a newcomer to the split included in nobody', () => {
+    expect(reducedBy([{ accountId: 'a', pct: 60 }, { accountId: 'b', pct: 40 }, { accountId: 'c', pct: 0 }], [{ accountId: 'a', pct: 50 }, { accountId: 'b', pct: 40 }, { accountId: 'c', pct: 10 }])).toEqual(['a']);
+  });
+
+  const split = { id: 'p', kind: 'split', proposerId: 'l', subjectId: null, toGroupRole: null, before: [{ accountId: 'a', pct: 50 }, { accountId: 'b', pct: 50 }], shares: [{ accountId: 'a', pct: 40 }, { accountId: 'b', pct: 40 }, { accountId: 'l', pct: 20 }] };
+  it('a split applies once every member it reduces accepted; any refusal closes it', () => {
+    expect(proposalOutcome(split, [{ accountId: 'a', decision: 'accept' }], [])).toBeNull();
+    expect(proposalOutcome(split, [{ accountId: 'a', decision: 'accept' }, { accountId: 'b', decision: 'accept' }], [])).toBe('apply');
+    expect(proposalOutcome(split, [{ accountId: 'a', decision: 'accept' }, { accountId: 'b', decision: 'refuse' }], [])).toBe('refuse');
+  });
+
+  const demote = { id: 'p', kind: 'demote', proposerId: 'l', subjectId: 's', toGroupRole: 'member', before: null, shares: null };
+  it('a demotion applies with the subject\'s consent or every other leader\'s; closed only when both paths are', () => {
+    const l = { accountId: 'l', decision: 'accept' };
+    expect(proposalOutcome(demote, [l, { accountId: 's', decision: 'accept' }], ['l', 'x'])).toBe('apply');
+    expect(proposalOutcome(demote, [l, { accountId: 'x', decision: 'accept' }], ['l', 'x'])).toBe('apply');
+    expect(proposalOutcome(demote, [l, { accountId: 's', decision: 'refuse' }], ['l', 'x'])).toBeNull();
+    expect(proposalOutcome(demote, [l, { accountId: 'x', decision: 'refuse' }], ['l', 'x'])).toBeNull();
+    expect(proposalOutcome(demote, [l, { accountId: 'x', decision: 'refuse' }, { accountId: 's', decision: 'refuse' }], ['l', 'x'])).toBe('refuse');
+  });
+
+  it('never unilateral: with no leader but the proposer, only the subject applies it (or refusing, closes it)', () => {
+    const l = { accountId: 'l', decision: 'accept' };
+    expect(proposalOutcome(demote, [l], ['l'])).toBeNull();
+    expect(proposalOutcome(demote, [l, { accountId: 's', decision: 'accept' }], ['l'])).toBe('apply');
+    expect(proposalOutcome(demote, [l, { accountId: 's', decision: 'refuse' }], ['l'])).toBe('refuse');
   });
 });
 

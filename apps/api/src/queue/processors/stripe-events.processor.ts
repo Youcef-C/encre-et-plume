@@ -12,7 +12,10 @@ import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service
 import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
+import { announceReachedGoals } from '../../payments/goals';
+import type { SupportScope } from '@encre-et-plume/shared';
 import { EmailService } from '../../email/email.service';
+import { euros, frDay } from '../../email/format';
 import { enqueueRefund, eurosLabel, tellRefundFailed } from '../../payments/refunds';
 import { frenchDate } from '../../payments/receipts';
 import { receiptNumberLabel } from '@encre-et-plume/shared';
@@ -47,6 +50,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     private readonly queues?: QueueService,
     @Inject(PAYMENT_PROVIDER) private readonly provider?: PaymentProvider,
     private readonly redis?: RedisService,
+    // F-16: the money e-mails. Typed optional for the older specs; Nest still injects it (no @Optional).
     private readonly email?: EmailService,
   ) {}
 
@@ -72,11 +76,16 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       if (notice.kind === 'retag') {
         const { kind: _, ...retag } = notice;
         await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
-      } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice);
+        await this.goals(await this.prisma.subscription.findUnique({ where: { id: notice.subscriptionId }, select: { scope: true, scopeId: true } }).catch(() => null)); // MR-2: an upgrade raised the amount
+      } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice, eventId);
+      else if (notice.kind === 'payment_failed') await this.mailPaymentFailed(notice, eventId);
       else if (notice.kind === 'receipt') await this.sendReceipt(notice.paymentId);
       else if (notice.kind === 'closed_refund') await this.refundClosed(notice);
       else if (notice.kind === 'refund_failed') await tellRefundFailed({ prisma: this.prisma, notifications: this.notifications, email: this.email! }, notice.refundId);
-      else await this.notifyOwner(notice);
+      else {
+        await this.notifyOwner(notice, eventId);
+        if (notice.kind === 'subscription') await this.goals(notice); // MR-2: a new supporter raised the amount
+      }
     }
   }
 
@@ -166,6 +175,37 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
+  /** F-16 (mandatory, money): the supporter whose renewal the bank refused; each provider retry that fails is a relance. Best-effort, after commit. */
+  private async mailPaymentFailed(n: Extract<Notice, { kind: 'payment_failed' }>, eventId: string): Promise<void> {
+    try {
+      const page = await resolveSupportScope(this.prisma, n.scope, n.scopeId);
+      await this.email?.sendToAccount(
+        'payment_failed',
+        n.supporterId,
+        {
+          pageTitle: page?.title ?? '',
+          amount: euros(n.amountCents),
+          attempt: String(n.attempt),
+          nextAttempt: n.nextAttemptAt ? frDay(new Date(n.nextAttemptAt * 1000)) : undefined,
+          url: `${webOrigin()}/mes-abonnements`,
+        },
+        { idempotencyKey: `payment-failed-${eventId}` },
+      );
+    } catch (e) {
+      this.logger.error(`payment failure e-mail failed for event ${eventId}: ${(e as Error).message}`);
+    }
+  }
+
+  /** MR-2: a goal the scope now reaches is announced once. Best-effort: the money is already committed. */
+  private async goals(s: { scope: string; scopeId: string } | null): Promise<void> {
+    if (!s || !this.queues) return;
+    try {
+      await announceReachedGoals(this.prisma, this.queues, s.scope as SupportScope, s.scopeId);
+    } catch (e) {
+      this.logger.error(`goal check failed for ${s.scope} ${s.scopeId}: ${(e as Error).message}`);
+    }
+  }
+
   /**
    * The provider subscription's tag follows the row: the tier its next renewal bills (a downgrade scheduled
    * since wins). Under the MR-4 change mutex (Redis, no transaction open across the provider call), so a tier
@@ -184,46 +224,48 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
-  /** MR-6: best-effort, like the other notices (the flag on the payout is the record). */
-  private async notifyBankFailure(n: Extract<Notice, { kind: 'payout_failed' }>): Promise<void> {
-    const euros = (n.netCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: n.netCents % 100 ? 2 : 0 });
+  /** MR-6: best-effort, like the other notices (the flag on the payout is the record). F-16: the same sentence by e-mail. */
+  private async notifyBankFailure(n: Extract<Notice, { kind: 'payout_failed' }>, eventId: string): Promise<void> {
+    const message = `Votre banque a refusé le virement de ${euros(n.netCents)} : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.`;
     try {
-      await this.notifications.create({
-        recipientId: n.creatorId,
-        type: 'payout',
-        refId: n.payoutId,
-        message: `Votre banque a refusé le virement de ${euros} € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.`,
-      });
+      await this.email?.sendToAccount('payout_failed', n.creatorId, { notice: message, url: `${webOrigin()}/revenus/versements` }, { idempotencyKey: `payout-bank-failed-${eventId}` });
+    } catch (e) {
+      this.logger.error(`payout ${n.payoutId} bank failure e-mail failed: ${(e as Error).message}`);
+    }
+    try {
+      await this.notifications.create({ recipientId: n.creatorId, type: 'payout', refId: n.payoutId, message });
     } catch (e) {
       this.logger.error(`payout ${n.payoutId} bank failure notice failed: ${(e as Error).message}`);
     }
   }
 
-  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>): Promise<void> {
+  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>, eventId: string): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;
       const onWork = a.scope === 'project';
+      // Whole euros for a donation (the donation DTO allows nothing else).
+      const message =
+        a.kind === 'donation'
+          ? onWork
+            ? `${a.donorName} a fait un don de ${a.amountCents / 100} € à « ${target.title} »`
+            : `${a.donorName} vous a fait un don de ${a.amountCents / 100} €`
+          : onWork
+            ? `${a.supporterName} soutient « ${target.title} » (palier ${a.tierName})`
+            : `${a.supporterName} vous soutient (palier ${a.tierName})`;
+      // F-16 (opt-out « Soutiens & réactions »): the same sentence by e-mail; a donation keyed by itself, a first activation by its event.
+      await this.email
+        ?.sendToAccount(
+          'support_received',
+          target.ownerId,
+          { kind: a.kind, notice: message, url: `${webOrigin()}${a.kind === 'donation' ? '/revenus/dons' : '/revenus'}` },
+          { idempotencyKey: `support-received-${a.kind === 'donation' ? a.donationId : eventId}` },
+        )
+        .catch((e: Error) => this.logger.error(`support e-mail failed for ${a.scope} ${a.scopeId}: ${e.message}`));
       await this.notifications.create(
         a.kind === 'donation'
-          ? {
-              recipientId: target.ownerId,
-              type: 'donation',
-              refId: a.donationId,
-              sourceUserId: a.donorId,
-              // Whole euros (the donation DTO allows nothing else).
-              message: onWork
-                ? `${a.donorName} a fait un don de ${a.amountCents / 100} € à « ${target.title} »`
-                : `${a.donorName} vous a fait un don de ${a.amountCents / 100} €`,
-            }
-          : {
-              recipientId: target.ownerId,
-              type: 'support',
-              sourceUserId: a.supporterId,
-              message: onWork
-                ? `${a.supporterName} soutient « ${target.title} » (palier ${a.tierName})`
-                : `${a.supporterName} vous soutient (palier ${a.tierName})`,
-            },
+          ? { recipientId: target.ownerId, type: 'donation', refId: a.donationId, sourceUserId: a.donorId, message }
+          : { recipientId: target.ownerId, type: 'support', sourceUserId: a.supporterId, message },
       );
     } catch (e) {
       // Ids only: names and amounts stay out of the logs (RGPD).

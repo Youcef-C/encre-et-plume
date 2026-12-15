@@ -121,7 +121,7 @@ export default function SupportPageClient({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, active, pollsLeft]);
-  // A hook: called on every render, before the early return below.
+  // Before the error return: a hook must run on every render.
   const gate = useAuthGate(account);
 
   if (state === 'error') {

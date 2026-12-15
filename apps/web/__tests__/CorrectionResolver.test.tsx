@@ -6,7 +6,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 // the same refId column) → exactly where those notifications land today, /projets.
 const router = { push: vi.fn(), replace: vi.fn() };
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
-vi.mock('../lib/api', () => ({ getCorrectionLocation: vi.fn(), getRightsLocation: vi.fn() }));
+vi.mock('../lib/api', () => ({ getCorrectionLocation: vi.fn(), getRightsLocation: vi.fn(), getGroupProposalLocation: vi.fn() }));
 
 import * as api from '../lib/api';
 import CorrectionResolver from '../components/revision/CorrectionResolver';
@@ -19,6 +19,19 @@ describe('CorrectionResolver', () => {
     mocked.getCorrectionLocation.mockReset();
     mocked.getRightsLocation.mockReset();
     mocked.getRightsLocation.mockRejectedValue({ statusCode: 404, message: 'Accord introuvable.' });
+    mocked.getGroupProposalLocation.mockReset();
+    mocked.getGroupProposalLocation.mockRejectedValue({ statusCode: 404, message: 'Proposition introuvable.' });
+  });
+
+  it('CS-10: a split proposal opens « Rôles & droits » at the parts; a leadership one the Groupe tab', async () => {
+    mocked.getCorrectionLocation.mockRejectedValue({ statusCode: 404, message: 'Demande introuvable' });
+    mocked.getGroupProposalLocation.mockResolvedValueOnce({ projectSlug: 'lames-de-brume', kind: 'split' });
+    const { unmount } = render(<CorrectionResolver id="prop-1" />);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/projet/lames-de-brume/groupe#parts'));
+    unmount();
+    mocked.getGroupProposalLocation.mockResolvedValueOnce({ projectSlug: 'lames-de-brume', kind: 'revoke' });
+    render(<CorrectionResolver id="prop-2" />);
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/projet/lames-de-brume?tab=groupe'));
   });
 
   it('redirects a correction id to the review screen with that correction selected', async () => {

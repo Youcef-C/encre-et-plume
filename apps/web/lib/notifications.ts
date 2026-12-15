@@ -1,6 +1,6 @@
 import type { ComponentType, CSSProperties } from 'react';
 import type { NotifType, NotificationItem } from '@encre-et-plume/shared';
-import { CheckIcon, DiamondIcon, FileTextIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
+import { CheckIcon, DiamondIcon, FileTextIcon, FlagIcon, GearIcon, HeartIcon, MailIcon, PenIcon, StarIcon, UserIcon, WarningIcon } from '../components/icons';
 
 // French label composer per notification type (single source of truth on web)
 export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
@@ -39,8 +39,11 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   donation:         (n) => `${n} vous a fait un don`,
   contest_jury:     () => 'Vous faites partie du jury d\'un concours',
   article_review:   () => 'Votre article a été examiné', // AD-8 (the server message carries the decision)
+  contest_review:   () => 'Votre concours a été examiné', // AD-9 (the server message carries the decision)
   sanction:         () => 'Une décision de modération concerne votre compte', // AD-13 (the server message is the real copy)
   payout:           () => 'Un virement vers votre compte bancaire a été refusé', // MR-6 (the server message names the amount)
+  report_outcome:   () => 'Votre signalement a été examiné', // AD-2 (the server message carries the decision)
+  message_removed:  () => "L'équipe éditoriale a retiré l'un de vos messages", // MC-10 × AD-5 (the server message has the motif)
   payment:          () => "Du nouveau sur le remboursement de l'un de vos paiements", // MR-7 (the server message says which and how much)
 };
 
@@ -76,8 +79,11 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   donation:         StarIcon, // MR-3: « Soutien libre »
   contest_jury:     StarIcon,
   article_review:   FileTextIcon, // AD-8
+  contest_review:   StarIcon, // AD-9
   sanction:         WarningIcon, // AD-13
   payout:           WarningIcon, // MR-6: a refused bank transfer
+  report_outcome:   FlagIcon, // AD-2
+  message_removed:  WarningIcon, // MC-10 × AD-5
   payment:          FileTextIcon, // MR-7: a refund of one of your payments (« Mes paiements », the receipts)
 };
 
@@ -116,8 +122,11 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   donation:         '/revenus/dons', // MR-3: the creator's « Dons » tab
   contest_jury:     '/concours',
   article_review:   '/espace-editeur/actualites', // AD-8
+  contest_review:   '/espace-editeur/concours', // AD-9
   sanction:         '/sanctions', // AD-13
   payout:           '/revenus/versements', // MR-6
+  report_outcome:   '/notifications', // AD-2: the decision is the whole message, there is no report page for members
+  message_removed:  '/contact', // MC-10 × AD-5: where to contest the removal
   payment:          '/mes-paiements', // MR-7
 };
 
@@ -129,6 +138,7 @@ export function notificationHref(type: NotifType, refId: string | null): string 
   if (type === 'project_activity' && refId) return `/revision/c/${refId}`;
   if (type === 'contest' && refId) return `/concours/${refId}`;
   if (type === 'article_review' && refId) return `/espace-editeur/actualites/${refId}`; // AD-8: the editor's own article
+  if (type === 'contest_review' && refId) return `/espace-editeur/concours/${refId}`; // AD-9: the editor's own contest
   if (type === 'contest_jury' && refId) return `/concours/${refId}/jury`; // AD-9: the judging view
   return NOTIF_HREF[type];
 }

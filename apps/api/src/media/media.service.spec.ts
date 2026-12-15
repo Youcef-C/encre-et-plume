@@ -1,3 +1,7 @@
+import { Readable } from 'node:stream';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 /**
  * MediaService unit tests — all S3 and Prisma calls are mocked.
  * Tests cover: allowlist enforcement, size cap, rate-limit, finalize validation,
@@ -310,6 +314,27 @@ describe('MediaService', () => {
       expect(result.status).toBe('pending'); // worker flips to ready
     });
 
+    it('CS-9 review: records the size and the dimensions of the STORED (EXIF-stripped, rotated) image', async () => {
+      const sharpModule = (await import('sharp')).default;
+      // A 30 x 20 JPEG tagged « rotate 90° » (EXIF orientation 6), padded with metadata the strip removes.
+      const raw = await sharpModule({ create: { width: 30, height: 20, channels: 3, background: '#abc' } })
+        .jpeg()
+        .withMetadata({ orientation: 6, exif: { IFD0: { ImageDescription: 'x'.repeat(4000) } } })
+        .toBuffer();
+      prisma.media.findUnique.mockResolvedValue(makeMedia());
+      s3.headObject.mockResolvedValue({ contentType: 'image/jpeg', size: raw.length });
+      s3.getObjectBuffer.mockResolvedValue(raw);
+      prisma.media.update.mockResolvedValue(makeMedia());
+
+      await service.finalize('acc-1', 'media-1');
+
+      const stored = s3.putObject.mock.calls[0]![1] as Buffer;
+      expect(stored.length).toBeLessThan(raw.length);
+      expect(prisma.media.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: { width: 20, height: 30, size: stored.length } }),
+      );
+    });
+
     // ── MC-4X §7: document finalize — content-verify + attachment re-store, no sharp ──
     const pdfDoc = () =>
       makeMedia({ kind: 'call_document', contentType: 'application/pdf', bucketKey: 'call_document/acc-1/media-1.pdf' });
@@ -433,6 +458,15 @@ describe('MediaService', () => {
       expect(result.url).toBe('https://minio/signed-get');
     });
 
+    it('MC-10 × AD-5: an attachment of a message removed by moderation is no longer served to participants', async () => {
+      prisma.media.findUnique.mockResolvedValue(
+        makeMedia({ visibility: 'private', ownerId: 'other', kind: 'attachment', bucketKey: 'attachment/other/media-1.png' }),
+      );
+      prisma.message.findFirst.mockResolvedValue(null);
+      await expect(service.signedUrl('acc-1', 'media-1')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.message.findFirst.mock.calls[0][0].where).toMatchObject({ attachmentIds: { has: 'media-1' }, removedAt: null });
+    });
+
     it('MC-9: still 403 for a non-owner attachment when the caller participates in NO such conversation', async () => {
       prisma.media.findUnique.mockResolvedValue(
         makeMedia({ visibility: 'private', ownerId: 'other', kind: 'attachment', bucketKey: 'attachment/other/media-1.png' }),
@@ -549,6 +583,40 @@ describe('MediaService', () => {
         }),
       );
       expect(result).toEqual({ mediaId: 'archive-1' });
+    });
+  });
+
+  // ── CS-9 5F: createPrivateFile ─────────────────────────────────────────────
+
+  describe('createPrivateFile() [CS-9 exports]', () => {
+    it('stores a buffer as a private ready attachment that downloads under its name', async () => {
+      prisma.media.create.mockResolvedValue(makeMedia({ id: 'm-x' }));
+      const buf = Buffer.from('%PDF-1.4');
+      await service.createPrivateFile('acc-1', buf, { contentType: 'application/pdf', ext: 'pdf', downloadName: 'lame-de-fond-ch2-planches.pdf' });
+      expect(s3.putObject).toHaveBeenCalledWith(
+        expect.stringMatching(/^attachment\/acc-1\/[0-9a-f-]+\.pdf$/),
+        buf,
+        'application/pdf',
+        'attachment; filename="lame-de-fond-ch2-planches.pdf"',
+      );
+      expect(prisma.media.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ ownerId: 'acc-1', kind: 'attachment', visibility: 'private', status: 'ready', size: buf.length }) }),
+      );
+    });
+
+    it('streams a file from disk at its stat size (PDF / ZIP exports) and keeps the filename header-safe', async () => {
+      prisma.media.create.mockResolvedValue(makeMedia({ id: 'm-y' }));
+      const putObjectStream = jest.fn(async (_k: string, body: Readable) => {
+        for await (const _ of body) void _; // drain, like the SDK
+      });
+      (s3 as unknown as Record<string, unknown>)['putObjectStream'] = putObjectStream;
+      const dir = await mkdtemp(join(tmpdir(), 'ep-media-'));
+      const path = join(dir, 'sources.zip');
+      await writeFile(path, Buffer.from('zip!'));
+      await service.createPrivateFile('acc-1', { path }, { contentType: 'application/zip', ext: 'zip', downloadName: 'été "x".zip' });
+      expect(putObjectStream).toHaveBeenCalledWith(expect.stringMatching(/\.zip$/), expect.any(Readable), 4, 'application/zip', 'attachment; filename="_t_x_.zip"');
+      expect(prisma.media.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ size: 4 }) }));
+      await rm(dir, { recursive: true, force: true });
     });
   });
 

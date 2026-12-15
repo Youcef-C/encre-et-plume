@@ -65,7 +65,7 @@ describe('PreferencesNotifications — matrix rendering', () => {
     vi.mocked(api.getNotificationPreferences).mockResolvedValue(makePreferences());
     render(<PreferencesNotifications />);
 
-    const nonMandatoryMeta = NOTIFICATION_TYPES.filter((m) => !m.mandatory);
+    const nonMandatoryMeta = NOTIFICATION_TYPES.filter((m) => !m.mandatory && !m.emailOnly);
     await waitFor(() => {
       for (const meta of nonMandatoryMeta) {
         const fieldset = screen.getByRole('group', { name: meta.group });
@@ -74,6 +74,21 @@ describe('PreferencesNotifications — matrix rendering', () => {
         expect(switches).toHaveLength(2);
       }
     });
+  });
+
+  it('F-16: the weekly digest is an e-mail only: one labelled e-mail switch, no « Site » switch, and it toggles the email channel', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getNotificationPreferences).mockResolvedValue(makePreferences());
+    vi.mocked(api.updateNotificationPreferences).mockResolvedValue(makePreferences({ digest: { email: false } }));
+    render(<PreferencesNotifications />);
+
+    const fieldset = await screen.findByRole('group', { name: "Résumé d'activité hebdomadaire" });
+    const switches = within(fieldset).getAllByRole('switch');
+    expect(switches).toHaveLength(1);
+    expect(switches[0]).toHaveAccessibleName("Résumé d'activité hebdomadaire, e-mail");
+    expect(within(fieldset).queryByText('Site')).toBeNull();
+    await user.click(switches[0]);
+    expect(api.updateNotificationPreferences).toHaveBeenCalledWith([{ type: 'digest', channel: 'email', enabled: false }]);
   });
 
   it('switches have aria-checked matching row data', async () => {

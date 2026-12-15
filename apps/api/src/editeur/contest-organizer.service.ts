@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { Prisma } from '@prisma/client';
 import {
   CONTEST_PAGE_SIZE,
+  CONTEST_REJECTION_MAX,
   hasPlus18Genre,
   isWork18Plus,
   resolveGenre,
@@ -26,6 +27,7 @@ import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
 import { CONTEST_RIGHTS_REFUSED } from '../contests/contests.service';
+import { houseNameOf } from './editeur.service';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -46,7 +48,7 @@ export const bad = (m: string) => new BadRequestException(m);
 export type Row = Prisma.ContestGetPayload<object>;
 
 function stateOf(c: Row): OrganizerContestState {
-  if (!c.publishedAt) return 'draft';
+  if (!c.publishedAt) return c.submittedAt ? 'pending' : 'draft';
   if (c.resultsPublishedAt) return 'results';
   return isOpen(c) ? 'live' : 'closed';
 }
@@ -57,8 +59,15 @@ export const toDto = (c: Row, entryCount: number): OrganizerContestDto => ({
   participation: c.participation as ContestBrief['participation'], maxTeamSize: c.maxTeamSize,
   startAt: c.startAt?.toISOString() ?? null, deadline: c.endsAt!.toISOString(), resultsAt: c.resultsAt?.toISOString() ?? null,
   winnerCount: c.winnerCount, prizes: c.prizes, judgingCriteria: c.judgingCriteria, scoreScale: c.scoreScale, publicVoting: c.publicVoting, publicWeight: c.publicWeight,
-  state: stateOf(c), publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
+  branded: !!c.branding, branding: c.branding,
+  state: stateOf(c), submittedAt: c.submittedAt?.toISOString() ?? null, rejectionReason: c.rejectionReason, publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
 });
+
+/** What going live needs, on submission, approval or a staff publication alike. */
+function assertPublishable(c: Row) {
+  if (!c.endsAt || c.endsAt <= new Date()) throw bad('La date limite doit être dans le futur.');
+  if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
+}
 
 /** Brief to columns, validated. Enum shapes are checked by the DTO; the cross-field rules live here. */
 function columns(b: ContestBrief, requireFutureDeadline: boolean) {
@@ -122,13 +131,14 @@ export class ContestOrganizerService {
   }
 
   async create(a: ContestActor, b: ContestBrief): Promise<OrganizerContestDto> {
-    const data = columns(b, true);
+    const data = { ...columns(b, true), branding: await this.branding(a, b) };
     // category/subtitle/ctaLabel/href are the home banner's fields (PUB-7); the link needs the id, so it is set in the same transaction.
     const row = await this.prisma.$transaction(async (tx) => {
       const c = await tx.contest.create({
         data: { ...data, category: 'CONCOURS', subtitle: data.theme, ctaLabel: 'Participer', href: '', organizerId: a.organizerId, publishedAt: null },
       });
       await tx.contestEntryAudit.create({ data: { contestId: c.id, actorId: a.accountId, action: 'create' } });
+      if (b.articleId) await this.linkArticle(tx, a, c.id, b.articleId);
       return tx.contest.update({ where: { id: c.id }, data: { href: `/concours/${c.id}` } });
     });
     return toDto(row, 0);
@@ -137,6 +147,8 @@ export class ContestOrganizerService {
   async update(a: ContestActor, id: string, b: ContestBrief): Promise<OrganizerContestDto> {
     const c = await this.owned(a, id);
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont publiés : le concours ne peut plus changer.');
+    // AD-9: what the staff review is what goes live; the submission is frozen until they decide.
+    if (!c.publishedAt && c.submittedAt) throw new ConflictException("Le concours est en cours d'examen par l'équipe : il se modifie après sa décision.");
     const next = columns(b, !c.publishedAt);
     if (c.publishedAt) {
       // A live contest is a promise to entrants: only text and a later deadline may change, never the terms.
@@ -147,23 +159,81 @@ export class ContestOrganizerService {
         throw new ConflictException('Après publication, seuls la description, le règlement et une date limite plus tardive sont modifiables.');
       }
     }
+    const branding = b.branded === undefined ? c.branding : await this.branding(a, b); // a client that does not send it keeps it
     const row = await this.prisma.$transaction(async (tx) => {
+      // Guarded on the state read above: a submission (or results) committing meanwhile makes it match nothing, so an
+      // edit can never land on what the staff are reviewing.
+      const { count } = await tx.contest.updateMany({
+        where: { id, resultsPublishedAt: null, ...(c.publishedAt ? { publishedAt: { not: null } } : { publishedAt: null, submittedAt: null }) },
+        data: { ...next, branding },
+      });
+      if (!count) throw new ConflictException('Le concours vient de changer (soumis, publié ou clos) : rechargez la page.');
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'update' } });
-      return tx.contest.update({ where: { id }, data: next });
+      if (b.articleId) await this.linkArticle(tx, a, id, b.articleId);
+      return tx.contest.findUniqueOrThrow({ where: { id } });
     });
     return toDto(row, (await this.counts([id])).get(id) ?? 0);
   }
 
+  /** A platform contest goes live directly (staff); an editor's is `submit`ted and approved by the staff (AD-9). */
   async publish(a: ContestActor, id: string): Promise<OrganizerContestDto> {
     const c = await this.owned(a, id);
     if (c.publishedAt) throw new ConflictException('Ce concours est déjà publié.');
-    if (!c.endsAt || c.endsAt <= new Date()) throw bad('La date limite doit être dans le futur.');
-    if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
+    assertPublishable(c);
     const row = await this.prisma.$transaction(async (tx) => {
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'publish' } });
       return tx.contest.update({ where: { id }, data: { publishedAt: new Date() } });
     });
+    await this.tellJury(id, c.title);
     return toDto(row, 0);
+  }
+
+  /** AD-9 « Approuver »: an editor asks the staff to put the contest online. It stays a 404 to the public meanwhile. */
+  async submit(a: ContestActor, id: string): Promise<OrganizerContestDto> {
+    const c = await this.owned(a, id);
+    if (c.publishedAt) throw new ConflictException('Ce concours est déjà publié.');
+    if (c.submittedAt) throw new ConflictException("Ce concours attend déjà l'approbation de l'équipe.");
+    assertPublishable(c);
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'submit' } });
+      return tx.contest.update({ where: { id }, data: { submittedAt: new Date(), rejectionReason: null } });
+    });
+    return toDto(row, 0);
+  }
+
+  /**
+   * AD-9: the staff's decision on a pending editor contest. Approve = it goes live; refuse = back to draft with the
+   * reason. Guarded on « still pending », so two staff deciding at once make one decision. The editor is told either way.
+   */
+  async review(a: ContestActor, id: string, decision: 'approve' | 'refuse', reason?: string, seenSubmittedAt?: string): Promise<void> {
+    const c = await this.owned(a, id);
+    if (c.publishedAt || !c.submittedAt) throw new ConflictException("Ce concours n'attend pas d'approbation.");
+    // Staff never approve a submission they did not see: a stale page (refused, then resubmitted since) is a 409.
+    if (decision === 'approve' && (!seenSubmittedAt || new Date(seenSubmittedAt).getTime() !== c.submittedAt.getTime())) {
+      throw new ConflictException('Ce concours a changé depuis votre lecture, rechargez la page.');
+    }
+    const motif = reason?.trim() ?? '';
+    if (decision === 'refuse' && (!motif || motif.length > CONTEST_REJECTION_MAX)) throw bad(`Indiquez le motif du refus (${CONTEST_REJECTION_MAX} caractères au plus).`);
+    if (decision === 'approve') assertPublishable(c);
+    const audit = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.contest.updateMany({
+        where: { id, publishedAt: null, submittedAt: c.submittedAt }, // the very submission read above
+        data: decision === 'approve' ? { publishedAt: new Date() } : { submittedAt: null, rejectionReason: motif },
+      });
+      if (!count) throw new ConflictException('Ce concours vient de changer, rechargez la page.');
+      return tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: decision, ...(decision === 'refuse' ? { detail: { reason: motif } } : {}) } });
+    });
+    if (c.organizerId) {
+      const message = decision === 'approve' ? `Votre concours « ${c.title} » est approuvé : il est en ligne.` : `Votre concours « ${c.title} » n'a pas été approuvé : ${motif}`;
+      await this.notify(c.organizerId, id, message, `review-${audit.id}`, 'contest_review');
+    }
+    if (decision === 'approve') await this.tellJury(id, c.title);
+  }
+
+  /** PE-6: the jury appointed on the draft hears of it once the contest is live (same key as an appointment's own notice). */
+  private async tellJury(contestId: string, title: string): Promise<void> {
+    const rows = await this.prisma.contestReviewer.findMany({ where: { contestId }, orderBy: { id: 'asc' }, take: 100, select: { id: true, accountId: true } }); // a jury is 100 at most
+    for (const r of rows) await this.notify(r.accountId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `jury-reviewer-${r.id}`, 'contest_jury');
   }
 
   /** AD-9: freeze entries now (the deadline becomes this instant). The owning editor is told when someone else closed it. */
@@ -474,6 +544,23 @@ export class ContestOrganizerService {
     }
   }
 
+  /** PE-6: only an editor's contest is branded, and only with their own verified house (no house entity: houseNameOf). */
+  private async branding(a: ContestActor, b: ContestBrief): Promise<string | null> {
+    return a.organizerId && b.branded ? (await houseNameOf(this.prisma, a.organizerId)) || null : null;
+  }
+
+  /**
+   * PE-6 « Lier un article existant »: an article the caller wrote announces this contest (the « Concours lié » sidebar).
+   * AD-8's rules hold: an editor never touches a published article (only the rédaction does).
+   */
+  private async linkArticle(tx: Prisma.TransactionClient, a: ContestActor, contestId: string, articleId: string): Promise<void> {
+    const art = await tx.article.findFirst({ where: { id: articleId, authorId: a.accountId }, select: { id: true, title: true, status: true } });
+    if (!art) throw new NotFoundException('Cet article est introuvable.');
+    if (a.organizerId && art.status !== 'draft' && art.status !== 'pending_review') throw new ConflictException('Cet article est publié : seule la rédaction peut le relier à un autre concours.');
+    await tx.article.update({ where: { id: art.id }, data: { contestId } });
+    await tx.articleEvent.create({ data: { articleId: art.id, articleTitle: art.title, actorId: a.accountId, action: 'update', detail: { fields: ['contestId'] } } });
+  }
+
   private async owned(a: ContestActor, id: string): Promise<Row> {
     const c = await this.prisma.contest.findFirst({ where: { id, organizerId: a.organizerId } });
     if (!c) throw new NotFoundException('Ce concours est introuvable.');
@@ -516,9 +603,9 @@ export class ContestOrganizerService {
     };
   }
 
-  private async notify(recipientId: string, contestId: string, message: string, key: string) {
+  private async notify(recipientId: string, contestId: string, message: string, key: string, type: 'contest' | 'contest_review' | 'contest_jury' = 'contest') {
     try {
-      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type: 'contest', refId: contestId, message }, { idempotencyKey: `contest-${key}` });
+      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type, refId: contestId, message }, { idempotencyKey: `contest-${key}` });
     } catch {
       this.logger.warn(`Notification enqueue failed for contest ${contestId}`); // best-effort: the decision is already recorded; no recipient data in the log
     }

@@ -4,12 +4,13 @@
 // chapter. The Studio layout draws the bar + tab row; this renders below it: the « Avant de publier »
 // checklist (derived from the workspace with the SAME rule the server re-runs — `chapterPublishBlockers`),
 // the « Mise en ligne » card (date, access, followers, options → POST /chapters/:id/publish, or PATCH
-// for « Enregistrer le brouillon »), the « Exporter » menu, and the reader preview + last release cards.
+// for « Enregistrer le brouillon »), the « Exporter » menu (ExportMenu, CS-9), and the reader preview + last release cards.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   CHAPTER_RESUME_MIN,
   PROJECT_RHYTHMS,
+  UNPUBLISH_LOCK_MS,
   canPublishChapter,
   chapterPageNumbers,
   chapterPublishBlockers,
@@ -22,13 +23,12 @@ import {
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
 import OnBrandSelect from '../form/OnBrandSelect';
 import Parts from '../Parts';
-import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
-import { CaretDownIcon } from '../icons';
 import { coverStyle } from '../../lib/cover';
-import { publishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
+import { publishChapter, unpublishChapter, updateChapter, updateProjectInfo } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
+import ExportMenu from './ExportMenu';
 import { chapterLabel } from './StudioBar';
 import { infosHref } from './infos-kit';
 import { craftLabel } from './groupe-shared';
@@ -90,7 +90,8 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   const [allowComments, setAllowComments] = useState(chapter.allowComments ?? true);
   const [allowOffline, setAllowOffline] = useState(!!chapter.allowOffline);
   const [readingVersion, setReadingVersion] = useState(!!chapter.readingVersion);
-  const [busy, setBusy] = useState<'draft' | 'publish' | null>(null);
+  const [busy, setBusy] = useState<'draft' | 'publish' | 'unpublish' | null>(null);
+  const [confirmUnpublish, setConfirmUnpublish] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const chQs = `ch=${chapter.number}`;
@@ -246,6 +247,25 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
     }
   }
 
+  // PUB-1 « Dépublier »: back to draft (a scheduled release is cancelled the same way). Two steps, both danger.
+  // Redesign 5F « irréversible pour les 24 premières heures », from the real go-live (the API enforces it too).
+  const liveSince = chapter.onlineAt ?? chapter.publishAt;
+  const unpublishLocked = published && !!liveSince && now - new Date(liveSince).getTime() < UNPUBLISH_LOCK_MS;
+  async function unpublish() {
+    setBusy('unpublish');
+    setMsg(null);
+    try {
+      await unpublishChapter(chapter.id);
+      setConfirmUnpublish(false);
+      setMsg({ ok: true, text: published ? 'Le chapitre est retiré : il repasse en brouillon.' : 'La sortie est annulée : le chapitre repasse en brouillon.' });
+      reload();
+    } catch (e) {
+      setMsg({ ok: false, text: apiErrorMessage(e, 'Le retrait n’a pas abouti. Réessayez.') });
+    } finally {
+      setBusy(null);
+    }
+  }
+
   // CS-9: the other chapters still to come, each with « Publier maintenant » / « Programmer » (same endpoint;
   // the server re-runs the checklist, so a chapter that is not ready answers with its refusal).
   const others = ws.chapters.filter((c) => c.id !== chapter.id && c.status !== 'published');
@@ -306,7 +326,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
               Aperçu lecteur
             </button>
           )}
-          <ExportMenu pageCount={total} />
+          <ExportMenu />
         </div>
       </div>
 
@@ -393,7 +413,8 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                   <option value="premium">Soutiens seulement</option>
                 </OnBrandSelect>
                 <div className="ep-pub-hint">
-                  {premium ? 'Verrouillé pour les lecteurs : l’accès des soutiens arrive avec les abonnements.' : 'Gratuit pour tous les lecteurs.'}
+                  {/* MR-1: a premium chapter opens for an active supporter of the work, for no one else (chapter-access.ts). */}
+                  {premium ? 'Réservé aux personnes qui soutiennent l’œuvre : pour le reste du lectorat, le chapitre reste verrouillé.' : 'Gratuit pour tout le lectorat.'}
                 </div>
               </div>
             </div>
@@ -402,7 +423,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
               <fieldset className="ep-pub-set">
                 <legend className="ep-pub-k">Prévenir</legend>
                 <OnBrandCheckbox
-                  label={`Les ${(ws.favoriteCount ?? 0).toLocaleString('fr-FR')} abonnés de l’œuvre`}
+                  label={`Les ${(ws.favoriteCount ?? 0).toLocaleString('fr-FR')} personnes qui suivent l’œuvre`}
                   checked={notifyFollowers}
                   disabled={published || !canManage}
                   onChange={(e) => setNotifyFollowers(e.target.checked)}
@@ -434,9 +455,22 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
 
             <div className="ep-pub-foot">
               <span style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5, flex: '1 1 260px' }}>
-                Publier est irréversible pour les 24 premières heures : passé ce délai, un chapitre peut être retiré mais reste dans l&apos;historique des lecteurs.
+                Publier est irréversible pour les 24 premières heures : passé ce délai, un chapitre peut être retiré mais reste dans l’historique du lectorat.
               </span>
               <div className="ep-pub-foot-btns">
+                {canManage && (published || scheduledAt) && (
+                  <button
+                    type="button"
+                    className="ep-btn-danger-outline ep-pub-tap"
+                    disabled={unpublishLocked || busy !== null}
+                    title={unpublishLocked ? 'Possible 24 heures après la mise en ligne' : undefined}
+                    aria-expanded={confirmUnpublish}
+                    onClick={() => setConfirmUnpublish(true)}
+                    style={{ fontSize: 12, padding: '11px 16px' }}
+                  >
+                    {published ? 'Dépublier le chapitre' : 'Annuler la sortie'}
+                  </button>
+                )}
                 <button type="button" className="ep-btn-secondary ep-pub-tap" disabled={!canManage || busy !== null} onClick={() => void saveDraft()} style={{ fontSize: 12, padding: '11px 16px' }}>
                   {busy === 'draft' ? 'Enregistrement…' : 'Enregistrer le brouillon'}
                 </button>
@@ -452,6 +486,21 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                 </button>
               </div>
             </div>
+            {confirmUnpublish && (
+              <div role="alertdialog" aria-label={published ? 'Dépublier le chapitre' : 'Annuler la sortie'} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center', padding: 12, border: '1px solid var(--line)', borderRadius: 4, background: 'var(--surface2)' }}>
+                <span style={{ fontSize: 12, lineHeight: 1.5, flex: '1 1 260px' }}>
+                  {published
+                    ? 'Le chapitre quitte le lecteur, le catalogue et le calendrier, et repasse en brouillon. Les revenus, les commentaires et l’historique des lecteurs sont conservés.'
+                    : 'La sortie programmée est annulée et le chapitre repasse en brouillon.'}
+                </span>
+                <button type="button" className="ep-btn-secondary ep-pub-tap" disabled={busy !== null} onClick={() => setConfirmUnpublish(false)} style={{ fontSize: 12, padding: '11px 16px' }}>
+                  Garder en ligne
+                </button>
+                <button type="button" className="ep-btn-danger ep-pub-tap" disabled={busy !== null} aria-busy={busy === 'unpublish'} onClick={() => void unpublish()} style={{ fontSize: 12, padding: '11px 16px' }}>
+                  {busy === 'unpublish' ? 'Retrait…' : published ? 'Confirmer : dépublier' : 'Confirmer : annuler la sortie'}
+                </button>
+              </div>
+            )}
             {msg && (
               <p role={msg.ok ? 'status' : 'alert'} style={{ margin: 0, fontSize: 12, fontWeight: 700, color: msg.ok ? 'var(--green)' : 'var(--red-text)' }}>
                 {msg.text}
@@ -464,7 +513,7 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
         <aside className="ep-pub-aside" aria-label="Aperçu de la publication" style={{ '--pub-aside': `${aside.size}px` } as React.CSSProperties}>
           <Splitter {...aside} edge="start" label="Redimensionner la colonne de droite" minViewport={1100} />
           <section className="ep-pub-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 11 }}>
-            <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: 0 }}>Ce que verra le lecteur</h2>
+            <h2 className="ep-pub-k" style={{ fontSize: 10, letterSpacing: '.16em', margin: 0 }}>Ce que verra le lectorat</h2>
             <div style={{ display: 'flex', gap: 12, alignItems: 'flex-start' }}>
               <span aria-hidden="true" style={{ width: 56, height: 74, border: '1px solid var(--line)', flex: '0 0 auto', ...coverStyle(chapter.id, chapter.coverImage ?? null) }} />
               <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, lineHeight: 1.45 }}>
@@ -525,86 +574,6 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
           </section>
         </aside>
       </div>
-    </div>
-  );
-}
-
-/** « Exporter ▾ » — the redesign's menu, anchored to its trigger (floating-layer rule). No export is
- *  built yet: every entry is listed, disabled, with « bientôt ». */
-const EXPORTS: { group: string; items: { label: string; meta: string }[] }[] = [
-  {
-    group: 'Le chapitre',
-    items: [
-      { label: 'PDF planches', meta: 'B5' },
-      { label: 'Images PNG', meta: '.zip' },
-      { label: 'Scénario', meta: '.docx' },
-      { label: 'Scénario découpé en cases', meta: '.csv' },
-    ],
-  },
-  {
-    group: 'Le tome',
-    items: [
-      { label: 'PDF prêt-presse', meta: 'fonds perdus' },
-      { label: 'Dossier éditeur', meta: 'PDF ＋ fiche' },
-      { label: 'Sources complètes', meta: 'archive' },
-    ],
-  },
-];
-
-function ExportMenu({ pageCount }: { pageCount: number }) {
-  const [open, setOpen] = useState(false);
-  const width = 290;
-  const { rootRef, triggerRef, panelRef, pos } = useAnchoredPopover(
-    open,
-    (restoreFocus) => {
-      setOpen(false);
-      if (restoreFocus) triggerRef.current?.focus();
-    },
-    { width },
-  );
-  return (
-    <div ref={rootRef}>
-      <button
-        ref={triggerRef}
-        type="button"
-        className="ep-btn-secondary ep-pub-tap"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        style={{ fontSize: 12, padding: '9px 14px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-      >
-        Exporter <CaretDownIcon size={9} />
-      </button>
-      {open && (
-        <div ref={panelRef} role="menu" aria-label="Exporter" style={{ ...anchoredPanelStyle(pos, width), zIndex: 60, boxShadow: '0 8px 26px rgba(20,20,20,.2)' }}>
-          <div style={{ padding: '11px 14px', borderBottom: '1px solid var(--line)', fontFamily: 'var(--font-display)', fontSize: 11, letterSpacing: '.14em', textTransform: 'uppercase' }}>
-            Exporter
-          </div>
-          <div style={{ padding: '6px 0', fontSize: 13 }}>
-            {EXPORTS.map((g, gi) => (
-              <div key={g.group} role="group" aria-label={g.group}>
-                <div
-                  className="ep-pub-k"
-                  style={{ padding: '5px 14px', ...(gi > 0 ? { borderTop: '1px solid var(--line)', marginTop: 5, paddingTop: 10 } : {}) }}
-                >
-                  {g.group}
-                </div>
-                {g.items.map((it, i) => (
-                  <button key={it.label} type="button" role="menuitem" aria-disabled="true" className="ep-menu-item ep-pub-export" style={{ fontWeight: gi === 0 && i === 0 ? 700 : 400 }}>
-                    {it.label}
-                    <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)', fontWeight: 400 }}>
-                      <Parts items={[gi === 0 && i === 0 && `${pageCount} p.`, it.meta, 'bientôt']} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ))}
-          </div>
-          <div style={{ padding: '11px 14px', background: 'var(--surface2)', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>
-            Les planches non validées sortent filigranées. L&apos;export prêt-presse demande les {pageCount} planches validées.
-          </div>
-        </div>
-      )}
     </div>
   );
 }

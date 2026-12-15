@@ -156,6 +156,16 @@ describe('Surveillance des messages (AD-11)', () => {
     expect(screen.queryByRole('button', { name: /Envoyer/ })).not.toBeInTheDocument();
   });
 
+  it('MC-10 × AD-5: staff read a removed message whole, marked « Retiré par la modération »', async () => {
+    const t = thread();
+    api.getOversightThread.mockResolvedValue({ ...t, items: [{ ...t.items[0], removedAt: '2026-12-15T08:00:00.000Z' }] });
+    render(<OversightThread id="c-dm" motive="signalement" reportId="r7" />);
+    const log = await screen.findByRole('log', { name: 'Messages de la conversation' });
+    const item = within(log).getAllByRole('listitem')[0];
+    expect(item).toHaveTextContent('Tu as vu la planche ?');
+    expect(item).toHaveTextContent('Retiré par la modération');
+  });
+
   it('pages through the history from the most recent slice; an empty thread says so', async () => {
     const user = userEvent.setup();
     api.getOversightThread.mockResolvedValueOnce(thread({ total: 120 })).mockResolvedValueOnce(thread({ total: 120, page: 2 }));

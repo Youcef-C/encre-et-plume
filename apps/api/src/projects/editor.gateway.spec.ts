@@ -40,6 +40,7 @@ function build(over: { prisma?: any; jwt?: any; redis?: any } = {}) {
     asset: { findFirst: jest.fn().mockResolvedValue(null) },
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue(null) },
     scenarioUpdate: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(1), // CS-12: the contributor record
   };
   const gateway = new EditorGateway(jwt as unknown as JwtService, redis as unknown as RedisService, prisma as unknown as PrismaService);
   return { gateway, jwt, redis, prisma };
@@ -312,6 +313,52 @@ describe('EditorGateway relays (opaque)', () => {
     // fire-and-forget append — allow the microtask to flush
     await new Promise((r) => setImmediate(r));
     expect(prisma.scenarioUpdate.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ documentId: 'doc-1' }) }));
+  });
+
+  it('records the writer as a contributor of the document, once per socket (CS-12 « Dupliquer » ruling)', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    // Remembered once it succeeded (two updates racing may both write it: the statement is idempotent).
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
+    await gateway.handleUpdate(socket as never, { u: 'AQ==' });
+    await new Promise((r) => setImmediate(r));
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    expect(raw).toHaveBeenCalledTimes(1);
+    expect((raw.mock.calls[0][0] as string[]).join('?')).toContain('array_append("contributorIds"');
+    expect(raw.mock.calls[0].slice(1)).toEqual(['acc-me', 'doc-1', 'acc-me']);
+  });
+
+  it('records the contributor BEFORE appending the update (the log never holds unrecorded writing)', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    expect(raw.mock.invocationCallOrder[0]).toBeLessThan((prisma.scenarioUpdate.create as jest.Mock).mock.invocationCallOrder[0]!);
+  });
+
+  it('a failed contributor write is logged and retried on the next update, but NEVER costs the update its row', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    raw.mockRejectedValueOnce(new Error('connection reset'));
+    const warn = jest.spyOn(gateway['logger'], 'warn').mockImplementation(() => undefined);
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(1); // the writing is kept whatever happens
+    await gateway.handleUpdate(socket as never, { u: 'AQ==' });
+    await new Promise((r) => setImmediate(r));
+    expect(raw).toHaveBeenCalledTimes(2); // retried: not remembered as done
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(2);
+    await gateway.handleUpdate(socket as never, { u: 'Ag==' });
+    await new Promise((r) => setImmediate(r));
+    expect(raw).toHaveBeenCalledTimes(2); // remembered once it succeeded
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(3);
   });
 
   it('relays editor:awareness verbatim without persisting', () => {

@@ -13,6 +13,7 @@ import { EDITOR_WS_EVENTS } from '@encre-et-plume/shared';
 import type { CaseCommentDto, WsEditorJoin, WsEditorUpdate, WsEditorAwareness, WsEditorStateResponse } from '@encre-et-plume/shared';
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { addScenarioContributor } from './scenario-compaction';
 import { verifySessionToken } from '../auth/session-token';
 import { suspendedKey } from '../accounts/sanction';
 import { isMemberOf } from './projects.service';
@@ -157,7 +158,7 @@ export class EditorGateway implements OnGatewayInit {
     // row is recovered by peer sync / the next autosave.
     if (room.startsWith('editor:asset:')) {
       const assetId = room.slice('editor:asset:'.length);
-      this.appendUpdate(assetId, body.u).catch((e) => this.logger.debug(`update append skipped: ${(e as Error).message}`));
+      this.appendUpdate(assetId, body.u, socket).catch((e) => this.logger.debug(`update append skipped: ${(e as Error).message}`));
     }
   }
 
@@ -193,10 +194,23 @@ export class EditorGateway implements OnGatewayInit {
     this.server.to(assetRoom(assetId)).emit(EDITOR_WS_EVENTS.commentDeleted, { id });
   }
 
-  private async appendUpdate(assetId: string, u: string): Promise<void> {
+  private async appendUpdate(assetId: string, u: string, socket: Socket): Promise<void> {
     // CS-16: nothing persists into a soft-deleted project, even from a socket that joined before the delete.
     const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId, asset: { project: { deletedAt: null } } }, select: { id: true } });
     if (!doc) return;
+    // CS-12: who wrote in the draft, once per socket and document, remembered only once the write succeeded. A
+    // failure is logged and retried on the next update, and never costs the update its row: a collaborator's writing
+    // is kept whatever happens. (« Dupliquer » does not rely on this record alone: see project-duplicate.ts.)
+    const recorded = ((socket.data['contributedTo'] as Set<string> | undefined) ??= new Set<string>());
+    const accountId = socket.data['accountId'] as string | undefined;
+    if (accountId && !recorded.has(doc.id)) {
+      try {
+        await addScenarioContributor(this.prisma, doc.id, accountId);
+        recorded.add(doc.id);
+      } catch (e) {
+        this.logger.warn(`contributor not recorded for document ${doc.id}, retried on the next update: ${(e as Error).message}`);
+      }
+    }
     await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
   }
 
