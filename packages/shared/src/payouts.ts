@@ -14,10 +14,10 @@ export const PAYOUT_MIN_CENTS = 1000;
 export const PAYOUT_PENDING_DAYS = 7;
 /**
  * MR-6 × F-14 (owner, 2026-12-15): money owed to an erased account that cannot be paid out (under the minimum, no payout
- * account left) stays owed this many months after the erasure, then goes to the platform's own account. The owner
- * confirms the period.
+ * account left) stays owed this many months after the erasure, then goes to the platform's own account. Six months:
+ * the owner's choice (2026-12-15). The CGU article 12 states it in words: change both together.
  */
-export const ERASED_BALANCE_HOLD_MONTHS = 12;
+export const ERASED_BALANCE_HOLD_MONTHS = 6;
 /** That move's reason: the adjustment's stored motif key, the action log's reason. */
 export const ERASED_BALANCE_FORFEIT = 'erased_balance_forfeit';
 /** How the AD-12 « Ajustements » view shows that motif. */
