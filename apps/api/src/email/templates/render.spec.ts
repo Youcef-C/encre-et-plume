@@ -328,3 +328,38 @@ describe('renderEmail — activity_digest (weekly, opt-out « Résumé d\'activi
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
   });
 });
+
+describe('renderEmail — layout: the redesign identity (CLAUDE.md « Design system »), e-mail-client safe', () => {
+  const { html } = renderEmail('welcome', { displayName: 'Aya' });
+  const optOut = renderEmail('new_chapter', { displayName: 'Aya', workTitle: 'Néon Sutra', chapter: 'Chapitre 3', url: 'https://web.test/lecteur/neon-sutra?chapitre=3', unsubscribeUrl: 'https://web.test/desabonnement?token=t' }).html;
+
+  it('grey paper around a white card, ink text, 1px line borders, 4px radius, a 2px ink rule under the header', () => {
+    expect(html).toMatch(/<body[^>]*background-color:#ececec/);
+    expect(html).toMatch(/class="ep-card"[^>]*background-color:#ffffff;border:1px solid #e0e0e0;border-radius:4px/);
+    expect(html).toContain('border-bottom:2px solid #16130f');
+    expect(html).toContain('color:#16130f');
+  });
+
+  it('flat and quiet: no offset shadow, no old manga-zine paper, no serif, no red outside a call to action', () => {
+    expect(html).not.toContain('box-shadow');
+    expect(html).not.toContain('#f1ece1');
+    expect(html).not.toMatch(/Georgia|radial-gradient/);
+    expect(`${html}${optOut}`).not.toMatch(/#e8261c/i); // the layout draws no call to action
+  });
+
+  it('Anton first for the wordmark (Impact as the clean fallback), Zen Kaku Gothic New first for the body, no web font fetched', () => {
+    expect(html).toMatch(/font-family:Anton,Impact,[^"]*sans-serif;[^"]*text-transform:uppercase[^>]*>Encre &amp; Plume</);
+    expect(html).toContain("font-family:'Zen Kaku Gothic New',-apple-system,");
+    expect(html).not.toMatch(/fonts\.googleapis|@import|<link/); // no third-party request from an e-mail (RGPD)
+  });
+
+  it('dark mode where it is cheap: color-scheme declared, the tokens swapped by a prefers-color-scheme block', () => {
+    expect(html).toContain('<meta name="color-scheme" content="light dark">');
+    expect(html).toMatch(/@media \(prefers-color-scheme: dark\)[\s\S]*\.ep-paper[^}]*#1b1b1d[\s\S]*\.ep-card[^}]*#232325[\s\S]*\.ep-ink[^}]*#ececec/);
+  });
+
+  it('the footer: mentions légales, then the unsubscribe link of an opt-out e-mail, in the muted grey', () => {
+    expect(optOut).toMatch(/Mentions légales<\/a>[\s\S]*href="https:\/\/web\.test\/desabonnement\?token=t"[^>]*color:#61615c[^>]*>Se désabonner de ces e-mails</);
+    expect(html).not.toContain('désabonner');
+  });
+});
