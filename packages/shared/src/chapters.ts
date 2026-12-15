@@ -197,6 +197,8 @@ export const CHAPTER_END_NOTE_MAX = 600;
 
 /** « Résumé du chapitre » — the minimum length to publish (« 78 caractères sur 120 minimum »). */
 export const CHAPTER_RESUME_MIN = 120;
+/** PUB-1, redesign 5F: « Publier est irréversible pour les 24 premières heures » (from the real go-live). */
+export const UNPUBLISH_LOCK_MS = 24 * 60 * 60 * 1000;
 
 /** What blocks « Publier le chapitre ». `planches` = a planche is not validated (or there is none). */
 /** `droits` (CS-11) is server-side: a current member has not accepted the rights & licence version in force. */

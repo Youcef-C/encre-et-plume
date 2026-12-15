@@ -185,7 +185,9 @@ export default function ToutLeTome() {
     }
   }
   const deleteBlocker = (c: WorkspaceChapter) => {
-    if (c.status === 'published' || c.status === 'scheduled') return 'Ce chapitre est en ligne : dépubliez-le d’abord depuis Publier.';
+    // PUB-1: a chapter once online is a record (readers, comments, likes), the API refuses it too.
+    if (c.status === 'published' || c.firstPublishedAt) return 'Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet.';
+    if (c.status === 'scheduled') return 'Ce chapitre est programmé : annulez d’abord sa sortie depuis Publier.';
     const held = workspace.pages.filter((p) => p.chapterId === c.id).length;
     return held ? `Ce chapitre contient ${plural(held, 'planche')}. Déplacez-les ou supprimez-les d’abord.` : null;
   };
@@ -389,17 +391,20 @@ export default function ToutLeTome() {
             </MenuRow>
           </div>
           <MenuNote>La 1re page du chapitre, seule dans le lecteur.</MenuNote>
-          <div style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
-            <MenuRow
-              danger
-              onClick={() => {
-                setConfirmDelete(menu.chapter);
-                setMenu(null);
-              }}
-            >
-              Supprimer le chapitre
-            </MenuRow>
-          </div>
+          {workspace.viewer.canManage && (
+            // Deleting a chapter is the leadership's decision, like unpublishing it (the API enforces it).
+            <div style={{ padding: '6px 0', borderTop: '1px solid var(--line)' }}>
+              <MenuRow
+                danger
+                onClick={() => {
+                  setConfirmDelete(menu.chapter);
+                  setMenu(null);
+                }}
+              >
+                Supprimer le chapitre
+              </MenuRow>
+            </div>
+          )}
         </ContextMenu>
       )}
       {confirmDelete && (

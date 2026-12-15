@@ -110,14 +110,15 @@ async function dropDraftWorks(prisma: PrismaService, media: Pick<MediaService, '
         where: { publishedAt: null, project: null, creators: { some: { accountId }, every: { accountId } }, ...afterCursor(cursor) },
         take: SWEEP_PAGE,
         orderBy: { id: 'asc' },
-        select: { id: true, coverImage: true, chapters: { select: { status: true, announcedAt: true, coverImage: true } } },
+        select: { id: true, coverImage: true, chapters: { select: { status: true, announcedAt: true, firstPublishedAt: true, coverImage: true } } },
       }),
     async (works) => {
       const earned = new Set(
         (await prisma.earning.findMany({ where: { scope: 'project', scopeId: { in: works.map((w) => w.id) } }, select: { scopeId: true } })).map((e) => e.scopeId),
       );
       for (const w of works) {
-        if (earned.has(w.id) || w.chapters.some((c) => c.status !== 'draft' || c.announcedAt)) continue;
+        // PUB-1: an unpublish clears Work.publishedAt; a chapter's first-publication marker still says it was public.
+        if (earned.has(w.id) || w.chapters.some((c) => c.status !== 'draft' || c.announcedAt || c.firstPublishedAt)) continue;
         if ((await prisma.readingProgress.count({ where: { workId: w.id } })) > 0) continue;
         await dropDraftWork(prisma, media, w, accountId);
       }
@@ -126,7 +127,7 @@ async function dropDraftWorks(prisma: PrismaService, media: Pick<MediaService, '
   );
 }
 
-type DraftWork = { id: string; coverImage: string | null; chapters: { status?: string; announcedAt?: Date | null; coverImage: string | null }[] };
+type DraftWork = { id: string; coverImage: string | null; chapters: { status?: string; announcedAt?: Date | null; firstPublishedAt?: Date | null; coverImage: string | null }[] };
 
 async function dropDraftWork(
   prisma: PrismaService,

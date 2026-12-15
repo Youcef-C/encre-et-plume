@@ -86,7 +86,7 @@ describe('ChaptersService', () => {
       $queryRaw: jest.fn().mockResolvedValue([CHAPTER({ id: 'ch-new', number: 1, title: 'Chapitre 1' })]),
       $executeRaw: jest.fn().mockResolvedValue(1),
     };
-    service = new ChaptersService(prisma as unknown as PrismaService, assets, {} as never, {} as never);
+    service = new ChaptersService(prisma as unknown as PrismaService, assets, {} as never, {} as never, {} as never);
   });
 
   // ── R3-3 · the ONE progress formula, shared by the API and the kanban board ──
@@ -394,9 +394,9 @@ describe('ChaptersService', () => {
 
   // ── delete ─────────────────────────────────────────────────────────────────
   describe('remove', () => {
-    it('deletes an EMPTY chapter', async () => {
+    it('deletes an EMPTY chapter that never went online', async () => {
       prisma.page.count.mockResolvedValue(0);
-      await service.remove('acc-yuki', 'ch-1');
+      await service.remove('acc-me', 'ch-1');
       expect(prisma.chapter.delete).toHaveBeenCalledWith({ where: { id: 'ch-1' } });
     });
 
@@ -404,7 +404,7 @@ describe('ChaptersService', () => {
       prisma.page.count.mockResolvedValue(0);
       prisma.chapter.count.mockResolvedValue(2);
 
-      await service.remove('acc-yuki', 'ch-1');
+      await service.remove('acc-me', 'ch-1');
 
       expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 2 } });
     });
@@ -413,8 +413,8 @@ describe('ChaptersService', () => {
     // chapter first (moving the cards with R2-5, or deleting them).
     it('409s while the chapter still holds cards, and touches nothing', async () => {
       prisma.page.count.mockResolvedValue(3);
-      await expect(service.remove('acc-yuki', 'ch-1')).rejects.toThrow(ConflictException);
-      await expect(service.remove('acc-yuki', 'ch-1')).rejects.toThrow(/3 cartes/);
+      await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow(ConflictException);
+      await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow(/3 cartes/);
       expect(prisma.chapter.delete).not.toHaveBeenCalled();
       expect(prisma.page.updateMany).not.toHaveBeenCalled();
     });
@@ -425,11 +425,22 @@ describe('ChaptersService', () => {
       expect(prisma.chapter.delete).not.toHaveBeenCalled();
     });
 
-    it('404s an unknown chapter, 403s a member without « Écriture »', async () => {
+    it('404s an unknown chapter; deleting is the leadership\'s, like unpublishing (a writer gets 403)', async () => {
       prisma.chapter.findUnique.mockResolvedValue(null);
       await expect(service.remove('acc-me', 'nope')).rejects.toThrow(NotFoundException);
       prisma.chapter.findUnique.mockResolvedValue(CHAPTER());
       await expect(service.remove('acc-noa', 'ch-1')).rejects.toThrow(ForbiddenException);
+      await expect(service.remove('acc-yuki', 'ch-1')).rejects.toThrow(ForbiddenException);
+      expect(prisma.chapter.delete).not.toHaveBeenCalled();
+    });
+
+    it('a chapter that was ever online is never hard-deleted (its readers, comments and likes are a record): 409', async () => {
+      prisma.page.count.mockResolvedValue(0);
+      prisma.chapter.findUnique.mockResolvedValue(CHAPTER({ status: 'draft', firstPublishedAt: new Date('2026-11-01') }));
+      await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow('Un chapitre déjà paru ne se supprime pas');
+      prisma.chapter.findUnique.mockResolvedValue(CHAPTER({ status: 'scheduled' }));
+      await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow('annulez d’abord sa sortie');
+      expect(prisma.chapter.delete).not.toHaveBeenCalled();
     });
   });
 
@@ -559,7 +570,7 @@ describe('ChaptersService', () => {
     let media: { getForOwner: jest.Mock };
     beforeEach(() => {
       media = { getForOwner: jest.fn() };
-      service = new ChaptersService(prisma as unknown as PrismaService, assets, media as never, {} as never);
+      service = new ChaptersService(prisma as unknown as PrismaService, assets, media as never, {} as never, {} as never);
     });
 
     it('validates a chapter cover media (kind/ready/owner) and stores its URL; null clears it', async () => {
@@ -646,6 +657,8 @@ describe('ChaptersService · Studio 5F publish', () => {
         findUnique: jest.fn().mockResolvedValue(READY()),
         findFirst: jest.fn().mockResolvedValue(null),
         update: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ ...READY(), ...data })),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        aggregate: jest.fn().mockResolvedValue({ _min: { firstPublishedAt: null } }),
         count: jest.fn().mockResolvedValue(3),
       },
       page: {
@@ -676,7 +689,7 @@ describe('ChaptersService · Studio 5F publish', () => {
       workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'work-1', accountId: 'acc-me', retiredAt: null }]) },
       rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     };
-    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, queue as never);
+    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, queue as never, {} as never);
   });
 
   it('CS-11: a shared work publishes only once every current member accepted the rights & licence in force', async () => {
@@ -720,6 +733,25 @@ describe('ChaptersService · Studio 5F publish', () => {
     expect(res).toMatchObject({ status: 'published', planches: 2 });
     // Nothing to release later and nobody to tell.
     expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('PUB-1: going live stamps the real go-live time and, once, the first publication; a republish keeps the work\'s first date', async () => {
+    await service.publish('acc-me', 'ch-1', BODY());
+    expect(prisma.chapter.update.mock.calls[0][0].data.onlineAt).toBeInstanceOf(Date);
+    expect(prisma.chapter.updateMany).toHaveBeenCalledWith({ where: { id: 'ch-1', firstPublishedAt: null }, data: { firstPublishedAt: expect.any(Date) } });
+
+    prisma.work.updateMany.mockClear();
+    const first = new Date('2026-03-14T10:00:00Z');
+    prisma.chapter.aggregate.mockResolvedValue({ _min: { firstPublishedAt: first } });
+    await service.publish('acc-me', 'ch-1', BODY());
+    expect(prisma.work.updateMany).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: null }, data: { publishedAt: first } });
+
+    // A scheduled publication is not a go-live: no go-live time, no first-publication marker yet.
+    prisma.chapter.update.mockClear();
+    prisma.chapter.updateMany.mockClear();
+    await service.publish('acc-me', 'ch-1', BODY({ publishAt: new Date(Date.now() + 3_600_000).toISOString(), cadence: 'Irrégulier' }));
+    expect(prisma.chapter.update.mock.calls[0][0].data.onlineAt).toBeUndefined();
+    expect(prisma.chapter.updateMany).not.toHaveBeenCalled();
   });
 
   it('a past or omitted date publishes now; a future one schedules and enqueues the release at that time', async () => {
@@ -831,7 +863,7 @@ describe('ChaptersService · Studio 5F publish', () => {
     beforeEach(() => {
       prisma.project.findFirst.mockResolvedValue(PROJECT());
       prisma.page.findMany.mockResolvedValue([]);
-      service = new ChaptersService(prisma as unknown as PrismaService, { thumbnailUrlsByMediaId: jest.fn().mockResolvedValue(new Map()) } as never, {} as never, queue as never);
+      service = new ChaptersService(prisma as unknown as PrismaService, { thumbnailUrlsByMediaId: jest.fn().mockResolvedValue(new Map()) } as never, {} as never, queue as never, {} as never);
     });
 
     it('stores the release options and a future date + time', async () => {
@@ -860,12 +892,14 @@ describe('ChaptersService · Studio 5F publish', () => {
 describe('ChaptersService · PUB-1 unpublish', () => {
   let service: ChaptersService;
   let prisma: any;
+  let redis: { del: jest.Mock; delByPattern: jest.Mock };
   const DAY = 86_400_000;
   const ONLINE = (o: Record<string, unknown> = {}) => CHAPTER({ status: 'published', publishAt: new Date(Date.now() - 2 * DAY), ...o });
 
   beforeEach(() => {
     prisma = {
       project: { findFirst: jest.fn().mockResolvedValue(PROJECT()), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      groupEvent: { create: jest.fn().mockResolvedValue({}) },
       chapter: {
         findUnique: jest.fn().mockResolvedValue(ONLINE()),
         findFirst: jest.fn().mockResolvedValue(null),
@@ -873,12 +907,13 @@ describe('ChaptersService · PUB-1 unpublish', () => {
         count: jest.fn().mockResolvedValue(0),
       },
       planche: { deleteMany: jest.fn().mockResolvedValue({ count: 3 }) },
-      work: { update: jest.fn().mockResolvedValue({}) },
+      work: { update: jest.fn().mockResolvedValue({}), findUnique: jest.fn().mockResolvedValue({ slug: 'lames-de-brume' }) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
       $queryRaw: jest.fn().mockResolvedValue([{ id: 'proj-1' }]),
       $executeRaw: jest.fn().mockResolvedValue(4),
     };
-    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, {} as never);
+    redis = { del: jest.fn().mockResolvedValue(1), delByPattern: jest.fn().mockResolvedValue(undefined) };
+    service = new ChaptersService(prisma as unknown as PrismaService, {} as never, {} as never, {} as never, redis as never);
   });
 
   it('takes an online chapter back to draft: reader planches gone, counters resynced, release notices dropped', async () => {
@@ -893,6 +928,19 @@ describe('ChaptersService · PUB-1 unpublish', () => {
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 0 } });
     expect(prisma.project.updateMany).toHaveBeenCalledWith({ where: { workId: 'work-1' }, data: { nextReleaseAt: null } });
     expect(prisma.$executeRaw).toHaveBeenCalled(); // the bell's « nouveau chapitre » notices for it
+    // AD-10: the group's history records it (mirrored into the action log by the GroupEvent trigger).
+    expect(prisma.groupEvent.create).toHaveBeenCalledWith({
+      data: { projectId: 'proj-1', workId: 'work-1', actorId: 'acc-me', kind: 'chapter_unpublished', after: { chapterNumber: 1, title: 'Prologue' } },
+    });
+    // The work page and the 60 s public lists stop serving it at once (like a moderation hide).
+    expect(redis.del).toHaveBeenCalledWith('work:lames-de-brume');
+    expect(redis.delByPattern).toHaveBeenCalledWith('catalog:list:*');
+    expect(redis.delByPattern).toHaveBeenCalledWith('home:*');
+  });
+
+  it('the 24 h lock counts from the real go-live (a release held for rights went out later than announced)', async () => {
+    prisma.chapter.findUnique.mockResolvedValue(ONLINE({ publishAt: new Date(Date.now() - 5 * DAY), onlineAt: new Date(Date.now() - 3_600_000) }));
+    await expect(service.unpublish('acc-me', 'ch-1')).rejects.toThrow(/24 heures/);
   });
 
   it('the last online chapter takes the œuvre out of the catalogue (so the project can then be deleted)', async () => {

@@ -98,10 +98,14 @@ export async function commitChapterPublish(
         rightsHeldAt: null, // CS-11: a re-publish passed the gate above
         announcedAt: null,
         announceDoneAt: null,
+        ...(live ? { onlineAt: now } : {}), // PUB-1: the real go-live (a scheduled one gets it when it goes out)
       },
     });
+    if (live) await tx.chapter.updateMany({ where: { id: chapterId, firstPublishedAt: null }, data: { firstPublishedAt: now } });
     if (rhythm) await tx.project.updateMany({ where: { workId: chapter.workId }, data: { rhythm } });
-    await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: now } });
+    // A republish after an unpublish keeps the œuvre's first publication date (its catalogue order), never re-stamps it.
+    const first = await tx.chapter.aggregate({ where: { workId: chapter.workId, firstPublishedAt: { not: null } }, _min: { firstPublishedAt: true } });
+    await tx.work.updateMany({ where: { id: chapter.workId, publishedAt: null }, data: { publishedAt: first._min.firstPublishedAt ?? now } });
     // CS-14: a one-shot is Terminé as soon as it is online.
     await tx.work.updateMany({ where: { id: chapter.workId, format: 'One-shot', complete: false }, data: { complete: true } });
   });

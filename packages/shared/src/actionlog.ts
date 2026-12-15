@@ -126,6 +126,7 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     share_changed: 'Part modifiée',
     project_deleted: 'Projet supprimé',
     project_restored: 'Projet restauré',
+    chapter_unpublished: 'Chapitre dépublié',
   },
   article_action: {
     create: 'Article créé',

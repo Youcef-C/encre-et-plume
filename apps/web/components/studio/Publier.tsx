@@ -10,6 +10,7 @@ import Link from 'next/link';
 import {
   CHAPTER_RESUME_MIN,
   PROJECT_RHYTHMS,
+  UNPUBLISH_LOCK_MS,
   canPublishChapter,
   chapterPageNumbers,
   chapterPublishBlockers,
@@ -50,9 +51,6 @@ function plancheList(labels: string[]): string {
   if (rest > 0) return `${shown.join(', ')} +${rest}`;
   return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} et ${shown[shown.length - 1]}` : (shown[0] ?? '');
 }
-
-/** Redesign 5F: « Publier est irréversible pour les 24 premières heures » (the API enforces it too). */
-const UNPUBLISH_LOCK_MS = 24 * 3_600_000;
 
 const isOnline = (c: WorkspaceChapter, now: number) => c.status === 'published' && !!c.publishAt && new Date(c.publishAt).getTime() <= now;
 
@@ -251,7 +249,9 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
   }
 
   // PUB-1 « Dépublier »: back to draft (a scheduled release is cancelled the same way). Two steps, both danger.
-  const unpublishLocked = published && !!chapter.publishAt && now - new Date(chapter.publishAt).getTime() < UNPUBLISH_LOCK_MS;
+  // Redesign 5F « irréversible pour les 24 premières heures », from the real go-live (the API enforces it too).
+  const liveSince = chapter.onlineAt ?? chapter.publishAt;
+  const unpublishLocked = published && !!liveSince && now - new Date(liveSince).getTime() < UNPUBLISH_LOCK_MS;
   async function unpublish() {
     setBusy('unpublish');
     setMsg(null);

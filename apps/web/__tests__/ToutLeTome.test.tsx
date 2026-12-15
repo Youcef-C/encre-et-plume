@@ -284,8 +284,35 @@ describe('ToutLeTome — CS-7 « Supprimer le chapitre »', () => {
     await user.click(screen.getByRole('button', { name: 'Options du chapitre 1' }));
     await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
     dialog = screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' });
-    expect(dialog).toHaveTextContent('Ce chapitre est en ligne : dépubliez-le d’abord depuis Publier.');
+    expect(dialog).toHaveTextContent('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet.');
     expect(api.deleteChapter).not.toHaveBeenCalled();
+  });
+
+  it('PUB-1: a chapter that was online once (since unpublished) is never deleted; a scheduled one is cancelled first', async () => {
+    workspace = makeWorkspace();
+    workspace.chapters.push(
+      { id: 'c3', number: 3, title: 'Le large', status: 'draft', firstPublishedAt: '2026-11-01T10:00:00Z', plancheCount: 0, targetPages: 8, progressPct: 0, hasCover: true } as never,
+      { id: 'c4', number: 4, title: 'La côte', status: 'scheduled', plancheCount: 0, targetPages: 8, progressPct: 0, hasCover: true } as never,
+    );
+    const user = userEvent.setup();
+    render(<ToutLeTome />);
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 3' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
+    expect(screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toHaveTextContent('Un chapitre déjà paru ne se supprime pas');
+    await user.click(screen.getByRole('button', { name: 'Fermer' }));
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 4' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Supprimer le chapitre' }));
+    expect(screen.getByRole('alertdialog', { name: 'Supprimer le chapitre ?' })).toHaveTextContent('Ce chapitre est programmé : annulez d’abord sa sortie depuis Publier.');
+    expect(api.deleteChapter).not.toHaveBeenCalled();
+  });
+
+  it('deleting a chapter is the leadership\'s: a writer outside it gets no delete entry', async () => {
+    workspace = makeWorkspace();
+    (workspace.viewer as { canManage: boolean }).canManage = false;
+    const user = userEvent.setup();
+    render(<ToutLeTome />);
+    await user.click(screen.getByRole('button', { name: 'Options du chapitre 2' }));
+    expect(screen.queryByRole('menuitem', { name: 'Supprimer le chapitre' })).toBeNull();
   });
 });
 

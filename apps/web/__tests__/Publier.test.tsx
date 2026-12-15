@@ -282,6 +282,12 @@ describe('Publier — PUB-1 « Dépublier »', () => {
     expect(await screen.findByText('Le chapitre est retiré : il repasse en brouillon.')).toBeInTheDocument();
   });
 
+  it('the lock counts from the real go-live (a release held for rights went out later than announced)', () => {
+    workspace = makeWorkspace({ ...READY, status: 'published', publishAt: new Date(Date.now() - 72 * 3_600_000).toISOString(), onlineAt: new Date(Date.now() - 3_600_000).toISOString() });
+    render(<Publier />);
+    expect(screen.getByRole('button', { name: 'Dépublier le chapitre' })).toBeDisabled();
+  });
+
   it('is locked for the first 24 hours, and absent for a draft or a member outside the leadership', () => {
     workspace = online(2);
     const { unmount } = render(<Publier />);
