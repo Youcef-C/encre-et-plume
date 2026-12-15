@@ -18,12 +18,14 @@ describe('isBlockedAddress (one BlockList, IPv4 and IPv6)', () => {
     // IPv4 embedded in IPv6: mapped (both spellings), compatible, NAT64, 6to4
     '::ffff:169.254.169.254', '::ffff:a9fe:a9fe', '::ffff:127.0.0.1', '::ffff:7f00:1', '::169.254.169.254', '::a9fe:a9fe',
     '::127.0.0.1', '64:ff9b::a9fe:a9fe', '64:ff9b::10.0.0.1', '2002:a9fe:a9fe::1', '2002:7f00:1::',
+    // SIIT IPv4-translated ::ffff:0:0:0/96 (RFC 2765): its embedded IPv4 is checked too
+    '::ffff:0:7f00:1', '::ffff:0:a9fe:a9fe', '::ffff:0:127.0.0.1',
     // not an address at all
     'localhost', '',
   ];
   it.each(blocked)('blocks %s', (ip) => expect(isBlockedAddress(ip)).toBe(true));
 
-  const allowed = ['93.184.216.34', '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111', '::ffff:5db8:d822', '64:ff9b::5db8:d822', '2002:5db8:d822::1'];
+  const allowed = ['93.184.216.34', '8.8.8.8', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111', '::ffff:5db8:d822', '::ffff:0:5db8:d822', '64:ff9b::5db8:d822', '2002:5db8:d822::1'];
   it.each(allowed)('allows the public address %s', (ip) => expect(isBlockedAddress(ip)).toBe(false));
 });
 
@@ -89,6 +91,7 @@ describe('fetchPublic', () => {
     'http://0x7f000001/x.png',
     'http://2130706433/x.png',
     'http://[64:ff9b::a9fe:a9fe]/',
+    'http://[::ffff:0:7f00:1]/',
   ])('refuses %s before any request', async (url) => {
     const calls = script([]);
     await expect(fetchPublic(url, opts)).rejects.toBeInstanceOf(BadRequestException);

@@ -35,6 +35,7 @@ for (const [net, prefix] of [
   ['2001:10::', 28], // ORCHID
   ['2001:db8::', 32], // documentation
   ['64:ff9b:1::', 48], // local-use NAT64
+  // (::ffff:0:0:0/96 SIIT, like ::ffff:0:0/96, is checked through the IPv4 it carries: embeddedV4)
   ['fc00::', 7], // unique-local (AWS metadata fd00:ec2::254)
   ['fe80::', 10], // link-local
   ['fec0::', 10], // site-local (deprecated)
@@ -62,10 +63,12 @@ function v6Bytes(ip: string): number[] | null {
   });
 }
 
-/** The IPv4 address an IPv6 one carries (mapped, compatible, NAT64 64:ff9b::/96, 6to4 2002::/16), if any. */
+/** The IPv4 address an IPv6 one carries (mapped ::ffff:0:0/96, SIIT-translated ::ffff:0:0:0/96, compatible,
+ *  NAT64 64:ff9b::/96, 6to4 2002::/16), if any. */
 function embeddedV4(b: number[]): string | null {
   const zero = (from: number, to: number) => b.slice(from, to).every((x) => x === 0);
   if (zero(0, 10) && ((b[10] === 0xff && b[11] === 0xff) || (b[10] === 0 && b[11] === 0))) return b.slice(12).join('.');
+  if (zero(0, 8) && b[8] === 0xff && b[9] === 0xff && zero(10, 12)) return b.slice(12).join('.');
   if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && zero(4, 12)) return b.slice(12).join('.');
   if (b[0] === 0x20 && b[1] === 0x02) return b.slice(2, 6).join('.');
   return null;

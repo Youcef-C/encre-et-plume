@@ -116,7 +116,6 @@ function deriveAssetType(contentType: string, filename: string): AssetType {
   return /sc[eé]nario/i.test(filename) ? 'scenario' : 'texte';
 }
 
-/** D14: reject loopback / private / link-local / CGNAT ranges (IPv4 + IPv6) to block SSRF. */
 /**
  * CS-3 project assets — versioned logical files backed by F-10 Media. Every route is member-gated
  * (owner or WorkCreator via isMemberOf, mirroring CS-2): unknown → 404, non-member public → 403,
