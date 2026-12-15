@@ -215,6 +215,8 @@ export interface FinancePaymentDetail {
   refunds: FinanceRefund[];
   disputes: FinanceDispute[];
   timeline: FinanceTimelineEntry[];
+  /** The viewing admin paid it or received it (their page, a work they hold or held a credit on): no action offered. */
+  ownMoney: boolean;
 }
 
 export interface FinancePayoutDetail {
@@ -237,6 +239,8 @@ export interface AdminRefundRequest {
   decidedBy: string | null;
   requester: { id: string; displayName: string };
   payment: { id: string; kind: PaymentKind; description: string; amountCents: number; refundedCents: number; refundableCents: number; paidAt: string | null };
+  /** The viewing admin is its payer or its payee: another admin decides. */
+  ownMoney: boolean;
 }
 
 export interface AdminRefundRequestsResponse {

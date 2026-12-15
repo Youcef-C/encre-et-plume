@@ -69,9 +69,13 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refun
     try {
       const p = await this.prisma.payout.findUnique({ where: { id: payoutId } });
       if (!p || p.status !== 'processing') return; // paid, failed, or parked by a freeze already
-      // AD-12: frozen since it was made: parked (« held »), never transferred; lifting the freeze queues it again.
-      if (await this.prisma.payoutFreeze.count({ where: { accountId: p.creatorId } })) {
-        await this.prisma.payout.updateMany({ where: { id: p.id, status: 'processing' }, data: { status: 'held' } });
+      // AD-12: frozen since it was made: parked (« held »), never transferred; lifting the freeze queues it again. One
+      // guarded update: if no freeze matches by then (an unfreeze won), the transfer goes on.
+      const { count: parked } = await this.prisma.payout.updateMany({
+        where: { id: p.id, status: 'processing', creator: { payoutFreeze: { isNot: null } } },
+        data: { status: 'held' },
+      });
+      if (parked) {
         this.logger.warn(`payout ${p.id} parked: its creator's payouts are frozen`);
         return;
       }

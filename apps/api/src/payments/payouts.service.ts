@@ -57,16 +57,18 @@ export class PayoutsService {
     const { revenueCents, adjustmentCents } = splitShares(shares.filter((s) => !!s.adjustmentId || s.earnedAt < before));
     const cents = revenueCents + adjustmentCents;
     const pending = splitShares(shares.filter((s) => !s.adjustmentId && s.earnedAt >= before)).revenueCents;
+    const breakdown = payoutBreakdown(revenueCents, adjustmentCents);
+    const net = breakdown.netCents; // AD-12: over the minimum yet nothing to pay (createPayout makes none): said, never « disponible »
     return {
       availableCents: cents,
       pendingCents: pending,
       currency: 'eur',
       nextScheduledDate: nextPayoutDate(),
       since: shares[0]?.earnedAt.toISOString() ?? null,
-      breakdown: payoutBreakdown(revenueCents, adjustmentCents),
+      breakdown,
       minimumCents: PAYOUT_MIN_CENTS,
       // « En attente » is the reason only when the money waiting will bring the balance to the minimum.
-      blocked: frozen ? 'frozen' : !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
+      blocked: frozen ? 'frozen' : !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? (net > 0 ? null : 'no_net') : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
     };
   }
 

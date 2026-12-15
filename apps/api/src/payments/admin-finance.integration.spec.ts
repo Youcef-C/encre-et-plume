@@ -11,7 +11,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Logger, Not
 import { PrismaClient } from '@prisma/client';
 import { FINANCE_SELF_ACTION_MESSAGE, PAYOUTS_FROZEN_MESSAGE, RECEIPT_ISSUER, payoutBreakdown } from '@encre-et-plume/shared';
 import { createPaymentProvider } from './payment-provider';
-import { createPayout, lockPayee, projectScheduledPayouts, runScheduledPayouts, unpaidShares } from './payouts';
+import { createPayout, lockPayee, projectScheduledPayouts, redriveMoney, runScheduledPayouts, unpaidShares } from './payouts';
 import { PayoutsProcessor } from '../queue/processors/payouts.processor';
 import { PayoutsService } from './payouts.service';
 import { RefundsService } from './refunds.service';
@@ -200,7 +200,7 @@ describe('AD-12 refunds: the MR-7 machinery, capped server-side, idempotent', ()
   it('a request is approved (partial amount) or denied (motif sent), each once; the queue lists what waits', async () => {
     if (!dbAvailable) return;
     const req = await prisma.refundRequest.create({ data: { paymentId: ids.pay_p2, requesterId: ids.F, reason: 'paid_by_mistake' } });
-    const pending = await service.refundRequests({ status: 'pending' });
+    const pending = await service.refundRequests(ids.ADMIN, { status: 'pending' });
     expect(pending.items.find((r) => r.id === req.id)).toMatchObject({ requester: { id: ids.F }, payment: { id: ids.pay_p2, refundableCents: 3000 } });
     expect((await service.counts()).refundRequests).toBeGreaterThanOrEqual(1);
     const k = key();
@@ -317,6 +317,11 @@ describe('AD-12 fix round 1: no self-service (another admin must act)', () => {
       await expect(service.refund(ids.ADMIN, p, { reason: 'Moi', idempotencyKey: key() })).rejects.toThrow(self);
     }
     const req = await prisma.refundRequest.create({ data: { paymentId: made.toMe, requesterId: ids.F, reason: 'other' } });
+    // Round 2: the console is told, so it offers no action on it (a work credit counts: the server knows it, the page cannot).
+    expect((await service.paymentDetail(ids.ADMIN, made.toMyWork)).ownMoney).toBe(true);
+    expect((await service.paymentDetail(ids.ADMIN, ids.pay_p1)).ownMoney).toBe(false);
+    const queue = await service.refundRequests(ids.ADMIN, { status: 'pending' });
+    expect(queue.items.find((r) => r.id === req.id)?.ownMoney).toBe(true);
     await expect(service.approve(ids.ADMIN, req.id, { idempotencyKey: key() })).rejects.toThrow(self);
     await expect(service.deny(ids.ADMIN, req.id, { note: 'Non', idempotencyKey: key() })).rejects.toThrow(self);
 
@@ -361,6 +366,33 @@ describe('AD-12 fix round 1: the freeze and a payout serialize on the payee lock
     expect(await prisma.payout.findUniqueOrThrow({ where: { id: made.id } })).toMatchObject({ status: 'processing', redriveCount: 1 });
     expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'payout', { payoutId: made.id }, expect.objectContaining({ idempotencyKey: `payout-${made.id}-redrive-1` }));
     transfer.mockRestore();
+  });
+
+  it('round 2: the park is one guarded update: no freeze any more (an unfreeze won) → the job transfers; a held payout left without a freeze is re-queued by the re-drive', async () => {
+    if (!dbAvailable) return;
+    await settleInFlight();
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: 3000, reason: 'Régularisation', idempotencyKey: key() });
+    const free = (await prisma.$transaction((tx) => createPayout(tx, ids.C, { destinationRef: 'acct_x' })))!;
+    const transfer = jest.spyOn(fake, 'payOut');
+    const worker = new PayoutsProcessor(prisma as never, queue as never, fake, redis as never);
+    await worker.process({ payoutId: free.id }, { name: 'payout' } as never);
+    expect(transfer).toHaveBeenCalledTimes(1);
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: free.id } })).toMatchObject({ status: 'paid' });
+    transfer.mockRestore();
+
+    // A park that landed after the unfreeze (it saw the freeze an instant before): the sweep's backstop.
+    await service.adjust(ids.ADMIN, ids.C, { amountCents: 3000, reason: 'Régularisation', idempotencyKey: key() });
+    const stuck = (await prisma.$transaction((tx) => createPayout(tx, ids.C, { destinationRef: 'acct_x' })))!;
+    await prisma.payout.update({ where: { id: stuck.id }, data: { status: 'held' } });
+    await prisma.payoutFreeze.create({ data: { accountId: ids.C, reason: 'Encore gelé', frozenById: ids.ADMIN } });
+    queue.enqueue.mockClear();
+    expect((await redriveMoney(prisma as never, queue as never, { payoutIds: [stuck.id], eventIds: [], refundIds: [] })).payouts).toBe(0); // still frozen: stays held
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: stuck.id } })).toMatchObject({ status: 'held' });
+    await prisma.payoutFreeze.delete({ where: { accountId: ids.C } });
+    expect((await redriveMoney(prisma as never, queue as never, { payoutIds: [stuck.id], eventIds: [], refundIds: [] })).payouts).toBe(1);
+    expect(await prisma.payout.findUniqueOrThrow({ where: { id: stuck.id } })).toMatchObject({ status: 'processing', redriveCount: 1 });
+    expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'payout', { payoutId: stuck.id }, expect.objectContaining({ idempotencyKey: `payout-${stuck.id}-redrive-1` }));
+    await settleInFlight();
   });
 
   it('a withdrawal racing a freeze that committed first is refused (it waited on the lock, then saw the freeze)', async () => {

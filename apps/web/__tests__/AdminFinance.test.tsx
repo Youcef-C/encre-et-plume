@@ -84,6 +84,7 @@ const DETAIL: FinancePaymentDetail = {
     { at: '2026-12-10T10:00:00.000Z', kind: 'payment_paid', amountCents: 2000, note: null, actor: null },
     { at: '2026-12-11T10:00:00.000Z', kind: 'refund_issued', amountCents: 500, note: 'Geste commercial', actor: 'Sam Roche' },
   ],
+  ownMoney: false,
 };
 
 const RESULT = { id: 'audit-1', action: 'refund_issued', amountCents: 500, reason: 'x', createdAt: '2026-12-15T10:00:00.000Z', replayed: false };
@@ -188,6 +189,29 @@ describe('AD-12 Transactions', () => {
     expect(within(drawer).getByText('Reste remboursable').nextElementSibling).toHaveTextContent('15,00 €');
   });
 
+  it('round 2: the drawer of a payment the admin paid or received offers no refund', async () => {
+    api.getFinancePayment.mockResolvedValue({ ...DETAIL, ownMoney: true });
+    render(<TransactionsView />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Détails : Don du/ }));
+    const drawer = await screen.findByRole('dialog', { name: /Don du/ });
+    expect(await within(drawer).findByText(FINANCE_SELF_ACTION_MESSAGE)).toBeInTheDocument();
+    expect(within(drawer).queryByRole('button', { name: 'Rembourser' })).not.toBeInTheDocument();
+  });
+
+  it('round 2: the payout drawer shows the adjustment, so gross minus fees plus adjustment is the net', async () => {
+    api.getFinancePayout.mockResolvedValue({
+      transaction: TX.items[2],
+      payout: { id: 'po-1', periodLabel: 'Novembre 2026', periodStart: '2026-11-01T00:00:00.000Z', periodEnd: '2026-11-30T00:00:00.000Z', grossCents: 10_000, commissionCents: 800, vatCents: 160, adjustmentCents: 640, netCents: 9680, status: 'paid', requestedAt: '2026-12-01T06:00:00.000Z', paidAt: '2026-12-01T06:00:05.000Z' },
+      providerRef: 'tr_1', destinationRef: 'acct_1', bankFailureCode: null, timeline: [],
+    });
+    render(<TransactionsView />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Détails : Versement du/ }));
+    const drawer = await screen.findByRole('dialog', { name: /Versement du/ });
+    expect((await within(drawer).findByText('Ajustements')).nextElementSibling).toHaveTextContent('+6,40 €');
+    expect(within(drawer).getByText('Commission et TVA').nextElementSibling).toHaveTextContent('-9,60 €');
+    expect(within(drawer).getByText('Net versé').nextElementSibling).toHaveTextContent('96,80 €');
+  });
+
   it('« Rembourser »: the motif is required, the amount is capped, one idempotency key per confirmation (kept on a retry)', async () => {
     render(<TransactionsView />);
     await userEvent.click(await screen.findByRole('button', { name: /^Détails : Don du/ }));
@@ -224,6 +248,7 @@ describe('AD-12 Remboursements', () => {
         id: 'rr-1', status: 'pending', reason: 'wrong_amount', details: "Je voulais donner 10 €.", createdAt: '2026-12-12T10:00:00.000Z', decidedAt: null, decisionNote: null, decidedBy: null,
         requester: { id: 'u-lea', displayName: 'Léa Bernard' },
         payment: { id: 'pay-1', kind: 'donation', description: 'Don : Lames de Brume', amountCents: 2000, refundedCents: 0, refundableCents: 2000, paidAt: '2026-12-10T10:00:00.000Z' },
+        ownMoney: false,
       },
     ],
     page: 1, pageSize: 20, total: 1,
@@ -252,6 +277,14 @@ describe('AD-12 Remboursements', () => {
     await userEvent.type(within(dialog).getByLabelText('Motif'), 'Contenu consulté');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Refuser' }));
     await waitFor(() => expect(api.denyRefundRequest).toHaveBeenCalledWith('rr-1', { note: 'Contenu consulté', idempotencyKey: expect.stringMatching(UUID) }));
+  });
+
+  it('round 2: a request on money the admin received offers no decision (another admin decides)', async () => {
+    api.getFinanceRefundRequests.mockResolvedValue({ ...QUEUE, items: [{ ...QUEUE.items[0], ownMoney: true }] });
+    render(<RefundRequestsView />);
+    const row = within(await screen.findByRole('table', { name: 'Demandes de remboursement' })).getAllByRole('row')[1];
+    expect(within(row).queryByRole('button', { name: /Approuver|Refuser/ })).not.toBeInTheDocument();
+    expect(row).toHaveTextContent("Votre argent : une autre personne de l'administration décide.");
   });
 
   it('empty: « Aucune demande en attente. »', async () => {

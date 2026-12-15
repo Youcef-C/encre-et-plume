@@ -183,6 +183,8 @@ const REDRIVE_MAX_AGE_MS = 7 * 24 * 60 * MIN_MS;
  * go first (poison rows cannot starve newer ones), and nothing older than 7 days. The money writes stay
  * idempotent through the database (the event claim on processedAt; the payout's status guard, the provider key).
  * MR-7: refunds still pending, like payouts (the refund's status guard and the provider's key per refund id).
+ * AD-12 backstop: a payout parked (« held ») whose creator is no longer frozen (a park that landed just after the
+ * unfreeze) goes back to `processing` under a fresh key; one blocked by another payout in flight waits for the next sweep.
  * `eventIds` / `payoutIds` / `refundIds` narrow it (tests on the shared database).
  */
 export async function redriveMoney(
@@ -193,7 +195,8 @@ export async function redriveMoney(
   const now = (opts.now ?? new Date()).getTime();
   const take = opts.take ?? SWEEP_PAGE;
   const waited = (ms: number) => [{ redrivenAt: null }, { redrivenAt: { lt: new Date(now - ms) } }];
-  const [events, payouts, refunds] = await Promise.all([
+  const unfrozen = { status: 'held', creator: { payoutFreeze: null } } satisfies Prisma.PayoutWhereInput;
+  const [events, payouts, refunds, parked] = await Promise.all([
     prisma.paymentEvent.findMany({
       where: {
         processedAt: null,
@@ -228,6 +231,12 @@ export async function redriveMoney(
       orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
       take,
     }),
+    prisma.payout.findMany({
+      where: { ...unfrozen, ...(opts.payoutIds && { id: { in: opts.payoutIds } }) },
+      select: { id: true, redriveCount: true },
+      orderBy: { requestedAt: 'asc' },
+      take,
+    }),
   ]);
   const at = new Date(now);
   let e = 0;
@@ -243,6 +252,18 @@ export async function redriveMoney(
     const n = po.redriveCount + 1;
     const { count } = await prisma.payout.updateMany({ where: { id: po.id, redriveCount: po.redriveCount, status: 'processing' }, data: { redriveCount: n, redrivenAt: at } });
     if (!count) continue;
+    await enqueuePayout(queue, po.id, n);
+    p++;
+  }
+  for (const po of parked) {
+    const n = po.redriveCount + 1;
+    try {
+      const { count } = await prisma.payout.updateMany({ where: { id: po.id, redriveCount: po.redriveCount, ...unfrozen }, data: { status: 'processing', redriveCount: n, redrivenAt: at } });
+      if (!count) continue; // frozen again, or another sweep took it
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') continue; // another payout is in flight: next sweep
+      throw e;
+    }
     await enqueuePayout(queue, po.id, n);
     p++;
   }

@@ -82,7 +82,7 @@ export class AdminFinanceController {
   @Get('refund-requests')
   async refundRequests(@Req() req: AuthRequest, @Query() q: RefundRequestsQueryDto): Promise<AdminRefundRequestsResponse> {
     await this.finance.visited(req.accountId, 'refund_requests');
-    return this.finance.refundRequests(q);
+    return this.finance.refundRequests(req.accountId, q);
   }
 
   @Post('refund-requests/:id/approve')

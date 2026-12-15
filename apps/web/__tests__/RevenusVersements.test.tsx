@@ -127,6 +127,24 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(within(table).getByText('Virement refusé')).toBeInTheDocument();
   });
 
+  it('AD-12 round 2: over the minimum but nothing left to pay after a negative adjustment: disabled with that reason', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 1000, breakdown: payoutBreakdown(20_000, -19_000), blocked: 'no_net' }));
+    render(<VersementsClient />);
+    const withdraw = await screen.findByRole('button', { name: 'Retirer maintenant' });
+    expect(withdraw).toBeDisabled();
+    expect(withdraw).toHaveAccessibleDescription(/il ne reste rien à verser/);
+  });
+
+  it('AD-12 round 2: a payout that carried an adjustment says so beside its gross, so gross minus fees plus adjustment is the net', async () => {
+    vi.mocked(api.getPayouts).mockResolvedValue(history([row({ ...payoutBreakdown(68_000, 640) })]));
+    render(<VersementsClient />);
+    const table = await screen.findByRole('table', { name: 'Historique des versements' });
+    const r = within(table).getAllByRole('row')[2]; // after this period's « À venir » row
+    expect(r).toHaveTextContent('frais − 65,28 €');
+    expect(r).toHaveTextContent('ajustement + 6,40 €');
+    expect(r).toHaveTextContent('621,12 €'); // 680 − 65,28 + 6,40
+  });
+
   it('AD-12: a payout parked by a freeze reads « Suspendu »', async () => {
     vi.mocked(api.getPayouts).mockResolvedValue(history([row({ status: 'held' })]));
     render(<VersementsClient />);

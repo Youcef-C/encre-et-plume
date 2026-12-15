@@ -24,6 +24,7 @@ import {
   type PayoutRow,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
+import Parts from '../Parts';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
 import { useFetchState, useOverride } from '../../lib/useFetchState';
@@ -42,6 +43,7 @@ const BLOCKED: Record<PayoutBlock, string> = {
   in_flight: 'Un versement est déjà en cours.',
   pending: `Vos derniers gains sont en attente : disponibles ${PAYOUT_PENDING_DAYS} jours après chaque paiement.`,
   below_minimum: '', // names the minimum, below
+  no_net: "Après l'ajustement de votre solde par l'équipe, il ne reste rien à verser pour l'instant : vos prochains gains le compenseront.", // AD-12
 };
 const blockedReason = (b: PayoutBalance) => (b.blocked === 'below_minimum' ? `Retrait possible à partir de ${eur(b.minimumCents)}.` : b.blocked ? BLOCKED[b.blocked] : null);
 
@@ -223,7 +225,15 @@ export default function VersementsClient() {
               {rows.map((r) => (
                 <tr key={r.id} role="row">
                   <td role="cell" className="ep-rev-td-name">{r.periodLabel}</td>
-                  <td role="cell" data-label="Brut">{eur(r.grossCents)}</td>
+                  <td role="cell" data-label="Brut">
+                    {eur(r.grossCents)}
+                    {/* AD-12: a correction paid with it, outside the fees: gross − fees + adjustment = net. */}
+                    {r.adjustmentCents ? (
+                      <div style={{ fontSize: 12 }}>
+                        <Parts items={[`frais − ${eur(r.commissionCents + r.vatCents)}`, `ajustement ${r.adjustmentCents > 0 ? '+' : '−'} ${eur(Math.abs(r.adjustmentCents))}`]} />
+                      </div>
+                    ) : null}
+                  </td>
                   <td role="cell" data-label="Net versé" className="ep-rev-td-mine">{eur(r.netCents)}</td>
                   <td role="cell" data-label="Statut">
                     <span className={STATUS[r.status].className}>{STATUS[r.status].label}</span>

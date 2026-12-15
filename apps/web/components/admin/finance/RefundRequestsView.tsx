@@ -8,7 +8,6 @@ import Link from 'next/link';
 import { REFUND_REASON_LABEL, paymentLabel, type AdminRefundRequest, type RefundRequestStatus } from '@encre-et-plume/shared';
 import { approveRefundRequest, denyRefundRequest, getFinanceRefundRequests } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
-import { useSession } from '../../../lib/session';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
@@ -26,7 +25,6 @@ export default function RefundRequestsView() {
   const [page, setPage] = useState(1);
   const [acting, setActing] = useState<{ request: AdminRefundRequest; approve: boolean } | null>(null);
   const { toast, say } = useToast();
-  const me = useSession().account?.id;
   const { state, data, retry } = useFetchState(() => getFinanceRefundRequests({ status, page }), [status, page]);
   const filter = FILTERS.find((f) => f.value === status)!;
 
@@ -91,8 +89,8 @@ export default function RefundRequestsView() {
                     {r.details && <div style={{ fontSize: 12 }}>{r.details}</div>}
                   </td>
                   <td role="cell" data-label="Décision">
-                    {r.status === 'pending' && r.requester.id === me ? (
-                      <span style={{ fontSize: 12 }}>Votre demande : une autre personne de l&apos;administration la traite.</span>
+                    {r.status === 'pending' && r.ownMoney ? (
+                      <span style={{ fontSize: 12 }}>Votre argent : une autre personne de l&apos;administration décide.</span>
                     ) : r.status === 'pending' ? (
                       <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                         <button type="button" className="ep-btn-success" aria-label={`Approuver la demande de ${r.requester.displayName}`} onClick={() => setActing({ request: r, approve: true })} disabled={r.payment.refundableCents === 0} style={{ minHeight: 44, padding: '0 14px' }}>

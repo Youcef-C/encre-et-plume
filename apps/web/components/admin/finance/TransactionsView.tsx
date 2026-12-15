@@ -10,6 +10,7 @@ import { useSearchParams } from 'next/navigation';
 import {
   DISPUTE_STATUS_LABEL,
   FINANCE_DEFAULT_WINDOW_DAYS,
+  FINANCE_SELF_ACTION_MESSAGE,
   FINANCE_TX_STATUSES,
   FINANCE_TX_STATUS_LABEL,
   FINANCE_TX_TYPES,
@@ -361,7 +362,9 @@ export function TransactionDrawer({ row, onClose, onChanged, say }: { row: Finan
                   <>
                     <Line term="Période">{payout.payout.periodLabel}</Line>
                     <Line term="Brut">{euros(payout.payout.grossCents)}</Line>
-                    <Line term="Commission et TVA">{euros(payout.payout.commissionCents + payout.payout.vatCents)}</Line>
+                    <Line term="Commission et TVA">{euros(-(payout.payout.commissionCents + payout.payout.vatCents))}</Line>
+                    {/* AD-12: paid as it is, outside the fees: gross − fees + adjustments = net. */}
+                    {payout.payout.adjustmentCents !== 0 && <Line term="Ajustements">{`${payout.payout.adjustmentCents > 0 ? '+' : ''}${euros(payout.payout.adjustmentCents)}`}</Line>}
                     <Line term="Net versé">{euros(payout.payout.netCents)}</Line>
                     {payout.providerRef && (
                       <Line term="Référence du virement">
@@ -378,8 +381,10 @@ export function TransactionDrawer({ row, onClose, onChanged, say }: { row: Finan
                 )}
               </dl>
 
+              {payment?.ownMoney && <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--muted)' }}>{FINANCE_SELF_ACTION_MESSAGE}</p>}
               {payment && (
                 <>
+                  {!payment.ownMoney && (
                   <button
                     type="button"
                     className="ep-btn-danger-outline"
@@ -390,7 +395,8 @@ export function TransactionDrawer({ row, onClose, onChanged, say }: { row: Finan
                   >
                     Rembourser
                   </button>
-                  {payment.refundableCents === 0 && (
+                  )}
+                  {!payment.ownMoney && payment.refundableCents === 0 && (
                     <p id="fin-no-refund" style={{ margin: '0 0 14px', fontSize: 12, color: 'var(--muted)' }}>
                       Rien à rembourser : ce paiement est remboursé, en cours de remboursement ou échoué.
                     </p>

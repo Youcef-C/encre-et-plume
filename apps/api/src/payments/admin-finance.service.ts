@@ -194,6 +194,7 @@ export class AdminFinanceService {
       this.prisma.financeAudit.findMany({ where: { targetType: 'payment', targetId: id }, include: ACTOR }),
     ]);
     const pending = p.refunds.filter((r) => r.status === 'pending').reduce((s, r) => s + r.amountCents, 0);
+    const own = await this.ownMoney(adminId, [p]);
     const timeline = [
       p.paidAt ? entry(p.paidAt, 'payment_paid', { amountCents: p.amountCents }) : entry(p.createdAt, 'payment_failed', { amountCents: p.amountCents }),
       ...p.refundRequests.map((r) => entry(r.createdAt, 'refund_requested', { note: [REFUND_REASON_LABEL[r.reason as RefundReason], r.details].filter(Boolean).join(' : ') })),
@@ -228,6 +229,7 @@ export class AdminFinanceService {
       })),
       disputes,
       timeline,
+      ownMoney: own.has(p.id),
     };
   }
 
@@ -313,7 +315,7 @@ export class AdminFinanceService {
   }
 
   /** GET /admin/finance/refund-requests — the MR-7 queue: pending oldest first, decided newest first. */
-  async refundRequests(q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> {
+  async refundRequests(adminId: string, q: { status?: RefundRequestStatus; page?: number }): Promise<AdminRefundRequestsResponse> {
     const status = q.status ?? 'pending';
     const { page, skip, take } = paged(q.page);
     const where = { status };
@@ -328,7 +330,7 @@ export class AdminFinanceService {
       }),
       this.prisma.refundRequest.count({ where }),
     ]);
-    const open = await this.pendingRefunds(rows.map((r) => r.paymentId));
+    const [open, own] = await Promise.all([this.pendingRefunds(rows.map((r) => r.paymentId)), this.ownMoney(adminId, rows.map((r) => r.payment))]);
     return {
       items: rows.map((r) => ({
         id: r.id,
@@ -349,6 +351,7 @@ export class AdminFinanceService {
           refundableCents: Math.max(0, r.payment.amountCents - r.payment.refundedCents - (open.get(r.paymentId) ?? 0)),
           paidAt: iso(r.payment.paidAt),
         },
+        ownMoney: own.has(r.paymentId),
       })),
       page,
       pageSize: PAGE,
@@ -556,6 +559,17 @@ export class AdminFinanceService {
     if (!p) return; // the action answers its own 404
     this.notMe(adminId, p.payerId);
     await this.notMyScope(adminId, p);
+  }
+
+  /** The payments the admin paid or received (their page, a work they hold or held a credit on): one query for the works. */
+  private async ownMoney(adminId: string, payments: { id: string; payerId: string; scope: string; scopeId: string }[]): Promise<Set<string>> {
+    const workIds = [...new Set(payments.filter((p) => p.scope === 'project').map((p) => p.scopeId))];
+    const credited = workIds.length
+      ? new Set((await this.prisma.workCreator.findMany({ where: { accountId: adminId, workId: { in: workIds } }, select: { workId: true } })).map((c) => c.workId))
+      : new Set<string>();
+    return new Set(
+      payments.filter((p) => p.payerId === adminId || (p.scope === 'profile' ? p.scopeId === adminId : credited.has(p.scopeId))).map((p) => p.id),
+    );
   }
 
   private async notMyScope(adminId: string, s: { scope: string; scopeId: string }): Promise<void> {
