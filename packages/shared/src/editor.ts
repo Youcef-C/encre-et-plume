@@ -86,6 +86,15 @@ export interface EditorDocumentResponse {
 export type ChapterScenarioResponse = Omit<EditorDocumentResponse, 'pageId' | 'pageTitle' | 'plancheNo' | 'total' | 'hasDessin' | 'chapter'> & {
   chapter: { id: string; number: number; title: string | null };
 };
+/** Studio 1B « Découper depuis le scénario du chapitre » — GET /chapters/:id/scenario/decoupage proposes
+ *  one planche per non-empty block of the chapter scenario (a one-line excerpt each, in order); POST
+ *  appends them to the chapter, titled with those excerpts. */
+export interface DecoupageProposal {
+  blocks: string[];
+}
+export interface DecoupageResult {
+  created: number;
+}
 /** GET /chapters/:id/scenario/versions/:v — one version, sanitized (null = not previewable). */
 export interface ScenarioVersionHtmlResponse {
   html: string | null;

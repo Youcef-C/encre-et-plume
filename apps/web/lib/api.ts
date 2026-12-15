@@ -1325,6 +1325,11 @@ export const addChapterScenarioComment = (chapterId: string, caseNo: number, bod
   request<CaseCommentDto>(`${chapterScenario(chapterId)}/cases/${caseNo}/comments`, { method: 'POST', body: JSON.stringify(body) });
 export const deleteChapterScenarioComment = (chapterId: string, commentId: string): Promise<DeleteCaseCommentResponse> =>
   request<DeleteCaseCommentResponse>(`${chapterScenario(chapterId)}/comments/${encodeURIComponent(commentId)}`, { method: 'DELETE' });
+// Studio 1B « Découper depuis le scénario du chapitre »: the proposal, then the cut.
+import type { DecoupageProposal, DecoupageResult } from '@encre-et-plume/shared';
+export const getDecoupage = (chapterId: string): Promise<DecoupageProposal> => request<DecoupageProposal>(`${chapterScenario(chapterId)}/decoupage`);
+export const applyDecoupage = (chapterId: string): Promise<DecoupageResult> =>
+  request<DecoupageResult>(`${chapterScenario(chapterId)}/decoupage`, { method: 'POST' });
 
 // ─── CS-5 Révision & corrections ──────────────────────────────────────────────
 import type {

@@ -7,6 +7,8 @@ import type {
   CaseCommentDto,
   CaseSummary,
   CreateCaseCommentRequest,
+  DecoupageProposal,
+  DecoupageResult,
   DeleteCaseCommentResponse,
   EditorDocumentResponse,
   EditorTemplate,
@@ -87,6 +89,26 @@ function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
   }
   return cases;
 }
+
+/** Studio 1B découpage — a node's text, inline runs joined as written, blocks (paragraphs, the
+ *  description and the dialogue) apart by a space. */
+function blockText(node: unknown): string {
+  const n = node as { type?: string; text?: string; content?: unknown[] };
+  if (typeof n?.text === 'string') return n.text;
+  return Array.isArray(n?.content) ? n.content.map(blockText).join(n.type === 'paragraph' ? '' : ' ') : '';
+}
+
+const EXCERPT_MAX = 90;
+/** One line: whitespace collapsed, cut on a word boundary with « … » past EXCERPT_MAX characters. */
+function excerpt(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= EXCERPT_MAX) return t;
+  const cut = t.slice(0, EXCERPT_MAX);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : EXCERPT_MAX)}…`;
+}
+
+/** A chapter is tens of planches; a scenario cut into hundreds of blocks is a mistake, not a chapter. */
+const DECOUPAGE_MAX = 200;
 
 type LinkedAsset = { id: string; filename: string; currentVersion: number };
 type DocProject = { id: string; slug: string; title: string; ownerId: string; work: { creators: { accountId: string }[] } | null };
@@ -192,6 +214,54 @@ export class ScenarioDocumentsService {
   async deleteChapterComment(accountId: string, chapterId: string, commentId: string): Promise<DeleteCaseCommentResponse> {
     const { asset } = await this.resolveChapterAsset(accountId, chapterId, false);
     return this.uncomment(accountId, asset, commentId);
+  }
+
+  // ── Studio 1B « Découper depuis le scénario du chapitre » ─────────────────────
+  // « lit la prose du chapitre et propose une planche par bloc »: a block is one caseBlock of the stored
+  // chapter scenario. Read from the last autosave; the live CRDT state never reaches the API.
+
+  /** The non-empty blocks of the chapter scenario, as excerpts. Never creates the scenario. */
+  private async chapterBlocks(chapterId: string): Promise<string[]> {
+    const asset = await this.findChapterScenario(chapterId);
+    const doc = asset ? await this.prisma.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { contentJson: true } }) : null;
+    const content = (doc?.contentJson as { content?: unknown[] } | null)?.content;
+    if (!Array.isArray(content)) return [];
+    return content
+      .filter((b) => (b as { type?: string })?.type === 'caseBlock')
+      .map((b) => excerpt(blockText(b)))
+      .filter(Boolean);
+  }
+
+  /** GET /chapters/:id/scenario/decoupage — member read: what « Découper » would add. */
+  async proposeDecoupage(accountId: string, chapterId: string): Promise<DecoupageProposal> {
+    await this.resolveMemberChapter(accountId, chapterId);
+    return { blocks: await this.chapterBlocks(chapterId) };
+  }
+
+  /** POST /chapters/:id/scenario/decoupage — an « Écriture » write: one planche per block, appended after
+   *  the chapter's last one (R8-1 dense positions) in one transaction, at Scénario, titled with its excerpt. */
+  async applyDecoupage(accountId: string, chapterId: string): Promise<DecoupageResult> {
+    const { project } = await this.resolveMemberChapter(accountId, chapterId);
+    assertCanWrite(project as never, accountId);
+    const blocks = await this.chapterBlocks(chapterId);
+    if (blocks.length === 0) throw new BadRequestException('Le scénario du chapitre est vide : écrivez-le avant de le découper.');
+    if (blocks.length > DECOUPAGE_MAX) throw new BadRequestException(`Le scénario compte plus de ${DECOUPAGE_MAX} blocs : découpez-le en plusieurs chapitres.`);
+    await this.prisma.$transaction(async (tx) => {
+      const count = await tx.page.count({ where: { chapterId } });
+      await tx.page.createMany({
+        data: blocks.map((title, i) => ({
+          projectId: project.id,
+          chapterId,
+          title,
+          stage: 'scenario' as const,
+          position: count + i,
+          fileTags: [],
+          linkedFileIds: [],
+          createdById: accountId, // CS-10 D-1: the delete gate reads it back
+        })),
+      });
+    });
+    return { created: blocks.length };
   }
 
   /** One version of the chapter scenario as sanitized HTML — the read-only view and the compare modal

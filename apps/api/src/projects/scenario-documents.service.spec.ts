@@ -1127,3 +1127,86 @@ describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
     expect(res.html).not.toContain('script');
   });
 });
+
+// Studio 1B « Découper depuis le scénario du chapitre » (owner 2026-12-15): « lit la prose du chapitre et
+// propose une planche par bloc ». A block is one caseBlock of the chapter's continuous scenario.
+describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
+  const CHAPTER = { id: 'chap-2', number: 2, title: 'La rencontre', workId: 'work-1' };
+  const PROJ = () =>
+    PROJECT({
+      work: {
+        creators: [
+          { accountId: 'acc-me', groupRole: 'leader', permissions: [] },
+          { accountId: 'acc-reader', groupRole: 'member', permissions: ['corrections'] }, // Écriture OFF
+        ],
+      },
+    });
+  const block = (no: number, description: string, dialogue = '') => ({
+    type: 'caseBlock',
+    attrs: { no },
+    content: [
+      { type: 'caseDescription', content: [{ type: 'paragraph', content: description ? [{ type: 'text', text: description }] : [] }] },
+      { type: 'caseDialogue', content: [{ type: 'paragraph', content: dialogue ? [{ type: 'text', text: dialogue }] : [] }] },
+    ],
+  });
+  const PROSE = {
+    type: 'doc',
+    content: [
+      block(1, 'Le quai, au matin.   La pluie a cessé et le cargo attend au fond du port, immobile comme une promesse tenue trop tard.'),
+      block(2, ''), // an empty block proposes nothing
+      block(3, '', 'AYA : « Il ne viendra pas. »'),
+    ],
+  };
+
+  function build(contentJson: unknown = PROSE, asset: { id: string } | null = { id: 'asset-ch' }) {
+    const prisma = buildPrisma({
+      chapter: { findUnique: jest.fn().mockResolvedValue(CHAPTER) },
+      project: { findFirst: jest.fn().mockResolvedValue(PROJ()) },
+    });
+    prisma.asset.findFirst.mockResolvedValue(asset);
+    prisma.scenarioDocument.findUnique.mockResolvedValue(contentJson ? { contentJson } : null);
+    prisma.page.count = jest.fn().mockResolvedValue(5);
+    prisma.page.createMany = jest.fn().mockResolvedValue({ count: 2 });
+    return prisma;
+  }
+
+  it('proposes one planche per non-empty block, in order, as a one-line excerpt', async () => {
+    const prisma = build();
+    const { service, assets } = makeService(prisma);
+    const res = await service.proposeDecoupage('acc-reader', 'chap-2');
+    expect(res.blocks).toEqual([
+      'Le quai, au matin. La pluie a cessé et le cargo attend au fond du port, immobile comme…',
+      'AYA : « Il ne viendra pas. »',
+    ]);
+    // Read-only: proposing never creates the chapter scenario (a GET of the editor would).
+    expect(assets.createAsset).not.toHaveBeenCalled();
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
+  it('proposes nothing for a chapter nobody has written, and 404s a non-member', async () => {
+    const { service } = makeService(build(null, null));
+    expect((await service.proposeDecoupage('acc-me', 'chap-2')).blocks).toEqual([]);
+    await expect(service.proposeDecoupage('stranger', 'chap-2')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('appends the planches after the chapter’s last one, in one transaction, stamped with their author', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    const res = await service.applyDecoupage('acc-me', 'chap-2');
+    expect(res).toEqual({ created: 2 });
+    expect(prisma.$transaction).toHaveBeenCalled();
+    expect(prisma.page.count).toHaveBeenCalledWith({ where: { chapterId: 'chap-2' } });
+    const data = prisma.page.createMany.mock.calls[0][0].data;
+    expect(data.map((d: any) => [d.position, d.title, d.stage, d.chapterId, d.projectId, d.createdById])).toEqual([
+      [5, 'Le quai, au matin. La pluie a cessé et le cargo attend au fond du port, immobile comme…', 'scenario', 'chap-2', 'proj-1', 'acc-me'],
+      [6, 'AYA : « Il ne viendra pas. »', 'scenario', 'chap-2', 'proj-1', 'acc-me'],
+    ]);
+  });
+
+  it('is an « Écriture » write (403), and an empty scenario is refused (400)', async () => {
+    await expect(makeService(build()).service.applyDecoupage('acc-reader', 'chap-2')).rejects.toBeInstanceOf(ForbiddenException);
+    const prisma = build({ type: 'doc', content: [block(1, '')] });
+    await expect(makeService(prisma).service.applyDecoupage('acc-me', 'chap-2')).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+});

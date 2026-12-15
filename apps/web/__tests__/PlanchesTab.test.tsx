@@ -13,6 +13,8 @@ vi.mock('../lib/api', async (actual) => ({
   createChapter: vi.fn(),
   createPage: vi.fn(),
   deletePage: vi.fn(),
+  getDecoupage: vi.fn(),
+  applyDecoupage: vi.fn().mockResolvedValue({ created: 2 }),
   updatePage: vi.fn().mockResolvedValue({}),
   updatePageStage: vi.fn().mockResolvedValue({}),
   updateChapter: vi.fn().mockResolvedValue({}),
@@ -156,6 +158,37 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: 'Ch. 1 Le port' }).focus();
     await user.keyboard('{Enter}');
     expect(api.updatePage).toHaveBeenCalledWith('c', { chapterId: 'c1' });
+  });
+
+  // Redesign 1B, the « ＋ » card's menu: « Découper » lit la prose du chapitre et propose une planche par bloc.
+  it('« Découper depuis le scénario du chapitre » proposes one planche per block, numbered after the last, then adds them', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: ['Le quai, au matin.', 'AYA : « Il ne viendra pas. »'] });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    expect(screen.getByText('« Découper » lit la prose du chapitre et propose une planche par bloc.')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    expect(api.getDecoupage).toHaveBeenCalledWith('c2');
+    const rows = within(dialog).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['06 Le quai, au matin.', '07 AYA : « Il ne viendra pas. »']); // 01, 02–03, 04, 05 exist
+    await user.click(within(dialog).getByRole('button', { name: 'Créer 2 planches' }));
+    expect(api.applyDecoupage).toHaveBeenCalledWith('c2');
+    expect(reload).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Découper le scénario' })).toBeNull();
+  });
+
+  it('an empty chapter scenario proposes nothing and points to the scenario', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: [] });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    expect(await within(dialog).findByText(/Le scénario du chapitre est vide/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Ouvrir le scénario' })).toHaveAttribute('href', '/projet/lame-de-fond?tab=scenario&ch=2');
+    expect(within(dialog).queryByRole('button', { name: /^Créer/ })).toBeNull();
   });
 
   it('« À toi » lists the planches the viewer holds, with what is left to do', () => {

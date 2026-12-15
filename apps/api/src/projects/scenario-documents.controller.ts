@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   AssetItem,
   AutosaveDocumentResponse,
   CaseCommentDto,
   ChapterScenarioResponse,
+  DecoupageProposal,
+  DecoupageResult,
   ScenarioVersionHtmlResponse,
   DeleteCaseCommentResponse,
   EditorDocumentResponse,
@@ -97,6 +99,17 @@ export class ChapterScenarioController {
   @Post(':id/scenario/versions')
   snapshotVersion(@Req() req: AuthRequest, @Param('id') id: string, @Body() dto: SnapshotVersionDto): Promise<AssetItem> {
     return this.scenarios.snapshotChapter(req.accountId, id, dto);
+  }
+
+  /** Studio 1B « Découper depuis le scénario du chapitre »: the proposal (member read), then the cut. */
+  @Get(':id/scenario/decoupage')
+  proposeDecoupage(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<DecoupageProposal> {
+    return this.scenarios.proposeDecoupage(req.accountId, id);
+  }
+
+  @Post(':id/scenario/decoupage')
+  applyDecoupage(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<DecoupageResult> {
+    return this.scenarios.applyDecoupage(req.accountId, id);
   }
 
   @Get(':id/scenario/versions/:version')

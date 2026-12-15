@@ -13,6 +13,7 @@ import { buildSrcSet, createPage, deletePage, updateChapter, updatePage, updateP
 import { CaretDownIcon, PenIcon } from '../icons';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import ContextMenu, { MenuHead, MenuNote, MenuRow, type MenuPoint } from './ContextMenu';
+import DecoupageDialog from './DecoupageDialog';
 import { useStudioProject } from './StudioProject';
 import { daysUntil, memberRoles, relayStatus } from './relayStatus';
 import './planches.css';
@@ -124,6 +125,7 @@ export default function PlanchesTab() {
   const [spotId, setSpotId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WorkspacePage | null>(null);
+  const [decoupage, setDecoupage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // A private drawing's signed URLs live minutes (F-10); a lazy vignette scrolled into view later can
@@ -683,12 +685,33 @@ export default function PlanchesTab() {
             >
               Plusieurs planches
             </MenuRow>
+            <MenuRow
+              onClick={() => {
+                setMenu(null);
+                setDecoupage(true);
+              }}
+            >
+              Découper depuis le scénario du chapitre
+            </MenuRow>
             <MenuRow sep onClick={() => router.push(`/projet/${slug}?tab=fichiers&${chQs}`)}>
               Importer des images
             </MenuRow>
           </div>
-          <MenuNote>Une planche ajoutée commence à l&apos;étape Scénario, sans main.</MenuNote>
+          <MenuNote>« Découper » lit la prose du chapitre et propose une planche par bloc.</MenuNote>
         </ContextMenu>
+      )}
+
+      {decoupage && chapter && (
+        <DecoupageDialog
+          chapterId={chapter.id}
+          firstNumber={totalNumbered + 1}
+          scenarioHref={`/projet/${slug}?tab=scenario&${chQs}`}
+          onClose={() => setDecoupage(false)}
+          onDone={() => {
+            setDecoupage(false);
+            reload();
+          }}
+        />
       )}
 
       {confirmDelete && (
