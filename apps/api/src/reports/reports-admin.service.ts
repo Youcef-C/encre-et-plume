@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   ADMIN_REPORT_FILTER_STATUSES,
   type AdminReportCounts,
@@ -20,6 +20,8 @@ import { SanctionsService } from '../accounts/sanctions.service';
 import { applyTemporary, syncSuspensionFlag, type SanctionResult } from '../accounts/sanction';
 import { applyBan, syncBanFlag, BAN_TX_OPTIONS, type BanResult } from '../accounts/ban';
 import type { BanContext } from '@encre-et-plume/shared';
+import { EmailService } from '../email/email.service';
+import { frDay } from '../email/format';
 
 const PAGE_SIZE = 20;
 
@@ -38,15 +40,21 @@ const SANCTIONS: string[] = ['ban', 'warn', 'suspend'];
 const BAN_CONTEXT: Record<string, BanContext | undefined> = { profile: 'profil', work: 'oeuvre', illustration: 'illustration' };
 const MODERABLE: readonly string[] = ['comment', 'review', 'work', 'illustration'];
 const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(t) ? (t as ModerationKind) : null);
+/** F-16: the reported thing in the reporter's e-mail sentence (« concernant un commentaire »). */
+const TARGET_WITH_ARTICLE: Record<string, string> = { work: 'une œuvre', illustration: 'une illustration', comment: 'un commentaire', profile: 'un profil', review: 'un avis' };
 
 @Injectable()
 export class ReportsAdminService {
+  private readonly logger = new Logger(ReportsAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly contentModeration: ContentModerationService,
     private readonly bans: BansService,
     private readonly sanctions: SanctionsService,
+    // F-16: the reporter's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   /** The one account to ban for a report, or null (no author left, or a work with several current creators). */
@@ -129,6 +137,26 @@ export class ReportsAdminService {
     };
   }
 
+  /**
+   * F-16 (PUB-6 × AD-2): the person who reported hears the decision by e-mail, once (keyed by the report). What and
+   * when they reported, whether the team acted; never the staff note nor the measure. Post-commit, best-effort.
+   */
+  private async tellReporter(id: string, outcome: 'actioned' | 'dismissed'): Promise<void> {
+    try {
+      const r = await this.prisma.report.findUnique({ where: { id }, select: { reporterId: true, targetType: true, createdAt: true } });
+      if (!r?.reporterId) return; // the reporter's account is gone (SetNull)
+      await this.email?.sendToAccount(
+        'report_decided',
+        r.reporterId,
+        { target: TARGET_WITH_ARTICLE[r.targetType] ?? 'un contenu', date: frDay(r.createdAt), outcome },
+        { idempotencyKey: `report-decided-${id}` },
+      );
+    } catch (e) {
+      // The decision stands. Ids only in the log (RGPD).
+      this.logger.error(`report ${id} decision e-mail failed: ${(e as Error).message}`);
+    }
+  }
+
   async act(id: string, actorId: string, dto: ReportActionRequest): Promise<AdminReportDetail> {
     const note = dto.note?.trim() || null;
     const content = CONTENT_ACTION[dto.action];
@@ -196,6 +224,7 @@ export class ReportsAdminService {
       if (!exists) throw new NotFoundException('Signalement introuvable.');
       throw new ConflictException('Ce signalement a déjà été pris en charge ou clos.');
     }
+    if (closes) await this.tellReporter(id, dto.action === 'dismiss' ? 'dismissed' : 'actioned');
     if (banned) await this.bans.afterBan(banTarget, banned, note!);
     if (temp) await this.sanctions.afterTemporary(temp, note!);
     if (content && (kind === 'work' || kind === 'illustration')) await this.contentModeration.afterChange(kind, targetId, content === 'hide', note);

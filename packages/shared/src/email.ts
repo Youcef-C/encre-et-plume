@@ -27,7 +27,8 @@ export type EmailTemplateKey =
   | 'support_page_closed' // MR-6 × F-14: an erasure closed a page the person supported
   | 'payment_failed' // MR-4: a renewal the bank refused (the first failure, then each relance)
   | 'payout_sent' // MR-6: a payout transferred
-  | 'payout_failed'; // MR-6: a payout refused (by the provider for good, or by the bank)
+  | 'payout_failed' // MR-6: a payout refused (by the provider for good, or by the bank)
+  | 'report_decided'; // PUB-6 × AD-2: the staff decision on a report the person submitted
 
 /**
  * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
@@ -62,6 +63,8 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   payment_failed: { key: 'payment_failed', group: 'argent', mandatory: true }, // MR-4
   payout_sent: { key: 'payout_sent', group: 'argent', mandatory: true }, // MR-6
   payout_failed: { key: 'payout_failed', group: 'argent', mandatory: true }, // MR-6
+  // F-16 Modération: the answer to the person's own report (safety: they asked for it), never opted out of.
+  report_decided: { key: 'report_decided', group: 'moderation', mandatory: true }, // PUB-6 × AD-2
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -182,6 +185,17 @@ export interface PayoutFailedEmailData {
   url: string;
 }
 
+/**
+ * PUB-6 × AD-2: `target` is the reported thing with its article (« un commentaire »), `date` the French day of
+ * the report. Never the staff note nor which measure was taken (the other person's affair).
+ */
+export interface ReportDecidedEmailData {
+  displayName: string;
+  target: string;
+  date: string;
+  outcome: 'actioned' | 'dismissed';
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -210,4 +224,5 @@ export type EmailDataByTemplate = {
   payment_failed: PaymentFailedEmailData; // MR-4
   payout_sent: PayoutSentEmailData; // MR-6
   payout_failed: PayoutFailedEmailData; // MR-6
+  report_decided: ReportDecidedEmailData; // PUB-6 × AD-2
 };

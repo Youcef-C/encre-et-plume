@@ -326,6 +326,25 @@ export function renderPayoutFailedEmail(params: Record<string, string>): { subje
   };
 }
 
+/** PUB-6 × AD-2: the decision on the person's report; never which measure (it concerns someone else). */
+export function renderReportDecidedEmail(params: Record<string, string>): { subject: string; text: string } {
+  const report = `votre signalement du ${params['date'] ?? ''} concernant ${params['target'] ?? ''}`;
+  return {
+    subject: `Votre signalement a été traité | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      params['outcome'] === 'actioned'
+        ? `Merci pour ${report}. Notre équipe l'a examiné et a pris les mesures nécessaires. Pour respecter la vie privée de chacun, nous ne détaillons pas ces mesures.`
+        : `Merci pour ${report}. Après examen, notre équipe n'a pas relevé de manquement à la charte : le contenu reste en ligne.`,
+      ``,
+      `Vos signalements nous aident à garder Encre & Plume accueillant pour tout le monde.`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -417,6 +436,9 @@ export function renderEmail(
       break;
     case 'payout_failed': // MR-6
       raw = renderPayoutFailedEmail(params);
+      break;
+    case 'report_decided': // PUB-6 × AD-2
+      raw = renderReportDecidedEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

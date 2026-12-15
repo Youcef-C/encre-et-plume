@@ -243,3 +243,22 @@ describe('renderEmail — Argent (MR-4 failed payment + relance, MR-6 payouts), 
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
   });
 });
+
+describe('renderEmail — Modération: report_decided (PUB-6 × AD-2), mandatory', () => {
+  it('actioned: thanks, what and when, that the team acted, never which measure', () => {
+    const { subject, text, html } = renderEmail('report_decided', { displayName: 'Théo', target: 'un commentaire', date: '3 décembre 2026', outcome: 'actioned' });
+    expect(subject).toBe('Votre signalement a été traité | Encre & Plume');
+    expect(text).toContain('Bonjour Théo,');
+    expect(text).toContain('votre signalement du 3 décembre 2026 concernant un commentaire');
+    expect(text).toContain('a pris les mesures nécessaires');
+    expect(html).not.toContain('désabonner');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
+  it('dismissed: no breach found, the content stays', () => {
+    const { text } = renderEmail('report_decided', { displayName: 'Théo', target: 'une œuvre', date: '3 décembre 2026', outcome: 'dismissed' });
+    expect(text).toContain("n'a pas relevé de manquement à la charte");
+    expect(text).not.toContain('a pris les mesures nécessaires');
+    expect(text).not.toMatch(/[—·]/);
+  });
+});
