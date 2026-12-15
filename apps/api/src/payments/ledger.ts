@@ -247,6 +247,7 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: Eve
       currency: invoice.currency,
       providerRef: invoice.id,
       paymentIntentRef: hints.paymentIntentRef ?? null, // looked up by the worker before this transaction
+      withdrawalWaivedAt: sub.withdrawalWaivedAt, // its record of the supporter's waiver (MR-7 fix round 1)
       earningId: earning.id,
       at: earnedAt,
     });
@@ -351,6 +352,7 @@ async function chargedAfterClosing(tx: Tx, payerDeletedAt: Date | null, scope: s
 }
 
 interface PaymentRecord {
+  withdrawalWaivedAt?: Date | null;
   payerId: string;
   kind: 'subscription' | 'donation';
   refId: string;

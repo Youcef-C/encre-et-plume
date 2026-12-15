@@ -140,7 +140,8 @@ export class SubscriptionsService {
     // closes the page it just opened.
     const swapped = await this.prisma.subscription.updateMany({
       where: { id: sub.id, status: 'pending', checkoutRef: sub.checkoutRef },
-      data: { checkoutRef: checkout.sessionId, tierId },
+      // MR-7: the waiver the supporter gave for THIS checkout (the DTO refuses a request without it).
+      data: { checkoutRef: checkout.sessionId, tierId, withdrawalWaivedAt: new Date() },
     });
     if (swapped.count === 0) {
       await this.provider.expireCheckout(checkout.sessionId).catch(() => undefined);

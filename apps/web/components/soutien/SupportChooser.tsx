@@ -19,6 +19,7 @@ import { useSession } from '../../lib/session';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { ModalHeader, errText, focusTrap, footerBtn, overlayStyle, panelStyle } from '../appels/modalShell';
 import { TierOption, tierPrice } from './TierCard';
+import WithdrawalWaiver from './WithdrawalWaiver';
 import { DonationFields, LibreOption, parseDonation } from './DonationFields';
 
 /** The « Soutien libre » choice, next to the tier ids. */
@@ -75,6 +76,9 @@ export default function SupportChooser({
   const libreOpen = !!page && !page.canEdit && page.acceptsDonations;
   const canChoose = tiersOpen || libreOpen;
   const libre = selected === LIBRE;
+  // MR-7: a tier gives access at once: the waiver comes first (a visitor signs in first, nothing is bought yet).
+  const [waived, setWaived] = useState(false);
+  const needsWaiver = !!account && !!selected && !libre;
 
   async function soutenir() {
     if (!selected) return;
@@ -93,7 +97,7 @@ export default function SupportChooser({
     try {
       const { checkoutUrl } = don
         ? await api.createDonation({ scope: 'project', scopeId: work.id, amountCents: don.cents, message: message.trim() || undefined })
-        : await api.createSubscription({ scope: 'project', scopeId: work.id, tierId: selected });
+        : await api.createSubscription({ scope: 'project', scopeId: work.id, tierId: selected, withdrawalWaiver: true });
       window.location.assign(checkoutUrl);
     } catch (e) {
       setError(apiErrorMessage(e, "Le paiement n'a pas pu démarrer. Réessayez."));
@@ -156,6 +160,8 @@ export default function SupportChooser({
 
           {libre && <DonationFields amount={amount} message={message} onAmount={setAmount} onMessage={setMessage} invalid={amountInvalid} />}
 
+          {canChoose && needsWaiver && <WithdrawalWaiver checked={waived} onChange={setWaived} />}
+
           {page?.canEdit && (
             <Link href={`/soutenir/oeuvre/${work.slug}`} style={{ ...note, fontWeight: 700, color: 'var(--ink)' }}>
               Gérer les paliers
@@ -173,7 +179,7 @@ export default function SupportChooser({
               Annuler
             </button>
             {canChoose && (
-              <button type="button" onClick={() => void soutenir()} disabled={pending || !selected} className="ep-btn-primary" style={footerBtn}>
+              <button type="button" onClick={() => void soutenir()} disabled={pending || !selected || (needsWaiver && !waived)} className="ep-btn-primary" style={footerBtn}>
                 Soutenir
               </button>
             )}

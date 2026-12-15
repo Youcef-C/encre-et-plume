@@ -66,6 +66,8 @@ export interface CreateSubscriptionRequest {
   scope: SupportScope;
   scopeId: string;
   tierId: string;
+  /** MR-7: « Je demande l'accès immédiat et je renonce à mon droit de rétractation » (L221-28 13°), ticked. */
+  withdrawalWaiver: true;
 }
 
 export interface SubscriptionDto {

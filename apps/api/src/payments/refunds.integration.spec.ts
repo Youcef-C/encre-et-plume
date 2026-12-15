@@ -483,7 +483,7 @@ describe('MR-7 fix round 1: a subscription charge knows its provider payment; di
     const payer = await prisma.account.create({ data: { displayName: `MR7 sc${n}`, email: `mr7-sc${n}-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-sc${n}-${tag}` } });
     payers.push(payer.id);
     const tier = await prisma.supportTier.create({ data: { scope: 'project', scopeId: ids.W, name: `Palier ${n}`, priceCents: cents } });
-    const sub = await prisma.subscription.create({ data: { supporterId: payer.id, scope: 'project', scopeId: ids.W, tierId: tier.id, status: 'pending' } });
+    const sub = await prisma.subscription.create({ data: { supporterId: payer.id, scope: 'project', scopeId: ids.W, tierId: tier.id, status: 'pending', withdrawalWaivedAt: ago(0.01) } });
     const event = {
       id: `evt_mr7_${tag}_sc${n}`,
       type: 'invoice.paid',
@@ -514,8 +514,9 @@ describe('MR-7 fix round 1: a subscription charge knows its provider payment; di
 
   it('the charge records its payment intent; a dispute on it is HELD, then a lost one becomes the payer\'s refund (nothing mocked)', async () => {
     if (!dbAvailable) return;
-    const { payment } = await subscriptionCharge(1200, { paymentIntentRef: `pi_sc1_${tag}` });
+    const { payment, sub } = await subscriptionCharge(1200, { paymentIntentRef: `pi_sc1_${tag}` });
     expect(payment.paymentIntentRef).toBe(`pi_sc1_${tag}`);
+    expect(payment.withdrawalWaivedAt).toEqual(sub.withdrawalWaivedAt); // the waiver, on the payment's record too
     await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('a', 'charge.dispute.created', `pi_sc1_${tag}`, 1200) as never));
     expect(await prisma.earning.findUniqueOrThrow({ where: { providerRef: `dp_a_${tag}` } })).toMatchObject({ amountCents: -1200, reason: 'dispute', reversesId: payment.earningId });
     await prisma.$transaction((tx) => applyPaymentEvent(tx, dispute('a', 'charge.dispute.closed', `pi_sc1_${tag}`, 1200, 'lost') as never));

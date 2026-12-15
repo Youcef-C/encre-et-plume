@@ -282,7 +282,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
     expect(await prisma.earning.count({ where: { scopeId: ids.work } })).toBe(before);
     // Held while it runs: no second subscription beside it.
-    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow(/Mes abonnements/);
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier, withdrawalWaiver: true })).rejects.toThrow(/Mes abonnements/);
 
     const resumed = await service().resume(ids.fan, ids.sub);
     expect(resumed).toMatchObject({ status: 'active', cancelledAt: null });
@@ -362,7 +362,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     await prisma.subscription.update({ where: { id: ids.sub }, data: { currentPeriodEnd: lapsedAt } });
     eventIds.push(`evt_sim_renew_${ids.sub}_${Math.floor(lapsedAt.getTime() / 1000)}`);
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(false);
-    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow('Vous soutenez déjà avec un abonnement actif.');
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier, withdrawalWaiver: true })).rejects.toThrow('Vous soutenez déjà avec un abonnement actif.');
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
   });
 

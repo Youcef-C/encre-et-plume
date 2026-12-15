@@ -66,8 +66,11 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     const user = userEvent.setup();
     render(<SupportChooser work={WORK} onClose={onClose} />);
     await user.click(await screen.findByRole('button', { name: 'Marin, 3 € / mois' }));
+    // MR-7 fix round 1 (L221-28 13°): the waiver first; « Soutenir » waits for it.
+    expect(screen.getByRole('button', { name: 'Soutenir' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(screen.getByRole('button', { name: 'Soutenir' }));
-    expect(api.createSubscription).toHaveBeenCalledWith({ scope: 'project', scopeId: 'w1', tierId: 't1' });
+    expect(api.createSubscription).toHaveBeenCalledWith({ scope: 'project', scopeId: 'w1', tierId: 't1', withdrawalWaiver: true });
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example/cs_1'));
   });
 
@@ -86,6 +89,7 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     const user = userEvent.setup();
     render(<SupportChooser work={WORK} onClose={onClose} />);
     await screen.findByRole('button', { name: 'Marin, 3 € / mois' });
+    await user.click(screen.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(screen.getByRole('button', { name: 'Soutenir' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Un paiement est déjà en cours de confirmation pour ce soutien.');
   });

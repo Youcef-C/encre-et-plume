@@ -16,7 +16,7 @@ import { renewLapsedSimulated } from './ledger';
 jest.mock('./ledger', () => ({ ...jest.requireActual('./ledger'), renewLapsedSimulated: jest.fn().mockResolvedValue(0) }));
 
 const TIER = { id: 'tier-1', scope: 'project', scopeId: 'work-1', name: 'Mécène', priceCents: 1200 };
-const DTO = { scope: 'project' as const, scopeId: 'work-1', tierId: 'tier-1' };
+const DTO = { scope: 'project' as const, scopeId: 'work-1', tierId: 'tier-1', withdrawalWaiver: true as const };
 const SUB_ROW = {
   id: 'sub-1',
   scope: 'project',
@@ -171,7 +171,7 @@ describe('SubscriptionsService', () => {
       });
       expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
         where: { id: 'sub-1', status: 'pending', checkoutRef: null },
-        data: { checkoutRef: 'cs_new', tierId: 'tier-1' },
+        data: { checkoutRef: 'cs_new', tierId: 'tier-1', withdrawalWaivedAt: expect.any(Date) }, // MR-7: the waiver, with its checkout
       });
       expect(res).toEqual({
         subscription: { id: 'sub-1', scope: 'project', scopeId: 'work-1', tierId: 'tier-1', status: 'pending', startedAt: null, currentPeriodEnd: null },
@@ -195,7 +195,7 @@ describe('SubscriptionsService', () => {
       expect(order).toEqual(['expire cs_old', 'open']);
       expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
         where: { id: 'sub-1', status: 'pending', checkoutRef: 'cs_old' },
-        data: { checkoutRef: 'cs_new', tierId: 'tier-2' },
+        data: { checkoutRef: 'cs_new', tierId: 'tier-2', withdrawalWaivedAt: expect.any(Date) },
       });
     });
 
@@ -227,7 +227,7 @@ describe('SubscriptionsService', () => {
       const { service, prisma, provider } = makeDeps();
       prisma.supportTier.findFirst.mockResolvedValue({ ...TIER, scope: 'profile', scopeId: 'acc-yuki', name: 'Atelier' });
       prisma.account.findFirst.mockResolvedValue({ displayName: 'Yuki Moreau', profileSlug: 'yuki-moreau' });
-      await service.create('acc-fan', { scope: 'profile', scopeId: 'acc-yuki', tierId: 'tier-1' });
+      await service.create('acc-fan', { scope: 'profile', scopeId: 'acc-yuki', tierId: 'tier-1', withdrawalWaiver: true });
       expect(provider.createSubscriptionCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           label: 'Atelier (Yuki Moreau)',

@@ -61,7 +61,9 @@ test.describe('MR-4 subscriptions management', () => {
     await fan.page.goto(`/soutenir/profil/${OWNER_SLUG}`);
     await fan.page.getByRole('button', { name: /Choisir le palier Soutien/ }).click();
     await fan.page.getByRole('button', { name: "S'abonner" }).click();
-    await fan.page.getByRole('dialog', { name: 'Confirmer votre soutien' }).getByRole('button', { name: 'Continuer vers le paiement' }).click();
+    const confirm = fan.page.getByRole('dialog', { name: 'Confirmer votre soutien' });
+    await confirm.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }).check(); // MR-7 fix round 1 (L221-28 13°)
+    await confirm.getByRole('button', { name: 'Continuer vers le paiement' }).click();
     await expect(fan.page).toHaveURL(/\/soutenir\/paiement-simule/);
     await fan.page.getByRole('button', { name: 'Simuler le paiement' }).click();
     await expect(fan.page.getByText('Merci pour votre soutien !')).toBeVisible({ timeout: 20_000 });
@@ -107,7 +109,7 @@ test.describe('MR-4 subscriptions management', () => {
     await expect(row.getByText(/^Accès jusqu'au .*, sans nouveau prélèvement$/)).toBeVisible();
     const tiers = await (await fan.page.request.get(`${API}/support/tiers?scope=profile&id=${me.userId}`)).json();
     expect(tiers.mySubscription.status).toBe('cancelled');
-    const again = await fan.page.request.post(`${API}/subscriptions`, { data: { scope: 'profile', scopeId: me.userId, tierId: tiers.tiers[0].id } });
+    const again = await fan.page.request.post(`${API}/subscriptions`, { data: { scope: 'profile', scopeId: me.userId, tierId: tiers.tiers[0].id, withdrawalWaiver: true } });
     expect(again.status()).toBe(409);
 
     // The owner's roster: the supporter on « Mécène », flagged « À risque » with a text label, never the reason.

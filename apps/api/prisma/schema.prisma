@@ -1905,6 +1905,7 @@ model Subscription {
   currentPeriodEnd DateTime? // paid until: access runs to here, a cancelled subscription included
   cancelledAt      DateTime? // MR-4: stopped renewing (the supporter's cancel, or the provider ended it)
   cancelledByErasure String?  @db.Uuid // F-14: the erased account whose erasure stopped it (its provider cancel is queued from this mark)
+  withdrawalWaivedAt DateTime? // MR-7: the supporter asked for immediate access and waived withdrawal, with this checkout (L221-28 13°)
   createdAt        DateTime    @default(now())
   earnings         Earning[]
 
@@ -2096,6 +2097,7 @@ model Payment {
   description      String
   issuer           String
   legalUrl         String?
+  withdrawalWaivedAt DateTime? // a subscription charge: when its supporter waived withdrawal (copied from the subscription)
   paidAt           DateTime?
   createdAt        DateTime        @default(now())
   refundRequests   RefundRequest[]

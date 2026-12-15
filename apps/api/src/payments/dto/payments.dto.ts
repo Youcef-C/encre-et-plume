@@ -1,4 +1,5 @@
 import {
+  Equals,
   ArrayMaxSize,
   IsArray,
   IsBoolean,
@@ -125,6 +126,13 @@ export class CreateSubscriptionDto {
 
   @IsUUID('all', TIER)
   tierId!: string;
+
+  /**
+   * MR-7 fix round 1 (C. conso L221-28 13°, counsel review): the subscription opens premium chapters and perks at once,
+   * so the right of withdrawal is lost only with the supporter's express request and waiver, given here.
+   */
+  @Equals(true, { message: "Cochez la case : vous demandez l'accès immédiat et renoncez à votre droit de rétractation." })
+  withdrawalWaiver!: true;
 }
 
 // MR-2 funding goals: the monthly target is whole euros, like the tier prices.

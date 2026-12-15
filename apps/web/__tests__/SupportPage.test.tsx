@@ -137,9 +137,12 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Confirmer votre soutien' });
     expect(within(dialog).getByText(/Mécène/)).toBeInTheDocument();
+    // MR-7 fix round 1 (L221-28 13°): the express request and waiver come before the payment page.
+    expect(within(dialog).getByRole('button', { name: 'Continuer vers le paiement' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(within(dialog).getByRole('button', { name: 'Continuer vers le paiement' }));
 
-    expect(api.createSubscription).toHaveBeenCalledWith({ scope: 'project', scopeId: 'work-1', tierId: 't3' });
+    expect(api.createSubscription).toHaveBeenCalledWith({ scope: 'project', scopeId: 'work-1', tierId: 't3', withdrawalWaiver: true });
     await waitFor(() => expect(assign).toHaveBeenCalledWith('http://localhost:3000/soutenir/paiement-simule?session=sub-1'));
   });
 
@@ -150,6 +153,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
     await user.click(await screen.findByRole('button', { name: /Choisir le palier Mécène/ }));
     await user.click(screen.getByRole('button', { name: "S'abonner" }));
+    await user.click(screen.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(screen.getByRole('button', { name: 'Continuer vers le paiement' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Vous soutenez déjà avec un abonnement actif.');
     expect(assign).not.toHaveBeenCalled();
