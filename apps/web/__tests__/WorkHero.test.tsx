@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { WorkDetail, AccountSummary, ReadingHistoryEntry } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push }),
 }));
@@ -201,7 +202,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('DR-9: a rejected like toggle reverts and shows an inline error', async () => {

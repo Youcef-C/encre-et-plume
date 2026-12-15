@@ -4,6 +4,8 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary, ReviewsResponse, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+const sess = vi.hoisted(() => ({ loading: false }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: sess.loading }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 vi.mock('../lib/api', () => ({ createBlock: vi.fn(), listReviews: vi.fn(), saveReview: vi.fn(), createReport: vi.fn(), moderateReview: vi.fn() }));
@@ -119,11 +121,19 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
     expect(await screen.findByText('Ines T.')).toBeInTheDocument();
   });
 
+  it('« Laisser un avis » before the session resolves does not redirect', async () => {
+    sess.loading = true;
+    render(<ReviewsSection work={work} account={null} />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Laisser un avis' }));
+    sess.loading = false;
+    expect(push).not.toHaveBeenCalled();
+  });
+
   it('anonymous clicking « Laisser un avis » goes to /connexion', async () => {
     const user = userEvent.setup();
     render(<ReviewsSection work={work} account={null} />);
     await user.click(await screen.findByRole('button', { name: 'Laisser un avis' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('creators of the work get no review button', async () => {
@@ -289,7 +299,7 @@ describe('ReviewsSection (DR-3 FE-6, PUB-3)', () => {
       render(<ReviewsSection work={{ ...work, reviews: authored }} account={null} />);
       await user.click(await screen.findByRole('button', { name: /actions sur l'avis de léa b\./i }));
       await user.click(await screen.findByRole('menuitem', { name: 'Signaler' }));
-      expect(push).toHaveBeenCalledWith('/connexion');
+      expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     });
 
     it('mutes the author, hides their reviews and announces it', async () => {

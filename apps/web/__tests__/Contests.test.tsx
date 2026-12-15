@@ -13,7 +13,8 @@ vi.mock('../lib/api', async (importOriginal) => {
   };
 });
 let sessionAccount: { id: string } | null = { id: 'me' };
-vi.mock('../lib/session', () => ({ useSession: () => ({ account: sessionAccount, loading: false }) }));
+let sessionLoading = false;
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: sessionAccount, loading: sessionLoading }) }));
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, back: vi.fn() }), useSearchParams: () => new URLSearchParams('') }));
 vi.mock('next/link', () => ({
@@ -37,6 +38,7 @@ const entry = (over: Partial<ContestEntryItem> = {}): ContestEntryItem => ({
 beforeEach(() => {
   vi.clearAllMocks();
   sessionAccount = { id: 'me' };
+  sessionLoading = false;
   vi.mocked(api.getContest).mockResolvedValue(contest());
   vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry()], nextCursor: null });
   vi.mocked(api.getContestSubmissionOptions).mockResolvedValue({ works: [{ id: 'w9', title: 'Mon one-shot', image: null }], illustrations: [] });
@@ -100,6 +102,15 @@ describe('ContestClient', () => {
     await userEvent.click(screen.getByRole('button', { name: /Participer au concours/ }));
     expect(await screen.findByText(/cette œuvre y est déjà présentée/)).toBeInTheDocument();
     expect(screen.queryByText('Votre participation est enregistrée')).toBeNull();
+  });
+
+  it('a vote before the session resolves neither redirects nor votes', async () => {
+    sessionAccount = null;
+    sessionLoading = true;
+    render(<ContestClient id="c1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Voter pour Encre Blanche' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(api.voteContestEntry).not.toHaveBeenCalled();
   });
 
   it('toggles a vote optimistically and rolls back with a message on failure', async () => {

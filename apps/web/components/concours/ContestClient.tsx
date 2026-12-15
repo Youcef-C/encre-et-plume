@@ -5,11 +5,11 @@
 // Server-enforced: the deadline, one entry per account, no vote on your own entry.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import type { ContestDetail, ContestEntriesResponse, ContestEntryItem, ContestEntryFeedback } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { deadlineLabel, entryCountLabel, rankLabel } from '../../lib/contests';
 import { useSession } from '../../lib/session';
+import { useAuthGate } from '../../lib/useAuthGate';
 import { useFetchState } from '../../lib/useFetchState';
 import BackButton from '../BackButton';
 import { CheckIcon } from '../icons';
@@ -127,19 +127,16 @@ function Feedback({ contestId, entryId }: { contestId: string; entryId: string }
 }
 
 function Entry({ entry, contest, notify }: { entry: ContestEntryItem; contest: ContestDetail; notify: (m: string) => void }) {
-  const router = useRouter();
   const { account } = useSession();
+  const gate = useAuthGate(account);
   const [vote, setVote] = useState({ votes: entry.votes, hasVoted: entry.hasVoted });
   const [busy, setBusy] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
   const votable = contest.publicVoting && contest.status === 'active' && !contest.resultsPublished && !entry.isOwn;
   const winner = contest.resultsPublished && entry.rank !== null && entry.rank <= 3;
 
-  async function toggle() {
-    if (!account) {
-      router.push('/connexion');
-      return;
-    }
+  const toggle = () => gate(() => void toggleNow());
+  async function toggleNow() {
     const prev = vote;
     setVote({ votes: (prev.votes ?? 0) + (prev.hasVoted ? -1 : 1), hasVoted: !prev.hasVoted });
     setBusy(true);

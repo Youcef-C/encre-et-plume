@@ -62,6 +62,7 @@ const fan = { id: 'acc-fan', displayName: 'Théo Lambert', slug: 'theo' } as Acc
 describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
   const assign = vi.fn();
   const realLocation = window.location;
+  const PATH = '/soutenir/oeuvre/lames-de-brume';
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -69,7 +70,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
     vi.mocked(api.getWork).mockResolvedValue({ id: 'work-1', title: 'Lames de Brume' } as never);
     vi.mocked(api.getProfile).mockResolvedValue({ userId: 'acc-yuki', displayName: 'Yuki Moreau' } as never);
     vi.mocked(api.getSupportTiers).mockResolvedValue(page());
-    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign, pathname: PATH, search: '' } });
   });
   afterEach(() => {
     Object.defineProperty(window, 'location', { configurable: true, value: realLocation });

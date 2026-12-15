@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary, WorkDetail } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -148,7 +149,7 @@ describe('CollectionOeuvre (DR-12 V3)', () => {
     const user = userEvent.setup();
     render(<CollectionOeuvre work={makeWork()} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('renders the ShareReportBox ("Partager" / "Signaler") in the sidebar', () => {

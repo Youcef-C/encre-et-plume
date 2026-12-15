@@ -12,8 +12,8 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => <a href={href} {...rest}>{children}</a>,
 }));
-const session = vi.hoisted(() => ({ account: null as null | { id: string } }));
-vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account }) }));
+const session = vi.hoisted(() => ({ account: null as null | { id: string }, loading: false }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: session.loading }) }));
 
 import * as api from '../lib/api';
 import CalendrierClient from '../components/calendrier/CalendrierClient';
@@ -28,6 +28,7 @@ describe('CalendrierClient (DR-15)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.account = null;
+    session.loading = false;
     vi.mocked(api.getReleases).mockResolvedValue({ items: [item()], truncated: false });
     vi.mocked(api.setReleaseFollow).mockResolvedValue(undefined);
   });
@@ -62,11 +63,20 @@ describe('CalendrierClient (DR-15)', () => {
     expect(screen.getByRole('link', { name: 'Découvrir' })).toHaveAttribute('href', '/decouvrir');
   });
 
+  it('following before the session resolves does not redirect', async () => {
+    session.loading = true;
+    const user = userEvent.setup();
+    render(<CalendrierClient />);
+    await user.click(await screen.findByRole('button', { name: 'Suivre les sorties de Lames de Brume' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(api.setReleaseFollow).not.toHaveBeenCalled();
+  });
+
   it('signed out, following sends to sign-in; signed in, it toggles optimistically and persists', async () => {
     const user = userEvent.setup();
     render(<CalendrierClient />);
     await user.click(await screen.findByRole('button', { name: 'Suivre les sorties de Lames de Brume' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(api.setReleaseFollow).not.toHaveBeenCalled();
   });
 

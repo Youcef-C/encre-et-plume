@@ -5,7 +5,6 @@
 // PUB-3 report: the modal carries two pickers (Histoire, Dessin) as the story requires instead of one note,
 // and the « Contient des spoilers » checkbox is dropped (no field behind it).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   REVIEW_TEXT_MAX,
   type AccountSummary,
@@ -19,6 +18,7 @@ import { ratingLabel } from '../../lib/work';
 import { useScrollLock } from '../../lib/useScrollLock';
 import { radioArrowKeys } from '../../lib/radioKeys';
 import { useReport } from '../../lib/useReport';
+import { useAuthGate } from '../../lib/useAuthGate';
 import { createBlock, listReviews, moderateReview, saveReview } from '../../lib/api';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
@@ -161,7 +161,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
   const [toDelete, setToDelete] = useState<ReviewDto | null>(null);
   const [loading, setLoading] = useState(true);
   const report = useReport(account);
-  const router = useRouter();
+  const gate = useAuthGate(account);
 
   const load = useCallback(
     (cursor?: string) =>
@@ -248,7 +248,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
         {canWrite && (
           <button
             type="button"
-            onClick={() => (account ? setModalOpen(true) : router.push('/connexion'))}
+            onClick={() => gate(() => setModalOpen(true))}
             className="ep-btn-dark ep-oeuvre-tap"
             style={{ fontSize: 12, padding: '8px 13px' }}
           >

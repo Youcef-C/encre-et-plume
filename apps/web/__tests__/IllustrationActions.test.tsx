@@ -6,6 +6,7 @@ import type { IllustrationDetail, AccountSummary } from '@encre-et-plume/shared'
 import IllustrationActions from '../components/illustration/IllustrationActions';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -60,14 +61,14 @@ describe('IllustrationActions (DR-6 / DR-9)', () => {
     const user = userEvent.setup();
     render(<IllustrationActions detail={detail} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     push.mockClear();
     await user.click(screen.getByRole('button', { name: 'Ajouter à ma liste' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     push.mockClear();
     await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
     await user.click(screen.getByRole('menuitem', { name: /Signaler/ }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('authed Signaler opens the report modal', async () => {

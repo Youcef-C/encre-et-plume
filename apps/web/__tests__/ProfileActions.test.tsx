@@ -5,6 +5,8 @@ import type { AccountSummary, ProfileResponse } from '@encre-et-plume/shared';
 import ProfileActions from '../components/ProfileActions';
 
 const { mockPush } = vi.hoisted(() => ({ mockPush: vi.fn() }));
+const sess = vi.hoisted(() => ({ loading: false }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: sess.loading }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 
 // The invite modal fetches projects on open — stub the API so it renders cleanly.
@@ -85,7 +87,7 @@ describe('ProfileActions', () => {
     const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={null} />);
     await user.click(screen.getByRole('button', { name: /^message$/i }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('the ⋯ menu lists the P8 items; « Voir les collections » switches the tab', async () => {
@@ -133,11 +135,20 @@ describe('ProfileActions', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it('a click before the session resolves neither redirects nor opens anything', async () => {
+    sess.loading = true;
+    render(<ProfileActions profile={profile} account={null} />);
+    await userEvent.click(screen.getByRole('button', { name: /proposer une collab/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^message$/i }));
+    sess.loading = false;
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
   it('redirects an anonymous visitor to /connexion instead of opening the modal', async () => {
     const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={null} />);
     await user.click(screen.getByRole('button', { name: /proposer une collab/i }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

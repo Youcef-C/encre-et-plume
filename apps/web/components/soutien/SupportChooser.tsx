@@ -10,8 +10,8 @@
 // Left out on purpose: the « 70 % va au groupe… » line (the platform's cut is not decided; MR-5/MR-6 own it).
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAuthGate } from '../../lib/useAuthGate';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import type { SupportTiersResponse } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
@@ -34,8 +34,8 @@ export default function SupportChooser({
   onClose: () => void;
 }) {
   useScrollLock();
-  const router = useRouter();
   const { account } = useSession();
+  const gate = useAuthGate(account);
   const dialogRef = useRef<HTMLDivElement>(null);
   const [page, setPage] = useState<SupportTiersResponse | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -76,12 +76,9 @@ export default function SupportChooser({
   const canChoose = tiersOpen || libreOpen;
   const libre = selected === LIBRE;
 
-  async function soutenir() {
+  const soutenir = () => gate(() => void soutenirNow());
+  async function soutenirNow() {
     if (!selected) return;
-    if (!account) {
-      router.push(`/connexion?redirect=${encodeURIComponent(`/oeuvre/${work.slug}`)}`);
-      return;
-    }
     const don = libre ? parseDonation(amount) : null;
     setAmountInvalid(!!don && 'error' in don);
     if (don && 'error' in don) {

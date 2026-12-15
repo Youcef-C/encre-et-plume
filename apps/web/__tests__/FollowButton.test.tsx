@@ -5,6 +5,7 @@ import type { AccountSummary } from '@encre-et-plume/shared';
 import FollowButton from '../components/FollowButton';
 
 const { mockPush } = vi.hoisted(() => ({ mockPush: vi.fn() }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 vi.mock('../lib/api', () => ({
   followCreator: vi.fn().mockResolvedValue(undefined),
@@ -27,7 +28,7 @@ describe('FollowButton', () => {
   it('sends a visitor to the sign-in page on click, without calling the API', async () => {
     render(<FollowButton {...base} account={null} initial={{ isFollowing: false, followers: 0 }} />);
     await userEvent.click(screen.getByRole('button', { name: 'Suivre Théo M.' }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(followCreator).not.toHaveBeenCalled();
   });
 

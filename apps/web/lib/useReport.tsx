@@ -3,13 +3,13 @@
 // PUB-6 — one « Signaler » entry for every surface: anonymous goes to sign-in (F-1), a member gets
 // the modal, success shows a « Signalement envoyé » toast. Render `element` once in the host.
 import { useCallback, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { AccountSummary } from '@encre-et-plume/shared';
+import { useAuthGate } from './useAuthGate';
 import ReportModal, { type ReportTarget } from '../components/report/ReportModal';
 import Toast from '../components/Toast';
 
 export function useReport(account: AccountSummary | null) {
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [target, setTarget] = useState<ReportTarget | null>(null);
   const [sent, setSent] = useState(false);
 
@@ -20,8 +20,8 @@ export function useReport(account: AccountSummary | null) {
   }, [sent]);
 
   const open = useCallback(
-    (t: ReportTarget) => (account ? setTarget(t) : router.push('/connexion')),
-    [account, router],
+    (t: ReportTarget) => gate(() => setTarget(t)),
+    [gate],
   );
 
   const element = (

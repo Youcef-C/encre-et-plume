@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary, CommentDto } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+const sess = vi.hoisted(() => ({ loading: false }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: sess.loading }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
@@ -90,11 +92,21 @@ describe('CommentThread (PUB-2)', () => {
     expect(screen.getByRole('button', { name: /Retirer le j'aime/ })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('hearting before the session resolves does not redirect', async () => {
+    vi.mocked(api.getComments).mockResolvedValue(page([c()]));
+    sess.loading = true;
+    renderThread(null);
+    await userEvent.click(await screen.findByRole('button', { name: /Aimer le commentaire/ }));
+    sess.loading = false;
+    expect(push).not.toHaveBeenCalled();
+    expect(api.heartComment).not.toHaveBeenCalled();
+  });
+
   it('a visitor hearting goes to sign-in', async () => {
     vi.mocked(api.getComments).mockResolvedValue(page([c()]));
     renderThread(null);
     await userEvent.click(await screen.findByRole('button', { name: /Aimer le commentaire/ }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(api.heartComment).not.toHaveBeenCalled();
   });
 

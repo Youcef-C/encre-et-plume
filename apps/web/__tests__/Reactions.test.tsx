@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 vi.mock('../lib/api', async (importOriginal) => {
@@ -77,7 +78,7 @@ describe('ReactionsAside (DR-4 FE-6 / DR-9 FE5)', () => {
     const user = userEvent.setup();
     renderAside();
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(api.likeReaction).not.toHaveBeenCalled();
   });
 

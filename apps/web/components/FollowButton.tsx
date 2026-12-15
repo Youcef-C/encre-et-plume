@@ -4,11 +4,11 @@
 // One-way follow, separate from the MC-8 connection. Optimistic: the state and count flip at once,
 // the button is disabled (with a spinner) during the request, and a failure reverts with a toast.
 import { useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { AccountSummary } from '@encre-et-plume/shared';
 import { CheckIcon, PlusIcon } from './icons';
 import HoverSwapButton from './HoverSwapButton';
 import Toast from './Toast';
+import { useAuthGate } from '../lib/useAuthGate';
 import { followCreator, unfollowCreator, getFollowers } from '../lib/api';
 
 interface FollowState {
@@ -34,7 +34,7 @@ export default function FollowButton({
   compact?: boolean;
   style?: React.CSSProperties;
 }) {
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [state, setState] = useState<FollowState>(initial ?? { isFollowing: false, followers: 0 });
   const [pending, setPending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -61,11 +61,7 @@ export default function FollowButton({
 
   if (isSelf) return null;
 
-  async function toggle() {
-    if (!account) {
-      router.push('/connexion');
-      return;
-    }
+  async function toggleNow() {
     const prev = state;
     acted.current = true;
     const next = { isFollowing: !prev.isFollowing, followers: Math.max(0, prev.followers + (prev.isFollowing ? -1 : 1)) };
@@ -84,6 +80,8 @@ export default function FollowButton({
       setPending(false);
     }
   }
+
+  const toggle = () => gate(() => void toggleNow());
 
   const spinner = pending ? (
     <span

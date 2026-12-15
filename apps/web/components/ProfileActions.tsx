@@ -18,6 +18,7 @@ import BlockConfirmModal from './blocks/BlockConfirmModal';
 import type { ProfileTab } from './ProfileTabs';
 import { useMessaging } from '../lib/messaging';
 import { useReport } from '../lib/useReport';
+import { useAuthGate } from '../lib/useAuthGate';
 import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
 
 const btn: React.CSSProperties = { fontSize: 12, padding: '10px 14px', whiteSpace: 'nowrap' };
@@ -34,7 +35,7 @@ export function ProposeCollabButton({
   className?: string;
   style?: React.CSSProperties;
 }) {
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [open, setOpen] = useState(false);
   const recipient: InviteRecipient = {
     userId: profile.userId,
@@ -46,7 +47,7 @@ export function ProposeCollabButton({
     <>
       <button
         type="button"
-        onClick={() => (account ? setOpen(true) : router.push('/connexion'))}
+        onClick={() => gate(() => setOpen(true))}
         className={className}
         style={style}
       >
@@ -80,6 +81,7 @@ export default function ProfileActions({
   const router = useRouter();
   const { openDm } = useMessaging();
   const report = useReport(account);
+  const gate = useAuthGate(account);
   const [blockOpen, setBlockOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -121,11 +123,8 @@ export default function ProfileActions({
     }
   }
 
-  async function handleMessage() {
-    if (!account) {
-      router.push('/connexion');
-      return;
-    }
+  const handleMessage = () => gate(() => void messageNow());
+  async function messageNow() {
     // openDm opens the widget; it hands back the server's neutral copy when the DM is refused.
     const refused = await openDm(profile.userId);
     if (refused) {

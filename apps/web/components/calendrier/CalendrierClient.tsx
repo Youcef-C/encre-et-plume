@@ -7,12 +7,12 @@
 // table; filters are the OnBrand multi-selects with removable chips; « Mes séries » only for signed-in viewers.
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { CATALOG_FORMATS, GENRES } from '@encre-et-plume/shared';
 import type { ReleaseItem } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
 import { useSession } from '../../lib/session';
+import { useAuthGate } from '../../lib/useAuthGate';
 import { useAgeCleared } from '../../lib/ageGate';
 import { coverStyle } from '../../lib/cover';
 import { addDays, dayKey, dayStart, daysUntil, periodRange, shiftAnchor, type CalendarView } from '../../lib/calendrier';
@@ -58,7 +58,7 @@ function ReleaseCard({ item, followed, onFollow }: { item: ReleaseItem; followed
 
 export default function CalendrierClient() {
   const { account } = useSession();
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [view, setView] = useState<CalendarView>('semaine');
   const [anchor, setAnchor] = useState(() => dayStart(new Date()));
   const [scope, setScope] = useState<'all' | 'mine'>('all');
@@ -84,8 +84,8 @@ export default function CalendrierClient() {
   const todayKey = dayKey(new Date());
   const days = Array.from({ length: period.days }, (_, i) => addDays(period.start, i));
   const isFollowed = (i: ReleaseItem) => overrides[i.workId] ?? i.isFollowed;
-  async function follow(i: ReleaseItem) {
-    if (!account) return router.push('/connexion');
+  const follow = (i: ReleaseItem) => gate(() => void followNow(i));
+  async function followNow(i: ReleaseItem) {
     const on = !isFollowed(i);
     setFollowError(false);
     setOverrides((o) => ({ ...o, [i.workId]: on }));

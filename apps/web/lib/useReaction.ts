@@ -6,9 +6,9 @@
 // real endpoint, reconcile with the server response, revert + flag `error` on rejection. An
 // in-flight lock (`pending`) coalesces rapid taps instead of queueing them.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { AccountSummary, ReactionKind, ReactionTargetType, ReactionToggleRequest, ReactionToggleResponse } from '@encre-et-plume/shared';
 import * as api from './api';
+import { useAuthGate } from './useAuthGate';
 
 const TOGGLERS: Record<ReactionKind, { on: (b: ReactionToggleRequest) => Promise<ReactionToggleResponse>; off: (b: ReactionToggleRequest) => Promise<ReactionToggleResponse> }> = {
   like: { on: api.likeReaction, off: api.unlikeReaction },
@@ -24,7 +24,7 @@ export function useReaction(opts: {
   initialCount: number;
 }) {
   const { targetType, targetId, kind, account, initialActive, initialCount } = opts;
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [active, setActive] = useState(initialActive);
   const [count, setCount] = useState(initialCount);
   const [pending, setPending] = useState(false);
@@ -40,11 +40,7 @@ export function useReaction(opts: {
     }
   }, [initialActive, initialCount]);
 
-  const toggle = useCallback(() => {
-    if (!account) {
-      router.push('/connexion');
-      return;
-    }
+  const run = useCallback(() => {
     if (inFlight.current) return;
 
     const prevActive = active;
@@ -72,7 +68,8 @@ export function useReaction(opts: {
         inFlight.current = false;
         setPending(false);
       });
-  }, [account, active, count, kind, targetType, targetId, router]);
+  }, [active, count, kind, targetType, targetId]);
+  const toggle = useCallback(() => gate(run), [gate, run]);
 
   return { active, count, pending, error, toggle };
 }

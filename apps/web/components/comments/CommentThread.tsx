@@ -5,7 +5,6 @@
 // pages, dark reader) and renders its own heading through `heading(total)`.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
   COMMENT_MAX,
   type AccountSummary,
@@ -17,6 +16,7 @@ import {
 import * as api from '../../lib/api';
 import { relativeTime } from '../../lib/notifications';
 import { useReport } from '../../lib/useReport';
+import { useAuthGate } from '../../lib/useAuthGate';
 import { HeartIcon } from '../icons';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ConfirmDialog from '../projet/ConfirmDialog';
@@ -120,15 +120,15 @@ function CommentItem({
   moderation?: { pending: string | null; run: (c: CommentDto, action: ModerationAction) => void };
   submitClass: string;
 }) {
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [hearts, setHearts] = useState(c.heartCount);
   const [hearted, setHearted] = useState(c.viewerHearted);
   const [heartError, setHeartError] = useState(false);
   const [replying, setReplying] = useState(false);
   const busy = useRef(false);
 
-  async function toggleHeart() {
-    if (!account) return router.push('/connexion');
+  const toggleHeart = () => gate(() => void heartNow());
+  async function heartNow() {
     if (busy.current) return;
     busy.current = true;
     const next = !hearted;

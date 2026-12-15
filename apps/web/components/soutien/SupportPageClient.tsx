@@ -26,6 +26,7 @@ import { CheckIcon, PlusIcon } from '../icons';
 import { PerkList, TierCard, tierPrice } from './TierCard';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import TierEditorModal from './TierEditorModal';
+import { useAuthGate } from '../../lib/useAuthGate';
 import GoalsSection from './GoalsSection';
 import SubscribersSection from './SubscribersSection';
 import { DonationFields, parseDonation } from './DonationFields';
@@ -145,11 +146,11 @@ export default function SupportPageClient({
   const held = !!mine && mine.status !== 'pending';
   const canSubscribe = !!page && !page.canEdit && !held;
 
+  const gate = useAuthGate(account);
   const signIn = () => router.push(`/connexion?redirect=${encodeURIComponent(`/soutenir/${scope}/${slug}`)}`);
 
   function subscribe() {
-    if (!account) return signIn();
-    setConfirming(true);
+    gate(() => setConfirming(true));
   }
 
   async function ownerAction(run: () => Promise<SupportTiersResponse>) {

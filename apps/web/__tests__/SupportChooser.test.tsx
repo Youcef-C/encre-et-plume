@@ -34,12 +34,13 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
   const onClose = vi.fn();
   const assign = vi.fn();
   const realLocation = window.location;
+  const PATH = '/oeuvre/lame-de-fond';
 
   beforeEach(() => {
     vi.clearAllMocks();
     session.account = null;
     vi.mocked(api.getSupportTiers).mockResolvedValue(page());
-    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign } });
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign, pathname: PATH, search: '' } });
   });
   afterEach(() => Object.defineProperty(window, 'location', { configurable: true, value: realLocation }));
 

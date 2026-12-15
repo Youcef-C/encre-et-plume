@@ -5,21 +5,21 @@
 // Anonymous -> redirect to sign-in (F-1). Authenticated -> deferred no-op with a transient
 // "Bientôt disponible" affordance (AC-F14).
 import { useCallback, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import type { AccountSummary } from '@encre-et-plume/shared';
+import { useAuthGate } from './useAuthGate';
 
 export function usePersonalAction(account: AccountSummary | null) {
-  const router = useRouter();
+  const gate = useAuthGate(account);
   const [notice, setNotice] = useState(false);
 
-  const trigger = useCallback(() => {
-    if (!account) {
-      router.push('/connexion');
-      return;
-    }
-    setNotice(true);
-    setTimeout(() => setNotice(false), 2500);
-  }, [account, router]);
+  const trigger = useCallback(
+    () =>
+      gate(() => {
+        setNotice(true);
+        setTimeout(() => setNotice(false), 2500);
+      }),
+    [gate],
+  );
 
   return { trigger, notice };
 }
