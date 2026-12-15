@@ -29,7 +29,8 @@ type Row = Payment & { refundRequests: RefundRequest[]; refunds: Refund[] };
 /** What a row of « Mes paiements » reads: its latest request and its credit notes (settled refunds). */
 const ROW_INCLUDE = {
   refundRequests: { orderBy: { createdAt: 'desc' }, take: 1 },
-  refunds: { where: { status: 'succeeded' }, orderBy: { creditNoteNumber: 'asc' } },
+  // Every refund that was given its credit note, an undone one included: an issued document is never withdrawn.
+  refunds: { where: { creditNoteNumber: { not: null } }, orderBy: { creditNoteNumber: 'asc' } },
 } satisfies Prisma.PaymentInclude;
 
 /** After a refusal, a new request on the same payment waits this long (fix round 1, abuse limit). */
@@ -95,9 +96,10 @@ export class RefundsService {
     return { fileName: receiptFileName(p.receiptNumber), pdf: await receiptPdf({ ...p, receiptNumber: p.receiptNumber, paidAt: p.paidAt }) };
   }
 
-  /** GET /me/payments/:id/credit-notes/:refundId — the credit note (« avoir ») of a refund settled on one of my payments. */
+  /** GET /me/payments/:id/credit-notes/:refundId — the credit note (« avoir ») of a refund settled on one of my payments (undone since included). */
   async creditNote(me: string, paymentId: string, refundId: string): Promise<{ fileName: string; pdf: Buffer }> {
-    const r = await this.prisma.refund.findFirst({ where: { id: refundId, paymentId, status: 'succeeded', payment: { payerId: me } }, include: { payment: true } });
+    // Issued once settled; still the payer's when its refund was undone later (shown as cancelled, never withdrawn).
+    const r = await this.prisma.refund.findFirst({ where: { id: refundId, paymentId, creditNoteNumber: { not: null }, payment: { payerId: me } }, include: { payment: true } });
     if (!r?.creditNoteNumber || !r.settledAt || !r.payment.receiptNumber || !r.payment.paidAt) throw new NotFoundException('Avoir introuvable.');
     return {
       fileName: creditNoteFileName(r.creditNoteNumber),
@@ -227,7 +229,13 @@ export class RefundsService {
         paidAt: p.paidAt?.toISOString() ?? null,
         creditNotes: p.refunds
           .filter((r) => r.creditNoteNumber && r.settledAt)
-          .map((r) => ({ refundId: r.id, number: creditNoteNumberLabel(r.creditNoteNumber!), amountCents: r.amountCents, issuedAt: r.settledAt!.toISOString() })),
+          .map((r) => ({
+            refundId: r.id,
+            number: creditNoteNumberLabel(r.creditNoteNumber!),
+            amountCents: r.amountCents,
+            issuedAt: r.settledAt!.toISOString(),
+            status: r.status === 'failed' ? ('cancelled' as const) : ('issued' as const),
+          })),
         refundable: refusal(p, request, openCount, now) === null,
         refundRequest: request && {
           id: request.id,

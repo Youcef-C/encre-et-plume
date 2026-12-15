@@ -71,7 +71,7 @@ export interface PaymentDto {
   refundable: boolean;
   /** The latest request on it. */
   refundRequest: RefundRequestDto | null;
-  /** One credit note (« avoir ») per refund settled on it, oldest first. */
+  /** One credit note (« avoir ») per refund settled on it, oldest first, an undone refund's included (with its status). */
   creditNotes: CreditNoteDto[];
 }
 
@@ -82,6 +82,8 @@ export interface CreditNoteDto {
   number: string;
   amountCents: number;
   issuedAt: string;
+  /** `cancelled`: its refund did not go through after all (the bank sent it back); the document stays as issued. */
+  status: 'issued' | 'cancelled';
 }
 
 /** GET /me/payments */

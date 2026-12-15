@@ -229,11 +229,12 @@ function PaymentRow({ p, onAsk }: { p: PaymentDto; onAsk: () => void }) {
               type="button"
               onClick={() => void download(() => api.downloadCreditNote(p.id, c.refundId, c.number))}
               disabled={generating}
-              aria-label={`Avoir (PDF) ${c.number} du ${longDate(c.issuedAt)}, ${amount(c.amountCents)}`}
+              aria-label={`Avoir (PDF) ${c.number} du ${longDate(c.issuedAt)}, ${amount(c.amountCents)}${c.status === 'cancelled' ? ', annulé' : ''}`}
               className="ep-btn-compact ep-btn-compact--secondary"
               style={rowBtn}
             >
-              Avoir (PDF)
+              {/* An undone refund's credit note stays as issued, its status said (never withdrawn). */}
+              {c.status === 'cancelled' ? 'Avoir annulé (PDF)' : 'Avoir (PDF)'}
             </button>
           ))}
           {p.refundable && (

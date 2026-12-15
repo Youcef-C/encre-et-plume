@@ -48,7 +48,10 @@ const ROWS = [
   pay({ id: 'pay-2', kind: 'subscription', tierName: 'Mécène', recipient: 'Yuki Moreau', amountCents: 450, createdAt: '2026-11-28T10:00:00.000Z', paidAt: '2026-12-01T10:00:00.000Z', refundable: false, receiptNumber: 'EP-000040' }),
   pay({ id: 'pay-3', status: 'failed', receiptNumber: null, refundable: false, createdAt: '2026-11-20T10:00:00.000Z', paidAt: null }),
   pay({ id: 'pay-4', status: 'refunded', refundedCents: 1500, refundable: false, receiptNumber: 'EP-000031', createdAt: '2026-11-02T10:00:00.000Z', paidAt: '2026-11-02T10:00:00.000Z',
-    creditNotes: [{ refundId: 'ref-4', number: 'AV-000003', amountCents: 1500, issuedAt: '2026-11-05T10:00:00.000Z' }],
+    creditNotes: [
+      { refundId: 'ref-3', number: 'AV-000002', amountCents: 1500, issuedAt: '2026-11-04T10:00:00.000Z', status: 'cancelled' },
+      { refundId: 'ref-4', number: 'AV-000003', amountCents: 1500, issuedAt: '2026-11-05T10:00:00.000Z', status: 'issued' },
+    ],
     refundRequest: { id: 'rr-1', reason: 'paid_by_mistake', details: null, status: 'approved', decisionNote: null, createdAt: '2026-11-03T10:00:00.000Z', decidedAt: '2026-11-04T10:00:00.000Z' } }),
   pay({ id: 'pay-5', refundable: false, receiptNumber: 'EP-000030', createdAt: '2026-10-30T10:00:00.000Z',
     refundRequest: { id: 'rr-2', reason: 'other', details: null, status: 'denied', decisionNote: 'Le contenu a bien été livré.', createdAt: '2026-10-31T10:00:00.000Z', decidedAt: '2026-11-01T10:00:00.000Z' } }),
@@ -109,6 +112,11 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     await userEvent.click(within(row).getByRole('button', { name: 'Avoir (PDF) AV-000003 du 5 novembre 2026, 15 €' }));
     expect(api.downloadCreditNote).toHaveBeenCalledWith('pay-4', 'ref-4', 'AV-000003');
     expect(within(row).getByRole('button', { name: /^Reçu \(PDF\)/ })).toBeInTheDocument();
+    // Fix round 2: an undone refund's credit note stays downloadable, its status said.
+    const cancelled = within(row).getByRole('button', { name: 'Avoir (PDF) AV-000002 du 4 novembre 2026, 15 €, annulé' });
+    expect(cancelled).toHaveTextContent('Avoir annulé (PDF)');
+    await userEvent.click(cancelled);
+    expect(api.downloadCreditNote).toHaveBeenLastCalledWith('pay-4', 'ref-3', 'AV-000002');
   });
 
   it('a receipt that cannot be made says so in the row', async () => {

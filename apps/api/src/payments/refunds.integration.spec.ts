@@ -30,6 +30,17 @@ const redis = { setNx: jest.fn().mockResolvedValue(true), delIfEquals: jest.fn()
 const fake = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
 
 const sum = (rows: { cents: number }[]) => rows.reduce((s, r) => s + r.cents, 0);
+/** Fixtures of a test that may fail midway: removed by the top-level afterAll, first, whatever happened. */
+const cleanups: (() => Promise<unknown>)[] = [];
+const removeDonorFixture = (donorId: string, donationId: string) => async () => {
+  const payments = (await prisma.payment.findMany({ where: { refId: donationId }, select: { id: true } })).map((x) => x.id);
+  await prisma.refund.deleteMany({ where: { paymentId: { in: payments } } });
+  await prisma.payment.deleteMany({ where: { id: { in: payments } } });
+  await prisma.earning.deleteMany({ where: { donationId } });
+  await prisma.donation.deleteMany({ where: { id: donationId } });
+  await prisma.notification.deleteMany({ where: { recipientId: donorId } });
+  await prisma.account.deleteMany({ where: { id: donorId } });
+};
 const sharesOf = async (who: string, earningKey: string) =>
   (await unpaidShares(prisma as never, ids[who])).filter((r) => r.earningId === ids[earningKey] || r.earningId === ids[`${earningKey}_rev`]);
 
@@ -80,6 +91,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  for (const c of cleanups) await c().catch(() => undefined);
   if (dbAvailable && ids.A) {
     const accounts = [ids.A, ids.B, ids.F];
     await prisma.payout.deleteMany({ where: { creatorId: { in: accounts } } }); // items cascade
@@ -574,6 +586,7 @@ describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its o
     const donor = await prisma.account.create({ data: { displayName: 'MR7 frozen', email: `mr7-frozen-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-frozen-${tag}` } });
     ids.FROZEN = donor.id;
     const don = await prisma.donation.create({ data: { donorId: donor.id, scope: 'project', scopeId: ids.W, amountCents: 800 } });
+    cleanups.push(removeDonorFixture(donor.id, don.id));
     const at = Math.floor(Date.now() / 1000);
     const ev = { id: `evt_mr7_${tag}_frozen`, type: 'checkout.session.completed', created: at, data: { object: { id: `cs_mr7_frozen_${tag}`, mode: 'payment', payment_status: 'paid', amount_total: 800, currency: 'eur', metadata: { donationId: don.id }, payment_intent: `pi_mr7_frozen_${tag}` } } };
     await prisma.$transaction((tx) => applyPaymentEvent(tx, ev as never));
@@ -609,16 +622,11 @@ describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its o
 
     const row = (await svc().list(donor.id, {})).items[0];
     expect(row.creditNotes).toEqual([
-      { refundId: r.id, number: `AV-${String(refund.creditNoteNumber).padStart(6, '0')}`, amountCents: 300, issuedAt: expect.any(String) },
-      { refundId: r2.id, number: `AV-${String(second.creditNoteNumber).padStart(6, '0')}`, amountCents: 100, issuedAt: expect.any(String) },
+      { refundId: r.id, number: `AV-${String(refund.creditNoteNumber).padStart(6, '0')}`, amountCents: 300, issuedAt: expect.any(String), status: 'issued' },
+      { refundId: r2.id, number: `AV-${String(second.creditNoteNumber).padStart(6, '0')}`, amountCents: 100, issuedAt: expect.any(String), status: 'issued' },
     ]);
     expect(row.paidAt).toEqual(p.paidAt!.toISOString());
 
-    await prisma.refund.deleteMany({ where: { paymentId: p.id } });
-    await prisma.payment.delete({ where: { id: p.id } });
-    await prisma.earning.deleteMany({ where: { donationId: don.id } });
-    await prisma.donation.delete({ where: { id: don.id } });
-    await prisma.account.delete({ where: { id: donor.id } });
   });
 });
 
@@ -670,6 +678,7 @@ describe('MR-7 fix round 1: a refund the provider reports failed AFTER it succee
     if (!dbAvailable) return;
     const donor = await prisma.account.create({ data: { displayName: 'MR7 undo', email: `mr7-undo-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-undo-${tag}` } });
     const don = await prisma.donation.create({ data: { donorId: donor.id, scope: 'project', scopeId: ids.W, amountCents: 1000 } });
+    cleanups.push(removeDonorFixture(donor.id, don.id));
     const at = Math.floor(Date.now() / 1000);
     const paid = { id: `evt_mr7_${tag}_undo`, type: 'checkout.session.completed', created: at, data: { object: { id: `cs_mr7_undo_${tag}`, mode: 'payment', payment_status: 'paid', amount_total: 1000, currency: 'eur', metadata: { donationId: don.id }, payment_intent: `pi_mr7_undo_${tag}` } } };
     await prisma.$transaction((tx) => applyPaymentEvent(tx, paid as never));
@@ -688,11 +697,11 @@ describe('MR-7 fix round 1: a refund the provider reports failed AFTER it succee
     // Applied once: a redelivery changes nothing more.
     await prisma.$transaction((tx) => applyPaymentEvent(tx, { ...failed, id: `${failed.id}_again` } as never));
     expect(await prisma.payment.findUniqueOrThrow({ where: { id: p.id } })).toMatchObject({ refundedCents: 0 });
+    // Fix round 2: its credit note was issued: it stays listed and downloadable, shown as cancelled.
+    const svc = new RefundsService(prisma as never, { enqueue: jest.fn() } as never, { create: jest.fn() } as never, { send: jest.fn() } as never, { record: jest.fn() } as never);
+    const row = (await svc.list(donor.id, {})).items.find((x) => x.id === p.id)!;
+    expect(row.creditNotes).toEqual([expect.objectContaining({ refundId: r.id, status: 'cancelled' })]);
+    expect((await svc.creditNote(donor.id, p.id, r.id)).fileName).toMatch(/^avoir-AV-\d{6}\.pdf$/);
 
-    await prisma.refund.deleteMany({ where: { paymentId: p.id } });
-    await prisma.payment.delete({ where: { id: p.id } });
-    await prisma.earning.deleteMany({ where: { donationId: don.id } });
-    await prisma.donation.delete({ where: { id: don.id } });
-    await prisma.account.delete({ where: { id: donor.id } });
   });
 });
