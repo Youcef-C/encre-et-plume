@@ -40,6 +40,7 @@ function build(over: { prisma?: any; jwt?: any; redis?: any } = {}) {
     asset: { findFirst: jest.fn().mockResolvedValue(null) },
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue(null) },
     scenarioUpdate: { create: jest.fn().mockResolvedValue({}) },
+    $executeRaw: jest.fn().mockResolvedValue(1), // CS-12: the contributor record
   };
   const gateway = new EditorGateway(jwt as unknown as JwtService, redis as unknown as RedisService, prisma as unknown as PrismaService);
   return { gateway, jwt, redis, prisma };
@@ -312,6 +313,19 @@ describe('EditorGateway relays (opaque)', () => {
     // fire-and-forget append — allow the microtask to flush
     await new Promise((r) => setImmediate(r));
     expect(prisma.scenarioUpdate.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ documentId: 'doc-1' }) }));
+  });
+
+  it('records the writer as a contributor of the document, once per socket (CS-12 « Dupliquer » ruling)', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await gateway.handleUpdate(socket as never, { u: 'AQ==' });
+    await new Promise((r) => setImmediate(r));
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    expect(raw).toHaveBeenCalledTimes(1);
+    expect((raw.mock.calls[0][0] as string[]).join('?')).toContain('array_append("contributorIds"');
+    expect(raw.mock.calls[0].slice(1)).toEqual(['acc-me', 'doc-1', 'acc-me']);
   });
 
   it('relays editor:awareness verbatim without persisting', () => {

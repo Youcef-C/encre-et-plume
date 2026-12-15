@@ -55,7 +55,7 @@ describe('ProjectJobsService.requestExport (CS-9 5F)', () => {
     expect(prisma.chapter.findFirst).toHaveBeenCalledWith({ where: { id: CH, workId: 'work-1' }, select: { id: true } });
     expect(prisma.projectJob.create).toHaveBeenCalledWith({ data: { projectId: 'proj-1', chapterId: CH, requestedById: 'acc-me', format: 'chapter-pdf' } });
     expect(queue.enqueue).toHaveBeenCalledWith('project-jobs', 'run', { jobId: JOB }, { idempotencyKey: `project-job-${JOB}` });
-    expect(job).toEqual({ id: JOB, format: 'chapter-pdf', status: 'pending', url: null, projectSlug: null, error: null, createdAt: '2026-12-15T10:00:00.000Z' });
+    expect(job).toEqual({ id: JOB, format: 'chapter-pdf', status: 'pending', url: null, projectSlug: null, error: null, note: null, createdAt: '2026-12-15T10:00:00.000Z' });
   });
 
   it('404 for a non-member, nothing queued', async () => {
@@ -198,10 +198,13 @@ describe('ProjectJobsService.get', () => {
     await expect(service.get('acc-me', 'not-a-uuid')).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('a ready duplicate names the new project', async () => {
+  it('a ready duplicate names the new project, with its caveat when the shared scenario stayed behind', async () => {
     const { service, prisma } = setup();
-    prisma.projectJob.findUnique.mockResolvedValue({ ...withProject({ format: 'duplicate', status: 'ready', chapterId: null }), resultProject: { slug: 'lame-de-fond-copie' } });
-    expect(await service.get('acc-me', JOB)).toMatchObject({ format: 'duplicate', status: 'ready', projectSlug: 'lame-de-fond-copie', url: null });
+    prisma.projectJob.findUnique.mockResolvedValue({
+      ...withProject({ format: 'duplicate', status: 'ready', chapterId: null, note: 'Le scénario partagé n’est pas copié.' }),
+      resultProject: { slug: 'lame-de-fond-copie' },
+    });
+    expect(await service.get('acc-me', JOB)).toMatchObject({ format: 'duplicate', status: 'ready', projectSlug: 'lame-de-fond-copie', url: null, note: 'Le scénario partagé n’est pas copié.' });
   });
 
   it('a long export still beating is NOT stale, however old the request', async () => {

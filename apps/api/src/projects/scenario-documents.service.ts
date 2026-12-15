@@ -25,7 +25,7 @@ import { S3StorageService } from '../media/s3-storage.service';
 import { AssetsService } from './assets.service';
 import { EditorGateway } from './editor.gateway';
 import { decodeAnchorBytes, toCommentDto, type CommentRow } from './comment-mapper';
-import { compactDocument } from './scenario-compaction';
+import { addScenarioContributor, compactDocument } from './scenario-compaction';
 import * as Y from 'yjs';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, hasGroupPermission } from './members.service';
@@ -219,7 +219,7 @@ export class ScenarioDocumentsService {
 
   async autosaveChapter(accountId: string, chapterId: string, body: AutosaveDocumentRequest): Promise<AutosaveDocumentResponse> {
     const { asset } = await this.resolveChapterAsset(accountId, chapterId, true);
-    await this.compactInto(asset, body);
+    await this.compactInto(accountId, asset, body);
     return { savedAt: new Date().toISOString(), materialized: null };
   }
 
@@ -349,7 +349,7 @@ export class ScenarioDocumentsService {
     const template = body.template;
 
     if (asset) {
-      await this.compactInto(asset, body);
+      await this.compactInto(accountId, asset, body);
       return { savedAt: new Date().toISOString(), materialized: null };
     }
 
@@ -367,7 +367,7 @@ export class ScenarioDocumentsService {
     // draft would read as unsaved from birth.
     const versionedAt = new Date();
     const doc = await this.prisma.scenarioDocument.create({
-      data: { assetId: created.id, ydocState: ydoc, contentJson: body.contentJson as never, versionedAt, updatedAt: versionedAt, ...(template ? { template } : {}) },
+      data: { assetId: created.id, ydocState: ydoc, contentJson: body.contentJson as never, versionedAt, updatedAt: versionedAt, contributorIds: [accountId], ...(template ? { template } : {}) },
     });
 
     this.gateway.emitMaterialized(pageId, created.id); // pre-materialization clients rejoin the asset room
@@ -513,7 +513,7 @@ export class ScenarioDocumentsService {
   }
 
   /** Edit-existing (or a subsequent autosave): update the draft in place; NEVER touch AssetVersion. */
-  private async compactInto(asset: LinkedAsset, body: AutosaveDocumentRequest): Promise<void> {
+  private async compactInto(accountId: string, asset: LinkedAsset, body: AutosaveDocumentRequest): Promise<void> {
     const ydoc = Buffer.from(body.ydocState, 'base64');
     // Item 20/26 — persist the chosen scheme in place; `undefined` (older client) leaves it untouched.
     const template = body.template;
@@ -523,8 +523,11 @@ export class ScenarioDocumentsService {
       // delete exactly the rows merged. The blanket `deleteMany({ documentId })` this replaced dropped
       // anything that arrived mid-transaction; on the idle timer that is routine. See scenario-compaction.ts.
       await compactDocument(this.prisma, existing.id, { state: ydoc, contentJson: body.contentJson, ...(template ? { template } : {}) });
+      await addScenarioContributor(this.prisma, existing.id, accountId); // CS-12 ruling: who wrote in the draft
     } else {
-      await this.prisma.scenarioDocument.create({ data: { assetId: asset.id, ydocState: ydoc, contentJson: body.contentJson as never, ...(template ? { template } : {}) } });
+      await this.prisma.scenarioDocument.create({
+        data: { assetId: asset.id, ydocState: ydoc, contentJson: body.contentJson as never, contributorIds: [accountId], ...(template ? { template } : {}) },
+      });
     }
   }
 
@@ -570,13 +573,20 @@ export class ScenarioDocumentsService {
     accountId: string,
     chapter: { id: string; number: number },
     project: DocProject,
-    seed?: { ydocState: Uint8Array; contentJson: unknown },
+    seed?: { ydocState: Uint8Array; contentJson: unknown; contributorIds?: string[] },
   ): Promise<LinkedAsset> {
     const media = await this.media.ingestAsset(accountId, Buffer.from(BLANK_HTML, 'utf8'), HTML);
     const filename = await this.uniqueScenarioFilename(project.id, `chapitre-${chapter.number}`);
     const created = await this.assets.createAsset(accountId, project.slug, { mediaId: media.id, filename, kind: 'scenario', chapterId: chapter.id, note: 'Création du scénario' });
     await this.prisma.scenarioDocument.create({
-      data: { assetId: created.id, ydocState: seed ? Buffer.from(seed.ydocState) : Buffer.alloc(0), contentJson: (seed?.contentJson ?? BLANK_DOC) as never, template: 'prose' },
+      data: {
+        assetId: created.id,
+        ydocState: seed ? Buffer.from(seed.ydocState) : Buffer.alloc(0),
+        contentJson: (seed?.contentJson ?? BLANK_DOC) as never,
+        template: 'prose',
+        // A seeded draft carries the seed's writers: its text is theirs too.
+        contributorIds: [...new Set([accountId, ...(seed?.contributorIds ?? [])])],
+      },
     });
     return { id: created.id, filename: created.filename, currentVersion: created.currentVersion };
   }

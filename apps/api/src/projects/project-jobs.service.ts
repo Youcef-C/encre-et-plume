@@ -31,6 +31,7 @@ type JobRow = {
   status: string;
   mediaId: string | null;
   error: string | null;
+  note?: string | null;
   createdAt: Date;
   resultProject?: { slug: string | null } | null;
 };
@@ -167,6 +168,7 @@ function toItem(row: JobRow, url: string | null): ProjectJobItem {
     url,
     projectSlug: row.resultProject?.slug ?? null,
     error: row.error,
+    note: row.note ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }

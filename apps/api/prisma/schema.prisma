@@ -1678,6 +1678,9 @@ model ScenarioDocument {
   // "draft has unsaved edits" test. NULL on rows written before the column existed: those keep the
   // old updatedAt-vs-version-createdAt comparison (grace window included) — see hasUnsavedScenario.
   versionedAt DateTime?
+  // CS-12 « Dupliquer »: who wrote in this draft (every write path appends its author once). Empty on documents
+  // written before it existed: unknown, so never taken for one person's alone.
+  contributorIds String[] @default([]) @db.Uuid
   updates     ScenarioUpdate[]
   comments    ScenarioComment[]
 }
@@ -2617,6 +2620,7 @@ model ProjectJob {
   resultProjectId String?   @db.Uuid
   resultProject   Project?  @relation("ProjectJobResults", fields: [resultProjectId], references: [id], onDelete: SetNull)
   error           String?
+  note            String? // a finished job's caveat for its person (e.g. the shared scenario not copied)
   // CS-12 « Importer »: the uploaded planches, in order ({ files: [{ mediaId, filename }] }), and the client's key.
   input           Json?
   idempotencyKey  String?

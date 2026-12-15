@@ -265,8 +265,20 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     await user.click(within(menu).getByRole('menuitem', { name: 'Dupliquer' }));
     expect(api.duplicateProject).toHaveBeenCalledWith('lame-de-fond');
     expect(await screen.findByRole('status')).toHaveTextContent('La copie est prête.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('scénario partagé');
     expect(screen.getByRole('link', { name: 'Ouvrir la copie' })).toHaveAttribute('href', '/projet/lame-de-fond-copie');
     await waitFor(() => expect(getMine().mock.calls.length).toBeGreaterThan(before)); // the list reloads
+  });
+
+  it('« Dupliquer » says when the shared scenario was not copied (it holds someone else’s writing)', async () => {
+    serve(response([project()]));
+    (api.duplicateProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j2', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'lame-de-fond-copie', note: 'Le scénario partagé n’est pas copié.' }));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Dupliquer' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('La copie est prête. Le scénario partagé n’est pas copié.');
   });
 
   it('any member is offered « Dupliquer » (the copy holds only their own files), not only the leadership', async () => {

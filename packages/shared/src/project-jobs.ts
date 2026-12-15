@@ -39,6 +39,8 @@ export interface ProjectJobItem {
   projectSlug: string | null;
   /** Failed: the French reason. */
   error: string | null;
+  /** Ready with a caveat for its person (« Le scénario partagé n’est pas copié. »). */
+  note?: string | null;
   createdAt: string;
 }
 

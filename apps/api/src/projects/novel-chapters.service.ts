@@ -119,6 +119,7 @@ export class NovelChaptersService {
       await this.scenarios.createChapterScenario(accountId, copy, { ...project, slug: project.slug! }, {
         ydocState: source.scenarioDoc.ydocState,
         contentJson: source.scenarioDoc.contentJson,
+        contributorIds: source.scenarioDoc.contributorIds,
       });
     }
     return { id: copy.id };
@@ -147,7 +148,7 @@ export class NovelChaptersService {
     return this.prisma.asset.findFirst({
       where: MANUSCRIPT_WHERE(chapterId),
       orderBy: { createdAt: 'asc' },
-      select: { currentVersion: true, scenarioDoc: { select: { contentJson: true, ydocState: true, comments: { select: { version: true } } } } },
+      select: { currentVersion: true, scenarioDoc: { select: { contentJson: true, ydocState: true, contributorIds: true, comments: { select: { version: true } } } } },
     });
   }
 }

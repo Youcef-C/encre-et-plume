@@ -564,7 +564,8 @@ export default function ProjetsClient() {
       setNotice({ text: `Copie de « ${item.title} » en cours…` });
       runProjectJob(() => duplicateProject(item.slug ?? item.id), jobs.current?.signal).then(
         (job) => {
-          setNotice({ text: 'La copie est prête.', href: job.projectSlug ? `/projet/${job.projectSlug}` : undefined });
+          // The copy holds the asker's own files only: a shared scenario stays behind, and the job says so.
+          setNotice({ text: job.note ? `La copie est prête. ${job.note}` : 'La copie est prête.', href: job.projectSlug ? `/projet/${job.projectSlug}` : undefined });
           activeFeed.retry();
         },
         (e: unknown) => {

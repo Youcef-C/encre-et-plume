@@ -99,6 +99,7 @@ function buildPrisma(over: Record<string, any> = {}) {
       delete: jest.fn().mockResolvedValue({ id: 'cmt-1' }),
     },
     $transaction: jest.fn((fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn))),
+    $executeRaw: jest.fn().mockResolvedValue(1), // CS-12: the contributor record
     ...over,
   };
   return prisma;
@@ -280,6 +281,21 @@ describe('ScenarioDocumentsService — ?asset override', () => {
     expect(assets.createAsset).not.toHaveBeenCalled();
     expect(gateway.emitMaterialized).not.toHaveBeenCalled();
     expect(res.materialized).toBeNull();
+  });
+
+  it('CS-12 ruling: a document is born with its author as contributor; a later autosave records the writer (set semantics)', async () => {
+    const prisma = buildPrisma();
+    prisma.asset.findFirst.mockResolvedValue({ id: 'asset-chosen', filename: 'scenario-ch6.txt', currentVersion: 2 });
+    prisma.scenarioDocument.findUnique.mockResolvedValue(null);
+    const { service } = makeService(prisma);
+    await service.autosave('acc-me', 'page-1', { ydocState: 'AA==', contentJson: CONTENT, html: '<p>x</p>' }, 'asset-chosen');
+    expect(prisma.scenarioDocument.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ contributorIds: ['acc-me'] }) }));
+
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-1', contentJson: {} });
+    await service.autosave('acc-me', 'page-1', { ydocState: Buffer.from(yUpdate('base')).toString('base64'), contentJson: CONTENT, html: '<p>y</p>' }, 'asset-chosen');
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    // Set semantics in one statement: appended only when not already there.
+    expect(raw.mock.calls.some((c) => (c[0] as string[]).join('?').includes('array_append("contributorIds"') && c.slice(1).join() === 'acc-me,doc-1,acc-me')).toBe(true);
   });
 
   it('snapshotVersion with ?asset targets the chosen asset', async () => {

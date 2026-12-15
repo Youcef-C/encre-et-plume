@@ -33,7 +33,7 @@ type Source = {
     mediaId: string;
     currentVersion: number;
     pageLinks: { pageId: string }[];
-    scenarioDoc: { id: string; ydocState: Uint8Array; contentJson: unknown; template: string } | null;
+    scenarioDoc: { id: string; ydocState: Uint8Array; contentJson: unknown; template: string; contributorIds: string[] } | null;
   }[];
 };
 type MediaRow = { id: string; ownerId: string; kind: string; bucketKey: string; contentType: string; size: number; width: number | null; height: number | null; variants: Record<string, string> | null };
@@ -57,7 +57,7 @@ export async function duplicateProject(
       // Credits are read only to give the asker their own craft on the copy.
       work: { select: { genre: true, themes: true, format: true, language: true, audienceRating: true, creators: { where: { accountId: actorId }, select: { accountId: true, role: true } } } },
       pages: { select: { id: true, chapterId: true, title: true, kind: true, fileTags: true, position: true, linkedFileIds: true } },
-      assets: { include: { pageLinks: { select: { pageId: true } }, scenarioDoc: { select: { id: true, ydocState: true, contentJson: true, template: true } } } },
+      assets: { include: { pageLinks: { select: { pageId: true } }, scenarioDoc: { select: { id: true, ydocState: true, contentJson: true, template: true, contributorIds: true } } } },
     },
   })) as unknown as Source | null;
   if (!source) throw new Error(`duplicate: project ${sourceId} not found`);
@@ -67,7 +67,16 @@ export async function duplicateProject(
     ? await prisma.assetVersion.findMany({ where: { OR: source.assets.map((a) => ({ assetId: a.id, version: a.currentVersion })) }, select: { assetId: true, authorId: true } })
     : [];
   const mine = new Set(heads.filter((h) => h.authorId === actorId).map((h) => h.assetId));
-  const own = source.assets.filter((a) => mine.has(a.id));
+  // A scenario (its draft and its versions) travels only if every recorded contributor is the asker: a draft whose
+  // contributors were never recorded (older documents) is not provably theirs, and stays.
+  const isScenario = (a: Source['assets'][number]) => !!a.scenarioDoc || a.kind === 'scenario' || a.type === 'scenario';
+  const scenarioIds = source.assets.filter((a) => mine.has(a.id) && isScenario(a)).map((a) => a.id);
+  const versionAuthors = scenarioIds.length ? await prisma.assetVersion.findMany({ where: { assetId: { in: scenarioIds } }, select: { assetId: true, authorId: true } }) : [];
+  const solo = (a: Source['assets'][number]) =>
+    versionAuthors.every((v) => v.assetId !== a.id || v.authorId === actorId) &&
+    (!a.scenarioDoc || (a.scenarioDoc.contributorIds.length > 0 && a.scenarioDoc.contributorIds.every((id) => id === actorId)));
+  const own = source.assets.filter((a) => mine.has(a.id) && (!isScenario(a) || solo(a)));
+  const sharedScenarioLeft = source.assets.some((a) => mine.has(a.id) && isScenario(a) && !solo(a));
   for (const a of own) if (a.scenarioDoc) await compactDocument(prisma as never, a.scenarioDoc.id); // fold the live Yjs log in first
   const docs = own.some((a) => a.scenarioDoc)
     ? new Map(
@@ -164,11 +173,14 @@ export async function duplicateProject(
           await tx.scenarioDocument.createMany({
             data: scenarios.map((a) => ({
               assetId: assetIds.get(a.id)!, ydocState: Buffer.from(docs.get(a.scenarioDoc!.id) ?? a.scenarioDoc!.ydocState), contentJson: a.scenarioDoc!.contentJson as never,
-              template: a.scenarioDoc!.template, versionedAt: new Date(),
+              template: a.scenarioDoc!.template, versionedAt: new Date(), contributorIds: [actorId],
             })),
           });
         }
-        await tx.projectJob.update({ where: { id: jobId }, data: { status: 'ready', resultProjectId: projectId, readyAt: new Date(), error: null } });
+        await tx.projectJob.update({
+          where: { id: jobId },
+          data: { status: 'ready', resultProjectId: projectId, readyAt: new Date(), error: null, note: sharedScenarioLeft ? 'Le scénario partagé n’est pas copié.' : null },
+        });
       },
       { timeout: 60_000 },
     );

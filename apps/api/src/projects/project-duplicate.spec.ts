@@ -33,7 +33,11 @@ const SOURCE = {
   assets: [
     { id: 'as-theo', type: 'dessin', kind: 'encrage', filename: 'P01.png', chapterId: 'ch-1', currentVersion: 4, size: 10, mediaId: 'md-theo', pageLinks: [{ pageId: 'pg-1' }], scenarioDoc: null },
     { id: 'as-maya', type: 'scenario', kind: 'scenario', filename: 'CH1.html', chapterId: 'ch-1', currentVersion: 2, size: 5, mediaId: 'md-maya', pageLinks: [{ pageId: 'pg-1' }], scenarioDoc: { id: 'doc-maya', ydocState: Buffer.from([1]), contentJson: {}, template: 'manga' } },
-    { id: 'as-theo-scn', type: 'scenario', kind: 'scenario', filename: 'notes.html', chapterId: null, currentVersion: 1, size: 3, mediaId: 'md-theo-scn', pageLinks: [], scenarioDoc: { id: 'doc-theo', ydocState: Buffer.from([2, 3]), contentJson: { type: 'doc' }, template: 'prose' } },
+    { id: 'as-theo-scn', type: 'scenario', kind: 'scenario', filename: 'notes.html', chapterId: null, currentVersion: 1, size: 3, mediaId: 'md-theo-scn', pageLinks: [], scenarioDoc: { id: 'doc-theo', ydocState: Buffer.from([2, 3]), contentJson: { type: 'doc' }, template: 'prose', contributorIds: ['acc-theo'] } },
+    // Théo cut the current version of a script Maya also wrote in: a SHARED scenario.
+    { id: 'as-shared', type: 'scenario', kind: 'scenario', filename: 'CH1-bis.html', chapterId: 'ch-1', currentVersion: 3, size: 4, mediaId: 'md-shared', pageLinks: [], scenarioDoc: { id: 'doc-shared', ydocState: Buffer.from([9]), contentJson: {}, template: 'manga', contributorIds: ['acc-theo', 'acc-maya'] } },
+    // An older draft whose contributors were never recorded: not provably his, not copied.
+    { id: 'as-legacy', type: 'scenario', kind: 'scenario', filename: 'old.html', chapterId: null, currentVersion: 1, size: 2, mediaId: 'md-legacy', pageLinks: [], scenarioDoc: { id: 'doc-legacy', ydocState: Buffer.from([7]), contentJson: {}, template: 'manga', contributorIds: [] } },
   ],
 };
 const CHAPTERS = [{ id: 'ch-1', number: 1, title: 'Le port', targetPages: 20, hasCover: true, targetChars: 5000 }];
@@ -41,10 +45,16 @@ const HEADS = [
   { assetId: 'as-theo', authorId: 'acc-theo' },
   { assetId: 'as-maya', authorId: 'acc-maya' },
   { assetId: 'as-theo-scn', authorId: 'acc-theo' },
+  { assetId: 'as-shared', authorId: 'acc-theo' },
+  { assetId: 'as-legacy', authorId: 'acc-theo' },
 ];
+// Every version of the scenario files (the stored snapshots of their documents).
+const ALL_VERSIONS = [...HEADS, { assetId: 'as-theo-scn', authorId: 'acc-theo' }, { assetId: 'as-shared', authorId: 'acc-maya' }];
 const MEDIA = [
   { id: 'md-theo', ownerId: 'acc-theo', kind: 'asset', bucketKey: 'asset/acc-theo/md-theo.png', contentType: 'image/png', size: 10, width: 14, height: 19, variants: { orig: 'asset/acc-theo/md-theo.png', web: 'asset/acc-theo/md-theo/web.webp', odd: 'elsewhere/x.webp' } },
   { id: 'md-theo-scn', ownerId: 'acc-theo', kind: 'asset', bucketKey: 'asset/acc-theo/md-theo-scn.html', contentType: 'text/html', size: 3, width: null, height: null, variants: {} },
+  { id: 'md-shared', ownerId: 'acc-theo', kind: 'asset', bucketKey: 'asset/acc-theo/md-shared.html', contentType: 'text/html', size: 4, width: null, height: null, variants: {} },
+  { id: 'md-legacy', ownerId: 'acc-theo', kind: 'asset', bucketKey: 'asset/acc-theo/md-legacy.html', contentType: 'text/html', size: 2, width: null, height: null, variants: {} },
 ];
 
 function setup() {
@@ -58,7 +68,10 @@ function setup() {
     project: { findUnique: jest.fn().mockResolvedValue(SOURCE), findMany: jest.fn().mockResolvedValue([]), create: jest.fn(({ data }) => Promise.resolve(data)) },
     work: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn(({ data }) => Promise.resolve(data)) },
     chapter: { findMany: jest.fn().mockResolvedValue(CHAPTERS), createMany: createMany('chapter') },
-    assetVersion: { findMany: jest.fn().mockResolvedValue(HEADS), createMany: createMany('assetVersion') },
+    assetVersion: {
+      findMany: jest.fn(({ where }) => Promise.resolve(where.OR ? HEADS : ALL_VERSIONS.filter((v) => where.assetId.in.includes(v.assetId)))),
+      createMany: createMany('assetVersion'),
+    },
     media: { findMany: jest.fn(({ where }) => Promise.resolve(MEDIA.filter((m) => where.id.in.includes(m.id)))), createMany: createMany('media') },
     workCreator: { create: jest.fn(({ data }) => ((created['workCreator'] ??= []).push(data), Promise.resolve(data))) },
     asset: { createMany: createMany('asset') },
@@ -89,7 +102,7 @@ describe('duplicateProject (CS-12 « Dupliquer »: a private solo draft for the 
     expect(res).toEqual({ projectId: project.id, slug: 'lame-de-fond-copie', title: 'Lame de fond (copie)' });
     expect((prisma['projectJob'] as { update: jest.Mock }).update).toHaveBeenCalledWith({
       where: { id: 'job-1' },
-      data: { status: 'ready', resultProjectId: project.id, readyAt: expect.any(Date), error: null },
+      data: { status: 'ready', resultProjectId: project.id, readyAt: expect.any(Date), error: null, note: 'Le scénario partagé n’est pas copié.' },
     });
   });
 
@@ -122,7 +135,18 @@ describe('duplicateProject (CS-12 « Dupliquer »: a private solo draft for the 
     expect(created['assetPageLink']).toEqual([{ assetId: assets[0]!['id'], pageId: page['id'] }]);
     expect(compactDocument).toHaveBeenCalledWith(expect.anything(), 'doc-theo');
     expect(compactDocument).not.toHaveBeenCalledWith(expect.anything(), 'doc-maya');
-    expect(created['scenarioDocument']).toEqual([expect.objectContaining({ assetId: assets[1]!['id'], ydocState: Buffer.from([2, 3]), template: 'prose' })]);
+    expect(created['scenarioDocument']).toEqual([
+      expect.objectContaining({ assetId: assets[1]!['id'], ydocState: Buffer.from([2, 3]), template: 'prose', contributorIds: ['acc-theo'] }),
+    ]);
+  });
+
+  it('a scenario is copied only when every recorded contributor (draft and versions) is the asker; else neither file nor draft', async () => {
+    const { created, run } = setup();
+    await run();
+    const names = (created['asset'] as Record<string, unknown>[]).map((a) => a['filename']);
+    expect(names).not.toContain('CH1-bis.html'); // Maya's edits in the draft and a version of hers
+    expect(names).not.toContain('old.html'); // no recorded contributors: not provably his
+    expect(names).toContain('notes.html');
   });
 
   it('a failed commit removes the copied bytes', async () => {
