@@ -17,6 +17,9 @@
  * `rl:*`); Postgres on :5433; re-seed before running.
  */
 import { test, expect, type Page } from '@playwright/test';
+// Chrome 159 serializes a computed `flex-end` / `flex-start` as `flow-end` / `flow-start`; older builds keep `flex-*`.
+const ALIGN_END = /^(flex|flow)-end$/;
+const ALIGN_START = /^(flex|flow)-start$/;
 
 const PASSWORD = 'password123';
 const A_EMAIL = 'qa_e2e_cs10_a@test.com'; // project owner
@@ -123,8 +126,9 @@ test.describe('MC-15 — project thread in the widget (Répondre · Modifier · 
     // The sent bubble renders the quote above its own body…
     const quote = page.getByRole('button', { name: /^Aller au message de/ }).last();
     await expect(quote).toBeVisible({ timeout: 10_000 });
-    // …and it survives a reload (the pointer is persisted, not a client-side decoration).
-    await page.reload();
+    // …and it survives a reload (the pointer is persisted, not a client-side decoration). The widget does not
+    // stay open across a page load, so the reload goes through the same door again.
+    await openDiscussion(page);
     await expect(page.getByRole('button', { name: /^Aller au message de/ }).last()).toBeVisible({
       timeout: 15_000,
     });
@@ -146,7 +150,7 @@ test.describe('MC-15 — project thread in the widget (Répondre · Modifier · 
     await expect(page.getByText(`${REPLY_MSG} (corrigé)`, { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText('modifié').first()).toBeVisible();
 
-    await page.reload();
+    await openDiscussion(page); // a fresh page load (the widget does not stay open across one)
     await expect(page.getByText(`${REPLY_MSG} (corrigé)`, { exact: true })).toBeVisible({ timeout: 15_000 });
     await expect(page.getByText('modifié').first()).toBeVisible();
   });
@@ -396,12 +400,12 @@ test.describe('MC-15 — the salon carries NEITHER Modifier NOR Supprimer', () =
       await expect(rowMine).toBeVisible({ timeout: 15_000 });
 
       await expect(rowMine).toHaveAttribute('data-mine', 'true');
-      await expect(rowMine).toHaveCSS('align-self', 'flex-end');
+      await expect(rowMine).toHaveCSS('align-self', ALIGN_END);
       // My own name above my own bubble is noise once the side already says it.
       await expect(rowMine).not.toContainText('E2E CS10_A');
 
       await expect(rowTheirs).toHaveAttribute('data-mine', 'false');
-      await expect(rowTheirs).toHaveCSS('align-self', 'flex-start');
+      await expect(rowTheirs).toHaveCSS('align-self', ALIGN_START);
       await expect(rowTheirs).toContainText('E2E CS10_B');
     } finally {
       await ctxA.close();
@@ -439,11 +443,13 @@ test('MC15-E8: the widget’s bubbles carry the menu (mine: 4 items, theirs: 3 w
     await expect(log.getByText(THEIRS, { exact: true })).toBeVisible({ timeout: 15_000 });
 
     // Mine: Répondre en citant · Copier le texte · Modifier · Supprimer pour tout le monde.
-    await log.getByRole('button', { name: 'Actions du message de moi' }).last().click();
+    // Target THIS message's own trigger: a still-pending bubble has none yet, so `.last()` could land on an
+    // older message of mine (one with likes carries a fifth item, « Voir qui aime »).
+    await actionsFor(pageA, MINE).click();
     await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(4);
 
     // Theirs (a group, so no Bloquer): Répondre en citant · Copier le texte · Signaler ce message.
-    await log.getByRole('button', { name: /Actions du message de E2E CS10_B/ }).last().click();
+    await actionsFor(pageA, THEIRS).click();
     await expect(pageA.getByRole('menu').getByRole('menuitem')).toHaveCount(3);
     await expect(pageA.getByRole('menu').getByRole('menuitem', { name: 'Répondre en citant' })).toBeVisible();
     await expect(pageA.getByRole('menu').getByRole('menuitem', { name: 'Modifier' })).toHaveCount(0);

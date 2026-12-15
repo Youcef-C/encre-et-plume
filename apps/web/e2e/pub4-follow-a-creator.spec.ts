@@ -28,14 +28,20 @@ test.describe('PUB-4 follow a creator', () => {
 
   test('a signed-in viewer follows and unfollows, count and state persist', async ({ page }) => {
     await login(page, YUKI_EMAIL);
+    // The server-rendered profile shows the count before React hydrates; the client's own profile read is
+    // the sign the Suivre button is live (a click before it is lost).
+    const hydrated = page.waitForResponse((r) => r.url().includes('/profiles/dr1-camille-roux') && r.request().method() === 'GET');
     await page.goto('/dr1-camille-roux');
+    await hydrated;
     await expect(followers(page)).toHaveText('3');
 
     await page.getByRole('button', { name: /^Suivre Camille/ }).click();
     await expect(followers(page)).toHaveText('4');
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toHaveAttribute('aria-pressed', 'true');
 
+    const rehydrated = page.waitForResponse((r) => r.url().includes('/profiles/dr1-camille-roux') && r.request().method() === 'GET');
     await page.reload();
+    await rehydrated;
     await expect(followers(page)).toHaveText('4');
     await expect(page.getByRole('button', { name: /^Ne plus suivre Camille/ })).toBeVisible();
 

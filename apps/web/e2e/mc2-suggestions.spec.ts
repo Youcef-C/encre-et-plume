@@ -50,7 +50,7 @@ test.describe('MC-2 Suggestions aside — signed in (dr1-camille-roux)', () => {
     const topCard = cards.first();
     await expect(topCard.getByText('Théo M.', { exact: true })).toBeVisible();
     await expect(topCard.getByText('75%')).toBeVisible();
-    await expect(topCard.getByText('même genre · rythme compatible')).toBeVisible();
+    await expect(topCard.getByText('même genre, rythme compatible')).toBeVisible();
     await expect(topCard.getByText('Dessin Seinen')).toBeVisible();
 
     // Every card shows a percentage + non-empty reason line (generic shape, resilient to reseed drift).
@@ -117,6 +117,7 @@ test.describe('MC-2 responsive', () => {
     const overflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
     expect(overflow).toBe(true);
 
+    await expect(page.locator('.ep-partners-grid')).toBeVisible({ timeout: 10_000 }); // the grid renders after its fetch
     const gridBox = await page.locator('.ep-partners-grid').boundingBox();
     const asideBox = await aside(page).boundingBox();
     expect(gridBox && asideBox).toBeTruthy();

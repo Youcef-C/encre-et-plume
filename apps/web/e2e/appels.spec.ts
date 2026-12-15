@@ -375,7 +375,7 @@ test.describe('MC-4X call detail modal — signed in (dr1-camille-roux)', () => 
     await card.getByRole('button', { name: /Voir l'appel/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Comédie douce-amère', level: 2 })).toBeVisible({ timeout: 10_000 });
-    await expect(dialog.getByText('Scénariste : 0/1')).toBeVisible();
+    await expect(dialog.getByText('Scénario : 0/1')).toBeVisible();
 
     // ÉQUIPE: the accepted applicant appears (author has no real seeded account — denormalized
     // "Maya L." only — so team is exactly the one accepted applicant, proving no ghost author row).

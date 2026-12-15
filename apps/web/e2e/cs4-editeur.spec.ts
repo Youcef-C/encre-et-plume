@@ -127,6 +127,14 @@ function commentAuthor(page: Page, text: string) {
   return commentItem(page, text).locator('b').first();
 }
 
+/** Selects the first `n` characters of a case's description. The 2B column is narrow enough for a sentence to
+ *  wrap, and Home / Shift+End work on the VISUAL line: put the caret on the first line, then extend by characters. */
+async function selectCaseStart(page: Page, no: number, n: number) {
+  await caseBlock(page, no).locator('[data-case-description] p').first().click({ position: { x: 1, y: 1 } });
+  await page.keyboard.press('Home');
+  for (let i = 0; i < n; i++) await page.keyboard.press('Shift+ArrowRight');
+}
+
 async function typeIntoCase(page: Page, no: number, text: string) {
   // A plain click lands the caret wherever it hits (the paragraph's centre when the line already has
   // text) — appending to a non-empty case would then splice the new run mid-word. `End` is NOT a
@@ -189,8 +197,8 @@ test.describe('CS-4 Éditeur — blank scenario, autosave, versions, comments', 
     // 2B document bar (the Studio bar + tab row come from the layout): the mode switch, the save-version
     // action and the ⋯ menu (Comparer · Ouvrir un fichier · Copier le lien).
     const doc = page.getByRole('group', { name: 'Document' });
-    await expect(doc.getByRole('link', { name: /Scénario · chapitre 1/ })).toBeVisible({ timeout: 10_000 });
-    await expect(doc.getByText('Cases · planche 01')).toHaveAttribute('aria-current', 'page');
+    await expect(doc.getByRole('link', { name: /Scénario chapitre 1/ })).toBeVisible({ timeout: 10_000 });
+    await expect(doc.locator('[aria-current="page"]')).toHaveText('Cases planche 01');
     await page.getByRole('button', { name: 'Plus d’actions' }).click();
     await expect(page.getByRole('menuitem', { name: 'Ouvrir un fichier…' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Copier le lien' })).toBeVisible();
@@ -727,16 +735,12 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await saveDoc(page);
     await expect(page.getByText('v1')).toBeVisible({ timeout: 10_000 }); // materialized → comments enabled
 
-    // CS-21 — saveDoc() no longer clicks anything, so editor focus is never stolen; the explicit
-    // click back into the content is kept as a cheap guarantee that Home/Shift+End apply to the
-    // paragraph rather than to whatever the previous step touched.
-    await caseBlock(page, 1).locator('[data-case-description] p').first().click();
-    // Select the whole line the cursor is already on (typeIntoCase left the caret at its end).
-    await page.keyboard.press('Home');
-    await page.keyboard.press('Shift+End');
+    // Select the whole sentence (it may wrap in the 2B column, so not Home/Shift+End).
+    await selectCaseStart(page, 1, 'Rin observe la ville depuis le toit.'.length);
 
     const sidebar = page.getByRole('complementary', { name: 'Commentaires' });
-    await expect(sidebar.getByText('Commenter la sélection')).toBeVisible({ timeout: 5_000 });
+    // 2B redesign: the composer has no mode heading; its field is relabelled for the selection.
+    await expect(sidebar.getByLabel('Commenter la sélection')).toBeVisible({ timeout: 5_000 });
     await expect(sidebar.getByText('« Rin observe la ville depuis le toit. »')).toBeVisible();
 
     const commentBox = page.getByLabel('Commenter la sélection');
@@ -763,7 +767,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     // (empty) dialogue field — a plain click collapses any active selection reliably, unlike a
     // keyboard nav key on top of a decoration-driven ProseMirror selection.
     await caseBlock(page, 1).locator('[data-case-dialogue] p').first().click();
-    await expect(sidebar.getByText('Commentaire', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await expect(sidebar.getByLabel('Ajouter un commentaire')).toBeVisible({ timeout: 5_000 });
     await page.getByLabel('Ajouter un commentaire').fill('Commentaire de case, pas de sélection.');
     await page.getByRole('button', { name: 'Commenter' }).click();
     const posted2 = commentItem(page, 'Commentaire de case, pas de sélection.');
@@ -787,9 +791,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
 
     // Anchor a comment on the words « Rin observe » (a run inside the line, the ordinary case).
     const ANCHORED = 'Rin observe';
-    await caseBlock(page, 1).locator('[data-case-description] p').first().click();
-    await page.keyboard.press('Home');
-    for (let i = 0; i < ANCHORED.length; i++) await page.keyboard.press('Shift+ArrowRight');
+    await selectCaseStart(page, 1, ANCHORED.length);
     await expect(page.getByRole('complementary', { name: 'Commentaires' }).getByText(`« ${ANCHORED} »`)).toBeVisible({ timeout: 5_000 });
     await page.getByLabel('Commenter la sélection').fill('Quel toit exactement ?');
     await page.getByRole('button', { name: 'Commenter' }).click();
@@ -809,7 +811,7 @@ test.describe('CS-4 Éditeur — highlight-anchored comments (item 5)', () => {
     await expect(commentItem(page, 'Quel toit exactement ?')).toBeVisible({ timeout: 10_000 });
     await expect(caseBlock(page, 1).locator('.ep-comment-highlight')).toHaveText(ANCHORED, { timeout: 10_000 });
     // The quoted snippet is unchanged, so no « · modifié » marker on the sidebar row.
-    await expect(commentItem(page, 'Quel toit exactement ?').getByText('· modifié')).toHaveCount(0);
+    await expect(commentItem(page, 'Quel toit exactement ?').getByText('modifié', { exact: true })).toHaveCount(0);
   });
 });
 
@@ -1255,7 +1257,8 @@ test.describe('CS-4 Éditeur — realtime collaboration (two browser contexts)',
 });
 
 test.describe('CS-4 Éditeur — authorization (non-member)', () => {
-  test('CS4-E8: a non-member opening a private project\'s editor URL sees "Éditeur indisponible" (no leak)', async ({ page }) => {
+  // Studio rework: the editor route sits under the project shell, which answers a non-member first.
+  test('CS4-E8: a non-member opening a private project\'s editor URL sees "Projet introuvable" (no leak)', async ({ page }) => {
     const ownerPage = await page.context().browser()!.newPage();
     await login(ownerPage, OWNER_EMAIL);
     const slug = await createProject(ownerPage, `E2E CS4 Privé ${Date.now()}`);
@@ -1265,8 +1268,9 @@ test.describe('CS-4 Éditeur — authorization (non-member)', () => {
 
     await login(page, STRANGER_EMAIL);
     await page.goto(href!);
-    await expect(page.getByText('Éditeur indisponible')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Cette page n’existe pas ou vous n’y avez pas accès.')).toBeVisible();
+    await expect(page.getByText('Projet introuvable')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("Ce projet n'existe pas ou vous n'y avez pas accès.")).toBeVisible();
+    await expect(page.locator('.ProseMirror')).toHaveCount(0);
   });
 });
 
@@ -1281,14 +1285,10 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${MULTI_SLUG}`);
     // MULTI_SLUG is shared with the CS4-RT block above (same project, same e2e-seed reset) — when the
-    // full spec file runs, that block already added its own "Page 1" card, so the auto-numbered title
-    // here is "Page N+1", not "Page 1" (a hardcoded 'Page 1' lookup would silently resolve to the
-    // earlier block's card/pageId instead of ours). Wait for the board to finish hydrating before
-    // counting so a pre-existing card isn't missed by a too-early read.
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await expect(scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' })).toBeVisible({ timeout: 10_000 });
-    await page.waitForLoadState('networkidle');
-    const existing = await page.locator('div[draggable="true"]').filter({ hasText: /Page \d+/ }).count();
+    // full spec file runs, that block already added its own "Page 1" planche, so the title here is
+    // "Page N+1", not "Page 1" (a hardcoded 'Page 1' lookup would resolve to the earlier block's
+    // planche). The kanban is gone: count the planches from the workspace payload.
+    const existing = (await workspace(page, MULTI_SLUG)).pages.filter((p) => /^Page \d+$/.test(p.title)).length;
     const title = await addCard(page, existing + 1);
     const href = await editorHref(page, title);
     pageId = href!.split('/editeur/')[1];
@@ -1323,11 +1323,8 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     await expect(a.getByText('v1')).toBeVisible({ timeout: 15_000 });
     await expect(caseBlock(b, 1)).toContainText('Le chat dort ici.', { timeout: 15_000 });
 
-    // saveDoc()'s button click steals focus from the editor — click back into the line before
-    // selecting it (same fix as CS4-E5it).
-    await caseBlock(a, 1).locator('[data-case-description] p').first().click();
-    await a.keyboard.press('Home');
-    await a.keyboard.press('Shift+End');
+    // Select the whole line from its first character (same helper as CS4-E5it).
+    await selectCaseStart(a, 1, 'Le chat dort ici.'.length);
     await a.getByLabel('Commenter la sélection').fill('Vérifier ce passage');
     await a.getByRole('button', { name: 'Commenter' }).click();
     await expect(caseBlock(a, 1).locator('.ep-comment-highlight')).toHaveText('Le chat dort ici.', { timeout: 20_000 });
@@ -1362,7 +1359,7 @@ test.describe('CS-4 Éditeur — CS-15 change-tracking & delete (two browser con
     // CS15-E2 (AC-2): now that the anchored text differs from the stored quote, A's sidebar comment
     // shows the "· modifié" marker + the current text; the original quote line is still present.
     const posted = commentItem(a, 'Vérifier ce passage');
-    await expect(posted.getByText('· modifié')).toBeVisible({ timeout: 20_000 });
+    await expect(posted.getByText('modifié', { exact: true })).toBeVisible({ timeout: 20_000 });
     await expect(posted.getByText(/maintenant :/)).toBeVisible();
     await expect(posted.getByText('« Le chat dort ici. »')).toBeVisible();
 

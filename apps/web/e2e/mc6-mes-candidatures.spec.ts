@@ -82,8 +82,8 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(rowByTitle(page, 'Aventure onirique').getByText('Refusée', { exact: true })).toBeVisible();
 
     // Meta line: « owner · cherche … » (what the call sought), then the sent date + sample count.
-    await expect(rowByTitle(page, 'Récit fantastique').getByText('Théo M. · cherche scénario')).toBeVisible();
-    await expect(rowByTitle(page, 'Récit fantastique').getByText(/^Envoyée le .+ · 1 échantillon$/)).toBeVisible();
+    await expect(rowByTitle(page, 'Récit fantastique').getByText('Théo M. cherche scénario')).toBeVisible();
+    await expect(rowByTitle(page, 'Récit fantastique').getByText(/^Envoyée le .+ 1 échantillon$/)).toBeVisible();
     await expect(page.getByText('3 candidatures sur 3')).toBeVisible();
 
     // « Vos chiffres »: per-status totals, independent of the active chip.
@@ -318,7 +318,7 @@ test.describe('MC-6 owner extension — appliedAs derivation (dual-role applican
     // Redesign P11 drops the « En tant que … » line: the meta names what the call sought from this
     // applicant (the applied-as role when set), « Sora K. · cherche scénario ».
     const row = page.locator('.ep-candidature-row').filter({ hasText: 'Aventure onirique' });
-    await expect(row.getByText('Sora K. · cherche scénario')).toBeVisible();
+    await expect(row.getByText('Sora K. cherche scénario')).toBeVisible();
   });
 
   test('MC6-E12: single-role applicant sees no apply-as chooser (no regression)', async ({ page }) => {

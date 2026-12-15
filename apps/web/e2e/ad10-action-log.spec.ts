@@ -41,10 +41,10 @@ test('a member reads their own activity, filters it and pages through it', async
   await expect.poll(() => seen.at(-1)?.searchParams.get('page')).toBe('2');
 
   await page.getByRole('combobox', { name: "Type d'action" }).click();
-  await page.getByRole('option', { name: 'Connexion' }).click();
+  await page.getByRole('option', { name: 'Connexion', exact: true }).click();
   await expect.poll(() => seen.at(-1)?.searchParams.get('action')).toBe('login');
   expect(seen.at(-1)?.searchParams.get('page')).toBe('1');
-  await page.getByLabel('Du').fill('2026-12-01');
+  await page.getByLabel('Du', { exact: true }).fill('2026-12-01');
   await expect.poll(() => seen.at(-1)?.searchParams.get('from')).toBeTruthy();
 });
 

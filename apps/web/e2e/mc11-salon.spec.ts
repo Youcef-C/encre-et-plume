@@ -11,6 +11,8 @@
  * with the global room's state across parallel spec files.
  */
 import { test, expect, type Page, type BrowserContext } from '@playwright/test';
+// Chrome 159 serializes a computed `flex-end` / `flex-start` as `flow-end` / `flow-start`; older builds keep `flex-*`.
+const ALIGN_END = /^(flex|flow)-end$/;
 
 const API = process.env['NEXT_PUBLIC_API_URL'] ?? 'http://localhost:3001';
 const PASSWORD = 'password123';
@@ -165,7 +167,7 @@ test('MC11-E3: join → send a message → the bubble is mine (right-aligned, no
   // The label now belongs to INCOMING messages only; do not restore it here.
   const ownRow = page.locator('[data-message-id]').filter({ hasText: uniqueBody }).first();
   await expect(ownRow).toHaveAttribute('data-mine', 'true');
-  await expect(ownRow).toHaveCSS('align-self', 'flex-end');
+  await expect(ownRow).toHaveCSS('align-self', ALIGN_END);
   await expect(ownRow).not.toContainText('MC11 Joiner');
 
   // Quitter → back to the non-member join panel.

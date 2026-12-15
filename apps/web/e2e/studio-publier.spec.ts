@@ -78,7 +78,7 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     pageId = card.id;
 
     await page.goto(`/projet/${slug}/publier?ch=1`);
-    await expect(page.getByText('Publier · Chapitre 1')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Publier Chapitre 1')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('heading', { name: 'Mettre en ligne' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Avant de publier' })).toBeVisible();
 
@@ -91,7 +91,7 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     }
     await expect(page.getByText('4 points bloquants')).toBeVisible();
     await expect(check(page, 'planches')).toContainText('1 planche validée');
-    await expect(check(page, 'planches')).toContainText('0 sur 1 · P.01');
+    await expect(check(page, 'planches')).toContainText('0 sur 1 P.01');
     await expect(check(page, 'couverture')).toContainText('Manquante');
     await expect(check(page, 'resume')).toContainText('0 caractères sur 120 minimum');
     await expect(page.getByText("Une planche non validée peut être publiée si le groupe l'accepte", { exact: false })).toBeVisible();

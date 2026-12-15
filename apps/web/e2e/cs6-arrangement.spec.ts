@@ -76,11 +76,14 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
   test('1E-E1: the Studio bar « Tout le tome » and the Planches « Table » toggle open the table de montage', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
+    // The workspace loads client-side; click once the Studio is drawn, not while it is still booting.
+    await expect(page.getByRole('region', { name: 'Chemin de fer' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('link', { name: 'Tout le tome' }).click();
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
     await expect(page.getByRole('heading', { level: 1, name: 'Tout le tome' })).toBeVisible();
 
     await page.goto(`/projet/${slug}`);
+    await expect(page.getByRole('region', { name: 'Chemin de fer' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('group', { name: 'Vue' }).getByRole('link', { name: 'Table' }).click();
     await expect(page).toHaveURL(new RegExp(`/projet/${slug}/arrangement`), { timeout: 10_000 });
   });
@@ -90,17 +93,17 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
     await page.goto(`/projet/${slug}/arrangement`);
     await expect(page.getByText('Table de montage')).toBeVisible();
 
-    const ch1 = page.getByRole('button', { name: /Ch\. 1 · Le port/ });
-    await expect(ch1).toContainText('2 planches · terminé');
+    const ch1 = page.getByRole('button', { name: /^Ch\. 1 Le port \d/ });
+    await expect(ch1).toContainText('2 planches terminé');
     await expect(ch1).toHaveAttribute('aria-expanded', 'false');
     await expect(row(page, /Le départ/)).toHaveCount(0);
     await ch1.click();
     await expect(row(page, /Le départ/)).toBeVisible();
 
     // The double takes two numbers: 01 · 02 · 03–04.
-    const ch2 = page.getByRole('button', { name: /Ch\. 2 · La rencontre/ });
+    const ch2 = page.getByRole('button', { name: /^Ch\. 2 La rencontre \d/ });
     await expect(ch2).toHaveAttribute('aria-expanded', 'true');
-    await expect(ch2).toContainText('4 planches · 0 validée');
+    await expect(ch2).toContainText('4 planches 0 validée');
     await expect(row(page, /^Planche 03–04 : La marée monte/)).toContainText('Double');
     const champ = row(page, /^Planche 02 : Champ \/ contrechamp/);
     await expect(champ).toContainText('En retard');
@@ -119,7 +122,7 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
     await page.getByRole('button', { name: 'Tout' }).click();
 
     const blocked = page.getByRole('region', { name: 'Bloqué' });
-    await expect(blocked).toContainText('P.02 · en retard de 4 j');
+    await expect(blocked).toContainText('P.02 en retard de 4 j');
     // Planned = Ch. 1 (2) + Ch. 2 (6); two planches validated so far.
     await expect(page.getByRole('region', { name: 'Avancement du tome' })).toContainText('2 / 8');
     await expect(page.getByRole('region', { name: 'Densité du tome' }).locator('.ep-tome-dot')).toHaveCount(8);
@@ -131,7 +134,7 @@ test.describe.serial('Studio 1E · Tout le tome', () => {
     await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(3);
     await page.getByRole('button', { name: /Ajouter une planche/ }).click();
     await expect(page.getByRole('link', { name: /^Planche/ })).toHaveCount(4, { timeout: 8_000 });
-    await expect(page.getByRole('button', { name: /Ch\. 2 · La rencontre/ })).toContainText('5 planches');
+    await expect(page.getByRole('button', { name: /^Ch\. 2 La rencontre \d/ })).toContainText('5 planches');
   });
 
   // CS-6 (user 2026-08-01) — « Couverture » is a per-chapter toggle on the ordinary chapter PATCH.

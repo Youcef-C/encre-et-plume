@@ -117,7 +117,7 @@ test.describe('Lecteur — manga reader', () => {
     await expect(page.getByRole('button', { name: /plein écran/i })).toBeVisible();
     await expect(page.getByText('Chapitres')).toBeVisible();
     await expect(page.getByText('Réactions')).toBeVisible();
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).toBeVisible();
   });
 
   test('DR-9: signed-in ♥ (chapter like) and ★ (work save) toggle aria-pressed and counts in Réactions', async ({ page }) => {
@@ -295,21 +295,21 @@ test.describe('Lecteur — manga reader', () => {
   // topbar itself, including the back link and "Plein écran" button, stays visible).
   test('« Vue épurée » collapses both asides for a bigger panel, and restores them on a second click', async ({ page }) => {
     await page.goto('/lecteur/lames-de-brume?chapitre=1');
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).toBeVisible();
 
     const studioBtn = page.getByRole('button', { name: 'Vue épurée' });
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
 
     await studioBtn.click();
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).not.toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).not.toBeVisible();
     // Distinct from immersive fullscreen: the topbar chrome stays visible.
     await expect(page.getByRole('link', { name: 'Quitter la lecture', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /plein écran/i })).toBeVisible();
 
     await studioBtn.click();
     await expect(studioBtn).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).toBeVisible();
   });
 
   for (const width of [375, 1280]) {
@@ -319,7 +319,7 @@ test.describe('Lecteur — manga reader', () => {
 
       const quitter = page.getByRole('link', { name: 'Quitter la lecture', exact: true });
       const fullscreenBtn = page.getByRole('button', { name: /plein écran/i });
-      const chapterDropdown = page.getByRole('button', { name: 'Lames de Brume · Ch. 1' });
+      const chapterDropdown = page.getByRole('button', { name: 'Lames de Brume Ch. 1' });
       await expect(quitter).toBeVisible();
       await expect(fullscreenBtn).toBeVisible();
       await expect(chapterDropdown).toBeVisible();
@@ -337,14 +337,9 @@ test.describe('Lecteur — manga reader', () => {
       expect(boxesIntersect(quitterBox!, dropdownBox!)).toBe(false);
       expect(boxesIntersect(fullscreenBox!, dropdownBox!)).toBe(false);
 
-      // Also still true: "Quitter" never sits on top of the persistent site header, and the
-      // header's own sign-in control stays genuinely clickable (actionability fails if covered).
-      const header = page.getByRole('banner');
-      const headerBox = await header.boundingBox();
-      expect(headerBox).not.toBeNull();
-      expect(boxesIntersect(quitterBox!, headerBox!)).toBe(false);
-      await page.getByRole('link', { name: 'Se connecter' }).click();
-      await expect(page).toHaveURL('/connexion');
+      // Redesign: the reader is full-screen, the site header is not drawn there (lib/studio.ts
+      // hidesSiteChrome), so nothing can sit under « Quitter la lecture ».
+      await expect(page.getByRole('banner')).toHaveCount(0);
     });
   }
 });

@@ -85,7 +85,7 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await login(page, A_EMAIL);
     await page.goto(TAB);
     await expect(page.getByRole('heading', { name: 'Qui fait quoi' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Groupe · E2E CS10 · Groupe')).toBeVisible();
+    await expect(page.getByText('Groupe E2E CS10 · Groupe')).toBeVisible();
     await expect(page.getByText("Personne d'autre dans le groupe pour l'instant.", { exact: false })).toBeVisible();
     const me = memberRow(page, 'E2E CS10_A');
     await expect(me.getByText('TOI', { exact: true })).toBeVisible();
@@ -130,7 +130,7 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await page.getByRole('button', { name: 'Fermer', exact: true }).and(page.locator('.ep-btn-primary')).click();
 
     // The modal close refetches — B shows as a display-only invitee row with the craft they join with.
-    await expect(page.getByText('Invitées · 1')).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('Invitées 1')).toBeVisible({ timeout: 8_000 });
     const b = memberRow(page, 'E2E CS10_B');
     await expect(b.getByText('Dessin', { exact: true })).toBeVisible();
     await expect(b.getByText(/^invitation /)).toBeVisible();
@@ -147,7 +147,7 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
   test('CS10-E4: A sees B as an active member (defaults: Dessin, 0 %, écriture + corrections)', async ({ page }) => {
     await login(page, A_EMAIL);
     await page.goto(TAB);
-    await expect(page.getByText('Actifs · 2 membres')).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('Actifs 2 membres')).toBeVisible({ timeout: 8_000 });
     const b = memberRow(page, 'E2E CS10_B');
     await expect(b.getByText('Dessin', { exact: true })).toBeVisible();
     await expect(b.getByText('Écrire, déposer, corriger, valider', { exact: false })).toBeVisible();
@@ -410,7 +410,7 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await confirmBtn.click();
 
     await expect(memberRow(page, 'E2E CS10_B')).toHaveCount(0, { timeout: 8_000 });
-    await expect(page.getByText('Actifs · 1 membre', { exact: true })).toBeVisible();
+    await expect(page.getByText('Actifs 1 membre', { exact: true })).toBeVisible();
     await page.goto(RIGHTS);
     await expect(
       page.getByRole('region', { name: 'Partage des revenus' }).locator('.ep-parts-row').filter({ hasText: 'E2E CS10_A' }).getByText('100 %'),

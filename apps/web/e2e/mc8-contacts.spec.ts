@@ -74,7 +74,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     page,
   }) => {
     await page.getByRole('button', { name: /menu de camille r\./i }).click();
-    const item = page.getByRole('menuitem', { name: /contacts & connexions/i });
+    const item = page.getByRole('menuitem', { name: 'Contacts', exact: true });
     await expect(item).toHaveAttribute('href', '/contacts');
     await item.click();
     await expect(page).toHaveURL('/contacts');
@@ -83,7 +83,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     });
 
     const tabs = page.getByRole('tablist');
-    await expect(tabs.getByRole('tab', { name: 'Contacts · 2' })).toBeVisible();
+    await expect(tabs.getByRole('tab', { name: 'Contacts, 2' })).toBeVisible();
     await expect(tabs.getByRole('tab', { name: /demandes,\s*2 en attente/i })).toBeVisible();
     await expect(tabs.getByRole('tab', { name: 'Suggestions' })).toBeVisible();
 
@@ -174,7 +174,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await noe.getByRole('button', { name: 'Accepter la demande de Noé P.' }).click();
     await expect(noe).not.toBeVisible({ timeout: 10_000 });
     await expect(page.getByRole('tablist').getByRole('tab', { name: /demandes,\s*1 en attente/i })).toBeVisible();
-    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 3' })).toBeVisible();
+    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts, 3' })).toBeVisible();
 
     // Refuser Diego — row disappears silently, badge/count fully clears, "Aucune demande" empty state.
     await diego.getByRole('button', { name: 'Refuser la demande de Diego S.' }).click();
@@ -187,7 +187,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await expect(page.getByRole('heading', { name: 'Contacts & connexions', level: 1 })).toBeVisible({
       timeout: 10_000,
     });
-    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 3' })).toBeVisible();
+    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts, 3' })).toBeVisible();
     await page.getByRole('tab', { name: /demandes/i }).click();
     await expect(page.getByText('Aucune demande')).toBeVisible({ timeout: 10_000 });
     await page.getByRole('tab', { name: /contacts/i }).click();
@@ -210,7 +210,7 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
 
     await gotoContacts(page);
     const panel2 = contactsPanel(page);
-    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 3' })).toBeVisible();
+    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts, 3' })).toBeVisible();
     const noe = rowByName(panel2, 'Noé P.');
     await noe.getByRole('button', { name: 'Actions pour Noé P.' }).click();
     await noe.getByRole('menuitem', { name: 'Retirer de mes contacts' }).click();
@@ -219,13 +219,13 @@ test.describe('MC-8 Contacts & connexions — signed in as the fixture account (
     await confirmGroup.getByRole('button', { name: 'Confirmer' }).click();
 
     await expect(noe).not.toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 2' })).toBeVisible();
+    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts, 2' })).toBeVisible();
 
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Contacts & connexions', level: 1 })).toBeVisible({
       timeout: 10_000,
     });
-    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts · 2' })).toBeVisible();
+    await expect(page.getByRole('tablist').getByRole('tab', { name: 'Contacts, 2' })).toBeVisible();
     await expect(rowByName(contactsPanel(page), 'Noé P.')).toHaveCount(0);
   });
 

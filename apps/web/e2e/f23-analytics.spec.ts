@@ -22,10 +22,11 @@ function collectBeacons(page: Page): Beacon[] {
   return seen;
 }
 
+// `ep-nav-stack` is the back buttons' page stack (lib/nav-history.tsx), written by navigation, not by measurement.
 const storageSnapshot = (page: Page) =>
   page.evaluate(() => ({
     local: Object.keys(localStorage),
-    session: Object.keys(sessionStorage),
+    session: Object.keys(sessionStorage).filter((k) => k !== 'ep-nav-stack'),
     cookies: document.cookie,
   }));
 
@@ -54,6 +55,7 @@ test.describe('F-23 · cookieless audience measurement', () => {
     const beacons = collectBeacons(page);
 
     await page.goto('/catalogue');
+    await expect.poll(() => beacons.length).toBeGreaterThan(0); // the first page's beacon, before leaving it
     const before = await storageSnapshot(page);
     await page.goto('/classement');
     await expect.poll(() => beacons.length).toBeGreaterThan(1);

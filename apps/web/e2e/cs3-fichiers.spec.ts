@@ -99,14 +99,14 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
     await page.goto(`/projet/${slug}?tab=fichiers`);
 
     await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Fichiers · Tout le projet')).toBeVisible(); // no chapter yet
+    await expect(page.getByText('Fichiers Tout le projet')).toBeVisible(); // no chapter yet
     await expect(page.getByRole('combobox', { name: 'Filtrer les fichiers' })).toHaveText(/Filtrer : tout/);
     await expect(page.getByRole('combobox', { name: 'Trier les fichiers' })).toHaveText(/Trier : récent/);
     for (const h of ['Fichier', 'Type', 'Planche', 'Déposé par', 'Quand', 'Poids', 'Action']) {
       await expect(page.getByRole('columnheader', { name: h })).toBeAttached();
     }
     await expect(page.getByText('Version courante 0 fichier')).toBeVisible();
-    await expect(page.getByText('Versions précédentes · 0 fichier')).toBeVisible();
+    await expect(page.getByText('Versions précédentes 0 fichier')).toBeVisible();
     await expect(page.getByText('Aucun fichier dans ce projet.')).toBeVisible();
     await expect(page.getByText('Espace du projet')).toBeVisible();
     await expect(page.getByText('Règles', { exact: true })).toBeVisible();
@@ -172,7 +172,7 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
     const card = assetCard(page, 'avatar-50x50.jpg');
     await expect(card.getByText('v2')).toBeVisible({ timeout: 30_000 });
     await expect(page.locator('[data-asset-card]')).toHaveCount(before);
-    await expect(page.getByText('Versions précédentes · 1 fichier')).toBeVisible();
+    await expect(page.getByText('Versions précédentes 1 fichier')).toBeVisible();
     await expect(page.locator('[data-asset-version]').filter({ hasText: 'avatar-50x50.jpg' }).getByText('v1')).toBeVisible();
 
     await rowAction(page, 'avatar-50x50.jpg', /Historique des versions de avatar-50x50\.jpg/);
@@ -229,7 +229,7 @@ test.describe('CS-3 Fichiers — signed in (e2e-cs12-owner)', () => {
     const chapter = await (await page.request.post(`${API}/projects/${slug}/chapters`, { data: { title: 'La rencontre' } })).json();
     expect((await page.request.post(`${API}/projects/${slug}/pages`, { data: { chapterId: chapter.id } })).ok()).toBe(true);
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    await expect(page.getByText(/Fichiers · Chapitre/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Fichiers Chapitre/)).toBeVisible({ timeout: 10_000 });
 
     // 50 × 50 is not a planche ratio → refused inline, nothing registered.
     let dialog = await importFiles(page, IMAGE_FIXTURE, 'Encrage', { keepOpen: true });

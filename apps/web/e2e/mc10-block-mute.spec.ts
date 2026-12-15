@@ -71,7 +71,7 @@ test.describe('MC-10 — block from profile, neutral doors, unblock', () => {
     await expect(overflow).toBeVisible();
     await overflow.click();
     // P8 redesign: the item names its target (« Bloquer Maya Chen »).
-    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B' }).click();
+    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B', exact: true }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Bloquer E2E MC10_B ?' });
     await expect(dialog).toBeVisible();
@@ -195,7 +195,7 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
       // heading echoes the raw query text, so a page-wide getByText(query) always matches it even
       // when the grid is empty. Assert the grid's own empty state instead.
       await expect(pageB.getByText('Aucune illustration pour le moment.')).toBeVisible({ timeout: 10_000 });
-      await expect(pageB.locator('b', { hasText: 'E2E MC10 Illustration A' })).toHaveCount(0);
+      await expect(pageB.getByRole('link', { name: 'E2E MC10 Illustration A', exact: true })).toHaveCount(0);
 
       // Anonymous viewer: content stays public, only the blocked-pair viewer loses it.
       await pageAnon.goto('/oeuvre/e2e-mc10-oeuvre-a');
@@ -206,7 +206,7 @@ test.describe('MC-10 — round 2: blocker-side state, disclosure, mutual content
       const searchRespAnon = pageAnon.waitForResponse((r) => r.url().includes('/illustrations?') && r.url().includes('q='));
       await searchAnon.fill('E2E MC10 Illustration A');
       await searchRespAnon;
-      await expect(pageAnon.locator('b', { hasText: 'E2E MC10 Illustration A' })).toBeVisible({ timeout: 10_000 });
+      await expect(pageAnon.getByRole('link', { name: 'E2E MC10 Illustration A', exact: true })).toBeVisible({ timeout: 10_000 });
     } finally {
       await ctxB.close();
       await ctxAnon.close();
@@ -327,7 +327,7 @@ test.describe('MC-10 — responsive (375px)', () => {
     await expect(page.getByRole('heading', { name: 'E2E MC10_B' })).toBeVisible({ timeout: 10_000 });
     await page.getByRole('button', { name: "Plus d'actions sur le profil de E2E MC10_B" }).click();
     // P8 redesign: the item names its target (« Bloquer Maya Chen »).
-    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B' }).click();
+    await page.getByRole('menuitem', { name: 'Bloquer E2E MC10_B', exact: true }).click();
 
     const dialog = page.getByRole('dialog', { name: 'Bloquer E2E MC10_B ?' });
     await expect(dialog).toBeVisible();

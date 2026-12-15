@@ -99,7 +99,7 @@ test.describe('CS-1 Nouveau projet — signed in (e2e-cs12-owner)', () => {
     await page.getByRole('button', { name: /Configurer plus tard/ }).click();
     // CS-2: create-immediately opens the new project's workspace; its title shows in the header.
     await expect(page).toHaveURL(/\/projet\//, { timeout: 10_000 });
-    await expect(page.getByText(title)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('banner').getByRole('link', { name: title })).toBeVisible({ timeout: 10_000 });
   });
 
   test('CS1-E4: empty title blocks Continuer with an inline error, stays on step 2', async ({ page }) => {

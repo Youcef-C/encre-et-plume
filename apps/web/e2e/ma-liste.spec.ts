@@ -106,7 +106,7 @@ test.describe('Ma liste & coups de cœur', () => {
 
     await expect(page.getByRole('tab', { name: 'Ma liste 2' })).toBeVisible();
     await expect(page.getByRole('tab', { name: 'Coups de cœur 1' })).toBeVisible();
-    await expect(page.getByText('2 œuvres suivies · 1 coup de cœur')).toBeVisible();
+    await expect(page.getByText('2 œuvres suivies 1 coup de cœur')).toBeVisible();
     await expect(page.getByText('Ch. 1 sur 12')).toBeVisible();
     await expect(page.getByText('Non commencé')).toBeVisible();
 

@@ -145,7 +145,9 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     await page.goto('/oeuvre/lames-de-brume');
     await expect(page.getByRole('heading', { name: 'Lames de Brume' })).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole('button', { name: 'Proposer une collab' }).click();
+    // Redesign P2: « Proposer une collab » lives in the hero's ⋯ menu.
+    await page.getByRole('button', { name: "Plus d'actions sur l'œuvre" }).click();
+    await page.getByRole('menuitem', { name: 'Proposer une collab' }).click();
     const dialog = page.getByRole('dialog', { name: 'Proposer une collab' });
     await expect(dialog).toBeVisible();
 
@@ -175,7 +177,9 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     await page.goto('/illustration/00000000-0000-7000-8000-000000000201');
     await expect(page.getByText('Yuki Moreau', { exact: true }).first()).toBeVisible({ timeout: 10_000 });
 
-    await page.getByRole('button', { name: 'Proposer une collab' }).click();
+    // Redesign: the visitor actions sit in the « Plus d'actions » menu.
+    await page.getByRole('button', { name: "Plus d'actions", exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Proposer une collab' }).click();
     const dialog = page.getByRole('dialog', { name: /Inviter Yuki Moreau/ });
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
