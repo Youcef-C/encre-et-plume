@@ -323,6 +323,20 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('PE-1: editors set their own vitrine', () => {
+    it('the rail is bounded, one entry per work, and skips an erased editor\'s picks', async () => {
+      prisma.editorPick.findMany.mockResolvedValue([
+        { id: 'p1', blurb: 'a', work: { slug: 'quai-nord' } },
+        { id: 'p2', blurb: 'b', work: { slug: 'quai-nord' } },
+        { id: 'p3', blurb: 'c', work: { slug: 'fil-de-sel' } },
+      ]);
+      expect(await service.getEditorPicks()).toEqual([{ id: 'p1', workSlug: 'quai-nord', blurb: 'a' }, { id: 'p3', workSlug: 'fil-de-sel', blurb: 'c' }]);
+      const q = prisma.editorPick.findMany.mock.calls[0][0];
+      expect(q.take).toBeLessThanOrEqual(24);
+      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null } }]);
+    });
+  });
+
   describe('CS-11: promotion is a clause the group grants', () => {
     it('a work whose group withdrew « Extraits pour la promotion » is neither a staff pick nor « En vogue »', async () => {
       await service.getEditorPicks();
@@ -344,9 +358,10 @@ describe('CatalogService', () => {
       const result = await service.getEditorPicks();
 
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
-        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') } },
-        orderBy: { order: 'asc' },
-        include: { work: true },
+        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null } }] },
+        orderBy: [{ order: 'asc' }, { id: 'desc' }],
+        take: 24,
+        select: { id: true, blurb: true, work: { select: { slug: true } } },
       });
       expect(result).toEqual([{ id: 'ep1', workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire' }]);
     });

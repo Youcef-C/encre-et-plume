@@ -170,6 +170,7 @@ model Account {
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
@@ -1326,8 +1327,11 @@ model EditorPick {
   blurb     String // "« Encre Blanche » repéré par une maison partenaire"
   order     Int      @default(0)
   createdAt DateTime @default(now())
+  editorId  String?  @db.Uuid // PE-1: the editor whose vitrine this slot is (order 0..2); null = a platform pick
+  editor    Account? @relation("EditorVitrine", fields: [editorId], references: [id], onDelete: Cascade)
 
   @@index([order])
+  @@index([editorId, order])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.

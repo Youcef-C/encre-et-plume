@@ -1,0 +1,122 @@
+'use client';
+
+// P22 « Modifier la vitrine », the edit the redesign's menu opens (« Remplacer un emplacement », « Retirer de la
+// vitrine »). Not drawn as a dialog: the redesign's dialog shell (modalShell) with the menu's three slots. A slot is
+// replaced from a catalogue search (series formats); « Enregistrer » sends the complete set (PUT /editeur/vitrine).
+import { useEffect, useId, useRef, useState } from 'react';
+import { EDITOR_VITRINE_SLOTS, type CatalogWorkCard, type EditorVitrineResponse, type EditorVitrineSlot } from '@encre-et-plume/shared';
+import * as api from '../../lib/api';
+import { apiErrorMessage } from '../../lib/apiError';
+import { EMPTY_FILTERS, filtersToQuery } from '../../lib/catalog';
+import { useScrollLock } from '../../lib/useScrollLock';
+import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle, sectionLabel } from '../appels/modalShell';
+
+const ORDINALS = ['1ᵉʳ', '2ᵉ', '3ᵉ'];
+const RESULTS = 5;
+
+export default function VitrineModal({ initial, onClose, onSaved }: { initial: EditorVitrineSlot[]; onClose: () => void; onSaved: (r: EditorVitrineResponse) => void }) {
+  useScrollLock();
+  const id = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const [slots, setSlots] = useState<(EditorVitrineSlot | null)[]>(Array.from({ length: EDITOR_VITRINE_SLOTS }, (_, i) => initial[i] ?? null));
+  const [picking, setPicking] = useState<number | null>(null);
+  const [q, setQ] = useState('');
+  const [results, setResults] = useState<CatalogWorkCard[]>([]);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => dialogRef.current?.focus(), []);
+  // Debounced search: series formats only, like the hub's « À repérer » list.
+  useEffect(() => {
+    if (picking === null || !q.trim()) return setResults([]);
+    let live = true;
+    const t = setTimeout(() => {
+      api
+        .getCatalog(filtersToQuery({ ...EMPTY_FILTERS, q: q.trim(), format: ['Manga', 'One-shot', 'Roman'] }))
+        .then((r) => live && setResults(r.items))
+        .catch(() => live && setResults([]));
+    }, 250);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [q, picking]);
+
+  const placed = new Set(slots.filter((s): s is EditorVitrineSlot => !!s).map((s) => s.workId));
+  const place = (w: CatalogWorkCard) => {
+    setSlots((cur) => cur.map((s, i) => (i === picking ? { workId: w.id, slug: w.slug, title: w.title, cover: w.cover } : s)));
+    setPicking(null);
+    setQ('');
+  };
+
+  async function save() {
+    setPending(true);
+    setError(null);
+    try {
+      onSaved(await api.setMyVitrine(slots.filter((s): s is EditorVitrineSlot => !!s).map((s) => s.workId)));
+    } catch (e) {
+      setError(apiErrorMessage(e, 'La vitrine n’a pas été enregistrée. Réessayez.'));
+      setPending(false);
+    }
+  }
+
+  return (
+    <div onClick={onClose} style={overlayStyle}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-t`}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => (e.key === 'Escape' ? onClose() : focusTrap(e, dialogRef))}
+        style={panelStyle(420)}
+      >
+        <ModalHeader id={`${id}-t`} title="Modifier la vitrine" onClose={onClose} />
+        <div style={bodyStyle}>
+          <span style={sectionLabel}>Trois emplacements</span>
+          <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 0 }}>
+            {slots.map((s, i) => (
+              <li key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '8px 0', borderBottom: '1px solid var(--line)' }}>
+                <span style={{ fontSize: 11, color: 'var(--muted2)', minWidth: 24 }}>{ORDINALS[i]}</span>
+                <span style={{ fontSize: 13, flex: '1 1 140px', minWidth: 0, overflowWrap: 'anywhere', color: s ? 'var(--ink)' : 'var(--muted2)', fontWeight: s ? 700 : 400 }}>
+                  {s ? s.title : 'Emplacement libre'}
+                </span>
+                <button type="button" className="ep-btn-compact ep-btn-compact--secondary" style={{ minHeight: 36 }} aria-label={`Remplacer le ${ORDINALS[i]} emplacement`} aria-expanded={picking === i} onClick={() => { setPicking(picking === i ? null : i); setQ(''); }}>
+                  Remplacer
+                </button>
+                {s && (
+                  <button type="button" className="ep-btn-danger-outline" style={{ fontSize: 12, padding: '6px 10px', minHeight: 36 }} aria-label={`Retirer ${s.title} de la vitrine`} onClick={() => setSlots((cur) => cur.map((x, j) => (j === i ? null : x)))}>
+                    Retirer
+                  </button>
+                )}
+                {picking === i && (
+                  <div style={{ flex: '1 1 100%', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <label htmlFor={`${id}-q`} style={sectionLabel}>Chercher une série</label>
+                    <input id={`${id}-q`} className="ep-input" autoFocus value={q} onChange={(e) => setQ(e.target.value)} style={{ padding: '8px 10px' }} />
+                    {results
+                      .filter((w) => !placed.has(w.id))
+                      .slice(0, RESULTS)
+                      .map((w) => (
+                        <button key={w.id} type="button" className="ep-menu-item" aria-label={`Placer ${w.title}`} onClick={() => place(w)} style={{ padding: '8px 10px', fontSize: 13, textAlign: 'left', minHeight: 36 }}>
+                          {w.title}
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+          <p style={{ margin: 0, fontSize: 11, color: 'var(--muted)', lineHeight: 1.45 }}>La vitrine apparaît dans le rail du catalogue.</p>
+        </div>
+        <div style={footerStyle}>
+          {error && <p role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>{error}</p>}
+          <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
+          <button type="button" onClick={() => void save()} disabled={pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
+            {pending ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

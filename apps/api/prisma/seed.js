@@ -823,7 +823,7 @@ async function main() {
     const work = await prisma.work.findUnique({ where: { slug: p.workSlug } });
     if (!work) continue;
     // Clear + recreate so reseeding doesn't accumulate duplicate picks for the same work.
-    await prisma.editorPick.deleteMany({ where: { workId: work.id } });
+    await prisma.editorPick.deleteMany({ where: { workId: work.id, editorId: null } }); // platform picks only: an editor's vitrine is theirs
     await prisma.editorPick.create({ data: { workId: work.id, blurb: p.blurb, order: p.order } });
   }
 
@@ -1852,6 +1852,15 @@ async function seedEditorAccounts() {
   // creators gain readers 40 and 5 days ago so « abonnés » and « croissance » read like a real month.
   const tsubaki = await prisma.account.findUnique({ where: { email: 'maison.tsubaki@seed.encre-et-plume.local' }, select: { id: true } });
   if (tsubaki) await prisma.profile.upsert({ where: { accountId: tsubaki.id }, create: { accountId: tsubaki.id, tags: ['Seinen', 'Josei', 'Fantastique'] }, update: { tags: ['Seinen', 'Josei', 'Fantastique'] } });
+  // PE-1 « Votre vitrine »: the house's three slots in the « Sélection éditeur » rail, in its editorial line.
+  if (tsubaki) {
+    await prisma.editorPick.deleteMany({ where: { editorId: tsubaki.id } });
+    const vitrine = [['lames-de-brume', 'Lames de Brume'], ['spectres-davril', "Spectres d'Avril"], ['encre-blanche', 'Encre Blanche']];
+    for (const [order, [slug, title]] of vitrine.entries()) {
+      const w = await prisma.work.findUnique({ where: { slug }, select: { id: true } });
+      if (w) await prisma.editorPick.create({ data: { editorId: tsubaki.id, workId: w.id, order, blurb: `« ${title} » repéré par Maison Tsubaki` } });
+    }
+  }
   // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one draft in preparation.
   if (tsubaki) {
     const brief = { contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'court'], genres: ['Seinen'], level: 'ouvert', participation: 'solo', winnerCount: 3, judgingCriteria: ['Narration', 'Dessin', 'Originalité'], scoreScale: 10 };

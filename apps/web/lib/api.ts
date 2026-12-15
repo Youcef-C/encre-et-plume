@@ -471,6 +471,11 @@ export const getActiveContest = (): Promise<ActiveContest | null> =>
 export const getCatalogEditorPick = (): Promise<EditorPickItem[]> =>
   request<EditorPickItem[]>('/catalog/editor-pick');
 
+/** PE-1 / P22 « Votre vitrine »: the verified editor's own slots, and the complete new set (in order). */
+export const getMyVitrine = (): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> => request('/editeur/vitrine');
+export const setMyVitrine = (workIds: string[]): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> =>
+  request('/editeur/vitrine', { method: 'PUT', body: JSON.stringify({ workIds }) });
+
 // ─── Work page "Œuvre" (DR-3) ─────────────────────────────────────────────────
 import type { WorkDetail, WorkChaptersResponse, PlancheDto } from '@encre-et-plume/shared';
 
