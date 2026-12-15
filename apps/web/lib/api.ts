@@ -1412,6 +1412,9 @@ export const createSupportTicket = (
 // ─── CS-10 · "Gérer le groupe" — roles, permissions, revenue split ────────────
 import type {
   GroupMembersResponse,
+  GroupProposalLocationResponse,
+  ProposalAnswer,
+  SplitHistoryResponse,
   UpdateGroupMemberRequest,
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
@@ -1451,6 +1454,21 @@ export const updateRevenueSplit = (
     method: 'PATCH',
     body: JSON.stringify(body),
   });
+
+// CS-10: accept or refuse a pending proposal (a split, a leader's demotion or removal).
+export const answerGroupProposal = (slug: string, proposalId: string, action: ProposalAnswer): Promise<GroupMembersResponse> =>
+  request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/proposals/${encodeURIComponent(proposalId)}/consent`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+
+// CS-10 « Historique des parts »: the append-only split versions, newest first.
+export const getSplitHistory = (slug: string, before?: number): Promise<SplitHistoryResponse> =>
+  request<SplitHistoryResponse>(`/projects/${encodeURIComponent(slug)}/revenue-split/history${before ? `?before=${before}` : ''}`);
+
+// CS-10: where a consent request notification opens.
+export const getGroupProposalLocation = (id: string): Promise<GroupProposalLocationResponse> =>
+  request<GroupProposalLocationResponse>(`/group-proposals/${encodeURIComponent(id)}/location`);
 
 // ─── CS-7 · chapters ("Espace projet" → Chapitres tab) ───────────────────────
 import type {

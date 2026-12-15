@@ -21,7 +21,7 @@ import type {
 } from '@encre-et-plume/shared';
 import { GROUP_ROLE_LABELS, RIGHTS_CLAUSE_LABEL, RIGHTS_OWNERSHIP_LABEL } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { getGroupMembers, getPresence, getRelay, revokeGroupMember, updateGroupMember } from '../../lib/api';
+import { answerGroupProposal, getGroupMembers, getPresence, getRelay, revokeGroupMember, updateGroupMember } from '../../lib/api';
 import Parts from '../Parts';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import InviteModal from '../collab/InviteModal';
@@ -31,6 +31,7 @@ import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
 import {
   MemberAvatar,
+  PendingProposal,
   ROLE_CHOICES,
   canLine,
   craftLabel,
@@ -127,6 +128,15 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       const delta = a.share ? ` : ${a.share.from} % → ${a.share.to} %` : '';
       return target ? `${actor} a changé la part de ${target}${delta}` : `${actor} a changé sa part${delta}`;
     }
+    // CS-10: a change that waits for consent, and each answer.
+    case 'proposal_made': {
+      const p = a.proposal;
+      if (p?.kind === 'split') return `${actor} propose ${(p.changes ?? []).map((c) => `${firstName(c.name)} à ${c.to ?? 0} %`).join(', ')}`;
+      if (p?.kind === 'revoke') return `${actor} propose de retirer ${target ?? 'quelqu’un'} du projet`;
+      return `${actor} propose de passer ${target ?? 'quelqu’un'} en ${p?.toGroupRole ? GROUP_ROLE_LABELS[p.toGroupRole].toLowerCase() : 'membre'}`;
+    }
+    case 'proposal_answered':
+      return `${actor} a ${a.proposal?.decision === 'refuse' ? 'refusé' : 'approuvé'} la proposition${target ? ` ${ofName(target)}` : ''}`;
   }
 }
 
@@ -254,10 +264,15 @@ export default function GroupeTab() {
   const canManage = group.viewer.canManage;
   const inSplit = group.members.filter((m) => m.sharePct > 0);
   const self = group.members.find((m) => m.accountId === selfId) ?? null;
-  // Consent (server-enforced): a leader / co-leader is never removed by someone else; the owner never.
-  // Leaving yourself is « Quitter le projet » in your own ⋯ menu.
-  const canRemove = (m: GroupMemberDto) => canManage && !m.isOwner && !isLead(m);
+  // Consent (server-enforced): removing or demoting a leader / co-leader is a PROPOSAL that waits for them or every
+  // other leader; a leader's status is a leader's call; the owner is never removed. Leaving yourself is « Quitter le
+  // projet » in your own ⋯ menu.
+  const touchesLead = (m: GroupMemberDto) => m.groupRole !== 'leader' || group.viewer.isLeader;
+  const canRemove = (m: GroupMemberDto) => canManage && !m.isOwner && m.accountId !== selfId && touchesLead(m);
+  const canDemote = (m: GroupMemberDto) => canManage && !m.isOwner && m.accountId !== selfId && isLead(m) && touchesLead(m);
   const leavingSelf = confirmRevoke?.accountId === selfId;
+  const proposingRemoval = !!confirmRevoke && !leavingSelf && isLead(confirmRevoke);
+  const leadershipProposals = (group.proposals ?? []).filter((p) => p.kind !== 'split');
 
   return (
     <div className="ep-groupe">
@@ -462,6 +477,15 @@ export default function GroupeTab() {
             </div>
           </div>
 
+          {leadershipProposals.map((p) => (
+            <PendingProposal
+              key={p.id}
+              p={p}
+              busy={busyId === p.id}
+              onAnswer={(action) => void mutate(p.id, () => answerGroupProposal(slug, p.id, action))}
+            />
+          ))}
+
           <div className="ep-groupe-card ep-groupe-activity">
             <div className="ep-groupe-aside-title">Activité du groupe</div>
             {activity.length === 0 ? (
@@ -521,7 +545,7 @@ export default function GroupeTab() {
                   setMenu(null);
                 }}
               >
-                Retirer du projet
+                {isLead(menu.member) ? 'Proposer de retirer du projet' : 'Retirer du projet'}
               </MenuRow>
             )}
           </div>
@@ -545,6 +569,12 @@ export default function GroupeTab() {
             {group.viewer.isLeader && menu.member.groupRole === 'coleader' && (
               <MenuRow sep onClick={() => patch(menu.member, { groupRole: 'leader' })}>
                 Nommer responsable de groupe
+              </MenuRow>
+            )}
+            {/* Someone else's demotion waits for their consent or every other leader's (server-enforced). */}
+            {canDemote(menu.member) && (
+              <MenuRow sep onClick={() => patch(menu.member, { groupRole: 'member' })}>
+                Proposer de passer en membre
               </MenuRow>
             )}
             {/* Stepping down is the leader's own call (consent rule) — only on their own row. */}
@@ -583,18 +613,26 @@ export default function GroupeTab() {
 
       {confirmRevoke && (
         <ConfirmDialog
-          title={leavingSelf ? 'Quitter le projet ?' : `Retirer ${confirmRevoke.name} du projet ?`}
+          title={
+            leavingSelf
+              ? 'Quitter le projet ?'
+              : proposingRemoval
+                ? `Proposer de retirer ${confirmRevoke.name} du projet ?`
+                : `Retirer ${confirmRevoke.name} du projet ?`
+          }
           message={
             // Credits and earned revenue are never taken back (CLAUDE.md: a membership change affects the
             // future only; WorkCreator is retired, not deleted). Only access and the future share go.
-            (leavingSelf
-              ? `Vous perdrez l'accès au projet. Votre crédit sur l'œuvre et les revenus déjà gagnés restent à votre nom.`
-              : `Cette personne perdra l'accès au projet. Son crédit sur l'œuvre et les revenus déjà gagnés restent à son nom.`) +
+            (proposingRemoval
+              ? `Rien ne change tant que ${confirmRevoke.name}, ou chacun des autres responsables, ne l’a pas accepté. Son crédit sur l'œuvre et les revenus déjà gagnés restent à son nom.`
+              : leavingSelf
+                ? `Vous perdrez l'accès au projet. Votre crédit sur l'œuvre et les revenus déjà gagnés restent à votre nom.`
+                : `Cette personne perdra l'accès au projet. Son crédit sur l'œuvre et les revenus déjà gagnés restent à son nom.`) +
             (confirmRevoke.sharePct > 0
               ? ` ${leavingSelf ? 'Votre' : 'Sa'} part de ${confirmRevoke.sharePct} % revient à la fondation pour la suite.`
               : '')
           }
-          confirmLabel={leavingSelf ? 'Quitter' : 'Retirer'}
+          confirmLabel={leavingSelf ? 'Quitter' : proposingRemoval ? 'Proposer' : 'Retirer'}
           cancelLabel="Annuler"
           onConfirm={() => {
             const m = confirmRevoke;

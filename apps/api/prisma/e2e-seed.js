@@ -684,6 +684,8 @@ async function main() {
     });
     // B/C may have joined/been revoked in a previous local run — start each run with both absent.
     await prisma.workCreator.deleteMany({ where: { workId: work.id, accountId: { in: [b, c] } } });
+    // CS-10 proposals: every run starts with none (they count toward the per-person rate limit).
+    await prisma.groupProposal.deleteMany({ where: { workId: work.id } });
     await prisma.invitation.deleteMany({ where: { fromUserId: { in: [a, b] }, toUserId: { in: [b, c] } } });
     // Dedicated fixture accounts (no other spec references them) — safe to clear ALL their
     // project-activity / invitation notifications between runs.

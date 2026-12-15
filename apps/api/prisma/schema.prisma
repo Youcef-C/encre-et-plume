@@ -218,6 +218,9 @@ model Account {
   relayReceived              RelayEvent[]                @relation("RelayTo")
   groupEventsActed           GroupEvent[]                @relation("GroupEventActor")
   groupEventsAbout           GroupEvent[]                @relation("GroupEventSubject")
+  groupProposalsMade         GroupProposal[]             @relation("GroupProposalProposer") // CS-10
+  groupProposalsAbout        GroupProposal[]             @relation("GroupProposalSubject") // CS-10
+  groupProposalConsents      GroupProposalConsent[] // CS-10
   roleChangesAbout           RoleChangeAudit[]           @relation("RoleAuditUser") // AD-1
   roleChangesMade            RoleChangeAudit[]           @relation("RoleAuditActor") // AD-1
   reportsMade                Report[]                    @relation("ReportsMade") // PUB-6
@@ -420,6 +423,7 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  groupProposals      GroupProposal[] // CS-10
   // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
   // active list and every lookup; restorable by a leader until the grace window ends, then the
   // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
@@ -736,6 +740,7 @@ model Work {
   creators       WorkCreator[]
   planches       Planche[]
   groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
+  groupProposals GroupProposal[] // CS-10: split / leadership proposals, keyed on the work like the history
   rightsAgreements RightsAgreement[] // CS-11: the group's rights base, keyed on the work like the group history
   contracts      ContractProposal[] // CS-11: publisher contracts that bind this title
   fundingGoals   FundingGoal[]
@@ -1884,6 +1889,53 @@ model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its 
   @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
+}
+
+// CS-10 « nothing consequential is unilateral »: a change that takes from someone waits for their consent.
+//  - split: a new revenue split; applies once every member whose share it REDUCES accepted (at once when it reduces
+//    nobody but the proposer), any refusal closes it; applying appends a RevenueSplit version (`appliedVersion`).
+//  - demote / revoke: a leader or co-leader, with their own consent OR every other leader's.
+// `expiresAt` is set only when it waited for consent; a pending row past it reads as expired. Never deleted.
+// + partial unique indexes (migration SQL): one pending split per work, one pending leadership proposal per subject.
+model GroupProposal {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  projectId      String?                @db.Uuid
+  project        Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId         String                 @db.Uuid // the durable key, like GroupEvent (CS-16: outlives a project purge)
+  work           Work                   @relation(fields: [workId], references: [id], onDelete: Cascade)
+  kind           String // 'split' | 'demote' | 'revoke' (CHECK in SQL)
+  proposerId     String?                @db.Uuid
+  proposer       Account?               @relation("GroupProposalProposer", fields: [proposerId], references: [id], onDelete: SetNull)
+  subjectId      String?                @db.Uuid // demote / revoke: the leader concerned
+  subject        Account?               @relation("GroupProposalSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  toGroupRole    String? // demote: 'coleader' | 'member'
+  before         Json? // split: the split in force when proposed, [{ accountId, pct }] over the current members
+  shares         Json? // split: the proposed split, same shape
+  baseVersion    Int? // split: the RevenueSplit version in force when proposed
+  appliedVersion Int? // split: the version it became
+  status         String                 @default("pending") // pending | applied | refused | expired | cancelled
+  createdAt      DateTime               @default(now())
+  expiresAt      DateTime? // null = applied at once (it needed nobody's consent)
+  decidedAt      DateTime?
+  consents       GroupProposalConsent[]
+
+  @@index([workId, createdAt])
+  @@index([projectId])
+  @@index([proposerId])
+  @@index([subjectId])
+}
+
+model GroupProposalConsent {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  proposalId String        @db.Uuid
+  proposal   GroupProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  accountId  String        @db.Uuid
+  account    Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision   String // 'accept' | 'refuse' (CHECK in SQL)
+  createdAt  DateTime      @default(now())
+
+  @@unique([proposalId, accountId])
+  @@index([accountId])
 }
 
 // ── MR-1: support tiers, subscriptions, the payments seam, the earnings ledger ──

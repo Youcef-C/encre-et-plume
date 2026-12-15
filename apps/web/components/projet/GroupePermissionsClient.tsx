@@ -2,22 +2,22 @@
 
 // Studio · Groupe › Rôles & droits — redesign 5D « Ce que chacun peut » (/projet/[slug]/groupe). The
 // Studio layout draws the bar + tab row (Groupe active); this renders below it: the rights matrix,
-// then the members × part table (« Modifier » → edit the split, « Enregistrer » saves it), then CS-11's
-// « Droits & licence » (own data and save: see DroitsLicence).
+// then the members × part table (« Modifier » → edit the split, « Enregistrer » PROPOSES it), then CS-11's
+// « Droits & licence » (own data and save: see DroitsLicence). The aside: « Modification en attente » (a
+// split that takes from someone waits for their consent, CS-10) and « Historique des parts ».
 //
 // The matrix shows the rights the SERVER enforces (CS-10), mapped onto the redesign's columns — see
 // RIGHTS below. Rows the redesign draws without a server gate (« Poser les bulles », « Publier un
-// chapitre ») are left out; « Revenus du projet », « Modification en attente » and « Historique des
-// parts » have no data source (MR-* not built, no split proposals, no split history) and are omitted.
+// chapitre ») are left out; « Revenus du projet » is MR-5's page, not drawn from here.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import type { ApiError, GroupMemberDto, GroupMembersResponse } from '@encre-et-plume/shared';
+import type { ApiError, GroupMemberDto, GroupMembersResponse, ProposalAnswer } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { getGroupMembers, updateRevenueSplit } from '../../lib/api';
+import { answerGroupProposal, getGroupMembers, updateRevenueSplit } from '../../lib/api';
 import ContextMenu, { MenuHead, MenuRow, type MenuPoint } from '../studio/ContextMenu';
 import { useStudioProject } from '../studio/StudioProject';
-import { MemberAvatar, roleLines } from '../studio/groupe-shared';
+import { MemberAvatar, PendingProposal, SplitHistory, roleLines } from '../studio/groupe-shared';
 import DroitsLicence from './DroitsLicence';
 import '../studio/groupe.css';
 
@@ -61,7 +61,7 @@ const RIGHTS: { group: string; rows: { label: string; sub?: string; cells: Cell[
       { label: 'Inviter ou retirer un membre', cells: LEAD_ONLY },
       // Écriture edits the sheet; visibility is a leadership decision (projects.service updateInfo).
       { label: 'Modifier la fiche publique', sub: 'Visibilité : direction du groupe seulement', cells: ['A', 'C', 'C', 'C', '-'] },
-      { label: 'Modifier le partage des revenus', sub: 'Personne ne peut réduire la part d’autrui', cells: LEAD_ONLY },
+      { label: 'Modifier le partage des revenus', sub: 'Toute modification demande l’accord de la personne concernée', cells: LEAD_ONLY },
     ],
   },
 ];
@@ -104,6 +104,9 @@ export default function GroupePermissionsClient() {
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [answering, setAnswering] = useState(false);
+  const [historyKey, setHistoryKey] = useState(0);
   const [menu, setMenu] = useState<{ member: GroupMemberDto; at: MenuPoint } | null>(null);
   const inputs = useRef<Record<string, HTMLInputElement | null>>({});
   const focusId = useRef<string | null>(null);
@@ -122,10 +125,14 @@ export default function GroupePermissionsClient() {
     };
   }, [slug, reloadKey]);
 
-  // « Part des revenus N % › » from the Groupe tab lands on #parts — scroll there once it renders.
+  // « Part des revenus N % › » from the Groupe tab lands on #parts — scroll there once it renders. A consent
+  // request (CS-10 notification) lands there too: when the pending split asks this viewer, show that card first
+  // (below the table on a narrow screen).
+  const asksMe = !!group?.proposals?.some((p) => p.kind === 'split' && p.viewerCanAnswer);
   useEffect(() => {
-    if (group && window.location.hash === '#parts') document.getElementById('parts')?.scrollIntoView();
-  }, [group]);
+    if (!group || window.location.hash !== '#parts') return;
+    document.getElementById(asksMe ? 'modification-en-attente' : 'parts')?.scrollIntoView();
+  }, [group, asksMe]);
 
   useEffect(() => {
     if (editing && focusId.current) inputs.current[focusId.current]?.focus();
@@ -159,15 +166,16 @@ export default function GroupePermissionsClient() {
   const pctOf = (m: GroupMemberDto) => (editing ? clampPct(draft[m.id] ?? '') : m.sharePct);
   const total = group.members.reduce((sum, m) => sum + pctOf(m), 0);
   const dirty = editing && group.members.some((m) => pctOf(m) !== m.sharePct);
-  // Mirrors the server's consent rule: give from your own share, never take from someone else's.
-  const takesFromOther = editing && group.members.some((m) => m.accountId !== selfId && pctOf(m) < m.sharePct);
-  const problem = !editing
-    ? null
-    : total !== 100
-      ? 'Le total des parts doit faire 100 %.'
-      : takesFromOther
-        ? 'Seule la personne concernée peut réduire sa part.'
-        : null;
+  const problem = editing && total !== 100 ? 'Le total des parts doit faire 100 %.' : null;
+  // The server's consent rule, said before saving: taking from someone becomes a proposal that waits for them.
+  const reduced = editing ? group.members.filter((m) => m.accountId !== selfId && pctOf(m) < m.sharePct).map((m) => m.name) : [];
+  const consentHint =
+    reduced.length === 0
+      ? null
+      : reduced.length === 1
+        ? `Réduire la part de ${reduced[0]} demande son accord : la modification attendra sa réponse.`
+        : `Réduire la part de ${reduced.join(', ')} demande leur accord : la modification attendra leurs réponses.`;
+  const pendingSplits = (group.proposals ?? []).filter((p) => p.kind === 'split');
 
   const startEdit = (m: GroupMemberDto) => {
     focusId.current = m.id;
@@ -183,13 +191,34 @@ export default function GroupePermissionsClient() {
   const save = async () => {
     setSaving(true);
     setError(null);
+    setNotice(null);
     try {
-      setGroup(await updateRevenueSplit(slug, { shares: group.members.map((m) => ({ memberId: m.id, pct: pctOf(m) })) }));
+      const next = await updateRevenueSplit(slug, { shares: group.members.map((m) => ({ memberId: m.id, pct: pctOf(m) })) });
+      setGroup(next);
       setEditing(false);
+      setHistoryKey((k) => k + 1);
+      if (consentHint && (next.proposals ?? []).some((p) => p.kind === 'split')) {
+        setNotice('Proposition envoyée : elle s’appliquera quand les personnes concernées l’auront acceptée.');
+      }
     } catch (err) {
       setError((err as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const answer = async (proposalId: string, action: ProposalAnswer) => {
+    setAnswering(true);
+    setError(null);
+    setNotice(null);
+    try {
+      setGroup(await answerGroupProposal(slug, proposalId, action));
+      setHistoryKey((k) => k + 1);
+    } catch (err) {
+      setError((err as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.');
+      setReloadKey((k) => k + 1); // a proposal closed meanwhile: show the group as it is now
+    } finally {
+      setAnswering(false);
     }
   };
 
@@ -282,6 +311,16 @@ export default function GroupePermissionsClient() {
             {(error || problem) && (
               <p role="alert" className="ep-groupe-error">
                 {error ?? problem}
+              </p>
+            )}
+            {!error && !problem && consentHint && (
+              <p className="ep-groupe-error" style={{ color: 'var(--muted)' }}>
+                {consentHint}
+              </p>
+            )}
+            {notice && (
+              <p role="status" className="ep-groupe-error" style={{ color: 'var(--ink)' }}>
+                {notice}
               </p>
             )}
             {group.members.map((m, i) => {
@@ -385,13 +424,20 @@ export default function GroupePermissionsClient() {
               </span>
             </div>
             <div style={{ padding: '13px 18px', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.5 }}>
-              Seule la personne concernée peut réduire sa part : on ne peut donner que sur la sienne. Un membre retiré du
-              projet rend sa part à la fondation.
+              Réduire la part de quelqu&apos;un demande son accord ; donner sur la sienne s&apos;applique tout de suite. Un
+              membre retiré garde sa part sur ce qui a déjà été gagné, la suite revient à la fondation.
             </div>
           </section>
 
           <DroitsLicence slug={slug} />
         </div>
+
+        <aside className="ep-groupe-aside" style={{ '--groupe-aside': '274px' } as React.CSSProperties}>
+          {pendingSplits.map((p) => (
+            <PendingProposal key={p.id} id="modification-en-attente" p={p} busy={answering} onAnswer={(a) => void answer(p.id, a)} />
+          ))}
+          <SplitHistory slug={slug} reloadKey={historyKey} />
+        </aside>
       </div>
 
       {menu && menu.member.slug && (
