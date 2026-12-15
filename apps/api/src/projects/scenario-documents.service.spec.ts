@@ -1203,6 +1203,37 @@ describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
     ]);
   });
 
+  // Freshness: every open editor's edits land as ScenarioUpdate rows the moment they are relayed, while the
+  // contentJson projection follows the ~5 s autosave. The cut reads the merged CRDT state.
+  it('reads the live CRDT state (stored state + pending updates), not the autosave projection', async () => {
+    const yBlock = (text: string) => {
+      const t = new Y.XmlText();
+      t.insert(0, text);
+      const para = new Y.XmlElement('paragraph');
+      para.insert(0, [t]);
+      const desc = new Y.XmlElement('caseDescription');
+      desc.insert(0, [para]);
+      const b = new Y.XmlElement('caseBlock');
+      b.insert(0, [desc]);
+      return b;
+    };
+    const ydoc = new Y.Doc();
+    const frag = ydoc.getXmlFragment('default');
+    frag.insert(0, [yBlock('Le quai, au matin.')]);
+    const stored = Y.encodeStateAsUpdate(ydoc);
+    const before = Y.encodeStateVector(ydoc);
+    frag.insert(1, [yBlock('Kenji arrive.')]); // typed a second ago: relayed, not autosaved yet
+    const pending = Y.encodeStateAsUpdate(ydoc, before);
+
+    const prisma = build({ type: 'doc', content: [block(1, 'Le quai, au matin.')] }); // the stale projection
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-ch', contentJson: { type: 'doc', content: [block(1, 'Le quai, au matin.')] }, ydocState: Buffer.from(stored) });
+    prisma.scenarioUpdate.findMany.mockResolvedValue([{ update: Buffer.from(pending) }]);
+    const { service } = makeService(prisma);
+    expect((await service.proposeDecoupage('acc-me', 'chap-2')).blocks).toEqual(['Le quai, au matin.', 'Kenji arrive.']);
+    expect(prisma.scenarioUpdate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { documentId: 'doc-ch' } }));
+    expect(prisma.scenarioUpdate.deleteMany).not.toHaveBeenCalled(); // read-only: compaction stays the editors' job
+  });
+
   it('is an « Écriture » write (403), and an empty scenario is refused (400)', async () => {
     await expect(makeService(build()).service.applyDecoupage('acc-reader', 'chap-2')).rejects.toBeInstanceOf(ForbiddenException);
     const prisma = build({ type: 'doc', content: [block(1, '')] });

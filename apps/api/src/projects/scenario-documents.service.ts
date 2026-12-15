@@ -24,6 +24,7 @@ import { AssetsService } from './assets.service';
 import { EditorGateway } from './editor.gateway';
 import { decodeAnchorBytes, toCommentDto, type CommentRow } from './comment-mapper';
 import { compactDocument } from './scenario-compaction';
+import * as Y from 'yjs';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, hasGroupPermission } from './members.service';
 
@@ -96,6 +97,13 @@ function blockText(node: unknown): string {
   const n = node as { type?: string; text?: string; content?: unknown[] };
   if (typeof n?.text === 'string') return n.text;
   return Array.isArray(n?.content) ? n.content.map(blockText).join(n.type === 'paragraph' ? '' : ' ') : '';
+}
+
+/** The same, read from the live CRDT (y-prosemirror: an XmlElement per node, XmlText for inline runs). */
+function yBlockText(node: unknown): string {
+  if (node instanceof Y.XmlText) return (node.toDelta() as { insert?: unknown }[]).map((d) => (typeof d.insert === 'string' ? d.insert : '')).join('');
+  if (node instanceof Y.XmlElement) return node.toArray().map(yBlockText).join(node.nodeName === 'paragraph' ? '' : ' ');
+  return '';
 }
 
 const EXCERPT_MAX = 90;
@@ -220,16 +228,37 @@ export class ScenarioDocumentsService {
   // « lit la prose du chapitre et propose une planche par bloc »: a block is one caseBlock of the stored
   // chapter scenario. Read from the last autosave; the live CRDT state never reaches the API.
 
-  /** The non-empty blocks of the chapter scenario, as excerpts. Never creates the scenario. */
+  /** The non-empty blocks of the chapter scenario, as excerpts. Never creates the scenario.
+   *
+   *  Freshness: every open editor's edits are stored as `ScenarioUpdate` rows the moment the gateway
+   *  relays them, while `contentJson` only follows the ~5 s autosave. So the blocks come from the merged
+   *  CRDT (stored state + pending rows), read-only (folding them in stays the editors' and the queue's
+   *  job); the projection is the fallback for a document no editor has opened yet (empty CRDT). */
   private async chapterBlocks(chapterId: string): Promise<string[]> {
     const asset = await this.findChapterScenario(chapterId);
-    const doc = asset ? await this.prisma.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { contentJson: true } }) : null;
-    const content = (doc?.contentJson as { content?: unknown[] } | null)?.content;
-    if (!Array.isArray(content)) return [];
-    return content
-      .filter((b) => (b as { type?: string })?.type === 'caseBlock')
-      .map((b) => excerpt(blockText(b)))
-      .filter(Boolean);
+    const doc = asset
+      ? await this.prisma.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { id: true, contentJson: true, ydocState: true } })
+      : null;
+    if (!doc) return [];
+    const pending = await this.prisma.scenarioUpdate.findMany({ where: { documentId: doc.id }, select: { update: true }, orderBy: { id: 'asc' } });
+    const parts: Uint8Array[] = [doc.ydocState, ...pending.map((r) => r.update)].filter((u) => !!u && u.length > 0) as Uint8Array[];
+    let live: unknown[] = [];
+    if (parts.length) {
+      const ydoc = new Y.Doc();
+      try {
+        Y.applyUpdate(ydoc, Y.mergeUpdates(parts));
+        live = ydoc.getXmlFragment('default').toArray().filter((n) => n instanceof Y.XmlElement && n.nodeName === 'caseBlock');
+      } catch {
+        live = []; // an unloadable state never breaks the cut: the projection stands in
+      }
+    }
+    const projected = (doc.contentJson as { content?: unknown[] } | null)?.content;
+    const texts = live.length
+      ? live.map(yBlockText)
+      : Array.isArray(projected)
+        ? projected.filter((b) => (b as { type?: string })?.type === 'caseBlock').map(blockText)
+        : [];
+    return texts.map(excerpt).filter(Boolean);
   }
 
   /** GET /chapters/:id/scenario/decoupage — member read: what « Découper » would add. */
