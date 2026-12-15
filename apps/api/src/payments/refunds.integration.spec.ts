@@ -328,3 +328,80 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 });
+
+describe('MR-7 × F-14: a first payment to a page or work nobody is left to receive is refunded in full', () => {
+  const at = () => Math.floor(Date.now() / 1000);
+  const firstInvoice = (key: string, sub: { id: string; tierId: string }) => ({
+    id: `evt_mr7_${tag}_${key}`,
+    type: 'invoice.paid',
+    created: at(),
+    data: {
+      object: {
+        id: `in_mr7_${key}_${tag}`,
+        amount_paid: 400,
+        currency: 'eur',
+        parent: { subscription_details: { subscription: `sub_sim_${key}_${tag}`, metadata: { subscriptionId: sub.id, tierId: sub.tierId } } },
+        lines: { data: [{ period: { end: at() + 30 * 86_400 } }] },
+      },
+    },
+  });
+
+  async function pending(scope: 'profile' | 'project', scopeId: string) {
+    const tier = await prisma.supportTier.create({ data: { scope, scopeId, name: 'Lecture', priceCents: 400 } });
+    const sub = await prisma.subscription.create({ data: { supporterId: ids.F, scope, scopeId, tierId: tier.id, status: 'pending' } });
+    return { id: sub.id, tierId: tier.id };
+  }
+
+  afterAll(async () => {
+    if (!dbAvailable) return;
+    const subs = (await prisma.subscription.findMany({ where: { supporterId: ids.F }, select: { id: true } })).map((s) => s.id);
+    await prisma.refund.deleteMany({ where: { payment: { refId: { in: subs } } } });
+    await prisma.payment.deleteMany({ where: { refId: { in: subs } } });
+    await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs } } });
+    await prisma.subscription.deleteMany({ where: { id: { in: subs } } });
+    await prisma.supportTier.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2].filter(Boolean) } } });
+    await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: [ids.X, ids.W2].filter(Boolean) } } });
+    await prisma.workCreator.deleteMany({ where: { workId: ids.W2 } });
+    await prisma.work.deleteMany({ where: { id: ids.W2 } });
+    await prisma.account.deleteMany({ where: { id: ids.X } });
+  });
+
+  it('an erased creator\'s page: the subscription stops with no access, the payment is refunded (its subscription ended at the provider), the tombstone keeps nothing', async () => {
+    if (!dbAvailable) return;
+    ids.X = (await prisma.account.create({ data: { displayName: 'Utilisateur supprimé', email: `mr7-x-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-x-${tag}`, deletedAt: new Date() } })).id;
+    const sub = await pending('profile', ids.X);
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, firstInvoice('x', sub) as never));
+    expect(notices).toEqual([{ kind: 'closed_refund', refundId: expect.any(String), paymentId: expect.any(String) }]);
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(row.status).toBe('cancelled');
+    expect(row.currentPeriodEnd!.getTime()).toBeLessThanOrEqual(Date.now()); // no access
+    const [{ refundId, paymentId }] = notices as { refundId: string; paymentId: string }[];
+    expect(await prisma.refund.findUniqueOrThrow({ where: { id: refundId } })).toMatchObject({ reason: 'closed', amountCents: 400, status: 'pending' });
+
+    const provider = { refund: fake.refund, cancelSubscription: jest.fn().mockResolvedValue(undefined) };
+    expect(await executeRefund({ prisma: prisma as never, provider: provider as never, redis: redis as never }, refundId)).toBe('succeeded');
+    expect(provider.cancelSubscription).toHaveBeenCalledWith(`sub_sim_x_${tag}`, { atPeriodEnd: false });
+    expect(await prisma.payment.findUniqueOrThrow({ where: { id: paymentId } })).toMatchObject({ status: 'refunded', refundedCents: 400 });
+    expect(sum(await unpaidShares(prisma as never, ids.X))).toBe(0); // money never accrues to a tombstone
+  });
+
+  it('a work with no live member left (its last member erased, or a removed collection): the same', async () => {
+    if (!dbAvailable) return;
+    const w2 = await prisma.work.create({ data: { slug: `mr7-w2-${tag}`, title: 'Collection retirée MR7', genre: 'Seinen' } });
+    ids.W2 = w2.id;
+    await prisma.workCreator.create({ data: { workId: w2.id, accountId: ids.A, role: 'dessinateur', sharePct: 0, retiredAt: new Date() } });
+    await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: w2.id, version: 1, shares: [{ accountId: ids.A, pct: 100 }], createdAt: ago(20) } });
+    const sub = await pending('project', w2.id);
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, firstInvoice('w2', sub) as never));
+    expect(notices.map((n) => n.kind)).toEqual(['closed_refund']);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('cancelled');
+  });
+
+  it('a page with someone to receive it is untouched: active, a receipt, no refund', async () => {
+    if (!dbAvailable) return;
+    const sub = await pending('project', ids.W);
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, firstInvoice('w', sub) as never));
+    expect(notices.map((n) => n.kind)).toEqual(['receipt', 'subscription']);
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('active');
+  });
+});

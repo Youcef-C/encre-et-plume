@@ -83,6 +83,14 @@ describe('PayoutsProcessor', () => {
       expect(prisma.$transaction).not.toHaveBeenCalled();
     });
 
+    it('a « closed » refund of a subscription also ends it at the provider (idempotent), so a lost cancel is redone with it', async () => {
+      const { prisma } = db({ ...pending, reason: 'closed', payment: { kind: 'subscription', refId: 'sub-1', providerRef: 'in_1', paymentIntentRef: null } });
+      const provider = { cancelSubscription: jest.fn().mockResolvedValue(undefined), refund: jest.fn().mockResolvedValue({ ref: 're_3', status: 'succeeded', paymentIntentRef: 'pi_9' }) };
+      await run(prisma, provider);
+      expect(provider.cancelSubscription).toHaveBeenCalledWith('sub_stripe_1', { atPeriodEnd: false });
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({ where: { id: 'pay-1', paymentIntentRef: null }, data: { paymentIntentRef: 'pi_9' } });
+    });
+
     it('already settled or failed: nothing is asked again', async () => {
       const { prisma } = db({ ...pending, status: 'succeeded' });
       const provider = { refund: jest.fn() };

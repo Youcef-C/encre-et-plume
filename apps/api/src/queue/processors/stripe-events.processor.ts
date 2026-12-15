@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
 import { EmailService } from '../../email/email.service';
-import { eurosLabel } from '../../payments/refunds';
+import { enqueueRefund, eurosLabel } from '../../payments/refunds';
 import { frenchDate, paymentDescription, recipientsOf } from '../../payments/receipts';
 import { receiptNumberLabel } from '@encre-et-plume/shared';
 import { webOrigin } from '../../payments/payment-provider';
@@ -73,6 +73,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
         await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
       } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice);
       else if (notice.kind === 'receipt') await this.sendReceipt(notice.paymentId);
+      else if (notice.kind === 'closed_refund') await this.refundClosed(notice);
       else await this.notifyOwner(notice);
     }
   }
@@ -107,6 +108,29 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       );
     } catch (e) {
       this.logger.error(`receipt of payment ${paymentId} not sent: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * MR-7 × F-14: a payment to a page or work nobody is left to receive. The refund job is queued (a lost enqueue is
+   * picked up by the money re-drive) and the payer told, best-effort; an erased payer is told nothing. The page is
+   * never named after an erased creator.
+   */
+  private async refundClosed(n: Extract<Notice, { kind: 'closed_refund' }>): Promise<void> {
+    await enqueueRefund(this.queues!, n.refundId).catch((e: Error) => this.logger.error(`refund ${n.refundId} not queued (the re-drive will): ${e.message}`));
+    try {
+      const p = await this.prisma.payment.findUnique({
+        where: { id: n.paymentId },
+        select: { kind: true, scope: true, scopeId: true, amountCents: true, payerId: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
+      });
+      if (!p || p.payer.deletedAt) return;
+      const work = p.scope === 'project' ? await this.prisma.work.findUnique({ where: { id: p.scopeId }, select: { title: true } }) : null;
+      const page = work ? `La page de soutien de « ${work.title} »` : 'La page de soutien que vous avez choisie';
+      const notice = `${page} a fermé : votre paiement de ${eurosLabel(p.amountCents)} vous est remboursé intégralement${p.kind === 'subscription' ? ', et aucun autre prélèvement ne sera effectué' : ''}.`;
+      await this.notifications.create({ recipientId: p.payerId, type: 'payment', refId: n.paymentId, message: notice });
+      await this.email!.send('refund_update', p.payer.email, { displayName: p.payer.displayName, notice }, { idempotencyKey: `refund-notice-${n.refundId}` });
+    } catch (e) {
+      this.logger.error(`refund ${n.refundId} notice failed: ${(e as Error).message}`);
     }
   }
 

@@ -115,10 +115,11 @@ export function enqueueRefund(queue: Pick<QueueService, 'enqueue'>, refundId: st
  * The `refund` job. A Redis mutex (not a database transaction) spans the provider calls; the provider refunds once
  * per refund id (its idempotency key, and the refund found again by its metadata on a retry). Then ONE transaction
  * settles it (settleRefund); a refund the provider leaves pending (a bank transfer method) is settled by its
- * `refund.updated` event. Refused for good → failed. Any other error is retried.
+ * `refund.updated` event. Refused for good → failed. A `closed` refund also stops the subscription at the provider
+ * (idempotent), so a lost cancel is redone with the refund. Any other error is retried.
  */
 export async function executeRefund(
-  deps: { prisma: Pick<PrismaClient, 'refund' | 'payment' | '$transaction'>; provider: Pick<PaymentProvider, 'refund'>; redis: Pick<RedisService, 'setNx' | 'delIfEquals'> },
+  deps: { prisma: Pick<PrismaClient, 'refund' | 'payment' | 'subscription' | '$transaction'>; provider: Pick<PaymentProvider, 'refund' | 'cancelSubscription'>; redis: Pick<RedisService, 'setNx' | 'delIfEquals'> },
   refundId: string,
 ): Promise<'succeeded' | 'pending' | 'failed' | 'skipped'> {
   const { prisma, provider, redis } = deps;
@@ -131,6 +132,10 @@ export async function executeRefund(
       include: { payment: { select: { kind: true, refId: true, providerRef: true, paymentIntentRef: true } } },
     });
     if (!r || r.status !== 'pending') return 'skipped';
+    if (r.reason === 'closed' && r.payment.kind === 'subscription') {
+      const sub = await prisma.subscription.findUnique({ where: { id: r.payment.refId }, select: { providerRef: true } });
+      if (sub?.providerRef) await provider.cancelSubscription(sub.providerRef, { atPeriodEnd: false });
+    }
     let out;
     try {
       out = await provider.refund({ refundId: r.id, paymentRef: r.payment.providerRef, paymentIntentRef: r.payment.paymentIntentRef, amountCents: r.amountCents });

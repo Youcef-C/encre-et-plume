@@ -474,9 +474,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
    * An erased account's open checkout, closed. Paid meanwhile (the provider answers 409): a donation is a
    * one-off, done; a subscription is cancelled like the others once its payment activated it (until the
    * webhook lands, the job fails and retries).
-   * The money taken in that window stays here (ruling, MR-5 fix round 2): MR-7 refunds in full and
-   * automatically any first payment that activated a subscription for an erased account, page or work.
-   * Not built here.
+   * The money taken in that window goes back (MR-7): the ledger refunds in full, idempotently, any first payment
+   * (and any gift) made by an erased payer or for a page or work nobody is left to receive, stops that subscription
+   * with no access, and its refund job ends it at the provider (ledger.ts, refunds.ts). Such a subscription is
+   * already cancelled when this job sees it.
    */
   private async expireCheckout({ sessionId, subscriptionId }: CheckoutExpireJob): Promise<void> {
     try {

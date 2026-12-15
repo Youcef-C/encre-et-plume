@@ -1,7 +1,7 @@
 import { Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ProviderEvent } from './payment-provider';
-import { reverseEarning, settleRefund } from './refunds';
+import { openRefund, reverseEarning, settleRefund } from './refunds';
 
 type Tx = Prisma.TransactionClient;
 
@@ -20,8 +20,9 @@ export type Notice =
   | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string }
   | { kind: 'retag'; subscriptionId: string }
   | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number }
-  // MR-7: the payer's receipt, e-mailed.
-  | { kind: 'receipt'; paymentId: string };
+  // MR-7: the payer's receipt, e-mailed; a payment to a page or work nobody is left to receive, refunded in full.
+  | { kind: 'receipt'; paymentId: string }
+  | { kind: 'closed_refund'; refundId: string; paymentId: string };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -136,7 +137,8 @@ interface SubscriptionObject {
  *   per invoice against the split in force when it was earned. The tier: a first charge takes the tier its
  *   checkout was for (metadata `tierId`); a renewal (it moves paid-through forward) lands the downgrade the
  *   row scheduled (`nextTierId`); a charge inside the paid period is an upgrade's (metadata `upgradeTierId`).
- *   MR-7: with its Payment (the payer's receipt).
+ *   MR-7: with its Payment (the payer's receipt); a FIRST charge for a page or work nobody is left to receive
+ *   (an erased creator, a work with no live member) or by an erased payer is refunded in full and stops at once.
  * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »); MR-7: the
  *   attempt is in the payer's history as failed.
  * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
@@ -244,6 +246,20 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     return receipt;
   }
 
+  // MR-7 × F-14: the first charge of a checkout paid after its page closed (the creator erased, nobody left on the
+  // work) or by an erased payer (in its checkouts' expiry window). Nobody is there to receive it, or to use it: the
+  // subscription stops at once (no access), the payment is refunded in full (the refund job also cancels it at the
+  // provider), the payer is told. Recorded, so the receipt and the refund are in its history.
+  if (paymentId && sub.status === 'pending' && (sub.supporter.deletedAt || (await scopeClosed(tx, sub.scope, sub.scopeId)))) {
+    const now = new Date();
+    await tx.subscription.update({
+      where: { id: sub.id },
+      data: { status: 'cancelled', tierId, providerRef: providerRef ?? sub.providerRef, checkoutRef: null, startedAt: earnedAt, currentPeriodEnd: now, cancelledAt: now },
+    });
+    const refund = await openRefund(tx, paymentId, { reason: 'closed' });
+    return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];
+  }
+
   await tx.subscription.update({
     where: { id: sub.id },
     data: {
@@ -281,6 +297,15 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
       scopeId: sub.scopeId,
     },
   ];
+}
+
+/** MR-7 × F-14: nobody is left to receive money paid to this scope: an erased creator's page, a work with no live member. */
+async function scopeClosed(tx: Tx, scope: string, scopeId: string): Promise<boolean> {
+  if (scope === 'profile') {
+    const owner = await tx.account.findUnique({ where: { id: scopeId }, select: { deletedAt: true } });
+    return !owner || !!owner.deletedAt;
+  }
+  return (await tx.workCreator.count({ where: { workId: scopeId, retiredAt: null, account: { deletedAt: null } } })) === 0;
 }
 
 interface PaymentRecord {
@@ -507,8 +532,13 @@ async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice[
     earningId: earning.id,
     at: earnedAt,
   });
+  // MR-7 × F-14: a gift to a page or work nobody is left to receive (or from an erased donor): refunded in full.
+  if (donation.donor.deletedAt || (await scopeClosed(tx, donation.scope, donation.scopeId))) {
+    const refund = await openRefund(tx, paymentId, { reason: 'closed' });
+    return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];
+  }
   return [
-    ...(donation.donor.deletedAt ? [] : [{ kind: 'receipt' as const, paymentId }]),
+    { kind: 'receipt', paymentId },
     {
       kind: 'donation',
       donationId,

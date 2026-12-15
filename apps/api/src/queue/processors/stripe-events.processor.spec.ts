@@ -905,6 +905,53 @@ describe('StripeEventsProcessor', () => {
       expect(tx.payment.createMany.mock.calls[0][0].data[0]).not.toHaveProperty('receiptNumber');
     });
 
+    it('F-14: a first payment for a work nobody is left on is refunded in full: the subscription stops with no access, no new-supporter notice', async () => {
+      const { tx, prisma } = mr7Db(invoicePaid());
+      tx.workCreator.count.mockResolvedValue(0);
+      tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 1200, refundedCents: 0 });
+      await runMr7(prisma);
+      expect(tx.workCreator.count).toHaveBeenCalledWith({ where: { workId: 'work-1', retiredAt: null, account: { deletedAt: null } } });
+      const update = tx.subscription.update.mock.calls[0][0];
+      expect(update.data.status).toBe('cancelled');
+      expect(update.data.currentPeriodEnd).toEqual(update.data.cancelledAt); // access ends at once
+      expect(tx.refund.create).toHaveBeenCalledWith({ data: { paymentId: 'pay-1', amountCents: 1200, reason: 'closed', requestId: null, actorId: null } });
+      expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'refund', { refundId: 'ref-1' }, expect.objectContaining({ idempotencyKey: 'refund-ref-1' }));
+      expect(notifications.create).toHaveBeenCalledTimes(1);
+      expect(notifications.create).toHaveBeenCalledWith({
+        recipientId: 'acc-fan',
+        type: 'payment',
+        refId: 'pay-1',
+        message: 'La page de soutien de « Lames de Brume » a fermé : votre paiement de 12,00 € vous est remboursé intégralement, et aucun autre prélèvement ne sera effectué.',
+      });
+      expect(email.send).toHaveBeenCalledWith('refund_update', 'theo@example.test', expect.objectContaining({ displayName: 'Théo Lambert' }), { idempotencyKey: 'refund-notice-ref-1' });
+      expect(email.send).not.toHaveBeenCalledWith('payment_receipt', expect.anything(), expect.anything(), expect.anything());
+    });
+
+    it('F-14: a first payment by an erased payer (in its checkouts\' expiry window) is refunded too, the payer told nothing', async () => {
+      const { tx, prisma } = mr7Db(invoicePaid());
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, supporter: { displayName: 'Utilisateur supprimé', deletedAt: new Date() } });
+      tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 1200, refundedCents: 0 });
+      (prisma as unknown as { payment: { findUnique: jest.Mock } }).payment.findUnique.mockResolvedValue({
+        kind: 'subscription', scope: 'project', scopeId: 'work-1', amountCents: 1200, payerId: 'acc-fan', payer: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() },
+      });
+      await runMr7(prisma);
+      expect(tx.refund.create).toHaveBeenCalledWith({ data: expect.objectContaining({ reason: 'closed' }) });
+      expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'refund', { refundId: 'ref-1' }, expect.anything());
+      expect(notifications.create).not.toHaveBeenCalled();
+      expect(email.send).not.toHaveBeenCalled();
+    });
+
+    it('F-14: a donation to an erased creator\'s page is refunded in full, the creator never notified', async () => {
+      const { tx, prisma } = mr7Db(donationPaid());
+      tx.donation.findUnique.mockResolvedValue({ ...DONATION, scope: 'profile', scopeId: 'acc-gone' });
+      tx.account.findUnique.mockResolvedValue({ deletedAt: new Date() });
+      tx.payment.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ status: 'paid', amountCents: 2000, refundedCents: 0 });
+      await runMr7(prisma, 'evt_d1');
+      expect(tx.payment.create).toHaveBeenCalledWith({ data: expect.objectContaining({ kind: 'donation', refId: 'don-1', paymentIntentRef: 'pi_1', providerRef: 'pi_1' }), select: { id: true } });
+      expect(tx.refund.create).toHaveBeenCalledWith({ data: expect.objectContaining({ reason: 'closed', amountCents: 2000 }) });
+      expect(notifications.create).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'donation' }));
+    });
+
     const refundEvent = (o: Record<string, unknown>) => ({ id: 'evt_r1', type: 'refund.updated', created: 1_766_000_000, data: { object: { id: 're_1', amount: 1200, payment_intent: 'pi_1', ...o } } });
     const OURS = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
 
