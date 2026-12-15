@@ -33,12 +33,18 @@ export interface ContestListResponse {
 
 export interface ContestEntryItem {
   id: string;
-  participant: { id: string; name: string; slug: string; avatar: string | null };
+  /** F-14 (owner 2026-12-15): an erased participant's entry stays, « Utilisateur supprimé » with no slug or avatar. */
+  participant: { id: string; name: string; slug: string | null; avatar: string | null };
   submission: { type: 'work' | 'illustration'; id: string; title: string; image: string | null; href: string; likes: number };
   /** Null unless the contest has public voting. */
   votes: number | null;
   hasVoted: boolean;
+  /** The viewer acts for this entry: their own, or (owner 2026-12-15) the entry of an erased participant whose work they
+   *  co-author (no vote on it, its feedback readable). */
   isOwn: boolean;
+  /** AD-9 (owner 2026-12-15): the viewer may withdraw this entry (their own, one staff added for them included), until
+   *  the results are published. */
+  canWithdraw: boolean;
   /** Null until results are published. */
   rank: number | null;
 }

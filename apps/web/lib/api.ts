@@ -1949,6 +1949,10 @@ export const voteContestEntry = (id: string, entryId: string): Promise<void> =>
 export const unvoteContestEntry = (id: string, entryId: string): Promise<void> =>
   request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/vote`, { method: 'DELETE' });
 
+/** AD-9 (owner 2026-12-15): withdraw an entry the caller may withdraw (`ContestEntryItem.canWithdraw`). */
+export const withdrawContestEntry = (id: string, entryId: string): Promise<void> =>
+  request<void>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}`, { method: 'DELETE' });
+
 export const getContestEntryFeedback = (id: string, entryId: string): Promise<ContestEntryFeedback> =>
   request<ContestEntryFeedback>(`/contests/${encodeURIComponent(id)}/entries/${encodeURIComponent(entryId)}/feedback`);
 

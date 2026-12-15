@@ -275,10 +275,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 
       // ContestVote (PUB-7) → DELETE. A personal choice; tallies already exclude a tombstoned voter.
       await p.contestVote.deleteMany({ where: { voterId: accountId } });
-      // ContestEntry → DELETE while the results are unpublished (a withdrawal: frees the work for a
-      //   co-creator, its votes and jury notes cascade); KEEP once published (the ranking is a public
-      //   record others rely on; public reads already hide a tombstoned participant).
-      await p.contestEntry.deleteMany({ where: { participantId: accountId, contest: { resultsPublishedAt: null } } });
+      // ContestEntry → KEEP, running contests included (owner 2026-12-15): a co-created entry is the group's too, and a
+      //   sole author's stays like their published work; reads serve the person as « Utilisateur supprimé ». A remaining
+      //   live co-author may withdraw it until the results are out, staff may disqualify it (AD-9).
 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.

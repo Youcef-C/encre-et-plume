@@ -85,8 +85,8 @@ it('runs the whole lifecycle with one open proposal per pair and a full who/when
   // another verified editor may still propose to the same talent
   const other = await svc.propose(otherEditorId, { talentId, terms });
 
-  // off the path, wrong side, wrong party
-  await expect(svc.transition(c.id, talentId, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
+  // wrong side, wrong party
+  await expect(svc.transition(c.id, editorId, 'editor', 'signed')).rejects.toBeInstanceOf(ForbiddenException);
   await expect(svc.transition(c.id, otherEditorId, 'editor', 'declined')).rejects.toBeInstanceOf(NotFoundException);
   await svc.transition(c.id, talentId, 'talent', 'negotiation');
   await expect(svc.transition(c.id, editorId, 'editor', 'signed')).rejects.toBeInstanceOf(ForbiddenException);
@@ -139,6 +139,30 @@ it('CS-11: a contract on a shared title is signed only by its whole group, the l
       expect(stored.events.filter((e) => e.status === 'signed')).toHaveLength(1);
       expect(stored.signatures.map((x) => x.accountId).sort()).toEqual([talentId, coId].sort());
     }
+  } finally {
+    await prisma.workCreator.deleteMany({ where: { workId, accountId: coId } });
+  }
+});
+
+it('PE-4 (owner 2026-12-15): the talent signs straight from « Proposé »; on a shared title every rights-holder still signs', async () => {
+  if (!dbAvailable) return;
+  const svc = service();
+  const solo = await svc.propose(editorId, { talentId, terms });
+  const signed = await svc.transition(solo.id, talentId, 'talent', 'signed');
+  expect(signed).toMatchObject({ status: 'signed', signedAt: expect.any(String) });
+  expect(signed.history.map((h) => h.status)).toEqual(['proposed', 'signed']);
+
+  const coId = await account('direct-co');
+  await prisma.workCreator.create({ data: { workId, accountId: coId, role: 'scenariste', order: 1 } });
+  try {
+    const c = await svc.propose(editorId, { talentId, terms, workId });
+    const half = await svc.transition(c.id, coId, 'talent', 'signed');
+    expect(half.status).toBe('proposed'); // the talent has not signed: nothing is bound yet
+    const done = await svc.transition(c.id, talentId, 'talent', 'signed');
+    expect(done.status).toBe('signed');
+    const stored = await prisma.contractProposal.findUniqueOrThrow({ where: { id: c.id }, include: { events: true, signatures: true } });
+    expect(stored.events.map((e) => e.status).sort()).toEqual(['proposed', 'signed']);
+    expect(stored.signatures.map((x) => x.accountId).sort()).toEqual([talentId, coId].sort());
   } finally {
     await prisma.workCreator.deleteMany({ where: { workId, accountId: coId } });
   }

@@ -128,6 +128,32 @@ describe('CS-11 Droits & licence', () => {
     expect(screen.queryByRole('button', { name: 'Modifier les termes' })).toBeNull();
   });
 
+  it('CS-11 (owner 2026-12-15): an erased co-author is listed as a part owner, never asked; not offered as sole owner', async () => {
+    const user = userEvent.setup();
+    const gone = { accountId: 'acc-gone', name: 'Utilisateur supprimé', avatar: null, acceptedAt: null, former: true, required: false, erased: true };
+    vi.mocked(api.getRights).mockResolvedValue(rights({ members: [...rights().members, gone], viewer: { canEdit: true, accepted: true, former: false } }));
+    render(<DroitsLicence slug="lames-de-brume" />);
+    const consents = await screen.findByRole('list', { name: 'Consentements' });
+    const row = within(consents).getByText('Utilisateur supprimé').closest('li')!;
+    expect(row).toHaveTextContent("Compte supprimé : sa part reste inscrite, son accord n'est pas demandé");
+    expect(row).not.toHaveTextContent('a quitté le groupe');
+    expect(screen.getByText('1 acceptation en attente')).toBeInTheDocument(); // not counted
+    await user.click(screen.getByRole('button', { name: 'Modifier les termes' }));
+    await user.click(screen.getByRole('combobox', { name: 'Modèle de propriété' }));
+    await user.click(screen.getByRole('option', { name: 'Propriétaire unique' }));
+    await user.click(screen.getByRole('combobox', { name: 'Personne propriétaire' }));
+    expect(screen.queryByRole('option', { name: 'Utilisateur supprimé' })).toBeNull();
+  });
+
+  it('a solo project with an erased co-author: implicit acceptance, and the erased part still listed', async () => {
+    const gone = { accountId: 'acc-gone', name: 'Utilisateur supprimé', avatar: null, acceptedAt: null, former: true, required: false, erased: true };
+    vi.mocked(api.getRights).mockResolvedValue(rights({ solo: true, complete: true, members: [rights().members[0]!, gone] }));
+    render(<DroitsLicence slug="lames-de-brume" />);
+    expect(await screen.findByText(/votre accord est implicite à la première publication/)).toBeInTheDocument();
+    const consents = screen.getByRole('list', { name: 'Consentements' });
+    expect(within(consents).getAllByRole('listitem').map((li) => li.textContent)).toEqual([expect.stringContaining('Utilisateur supprimé')]);
+  });
+
   it('the version history loads on demand, newest first, with who accepted each version, paged', async () => {
     const version = (n: number) => ({ ...rights().agreement!, version: n, consents: [{ name: 'Camille Roux', acceptedAt: '2026-12-02T10:00:00.000Z' }] });
     vi.mocked(api.getRightsVersions).mockResolvedValueOnce({ items: [version(2)], nextBefore: 2 }).mockResolvedValueOnce({ items: [version(1)], nextBefore: null });

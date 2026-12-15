@@ -26,7 +26,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
-import { CONTEST_RIGHTS_REFUSED } from '../contests/contests.service';
+import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, WITHDRAWN_REFUSED, entrant, entryAudience, wasWithdrawn } from '../contests/contests.service';
 import { houseNameOf } from './editeur.service';
 
 /**
@@ -291,7 +291,7 @@ export class ContestOrganizerService {
     return {
       items: page.map((r) => ({
         id: r.id,
-        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug, avatar: r.participant.avatar },
+        participant: entrant(r.participant),
         submission: r.work
           ? { type: 'work', id: r.work.id, title: r.work.title, href: `/oeuvre/${r.work.slug}`, image: r.work.coverImage }
           : { type: 'illustration', id: r.illustration!.id, title: r.illustration!.title, href: `/illustration/${r.illustration!.id}`, image: r.illustration!.image },
@@ -326,7 +326,8 @@ export class ContestOrganizerService {
       });
     });
     if (dto.accepted !== undefined) {
-      await this.notify(e.participantId, id, dto.accepted ? `Votre participation à « ${c.title} » a été acceptée.` : `Votre participation à « ${c.title} » n'a pas été retenue.`, `decision-${entryId}-${dto.accepted ? 'accept' : 'reject'}`);
+      const message = dto.accepted ? `Votre participation à « ${c.title} » a été acceptée.` : `Votre participation à « ${c.title} » n'a pas été retenue.`;
+      await this.tellEntry(e, id, message, `decision-${entryId}-${dto.accepted ? 'accept' : 'reject'}`);
     }
   }
 
@@ -410,7 +411,7 @@ export class ContestOrganizerService {
     // Entries with a score or a vote, best first; the visibility and 18+ filters then thin the list (2x slack for the hidden ones).
     const scored = [...new Set([...total.keys(), ...(w ? tally.keys() : [])])].sort((x, y) => scoreOf(y).score - scoreOf(x).score || (x < y ? -1 : 1));
     const select = {
-      id: true, rank: true, participant: { select: { id: true, displayName: true } },
+      id: true, rank: true, participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } },
       work: { select: { title: true, audienceRating: true } }, illustration: { select: { title: true, genres: true } },
     } as const;
     const where = { ...scope, ...(await this.visible(a)) };
@@ -424,7 +425,7 @@ export class ContestOrganizerService {
     const items = rows
       .map((e) => {
         const { jury, score } = scoreOf(e.id);
-        return { entryId: e.id, participant: { id: e.participant.id, name: e.participant.displayName }, title: (e.work ?? e.illustration)?.title ?? '', juryScore: round1(jury), publicVotes: tally.get(e.id) ?? 0, score: round1(score), rank: e.rank };
+        return { entryId: e.id, participant: { id: e.participant.id, name: entrant(e.participant).name }, title: (e.work ?? e.illustration)?.title ?? '', juryScore: round1(jury), publicVotes: tally.get(e.id) ?? 0, score: round1(score), rank: e.rank };
       })
       .sort((x, y) => y.score - x.score || (x.entryId < y.entryId ? -1 : 1)) // UUIDv7 ids order by creation
       .slice(0, RANKING_MAX);
@@ -448,6 +449,7 @@ export class ContestOrganizerService {
     const row = { work: dto.workId ? { audienceRating: (target as { audienceRating: string }).audienceRating } : null, illustration: dto.illustrationId ? { genres: (target as { genres: string[] }).genres } : null };
     if (!(await this.filter18(a, [row], identityDegraded)).length) throw notFound;
     if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
+    if (await wasWithdrawn(this.prisma, id, dto)) throw new ConflictException(WITHDRAWN_REFUSED);
     try {
       await this.prisma.$transaction(async (tx) => {
         const e = await tx.contestEntry.create({ data: { contestId: id, participantId: creator.id, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null }, select: { id: true } });
@@ -484,7 +486,13 @@ export class ContestOrganizerService {
       return m;
     });
     // Internal notes stay internal: only a comment the entrant may read is announced to them.
-    if (dto.visibleToApplicant) await this.notify(e.participantId, id, `Nouveau commentaire sur votre participation à « ${c.title} ».`, `comment-${created.id}`);
+    if (dto.visibleToApplicant) await this.tellEntry(e, id, `Nouveau commentaire sur votre participation à « ${c.title} ».`, `comment-${created.id}`);
+  }
+
+  /** An entry's notice: to its participant (the key as is), or, once erased, to each live co-author of its work (owner
+   *  2026-12-15; one key per co-author, so a retry never tells anyone twice). */
+  private async tellEntry(e: Parameters<typeof entryAudience>[0], contestId: string, message: string, key: string) {
+    for (const r of entryAudience(e)) await this.notify(r, contestId, message, r === e.participantId ? key : `${key}-${r}`);
   }
 
   /** Changes only the ranks it is given (`null` clears one); every other entry keeps its rank, so a filtered or paged client cannot wipe the rest. */
@@ -522,10 +530,15 @@ export class ContestOrganizerService {
     const c = await this.owned(a, id);
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont déjà publiés.');
     if (!c.publishedAt || isOpen(c)) throw bad('Les résultats se publient une fois le concours terminé.');
-    if (!(await this.prisma.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null }, ...(await this.visible(a)) } }))) {
-      throw bad("Classez au moins une participation avant de publier les résultats.");
-    }
+    const visible = await this.visible(a);
     await this.prisma.$transaction(async (tx) => {
+      // The contest row first (the lock a withdrawal takes too), then the ranked entries counted under it: no withdrawal
+      // slips between the count and the publication. NO KEY UPDATE: see ContestsService.withdraw.
+      const [locked] = await tx.$queryRaw<{ resultsPublishedAt: Date | null }[]>`SELECT "resultsPublishedAt" FROM "Contest" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (locked?.resultsPublishedAt) throw new ConflictException('Les résultats sont déjà publiés.');
+      if (!(await tx.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null }, ...visible } }))) {
+        throw bad("Classez au moins une participation avant de publier les résultats.");
+      }
       await tx.contest.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
       // The jury mean becomes the entry's own record: from here the public score cannot move with the rows.
       await tx.$executeRaw`UPDATE "ContestEntry" e SET scores = s.agg FROM (
@@ -579,7 +592,7 @@ export class ContestOrganizerService {
   private async entry(a: ContestActor, contestId: string, entryId: string, identityDegraded = false) {
     const e = await this.prisma.contestEntry.findFirst({
       where: { id: entryId, contestId, ...(await this.visible(a)) },
-      select: { id: true, participantId: true, work: { select: { audienceRating: true } }, illustration: { select: { genres: true } } },
+      select: { id: true, ...ENTRY_AUDIENCE, work: { select: { audienceRating: true, ...ENTRY_AUDIENCE.work.select } }, illustration: { select: { genres: true } } },
     });
     if (!e) throw new NotFoundException('Participation introuvable.');
     if (e.work ? isWork18Plus(e.work.audienceRating) : hasPlus18Genre(e.illustration?.genres ?? [])) {
@@ -593,11 +606,11 @@ export class ContestOrganizerService {
     return e;
   }
 
-  /** The visibility fragment of an entry for this organizer (PUBLIC_CONTENT, live participant, MC-10 blocks). */
+  /** The visibility fragment of an entry for this organizer (PUBLIC_CONTENT, MC-10 blocks). An erased participant's
+   *  entry stays (owner 2026-12-15): judged under « Utilisateur supprimé », and staff may still disqualify it. */
   private async visible(a: ContestActor): Promise<Prisma.ContestEntryWhereInput> {
     const hidden = await this.blocks.hiddenAuthorIds(a.accountId);
     return {
-      participant: { deletedAt: null },
       OR: [{ work: PUBLIC_CONTENT }, { illustration: PUBLIC_CONTENT }],
       ...(hidden.size ? { participantId: { notIn: [...hidden] } } : {}),
     };

@@ -29,11 +29,12 @@ export type ContractSide = 'editor' | 'talent';
 
 /**
  * The only moves, and who may make each (the server enforces this, the UI only offers these).
- * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral.
+ * Signing is the talent's acceptance, never the editor's: nothing consequential is unilateral. The talent may sign
+ * straight from `proposed`, negotiating first is optional (owner 2026-12-15).
  * Either side may decline before signature (the editor withdrawing is a decline too). Terminal: signed, declined, void.
  */
 export const CONTRACT_TRANSITIONS: Record<ContractStatus, Partial<Record<ContractStatus, readonly ContractSide[]>>> = {
-  proposed: { negotiation: ['editor', 'talent'], declined: ['editor', 'talent'] },
+  proposed: { negotiation: ['editor', 'talent'], signed: ['talent'], declined: ['editor', 'talent'] },
   negotiation: { signed: ['talent'], declined: ['editor', 'talent'] },
   signed: {},
   declined: {},
@@ -87,6 +88,9 @@ export interface ContractCosigner {
   signedAt: string | null;
   /** A former co-author: left the group, keeps the credit and the rights (CS-11), so signs too. */
   former?: boolean;
+  /** CS-11 (owner 2026-12-15): a deleted account. Its part stays held (recorded on a signed contract when deleted before
+   *  the signature), never asked to sign: a tombstone cannot. */
+  erased?: boolean;
 }
 
 /** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */
