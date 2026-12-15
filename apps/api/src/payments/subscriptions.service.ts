@@ -235,11 +235,9 @@ export class SubscriptionsService {
       }
       if (plan.tier.priceCents !== req.expectedPriceCents) throw new ConflictException(STALE);
       // MR-7 (C. conso L221-28 13°): an upgrade charged at once opens its perks at once: the same express request and
-      // waiver as subscribing, recorded with its time before anything is charged. A downgrade charges nothing now.
-      if (plan.kind === 'upgrade' && req.expectedAmountCents > 0) {
-        if (req.withdrawalWaiver !== true) throw new BadRequestException(WAIVER_MESSAGE);
-        await this.prisma.subscription.updateMany({ where: { id }, data: { withdrawalWaivedAt: new Date() } });
-      }
+      // waiver as subscribing, asked before any provider call. A downgrade charges nothing now.
+      const waives = plan.kind === 'upgrade' && req.expectedAmountCents > 0;
+      if (waives && req.withdrawalWaiver !== true) throw new BadRequestException(WAIVER_MESSAGE);
       const input = this.input(sub, plan, plan.kind === 'upgrade' ? req.prorationDate : now);
       // The amount, recomputed by the provider at the same instant, must be the one shown.
       const { amountDueCents } =
@@ -247,6 +245,8 @@ export class SubscriptionsService {
           ? await this.provider.previewTierChange(input).catch((e) => this.providerError(e, sub.id, UNREACHABLE))
           : { amountDueCents: 0 };
       if (amountDueCents !== req.expectedAmountCents) throw new ConflictException(STALE);
+      // Recorded with its time once the amount is confirmed, before anything is charged (a stale or failed preview records nothing).
+      if (waives) await this.prisma.subscription.updateMany({ where: { id }, data: { withdrawalWaivedAt: new Date() } });
 
       const outcome = await this.provider.changeSubscriptionTier(input).catch((e) => this.providerError(e, sub.id, UNREACHABLE));
       if (plan.kind !== 'upgrade') {

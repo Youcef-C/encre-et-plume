@@ -469,6 +469,20 @@ describe('SubscriptionsService', () => {
         expect(req('tier-1')).not.toHaveProperty('withdrawalWaiver');
       });
 
+      it('the waiver is recorded only once the provider preview answered the amount shown (a stale amount or an outage records nothing)', async () => {
+        const { service, prisma, provider } = makeDeps();
+        prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
+        prisma.supportTier.findFirst.mockResolvedValue(MECENE);
+        provider.previewTierChange.mockResolvedValueOnce({ amountDueCents: 999 });
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() - 30 }))).rejects.toBeInstanceOf(ConflictException);
+        provider.previewTierChange.mockRejectedValueOnce(new Error('ECONNRESET'));
+        const error = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+        await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() - 30 }))).rejects.toBeInstanceOf(BadGatewayException);
+        error.mockRestore();
+        expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+        expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
+      });
+
       it('UPGRADE: charged now at the PREVIEWED instant (required, recent); the fake sends that charge, tagged with the tier, through the webhook path', async () => {
         const { service, prisma, provider, events } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
