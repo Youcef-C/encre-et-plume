@@ -15,8 +15,11 @@ export const PAYOUT_PENDING_DAYS = 7;
 /** The instant before which an earning is available to pay out. */
 export const payoutAvailableBefore = (now = new Date()) => new Date(now.getTime() - PAYOUT_PENDING_DAYS * 24 * 3600 * 1000);
 
-/** `upcoming` (« À venir »: requested, the transfer not done yet), `paid` (« Versé »), `failed` (the money went back to the balance). */
-export type PayoutStatus = 'upcoming' | 'paid' | 'failed';
+/**
+ * `upcoming` (« À venir »: requested, the transfer not done yet), `paid` (« Versé »), `failed` (the money went back to
+ * the balance), `bank_failed` (transferred, but the bank refused the provider's payout: it waits on the payout account).
+ */
+export type PayoutStatus = 'upcoming' | 'paid' | 'failed' | 'bank_failed';
 
 export interface PayoutBreakdown {
   grossCents: number;

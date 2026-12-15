@@ -47,6 +47,8 @@ const STATUS: Record<PayoutRow['status'], { label: string; className: string }> 
   upcoming: { label: 'À venir', className: 'ep-pay-status' },
   paid: { label: 'Versé', className: 'ep-pay-status ep-pay-status--paid' },
   failed: { label: 'Échec', className: 'ep-pay-status ep-pay-status--failed' },
+  // The bank refused the provider's transfer: the money waits on the payout account until the IBAN is fixed.
+  bank_failed: { label: 'Virement refusé', className: 'ep-pay-status ep-pay-status--failed' },
 };
 
 interface Loaded {

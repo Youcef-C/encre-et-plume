@@ -226,7 +226,7 @@ export function toPayoutRow(p: Payout): PayoutRow {
     commissionCents: p.commissionCents,
     vatCents: p.vatCents,
     netCents: p.netCents,
-    status: p.status === 'processing' ? 'upcoming' : (p.status as 'paid' | 'failed'),
+    status: p.status === 'processing' ? 'upcoming' : p.bankFailedAt ? 'bank_failed' : (p.status as 'paid' | 'failed'),
     requestedAt: p.requestedAt.toISOString(),
     paidAt: p.paidAt?.toISOString() ?? null,
   };

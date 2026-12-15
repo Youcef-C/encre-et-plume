@@ -57,6 +57,7 @@ enum NotifType {
   contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
   article_review // AD-8: an admin approved or refused your contest article
   sanction // AD-13: a sanction or an appeal decision on your account
+  payout // MR-6: the bank refused one of your payouts
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -2019,6 +2020,8 @@ model Payout {
   paidAt          DateTime?
   redriveCount    Int          @default(0) // the re-drive sweep's count (after 7 days, a human's)
   redrivenAt      DateTime?
+  bankFailedAt    DateTime? // the bank refused the provider's payout of it (the money waits on the payout account)
+  bankFailureCode String? // the provider's failure code (e.g. account_closed)
   items           PayoutItem[]
 
   // + partial unique index (migration SQL): one payout in flight per creator; + partial index for the re-drive.
@@ -2049,6 +2052,7 @@ model PayoutMethod {
   ibanLast4   String
   providerRef String?  @unique // the provider payout account
   verified    Boolean  @default(false) // the provider can pay it (identity + bank checked)
+  providerEventAt DateTime? // the provider's time of the last account event applied (an older one never wins)
   updatedAt   DateTime @updatedAt
 }
 

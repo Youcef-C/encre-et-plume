@@ -46,6 +46,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   contest_jury: 'autres', // AD-9: appointed to a jury
   article_review: 'autres', // AD-8: approval or refusal of a contest article
   sanction: 'autres', // AD-13
+  payout: 'autres', // MR-6: a refused bank transfer, about the person's own money
 };
 
 /**

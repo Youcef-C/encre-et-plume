@@ -120,6 +120,13 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(within(rows[1]).getByText('Versé')).toBeInTheDocument();
   });
 
+  it('fix round 1: a payout the bank refused reads « Virement refusé » (text, not colour only)', async () => {
+    vi.mocked(api.getPayouts).mockResolvedValue(history([row({ status: 'bank_failed' })]));
+    render(<VersementsClient />);
+    const table = await screen.findByRole('table', { name: 'Historique des versements' });
+    expect(within(table).getByText('Virement refusé')).toBeInTheDocument();
+  });
+
   it('« Retirer maintenant »: a confirmation with the gross, the 8 % commission, the VAT and the net; confirmed, the exact gross is sent', async () => {
     const user = userEvent.setup();
     vi.mocked(api.withdrawPayout).mockResolvedValue(row({ id: 'po-2', status: 'upcoming', paidAt: null, ...payoutBreakdown(124_000) }));

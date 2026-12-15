@@ -17,7 +17,8 @@ export interface Share {
 export type Notice =
   | { kind: 'subscription'; supporterId: string; supporterName: string; tierName: string; scope: string; scopeId: string }
   | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string }
-  | { kind: 'retag'; subscriptionId: string };
+  | { kind: 'retag'; subscriptionId: string }
+  | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -143,10 +144,16 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   if (event.type === 'invoice.payment_failed') return applyPaymentFailed(tx, event);
   if (event.type === 'customer.subscription.deleted') return applySubscriptionEnded(tx, event);
   if (event.type === 'account.updated') {
+    // Only newer than the last applied (events arrive in any order: an older state never flips it back).
     const account = event.data.object as { id: string; payouts_enabled?: boolean };
-    await tx.payoutMethod.updateMany({ where: { providerRef: account.id }, data: { verified: !!account.payouts_enabled } });
+    const at = new Date(event.created * 1000);
+    await tx.payoutMethod.updateMany({
+      where: { providerRef: account.id, OR: [{ providerEventAt: null }, { providerEventAt: { lt: at } }] },
+      data: { verified: !!account.payouts_enabled, providerEventAt: at },
+    });
     return null;
   }
+  if (event.type === 'payout.failed' || event.type === 'payout.paid') return applyBankPayout(tx, event);
   if (event.type !== 'invoice.paid') return null;
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;
@@ -243,6 +250,31 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     scope: sub.scope,
     scopeId: sub.scopeId,
   };
+}
+
+/**
+ * MR-6 (fix round 1): a payout account's own payout to its bank (Connect, `event.account`). Ours is a transfer to that
+ * account; the provider then pays the bank. Refused (`payout.failed`): the latest of our payouts paid there before it
+ * is flagged and its creator told; the money waits on the payout account, paid again once the bank details are fixed.
+ * Paid (`payout.paid`): the earlier flags clear.
+ */
+async function applyBankPayout(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+  const destinationRef = (event as { account?: string }).account;
+  if (!destinationRef) return null;
+  const at = new Date(event.created * 1000);
+  if (event.type === 'payout.paid') {
+    await tx.payout.updateMany({ where: { destinationRef, bankFailedAt: { not: null, lt: at } }, data: { bankFailedAt: null, bankFailureCode: null } });
+    return null;
+  }
+  const bank = event.data.object as { failure_code?: string | null; created?: number };
+  const payout = await tx.payout.findFirst({
+    where: { destinationRef, status: 'paid', bankFailedAt: null, paidAt: { lte: new Date((bank.created ?? event.created) * 1000) } },
+    orderBy: { paidAt: 'desc' },
+    select: { id: true, creatorId: true, netCents: true },
+  });
+  if (!payout) return null;
+  await tx.payout.update({ where: { id: payout.id }, data: { bankFailedAt: at, bankFailureCode: bank.failure_code ?? 'unknown' } });
+  return { kind: 'payout_failed', creatorId: payout.creatorId, payoutId: payout.id, netCents: payout.netCents };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

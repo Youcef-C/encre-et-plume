@@ -688,8 +688,42 @@ describe('StripeEventsProcessor', () => {
       const { tx, prisma } = makeDb(event);
       Object.assign(tx, { payoutMethod: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } });
       await run(prisma, 'evt_acct');
-      expect((tx as unknown as { payoutMethod: { updateMany: jest.Mock } }).payoutMethod.updateMany).toHaveBeenCalledWith({ where: { providerRef: 'acct_1' }, data: { verified: true } });
+      // Fix round 1: only an event newer than the last one applied (delivered out of order, an older state never wins).
+      const at = new Date(1_767_600_000 * 1000);
+      expect((tx as unknown as { payoutMethod: { updateMany: jest.Mock } }).payoutMethod.updateMany).toHaveBeenCalledWith({
+        where: { providerRef: 'acct_1', OR: [{ providerEventAt: null }, { providerEventAt: { lt: at } }] },
+        data: { verified: true, providerEventAt: at },
+      });
       expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('MR-6 fix round 1: the bank refused a payout account\'s payout: our latest payout there is flagged and its creator told', async () => {
+      const event = { id: 'evt_pof', type: 'payout.failed', account: 'acct_1', created: 1_767_700_000, data: { object: { id: 'po_bank', object: 'payout', amount: 2260, failure_code: 'account_closed', created: 1_767_690_000 } } };
+      const { tx, prisma } = makeDb(event);
+      const payout = { findFirst: jest.fn().mockResolvedValue({ id: 'po-1', creatorId: 'acc-owner', netCents: 2260 }), update: jest.fn().mockResolvedValue({}) };
+      Object.assign(tx, { payout });
+      await run(prisma, 'evt_pof');
+      expect(payout.findFirst).toHaveBeenCalledWith({
+        where: { destinationRef: 'acct_1', status: 'paid', bankFailedAt: null, paidAt: { lte: new Date(1_767_690_000 * 1000) } },
+        orderBy: { paidAt: 'desc' },
+        select: { id: true, creatorId: true, netCents: true },
+      });
+      expect(payout.update).toHaveBeenCalledWith({ where: { id: 'po-1' }, data: { bankFailedAt: new Date(1_767_700_000 * 1000), bankFailureCode: 'account_closed' } });
+      expect(notifications.create).toHaveBeenCalledWith({
+        recipientId: 'acc-owner',
+        type: 'payout',
+        refId: 'po-1',
+        message: 'Votre banque a refusé le virement de 22,60 € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.',
+      });
+    });
+
+    it('MR-6 fix round 1: a later payout the bank accepted clears the flag', async () => {
+      const event = { id: 'evt_pop', type: 'payout.paid', account: 'acct_1', created: 1_767_800_000, data: { object: { id: 'po_bank2', object: 'payout', amount: 2260 } } };
+      const { tx, prisma } = makeDb(event);
+      const payout = { updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+      Object.assign(tx, { payout });
+      await run(prisma, 'evt_pop');
+      expect(payout.updateMany).toHaveBeenCalledWith({ where: { destinationRef: 'acct_1', bankFailedAt: { not: null, lt: new Date(1_767_800_000 * 1000) } }, data: { bankFailedAt: null, bankFailureCode: null } });
     });
 
     it('the worker LOCKS the subscription row before reading it (short event transaction, no network call): a concurrent cancel is never overwritten', async () => {

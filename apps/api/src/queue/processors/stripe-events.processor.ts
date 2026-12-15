@@ -64,6 +64,8 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     if (notice?.kind === 'retag') {
       const { kind: _, ...retag } = notice;
       await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
+    } else if (notice?.kind === 'payout_failed') {
+      await this.notifyBankFailure(notice);
     } else if (notice) await this.notifyOwner(notice);
   }
 
@@ -85,7 +87,22 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
-  private async notifyOwner(a: Exclude<Notice, { kind: 'retag' }>): Promise<void> {
+  /** MR-6: best-effort, like the other notices (the flag on the payout is the record). */
+  private async notifyBankFailure(n: Extract<Notice, { kind: 'payout_failed' }>): Promise<void> {
+    const euros = (n.netCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: n.netCents % 100 ? 2 : 0 });
+    try {
+      await this.notifications.create({
+        recipientId: n.creatorId,
+        type: 'payout',
+        refId: n.payoutId,
+        message: `Votre banque a refusé le virement de ${euros} € : vérifiez votre IBAN dans Revenus, onglet Versements. La somme reste à votre disposition.`,
+      });
+    } catch (e) {
+      this.logger.error(`payout ${n.payoutId} bank failure notice failed: ${(e as Error).message}`);
+    }
+  }
+
+  private async notifyOwner(a: Exclude<Notice, { kind: 'retag' | 'payout_failed' }>): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;
