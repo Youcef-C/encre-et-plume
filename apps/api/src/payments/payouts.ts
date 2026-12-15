@@ -26,35 +26,50 @@ export interface UnpaidShare {
  * names by largest remainder (ties to the smaller account id), so its shares add up to it exactly, whoever
  * is paid first. Earnings of my page, and of every work I hold or held a credit on (a credit is retired,
  * never deleted, so this finds every version that can name me). `before`: earned strictly before it.
- * MR-7: a refund or a dispute hold is an entry that reverses an earning (negative, its own split version): split the
- * same way on its absolute amount, so a full refund cancels each payee's share to the cent. It counts as of its
- * ORIGINAL earning's date: a refund of a share still « en attente » cancels it there, and one of a share already
- * available or paid out is due at once (deducted from my next payout, never outrun by a withdrawal).
+ * MR-7: a refund, a dispute hold or its release is an entry that reverses an earning (its own split version). Fix round
+ * 1: its shares are the allocation of the CUMULATIVE amount reversed so far (this entry included) minus the allocation of
+ * what was reversed before it, both by largest remainder on the original's version: several partial refunds take from
+ * each payee exactly its share of their total (rounding never makes one payee pay another's cent), and a full refund
+ * cancels each share to the cent. It counts as of its ORIGINAL earning's date: a refund of a share still « en attente »
+ * cancels it there, one of a share already available or paid out is due at once (deducted from my next payout, never
+ * outrun by a withdrawal).
  * ponytail: re-reads every earning of mine each time (anti-join on PayoutItem); a settled-through watermark
  * per account if a creator ever holds hundreds of thousands.
  */
 export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<UnpaidShare[]> {
   return db.$queryRaw<UnpaidShare[]>`
-    WITH part AS (
-      SELECT e.id, abs(e."amountCents") AS amt, sign(e."amountCents")::int AS sgn, COALESCE(o."earnedAt", e."earnedAt") AS "earnedAt",
-        x->>'accountId' AS acc,
-        (abs(e."amountCents") * (x->>'pct')::int) / 100 AS base,
-        (abs(e."amountCents") * (x->>'pct')::int) % 100 AS rem
+    WITH scoped AS (
+      SELECT e.id, e."splitId", COALESCE(o."earnedAt", e."earnedAt") AS "earnedAt",
+        -- hi / lo: what this entry moves, as the difference of two cumulative amounts (an earning: its amount and 0).
+        CASE WHEN e."reversesId" IS NULL THEN e."amountCents"
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e."earnedAt", e.id) END AS hi,
+        CASE WHEN e."reversesId" IS NULL THEN 0
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e."earnedAt", e.id) - e."amountCents" END AS lo
       FROM "Earning" e
       LEFT JOIN "Earning" o ON o.id = e."reversesId"
-      JOIN "RevenueSplit" rs ON rs.id = e."splitId"
-      CROSS JOIN LATERAL jsonb_array_elements(rs.shares) x
-      WHERE ((e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)
-          OR (e.scope = 'project' AND e."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid)))
-        AND COALESCE(o."earnedAt", e."earnedAt") < ${before ?? new Date('9999-01-01')}
-        AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."earningId" = e.id AND pi."accountId" = ${accountId}::uuid)
+      WHERE (e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)
+         OR (e.scope = 'project' AND e."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid))
+    ), todo AS (
+      SELECT * FROM scoped s
+      WHERE s."earnedAt" < ${before ?? new Date('9999-01-01')}
+        AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."earningId" = s.id AND pi."accountId" = ${accountId}::uuid)
+    ), part AS (
+      SELECT t.id, t."earnedAt", v.k, v.amt, sh->>'accountId' AS acc,
+        (abs(v.amt) * (sh->>'pct')::int) / 100 AS base,
+        (abs(v.amt) * (sh->>'pct')::int) % 100 AS rem
+      FROM todo t
+      JOIN "RevenueSplit" rs ON rs.id = t."splitId"
+      CROSS JOIN LATERAL (VALUES (1, t.hi), (-1, t.lo)) v(k, amt)
+      CROSS JOIN LATERAL jsonb_array_elements(rs.shares) sh
     ), ranked AS (
-      SELECT *, amt - SUM(base) OVER (PARTITION BY id) AS leftover, ROW_NUMBER() OVER (PARTITION BY id ORDER BY rem DESC, acc COLLATE "C") AS rk
+      SELECT *, abs(amt) - SUM(base) OVER (PARTITION BY id, k) AS leftover, ROW_NUMBER() OVER (PARTITION BY id, k ORDER BY rem DESC, acc COLLATE "C") AS rk
       FROM part
     )
-    SELECT id AS "earningId", "earnedAt", (sgn * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
+    SELECT id AS "earningId", "earnedAt", SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
     FROM ranked
-    WHERE acc = ${accountId} AND base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END > 0
+    WHERE acc = ${accountId}
+    GROUP BY id, "earnedAt"
+    HAVING SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)) <> 0
     ORDER BY "earnedAt", id`;
 }
 

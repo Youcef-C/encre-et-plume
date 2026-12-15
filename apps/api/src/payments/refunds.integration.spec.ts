@@ -591,3 +591,46 @@ describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its o
     await prisma.account.delete({ where: { id: donor.id } });
   });
 });
+
+describe('MR-7 fix round 1: partial refunds are allocated CUMULATIVELY against the original shares', () => {
+  const g: Record<string, string> = {};
+  afterAll(async () => {
+    if (!dbAvailable || !g.w) return;
+    await prisma.refund.deleteMany({ where: { paymentId: g.pay } });
+    await prisma.payment.deleteMany({ where: { id: g.pay } });
+    await prisma.earning.deleteMany({ where: { scopeId: g.w } });
+    await prisma.donation.deleteMany({ where: { scopeId: g.w } });
+    await prisma.revenueSplit.deleteMany({ where: { scopeId: g.w } });
+    await prisma.workCreator.deleteMany({ where: { workId: g.w } });
+    await prisma.work.deleteMany({ where: { id: g.w } });
+    await prisma.account.deleteMany({ where: { id: { in: [g.a, g.b, g.c] } } });
+  });
+
+  it('three 1-cent refunds of a 100-cent gift split 33 / 33 / 34 take one cent from each payee, never three from the same one', async () => {
+    if (!dbAvailable) return;
+    const mk = (n: string) => prisma.account.create({ data: { displayName: `MR7 cum ${n}`, email: `mr7-cum-${n}-${tag}@example.test`, passwordHash: 'x', profileSlug: `mr7-cum-${n}-${tag}` } });
+    const [a, b, c] = await Promise.all([mk('a'), mk('b'), mk('c')]);
+    Object.assign(g, { a: a.id, b: b.id, c: c.id });
+    const w = await prisma.work.create({ data: { slug: `mr7-cum-${tag}`, title: 'Partage MR7', genre: 'Seinen', publishedAt: new Date() } });
+    g.w = w.id;
+    await prisma.workCreator.createMany({ data: [a, b, c].map((x, i) => ({ workId: w.id, accountId: x.id, role: 'dessinateur', order: i, sharePct: [33, 33, 34][i] })) });
+    const split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: w.id, version: 1, shares: [{ accountId: a.id, pct: 33 }, { accountId: b.id, pct: 33 }, { accountId: c.id, pct: 34 }], createdAt: ago(30) } });
+    const don = await prisma.donation.create({ data: { donorId: ids.F, scope: 'project', scopeId: w.id, amountCents: 100, status: 'paid', paidAt: ago(10) } });
+    const e = await prisma.earning.create({ data: { kind: 'donation', scope: 'project', scopeId: w.id, amountCents: 100, earnedAt: ago(10), providerRef: `pi_mr7_cum_${tag}`, donationId: don.id, splitId: split.id } });
+    const [{ value }] = await prisma.$queryRaw<{ value: number }[]>`UPDATE "ReceiptCounter" SET value = value + 1 WHERE id = 1 RETURNING value`;
+    const p = await prisma.payment.create({
+      data: {
+        payerId: ids.F, kind: 'donation', refId: don.id, scope: 'project', scopeId: w.id, amountCents: 100, status: 'paid', receiptNumber: value, providerRef: e.providerRef,
+        earningId: e.id, paidAt: ago(10), createdAt: ago(10), description: 'Don : Partage MR7', issuer: RECEIPT_ISSUER,
+      },
+    });
+    g.pay = p.id;
+    for (const k of [1, 2, 3]) {
+      const r = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'admin', amountCents: 1 }));
+      await prisma.$transaction((tx) => settleRefund(tx, r.id, `re_mr7_cum${k}_${tag}`, new Date(Date.now() + k)));
+    }
+    const mine = async (who: string) => sum(await unpaidShares(prisma as never, who));
+    // The gift's 100 cents: 33 / 33 / 34; three cents back: one from each (the allocation of 3, not three of 1).
+    expect([await mine(a.id), await mine(b.id), await mine(c.id)]).toEqual([32, 32, 33]);
+  });
+});
