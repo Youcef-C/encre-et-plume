@@ -39,6 +39,9 @@ export interface ContestEntryItem {
   votes: number | null;
   hasVoted: boolean;
   isOwn: boolean;
+  /** AD-9 (owner 2026-12-15): the viewer may withdraw this entry (their own, one staff added for them included), until
+   *  the results are published. */
+  canWithdraw: boolean;
   /** Null until results are published. */
   rank: number | null;
 }

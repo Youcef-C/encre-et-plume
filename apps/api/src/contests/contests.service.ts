@@ -220,6 +220,7 @@ export class ContestsService {
         votes: c.publicVoting ? (votes.get(r.id) ?? 0) : null,
         hasVoted: voted.has(r.id),
         isOwn: r.participantId === viewerId,
+        canWithdraw: !results && r.participantId === viewerId,
         rank: results ? r.rank : null,
       };
     });
@@ -249,6 +250,38 @@ export class ContestsService {
   async unvote(voterId: string, contestId: string, entryId: string): Promise<void> {
     assertVotingOpen(await this.find(contestId));
     await this.prisma.contestVote.deleteMany({ where: { entryId, voterId, entry: { contestId } } }); // idempotent
+  }
+
+  /**
+   * AD-9 (owner 2026-12-15): a participant withdraws their entry, one staff added in their name included, until the
+   * results are published (from then on the ranking is a public record). A closed contest still being judged may be
+   * left. The entry goes with its votes, jury scores and comments (cascade), recorded in the contest audit, and the
+   * organizer is told (a platform contest has none: the audit is the staff's trace). Unknown and not-yours: same 404.
+   */
+  async withdraw(accountId: string, contestId: string, entryId: string): Promise<void> {
+    const c = await this.find(contestId);
+    const e = await this.prisma.contestEntry.findFirst({
+      where: { id: entryId, contestId, participantId: accountId },
+      select: { id: true, work: { select: { title: true } }, illustration: { select: { title: true } } },
+    });
+    if (!e) throw new NotFoundException('Cette participation est introuvable.');
+    const published = new ConflictException('Les résultats sont publiés : la participation ne peut plus être retirée.');
+    if (c.resultsPublishedAt) throw published;
+    const gone = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.contestEntry.deleteMany({ where: { id: entryId, contestId, contest: { resultsPublishedAt: null } } });
+      if (count) await tx.contestEntryAudit.create({ data: { contestId, entryId, actorId: accountId, action: 'withdraw' } });
+      return count > 0;
+    });
+    if (!gone) throw published;
+    if (!c.organizerId || c.organizerId === accountId) return;
+    try {
+      await this.notifications.create({
+        recipientId: c.organizerId, type: 'contest', refId: contestId,
+        message: `Une participation a été retirée du concours « ${c.title} » : « ${(e.work ?? e.illustration)!.title} ».`,
+      });
+    } catch {
+      /* best-effort: the withdrawal is recorded */
+    }
   }
 
   /** Owner-scoped. Internal reviewer notes (`visibleToApplicant: false`) are never selected. */

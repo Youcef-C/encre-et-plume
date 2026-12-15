@@ -12,6 +12,12 @@ describe('ContestsController', () => {
     expect(service.list).toHaveBeenCalledWith({ status: 'active', cursor: undefined, limit: 2, viewerId: 'a', identityDegraded: false });
   });
 
+  it('withdraws an entry as the session account (AD-9, owner 2026-12-15)', async () => {
+    const service = { withdraw: jest.fn().mockResolvedValue(undefined) };
+    await new ContestsController(service as unknown as ContestsService, {} as RedisService).withdraw(req, 'c', 'e');
+    expect(service.withdraw).toHaveBeenCalledWith('a', 'c', 'e');
+  });
+
   it('rate-limits vote toggles per account (429 past the cap) before touching the service', async () => {
     const service = { vote: jest.fn() };
     const redis = { incrOrThrow: jest.fn().mockResolvedValue(61), expire: jest.fn() };

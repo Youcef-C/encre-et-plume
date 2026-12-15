@@ -20,6 +20,10 @@ const entryRow = (over: Record<string, unknown> = {}) => ({
 });
 
 function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boolean } = {}) {
+  const tx = {
+    contestEntry: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    contestEntryAudit: { create: jest.fn().mockResolvedValue({}) },
+  };
   const prisma = {
     contest: {
       findFirst: jest.fn().mockResolvedValue('contest' in opts ? opts.contest : contest()),
@@ -42,6 +46,7 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
     // CS-11: a solo work by default (decides alone)
     workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'w1', accountId: 'a', retiredAt: null }]) },
     rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn((fn: (t: unknown) => unknown) => fn(tx)),
   };
   const blocks = {
     hiddenAuthorIds: jest.fn().mockResolvedValue(new Set(opts.blocked ?? [])),
@@ -59,7 +64,7 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
     ageGate as unknown as AgeGateService,
     notifications as unknown as NotificationsService,
   );
-  return { service, prisma, blocks, ageGate, notifications };
+  return { service, prisma, tx, blocks, ageGate, notifications };
 }
 
 describe('ContestsService.enter', () => {
@@ -328,5 +333,65 @@ describe('ContestsService.submissionOptions (AD-9 staff view of a creator)', () 
     expect(b.prisma.work.findMany.mock.calls[0][0].where).toMatchObject({ NOT: { rightsOptOuts: { has: 'espace_editeurs' } }, creators: { some: { accountId: 'cr1', retiredAt: null } } });
     await b.service.submissionOptions('cr1');
     expect(b.prisma.work.findMany.mock.calls[1][0].where).not.toHaveProperty('NOT');
+  });
+});
+
+describe('ContestsService.withdraw (AD-9, owner 2026-12-15)', () => {
+  const mine = { id: 'e1', work: { title: 'Les Marées' }, illustration: null };
+
+  it('a creator withdraws an entry staff added in their name like their own: gone with its votes, audited, the organizer told', async () => {
+    const { service, prisma, tx, notifications } = build({ contest: contest({ organizerId: 'org1' }) });
+    prisma.contestEntry.findFirst.mockResolvedValue(mine);
+    await service.withdraw('p1', 'c1', 'e1');
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toEqual({ id: 'e1', contestId: 'c1', participantId: 'p1' });
+    // Conditional on the results still being unpublished: a publication that lands first wins.
+    expect(tx.contestEntry.deleteMany).toHaveBeenCalledWith({ where: { id: 'e1', contestId: 'c1', contest: { resultsPublishedAt: null } } });
+    expect(tx.contestEntryAudit.create).toHaveBeenCalledWith({ data: { contestId: 'c1', entryId: 'e1', actorId: 'p1', action: 'withdraw' } });
+    expect(notifications.create).toHaveBeenCalledWith({
+      recipientId: 'org1', type: 'contest', refId: 'c1', message: 'Une participation a été retirée du concours « Prix » : « Les Marées ».',
+    });
+  });
+
+  it("someone else's entry and an unknown one answer the same 404, nothing deleted", async () => {
+    const { service, tx } = build();
+    await expect(service.withdraw('p1', 'c1', 'e9')).rejects.toBeInstanceOf(NotFoundException);
+    expect(tx.contestEntry.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('refused once the results are published (409), a publication racing the withdrawal included', async () => {
+    const out = build({ contest: contest({ resultsPublishedAt: PAST }) });
+    out.prisma.contestEntry.findFirst.mockResolvedValue(mine);
+    await expect(out.service.withdraw('p1', 'c1', 'e1')).rejects.toBeInstanceOf(ConflictException);
+    expect(out.tx.contestEntry.deleteMany).not.toHaveBeenCalled();
+
+    const race = build();
+    race.prisma.contestEntry.findFirst.mockResolvedValue(mine);
+    race.tx.contestEntry.deleteMany.mockResolvedValue({ count: 0 });
+    await expect(race.service.withdraw('p1', 'c1', 'e1')).rejects.toBeInstanceOf(ConflictException);
+    expect(race.tx.contestEntryAudit.create).not.toHaveBeenCalled();
+    expect(race.notifications.create).not.toHaveBeenCalled();
+  });
+
+  it('a closed contest still judging may be left; a platform contest has nobody to tell; a failed notice never undoes it', async () => {
+    const { service, prisma, tx, notifications } = build({ contest: contest({ endsAt: PAST, organizerId: null }) });
+    prisma.contestEntry.findFirst.mockResolvedValue(mine);
+    await service.withdraw('p1', 'c1', 'e1');
+    expect(tx.contestEntry.deleteMany).toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+
+    const told = build({ contest: contest({ organizerId: 'org1' }) });
+    told.prisma.contestEntry.findFirst.mockResolvedValue(mine);
+    told.notifications.create.mockRejectedValue(new Error('down'));
+    await expect(told.service.withdraw('p1', 'c1', 'e1')).resolves.toBeUndefined();
+  });
+
+  it('the entries list offers the withdrawal on the viewer own entry, until the results are out', async () => {
+    const open = build();
+    open.prisma.contestEntry.findMany.mockResolvedValue([entryRow({ id: 'e1' }), entryRow({ id: 'e2', participantId: 'p2', participant: { id: 'p2', displayName: 'Léa', profileSlug: 'lea', avatar: null } })]);
+    const a = await open.service.entries('c1', 'p1', false);
+    expect(a.items.map((i) => [i.id, i.canWithdraw])).toEqual([['e1', true], ['e2', false]]);
+    const done = build({ contest: contest({ resultsPublishedAt: PAST }) });
+    done.prisma.contestEntry.findMany.mockResolvedValue([entryRow({ id: 'e1' })]);
+    expect((await done.service.entries('c1', 'p1', false)).items[0]!.canWithdraw).toBe(false);
   });
 });

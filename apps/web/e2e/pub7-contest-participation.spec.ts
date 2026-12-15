@@ -54,6 +54,22 @@ test.describe('PUB-7 contest participation', () => {
     await expect(page.getByText(/Note interne/)).toHaveCount(0);
   });
 
+  test('AD-9 (owner 2026-12-15): an entrant withdraws their entry in two steps (the DELETE is mocked: the seed keeps it)', async ({ page }) => {
+    await login(page, YUKI_EMAIL);
+    let withdrawn = false;
+    await page.route(`${API}/contests/${CONTEST}/entries/*`, (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      withdrawn = true;
+      return route.fulfill({ status: 204, body: '' });
+    });
+    await page.goto(`/concours/${CONTEST}`);
+    await page.getByRole('button', { name: 'Retirer la participation Pluie de Néons' }).click();
+    await expect(page.getByText('La participation, ses votes et les retours du jury seront supprimés.')).toBeVisible();
+    await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
+    await expect(page.getByText('Participation retirée.')).toBeVisible();
+    expect(withdrawn).toBe(true);
+  });
+
   test('a member votes and removes the vote, the tally follows', async ({ page }) => {
     await login(page, HUGO_EMAIL);
     await page.goto(`/concours/${CONTEST}`);

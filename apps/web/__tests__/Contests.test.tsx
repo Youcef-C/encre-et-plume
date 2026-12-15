@@ -9,7 +9,7 @@ vi.mock('../lib/api', async (importOriginal) => {
   return {
     ...actual,
     getContest: vi.fn(), getContestEntries: vi.fn(), getContestSubmissionOptions: vi.fn(), enterContest: vi.fn(),
-    voteContestEntry: vi.fn(), unvoteContestEntry: vi.fn(), getContestEntryFeedback: vi.fn(), getContests: vi.fn(),
+    voteContestEntry: vi.fn(), unvoteContestEntry: vi.fn(), getContestEntryFeedback: vi.fn(), getContests: vi.fn(), withdrawContestEntry: vi.fn(),
   };
 });
 let sessionAccount: { id: string } | null = { id: 'me' };
@@ -32,7 +32,7 @@ const contest = (over: Partial<ContestDetail> = {}): ContestDetail => ({
 const entry = (over: Partial<ContestEntryItem> = {}): ContestEntryItem => ({
   id: 'e1', participant: { id: 'p1', name: 'Mei', slug: 'mei', avatar: null },
   submission: { type: 'work', id: 'w1', title: 'Encre Blanche', image: null, href: '/oeuvre/encre-blanche', likes: 3 },
-  votes: 4, hasVoted: false, isOwn: false, rank: null, ...over,
+  votes: 4, hasVoted: false, isOwn: false, canWithdraw: false, rank: null, ...over,
 });
 
 beforeEach(() => {
@@ -138,6 +138,31 @@ describe('ContestClient', () => {
     expect(screen.queryByRole('button', { name: /Voter pour/ })).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: 'Mes retours' }));
     expect(await screen.findByText('Beau trait')).toBeInTheDocument();
+  });
+
+  it('AD-9 (owner 2026-12-15): withdraws my entry in two steps, then reloads the contest and its entries', async () => {
+    vi.mocked(api.getContest).mockResolvedValue(contest({ myEntryId: 'e1' }));
+    vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry({ isOwn: true, canWithdraw: true })], nextCursor: null });
+    vi.mocked(api.withdrawContestEntry).mockResolvedValue(undefined);
+    render(<ContestClient id="c1" />);
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirer la participation Encre Blanche' }));
+    expect(api.withdrawContestEntry).not.toHaveBeenCalled();
+    expect(screen.getByText('La participation, ses votes et les retours du jury seront supprimés.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }));
+    expect(api.withdrawContestEntry).toHaveBeenCalledWith('c1', 'e1');
+    expect(await screen.findByText('Participation retirée.')).toBeInTheDocument();
+    await waitFor(() => expect(api.getContest).toHaveBeenCalledTimes(2));
+  });
+
+  it('a refused withdrawal keeps the entry and says why; an entry not mine to withdraw offers nothing', async () => {
+    vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry({ isOwn: true, canWithdraw: true }), entry({ id: 'e2', submission: { ...entry().submission, title: 'Autre' } })], nextCursor: null });
+    vi.mocked(api.withdrawContestEntry).mockRejectedValue({ statusCode: 409, message: 'Les résultats sont publiés : la participation ne peut plus être retirée.' });
+    render(<ContestClient id="c1" />);
+    expect(await screen.findAllByRole('button', { name: /Retirer la participation/ })).toHaveLength(1);
+    await userEvent.click(screen.getByRole('button', { name: /Retirer la participation/ }));
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }));
+    expect(await screen.findByText('Les résultats sont publiés : la participation ne peut plus être retirée.')).toBeInTheDocument();
+    expect(screen.getByText('Encre Blanche')).toBeInTheDocument();
   });
 
   it('shows the final ranking and no vote control once results are out', async () => {

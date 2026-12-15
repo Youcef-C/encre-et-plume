@@ -64,6 +64,14 @@ export class ContestsController {
     return this.service.entries(id, req.accountId, req.identityDegraded ?? false, cursor, num(limit));
   }
 
+  /** AD-9 (owner 2026-12-15): the caller withdraws their entry (one staff added for them included). */
+  @Delete(':id/entries/:entryId')
+  @HttpCode(204)
+  @UseGuards(SessionGuard)
+  withdraw(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('entryId', ParseUUIDPipe) entryId: string): Promise<void> {
+    return this.service.withdraw(req.accountId, id, entryId);
+  }
+
   @Post(':id/entries/:entryId/vote')
   @HttpCode(204)
   @UseGuards(SessionGuard)
