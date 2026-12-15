@@ -43,6 +43,7 @@ import { QueueService } from '../queue/queue.service';
 const USER_SELECT = {
   select: {
     id: true,
+    deletedAt: true, // MC-3: an erased person's join request is never decided
     displayName: true,
     profileSlug: true,
     avatar: true,
@@ -66,6 +67,7 @@ const isUniqueViolation = (e: unknown) => (e as { code?: string })?.code === 'P2
 
 type UserRow = {
   id: string;
+  deletedAt?: Date | null;
   displayName: string;
   profileSlug: string;
   avatar: string | null;
@@ -422,7 +424,8 @@ export class InvitationsService {
     const outcomes = await this.prisma.$transaction(async (tx): Promise<JoinOutcome[]> => {
       await lockGroup(tx, project.id, project.workId);
       const row = (await tx.invitation.findUnique({ where: { id: inv.id }, include: INVITATION_INCLUDE })) as InvitationRow | null;
-      if (!row?.project || row.project.deletedAt) throw new NotFoundException('Invitation introuvable.');
+      // An erased person's request is never decided (the erasure closes it; until then it reads as gone).
+      if (!row?.project || row.project.deletedAt || row.fromUser.deletedAt) throw new NotFoundException('Invitation introuvable.');
       if (!new Set(groupDeciders(row.project)).has(accountId)) throw new ForbiddenException('Seule la direction du groupe peut répondre à cette demande.');
       const answered = row.decisions.some((d) => d.accountId === accountId);
       if (!answered && row.status !== 'pending') throw new ConflictException('Cette demande a déjà reçu une réponse.');

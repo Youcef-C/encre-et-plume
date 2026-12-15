@@ -78,7 +78,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     const row = account as unknown as Record<string, unknown>;
     if (row['displayName'] === ANONYMIZED_DISPLAY_NAME) {
       this.logger.debug(`AccountErasure: account ${accountId} already tombstoned, idempotent skip`);
-      // A retry after commit (queueing failed): the marked subscriptions still get their provider cancels.
+      // A retry after commit (queueing or a settle failed): the join requests of the works it left are settled again
+      // (idempotent: only pending ones move), and the marked subscriptions still get their provider cancels.
+      const left = await this.prisma.workCreator.findMany({ where: { accountId, retiredAt: { not: null } }, select: { workId: true } });
+      await this.settleJoins(left.map((w) => w.workId));
       await this.afterCommit(accountId);
       return;
     }
@@ -379,6 +382,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       }
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
       await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
+      // Invitation (MC-3) it sent or received, join requests included, still PENDING → closed as expired: nobody can
+      //   answer for it, and an accepted join request would hand the tombstone a membership. Decided ones are KEPT.
+      await p.invitation.updateMany({
+        where: { status: 'pending', OR: [{ fromUserId: accountId }, { toUserId: accountId }] },
+        data: { status: 'expired', respondedAt: new Date() },
+      });
 
       // 8b. CS-11: the open contract proposals addressed to this person that nobody can sign any more (at most one
       //   other rights-holder of the bound title left, or no title) are closed as VOID here, at the source, recorded
@@ -419,7 +428,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       }
     }
 
-    // MC-3 × CS-10: one decider fewer on each work it left: settled after commit, before afterCommit for the same reason.
+    // MC-3 × CS-10: one decider fewer on each work it left: its join requests settled after commit. A failure fails the
+    // job; the retry finds the tombstone and settles again (idempotent), then runs afterCommit.
     await this.settleJoins(leftWorks);
 
     // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
@@ -433,26 +443,22 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
   /**
    * MC-3 Mode B: a join request every remaining leader had accepted would otherwise wait forever on the erased one.
    * Each project in its own short transaction under the group lock (Project, then Work), never inside the erasure's,
-   * which holds the Work first. Best-effort: a pending request still expires.
+   * which holds the Work first. A failure fails the job: its retry (the tombstone path) settles again; idempotent.
    */
   private async settleJoins(workIds: string[]): Promise<void> {
     if (workIds.length === 0) return;
     const projects = await this.prisma.project.findMany({ where: { workId: { in: workIds }, deletedAt: null }, select: { id: true, workId: true } });
     for (const project of projects) {
-      try {
-        const outcomes = await this.prisma.$transaction(async (tx) => {
-          await lockGroup(tx, project.id, project.workId);
-          return settleJoinRequests(tx, project.id);
-        });
-        for (const o of outcomes) {
-          await this.queues.enqueue('notifications-fanout', 'join-outcome', { recipientId: o.fromUserId, type: 'invitation', refId: o.invitationId, message: joinOutcomeMessage(o) }, { idempotencyKey: `join-outcome-${o.invitationId}` });
-          const rights = o.joined ? await rightsConsentNotice(this.prisma, o.workId) : null;
-          if (rights) {
-            await this.queues.enqueue('notifications-fanout', 'rights-consent', { recipientId: o.fromUserId, type: 'project_activity', refId: rights.refId, message: rights.message }, { idempotencyKey: `rights-join-${rights.refId}-${o.fromUserId}` });
-          }
+      const outcomes = await this.prisma.$transaction(async (tx) => {
+        await lockGroup(tx, project.id, project.workId);
+        return settleJoinRequests(tx, project.id);
+      });
+      for (const o of outcomes) {
+        await this.queues.enqueue('notifications-fanout', 'join-outcome', { recipientId: o.fromUserId, type: 'invitation', refId: o.invitationId, message: joinOutcomeMessage(o) }, { idempotencyKey: `join-outcome-${o.invitationId}` });
+        const rights = o.joined ? await rightsConsentNotice(this.prisma, o.workId) : null;
+        if (rights) {
+          await this.queues.enqueue('notifications-fanout', 'rights-consent', { recipientId: o.fromUserId, type: 'project_activity', refId: rights.refId, message: rights.message }, { idempotencyKey: `rights-join-${rights.refId}-${o.fromUserId}` });
         }
-      } catch {
-        this.logger.warn(`join requests of project ${project.id} not settled after the erasure`);
       }
     }
   }

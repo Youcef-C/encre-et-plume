@@ -103,6 +103,7 @@ function makePrisma() {
     application: makeTxModel('application'),
     applicationAsset: makeTxModel('applicationAsset'),
     groupProposal: makeTxModel('groupProposal'), // CS-10: its pending proposals go with it
+    invitation: makeTxModel('invitation'), // MC-3: its pending invitations and join requests close
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   // MR-4 seam: the row lock is a raw SELECT … FOR UPDATE, then the « last live member » re-check.
@@ -144,6 +145,8 @@ function makePrisma() {
     donation: { findMany: jest.fn().mockResolvedValue([]) },
     // MC-3 × CS-10: after commit, the join requests of the projects it left are settled.
     project: { findMany: jest.fn().mockResolvedValue([]) },
+    // …and, on a retry after commit, the works the tombstone left (its retired credits).
+    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => cb(tx)),
     _tx: tx,
     _txCalls: txCalls,
@@ -198,6 +201,22 @@ describe('AccountErasureProcessor', () => {
 
     expect(media.deletePersonalMedia).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('MC-3: a retry after commit settles again the join requests of the works the tombstone left (idempotent)', async () => {
+    prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w-old' }]);
+    await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+    expect(prisma.workCreator.findMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID, retiredAt: { not: null } }, select: { workId: true } });
+    expect(prisma.project.findMany).toHaveBeenCalledWith({ where: { workId: { in: ['w-old'] }, deletedAt: null }, select: { id: true, workId: true } });
+  });
+
+  it('MC-3: its pending invitations and join requests, sent or received, close as expired in the transaction', async () => {
+    await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+    expect(prisma._tx.invitation.updateMany).toHaveBeenCalledWith({
+      where: { status: 'pending', OR: [{ fromUserId: ACCOUNT_ID }, { toUserId: ACCOUNT_ID }] },
+      data: { status: 'expired', respondedAt: expect.any(Date) },
+    });
   });
 
   it('is idempotent: no-op when account row is missing (already hard-deleted by prior run)', async () => {

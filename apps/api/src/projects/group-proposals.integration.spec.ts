@@ -295,7 +295,10 @@ it('the proposer withdraws a pending proposal: closed, nothing applied, in the h
   expect(made?.proposal?.progress).toEqual({ accepted: 0, needed: 1 });
 
   await expect(members().withdrawProposal(m, slug, id)).rejects.toBeInstanceOf(ForbiddenException);
+  notifications.create.mockClear();
   const after = await members().withdrawProposal(lead, slug, id);
+  // The people it asked are told (never silent).
+  expect(notifications.create.mock.calls.map((c) => [c[0].recipientId, c[0].message])).toEqual([[m, expect.stringMatching(/a retiré sa proposition/)]]);
   expect(after.proposals).toEqual([]);
   expect((await prisma.groupProposal.findUniqueOrThrow({ where: { id } })).status).toBe('withdrawn');
   expect(await shares(workId)).toEqual({ [lead]: 50, [m]: 50 });

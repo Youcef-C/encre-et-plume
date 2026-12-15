@@ -306,3 +306,18 @@ it('asks for rights consent only when the request actually brought someone in', 
   expect(queue.enqueue.mock.calls.filter((c) => c[1] === 'rights-consent')).toHaveLength(0);
 });
 
+
+it('an erased person\'s pending request is never accepted: neither by a settle nor by an answer', async () => {
+  if (!dbAvailable) return;
+  const [lead, co, asker] = [await account('er-lead'), await account('er-co'), await account('er-asker')];
+  const { workId } = await project('erased', lead, [[co, 'coleader']]);
+  const inv = await join(asker, workId);
+  await service().respond(lead, inv.id, { status: 'accepted' });
+  await prisma.account.update({ where: { id: asker }, data: { deletedAt: new Date() } }); // erased (its job not run here)
+
+  await members().revokeMember(co, await memberId(workId, co)); // every remaining leader accepted: a settle runs
+  expect(await prisma.workCreator.count({ where: { workId, accountId: asker } })).toBe(0);
+  expect((await prisma.invitation.findUniqueOrThrow({ where: { id: inv.id } })).status).toBe('pending');
+  await expect(service().respond(lead, inv.id, { status: 'accepted' })).rejects.toBeInstanceOf(NotFoundException);
+  expect(await prisma.workCreator.count({ where: { workId, accountId: asker } })).toBe(0);
+});

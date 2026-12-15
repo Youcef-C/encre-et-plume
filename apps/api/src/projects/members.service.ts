@@ -201,7 +201,8 @@ export async function settleJoinRequests(tx: Prisma.TransactionClient, projectId
   });
   if (!project || project.deletedAt || project.archivedAt) return [];
   const pending = await tx.invitation.findMany({
-    where: { kind: 'join', projectId, status: 'pending' },
+    // An erased person's request is never settled: joinTeam would hand the tombstone a membership.
+    where: { kind: 'join', projectId, status: 'pending', fromUser: { deletedAt: null } },
     select: { id: true, fromUserId: true, expiresAt: true, decisions: { select: { accountId: true, decision: true } }, fromUser: { select: { profile: { select: { creatorRoles: true } } } } },
   });
   const deciders = groupDeciders(project);
@@ -917,7 +918,7 @@ export class MembersService {
   /** The proposer withdraws their pending proposal: closed, nothing applied, and the group history says so. */
   async withdrawProposal(accountId: string, slug: string, proposalId: string): Promise<GroupMembersResponse> {
     const project = await this.loadBySlug(accountId, slug);
-    await this.prisma.$transaction(async (tx) => {
+    const asked = await this.prisma.$transaction(async (tx) => {
       await lockGroup(tx, project.id, project.workId);
       const p = await tx.groupProposal.findFirst({ where: { id: proposalId, workId: project.workId } });
       if (!p) throw new NotFoundException('Proposition introuvable.');
@@ -927,7 +928,13 @@ export class MembersService {
       await tx.groupEvent.create({
         data: { projectId: project.id, workId: project.workId, actorId: accountId, subjectId: p.subjectId, kind: 'proposal_withdrawn', after: { proposalId: p.id, kind: p.kind } },
       });
+      // Who it asked (and, for a leadership change, the person concerned) learns it is off.
+      const creators = await tx.workCreator.findMany({ where: { workId: project.workId, retiredAt: null }, select: { accountId: true, groupRole: true } });
+      const people = proposalAsked(p, { ownerId: project.ownerId, work: { creators } });
+      return [...new Set([...people, ...(p.subjectId ? [p.subjectId] : [])])].filter((a) => a !== accountId);
     });
+    const who = nameIn(project, accountId);
+    await this.send(asked.map((recipientId) => ({ recipientId, refId: project.id, message: `${who} a retiré sa proposition pour « ${project.title} ».` })), accountId);
     return this.refresh(project, accountId);
   }
 
