@@ -184,9 +184,14 @@ describe('TrendingProcessor', () => {
 
 // ── F-23: two more job names on the same analytics queue ─────────────────────
 
-function buildFlush(buffer: string[]) {
+function buildFlush(buffer: string[], liveAccounts: string[] = []) {
   const calls: string[] = [];
   const prisma = {
+    account: {
+      findMany: jest.fn(async (args: { where: { id: { in: string[] } } }) =>
+        args.where.id.in.filter((id) => liveAccounts.includes(id)).map((id) => ({ id })),
+      ),
+    },
     event: {
       createMany: jest.fn(async (args: { data: unknown[] }) => {
         calls.push('createMany');
@@ -261,6 +266,27 @@ describe('TrendingProcessor — flush-events (F-23 B8)', () => {
     const [row] = (prisma.event.createMany.mock.calls[0][0] as { data: { at: Date }[] }).data;
     expect(row.at).toBeInstanceOf(Date);
     expect(row.at.toISOString()).toBe('2026-08-25T12:00:00.000Z');
+  });
+
+  it('an event whose account was deleted before the flush keeps its row with no account link, and the batch is not lost', async () => {
+    const { processor, prisma } = buildFlush(
+      [
+        bufferedVisit({ accountId: 'live-1' }),
+        bufferedVisit({ accountId: 'gone-1' }),
+        bufferedVisit({ accountId: 'live-1' }),
+        bufferedVisit(),
+      ],
+      ['live-1'],
+    );
+
+    await processor.process({}, FLUSH_JOB);
+
+    expect(prisma.account.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.account.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ['live-1', 'gone-1'] } } }),
+    );
+    const { data } = prisma.event.createMany.mock.calls[0][0] as { data: { accountId: string | null }[] };
+    expect(data.map((e) => e.accountId)).toEqual(['live-1', null, 'live-1', null]);
   });
 
   it('drops a corrupt buffer entry instead of losing the whole batch', async () => {

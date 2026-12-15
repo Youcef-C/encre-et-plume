@@ -161,6 +161,14 @@ export class TrendingProcessor implements JobProcessor<Record<string, never>> {
     const data = raw.map(parseBufferedEvent).filter((e): e is EventRow => e !== null);
     if (data.length === 0) return;
 
+    // An account erased between the buffering and this flush would fail Event_accountId_fkey and dead-letter
+    // the WHOLE batch. Unlink those events (F-14: the aggregate stays, the personal link goes): one query.
+    const ids = [...new Set(data.flatMap((e) => (e.accountId ? [e.accountId] : [])))];
+    if (ids.length > 0) {
+      const live = new Set((await this.prisma.account.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((a) => a.id));
+      for (const e of data) if (e.accountId && !live.has(e.accountId)) e.accountId = null;
+    }
+
     await this.prisma.event.createMany({ data });
     this.logger.log(`event flush: buffered=${raw.length} written=${data.length}`);
   }
