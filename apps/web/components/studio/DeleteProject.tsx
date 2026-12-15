@@ -5,6 +5,7 @@
 // archived for PROJECT_DELETION_GRACE_DAYS days (restorable from « Mes projets »), then purged.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { PROJECT_DELETION_GRACE_DAYS, type ApiError } from '@encre-et-plume/shared';
 import { deleteProject } from '../../lib/api';
@@ -17,14 +18,21 @@ export default function DeleteProject() {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const online = ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled');
+  const live = ws.chapters.find((c) => c.status === 'published' || c.status === 'scheduled');
+  const online = !!live;
   if (!ws.viewer.isLeader) return null;
 
   return (
     <div style={{ ...asideCard, gap: 11 }}>
       <div style={asideHead}>Supprimer le projet</div>
       {online ? (
-        <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--muted)' }}>Dépubliez d’abord les chapitres publiés.</div>
+        <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--muted)' }}>
+          Dépubliez d’abord les chapitres publiés.{' '}
+          {/* PUB-1: « Dépublier » lives on each chapter's Publier screen. */}
+          <Link href={`/projet/${slug}/publier?ch=${live!.number}`} aria-label="Ouvrir Publier" style={{ color: 'var(--ink)', fontWeight: 700 }}>
+            Publier
+          </Link>
+        </div>
       ) : (
         <div style={hintText}>Le projet reste restaurable pendant {PROJECT_DELETION_GRACE_DAYS} jours.</div>
       )}

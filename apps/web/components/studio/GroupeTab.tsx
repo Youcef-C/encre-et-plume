@@ -97,6 +97,8 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       return `${actor} a supprimé le projet`;
     case 'project_restored':
       return `${actor} a restauré le projet`;
+    case 'chapter_unpublished':
+      return a.chapterNumber ? `${actor} a dépublié le chapitre ${a.chapterNumber}` : `${actor} a dépublié un chapitre`;
     case 'rights_changed': {
       // What moved, before → after, from the GroupEvent (the précisions themselves are not copied there).
       const ch = a.rightsChange;

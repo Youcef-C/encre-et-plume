@@ -11,6 +11,8 @@ vi.mock('../lib/api', async (importOriginal) => {
     getCatalog: vi.fn(),
     getMyList: vi.fn(),
     getCatalogEditorPick: vi.fn(),
+    getMyVitrine: vi.fn(),
+    setMyVitrine: vi.fn(),
     getCatalogTrending: vi.fn(),
     getWork: vi.fn(),
     createConversation: vi.fn(),
@@ -102,6 +104,7 @@ describe('EspaceEditeurClient (P22)', () => {
       { slug: 'quai-nord', title: 'Quai nord', cover: null, format: 'Manga', savedAt: '', lastChapterNumber: 3, page: null, totalChapters: 5, progressPercent: 60 },
     ]);
     vi.mocked(api.getCatalogEditorPick).mockResolvedValue([]);
+    vi.mocked(api.getMyVitrine).mockResolvedValue({ slots: [{ workId: 'w-q', slug: 'quai-nord', title: 'Quai nord', cover: null }] });
     vi.mocked(api.getCatalogTrending).mockResolvedValue([
       { id: 'id-maree-noire', slug: 'maree-noire', rank: 1, title: 'Marée noire', cover: null, genre: 'Seinen', likeCount: 0, growthPct: 14, is18plus: false },
     ]);
@@ -153,5 +156,16 @@ describe('EspaceEditeurClient (P22)', () => {
     );
     expect(api.sendMessage).toHaveBeenCalledWith('conv-1', { body: 'Proposition de rencontre, Kana\n\nBonjour' });
     expect(openConversation).toHaveBeenCalledWith('conv-1');
+  });
+
+  it('« Votre vitrine » shows the editor\'s own slots; « Modifier la vitrine » lists them and opens the editor', async () => {
+    const user = userEvent.setup();
+    wrap();
+    await screen.findByText('Marée noire');
+    await user.click(screen.getByRole('button', { name: 'Modifier la vitrine' }));
+    const menu = screen.getByRole('menu', { name: 'Vitrine' });
+    expect(within(menu).getByText('Quai nord')).toBeInTheDocument();
+    await user.click(within(menu).getByRole('menuitem', { name: 'Remplacer un emplacement' }));
+    expect(screen.getByRole('dialog', { name: 'Modifier la vitrine' })).toBeInTheDocument();
   });
 });

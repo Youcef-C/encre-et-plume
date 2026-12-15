@@ -11,7 +11,8 @@
 //   à repérer        = GET /catalog (populaires, series formats, Filtrer facets) minus « Ma liste »;
 //                      credits + public come from GET /works/:slug for the 3 rows shown
 //   signal           = the week's trending growth (GET /catalog/trending), only for works it ranks
-//   vitrine          = the catalogue's « Sélection éditeur » rail (GET /catalog/editor-pick), read-only
+//   vitrine          = the editor's own three slots in the catalogue's « Sélection éditeur » rail
+//                      (GET /editeur/vitrine), edited from « Modifier la vitrine » (VitrineModal, PUT)
 //   contacts         = the viewer's open conversations (messaging context, already loaded)
 import { Fragment, useState, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -19,6 +20,7 @@ import {
   isWork18Plus,
   type CatalogFormat,
   type CatalogStatut,
+  type EditorVitrineSlot,
   type WorkCreatorDto,
   type WorkDetail,
 } from '@encre-et-plume/shared';
@@ -36,6 +38,7 @@ import { CaretDownIcon, CheckIcon } from '../icons';
 import Parts from '../Parts';
 import { anchoredPanelStyle, useAnchoredPopover } from '../useAnchoredPopover';
 import EditorContactModal from './EditorContactModal';
+import VitrineModal from './VitrineModal';
 import './espace-editeur.css';
 
 // Illustration collections are not « séries »: the catalogue's other formats only.
@@ -188,14 +191,16 @@ export default function EspaceEditeurClient() {
   const query = filtersToQuery({ ...EMPTY_FILTERS, genre: genres, statut, format: SERIES_FORMATS });
   const catalog = useFetchState(() => api.getCatalog(query), [query.toString()]);
   const list = useFetchState(() => (account ? api.getMyList() : Promise.resolve([])), [account?.id]);
-  const picks = useFetchState(api.getCatalogEditorPick, []);
+  const mine = useFetchState(api.getMyVitrine, []);
+  const [savedVitrine, setSavedVitrine] = useState<EditorVitrineSlot[] | null>(null);
+  const [editingVitrine, setEditingVitrine] = useState(false);
   const trending = useFetchState(api.getCatalogTrending, []);
 
   const followed = (list.data ?? []).filter((w) => w.format !== 'Illustration(s)');
   const followedSlugs = new Set(followed.map((w) => w.slug));
   const candidates = (catalog.data?.items ?? []).filter((w) => !followedSlugs.has(w.slug)).slice(0, ROWS);
-  const vitrine = (picks.data ?? []).slice(0, 3);
-  const detailSlugs = [...candidates.map((w) => w.slug), ...vitrine.map((p) => p.workSlug)];
+  const vitrine = savedVitrine ?? mine.data?.slots ?? [];
+  const detailSlugs = [...candidates.map((w) => w.slug), ...vitrine.map((p) => p.slug)];
   const details = useFetchState(() => fetchWorks(detailSlugs), [detailSlugs.join(',')]);
   const work = (slug: string) => details.data?.get(slug);
   const growth = new Map((trending.data ?? []).map((t) => [t.id, t.growthPct]));
@@ -278,7 +283,7 @@ export default function EspaceEditeurClient() {
           <div className="ed-kpis">
             <Kpi label="Séries suivies" value={list.data ? followed.length : null} />
             <Kpi label="Nouveaux chapitres" value={newChapters} sub="depuis votre lecture" />
-            <Kpi label="Sélection éditeur" value={picks.data ? picks.data.length : null} sub="en vitrine" />
+            <Kpi label="Sélection éditeur" value={mine.data ? vitrine.length : null} sub="en vitrine" />
             <Kpi label="Contacts ouverts" value={account ? threads.length : null} sub={account ? `${noReply} sans réponse` : undefined} />
           </div>
 
@@ -397,10 +402,10 @@ export default function EspaceEditeurClient() {
             <div style={{ display: 'flex', gap: 7 }}>
               {[0, 1, 2].map((i) => {
                 const p = vitrine[i];
-                const d = p ? work(p.workSlug) : undefined;
-                const tile = { position: 'relative', width: 44, height: 58, borderRadius: 4, border: '1px solid var(--line)', overflow: 'hidden', ...coverStyle(p?.id ?? String(i), d?.cover ?? null) } as const;
+                const d = p ? work(p.slug) : undefined;
+                const tile = { position: 'relative', width: 44, height: 58, borderRadius: 4, border: '1px solid var(--line)', overflow: 'hidden', ...coverStyle(p?.workId ?? String(i), p?.cover ?? null) } as const;
                 return p ? (
-                  <Link key={p.id} href={`/oeuvre/${p.workSlug}`} aria-label={d?.title ?? p.blurb} style={tile}>
+                  <Link key={p.workId} href={`/oeuvre/${p.slug}`} aria-label={p.title} style={tile}>
                     <Cover18Overlay is18plus={d ? isWork18Plus(d.audienceRating) : false} cleared={cleared} label="Œuvre 18+" />
                   </Link>
                 ) : (
@@ -419,16 +424,23 @@ export default function EspaceEditeurClient() {
               {vitrine.length === 0 && <div style={{ padding: '8px 13px', fontSize: 13, color: 'var(--muted2)' }}>Aucune série en vitrine.</div>}
               {vitrine.map((p, i) => (
                 <Link
-                  key={p.id}
-                  href={`/oeuvre/${p.workSlug}`}
+                  key={p.workId}
+                  href={`/oeuvre/${p.slug}`}
                   role="menuitem"
                   className="ep-menu-item ed-tap"
                   style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, textDecoration: 'none' }}
                 >
-                  {work(p.workSlug)?.title ?? p.workSlug}
+                  {p.title}
                   <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--muted2)' }}>{ORDINALS[i]}</span>
                 </Link>
               ))}
+              <div aria-hidden="true" style={{ height: 1, background: 'var(--line)', margin: '5px 0' }} />
+              <button type="button" role="menuitem" className="ep-menu-item ed-tap" onClick={() => setEditingVitrine(true)} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
+                Remplacer un emplacement
+              </button>
+              <button type="button" role="menuitem" className="ep-menu-item ed-tap" disabled={vitrine.length === 0} onClick={() => setEditingVitrine(true)} style={{ padding: '8px 13px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 9, width: '100%', textAlign: 'left' }}>
+                Retirer de la vitrine
+              </button>
               <div style={{ padding: '10px 13px', background: 'var(--surface2)', borderTop: '1px solid var(--line)', fontSize: 11, color: 'var(--muted)', lineHeight: 1.45, marginTop: 5 }}>
                 La vitrine apparaît dans le rail du catalogue.
               </div>
@@ -461,6 +473,9 @@ export default function EspaceEditeurClient() {
         </aside>
       </div>
 
+      {editingVitrine && (
+        <VitrineModal initial={vitrine} onClose={() => setEditingVitrine(false)} onSaved={(r) => { setSavedVitrine(r.slots); setEditingVitrine(false); }} />
+      )}
       {contact && <EditorContactModal workTitle={contact.title} members={contact.members} onClose={() => setContact(null)} />}
       {posting && <PostCallModal onClose={() => setPosting(false)} onCreated={() => setPosting(false)} />}
     </div>

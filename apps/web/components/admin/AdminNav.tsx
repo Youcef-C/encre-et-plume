@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { getAdminEditorAccountCounts, getAdminReportCounts } from '../../lib/api';
+import { getAdminContestCounts, getAdminEditorAccountCounts, getAdminReportCounts } from '../../lib/api';
 import { useEffectiveRole } from '../../lib/role';
 import { ADMIN_SECTIONS } from './sections';
 import { REPORTS_CHANGED } from './reportsEvents';
@@ -18,6 +18,17 @@ export default function AdminNav() {
   const [pendingEditors, setPendingEditors] = useState<number | null>(null);
   const wantsReports = sections.some((s) => s.badge === 'reports');
   const wantsEditors = sections.some((s) => s.badge === 'editors');
+  // AD-9: « Concours [n] », the editors' contests waiting for approval (re-read on each navigation).
+  const [pendingContests, setPendingContests] = useState<number | null>(null);
+  const wantsContests = sections.some((s) => s.badge === 'contests');
+  useEffect(() => {
+    if (!wantsContests) return;
+    let live = true;
+    getAdminContestCounts().then((c) => live && setPendingContests(c.pending)).catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [wantsContests, pathname]);
   useEffect(() => {
     if (!wantsReports) return;
     let live = true;
@@ -66,9 +77,9 @@ export default function AdminNav() {
             }}
           >
             {label}
-            {(badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : 0) ? (
+            {(badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : badge === 'contests' ? pendingContests : 0) ? (
               <span style={{ marginLeft: 8, fontSize: 11 }}>
-                <b>{badge === 'reports' ? pending : pendingEditors}</b>
+                <b>{badge === 'reports' ? pending : badge === 'editors' ? pendingEditors : pendingContests}</b>
                 <span style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>{' à traiter'}</span>
               </span>
             ) : null}

@@ -396,11 +396,14 @@ export class CollectionsService {
     return work;
   }
 
-  /** Public so CS-1 ProjectsService + GalleryService reuse the one open-contest gate (400 if closed/unknown). */
+  /**
+   * Public so CS-1 ProjectsService + GalleryService reuse the one open-contest gate (400 if closed/unknown). Only an
+   * approved, live contest: a draft or one waiting for the staff's approval (AD-9) is unknown to the public, an ended one closed.
+   */
   async resolveContestId(contestId?: string): Promise<string | null> {
     if (!contestId) return null;
-    const contest = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { active: true } });
-    if (!contest?.active) throw new BadRequestException('Concours introuvable ou clos');
+    const contest = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { active: true, publishedAt: true, endsAt: true } });
+    if (!contest?.active || !contest.publishedAt || (contest.endsAt && contest.endsAt <= new Date())) throw new BadRequestException('Concours introuvable ou clos');
     return contestId;
   }
 

@@ -275,6 +275,15 @@ describe('MembersService', () => {
       expect(item!.rightsChange).toEqual({ ownership: { from: 'equal', to: 'sole' }, granted: [], withdrawn: ['concours'], notesChanged: true });
     });
 
+    it('PUB-1: an unpublished chapter shows in the group activity, as the actor\'s own move', async () => {
+      prisma.invitation.findMany.mockResolvedValue([]);
+      prisma.groupEvent.findMany.mockResolvedValue([
+        { kind: 'chapter_unpublished', createdAt: new Date('2026-12-15T10:00:00.000Z'), actorId: 'acc-me', subjectId: null, actor: { displayName: 'Moi' }, subject: null, before: null, after: { chapterNumber: 3, title: 'La marée' } },
+      ]);
+      const [item] = (await service.getMembers('acc-me', 'lames-de-brume')).activity;
+      expect(item).toEqual({ kind: 'chapter_unpublished', at: '2026-12-15T10:00:00.000Z', actorName: 'Moi', targetName: null, creatorRole: null, chapterNumber: 3 });
+    });
+
     it('CS-11: the rights history reaches the whole group with its version', async () => {
       prisma.invitation.findMany.mockResolvedValue([]);
       const ev = (kind: string, at: string, actorId: string, subjectId: string | null, name: string) => ({

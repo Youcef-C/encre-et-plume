@@ -281,6 +281,8 @@ export default function ContestClient({ id }: { id: string }) {
     body = (
       <div className="ep-contest-layout">
         <div style={{ minWidth: 0 }}>
+          {/* PE-6: a sponsored contest names its house; a platform contest carries the Encre & Plume banner. */}
+          {c.presentedBy && <div style={{ ...label, color: 'var(--red-text)', marginBottom: 8 }}>Présenté par {c.presentedBy}</div>}
           <h1 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 'clamp(30px, 5vw, 46px)', lineHeight: 1, textTransform: 'uppercase', margin: '0 0 10px' }}>{c.title}</h1>
           <div style={{ fontSize: 13, marginBottom: 16 }}>
             <Parts lead items={[...(c.theme ? [`Thème « ${c.theme} »`] : []), deadlineLabel(c.deadline), entryCountLabel(c.entryCount)]} />

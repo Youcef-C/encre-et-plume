@@ -604,7 +604,7 @@ function toActivityItem(e: GroupEventRow): GroupActivityItem {
   const before = (e.before ?? {}) as { sharePct?: number };
   const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number; version?: number };
   // CS-11: new terms concern the whole group, never one target.
-  const own = e.subjectId === e.actorId || e.kind === 'rights_changed';
+  const own = e.subjectId === e.actorId || e.kind === 'rights_changed' || e.kind === 'chapter_unpublished';
   return {
     kind: e.kind as GroupEventKind,
     at: e.createdAt.toISOString(),
@@ -617,6 +617,7 @@ function toActivityItem(e: GroupEventRow): GroupActivityItem {
     // CS-11: the agreement version written or accepted, and for new terms what moved.
     ...((e.kind === 'rights_changed' || e.kind === 'rights_consented') && { rightsVersion: after.version }),
     ...(e.kind === 'rights_changed' && { rightsChange: rightsChangeOf(e.before, e.after) }),
+    ...(e.kind === 'chapter_unpublished' && { chapterNumber: (e.after as { chapterNumber?: number } | null)?.chapterNumber }),
   };
 }
 

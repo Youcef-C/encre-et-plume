@@ -156,7 +156,7 @@ export class ReactionsService {
   ): Promise<ReactionToggleResponse> {
     const entity =
       targetType === 'chapter'
-        ? await tx.chapter.findFirst({ where: { id: targetId, work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } })
+        ? await tx.chapter.findFirst({ where: { id: targetId, status: 'published', publishAt: { lte: new Date() }, work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } }) // online only
         : await tx.illustration.findFirst({ where: { id: targetId, ...PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
     if (!entity) throw new NotFoundException('Cible introuvable');
 

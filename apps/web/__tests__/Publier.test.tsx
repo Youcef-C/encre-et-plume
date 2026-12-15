@@ -7,7 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
-vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), updateChapter: vi.fn(), updateProjectInfo: vi.fn() }));
+vi.mock('../lib/api', () => ({ publishChapter: vi.fn(), unpublishChapter: vi.fn(), updateChapter: vi.fn(), updateProjectInfo: vi.fn() }));
 
 const encrage = (n: number) =>
   ({ assetId: `a${n}`, type: 'dessin', kind: 'encrage', filename: `p${n}.png`, version: 1 }) as WorkspacePage['linkedFiles'][number];
@@ -275,5 +275,52 @@ describe('Publier — aside', () => {
     expect(items).toHaveLength(7);
     for (const it of items) expect(it).toHaveAttribute('aria-disabled', 'true');
     expect(within(menu).getByText('2 p.').closest('.ep-parts')).toHaveTextContent(/^2 p\. B5 bientôt$/);
+  });
+});
+
+describe('Publier — PUB-1 « Dépublier »', () => {
+  const online = (hoursAgo: number) => makeWorkspace({ ...READY, status: 'published', publishAt: new Date(Date.now() - hoursAgo * 3_600_000).toISOString() });
+
+  it('an online chapter (past its first 24 h) is unpublished in two steps, then the workspace reloads', async () => {
+    workspace = online(48);
+    mocked.unpublishChapter!.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<Publier />);
+    await user.click(screen.getByRole('button', { name: 'Dépublier le chapitre' }));
+    expect(mocked.unpublishChapter).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Confirmer : dépublier' }));
+    await waitFor(() => expect(mocked.unpublishChapter).toHaveBeenCalledWith('c2'));
+    expect(reload).toHaveBeenCalled();
+    expect(await screen.findByText('Le chapitre est retiré : il repasse en brouillon.')).toBeInTheDocument();
+  });
+
+  it('the lock counts from the real go-live (a release held for rights went out later than announced)', () => {
+    workspace = makeWorkspace({ ...READY, status: 'published', publishAt: new Date(Date.now() - 72 * 3_600_000).toISOString(), onlineAt: new Date(Date.now() - 3_600_000).toISOString() });
+    render(<Publier />);
+    expect(screen.getByRole('button', { name: 'Dépublier le chapitre' })).toBeDisabled();
+  });
+
+  it('is locked for the first 24 hours, and absent for a draft or a member outside the leadership', () => {
+    workspace = online(2);
+    const { unmount } = render(<Publier />);
+    expect(screen.getByRole('button', { name: 'Dépublier le chapitre' })).toBeDisabled();
+    unmount();
+    workspace = makeWorkspace(READY);
+    const r2 = render(<Publier />);
+    expect(screen.queryByRole('button', { name: 'Dépublier le chapitre' })).toBeNull();
+    r2.unmount();
+    workspace = makeWorkspace({ ...READY, status: 'published', publishAt: '2026-01-01T10:00:00.000Z' }, false);
+    render(<Publier />);
+    expect(screen.queryByRole('button', { name: 'Dépublier le chapitre' })).toBeNull();
+  });
+
+  it('a scheduled release is cancelled the same way', async () => {
+    workspace = makeWorkspace({ ...READY, status: 'scheduled', publishAt: '2099-02-01T10:00:00.000Z' });
+    mocked.unpublishChapter!.mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<Publier />);
+    await user.click(screen.getByRole('button', { name: 'Annuler la sortie' }));
+    await user.click(screen.getByRole('button', { name: 'Confirmer : annuler la sortie' }));
+    await waitFor(() => expect(mocked.unpublishChapter).toHaveBeenCalledWith('c2'));
   });
 });

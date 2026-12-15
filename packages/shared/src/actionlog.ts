@@ -106,6 +106,9 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     create: 'Concours créé',
     update: 'Concours modifié',
     publish: 'Concours publié',
+    submit: "Concours soumis à l'approbation",
+    approve: 'Concours approuvé',
+    refuse: 'Concours refusé',
     close: 'Participations closes',
     voting: 'Vote ouvert',
     'add-entry': 'Participation ajoutée',
@@ -126,6 +129,7 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     share_changed: 'Part modifiée',
     project_deleted: 'Projet supprimé',
     project_restored: 'Projet restauré',
+    chapter_unpublished: 'Chapitre dépublié',
   },
   article_action: {
     create: 'Article créé',

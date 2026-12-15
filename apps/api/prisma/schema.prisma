@@ -56,6 +56,7 @@ enum NotifType {
   donation // MR-3: someone sent you a one-off donation
   contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
   article_review // AD-8: an admin approved or refused your contest article
+  contest_review // AD-9: the staff approved or refused your contest
   sanction // AD-13: a sanction or an appeal decision on your account
   payout // MR-6: the bank refused one of your payouts
   report_outcome // AD-2: the decision on a report you filed (the decision only, never the sanction)
@@ -175,6 +176,7 @@ model Account {
   editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
   editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
   shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
   shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
@@ -379,6 +381,7 @@ model Notification {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([sourceUserId])
   @@index([createdAt]) // F-25: nightly read-notification retention sweep
+  // PUB-1: partial index ("refId") WHERE type = 'release' lives in the migration (Prisma cannot express it)
 }
 
 // ── MC-3: Collaboration invitations + CS-1 project seam ───────────────────────
@@ -774,6 +777,8 @@ model Chapter {
   // Consequence in the reader: a cover never pairs into a 2-page spread, it stands alone.
   hasCover    Boolean       @default(true)
   publishAt   DateTime      @default(now()) // future + status=scheduled → "Sorties programmées"
+  firstPublishedAt DateTime? // PUB-1: the first go-live, NEVER cleared: a chapter once online is a record (never hard-deleted)
+  onlineAt    DateTime? // PUB-1: the real go-live of the current publication (a rights-held release: when it went out); the 24 h unpublish lock
   createdAt   DateTime      @default(now())
   // DB pass 2026-08-02: `plancheCount` was DROPPED. It had no writer anywhere in apps/api, so it kept
   // whatever the seed put there while planches were added/removed underneath. Both readers now derive
@@ -987,6 +992,7 @@ model FundingGoal {
   currentCents Int      @default(0)
   targetCents  Int // monthly target, EUR cents
   order        Int      @default(0)
+  reachedAt    DateTime? // MR-2: set once when the goal crossed 100 % (the announcement's claim); a new target clears it
 
   @@index([workId, order])
   @@index([accountId, order])
@@ -1171,6 +1177,9 @@ model Contest {
   resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
   closedAnnouncedAt  DateTime? // AD-9: set once the entrants were told the contest closed; the */10 sweep re-queues a closure never announced
   resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
+  submittedAt        DateTime? // AD-9: an editor asked the staff to approve it (pending while publishedAt is null)
+  rejectionReason    String? // AD-9: the staff's reason when they refused it (back to draft)
+  branding           String? // PE-6: « présenté par » the editor's verified house (snapshot); null = none (platform: Encre & Plume)
   entries            ContestEntry[]
   // ── PE-6: the organizer's brief ──
   contentTypes       String[]            @default([])
@@ -1191,6 +1200,7 @@ model Contest {
 
   @@index([active])
   @@index([organizerId])
+  @@index([submittedAt]) // AD-9: the staff's approval queue
 }
 
 // PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
@@ -1366,8 +1376,11 @@ model EditorPick {
   blurb     String // "« Encre Blanche » repéré par une maison partenaire"
   order     Int      @default(0)
   createdAt DateTime @default(now())
+  editorId  String?  @db.Uuid // PE-1: the editor whose vitrine this slot is (order 0..2); null = a platform pick
+  editor    Account? @relation("EditorVitrine", fields: [editorId], references: [id], onDelete: Cascade)
 
   @@index([order])
+  @@index([editorId, order])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
