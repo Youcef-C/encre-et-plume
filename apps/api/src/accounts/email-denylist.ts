@@ -24,7 +24,7 @@ const GMAIL = new Set(['gmail.com', 'googlemail.com']);
 /**
  * An address's normal form: trimmed and lower-cased; for gmail.com and googlemail.com only (ruling 2026-12-15, decided
  * before any hash is stored: a stored hash cannot be re-normalised), the local part loses its dots and its +suffix and
- * the domain is gmail.com. MUST stay identical to the SQL ep_email_key() (migration 20261221040000): the taken check
+ * the domain is gmail.com. MUST stay identical to the SQL ep_email_key() (migration 20261221040000, its assumptions in 20261221050000): the taken check
  * compares this against that function's index; a real-Postgres test checks the two agree.
  * Assumptions where the two could part: JS trim() strips every Unicode space while SQL btrim() strips ASCII spaces only
  * (an address never holds others: the DTOs' IsEmail refuses whitespace); JS toLowerCase() folds non-ASCII letters, SQL

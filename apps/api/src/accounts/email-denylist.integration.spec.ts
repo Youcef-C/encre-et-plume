@@ -163,11 +163,14 @@ describe('owner 2026-12-15: no re-signup after a ban, even after the erasure', (
     const live = await prisma.account.create({ data: { displayName: `Denylist gm ${tag}`, email: `Jean.Dupont.${tag}@gmail.com`, passwordHash: 'x', profileSlug: `denylist-gm-${tag}` } });
     made.push(live.id);
     expect(await answer(signup(`jeandupont${tag}+manga@googlemail.com`))).toEqual(SIGNUP_TAKEN);
-    const inputs = [` John.Doe+promo@GMail.com `, 'j.o.h.n@googlemail.com', 'a.b+c+d@gmail.com', 'John.Doe+x@Example.FR', 'x@gmail.com.evil.fr', 'no-at-sign', 'a@b@gmail.com', `deleted+${live.id}@deleted.encre-et-plume.invalid`];
+    const inputs = [` John.Doe+promo@GMail.com `, 'j.o.h.n@googlemail.com', 'a.b+c+d@gmail.com', 'John.Doe+x@Example.FR', 'x@gmail.com.evil.fr', 'no-at-sign', 'a@b@gmail.com', `deleted+${live.id}@deleted.encre-et-plume.invalid`, ' ÉLODIE.Æøå@Exemple.FR '];
     for (const e of inputs) {
       const [{ key }] = await prisma.$queryRaw<{ key: string }[]>`SELECT ep_email_key(${e}) AS key`;
       expect(key).toBe(normaliseEmail(e));
     }
+    // The non-ASCII parity above holds only under a UTF-8 ctype (production must use one, see ep_email_key's comment).
+    const [{ ctype }] = await prisma.$queryRaw<{ ctype: string }[]>`SELECT datctype AS ctype FROM pg_database WHERE datname = current_database()`;
+    expect(ctype.toLowerCase()).toMatch(/utf-?8/);
     // The taken lookup can use its index (no sequential scan of Account).
     const plan = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
