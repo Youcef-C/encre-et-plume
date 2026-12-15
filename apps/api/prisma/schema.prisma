@@ -134,7 +134,7 @@ model Account {
   fundingGoals               FundingGoal[] // MR-2 (profile scope)
   id                         String                      @id @default(uuid(7)) @db.Uuid
   displayName                String
-  email                      String                      @unique
+  email                      String                      @unique // + expression index "Account_email_key_idx" on ep_email_key(email) (migration 20261221040000): the sign-up / e-mail change taken check on the normal form
   passwordHash               String
   role                       Role                        @default(utilisateur)
   verified                   Boolean                     @default(false) // ponytail: flat flag; AD-3 sets it, no separate Editor table

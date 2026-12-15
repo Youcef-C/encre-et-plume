@@ -14,7 +14,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { EmailService } from '../email/email.service';
 import { RedisService } from '../redis/redis.service';
-import { assertEmailAllowed } from '../accounts/email-denylist';
+import { emailUnavailable } from '../accounts/email-denylist';
 import {
   INVALID_PASSWORD,
   EMAIL_CHANGE_TOKEN_INVALID,
@@ -25,6 +25,8 @@ import {
 
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 const DEV_STASH_TTL_S = 3600;
+
+const emailTakenException = () => new ConflictException({ statusCode: 409, message: 'Cet e-mail est déjà utilisé.', error: 'EMAIL_TAKEN' });
 
 function sha256(raw: string): string {
   return createHash('sha256').update(raw).digest('hex');
@@ -69,16 +71,8 @@ export class EmailChangeService {
       });
     }
 
-    const collision = await this.prisma.account.findUnique({ where: { email: newEmail } });
-    if (collision) {
-      throw new ConflictException({
-        statusCode: 409,
-        message: 'Cet e-mail est déjà utilisé.',
-        error: 'EMAIL_TAKEN',
-      });
-    }
-    // Owner 2026-12-15: the address of a banned (even erased) account, refused with the generic message (after the taken check).
-    await assertEmailAllowed(this.prisma, newEmail);
+    // Taken in its normal form by another account, or denylisted after a ban: one answer (owner 2026-12-15, no ban oracle).
+    if (await emailUnavailable(this.prisma, newEmail, accountId)) throw emailTakenException();
 
     const raw = randomBytes(32).toString('base64url');
     const tokenHash = sha256(raw);
@@ -136,16 +130,8 @@ export class EmailChangeService {
       });
     }
 
-    // TOCTOU guard: re-check newEmail availability at commit time
-    const collision = await this.prisma.account.findUnique({ where: { email: row.newEmail } });
-    if (collision) {
-      throw new ConflictException({
-        statusCode: 409,
-        message: 'Cet e-mail est déjà utilisé.',
-        error: 'EMAIL_TAKEN',
-      });
-    }
-    await assertEmailAllowed(this.prisma, row.newEmail); // denylisted since the request
+    // TOCTOU guard: re-check newEmail availability at commit time (taken since, or denylisted since)
+    if (await emailUnavailable(this.prisma, row.newEmail, row.accountId)) throw emailTakenException();
 
     const now = new Date();
     await this.prisma.$transaction(async (tx) => {

@@ -25,7 +25,7 @@ import { Prisma } from '@prisma/client';
 import type { Account } from '@prisma/client';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
 import { activeSanction } from '../accounts/sanction';
-import { assertEmailAllowed } from '../accounts/email-denylist';
+import { emailUnavailable } from '../accounts/email-denylist';
 
 const BCRYPT_ROUNDS = 10;
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
@@ -89,12 +89,10 @@ export class AuthService {
   ) {}
 
   async signup(dto: SignupDto, ip?: string): Promise<{ account: AccountSummary }> {
-    // Fast-path check for good UX; the unique constraint below is the actual guarantee.
-    const exists = await this.prisma.account.findUnique({ where: { email: dto.email } });
-    if (exists) throw emailTakenException();
-    // Owner 2026-12-15: the address of a banned account stays refused, even once that account is erased. AFTER the
-    // taken check: an address a live account holds answers « déjà utilisé » like any other, so a ban is never told apart.
-    await assertEmailAllowed(this.prisma, dto.email);
+    // Fast-path check for good UX; the unique constraint below is the actual guarantee. Owner 2026-12-15: taken in its
+    // normal form (case, spaces, Gmail variants) OR denylisted after a ban (even an erased account's): ONE answer, so a
+    // ban is never told apart from a taken address.
+    if (await emailUnavailable(this.prisma, dto.email)) throw emailTakenException();
 
     // User-chosen handle (format already DTO-validated) → friendly pre-check, same UX as email.
     const username = dto.username;

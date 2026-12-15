@@ -1,15 +1,11 @@
-import { BadRequestException } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 
 type Env = Record<string, string | undefined>;
 type Db = Pick<PrismaClient, 'bannedEmail'> | Pick<Prisma.TransactionClient, 'bannedEmail'>;
 
 const DEV_SECRET = 'dev-email-denylist-secret';
 const MIN_PROD_SECRET_LENGTH = 32;
-
-/** What sign-up and an e-mail change answer for a denylisted address: never the reason (a ban is not disclosed). */
-export const EMAIL_REFUSED_MESSAGE = 'Cette adresse ne peut pas être utilisée.';
 
 /**
  * The key of the banned e-mails' hashes (owner, 2026-12-15). A plain hash of an address is reversed by hashing
@@ -23,17 +19,37 @@ export function emailDenylistSecret(env: Env = process.env): string {
   return value || DEV_SECRET;
 }
 
-/**
- * HMAC-SHA256 (hex) of the trimmed, lower-cased address. ponytail: no provider-specific folding (Gmail dots, +tags):
- * the owner's rule is « the same e-mail »; a new address is free to get anyway.
- */
-export const emailHash = (email: string, env: Env = process.env): string =>
-  createHmac('sha256', emailDenylistSecret(env)).update(email.trim().toLowerCase()).digest('hex');
+const GMAIL = new Set(['gmail.com', 'googlemail.com']);
 
-/** Sign-up and e-mail change: a denylisted address is refused with the generic message (400). */
-export async function assertEmailAllowed(db: Db, email: string): Promise<void> {
-  const hit = await db.bannedEmail.findFirst({ where: { emailHash: emailHash(email) }, select: { id: true } });
-  if (hit) throw new BadRequestException({ statusCode: 400, message: EMAIL_REFUSED_MESSAGE, error: 'EMAIL_REFUSED' });
+/**
+ * An address's normal form: trimmed and lower-cased; for gmail.com and googlemail.com only (ruling 2026-12-15, decided
+ * before any hash is stored: a stored hash cannot be re-normalised), the local part loses its dots and its +suffix and
+ * the domain is gmail.com. MUST stay identical to the SQL ep_email_key() (migration 20261221040000): the taken check
+ * compares this against that function's index; a real-Postgres test checks the two agree.
+ */
+export function normaliseEmail(email: string): string {
+  const n = email.trim().toLowerCase();
+  const at = n.lastIndexOf('@');
+  if (at < 0 || !GMAIL.has(n.slice(at + 1))) return n;
+  return `${n.slice(0, at).split('+')[0].replaceAll('.', '')}@gmail.com`;
+}
+
+/** HMAC-SHA256 (hex) of the normal form, keyed with EMAIL_DENYLIST_SECRET. */
+export const emailHash = (email: string, env: Env = process.env): string =>
+  createHmac('sha256', emailDenylistSecret(env)).update(normaliseEmail(email)).digest('hex');
+
+/**
+ * Sign-up and e-mail change: the address is unavailable when an account (another one than `exceptAccountId`) holds it
+ * in its normal form, or when it is denylisted. ONE answer for both, which the callers turn into their own « déjà
+ * utilisé » 409: a ban is never told apart from a taken address (no ban oracle), whatever the case or the Gmail variant.
+ * The taken lookup is indexed on ep_email_key(email). ponytail: a check, not a constraint (existing rows may already
+ * share a normal form): two sign-ups racing with variants of one address can both pass; the exact unique still holds.
+ */
+export async function emailUnavailable(db: Db & Pick<PrismaClient, '$queryRaw'>, email: string, exceptAccountId?: string): Promise<boolean> {
+  const other = exceptAccountId ? Prisma.sql`AND id <> ${exceptAccountId}::uuid` : Prisma.empty;
+  const taken = await db.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE ep_email_key(email) = ${normaliseEmail(email)} ${other} LIMIT 1`;
+  if (taken.length) return true;
+  return !!(await db.bannedEmail.findFirst({ where: { emailHash: emailHash(email) }, select: { id: true } }));
 }
 
 /** A ban (and an erasure of a banned account, for the bans older than this table) denylists the account's address. */

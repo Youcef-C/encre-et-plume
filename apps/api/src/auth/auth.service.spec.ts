@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { BadRequestException, ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { EMAIL_NOT_VERIFIED } from '@encre-et-plume/shared';
 import { AuthService } from './auth.service';
@@ -28,6 +28,8 @@ const MOCK_ACCOUNT = {
 
 describe('AuthService', () => {
   let service: AuthService;
+  const taken = jest.fn();
+  const banned = () => (prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst;
   let prisma: {
     account: {
       findUnique: jest.Mock;
@@ -50,6 +52,7 @@ describe('AuthService', () => {
       },
       sanction: { findMany: jest.fn().mockResolvedValue([]) }, // AD-13: the notice folded into me()
       bannedEmail: { findFirst: jest.fn().mockResolvedValue(null) }, // owner 2026-12-15: no re-signup after a ban
+      $queryRaw: taken.mockReset().mockResolvedValue([]), // the taken check, on the address's normal form (ep_email_key)
     } as never;
     slugService = {
       slugify: jest.fn().mockReturnValue('yuki-moreau'),
@@ -112,7 +115,7 @@ describe('AuthService', () => {
     });
 
     it('a rejected signup does neither', async () => {
-      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT); // e-mail already taken
+      taken.mockResolvedValue([{ id: 'cuid-1' }]); // e-mail already taken
 
       await expect(service.signup(DTO)).rejects.toBeInstanceOf(ConflictException);
 
@@ -178,31 +181,27 @@ describe('AuthService', () => {
     });
 
     it('throws 409 ConflictException on duplicate email', async () => {
-      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      taken.mockResolvedValue([{ id: 'cuid-1' }]);
 
       await expect(
         service.signup({ displayName: 'X', email: 'yuki@test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true }),
       ).rejects.toBeInstanceOf(ConflictException);
     });
 
-    it('owner 2026-12-15: refuses the address of a banned (even erased) account with the generic message, creates nothing', async () => {
-      prisma.account.findUnique.mockResolvedValue(null);
-      (prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
-      const err = await service
-        .signup({ displayName: 'X', email: ' Yuki@Test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true })
-        .catch((e: unknown) => e);
-      expect(err).toBeInstanceOf(BadRequestException);
-      expect((err as BadRequestException).getResponse()).toMatchObject({ message: 'Cette adresse ne peut pas être utilisée.', error: 'EMAIL_REFUSED' });
-      expect((prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst).toHaveBeenCalledWith({ where: { emailHash: emailHash('yuki@test.com') }, select: { id: true } });
+    it('owner 2026-12-15, no ban oracle: a denylisted address answers EXACTLY like a taken one (409 EMAIL_TAKEN), creates nothing', async () => {
+      const dto = { displayName: 'X', email: ' Yuki@Test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true };
+      taken.mockResolvedValue([{ id: 'cuid-1' }]);
+      const asTaken = await service.signup(dto).catch((e: unknown) => e);
+      taken.mockResolvedValue([]);
+      banned().mockResolvedValue({ id: 'b1' });
+      const asBanned = await service.signup(dto).catch((e: unknown) => e);
+      expect(asBanned).toBeInstanceOf(ConflictException);
+      expect((asBanned as ConflictException).getResponse()).toEqual((asTaken as ConflictException).getResponse());
+      expect((asBanned as ConflictException).getResponse()).toEqual({ statusCode: 409, message: 'Cet e-mail est déjà utilisé', error: 'EMAIL_TAKEN' });
+      // The taken check runs on the normal form (an indexed lookup), the denylist on its keyed hash.
+      expect(taken.mock.calls[1]).toContain('yuki@test.com');
+      expect(banned()).toHaveBeenCalledWith({ where: { emailHash: emailHash('yuki@test.com') }, select: { id: true } });
       expect(prisma.account.create).not.toHaveBeenCalled();
-    });
-
-    it('owner 2026-12-15: an address a live account holds answers « déjà utilisé » as before, so a ban is never told apart', async () => {
-      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
-      (prisma as unknown as { bannedEmail: { findFirst: jest.Mock } }).bannedEmail.findFirst.mockResolvedValue({ id: 'b1' });
-      await expect(
-        service.signup({ displayName: 'X', email: 'yuki@test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true }),
-      ).rejects.toBeInstanceOf(ConflictException);
     });
 
     // ── ACID: concurrent-signup races surface as P2002 from the DB unique constraints ──
@@ -311,10 +310,8 @@ describe('AuthService', () => {
     });
 
     it('throws 409 USERNAME_TAKEN when the username pre-check finds an existing slug', async () => {
-      // 1st findUnique: email pre-check → free; 2nd: username pre-check → taken
-      prisma.account.findUnique
-        .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce(MOCK_ACCOUNT);
+      // The e-mail pre-check ($queryRaw on its normal form) → free; the username pre-check (findUnique) → taken
+      prisma.account.findUnique.mockResolvedValueOnce(MOCK_ACCOUNT);
 
       await expect(
         service.signup({

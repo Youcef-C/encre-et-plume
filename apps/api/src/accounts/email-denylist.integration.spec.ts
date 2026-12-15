@@ -4,11 +4,13 @@
  * kept; an admin unban, or an appeal lifted through it, frees the address. Skips when the database is unreachable.
  */
 import { randomUUID } from 'node:crypto';
-import { BadRequestException } from '@nestjs/common';
+import { ConflictException } from '@nestjs/common';
+import * as bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { applyBan, applyUnban } from './ban';
-import { EMAIL_REFUSED_MESSAGE, assertEmailAllowed, emailHash } from './email-denylist';
+import { emailHash, emailUnavailable, normaliseEmail } from './email-denylist';
+import { EmailChangeService } from '../security/email-change.service';
 import { SanctionsService } from './sanctions.service';
 import { AuthService } from '../auth/auth.service';
 import { AccountErasureProcessor } from '../queue/processors/account-erasure.processor';
@@ -38,6 +40,10 @@ const auth = new AuthService(
 const bans = { guarded: (_: string, run: () => Promise<unknown>) => run(), sideEffects: jest.fn().mockResolvedValue(undefined) };
 const sanctions = new SanctionsService(prisma as never, redis as never, stub as never, bans as never, {} as never, stub as never, {} as never);
 
+const changer = new EmailChangeService(prisma as never, stub as never, { set: jest.fn() } as never);
+const SIGNUP_TAKEN = { statusCode: 409, message: 'Cet e-mail est déjà utilisé', error: 'EMAIL_TAKEN' };
+const CHANGE_TAKEN = { statusCode: 409, message: 'Cet e-mail est déjà utilisé.', error: 'EMAIL_TAKEN' };
+const answer = (p: Promise<unknown>) => p.then(() => 'accepted', (e: { getResponse?: () => unknown }) => e.getResponse?.() ?? e);
 const signup = (email: string) => auth.signup({ displayName: `Denylist ${tag}`, email, password: 'password123', birthdate: '1990-01-01', acceptCgu: true });
 const account = async (name: string, role: 'admin' | 'utilisateur' = 'utilisateur') => {
   const a = await prisma.account.create({ data: { displayName: `Denylist ${name}`, email: `denylist-${name}-${tag}@example.test`, passwordHash: 'x', profileSlug: `denylist-${name}-${tag}`, role } });
@@ -68,6 +74,7 @@ afterAll(async () => {
     await prisma.notification.deleteMany({ where: { recipientId: { in: made } } });
     await prisma.consentRecord.deleteMany({ where: { accountId: { in: made } } });
     await prisma.profile.deleteMany({ where: { accountId: { in: made } } });
+    await prisma.emailChangeToken.deleteMany({ where: { accountId: { in: made } } });
     await prisma.account.deleteMany({ where: { id: { in: made } } });
   }
   await prisma.$disconnect();
@@ -89,8 +96,8 @@ describe('owner 2026-12-15: no re-signup after a ban, even after the erasure', (
     expect(await prisma.bannedEmail.count({ where: { accountId: target.id } })).toBe(1); // survives the erasure
 
     const err = await signup(`  ${target.email.toUpperCase()} `.trim()).catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(BadRequestException);
-    expect((err as BadRequestException).getResponse()).toMatchObject({ message: EMAIL_REFUSED_MESSAGE, error: 'EMAIL_REFUSED' });
+    expect(err).toBeInstanceOf(ConflictException);
+    expect((err as ConflictException).getResponse()).toEqual(SIGNUP_TAKEN); // exactly like a taken address
     expect(await prisma.account.count({ where: { email: { equals: target.email, mode: 'insensitive' } } })).toBe(0);
 
     // An admin unban (of the tombstone, by its id) frees the address: the sign-up goes through.
@@ -109,7 +116,7 @@ describe('owner 2026-12-15: no re-signup after a ban, even after the erasure', (
     await prisma.bannedEmail.deleteMany({ where: { accountId: old.id } }); // as before this table existed
     await erase(old.id);
     expect(await prisma.bannedEmail.count({ where: { accountId: old.id, emailHash: emailHash(old.email) } })).toBe(1);
-    await expect(assertEmailAllowed(prisma, old.email)).rejects.toThrow(EMAIL_REFUSED_MESSAGE);
+    await expect(emailUnavailable(prisma, old.email)).resolves.toBe(true);
   });
 
   it('an appeal lifted (AD-13) after the erasure frees the address too; an upheld one does not', async () => {
@@ -126,7 +133,46 @@ describe('owner 2026-12-15: no re-signup after a ban, even after the erasure', (
     };
     await sanctions.decide(admin.id, await appealOf(kept.id), { status: 'upheld', decisionNote: 'Les faits sont établis.' });
     await sanctions.decide(admin.id, await appealOf(freed.id), { status: 'lifted', decisionNote: 'Sanction disproportionnée.' });
-    await expect(assertEmailAllowed(prisma, kept.email)).rejects.toThrow(BadRequestException);
-    await expect(assertEmailAllowed(prisma, freed.email)).resolves.toBeUndefined();
+    await expect(emailUnavailable(prisma, kept.email)).resolves.toBe(true);
+    await expect(emailUnavailable(prisma, freed.email)).resolves.toBe(false);
+  });
+
+  it('no ban oracle (fix round 1): an erased banned address, a variant of a live banned one and a variant of a live free one all answer the same 409, at sign-up and at an e-mail change', async () => {
+    if (!dbAvailable) return;
+    const admin = await account('admin4', 'admin');
+    const [erased, liveBanned, free] = await Promise.all([account('erased'), account('livebanned'), account('free')]);
+    await ban(admin.id, erased.id);
+    await erase(erased.id);
+    await ban(admin.id, liveBanned.id);
+    const requester = await prisma.account.create({
+      data: { displayName: `Denylist req ${tag}`, email: `denylist-req-${tag}@example.test`, passwordHash: await bcrypt.hash('password123', 4), profileSlug: `denylist-req-${tag}` },
+    });
+    made.push(requester.id);
+    const addresses = [erased.email, ` ${liveBanned.email.toUpperCase()} `, free.email.toUpperCase()];
+    for (const a of addresses) {
+      expect(await answer(signup(a))).toEqual(SIGNUP_TAKEN);
+      expect(await answer(changer.request(requester.id, a, 'password123'))).toEqual(CHANGE_TAKEN);
+    }
+    expect(await prisma.account.count({ where: { displayName: `Denylist ${tag}`, email: { in: addresses.map((a) => a.trim()) } } })).toBe(0);
+    // Changing only the case of one's own address is not « taken » by oneself.
+    expect(await answer(changer.request(requester.id, requester.email.toUpperCase(), 'password123'))).toBe('accepted');
+  });
+
+  it('Gmail variants (ruling 2026-12-15) are one address: taken and denylisted alike; the SQL ep_email_key agrees with normaliseEmail', async () => {
+    if (!dbAvailable) return;
+    const live = await prisma.account.create({ data: { displayName: `Denylist gm ${tag}`, email: `Jean.Dupont.${tag}@gmail.com`, passwordHash: 'x', profileSlug: `denylist-gm-${tag}` } });
+    made.push(live.id);
+    expect(await answer(signup(`jeandupont${tag}+manga@googlemail.com`))).toEqual(SIGNUP_TAKEN);
+    const inputs = [` John.Doe+promo@GMail.com `, 'j.o.h.n@googlemail.com', 'a.b+c+d@gmail.com', 'John.Doe+x@Example.FR', 'x@gmail.com.evil.fr', 'no-at-sign', 'a@b@gmail.com', `deleted+${live.id}@deleted.encre-et-plume.invalid`];
+    for (const e of inputs) {
+      const [{ key }] = await prisma.$queryRaw<{ key: string }[]>`SELECT ep_email_key(${e}) AS key`;
+      expect(key).toBe(normaliseEmail(e));
+    }
+    // The taken lookup can use its index (no sequential scan of Account).
+    const plan = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL enable_seqscan = off`;
+      return tx.$queryRaw<{ 'QUERY PLAN': string }[]>`EXPLAIN SELECT id FROM "Account" WHERE ep_email_key(email) = ${'x@example.test'} LIMIT 1`;
+    });
+    expect(plan.map((r) => r['QUERY PLAN']).join('\n')).toContain('Account_email_key_idx');
   });
 });
