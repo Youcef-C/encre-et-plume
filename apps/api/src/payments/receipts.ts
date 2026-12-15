@@ -50,7 +50,8 @@ const font = () => (fontBytes ??= readFileSync(RECEIPT_FONT_PATH));
 type GlyphSubset = { glyf: Uint8Array[]; offset: number; _addGlyph(gid: number): number };
 const PADDED = Symbol('padded');
 /**
- * ponytail: @pdf-lib/fontkit 1.1.1's TrueType subsetter copies each glyph's bytes as they are, and writes the subset's
+ * ponytail: @pdf-lib/fontkit 1.1.1 (pinned exactly in package.json: this patches its internals) has a TrueType subsetter
+ * that copies each glyph's bytes as they are, and writes the subset's
  * `loca` in its short form (offsets halved) when it is small: a glyph of an odd length (this font has many) shifts every
  * glyph after it by a byte, and most of the subset renders blank. Each glyph is padded to an even length here, the
  * TrueType rule for short offsets (trailing glyph bytes are ignored). Patched once, on the subsetter's prototype; drop it
