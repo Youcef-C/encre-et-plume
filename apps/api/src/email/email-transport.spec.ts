@@ -81,6 +81,12 @@ describe('createEmailTransport — SMTP_HOST set', () => {
     const callArg = (nodemailer.createTransport as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
     expect(callArg['auth']).toEqual({ user: 'user@test.com', pass: 'secret' });
   });
+
+  it('F-16: explicit 60 s connection, greeting and socket timeouts, so a send never outlives its 10-minute pending claim', () => {
+    createEmailTransport();
+    const callArg = (nodemailer.createTransport as jest.Mock).mock.calls.at(-1)[0] as Record<string, unknown>;
+    expect(callArg).toMatchObject({ connectionTimeout: 60_000, greetingTimeout: 60_000, socketTimeout: 60_000 });
+  });
 });
 
 describe('createEmailTransport — SMTP_HOST empty (log transport)', () => {

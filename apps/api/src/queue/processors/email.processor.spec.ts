@@ -2,6 +2,7 @@ import type { Job } from 'bullmq';
 import { EMAIL_RETRY } from '../../email/email.service';
 import {
   PENDING_CLAIM_TTL_S,
+  SENT_MARK_TRIES,
   EmailProcessor,
   renderVerificationEmail,
   renderPasswordResetEmail,
@@ -239,7 +240,7 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
   const env = { WEB_ORIGIN: process.env['WEB_ORIGIN'], NEXT_PUBLIC_API_URL: process.env['NEXT_PUBLIC_API_URL'] };
   let transport: { send: jest.Mock };
   let prefs: { recipient: jest.Mock };
-  let redis: { setNxOrThrow: jest.Mock; getOrThrow: jest.Mock; set: jest.Mock; delIfEquals: jest.Mock; incr: jest.Mock; expire: jest.Mock; zaddLex: jest.Mock; hincrby: jest.Mock };
+  let redis: { setNxOrThrow: jest.Mock; getOrThrow: jest.Mock; set: jest.Mock; setOrThrow: jest.Mock; delIfEquals: jest.Mock; incr: jest.Mock; expire: jest.Mock; zaddLex: jest.Mock; hincrby: jest.Mock };
   let processor: EmailProcessor;
   const run = (job: EmailJob = JOB) => processor.process(job, { name: job.template } as unknown as Job);
   const sent = () => transport.send.mock.calls[0]?.[0] as { to: string; headers?: Record<string, string>; html: string; text: string } | undefined;
@@ -254,6 +255,7 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
       setNxOrThrow: jest.fn().mockResolvedValue(true),
       getOrThrow: jest.fn().mockResolvedValue(null),
       set: jest.fn().mockResolvedValue(undefined),
+      setOrThrow: jest.fn().mockResolvedValue(undefined),
       delIfEquals: jest.fn().mockResolvedValue(undefined),
       incr: jest.fn().mockResolvedValue(1),
       expire: jest.fn().mockResolvedValue(undefined),
@@ -329,8 +331,8 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
       await run();
       expect(redis.setNxOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', expect.stringMatching(/^pending:/), PENDING_CLAIM_TTL_S);
       expect(transport.send).toHaveBeenCalledTimes(1);
-      expect(redis.set).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 'EX', 7 * 24 * 3600);
-      expect(transport.send.mock.invocationCallOrder[0]).toBeLessThan(redis.set.mock.invocationCallOrder[0]);
+      expect(redis.setOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 7 * 24 * 3600);
+      expect(transport.send.mock.invocationCallOrder[0]).toBeLessThan(redis.setOrThrow.mock.invocationCallOrder[0]);
     });
 
     it('already SENT (a re-run fan-out, a re-queued digest page, a re-added completed job): skipped quietly', async () => {
@@ -351,7 +353,7 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
       redis.setNxOrThrow.mockResolvedValueOnce(true);
       await run();
       expect(transport.send).toHaveBeenCalledTimes(1);
-      expect(redis.set).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 'EX', 7 * 24 * 3600);
+      expect(redis.setOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 7 * 24 * 3600);
     });
 
     it('the e-mail job retries for longer than a pending claim lives, so a crash only delays the send', () => {
@@ -359,12 +361,43 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
       expect(backoff).toBeGreaterThan(2 * PENDING_CLAIM_TTL_S * 1000);
     });
 
+    it('the « sent » mark is written STRICTLY (setOrThrow), retried in the job on a Redis blip', async () => {
+      redis.setOrThrow.mockRejectedValueOnce(new Error('blip')).mockResolvedValueOnce(undefined);
+      await run();
+      expect(redis.setOrThrow).toHaveBeenCalledTimes(2);
+      expect(redis.setOrThrow).toHaveBeenLastCalledWith('email-sent:evt-1-acc-1', 'sent', 7 * 24 * 3600);
+      expect(redis.set).not.toHaveBeenCalled(); // never the fail-open write
+    });
+
+    it('the mark still failing after its tries: one error log (the key, no address), the job COMPLETES, the claim is kept', async () => {
+      redis.setOrThrow.mockRejectedValue(new Error('down'));
+      const error = jest.spyOn(processor.logger, 'error').mockImplementation(() => undefined);
+      await expect(run()).resolves.toBeUndefined(); // never throw after a delivered e-mail: a retry would resend it
+      expect(redis.setOrThrow).toHaveBeenCalledTimes(SENT_MARK_TRIES);
+      expect(transport.send).toHaveBeenCalledTimes(1);
+      expect(redis.delIfEquals).not.toHaveBeenCalled();
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error.mock.calls[0][0]).toContain('email-sent:evt-1-acc-1');
+      expect(error.mock.calls[0][0]).not.toContain('aya@test.com');
+    });
+
+    it('a metrics error after a delivered e-mail never fails the job nor releases the claim (no resend)', async () => {
+      const metrics = { incEmailSent: jest.fn(() => { throw new Error('registry'); }), incEmailFailed: jest.fn() };
+      processor = new EmailProcessor(transport as unknown as EmailTransport, metrics as never, prefs as unknown as NotificationPreferencesService, redis as never);
+      jest.spyOn(processor.logger, 'error').mockImplementation(() => undefined);
+      await expect(run()).resolves.toBeUndefined();
+      expect(transport.send).toHaveBeenCalledTimes(1);
+      expect(redis.delIfEquals).not.toHaveBeenCalled();
+      expect(metrics.incEmailFailed).not.toHaveBeenCalled();
+      expect(redis.setOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 7 * 24 * 3600);
+    });
+
     it('a failed send releases ITS claim (the retry may send), and rethrows; nothing is marked sent', async () => {
       transport.send.mockRejectedValue(new Error('SMTP down'));
       await expect(run()).rejects.toThrow('SMTP down');
       const token = redis.setNxOrThrow.mock.calls[0][1];
       expect(redis.delIfEquals).toHaveBeenCalledWith('email-sent:evt-1-acc-1', token);
-      expect(redis.set).not.toHaveBeenCalled();
+      expect(redis.setOrThrow).not.toHaveBeenCalled();
     });
 
     it('Redis unreachable: sends anyway (a duplicate beats a lost e-mail, like the worker\'s own guard)', async () => {
@@ -398,7 +431,7 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
     it('a folded e-mail counts as delivered in the ledger: a retried folded job is skipped, never counted twice', async () => {
       redis.incr.mockResolvedValue(EMAIL_DAILY_CAP + 1);
       await run();
-      expect(redis.set).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 'EX', 7 * 24 * 3600);
+      expect(redis.setOrThrow).toHaveBeenCalledWith('email-sent:evt-1-acc-1', 'sent', 7 * 24 * 3600);
       redis.incr.mockClear();
       redis.setNxOrThrow.mockResolvedValue(false);
       redis.getOrThrow.mockResolvedValue('sent');
@@ -425,5 +458,15 @@ describe('EmailProcessor — dispatch: the account now, the send ledger, the dai
       expect(redis.incr).not.toHaveBeenCalled();
       expect(transport.send).toHaveBeenCalledTimes(2);
     });
+  });
+});
+
+describe('EmailProcessor — stalls (F-16): a crashed worker\'s job comes back within the retry budget', () => {
+  it('declares its BullMQ worker options: a lock renewed while alive, and several stall recoveries before failing', () => {
+    const p = new EmailProcessor({ send: jest.fn() } as unknown as EmailTransport);
+    expect(p.workerOptions.maxStalledCount).toBeGreaterThanOrEqual(2);
+    expect(p.workerOptions.lockDuration).toBe(60_000);
+    // A stalled job is seen within about a lock + a stall check, far inside the pending claim.
+    expect(p.workerOptions.lockDuration + 30_000).toBeLessThan(PENDING_CLAIM_TTL_S * 1000);
   });
 });

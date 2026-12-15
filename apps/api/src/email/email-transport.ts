@@ -3,6 +3,8 @@ import nodemailer from 'nodemailer';
 
 export const EMAIL_TRANSPORT = 'EMAIL_TRANSPORT';
 
+const SMTP_TIMEOUT_MS = 60_000;
+
 export interface EmailMessage {
   to: string;
   from: string;
@@ -32,6 +34,10 @@ class SmtpTransport implements EmailTransport {
       port,
       secure,
       auth: user ? { user, pass } : undefined,
+      // F-16: bounded, so a live send can never outlast the processor's 10-minute pending send claim.
+      connectionTimeout: SMTP_TIMEOUT_MS,
+      greetingTimeout: SMTP_TIMEOUT_MS,
+      socketTimeout: SMTP_TIMEOUT_MS,
     });
   }
 

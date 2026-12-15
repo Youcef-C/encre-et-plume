@@ -32,6 +32,9 @@ const SEND_LEDGER_TTL_S = 7 * 24 * 3600;
  */
 export const PENDING_CLAIM_TTL_S = 10 * 60;
 const SENT = 'sent';
+/** The « sent » mark is written strictly, retried this many times (100 ms, then 200 ms between tries). */
+export const SENT_MARK_TRIES = 3;
+const SENT_MARK_BACKOFF_MS = 100;
 const CAP_TTL_S = 2 * 24 * 3600;
 
 /**
@@ -44,6 +47,12 @@ const CAP_TTL_S = 2 * 24 * 3600;
 export class EmailProcessor implements JobProcessor<EmailJob> {
   readonly queue = 'email' as const;
   readonly concurrency = 5;
+  /**
+   * F-16 stalls: the lock is renewed every 30 s while the worker lives, so only a crashed (or frozen) worker's job
+   * stalls, seen about a minute later; it is put back up to 3 times (BullMQ's default is once) without spending an
+   * attempt, and its pending send claim (10 minutes) makes that run wait for its retries rather than send twice.
+   */
+  readonly workerOptions = { lockDuration: 60_000, maxStalledCount: 3 };
 
   // ponytail: public so test can inject a spy logger without private field access hacks
   logger = new Logger(EmailProcessor.name);
@@ -103,7 +112,7 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
       throw new Error(`email ${data.template}: a send of this key is in progress (or crashed); retrying once its claim lapses`);
     }
     const delivered = async () => {
-      if (ledger) await this.redis!.set(ledger, SENT, 'EX', SEND_LEDGER_TTL_S);
+      if (ledger) await this.markSent(ledger);
     };
 
     // F-16 flood cap: past EMAIL_DAILY_CAP opt-out e-mails today, this one folds into the person's next digest (and
@@ -123,6 +132,8 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
 
     const { subject, html, text } = renderEmail(data.template, params);
 
+    // Only the send itself is in the try: whatever fails after a delivered e-mail must never release the claim or fail
+    // the job, since either would send it again.
     try {
       await this.transport.send({
         to,
@@ -132,16 +143,39 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
         text,
         headers: Object.keys(headers).length ? headers : undefined,
       });
-      // RGPD (F-9): the template only, never the address, the subject (a name, a title), a URL or a token.
-      this.logger.log(`email sent template=${data.template}`);
-      this.metrics?.incEmailSent(data.template);
     } catch (err: unknown) {
       // The send failed: release OUR claim so the retry may send (a claim we no longer hold is left alone).
       if (ledger) await this.redis!.delIfEquals(ledger, claim);
       this.metrics?.incEmailFailed(data.template);
       throw err;
     }
-    // Outside the try: the e-mail is out; a failed « sent » mark only means the pending claim lapses on its own.
     await delivered();
+    try {
+      // RGPD (F-9): the template only, never the address, the subject (a name, a title), a URL or a token.
+      this.logger.log(`email sent template=${data.template}`);
+      this.metrics?.incEmailSent(data.template);
+    } catch (e) {
+      this.logger.error(`email sent, metrics failed template=${data.template}: ${(e as Error).message}`);
+    }
+  }
+
+  /**
+   * The 7-day « sent » mark, written strictly (a fail-open write would lose it silently) with a few short in-job
+   * retries. Still failing: one error log (the key: ids only) and the job completes. Never thrown: the e-mail is
+   * already out, and a failed job would release nothing but retry into a second send once the pending claim lapses.
+   */
+  private async markSent(ledger: string): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await this.redis!.setOrThrow(ledger, SENT, SEND_LEDGER_TTL_S);
+        return;
+      } catch (e) {
+        if (attempt >= SENT_MARK_TRIES) {
+          this.logger.error(`email sent but its ledger mark failed key=${ledger}: ${(e as Error).message}`);
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, SENT_MARK_BACKOFF_MS * attempt));
+      }
+    }
   }
 }
