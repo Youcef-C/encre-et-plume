@@ -99,7 +99,7 @@ test('a reader never sees the moderation bar', async ({ page }) => {
   await mockWork(page, null);
   await page.goto('/oeuvre/lames-de-brume');
   await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeVisible();
-  await expect(page.getByText('MODÉRATION', { exact: true }).first()).toHaveCount(0);
+  await expect(page.getByText('MODÉRATION', { exact: true })).toHaveCount(0);
 });
 
 test('the « Contenus » console filters by visibility at once and revokes a row', async ({ page }) => {

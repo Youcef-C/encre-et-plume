@@ -358,6 +358,7 @@ test('F-2: an editor the admin has not verified yet sees the verification guard 
   await page.goto('/espace-editeur');
   await expect(page.getByRole('heading', { name: 'Vérification en attente' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /page introuvable/i })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: /repérer, suivre, contacter/i })).toHaveCount(0);
 });
 
 // P22 redesign: « Espace édition » eyebrow + « Repérer, suivre, contacter » title over live catalogue data.
