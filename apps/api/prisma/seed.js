@@ -1646,6 +1646,23 @@ async function seedReports() {
   }
 }
 
+// AD-14: a small inbox for « Assistance »: one new bug report with its technical context, one open account problem
+// with a note, one resolved question with the reply that closed it. Idempotent on the message text.
+async function seedSupportTickets() {
+  const yuki = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' } });
+  const staff = await prisma.account.findFirst({ where: { role: 'maintainer', deletedAt: null }, select: { id: true } });
+  const rows = [
+    { category: 'bug', accountId: yuki?.id, name: yuki?.displayName ?? 'Yuki Moreau', email: yuki?.email ?? 'yuki@example.com', status: 'new', message: "Le lecteur se fige quand j'ouvre la planche 3 du chapitre 2.\nJ'ai essayé sur deux navigateurs.", context: { url: '/oeuvre/neon-sutra/chapitre-2', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Firefox/128.0', requestId: 'req-7c1e3a' } },
+    { category: 'account', name: 'Camille Roux', email: 'camille.roux@example.com', status: 'open', message: "Je ne reçois plus l'e-mail de confirmation de mon adresse.", events: [{ kind: 'note', body: 'Vérifié : le message est parti, probablement dans les courriers indésirables.' }] },
+    { category: 'general', name: 'Théo Martin', email: 'theo.martin@example.com', status: 'resolved', message: 'Comment ajouter une personne à mon projet de manga ?', events: [{ kind: 'reply', body: "Depuis la page du projet, ouvrez l'onglet Membres puis invitez la personne par son profil." }] },
+  ];
+  for (const { events = [], ...r } of rows) {
+    if (await prisma.supportTicket.findFirst({ where: { message: r.message }, select: { id: true } })) continue;
+    const t = await prisma.supportTicket.create({ data: r });
+    for (const e of events) await prisma.supportTicketEvent.create({ data: { ticketId: t.id, actorId: staff?.id ?? null, ...e } });
+  }
+}
+
 // AD-4: one revoked illustration so the « Contenus » console's « Masqué » filter and the revoked banner have a
 // real case (the AD-2 report above already makes a work « Signalé »). Reversible; idempotent through its audit row.
 async function seedModeration() {
@@ -1877,16 +1894,44 @@ async function seedComments() {
   }
 }
 
+// AD-10: session events for two demo members so « Mon activité » and the staff « Journal d'activité » have real rows
+// (the audit records above reach the log through their triggers). Documentation IPs (RFC 5737). Idempotent per account.
+async function seedActionLog() {
+  const people = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } }, select: { id: true, profileSlug: true } });
+  const day = 86_400_000;
+  const now = Date.now();
+  const firefox = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) Gecko/20100101 Firefox/133.0';
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  for (const p of people) {
+    if (await prisma.userActionLog.findFirst({ where: { actorId: p.id, action: 'login' }, select: { id: true } })) continue;
+    const ip = p.profileSlug === 'dr1-yuki-moreau' ? '203.0.113.24' : '198.51.100.7';
+    const rows = [
+      { action: 'signup', at: 60, ip, userAgent: firefox },
+      { action: 'login', at: 59, ip, userAgent: firefox },
+      { action: 'profile_update', at: 59 },
+      { action: 'preferences_update', at: 30 },
+      { action: 'logout', at: 30, ip, userAgent: firefox },
+      { action: 'login', at: 2, ip: '192.0.2.41', userAgent: safari },
+      { action: 'profile_update', at: 1 },
+    ];
+    await prisma.userActionLog.createMany({
+      data: rows.map((r, i) => ({ actorId: p.id, action: r.action, ip: r.ip ?? null, userAgent: r.userAgent ?? null, createdAt: new Date(now - r.at * day + i * 60_000) })),
+    });
+  }
+}
+
 main()
   .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
   .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
   .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
+  .then(() => seedSupportTickets().catch((err) => console.warn('[seed] support tickets failed (non-fatal):', err.message)))
   .then(() => seedBan().catch((err) => console.warn('[seed] ban failed (non-fatal):', err.message)))
   .then(() => seedSanctions().catch((err) => console.warn('[seed] sanctions failed (non-fatal):', err.message)))
   .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
   .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
   .then(() => seedRights().catch((err) => console.warn('[seed] rights failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
+  .then(() => seedActionLog().catch((err) => console.warn('[seed] action log failed (non-fatal):', err.message)))
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;

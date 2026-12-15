@@ -192,7 +192,7 @@ export class SanctionsService {
     }
   }
 
-  /** GET /appeals/sanction?token=: what the link opens (no session). */
+  /** POST /appeals/lookup (token in the body): what the link opens (no session). */
   async byToken(token: string): Promise<AppealByTokenResponse> {
     const s = await this.prisma.sanction.findUnique({ where: { id: verifyAppealToken(this.jwt, token) }, include: { appeal: true } });
     if (!s) throw new NotFoundException('Sanction introuvable.');
@@ -211,7 +211,8 @@ export class SanctionsService {
     // Same target rule as the decision: never your own appeal; a maintainer sees members' and editors' (no ban, no staff).
     const where: Prisma.AppealWhereInput = {
       ...(status === 'all' ? {} : { status }),
-      NOT: { userId: actorId },
+      // `NOT: { userId }` would also drop an erased person's appeal (userId null: NULL <> x is not true in SQL).
+      OR: [{ userId: null }, { userId: { not: actorId } }],
       ...(role?.role === 'admin' ? {} : { sanction: { type: { not: 'ban' } }, user: { role: { in: ['utilisateur', 'editor'] } } }),
     };
     const [rows, total] = await Promise.all([

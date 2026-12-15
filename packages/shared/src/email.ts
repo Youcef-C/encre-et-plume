@@ -15,6 +15,7 @@ export type EmailTemplateKey =
   | 'email_change_verification' // F-18: sent to new address during email-change flow
   | 'email_change_notice'    // F-18: sent to old address after email-change commits
   | 'support_ticket_received' // F-21: notifies the staff inbox of a new support ticket
+  | 'support_reply' // AD-14: a staff reply to the person who wrote to the support
   | 'account_banned' // AD-6
   | 'account_unbanned' // AD-6
   | 'account_warned' // AD-13
@@ -41,6 +42,7 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   email_change_verification: { key: 'email_change_verification', group: 'compte', mandatory: true }, // F-18
   email_change_notice: { key: 'email_change_notice', group: 'compte', mandatory: true }, // F-18
   support_ticket_received: { key: 'support_ticket_received', group: 'compte', mandatory: true }, // F-21 (staff inbox → skips F-15 preference check)
+  support_reply: { key: 'support_reply', group: 'compte', mandatory: true }, // AD-14 (an answer to the person's own request)
   account_banned: { key: 'account_banned', group: 'moderation', mandatory: true }, // AD-6
   account_unbanned: { key: 'account_unbanned', group: 'moderation', mandatory: true }, // AD-6
   account_warned: { key: 'account_warned', group: 'moderation', mandatory: true }, // AD-13
@@ -94,6 +96,13 @@ export interface SupportTicketReceivedEmailData {
   contextSummary: string;
 }
 
+/** AD-14: the staff answer; `original` is the person's own message, quoted. */
+export interface SupportReplyEmailData {
+  name: string;
+  reply: string;
+  original: string;
+}
+
 export interface AccountBannedEmailData {
   displayName: string;
   reason: string;
@@ -141,6 +150,7 @@ export type EmailDataByTemplate = {
   email_change_verification: EmailChangeVerificationEmailData; // F-18
   email_change_notice: EmailChangeNoticeEmailData; // F-18
   support_ticket_received: SupportTicketReceivedEmailData; // F-21
+  support_reply: SupportReplyEmailData; // AD-14
   account_banned: AccountBannedEmailData; // AD-6
   account_unbanned: AccountUnbannedEmailData; // AD-6
   account_warned: AccountSanctionEmailData; // AD-13

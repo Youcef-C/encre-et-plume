@@ -11,11 +11,15 @@ import { ListUsersQueryDto } from './dto/list-users-query.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 import { SetAvatarDto } from './dto/set-avatar.dto';
 import { UpdateBirthdateDto } from './dto/update-birthdate.dto';
+import { ActionLogService } from '../action-log/action-log.service';
 
 @Controller('accounts')
 @UseGuards(SessionGuard, RolesGuard)
 export class AccountsController {
-  constructor(private readonly accountsService: AccountsService) {}
+  constructor(
+    private readonly accountsService: AccountsService,
+    private readonly actionLog: ActionLogService, // AD-10
+  ) {}
 
   // MC-13: reachable-user search for the group pickers. No @Roles → any authenticated user (readers
   // included). Caller is always the session account, never a client field; `q` is trimmed/bounded in
@@ -38,11 +42,13 @@ export class AccountsController {
   // No @Roles() — RolesGuard passes when no decorator; SessionGuard ensures auth.
   // accountId comes from session, never a path param: own-only is structural.
   @Patch('me/preferences')
-  updatePreferences(
+  async updatePreferences(
     @Req() req: AuthRequest,
     @Body() dto: UpdatePreferencesDto,
   ): Promise<AccountSummary> {
-    return this.accountsService.updatePreferences(req.accountId, dto);
+    const summary = await this.accountsService.updatePreferences(req.accountId, dto);
+    await this.actionLog.record({ actorId: req.accountId, action: 'preferences_update' });
+    return summary;
   }
 
   @Patch('me/avatar')

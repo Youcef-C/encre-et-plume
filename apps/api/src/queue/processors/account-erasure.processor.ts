@@ -77,6 +77,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ SupportTicket (accountId, nullable) — deleteMany (F-21)
     // ✓ Event (accountId, nullable) — updateMany accountId=null (anonymize) (F-23)
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
+    // ✓ UserActionLog (AD-10, actorId) — KEPT, actorId + ip + userAgent nulled (step 8)
+    // ✓ ArticleEvent (AD-8, actorId) — KEPT, actorId nulled (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
@@ -113,7 +115,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await (p as never as { notificationPreference: { deleteMany: (q: unknown) => Promise<unknown> } })
         .notificationPreference.deleteMany({ where: { accountId } });
 
-      // 6b. SupportTicket (F-21) — delete outright; no staff inbox yet to lose history from
+      // 6b. SupportTicket (F-21) — delete outright, with its AD-14 thread (replies and notes are about the person: FK cascade)
       await p.supportTicket.deleteMany({ where: { accountId } });
 
       // 6c. Event (F-23 B16) — ANONYMISE, never delete. The rows are aggregate audience data;
@@ -188,6 +190,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.comment.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.review.updateMany({ where: { moderatedById: accountId }, data: { moderatedById: null } });
       await p.roleChangeAudit.updateMany({ where: { changedBy: accountId }, data: { changedBy: null } });
+      // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
+      //   Rows where it is only the target (an admin's decision about it) are the admin's record: untouched.
+      await p.userActionLog.updateMany({ where: { actorId: accountId }, data: { actorId: null, ip: null, userAgent: null } });
+      // AD-8: the article trail it acted in, same rule (its title snapshot is the article's, not personal data).
+      await p.articleEvent.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       await p.editorVerificationRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
 
       // Follow (PUB-4), both directions → DELETE. A personal relation with no remaining purpose; follower
@@ -235,7 +242,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.editorVerificationRequest.updateMany({ where: { accountId }, data: { houseName: '', website: null, message: null } });
       // Application (MC-4) it sent → a PENDING one is DELETED (withdrawn: nobody can decide on an erased
       //   account; its call's counter follows, like MC-7 remove). A decided one is KEPT as the call's record
-      //   (an accepted one fills a seat), its samples cleared: they show the person's work (rows + URL).
+      //   (an accepted one fills a seat), its samples cleared (they show the person's work: rows + URL) and its
+      //   cover message erased (free text with no purpose left, consistent with AD-3's decided rows).
       const pending = await p.application.findMany({ where: { applicantId: accountId, status: 'pending' }, select: { id: true, callId: true } });
       if (pending.length) {
         await p.application.deleteMany({ where: { id: { in: pending.map((a) => a.id) } } });
@@ -243,7 +251,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         await p.projectCall.updateMany({ where: { id: { in: pending.map((a) => a.callId) }, applicationCount: { gt: 0 } }, data: { applicationCount: { decrement: 1 } } });
       }
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
-      await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '' } });
+      await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
 
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)
@@ -263,7 +271,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ConsentRecord intentionally untouched — RGPD legal proof
     });
 
-    // ponytail: AD-10 ActionLogService.record('account_erasure_completed') seam
+    // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
   }
 }

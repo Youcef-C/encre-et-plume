@@ -72,6 +72,8 @@ function makePrisma() {
     sanction: makeTxModel('sanction'),
     appeal: makeTxModel('appeal'),
     roleChangeAudit: makeTxModel('roleChangeAudit'),
+    userActionLog: makeTxModel('userActionLog'), // AD-10
+    articleEvent: makeTxModel('articleEvent'), // AD-8 staff trail
     editorVerificationRequest: makeTxModel('editorVerificationRequest'),
     follow: makeTxModel('follow'),
     releaseFollow: makeTxModel('releaseFollow'),
@@ -428,6 +430,14 @@ describe('AccountErasureProcessor', () => {
     for (const m of ['reportAction', 'moderationAction', 'roleChangeAudit']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
   });
 
+  it('AD-10: its action log is KEPT (the record of what happened) without the person: actor, ip and browser nulled', async () => {
+    await run();
+    expect(prisma._tx.userActionLog!.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null, ip: null, userAgent: null } });
+    expect(prisma._tx.userActionLog!.deleteMany).not.toHaveBeenCalled();
+    // The AD-8 article trail it acted in follows the same rule (its mirrored log row already loses the actor).
+    expect(prisma._tx.articleEvent!.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+  });
+
   it('PUB-4 / DR-15 / PE-3: follows, release follows and shortlist rows deleted in both directions', async () => {
     await run();
     expect(prisma._tx.follow.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ followerId: ACCOUNT_ID }, { creatorId: ACCOUNT_ID }] } });
@@ -498,7 +508,7 @@ describe('AccountErasureProcessor', () => {
       data: { applicationCount: { decrement: 1 } },
     });
     expect(prisma._tx.applicationAsset.deleteMany).toHaveBeenCalledWith({ where: { application: { applicantId: ACCOUNT_ID } } });
-    expect(prisma._tx.application.updateMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID }, data: { sampleUrl: '' } });
+    expect(prisma._tx.application.updateMany).toHaveBeenCalledWith({ where: { applicantId: ACCOUNT_ID }, data: { sampleUrl: '', message: '' } });
   });
 
   it('MC-4: no pending application, no counter touched', async () => {

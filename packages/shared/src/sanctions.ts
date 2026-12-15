@@ -99,7 +99,7 @@ export interface MySanctionsResponse {
   nextCursor: string | null;
 }
 
-/** GET /appeals/sanction?token= : what a banned person (no session) sees. */
+/** POST /appeals/lookup (token in the body): what a banned person (no session) sees. */
 export interface AppealByTokenResponse {
   sanction: SanctionDto;
 }

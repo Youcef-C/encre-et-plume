@@ -9,6 +9,7 @@ import { NotificationPreferencesController } from './preferences.controller';
 import { UnsubscribeController } from './preferences.controller';
 import { NotificationPreferencesService } from './preferences.service';
 import { SessionGuard } from '../auth/guards/session.guard';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const ACCOUNT_ID = 'acc-ctrl-1';
 
@@ -28,6 +29,8 @@ function makeFullMatrix() {
   };
 }
 
+const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
+
 describe('NotificationPreferencesController', () => {
   let controller: NotificationPreferencesController;
   let service: jest.Mocked<Pick<NotificationPreferencesService, 'getMatrix' | 'applyChanges'>>;
@@ -43,6 +46,7 @@ describe('NotificationPreferencesController', () => {
       providers: [
         { provide: NotificationPreferencesService, useValue: service },
         { provide: SessionGuard, useValue: { canActivate: () => true } },
+        { provide: ActionLogService, useValue: actionLog },
       ],
     })
       .overrideGuard(SessionGuard)
@@ -50,6 +54,7 @@ describe('NotificationPreferencesController', () => {
       .compile();
 
     controller = module.get<NotificationPreferencesController>(NotificationPreferencesController);
+    actionLog.record.mockClear();
   });
 
   describe('GET /me/notification-preferences', () => {
@@ -68,6 +73,7 @@ describe('NotificationPreferencesController', () => {
       const result = await controller.updatePreferences(makeReq() as never, dto as never);
 
       expect(service.applyChanges).toHaveBeenCalledWith(ACCOUNT_ID, dto.changes);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: ACCOUNT_ID, action: 'preferences_update' }); // AD-10
       expect(result.preferences).toHaveLength(NOTIFICATION_TYPES.length);
     });
 

@@ -12,10 +12,14 @@ import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { ProfilesService } from './profiles.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { ActionLogService } from '../action-log/action-log.service';
 
 @Controller('profiles')
 export class ProfilesController {
-  constructor(private readonly profilesService: ProfilesService) {}
+  constructor(
+    private readonly profilesService: ProfilesService,
+    private readonly actionLog: ActionLogService, // AD-10
+  ) {}
 
   /** Public — OptionalSessionGuard so a signed-in viewer gets MC-10 directional block flags. */
   @Get(':slug')
@@ -40,10 +44,12 @@ export class ProfilesController {
   /** Owner-only: session account edits their own row — no slug needed (D1). */
   @UseGuards(SessionGuard)
   @Patch('me')
-  updateMine(
+  async updateMine(
     @Req() req: AuthRequest,
     @Body() dto: UpdateProfileDto,
   ): Promise<ProfileResponse> {
-    return this.profilesService.updateMine(req.accountId, dto);
+    const profile = await this.profilesService.updateMine(req.accountId, dto);
+    await this.actionLog.record({ actorId: req.accountId, action: 'profile_update' });
+    return profile;
   }
 }

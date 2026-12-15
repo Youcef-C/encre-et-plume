@@ -37,6 +37,12 @@ function webOrigins(): string[] {
 }
 
 const pageRoom = (pageId: string) => `editor:page:${pageId}`;
+/**
+ * CS-10 / AD-13: only a socket that joined with « Écriture » (and is not suspended) is a source of document
+ * content: its updates AND its full-state answers. Fails closed: a socket whose flag was never set writes nothing.
+ * Awareness (presence, cursors, selections) is not document state and stays open to read-only members.
+ */
+const mayWrite = (socket: Socket) => socket.data['canWrite'] === true;
 const assetRoom = (assetId: string) => `editor:asset:${assetId}`;
 
 /**
@@ -145,7 +151,7 @@ export class EditorGateway implements OnGatewayInit {
     const room = socket.data['editorRoom'] as string | undefined;
     if (!room || !body?.u) return;
     // CS-10: a read-only member's edits are dropped server-side (never trust the client's editable flag).
-    if (socket.data['canWrite'] === false) return;
+    if (!mayWrite(socket)) return;
     socket.to(room).emit(EDITOR_WS_EVENTS.update, { u: body.u }); // relay to peers (not sender)
     // Append to the pending log when materialized (room is editor:asset:<id>). Fire-and-forget: a lost
     // row is recovered by peer sync / the next autosave.
@@ -165,7 +171,7 @@ export class EditorGateway implements OnGatewayInit {
   @SubscribeMessage(EDITOR_WS_EVENTS.stateResponse)
   handleStateResponse(@ConnectedSocket() socket: Socket, @MessageBody() body: WsEditorStateResponse): void {
     const room = socket.data['editorRoom'] as string | undefined;
-    if (!room || !body?.s) return;
+    if (!room || !body?.s || !mayWrite(socket)) return; // a full Y state is document content: writers only
     socket.to(room).emit(EDITOR_WS_EVENTS.stateResponse, { s: body.s }); // peer seeding/freshness
   }
 
