@@ -318,6 +318,17 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
     await prisma.refund.update({ where: { id: refund!.id }, data: { status: 'failed' } });
   });
 
+  it('AD-12 seam: a staff refund needs its motif, is capped like any refund, queued, and the payer told why', async () => {
+    if (!dbAvailable) return;
+    await expect(svc().refundPayment(ids.old, ids.A, { note: ' ' })).rejects.toThrow('Le motif du remboursement est obligatoire.');
+    await expect(svc().refundPayment(ids.old, ids.A, { amountCents: 501, note: 'Geste commercial' })).rejects.toThrow('Le remboursement doit être compris entre 0,01 € et 5,00 €.');
+    const refund = await svc().refundPayment(ids.old, ids.A, { amountCents: 200, note: 'Geste commercial' });
+    expect(refund).toMatchObject({ paymentId: ids.old, amountCents: 200, reason: 'admin', actorId: ids.A, status: 'pending' });
+    expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'refund', { refundId: refund.id }, expect.anything());
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ids.F, type: 'payment', message: expect.stringMatching(/2,00 € : Geste commercial$/) }));
+    await prisma.refund.update({ where: { id: refund.id }, data: { status: 'failed' } });
+  });
+
   it('AD-12 seam: a refusal needs its motif, which the payer receives', async () => {
     if (!dbAvailable) return;
     await prisma.refundRequest.deleteMany({ where: { paymentId: ids.theirs } });
