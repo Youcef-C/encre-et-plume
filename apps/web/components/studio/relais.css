@@ -1,0 +1,304 @@
+/* Layout breakpoints are CONTAINER queries on the tab area (.ep-studio-split-main): the chapter list on
+   the left (owner 2026-12-14) takes width, so the space — not the window — decides the columns. */
+/* Studio · Relais (redesign 2C « Qui a la main »). Mobile-first; the 1280 frame is the desktop target:
+   table rows reflow into a small card under 900px, the aside drops under the table under 1180px. */
+.ep-relais {
+  flex: 1;
+  color: var(--ink);
+  padding: 16px 14px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  min-width: 0;
+}
+
+/* Head: eyebrow + title, filter chips */
+.ep-relais-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 20px; }
+.ep-relais-title {
+  font-family: var(--font-display);
+  font-size: 32px;
+  line-height: 0.94;
+  text-transform: uppercase;
+  font-weight: 400;
+  margin: 0;
+}
+.ep-relais-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ep-relais-chip {
+  padding: 7px 12px;
+  min-height: 44px;
+  background: var(--chip);
+  color: var(--ink);
+  border: none;
+  border-radius: 4px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ep-relais-chip[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.ep-relais-chip--late { background: var(--red-soft); color: var(--red-text); }
+.ep-relais-chip--late[aria-pressed='true'] { background: var(--red); color: #fff; }
+
+.ep-relais-error { font-size: 13px; font-weight: 700; color: var(--red-text); }
+.ep-relais-notice { font-size: 12px; color: var(--muted); }
+.ep-relais-notice:empty { display: none; }
+
+/* Body: table + aside */
+.ep-relais-body { display: flex; flex-direction: column; gap: 18px; }
+.ep-relais-table {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: 4px;
+  overflow: hidden;
+  align-self: stretch;
+}
+.ep-relais-empty { margin: 0; padding: 18px; font-size: 13px; color: var(--muted); }
+
+/* Rows — mobile card: number on the left, the cells stacked on its right */
+.ep-relais-headrow { display: none; }
+.ep-relais-row {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-areas:
+    'num title since'
+    'num stage holder'
+    'num status action';
+  gap: 0 10px;
+  align-items: center;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+}
+.ep-relais-row:hover { background: var(--surface2); }
+.ep-relais-row--alert,
+.ep-relais-row--alert:hover { background: var(--red-soft); }
+.ep-relais-num { grid-area: num; align-self: start; line-height: 44px; font-family: var(--font-display); font-size: 15px; }
+.ep-relais-num-to { color: var(--muted); }
+.ep-relais-cell-title { grid-area: title; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-relais-cell-stage { grid-area: stage; min-width: 0; }
+.ep-relais-cell-holder { grid-area: holder; min-width: 0; justify-self: end; }
+.ep-relais-since { grid-area: since; justify-self: end; font-size: 12px; color: var(--muted); }
+.ep-relais-cell-status { grid-area: status; min-width: 0; }
+.ep-relais-actions { grid-area: action; display: flex; gap: 6px; justify-content: flex-end; }
+
+.ep-relais-cellbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+span.ep-relais-cellbtn { cursor: default; }
+.ep-relais-stage { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+.ep-relais-holder-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-relais-status {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-relais-row--alert .ep-relais-num,
+.ep-relais-row--alert .ep-relais-stage,
+.ep-relais-row--alert .ep-relais-status,
+.ep-relais-row--alert .ep-relais-since { color: var(--red-text); }
+.ep-relais-row--alert .ep-relais-since { font-weight: 700; }
+.ep-relais-row--none .ep-relais-num,
+.ep-relais-row--none .ep-relais-stage,
+.ep-relais-row--none .ep-relais-since,
+.ep-relais-row--none .ep-relais-status { color: var(--muted); }
+.ep-relais-row--none .ep-relais-cell-title { color: var(--muted); }
+
+.ep-relais .ep-relais-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 6px 11px;
+  font-size: 11px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.ep-relais-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  object-fit: cover;
+  background-color: var(--chip);
+  background-image: radial-gradient(var(--ink) 1.3px, transparent 1.4px);
+  background-size: 5px 5px;
+}
+
+/* Group rows */
+.ep-relais-group {
+  padding: 8px 14px;
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+}
+.ep-relais-group--mine { background: var(--bar); color: var(--bar-text); border-top: none; --red-text: var(--red-on-bar); --muted2: var(--bar-muted); --parts-lead: var(--bar-text); }
+.ep-relais-group-note {
+  margin-left: auto;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.ep-relais-group--mine .ep-relais-group-note { color: var(--bar-text); opacity: 0.75; }
+
+/* Aside: load + journal */
+.ep-relais-aside { display: grid; grid-template-columns: 1fr; gap: 14px; align-content: start; }
+/* Near-black in BOTH redesign frames → the bar tokens, never --ink (which turns light in dark mode). */
+.ep-relais-load { background: var(--bar); color: var(--bar-text); border-radius: 4px; padding: 16px; --red-text: var(--red-on-bar); --muted2: var(--bar-muted); --parts-lead: var(--bar-text); }
+.ep-relais-load-head,
+.ep-relais-journal-head {
+  margin: 0 0 12px;
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.ep-relais-load-head { color: var(--red-on-bar); }
+.ep-relais-journal-head { color: var(--muted); }
+.ep-relais-load-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
+.ep-relais-load-row { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.ep-relais-bar { height: 3px; background: rgba(128, 128, 128, 0.35); }
+.ep-relais-bar > span { display: block; height: 100%; background: var(--bar-text); }
+.ep-relais-bar--me > span { background: var(--red); }
+.ep-relais-journal { background: var(--surface); border-radius: 4px; padding: 16px; }
+.ep-relais-journal-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 12px; line-height: 1.5; }
+.ep-relais-journal-empty { margin: 0; font-size: 12px; color: var(--muted); }
+.ep-relais-more {
+  margin-top: 12px;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: none;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* Menus */
+.ep-relais-menu-group {
+  padding: 4px 13px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ep-relais-menu-aside { color: var(--muted); font-size: 11px; margin-inline-start: 0.3em; }
+.ep-relais-menu-explain { padding: 11px 13px; font-size: 12px; line-height: 1.55; color: var(--muted); border-bottom: 1px solid var(--line); }
+.ep-relais-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.ep-relais-due { padding: 11px 13px; display: flex; flex-direction: column; gap: 8px; }
+
+/* Legend */
+.ep-relais-legend-wrap { margin-top: 10px; }
+.ep-relais-legend-cap { margin: 0 0 7px; font-family: var(--font-body); font-size: 11px; font-weight: 700; color: var(--muted); }
+.ep-relais-legend-cap b { color: var(--ink); }
+.ep-relais-legend { background: var(--surface); border: 1px solid var(--ink); border-radius: 4px; }
+.ep-relais-legend-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2px;
+  padding: 8px 13px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.ep-relais-legend-head { display: none; }
+.ep-relais-legend-label { font-weight: 700; color: var(--ink); }
+.ep-relais-legend-stage { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ep-relais-legend-meaning { font-size: 11px; line-height: 1.45; color: var(--muted); }
+.ep-relais-legend-foot { padding: 11px 13px; background: var(--surface2); font-size: 11px; line-height: 1.5; color: var(--muted); }
+.ep-relais-legend-foot b { color: var(--ink); }
+
+@container studio-main (min-width: 600px) {
+  .ep-relais-aside { grid-template-columns: 1fr 1fr; }
+  /* Tablet card: two lines */
+  .ep-relais-row {
+    grid-template-columns: 44px minmax(0, 1fr) 116px 150px 64px;
+    grid-template-areas:
+      'num title stage holder since'
+      'num status status action action';
+  }
+  .ep-relais-cell-holder { justify-self: start; }
+}
+
+@container studio-main (min-width: 768px) {
+  .ep-relais { padding: 20px 26px 22px; }
+  .ep-relais-chips { margin-left: auto; }
+  .ep-relais-legend-row { grid-template-columns: 190px 108px 1fr; column-gap: 14px; align-items: baseline; }
+  .ep-relais-legend-head {
+    display: grid;
+    padding: 10px 13px;
+    border-bottom: 2px solid var(--ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+}
+
+/* Desktop table: the frame's 7 columns */
+@container studio-main (min-width: 900px) {
+  .ep-relais-grid {
+    display: grid;
+    grid-template-columns: 54px minmax(0, 1fr) 116px 160px 84px minmax(0, 1fr) 162px;
+    grid-template-areas: 'num title stage holder since status action';
+    gap: 0;
+    align-items: center;
+    padding: 11px 18px;
+  }
+  .ep-relais-headrow {
+    border-bottom: 2px solid var(--ink);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.13em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .ep-relais-num { align-self: center; line-height: normal; }
+  .ep-relais-since { justify-self: start; }
+  .ep-relais-cell-title { padding-right: 12px; }
+  .ep-relais-cell-status { padding-right: 8px; }
+  .ep-relais-actions { justify-content: flex-end; flex-wrap: nowrap; }
+  .ep-relais-group { padding: 8px 18px; }
+  .ep-relais-cellbtn { min-height: 28px; }
+  .ep-relais .ep-relais-act { min-height: 28px; }
+  .ep-relais-chip { min-height: 0; }
+}
+
+@container studio-main (min-width: 1180px) {
+  .ep-relais-body { flex-direction: row; align-items: stretch; }
+  /* The aside is resizable (--relais-aside); the table keeps its 1180px width (880px) as a floor, so a
+     wide saved aside gives way on a narrower window instead of squeezing the columns. */
+  .ep-relais-table { min-width: 880px; }
+  .ep-relais-aside { position: relative; width: var(--relais-aside, 230px); min-width: 200px; flex-shrink: 1; display: flex; flex-direction: column; }
+  .ep-relais-journal { flex: 1; min-height: 0; }
+}

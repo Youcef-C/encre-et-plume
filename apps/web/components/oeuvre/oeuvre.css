@@ -1,0 +1,172 @@
+/* P2 « ŒUVRE » (redesign 2026-12-13) — page-specific layout + responsive reflow.
+   Desktop values are the redesign's 1280 frame; mobile-first, widened at 768 / 900 / 1024. */
+
+/* Dark hero band: full-bleed `--bar`, content capped at the 1280 frame. `--bar-soft` is the
+   frame's #bfbfbf secondary text, derived from the bar tokens so the dark theme follows. */
+.ep-oeuvre-hero {
+  --bar-soft: color-mix(in srgb, var(--bar-text) 80%, var(--bar));
+  background: var(--bar);
+  color: var(--bar-text);
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+.ep-oeuvre-hero-back { max-width: 1280px; margin: 0 auto; padding: 10px 16px 0; }
+.ep-oeuvre-hero-back + .ep-oeuvre-hero-inner { padding-top: 10px; }
+.ep-oeuvre-hero-inner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 22px 16px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  align-items: flex-start;
+}
+.ep-oeuvre-cover {
+  width: 132px;
+  flex: none;
+}
+.ep-oeuvre-hero-info {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.ep-oeuvre-progress {
+  flex: 1 1 100%;
+}
+.ep-oeuvre-title {
+  font-size: clamp(34px, 9vw, 56px);
+  overflow-wrap: anywhere;
+}
+
+/* On-bar ghost button (« ＋ Ma liste », « Soutenir », admin links): transparent on the dark band,
+   1px bar-line outline. Colors live here, never inline. */
+.ep-oeuvre-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  background: transparent;
+  color: var(--bar-text);
+  border: 1px solid var(--bar-line);
+  border-radius: 4px;
+  padding: 12px 18px;
+  font: 700 13px var(--font-body);
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+}
+.ep-oeuvre-ghost:hover {
+  border-color: var(--bar-text);
+  filter: none;
+}
+
+/* Body: main column + 252px aside. Stacks below 900. */
+.ep-oeuvre-body {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 22px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.ep-oeuvre-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.ep-oeuvre-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Chapter rows: thumb · title · planches · date · Lire. On mobile the planches/date cells stack
+   under the title instead of squeezing into columns. */
+.ep-oeuvre-chap-row {
+  display: grid;
+  grid-template-columns: 52px 1fr auto;
+  grid-template-areas: 'thumb title lire' 'thumb planches lire' 'thumb date lire';
+  column-gap: 14px;
+  row-gap: 2px;
+  align-items: center;
+}
+.ep-oeuvre-chap-row > :nth-child(1) { grid-area: thumb; }
+.ep-oeuvre-chap-row > :nth-child(2) { grid-area: title; }
+.ep-oeuvre-chap-row > :nth-child(3) { grid-area: planches; }
+.ep-oeuvre-chap-row > :nth-child(4) { grid-area: date; }
+.ep-oeuvre-chap-row > :nth-child(5) { grid-area: lire; }
+.ep-oeuvre-chap-row:hover b { color: var(--red-text); }
+
+.ep-oeuvre-planches {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.ep-oeuvre-reviews {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+/* Tablet: the stacked aside cards pair up instead of running full width. */
+@media (min-width: 600px) and (max-width: 899px) {
+  .ep-oeuvre-side {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+
+/* Tap targets ≥44px on touch / narrow screens for the redesign's compact controls. */
+@media (max-width: 767px), (pointer: coarse) {
+  .ep-oeuvre-tap {
+    min-height: 44px;
+  }
+}
+
+@media (min-width: 600px) {
+  .ep-oeuvre-planches {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+@media (min-width: 768px) {
+  .ep-oeuvre-hero-back { padding: 12px 24px 0; }
+  .ep-oeuvre-hero-inner {
+    padding: 30px 24px 26px;
+    gap: 26px;
+  }
+  .ep-oeuvre-cover {
+    width: 186px;
+  }
+  .ep-oeuvre-body {
+    padding: 22px 24px 24px;
+  }
+  .ep-oeuvre-chap-row {
+    grid-template-columns: 52px 1fr 120px 110px 84px;
+    grid-template-areas: 'thumb title planches date lire';
+  }
+  .ep-oeuvre-reviews {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (min-width: 900px) {
+  .ep-oeuvre-body {
+    flex-direction: row;
+  }
+  .ep-oeuvre-side {
+    width: 252px;
+    flex-shrink: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .ep-oeuvre-hero-inner {
+    flex-wrap: nowrap;
+  }
+  .ep-oeuvre-progress {
+    flex: 0 0 190px;
+  }
+}

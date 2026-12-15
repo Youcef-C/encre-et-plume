@@ -1,0 +1,704 @@
+/* Studio 1D « Atelier » — redesign « Studio - Directions » #1d. Mobile-first: the three columns stack
+   (canvas, corrections, cases) and become the 268 | canvas | 216 desktop frame from 1024px. */
+
+.ep-atelier {
+  /* The canvas behind the planche: a shade under the paper, in both themes (tokens only). */
+  --ep-canvas: color-mix(in srgb, var(--paper) 90%, var(--bar));
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  min-width: 0;
+}
+
+/* ── Studio bar extra ── */
+.ep-atelier-bar-planche {
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.06em;
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+.ep-atelier-bar-file {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  background: var(--bar-line);
+  color: var(--bar-text);
+  border: none;
+  border-radius: var(--radius);
+  padding: 3px 8px;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+.ep-atelier-bar-file:hover { filter: brightness(1.15); }
+/* The file chip paints its own fill on the dark bar: both parts keep the chip's text colour, weight splits them. */
+.ep-atelier-bar-file .ep-parts > * { color: inherit; }
+
+/* ── Shared bits ── */
+.ep-atelier-avatar {
+  display: inline-block;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  object-fit: cover;
+  background: var(--thumb) radial-gradient(var(--on-thumb) 1.3px, transparent 1.4px) 0 0 / 5px 5px;
+}
+.ep-atelier-dot { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; display: inline-block; }
+.ep-atelier-empty { margin: 0; font-size: 12px; color: var(--muted2); }
+.ep-atelier-icon-btn {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted2);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.ep-atelier-icon-btn:hover { color: var(--ink); background: var(--paper); }
+.ep-atelier-mini { font-size: 11px; padding: 6px 8px; min-height: 0; }
+.ep-atelier-card-head .ep-atelier-icon-btn { min-width: 18px; height: 20px; flex: 0 0 auto; }
+
+/* ── Left: cases ── */
+.ep-atelier-left {
+  order: 3;
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.ep-atelier-seg-tabs {
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  background: var(--chip);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ep-atelier-seg-tabs button {
+  flex: 1;
+  text-align: center;
+  padding: 6px;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.ep-atelier-seg-tabs button[aria-selected='true'] { background: var(--surface); color: var(--ink); }
+.ep-atelier-eyebrow {
+  padding: 12px 18px 8px;
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  font-weight: 700;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ep-atelier-cases {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 18px 12px;
+  font-size: 13px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ep-atelier-chapter { padding-top: 14px; }
+.ep-atelier-chapter p { margin: 0 0 10px; }
+.ep-atelier-case {
+  display: flex;
+  gap: 11px;
+  text-align: left;
+  border: none;
+  border-left: 2px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  margin: 0 -10px;
+  padding: 9px 10px;
+  cursor: pointer;
+  border-radius: 0;
+}
+.ep-atelier-case:hover { background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.ep-atelier-case-no {
+  font-family: var(--font-display);
+  color: var(--muted2);
+  font-size: 12px;
+  padding-top: 2px;
+  flex: 0 0 auto;
+}
+.ep-atelier-case[aria-pressed='true'] { background: var(--surface); outline: 1px solid var(--line); outline-offset: -1px; }
+.ep-atelier-case[aria-pressed='true'] .ep-atelier-case-no,
+.ep-atelier-case.has-correction .ep-atelier-case-no { color: var(--red-text); }
+.ep-atelier-case.has-correction { background: var(--surface); border-left-color: var(--red); }
+.ep-atelier-case-line { display: block; color: var(--muted); }
+.ep-atelier-case-corr { display: block; color: var(--red-text); font-size: 11px; font-weight: 700; }
+.ep-atelier-left-foot {
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ep-atelier-left-btn {
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+  padding: 9px;
+  border: 1px solid var(--line);
+  text-decoration: none;
+}
+.ep-atelier-left-btn.is-strong { color: var(--ink); background: var(--surface); }
+.ep-atelier-left-btn:hover { border-color: var(--ink); color: var(--ink); }
+
+/* ── Centre: canvas + stage bar ── */
+.ep-atelier-centre {
+  order: 1;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ep-canvas);
+}
+.ep-atelier-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 700;
+}
+.ep-atelier-canvas {
+  --ep-dessin-max-h: 68vh;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.ep-atelier-canvas > .ep-dessin { max-width: 100%; }
+.ep-atelier-sheet {
+  position: relative;
+  width: min(100%, 420px);
+  aspect-ratio: 3 / 4;
+  background-color: var(--thumb);
+  background-image: var(--hatch-fill);
+}
+.ep-atelier-sheet[role='status'] { opacity: 0.6; }
+.ep-atelier-sheet-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted2);
+}
+.ep-atelier-page-num,
+.ep-atelier-page-caption {
+  /* Legible over real artwork too (the redesign draws them on the hatched placeholder). */
+  background: color-mix(in srgb, var(--thumb) 82%, transparent);
+  padding: 1px 5px;
+}
+.ep-atelier-page-num {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  font-family: var(--font-display);
+  font-size: 15px;
+  color: var(--on-thumb);
+  pointer-events: none;
+}
+.ep-atelier-page-caption {
+  position: absolute;
+  bottom: 16px;
+  right: 16px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  pointer-events: none;
+}
+
+[data-dessin-surface]:focus { outline: none; }
+[data-dessin-surface]:focus-visible { outline: 2px solid var(--red); outline-offset: 2px; }
+
+/* Pins on the planche (DessinSurface): the region outline appears on hover / selection only. */
+.ep-dessin-region { border: 2px dashed transparent; border-radius: 0; }
+.ep-dessin-region:hover,
+.ep-dessin-region:focus-visible,
+.ep-dessin-region[aria-pressed='true'] { border-color: currentColor; outline: none; }
+.ep-dessin-pin {
+  position: absolute;
+  top: -13px;
+  left: -13px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ep-dessin-region[aria-pressed='true'] .ep-dessin-pin { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px currentColor; }
+.ep-dessin-draft {
+  position: absolute;
+  border: 2px dashed var(--red);
+  background: color-mix(in srgb, var(--red) 12%, transparent);
+}
+
+.ep-atelier-stagebar {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 0;
+  padding: 10px 16px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.ep-atelier-stages {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ep-atelier-stage {
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  color: var(--muted2);
+  padding: 6px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ep-atelier-stage:first-child { padding-left: 0; }
+.ep-atelier-stage:not([aria-current]):not([aria-disabled='true']):hover { color: var(--ink); }
+.ep-atelier-stage[aria-current='step'] { color: #fff; background: var(--red); padding: 7px 10px; cursor: default; }
+.ep-atelier-stage[aria-disabled='true']:not([aria-current]) { cursor: not-allowed; }
+.ep-atelier-stage-link { width: 8px; height: 1px; background: var(--line); flex: 0 0 auto; }
+.ep-atelier-stage-link:has(+ .ep-atelier-stage[aria-current='step']),
+.ep-atelier-stage-link[data-on='true'] { background: var(--red); }
+.ep-atelier-gate { font-size: 12px; color: var(--muted); margin-right: 14px; white-space: nowrap; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ep-atelier-gate.is-error { color: var(--red-text); font-weight: 700; white-space: normal; }
+.ep-atelier-handoff { padding: 9px 17px; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+
+/* ── Right: corrections | versions ── */
+.ep-atelier-right {
+  order: 2;
+  background: var(--rail);
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  color: var(--ink);
+}
+.ep-atelier-tabs {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ep-atelier-tabs button {
+  flex: 1;
+  text-align: center;
+  padding: 11px 6px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ep-atelier-tabs button[aria-selected='true'] { color: var(--ink); border-bottom-color: var(--red); }
+.ep-atelier-right-head {
+  padding: 11px 16px 9px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.ep-atelier-corriger { font-size: 11px; padding: 4px 9px; white-space: nowrap; border-radius: 0; }
+.ep-atelier-list {
+  padding: 0 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+.ep-atelier-list.is-versions { padding: 0; gap: 0; }
+.ep-atelier-card {
+  background: var(--surface);
+  padding: 11px;
+  border-left: 3px solid var(--red);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.ep-atelier-card.is-resolved,
+.ep-atelier-card.is-comment { border-left-color: var(--line); }
+.ep-atelier-card.is-resolved { opacity: 0.74; }
+.ep-atelier-card[data-selected='true'] { outline: 1px solid var(--ink); outline-offset: -1px; }
+.ep-atelier-card-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.ep-atelier-card-head b { font-size: 12px; white-space: nowrap; flex: 0 0 auto; }
+.ep-atelier-card-head .ep-atelier-card-meta { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ep-atelier-card-meta { color: var(--muted2); font-size: 11px; white-space: nowrap; }
+.ep-atelier-card-text,
+.ep-atelier-card-body {
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.ep-atelier-card-body { cursor: default; }
+.ep-atelier-tagrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+/* Redesign 1D: the replies hang under the correction on a 2px rule. */
+.ep-atelier-thread { border-left: 2px solid var(--line); padding: 4px 0 0 9px; margin-left: 4px; display: flex; flex-direction: column; gap: 8px; }
+.ep-atelier-thread ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ep-atelier-thread li { display: flex; flex-direction: column; gap: 4px; }
+.ep-atelier-thread-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ep-atelier-thread-head b { font-size: 11px; }
+.ep-atelier-thread-head .ep-atelier-card-meta { font-size: 10px; }
+.ep-atelier-thread-text { color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
+.ep-atelier-thread-field {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  background: var(--surface2);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.ep-atelier-thread-field::placeholder { color: var(--muted2); font-weight: 700; font-size: 11px; }
+.ep-atelier-thread-more {
+  align-self: flex-start;
+  background: transparent;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+@media (pointer: coarse) { .ep-atelier-thread-more { min-height: 44px; } }
+.ep-atelier-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--red-soft);
+  color: var(--red-text);
+  padding: 2px 7px;
+}
+.ep-atelier-tag.is-comment { background: var(--chip); color: var(--muted); }
+.ep-atelier-assign {
+  font-size: 11px;
+  color: var(--muted);
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  text-align: left;
+}
+.ep-atelier-assign.is-static { cursor: default; }
+.ep-atelier-assign b { color: var(--ink); }
+.ep-atelier-card-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 3px; }
+.ep-atelier-resolved { font-size: 11px; color: var(--green); font-weight: 700; }
+.ep-atelier-await { display: inline-flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; color: var(--muted); }
+.ep-atelier-card-error { color: var(--red-text); font-size: 11px; font-weight: 700; }
+
+.ep-atelier-versions { list-style: none; margin: 0; padding: 0; }
+.ep-atelier-version {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  column-gap: 10px;
+  align-items: center;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.ep-atelier-version.is-shown { background: var(--paper); }
+.ep-atelier-version.is-other { opacity: 0.68; }
+.ep-atelier-version > span > b { font-size: 12px; white-space: nowrap; display: block; }
+.ep-atelier-version-meta { font-size: 10px; color: var(--muted2); white-space: nowrap; display: block; overflow: hidden; text-overflow: ellipsis; }
+.ep-atelier-version-thumb {
+  width: 26px;
+  height: 34px;
+  object-fit: cover;
+  background-color: var(--thumb);
+  background-image: var(--hatch-fill);
+  border: 1px solid var(--line);
+  display: block;
+}
+.ep-atelier-versions-foot { padding: 11px; display: flex; gap: 7px; border-top: 1px solid var(--line); }
+.ep-atelier-versions-foot .ep-btn-compact { font-size: 11px; padding: 8px 10px; min-height: 0; }
+.ep-atelier-versions-note {
+  padding: 10px 11px;
+  background: var(--surface2);
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.ep-atelier-right-foot {
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ep-atelier-shown {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--ink);
+  font-family: var(--font-body);
+  cursor: pointer;
+}
+.ep-atelier-shown b { font-size: 12px; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ep-atelier-shown span { font-size: 10px; color: var(--muted2); white-space: nowrap; }
+
+/* ── Floating panels + menus ── */
+.ep-atelier-pop-head {
+  padding: 10px 13px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.ep-atelier-pop-head .ep-atelier-icon-btn { margin-left: auto; }
+.ep-atelier-pop-label { font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted2); font-weight: 700; }
+.ep-atelier-pop-section { padding: 5px 13px 3px; font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted2); font-weight: 700; }
+.ep-atelier-pop-section.is-sep,
+.ep-atelier-pop-row.is-sep { border-top: 1px solid var(--line); margin-top: 5px; padding-top: 9px; }
+.ep-atelier-pop-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 13px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.ep-atelier-pop-row:hover { background: var(--paper); }
+.ep-atelier-pop-row[aria-checked='true'] { background: var(--paper); font-weight: 700; }
+.ep-atelier-pop-row[aria-disabled='true'] { color: var(--muted2); cursor: not-allowed; }
+.ep-atelier-pop-row.is-quiet { color: var(--muted); }
+.ep-atelier-pop-hint { margin-left: auto; font-size: 11px; color: var(--muted2); font-weight: 400; display: inline-flex; align-items: center; gap: 4px; }
+.ep-atelier-due { position: relative; }
+.ep-atelier-due input[type='date'] {
+  /* The whole row opens the native date picker; the input itself stays invisible. */
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+.ep-atelier-pop-foot { padding: 11px 13px; border-top: 1px solid var(--line); display: flex; gap: 7px; }
+.ep-atelier-pop-foot > button { flex: 1; font-size: 11px; padding: 8px; }
+.ep-atelier-target {
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  border-radius: var(--radius);
+  padding: 8px 10px;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ep-atelier-target span { color: var(--muted2); }
+.ep-atelier-linkbtn {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ep-atelier-textarea {
+  border: 1px solid var(--line);
+  background: var(--surface2);
+  color: var(--ink);
+  padding: 10px;
+  font-size: 12px;
+  font-family: var(--font-body);
+  line-height: 1.45;
+  min-height: 56px;
+  resize: vertical;
+  border-radius: 0;
+  outline: none;
+}
+.ep-atelier-textarea::placeholder { color: var(--muted2); }
+.ep-atelier-textarea:focus { border-color: var(--ink); }
+.ep-atelier-textarea[aria-invalid='true'] { border-color: var(--red); }
+.ep-atelier-seg {
+  flex: 1;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 7px;
+  cursor: pointer;
+}
+.ep-atelier-seg[aria-pressed='true'] { background: var(--red-soft); color: var(--red-text); border-color: var(--red); }
+.ep-atelier-seg:disabled { opacity: 0.45; cursor: not-allowed; }
+.ep-atelier-menu-section { padding: 6px 13px; font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted2); font-weight: 700; }
+.ep-atelier-menu-group {
+  padding: 7px 13px 3px;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted2);
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.ep-atelier-menu-none { margin-left: auto; letter-spacing: 0; text-transform: none; font-weight: 400; }
+
+.ep-atelier-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  background: var(--bar);
+  color: var(--bar-text);
+  border-radius: var(--radius);
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+
+/* ── Tablet / mobile: tap targets ≥ 44px ── */
+@media (max-width: 1023px) {
+  .ep-atelier-stage,
+  .ep-atelier-tabs button,
+  .ep-atelier-seg-tabs button,
+  .ep-atelier-handoff,
+  .ep-atelier-corriger,
+  .ep-atelier-mini,
+  .ep-atelier-icon-btn,
+  .ep-atelier-case,
+  .ep-atelier-left-btn,
+  .ep-atelier-pop-row,
+  .ep-atelier-pop-foot > button,
+  .ep-atelier-seg,
+  .ep-atelier-versions-foot .ep-btn-compact,
+  .ep-atelier-right-foot .ep-btn-compact,
+  .ep-atelier-assign,
+  .ep-atelier-shown { min-height: 44px; }
+  .ep-atelier-icon-btn { min-width: 44px; }
+  .ep-atelier-left-btn { display: flex; align-items: center; justify-content: center; }
+  .ep-atelier-list { max-height: 70vh; }
+}
+
+/* ── Desktop frame: 268 | canvas | 216, one screen tall ── */
+/* The side panels are resizable (Resizable.tsx): their width comes from --atelier-left / --atelier-right,
+   and they give way (flex-shrink) before the canvas drops under its 1024px width (540px), so a wide saved
+   size never crushes the planche on a smaller window. */
+@media (min-width: 1024px) {
+  .ep-atelier { flex-direction: row; height: calc(100dvh - 52px); overflow: hidden; }
+  .ep-atelier-left { order: 0; position: relative; width: var(--atelier-left, 268px); min-width: 200px; flex-shrink: 1; border-top: none; border-right: 1px solid var(--line); }
+  .ep-atelier-centre { order: 0; min-width: 540px; }
+  .ep-atelier-right { order: 0; position: relative; width: var(--atelier-right, 216px); min-width: 180px; flex-shrink: 1; border-top: none; border-left: 1px solid var(--line); }
+  .ep-atelier-canvas { padding: 24px; --ep-dessin-max-h: calc(100dvh - 52px - 64px - 50px); }
+  .ep-atelier-centre:has(.ep-atelier-notice) .ep-atelier-canvas { --ep-dessin-max-h: calc(100dvh - 52px - 64px - 50px - 46px); }
+  .ep-atelier-canvas:has(.ep-onion-skin) { --ep-dessin-max-h: calc(100dvh - 52px - 64px - 50px - 46px - 56px); }
+  .ep-atelier-sheet { width: auto; height: 100%; max-width: 100%; }
+  .ep-atelier-stagebar { height: 64px; flex-wrap: nowrap; padding: 0 22px; }
+}
+
+/* Desktop pointer: a card's delete control floats in its corner and shows on hover / focus, so the
+   one-line header (« Théo  Case 3 · hier ») keeps the redesign's width. Touch keeps it visible. */
+@media (hover: hover) and (min-width: 1024px) {
+  .ep-atelier-card { position: relative; }
+  .ep-atelier-card-head .ep-atelier-icon-btn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    background: var(--surface);
+    opacity: 0;
+  }
+  .ep-atelier-card:hover .ep-atelier-card-head .ep-atelier-icon-btn,
+  .ep-atelier-card-head .ep-atelier-icon-btn:focus-visible { opacity: 1; }
+}

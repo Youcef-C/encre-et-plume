@@ -23,6 +23,12 @@ Give every visitor and member of "Encre & Plume" a compelling way to find manga,
 7. [[DR-7]] — Ranking "Classement"
 8. [[DR-8]] — "Ma liste & coups de cœur"
 9. [[DR-9]] — Like / favorite a work or illustration
+10. [[DR-10]] — Age verification & 18+ content gating
+11. [[DR-11]] — Reading history & resume "Reprendre la lecture"
+12. [[DR-12]] — Illustration collections "Collection"
+13. [[DR-13]] — Défiger les compteurs de tendance (défaut : weeklyLikeDelta / trendingScore sans écrivain)
+14. [[DR-14]] — Chargement résilient : squelette + nouvelle tentative automatique (défaut : ~12 blocs d'erreur copiés-collés)
+15. [[DR-15]] — Release calendar "Calendrier" (upcoming releases, follow a work's releases)
 
 ## Key cross-epic dependencies
 
@@ -30,6 +36,6 @@ Give every visitor and member of "Encre & Plume" a compelling way to find manga,
 - [[F-7]] Search — global search complements catalog text search.
 - [[PUB-2]] Comments / [[PUB-3]] Reviews / [[PUB-4]] Follow / [[PUB-5]] Share / [[PUB-6]] Report — embedded in work, reader, and illustration surfaces.
 - [[MR-1]] Support tiers / [[MR-2]] Funding goals — support CTAs and locked premium chapters in the reader.
-- [[CS-9]] Publish scheduling — feeds "Sorties programmées" on the home page.
+- [[CS-9]] Publish scheduling — feeds "Sorties programmées" on the home page and the release calendar [[DR-15]].
 - [[MC-3]] Collab invite — "Proposer une collab" surfaced on work and illustration pages.
 - [[AD-4]] Content moderation — admin bars on work and illustration detail.

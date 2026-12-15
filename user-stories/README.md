@@ -40,6 +40,24 @@ Cross-cutting: accounts, roles, profile, navigation, notifications, theme, searc
 - [F-5](00-foundation/F-5-notifications-and-unread-badges.md) — Notifications & unread badges
 - [F-6](00-foundation/F-6-light-dark-theme.md) — Light / Dark theme
 - [F-7](00-foundation/F-7-global-search.md) — Global search
+- [F-8](00-foundation/F-8-background-job-queue.md) — Background job queue & reliable processing *(technical / inferred)*
+- [F-9](00-foundation/F-9-observability-metrics-errors-alerts.md) — Observability: metrics, error tracking & alerts *(technical / inferred)*
+- [F-10](00-foundation/F-10-media-storage-uploads.md) — Media storage, uploads & delivery (object storage + CDN) *(technical / inferred)*
+- [F-11](00-foundation/F-11-email-verification.md) — Email verification *(inferred)*
+- [F-12](00-foundation/F-12-password-reset.md) — Password reset "Mot de passe oublié" *(inferred)*
+- [F-13](00-foundation/F-13-legal-consent-and-pages.md) — Legal consent & pages (CGU, confidentialité, cookies) *(inferred)*
+- [F-14](00-foundation/F-14-rgpd-account-deletion-data-export.md) — RGPD: account deletion & data export *(inferred)*
+- [F-15](00-foundation/F-15-notification-email-preferences.md) — Notification & e-mail preferences *(inferred)*
+- [F-16](00-foundation/F-16-transactional-email-catalog.md) — Transactional e-mail catalog & delivery *(technical / inferred)*
+- [F-17](00-foundation/F-17-onboarding-flow.md) — Onboarding flow (first run) *(inferred)*
+- [F-18](00-foundation/F-18-account-security.md) — Account security (credentials, sessions, 2FA) *(inferred)*
+- [F-19](00-foundation/F-19-application-settings.md) — Application settings "Paramètres" *(inferred)*
+- [F-20](00-foundation/F-20-genre-vocabulary-tag-picker.md) — Genre vocabulary & tag picker *(inferred)*
+- [F-21](00-foundation/F-21-support-contact-bug-report.md) — Support & contact (aide, contact form, bug report) *(inferred)*
+- [F-23](00-foundation/F-23-mesure-audience-sans-cookie.md) — Mesure d'audience sans cookie (événements, agrégats, conversion) *(inferred)*
+- [F-24](00-foundation/F-24-seo-indexabilite.md) — SEO : indexabilité et Search Console *(inferred)*
+- [F-25](00-foundation/F-25-ramasse-miettes-retention.md) — Ramasse-miettes : purge des données périmées *(defect)*
+- [F-26](00-foundation/F-26-fabrique-client-redis.md) — Une seule fabrique de clients Redis *(technical / inferred)*
 
 ### [01 · Discovery & Reading](01-discovery-reading/_epic.md) — `DR`
 Reader-facing: home, catalog, work page, reader, gallery, ranking, library.
@@ -52,6 +70,12 @@ Reader-facing: home, catalog, work page, reader, gallery, ranking, library.
 - [DR-7](01-discovery-reading/DR-7-ranking-classement.md) — Ranking "Classement"
 - [DR-8](01-discovery-reading/DR-8-ma-liste-coups-de-coeur.md) — "Ma liste & coups de cœur"
 - [DR-9](01-discovery-reading/DR-9-like-favorite.md) — Like / favorite
+- [DR-10](01-discovery-reading/DR-10-age-verification-18-plus-gating.md) — Age verification & 18+ content gating *(inferred)*
+- [DR-11](01-discovery-reading/DR-11-reading-history-resume.md) — Reading history & resume "Reprendre la lecture" *(inferred)*
+- [DR-13](01-discovery-reading/DR-13-defiger-compteurs-tendance.md) — Défiger les compteurs de tendance *(defect)*
+- [DR-12](01-discovery-reading/DR-12-illustration-collections.md) — Illustration collections "Collection" *(mixed)*
+- [DR-14](01-discovery-reading/DR-14-chargement-resilient-squelette-retry.md) — Chargement résilient : squelette + nouvelle tentative automatique *(defect)*
+- [DR-15](01-discovery-reading/DR-15-release-calendar-calendrier.md) — Release calendar "Calendrier" *(inferred)*
 
 ### [02 · Matching & Collaboration](02-matching-collaboration/_epic.md) — `MC`
 Find a partner, calls, applications, contacts, messaging.
@@ -64,6 +88,9 @@ Find a partner, calls, applications, contacts, messaging.
 - [MC-7](02-matching-collaboration/MC-7-received-applicants.md) — Received applicants "Candidatures reçues" *(inferred)*
 - [MC-8](02-matching-collaboration/MC-8-contacts-connexions.md) — Contacts & connexions
 - [MC-9](02-matching-collaboration/MC-9-messaging-widget.md) — Messaging (floating widget)
+- [MC-10](02-matching-collaboration/MC-10-block-mute-users.md) — Block & mute users *(inferred)*
+- [MC-11](02-matching-collaboration/MC-11-community-salon-comptoir.md) — Community salon "Le Comptoir" (dock widget)
+- [MC-15](02-matching-collaboration/MC-15-message-actions.md) — Message actions: reply/quote, edit, delete, like *(inferred)*
 
 ### [03 · Creation Studio](03-creation-studio/_epic.md) — `CS`
 Project creation, workspace, files, collaborative editor, nemu, arrangement, publishing prep.
@@ -77,6 +104,22 @@ Project creation, workspace, files, collaborative editor, nemu, arrangement, pub
 - [CS-8](03-creation-studio/CS-8-project-discussion-chat.md) — Project discussion chat
 - [CS-9](03-creation-studio/CS-9-publish-scheduling-cadence.md) — Publish scheduling & cadence
 - [CS-10](03-creation-studio/CS-10-coauthor-permissions-revenue.md) — Co-author permissions & revenue split *(inferred)*
+- [CS-11](03-creation-studio/CS-11-collaboration-rights-licensing.md) — Collaboration rights & licensing agreement *(inferred)*
+- [CS-12](03-creation-studio/CS-12-projects-dashboard.md) — Projects dashboard "Mes projets" *(mixed)*
+- [CS-13](03-creation-studio/CS-13-modify-illustration.md) — Modify an illustration "Modifier une illustration" *(inferred)*
+- [CS-14](03-creation-studio/CS-14-oeuvre-completion-status.md) — Œuvre completion status "En cours / Terminé" *(inferred)*
+- [CS-15](03-creation-studio/CS-15-comment-change-tracking-and-delete.md) — Comment change-tracking & delete *(inferred)*
+- [CS-16](03-creation-studio/CS-16-delete-project.md) — Delete a project "Supprimer le projet" *(inferred)*
+- [CS-17](03-creation-studio/CS-17-editor-zoom.md) — Zoom in the editor "Zoom dans l'éditeur" *(inferred)*
+- [CS-18](03-creation-studio/CS-18-scenario-version-comparison.md) — Scenario version comparison "Comparer les versions" *(inferred)*
+- [CS-19](03-creation-studio/CS-19-version-merge-validation.md) — Version merge validation "Fusion des versions" *(inferred)*
+- [CS-20](03-creation-studio/CS-20-scenario-handoff-pin.md) — Scenario handoff pin "Passation du scénario" *(inferred)*
+- [CS-21](03-creation-studio/CS-21-background-compaction.md) — Background compaction "Enregistrement continu" *(inferred)*
+- [CS-22](03-creation-studio/CS-22-durable-comment-anchors.md) — Durable comment anchors "Ancres persistantes" *(inferred)*
+- [CS-23](03-creation-studio/CS-23-stable-case-references.md) — Stable case references "Références de case stables" *(inferred)*
+- [CS-24](03-creation-studio/CS-24-correction-verification-loop.md) — Correction verification loop "Vérification des corrections" *(inferred)*
+- [CS-25](03-creation-studio/CS-25-new-version-triage.md) — New-version triage "Passage en revue des corrections" *(inferred)*
+- [CS-26](03-creation-studio/CS-26-gate-valide-stage.md) — Gate the VALIDÉ stage "Verrou de la colonne VALIDÉ" *(inferred)*
 
 ### [04 · Publishing & Engagement](04-publishing-engagement/_epic.md) — `PUB`
 Publish chapters, comments, reviews, follow, share, report, contests, news.
@@ -87,7 +130,7 @@ Publish chapters, comments, reviews, follow, share, report, contests, news.
 - [PUB-5](04-publishing-engagement/PUB-5-share.md) — Share
 - [PUB-6](04-publishing-engagement/PUB-6-report-content.md) — Report content "Signaler"
 - [PUB-7](04-publishing-engagement/PUB-7-contest-participation.md) — Contest participation *(partly inferred)*
-- [PUB-8](04-publishing-engagement/PUB-8-news-feed-and-article.md) — News feed & article *(inferred)*
+- [PUB-8](04-publishing-engagement/PUB-8-news-feed-and-article.md) — News feed & article
 
 ### [05 · Publisher Space](05-publisher-space/_epic.md) — `PE`
 Editor talent-scouting space: radar, shortlist, contracts, trends, contests, editorial board.
@@ -96,7 +139,7 @@ Editor talent-scouting space: radar, shortlist, contracts, trends, contests, edi
 - [PE-3](05-publisher-space/PE-3-shortlist-talents.md) — Shortlist talents
 - [PE-4](05-publisher-space/PE-4-propose-a-contract.md) — Propose a contract
 - [PE-5](05-publisher-space/PE-5-trends.md) — Trends "Tendances" *(inferred)*
-- [PE-6](05-publisher-space/PE-6-branded-contests.md) — Branded contests "Lancer un concours" *(inferred)*
+- [PE-6](05-publisher-space/PE-6-branded-contests.md) — Contests "Lancer un concours" (branded + platform) *(inferred)*
 - [PE-7](05-publisher-space/PE-7-editorial-board.md) — Editorial board "Rédaction" *(inferred)*
 
 ### [06 · Monetization & Revenue](06-monetization-revenue/_epic.md) — `MR`
@@ -107,6 +150,7 @@ Support tiers, funding goals, donations, subscriptions, revenue dashboard, payou
 - [MR-4](06-monetization-revenue/MR-4-subscriptions-management.md) — Subscriptions management
 - [MR-5](06-monetization-revenue/MR-5-revenue-dashboard.md) — Revenue dashboard "Revenus"
 - [MR-6](06-monetization-revenue/MR-6-payouts.md) — Payouts "Versements"
+- [MR-7](06-monetization-revenue/MR-7-refunds-receipts.md) — Refunds & receipts "Reçus & remboursements" *(inferred)*
 
 ### [07 · Admin & Moderation](07-admin-moderation/_epic.md) — `AD`
 Admin console: reports, editor verification, content/comment moderation, users, stats, articles, contests.
@@ -117,8 +161,13 @@ Admin console: reports, editor verification, content/comment moderation, users, 
 - [AD-5](07-admin-moderation/AD-5-comment-review-moderation.md) — Comment & review moderation
 - [AD-6](07-admin-moderation/AD-6-user-management-ban.md) — User management & ban
 - [AD-7](07-admin-moderation/AD-7-platform-stats.md) — Platform stats *(inferred)*
-- [AD-8](07-admin-moderation/AD-8-article-news-management.md) — Article / news management *(inferred)*
+- [AD-8](07-admin-moderation/AD-8-article-news-management.md) — Article / news management (rédaction editor)
 - [AD-9](07-admin-moderation/AD-9-contest-administration.md) — Contest administration *(inferred)*
+- [AD-10](07-admin-moderation/AD-10-user-action-log.md) — User action log "Journal d'activité" *(inferred)*
+- [AD-11](07-admin-moderation/AD-11-message-oversight.md) — Message oversight (private messages, project chats & the "Le Comptoir" salon) *(inferred)*
+- [AD-12](07-admin-moderation/AD-12-financial-administration.md) — Financial administration "Finances" *(inferred)*
+- [AD-13](07-admin-moderation/AD-13-sanctions-appeals.md) — Graduated sanctions & appeals *(inferred)*
+- [AD-14](07-admin-moderation/AD-14-support-ticket-triage.md) — Support ticket triage "Assistance" *(inferred)*
 
 ## Dependency spine
 Most stories depend on **F-1** (account) and **F-2** (roles). Creation depends on **CS-1** (project

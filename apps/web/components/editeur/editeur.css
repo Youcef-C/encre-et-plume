@@ -1,0 +1,500 @@
+/* Studio 2B « Étape 3 · Éditeur » — the editor below the Studio tab row. Mobile-first: one column
+   (rail strip, canvas, comments); ≥900 canvas + comments side by side; ≥1180 the redesign's three
+   columns with sticky side panels. The window scrolls (no inner frame): the document bar + toolbar
+   stick under the Studio bar (52px), the planche bar sticks to the bottom. */
+.ep-ed {
+  /* The editor's COLUMN breakpoints (900 / 1180) are container queries on this box (owner 2026-12-14):
+     in the Studio's Scénario tab the chapter list takes width on the left, so the space — not the
+     window — decides how many columns fit. Same result on the full-screen editor route. */
+  container: ep-editor / inline-size;
+  /* The case canvas is a step darker than the page in both themes (redesign --canvas). Not a shared
+     token yet, so it lives here with its two values. */
+  --ed-canvas: #d7d7d6;
+  --ed-top: calc(52px + var(--ep-ed-sticky-h, 90px));
+  --ep-ed-bar-h: 0px;
+  /* The side panels' height: the viewport under the sticky chrome and above the planche bar, minus the
+     Studio tab row (46px) that sits above the editor until the page scrolls — so the composer is never
+     under the bar on first paint (after a scroll it simply floats 46px higher). */
+  --ed-panel-h: calc(100dvh - var(--ed-top) - var(--ep-ed-bar-h) - 46px);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  background: var(--paper);
+  color: var(--ink);
+}
+.ep-ed--bar { --ep-ed-bar-h: 56px; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme='system'] .ep-ed { --ed-canvas: #141416; }
+}
+
+/* ── Document bar + formatting row ─────────────────────────────────────────────────────────────── */
+.ep-ed-sticky { background: var(--surface); z-index: 20; }
+@media (min-width: 769px) {
+  .ep-ed-sticky { position: sticky; top: 52px; }
+}
+.ep-ed-subbar,
+.ep-ed-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ep-ed-subbar { min-height: 46px; gap: 8px; background: var(--surface); }
+.ep-ed-toolbar { min-height: 44px; gap: 7px; background: var(--surface2); }
+@media (min-width: 769px) {
+  .ep-ed-subbar, .ep-ed-toolbar { padding: 6px 22px; }
+}
+.ep-ed-switch { display: flex; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; flex: 0 0 auto; }
+.ep-ed-switch-item {
+  display: flex;
+  align-items: center;
+  padding: 7px 13px;
+  color: var(--muted);
+  white-space: nowrap;
+  text-decoration: none;
+}
+a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
+.ep-ed-switch-item[aria-current='page'] { background: var(--ink); color: var(--paper); }
+.ep-ed-switch-item[aria-disabled='true'] { opacity: 0.5; cursor: not-allowed; }
+.ep-ed-version { flex: 0 1 auto; min-width: 0; max-width: 260px; }
+.ep-ed .ep-select { min-height: 32px; }
+.ep-ed-count { font-weight: 500; color: var(--muted2); white-space: nowrap; }
+.ep-ed-save { padding: 7px 13px; font-size: 12px; white-space: nowrap; }
+.ep-ed-more { font-size: 14px; line-height: 1; padding: 6px 11px; }
+.ep-ed-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 500;
+  color: var(--muted2);
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-ed-status-text { overflow: hidden; text-overflow: ellipsis; }
+.ep-ed-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: 0 0 auto; }
+.ep-ed-status[data-offline] { color: var(--red-text); font-weight: 700; }
+.ep-ed-status[data-offline] .ep-ed-status-dot { background: var(--red); }
+.ep-ed-presence { display: inline-flex; align-items: center; }
+.ep-ed-avatar { width: 24px; height: 24px; border-radius: 50%; border: 2px solid; object-fit: cover; display: block; }
+/* Halftone placeholder avatar — the same light dot screen in both themes. */
+.ep-ed-dot-avatar {
+  background: color-mix(in srgb, var(--thumb) 82%, var(--on-thumb)) radial-gradient(var(--on-thumb) 1.3px, transparent 1.4px) 0 0 / 5px 5px;
+}
+
+.ep-ed-group { display: flex; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); overflow: hidden; flex: 0 0 auto; }
+.ep-ed-seg,
+.ep-ed-tool {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+.ep-ed-seg { padding: 6px 10px; min-width: 32px; border: 0; background: transparent; }
+.ep-ed-seg + .ep-ed-seg { border-left: 1px solid var(--line); }
+.ep-ed-seg[aria-pressed='true'] { background: var(--ink); color: var(--paper); }
+.ep-ed-tool { padding: 6px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.ep-ed-tool:hover:not(:disabled),
+.ep-ed-seg:hover:not(:disabled):not([aria-pressed='true']) { background: var(--paper); }
+.ep-ed-seg:disabled,
+.ep-ed-tool:disabled { color: var(--muted2); cursor: not-allowed; }
+.ep-ed-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; flex: 0 0 auto; }
+.ep-ed-menu-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 13px;
+  min-height: 38px;
+  border: 0;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* ── Body: rail · canvas · comments ───────────────────────────────────────────────────────────── */
+.ep-ed-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: 'left' 'canvas' 'right';
+}
+/* The side columns are resizable (Resizable.tsx → --ed-left / --ed-right). Each track is
+   minmax(its min, the chosen size) and the canvas keeps a 560px floor (the 460px sheet + its padding):
+   when the window is too narrow for a wide saved size, the side columns give way, never the canvas. */
+@container ep-editor (min-width: 900px) {
+  .ep-ed-body {
+    grid-template-columns: minmax(560px, 1fr) minmax(200px, var(--ed-right, 262px));
+    grid-template-areas: 'left left' 'canvas right';
+    min-height: var(--ed-panel-h);
+  }
+}
+@container ep-editor (min-width: 1180px) {
+  .ep-ed-body {
+    grid-template-columns: minmax(130px, var(--ed-left, 150px)) minmax(560px, 1fr) minmax(200px, var(--ed-right, 262px));
+    grid-template-areas: 'left canvas right';
+  }
+}
+
+.ep-ed-eyebrow { font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted2); font-weight: 700; }
+
+/* Rail — a wrapping strip on top until 1180, then the redesign's 150px column. */
+.ep-ed-left { grid-area: left; position: relative; background: var(--rail); border-bottom: 1px solid var(--line); min-width: 0; }
+/* The side columns' drag handles exist only where the column really sits beside the canvas — decided by
+   the editor's own width (container), not the window: in the Studio the chapter list takes room. */
+.ep-ed-left > .ep-splitter,
+.ep-ed-right > .ep-splitter { display: none; }
+@container ep-editor (min-width: 1180px) { .ep-ed-left > .ep-splitter { display: block; } }
+@container ep-editor (min-width: 900px) { .ep-ed-right > .ep-splitter { display: block; } }
+.ep-ed-left .ep-ed-sidepanel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 0; padding: 10px 0; }
+.ep-ed-left-note { padding: 0 16px; font-size: 12px; color: var(--muted); line-height: 1.45; margin: 0; }
+.ep-ed-prose-btn {
+  display: block;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 7px 10px;
+  text-decoration: none;
+}
+.ep-ed-prose-btn:hover { border-color: var(--ink); }
+.ep-ed-left-sep { padding: 0 16px; }
+.ep-ed-mini { display: flex; gap: 5px; padding: 0 16px; overflow-x: auto; max-width: 100%; }
+.ep-ed-mini-item {
+  flex: 0 0 auto;
+  width: 34px;
+  aspect-ratio: 3 / 4;
+  background: var(--surface);
+  font-size: 10px;
+  color: var(--muted2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.ep-ed-mini-item:hover { color: var(--ink); outline: 1px solid var(--line); }
+.ep-ed-mini-item[aria-current='page'] { background: var(--red); color: #fff; font-weight: 700; }
+.ep-ed-back { padding: 0 16px; font-size: 12px; font-weight: 700; color: var(--muted); text-decoration: none; white-space: nowrap; }
+.ep-ed-back:hover { color: var(--ink); }
+@container ep-editor (min-width: 1180px) {
+  .ep-ed-left { border-bottom: 0; border-right: 1px solid var(--line); }
+  .ep-ed-left .ep-ed-sidepanel {
+    position: sticky;
+    top: var(--ed-top);
+    height: var(--ed-panel-h);
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0;
+    padding: 16px 0;
+  }
+  .ep-ed-left-note { padding: 0 16px 12px; }
+  .ep-ed-left-sep { border-top: 1px solid var(--line); padding: 14px 16px 10px; }
+  .ep-ed-mini { display: grid; grid-template-columns: repeat(3, 1fr); overflow: visible; }
+  .ep-ed-mini-item { width: auto; }
+  .ep-ed-back { padding: 14px 16px 0; white-space: normal; } /* wraps when the rail is dragged narrow */
+}
+
+/* Canvas */
+.ep-ed-canvas {
+  grid-area: canvas;
+  min-width: 0;
+  background: var(--ed-canvas);
+  padding: 20px 12px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.ep-ed-sheet { width: 100%; max-width: 460px; }
+.ep-ed--chapter .ep-ed-sheet { max-width: 720px; }
+.ep-ed-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border-left: 3px solid var(--red);
+  padding: 8px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 14px;
+}
+.ep-ed-note-btn { padding: 5px 10px; font-size: 12px; min-height: 30px; }
+.ep-ed-empty { font-size: 12px; color: var(--muted); font-style: italic; margin: 0; }
+
+.ep-ed .ep-planche-canvas .ProseMirror { outline: none; }
+.ep-ed .ep-planche-canvas .ProseMirror h3 { color: inherit; }
+.ep-ed .ep-planche-canvas .ProseMirror .is-empty::before { color: var(--muted2); opacity: 1; font-style: italic; }
+/* A collaborator's name tag sits right of their caret, like the redesign's « Nadia » pill. */
+.ep-ed .ep-planche-canvas .collaboration-carets__label { top: -1px; left: 4px; border-radius: 4px; padding: 1px 5px; line-height: 1.3; }
+
+/* Cases mode — each case is a white card with its « CASE N » label (ink, red when a correction is open). */
+.ep-ed--cases .ep-planche-canvas .ep-case-block,
+.ep-ed--cases .ep-version-sheet .ep-case-block {
+  position: relative;
+  min-height: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  background: var(--thumb);
+  color: var(--on-thumb);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+.ep-ed--cases .ep-planche-canvas .ep-case-content { padding: 36px 24px 20px; }
+.ep-ed--cases .ep-version-sheet .ep-case-block { padding: 36px 24px 20px; }
+.ep-ed--cases .ep-planche-canvas .ep-case-content::before,
+.ep-ed--cases .ep-version-sheet .ep-case-block::before {
+  display: block;
+  content: 'CASE ' attr(data-case-no);
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--on-thumb);
+  color: var(--thumb);
+  font-family: var(--font-display);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  line-height: 1.4;
+  padding: 3px 9px;
+  pointer-events: none;
+  user-select: none;
+}
+/* « 1 CORRECTION » — the content comes from the editor's per-case style element. */
+.ep-ed--cases .ep-planche-canvas .ep-case-block::after {
+  position: absolute;
+  top: 0;
+  right: 0;
+  background: var(--red);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.4;
+  padding: 3px 8px;
+  pointer-events: none;
+}
+/* A case is a short card: no A4 page breaks inside it (the paginated sheet is the chapter mode). */
+.ep-ed--cases .ep-planche-canvas .ep-page-spacer { display: none; }
+.ep-ed--cases .ep-planche-canvas .ep-case-dialogue,
+.ep-ed--cases .ep-version-sheet .ep-case-dialogue { margin-top: 10px; }
+.ep-ed--cases .ep-planche-canvas .ep-case-description > :first-child:not(.is-empty)::before,
+.ep-ed--cases .ep-version-sheet .ep-case-description > :first-child::before {
+  display: inline;
+  float: none;
+  content: 'Description, ';
+  font-style: italic;
+  color: var(--muted2);
+}
+.ep-ed--cases .ep-planche-canvas .ep-case-description > .is-empty:first-child::before { display: block; }
+/* An untouched case reads faded until the caret enters it. */
+.ep-ed--cases .ep-planche-canvas .ep-case-block:not(:focus-within):not(:has(p:not(.is-empty), li, h1, h2, h3, blockquote)) { opacity: 0.65; }
+/* Item 19 — « Supprimer la case », revealed on hover / keyboard focus. */
+.ep-ed--cases .ep-planche-canvas .ep-case-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted2);
+  cursor: pointer;
+  opacity: 0;
+  z-index: 1;
+}
+.ep-ed--cases .ep-planche-canvas .ep-case-block:hover .ep-case-remove,
+.ep-ed--cases .ep-planche-canvas .ep-case-remove:focus-visible { opacity: 1; }
+.ep-ed--cases .ep-planche-canvas .ep-case-remove:hover { color: var(--red-text); }
+@media (hover: none) {
+  .ep-ed--cases .ep-planche-canvas .ep-case-remove { opacity: 1; }
+}
+
+/* Chapter mode — one continuous sheet of prose (A4 pagination from the shared editor CSS). */
+.ep-ed--chapter .ep-planche-canvas .ep-case-block,
+.ep-ed--chapter .ep-version-sheet .ep-case-block { background: var(--thumb); color: var(--on-thumb); font-size: 14px; line-height: 1.7; }
+.ep-ed--chapter .ep-planche-canvas .ep-case-content { padding: 40px 48px; }
+.ep-ed--chapter .ep-planche-canvas .ep-case-dialogue { margin-top: 0; }
+.ep-ed--chapter .ep-planche-canvas .ep-case-description > .is-empty:first-child::before { display: block; }
+
+/* Comments panel */
+.ep-ed-right { grid-area: right; position: relative; background: var(--rail); border-top: 1px solid var(--line); min-width: 0; }
+.ep-ed-right .ep-ed-sidepanel { display: flex; flex-direction: column; }
+@container ep-editor (min-width: 900px) {
+  .ep-ed-right { border-top: 0; border-left: 1px solid var(--line); }
+  .ep-ed-right .ep-ed-sidepanel {
+    position: sticky;
+    top: var(--ed-top);
+    height: var(--ed-panel-h);
+  }
+}
+.ep-ed-right-head { padding: 10px 18px; min-height: 44px; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.ep-ed-badge { background: var(--red); color: #fff; font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; }
+.ep-ed-typing { padding: 10px 18px 0; display: flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 700; }
+.ep-ed .ep-ed-cards { padding: 14px 18px; display: flex; flex-direction: column; gap: 13px; font-size: 12px; line-height: 1.5; }
+.ep-ed-card { background: var(--surface); padding: 12px; border-left: 3px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
+.ep-ed-card[data-open] { border-left-color: var(--red); }
+.ep-ed-card[data-resolved] { opacity: 0.72; }
+.ep-ed-card-head { display: flex; align-items: center; gap: 7px; }
+.ep-ed-card-head .ep-ed-dot-avatar { width: 20px; height: 20px; border-radius: 50%; flex: 0 0 auto; }
+.ep-ed-card-head b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-ed-card-meta { color: var(--muted2); font-size: 11px; white-space: nowrap; }
+.ep-ed-card-row { display: flex; align-items: center; gap: 6px; padding-top: 3px; flex-wrap: wrap; }
+.ep-ed-tag { font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; background: var(--red-soft); color: var(--red-text); padding: 2px 7px; border-radius: 4px; }
+/* Filled chips: every part keeps the chip's own text colour, weight alone separates them. */
+.ep-ed-tag .ep-parts > *,
+.ep-ed-bar-chip .ep-parts > * { color: inherit; }
+.ep-ed-card-actions { display: flex; gap: 6px; padding-top: 4px; }
+.ep-ed-card-btn { flex: 1; padding: 6px 8px; font-size: 11px; min-height: 30px; }
+.ep-ed-resolved { font-size: 11px; color: var(--green); font-weight: 700; }
+.ep-ed-quote { border-left: 3px solid var(--line); padding-left: 7px; color: var(--muted); font-style: italic; }
+.ep-ed-clamp { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ep-ed-changed { font-style: normal; font-weight: 700; font-size: 10px; margin-inline-start: 0.3em; }
+.ep-ed-link-btn { background: none; border: 0; padding: 0; font: inherit; font-size: 11px; font-weight: 700; font-style: normal; color: var(--red-text); cursor: pointer; text-decoration: underline; }
+.ep-ed-icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border: 0; background: none; color: var(--muted); cursor: pointer; border-radius: 4px; }
+.ep-ed-icon-btn:hover { color: var(--red-text); }
+.ep-ed .ep-ed-composer { position: relative; margin: 0; padding: 14px 18px; border-top: 1px solid var(--line); background: var(--rail); display: flex; flex-direction: column; gap: 9px; }
+/* ≥900 the panel is one fixed-height column: the bar on the composer's top edge trades height between
+   the comment list and the writing area (--ed-composer = the textarea's height). */
+@container ep-editor (min-width: 900px) {
+  /* 40dvh: a tall saved size never buries the list on a short window. */
+  .ep-ed-right .ep-ed-composer .ep-ed-textarea { height: min(var(--ed-composer, 56px), 40dvh); resize: none; }
+}
+.ep-ed-textarea {
+  width: 100%;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 9px 11px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--ink);
+  resize: vertical;
+}
+.ep-ed-textarea::placeholder { color: var(--muted2); }
+.ep-ed-error { color: var(--red-text); font-size: 11px; font-weight: 700; }
+
+/* ── The dark planche bar (both themes) ───────────────────────────────────────────────────────── */
+.ep-ed-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 15;
+  min-height: 56px;
+  background: var(--bar);
+  color: var(--bar-text);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 8px 12px;
+  --red-text: var(--red-on-bar);
+  --muted2: var(--bar-muted);
+  --parts-lead: var(--bar-text);
+}
+@media (min-width: 769px) {
+  .ep-ed-bar { padding: 8px 22px; }
+}
+.ep-ed-bar-title { font-family: var(--font-display); font-size: 12px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--bar-muted); white-space: nowrap; }
+.ep-ed-bar-chip {
+  font-size: 12px;
+  font-weight: 700;
+  background: color-mix(in srgb, var(--bar-text) 10%, var(--bar));
+  color: color-mix(in srgb, var(--bar-text) 80%, var(--bar));
+  padding: 4px 10px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.ep-ed-bar-muted { font-size: 12px; color: var(--bar-muted); white-space: nowrap; }
+.ep-ed-bar-muted b { color: var(--bar-text); }
+.ep-ed-bar-ghost {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--bar-text);
+  padding: 8px 13px;
+  border: 1px solid color-mix(in srgb, var(--bar-text) 25%, var(--bar));
+  border-radius: 4px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.ep-ed-bar-ghost:hover { border-color: var(--bar-text); }
+.ep-ed-bar-cta { padding: 9px 17px; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+
+.ep-ed-toasts {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  max-width: calc(100vw - 32px);
+}
+.ep-ed-toast { background: var(--bar); color: var(--bar-text); border-radius: 4px; padding: 10px 18px; font-size: 13px; font-weight: 700; text-align: center; --red-text: var(--red-on-bar); --muted2: var(--bar-muted); }
+
+/* Phones: everything flows (no sticky chrome eating the screen), tap targets ≥ 44px. */
+@media (max-width: 768px) {
+  .ep-ed-bar { position: static; }
+  .ep-ed-seg,
+  .ep-ed-tool,
+  .ep-ed-switch-item,
+  .ep-ed-save,
+  .ep-ed-card-btn,
+  .ep-ed-bar-cta,
+  .ep-ed-bar-ghost,
+  .ep-ed-icon-btn,
+  .ep-ed-prose-btn,
+  .ep-ed .ep-select,
+  .ep-ed-back { min-height: 44px; }
+  .ep-ed-prose-btn { display: flex; align-items: center; justify-content: center; }
+  .ep-ed-link-btn { display: inline-flex; align-items: center; min-height: 44px; }
+  .ep-ed--cases .ep-planche-canvas .ep-case-remove { width: 44px; height: 44px; right: 0; bottom: 0; }
+  .ep-ed-seg { min-width: 44px; }
+  .ep-ed-icon-btn { width: 44px; }
+  .ep-ed-back { display: inline-flex; align-items: center; }
+  .ep-ed-mini-item { width: 40px; }
+  .ep-ed--chapter .ep-planche-canvas .ep-case-content { padding: 24px 18px; }
+  .ep-ed--cases .ep-planche-canvas .ep-case-content { padding: 34px 16px 18px; }
+}
+
+/* Planche switch double-buffer (EditorClient): the next planche's editor builds here, invisible and
+   inert, then moves into place once drawn. */
+.ep-ed-buffer {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* CS-17 zoom: the controls sit in the document bar; the canvas scrolls sideways inside itself. */
+.ep-ed-zoom { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.ep-ed-zoom .ep-btn-compact { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 769px) {
+  .ep-ed-zoom .ep-btn-compact { min-width: 32px; min-height: 32px; }
+}
+.ep-ed-zoom-level { min-width: 56px; font-variant-numeric: tabular-nums; }
+.ep-ed-canvas { overflow-x: auto; align-items: safe center; }

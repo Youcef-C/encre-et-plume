@@ -1,0 +1,83 @@
+/* Redesign P16 « Créer un projet » / P18 « Publier une illustration » — the wizard page.
+   Mobile-first: one column (card, then the aside below); from 1024px the 266px aside sits beside the
+   card as drawn. Two-up field rows split at 640px. */
+
+.np-page {
+  padding: 0 14px 24px;
+}
+@media (min-width: 768px) {
+  .np-page {
+    padding: 0 24px 24px;
+  }
+}
+
+.np-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  align-items: stretch;
+}
+.np-aside {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+/* Tablet: the two aside cards sit side by side under the form. */
+@media (min-width: 640px) and (max-width: 1023px) {
+  .np-aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+}
+@media (min-width: 1024px) {
+  .np-layout {
+    flex-direction: row;
+    align-items: flex-start;
+  }
+  .np-aside {
+    width: 266px;
+    flex-shrink: 0;
+  }
+}
+
+.np-steps {
+  padding: 14px 14px;
+}
+@media (min-width: 768px) {
+  .np-steps {
+    padding: 16px 24px;
+  }
+}
+
+.np-pair {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+@media (min-width: 640px) {
+  .np-pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* The drawn 14px gap between the three type cards (columns come from .ep-type-cards). */
+.np-type-cards {
+  gap: 14px;
+}
+
+/* Tap targets ≥ 44px on touch widths (chips, steppers, radios, step buttons). */
+@media (max-width: 767px) {
+  .np-tap {
+    min-height: 44px;
+  }
+  .np-steps b {
+    font-size: 12px;
+  }
+}
+@media (max-width: 420px) {
+  /* Split rows: the member line takes the full width, the stepper drops beneath it. */
+  .np-split-row {
+    flex-wrap: wrap;
+  }
+}

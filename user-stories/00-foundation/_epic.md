@@ -18,6 +18,25 @@
 - F-5 — Notifications & unread badges
 - F-6 — Light/Dark theme
 - F-7 — Global search
+- F-8 — Background job queue & reliable processing *(technical / infra)*
+- F-9 — Observability: metrics, error tracking & alerts *(technical / infra)*
+- F-10 — Media storage, uploads & delivery (object storage + CDN) *(technical / infra)*
+- F-11 — Email verification
+- F-12 — Password reset "Mot de passe oublié"
+- F-13 — Legal consent & pages (CGU, confidentialité, cookies)
+- F-14 — RGPD: account deletion & data export
+- F-15 — Notification & e-mail preferences
+- F-16 — Transactional e-mail catalog & delivery *(technical / infra)*
+- F-17 — Onboarding flow (first run)
+- F-18 — Account security (credentials, sessions, 2FA — 2FA strictly opt-in)
+- F-19 — Application settings "Paramètres" (structured settings page hosting Apparence / Notifications / Cookies / Sécurité incl. optional 2FA / Mes données)
+- F-20 — Genre vocabulary & tag picker (shared genres.json base; fixes free-text tag inputs)
+- F-21 — Support & contact (aide page, contact/support form, bug report → staff via queue+email)
+- F-22 — Clickable genre tags & freetext illustration hashtags
+- F-23 — Mesure d'audience sans cookie (événements, agrégats, conversion)
+- F-24 — SEO : indexabilité et Search Console
+- F-25 — Ramasse-miettes : purge des données périmées *(defect)*
+- F-26 — Une seule fabrique de clients Redis *(technical / prevention)*
 
 ## Key cross-epic dependencies
 - [[AD-3]] — Editor verification gates the `editor` role surfaced in F-2/F-3.

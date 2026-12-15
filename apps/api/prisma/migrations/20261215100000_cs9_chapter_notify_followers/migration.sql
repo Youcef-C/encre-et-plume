@@ -1,0 +1,1 @@
+ALTER TABLE "Chapter" ADD COLUMN "notifyFollowers" BOOLEAN NOT NULL DEFAULT false;
