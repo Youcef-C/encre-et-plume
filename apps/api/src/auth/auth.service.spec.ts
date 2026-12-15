@@ -482,6 +482,20 @@ describe('AuthService', () => {
   });
 
   describe('login', () => {
+    it('an unknown address costs a bcrypt compare like a wrong password (no timing gap), and is still a 401', async () => {
+      const bcrypt = require('bcryptjs') as typeof import('bcryptjs');
+      const compare = jest.spyOn(bcrypt, 'compare');
+      try {
+        prisma.account.findUnique.mockResolvedValue(null); // neither the exact address…
+        taken.mockResolvedValue([]); // …nor its normal form
+        await expect(service.login({ email: 'nobody@test.com', password: 'password123' })).rejects.toBeInstanceOf(UnauthorizedException);
+        expect(compare).toHaveBeenCalledTimes(1);
+        expect(compare).toHaveBeenCalledWith('password123', expect.stringMatching(/^\$2[aby]\$10\$/)); // the same cost as real hashes
+      } finally {
+        compare.mockRestore();
+      }
+    });
+
     it('returns { account, token } on valid credentials', async () => {
       // pre-hash a known password
       const bcrypt = await import('bcryptjs');

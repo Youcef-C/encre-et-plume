@@ -28,6 +28,8 @@ import { activeSanction } from '../accounts/sanction';
 import { accountByEmail, emailUnavailable } from '../accounts/email-denylist';
 
 const BCRYPT_ROUNDS = 10;
+/** A fixed hash of a random, discarded password, at BCRYPT_ROUNDS: login compares against it when no account matches. */
+const DUMMY_PASSWORD_HASH = '$2a$10$PZWbAx7zyQeUQTUNnUrCpuHRuesvFTwZh4hHfY/EZShv06lNQS.2W';
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
 // check-then-insert has a TOCTOU window, so P2002 must be handled, not 500.
 const SLUG_CREATE_RETRIES = 3;
@@ -192,8 +194,8 @@ export class AuthService {
   async login(dto: LoginDto): Promise<{ account: AccountSummary; token: string } | TwoFactorRequiredResponse> {
     // Fix round 2: the exact address, else the one account holding its normal form (sign-up refuses variants: no lockout).
     const account = await accountByEmail(this.prisma, dto.email, (where) => this.prisma.account.findUnique({ where }));
-    const valid =
-      account !== null && (await bcrypt.compare(dto.password, account.passwordHash));
+    // An unknown address costs the same bcrypt compare as a wrong password (no timing gap between the two).
+    const valid = (await bcrypt.compare(dto.password, account?.passwordHash ?? DUMMY_PASSWORD_HASH)) && account !== null;
 
     if (!valid || !account) {
       throw new UnauthorizedException({

@@ -322,6 +322,22 @@ describe('Auth API (e2e)', () => {
         .expect(429);
     });
 
+    it('AD-6 fix: the per-email buckets are keyed by the normal form, so case and Gmail variants share one', async () => {
+      (authService.login as jest.Mock).mockResolvedValue({ account: MOCK_ACCOUNT, token: 'signed-jwt' });
+      redisMock.incrOrThrow.mockClear();
+      const keys = () => redisMock.incrOrThrow.mock.calls.map(([k]) => k);
+      for (const email of ['Jean.Dupont+promo@GoogleMail.com', 'jeandupont@gmail.com']) {
+        await request(app.getHttpServer()).post('/auth/login').send({ email, password: 'password123' }).expect(200);
+        await request(app.getHttpServer()).post('/auth/verify-email/request').send({ email }).expect(200);
+        await request(app.getHttpServer()).post('/auth/password-reset/request').send({ email }).expect(200);
+      }
+      const perEmail = keys().filter((k) => /^rl:(login|verify-req-email|pwreset-req-email):/.test(k));
+      expect(perEmail).toHaveLength(6);
+      expect(new Set(perEmail.map((k) => k.replace(/^rl:login:.*:/, 'rl:login:')))).toEqual(
+        new Set(['rl:login:jeandupont@gmail.com', 'rl:verify-req-email:jeandupont@gmail.com', 'rl:pwreset-req-email:jeandupont@gmail.com']),
+      );
+    });
+
     it('M3: 429 when Redis errors (fail closed — never silently disables throttling)', async () => {
       redisMock.incrOrThrow.mockRejectedValue(new Error('ECONNREFUSED'));
 
