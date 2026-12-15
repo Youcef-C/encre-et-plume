@@ -2017,6 +2017,12 @@ main()
   .then(() => seedRights().catch((err) => console.warn('[seed] rights failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
   .then(() => seedActionLog().catch((err) => console.warn('[seed] action log failed (non-fatal):', err.message)))
+  // PUB-1: every seeded chapter online carries its first-publication marker and go-live time, like the migration's backfill.
+  .then(() =>
+    prisma.$executeRaw`UPDATE "Chapter" SET "firstPublishedAt" = COALESCE("announcedAt", "publishAt"), "onlineAt" = COALESCE("onlineAt", "announcedAt", "publishAt") WHERE "status" = 'published' AND "firstPublishedAt" IS NULL`.catch((err) =>
+      console.warn('[seed] chapter publication markers failed (non-fatal):', err.message),
+    ),
+  )
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;
