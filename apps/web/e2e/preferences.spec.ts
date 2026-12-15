@@ -2,7 +2,7 @@
  * F-15 — Notification & e-mail preferences — Playwright e2e suite
  *
  * Covers:
- *   FE-1  /parametres renders 5-category matrix with French group labels
+ *   FE-1  /parametres renders the category matrix (F-16 added « Nouveaux chapitres » and the e-mail-only digest) with French group labels
  *   FE-2  Mandatory rows ("Compte & sécurité", "Modération") show "Toujours envoyé", no switch
  *   FE-3  Toggle non-mandatory in-app switch → "Préférences enregistrées." toast; reload → persists
  *   FE-4  /desabonnement?token=… → success: "Vous ne recevrez plus ces e-mails." + link to /parametres
@@ -19,7 +19,6 @@
  */
 
 import { test, expect, type Page, type APIRequestContext } from '@playwright/test';
-import { createHmac } from 'node:crypto';
 import { execFileSync, execSync } from 'child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve, dirname, join } from 'node:path';
@@ -58,15 +57,14 @@ const CREATE_NOTIF_SCRIPT = join(__dirname, '../../api/prisma/e2e-create-notific
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
-/** Mint a signed unsubscribe token (mirrors preferences.service.ts buildUnsubscribeTokenAt). */
-function mintUnsubscribeToken(accountId: string, type: string, expOffset = 90 * 24 * 3600): string {
-  const secret = process.env['JWT_SECRET'] ?? process.env['UNSUBSCRIBE_SECRET'] ?? 'dev-secret-change-in-prod';
-  const exp = Math.floor(Date.now() / 1000) + expOffset;
-  const sig = createHmac('sha256', secret)
-    .update(`${accountId}.${type}.${exp}`)
-    .digest('base64url');
-  const b64Id = Buffer.from(accountId).toString('base64url');
-  return `${b64Id}.${type}.${exp}.${sig}`;
+/**
+ * The unsubscribe token an e-mail to this address would carry (F-16: opaque, it no longer contains the account id),
+ * read through the non-production seam GET /unsubscribe/dev-token (ENABLE_DEV_AUTH_SEAMS, like the verify token).
+ */
+async function unsubscribeToken(request: APIRequestContext, email: string, type: string): Promise<string> {
+  const res = await request.get(`${API}/unsubscribe/dev-token?email=${encodeURIComponent(email)}&type=${type}`);
+  if (!res.ok()) throw new Error(`dev unsubscribe token: ${res.status()}`);
+  return ((await res.json()) as { token: string }).token;
 }
 
 /**
@@ -174,9 +172,9 @@ async function signUpVerifyAndLoginApi(
   return { accountId: me.id };
 }
 
-// ── F15-E2E-1: Matrix renders with 5 categories, mandatory rows locked ────────
+// ── F15-E2E-1: Matrix renders every category, mandatory rows locked ───────────
 
-test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Toujours envoyé"', async ({ page }) => {
+test('F15-E2E-1: /parametres renders the category matrix; mandatory rows show "Toujours envoyé"', async ({ page }) => {
   const email = freshEmail();
   await signUpVerifyAndLogin(page, email, 'F15 Matrix');
 
@@ -189,15 +187,17 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
   const section = page.locator('details#notifications');
   await expect(section).toBeVisible({ timeout: 8_000 });
 
-  // 5 rows (role="group", named by the category) = 5 NOTIFICATION_TYPES
+  // One row (role="group", named by the category) per NOTIFICATION_TYPES entry
   const groups = section.getByRole('group');
-  await expect(groups).toHaveCount(5, { timeout: 8_000 });
+  await expect(groups).toHaveCount(7, { timeout: 8_000 });
 
-  // All 5 French category labels present
+  // Every French category label present
   const expectedLabels = [
     'Messages',
     'Demandes & candidatures',
+    'Nouveaux chapitres', // F-16
     'Soutiens & réactions',
+    "Résumé d'activité hebdomadaire", // F-16 (e-mail only)
     'Compte & sécurité',
     'Modération',
   ];
@@ -213,10 +213,12 @@ test('F15-E2E-1: /parametres renders 5-category matrix; mandatory rows show "Tou
   }
 
   // Non-mandatory rows: 2 switches each (Site = « Dans l'app » + E-mail)
-  for (const nonMandatory of ['Messages', 'Demandes & candidatures', 'Soutiens & réactions']) {
+  for (const nonMandatory of ['Messages', 'Demandes & candidatures', 'Nouveaux chapitres', 'Soutiens & réactions']) {
     const fieldset = section.getByRole('group', { name: nonMandatory });
     await expect(fieldset.getByRole('switch')).toHaveCount(2);
   }
+  // F-16: the weekly digest has no in-app side: the E-mail switch alone
+  await expect(section.getByRole('group', { name: "Résumé d'activité hebdomadaire" }).getByRole('switch')).toHaveCount(1);
 });
 
 // ── F15-E2E-2: Toggle → toast → reload → persists ────────────────────────────
@@ -305,10 +307,10 @@ test('F15-E2E-3: enforcement: disable reactions in-app → like NOT created; re-
 
 test('F15-E2E-4: unsubscribe valid token → "Vous ne recevrez plus ces e-mails." + pref off', async ({ page }) => {
   const email = freshEmail();
-  const { accountId } = await signUpVerifyAndLogin(page, email, 'F15 Unsub');
+  await signUpVerifyAndLogin(page, email, 'F15 Unsub');
 
-  // Mint a valid token for 'messages' email channel
-  const token = mintUnsubscribeToken(accountId, 'messages');
+  // A valid token for the 'messages' e-mail category
+  const token = await unsubscribeToken(page.request, email, 'messages');
 
   // Navigate to the unsubscribe landing page (public — no auth required)
   await page.goto(`/desabonnement?token=${encodeURIComponent(token)}`);

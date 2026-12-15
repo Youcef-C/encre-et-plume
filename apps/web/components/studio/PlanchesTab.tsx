@@ -4,15 +4,16 @@
 // of vignettes (stage colour underneath, doubles span two), the chapter rail on the left, the menus a
 // vignette opens on right-click, drag to reorder, and the « À toi » bar. Replaces the CS-2 kanban.
 import Parts from '../Parts';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { chapterPageNumbers, PAGE_STAGES, type PageStage, type WorkspacePage } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
-import { createPage, deletePage, updateChapter, updatePage, updatePageStage } from '../../lib/api';
+import { buildSrcSet, createPage, deletePage, updateChapter, updatePage, updatePageStage } from '../../lib/api';
 import { CaretDownIcon, PenIcon } from '../icons';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import ContextMenu, { MenuHead, MenuNote, MenuRow, type MenuPoint } from './ContextMenu';
+import DecoupageDialog from './DecoupageDialog';
 import { useStudioProject } from './StudioProject';
 import { daysUntil, memberRoles, relayStatus } from './relayStatus';
 import './planches.css';
@@ -39,6 +40,10 @@ const TODO_VERB: Record<PageStage, string> = {
 const pad = (n: number) => String(n).padStart(2, '0');
 const numLabel = (from: number, to: number) => (from === to ? pad(from) : `${pad(from)}–${pad(to)}`);
 const firstName = (name: string) => name.split(' ')[0] ?? name;
+// The tile's rendered width per grid breakpoint (8 / 4 / 3 columns, see planches.css): the browser picks
+// the 320w thumb or the 1280w web derivative from it. A double spans two columns.
+const ART_SIZES = '(max-width: 480px) 34vw, (max-width: 900px) 25vw, 13vw';
+const DOUBLE_ART_SIZES = '(max-width: 480px) 67vw, (max-width: 900px) 50vw, 26vw';
 
 /** The highest version among a planche's drawing files (« Nemu · v3 »). */
 export function drawingVersion(p: WorkspacePage): number {
@@ -102,7 +107,7 @@ function ChapterTitle({ title, canWrite, onRename }: { title: string | null; can
 }
 
 type Menu =
-  | { kind: 'page'; at: MenuPoint; page: WorkspacePage; view: 'root' | 'stage' | 'type' | 'main' }
+  | { kind: 'page'; at: MenuPoint; page: WorkspacePage; view: 'root' | 'stage' | 'type' | 'main' | 'move' }
   | { kind: 'add'; at: MenuPoint };
 
 export default function PlanchesTab() {
@@ -120,8 +125,20 @@ export default function PlanchesTab() {
   const [spotId, setSpotId] = useState<string | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<WorkspacePage | null>(null);
+  const [decoupage, setDecoupage] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // A private drawing's signed URLs live minutes (F-10); a lazy vignette scrolled into view later can
+  // find them expired. A failed image falls back to the hatch (never a blank tile), and the workspace is
+  // refetched for fresh signatures, at most once a minute. Keyed by URL: a new signature tries again.
+  const [failedArt, setFailedArt] = useState<ReadonlySet<string>>(() => new Set());
+  const artRetryAt = useRef(0);
+  const onArtError = (thumb: string) => {
+    setFailedArt((s) => new Set(s).add(thumb));
+    if (Date.now() - artRetryAt.current < 60_000) return;
+    artRetryAt.current = Date.now();
+    reload();
+  };
   // Owner 2026-12-13: the chapter rail is resizable (side by side from 901px; stacked below).
 
   const numbers = useMemo(() => chapterPageNumbers(chapterPages), [chapterPages]);
@@ -257,6 +274,7 @@ export default function PlanchesTab() {
                 const meta = STAGE_META[p.stage];
                 const holder = p.assignees[0] ?? null;
                 const v = drawingVersion(p);
+                const art = p.art && !failedArt.has(p.art.thumb) ? p.art : null;
                 const corrections = p.stage === 'corrections' || p.openCorrectionCount > 0;
                 // Owner 2026-12-13: no « · » — the stage leads (its colour, bold), the details follow lighter.
                 const captionParts = [
@@ -291,6 +309,7 @@ export default function PlanchesTab() {
                         p.stage === 'valide' && !p.openCorrectionCount ? 'is-valid' : '',
                         p.kind === 'pleine' ? 'is-pleine' : '',
                         p.kind === 'intercalaire' ? 'is-intercalaire' : '',
+                        art ? 'has-art' : '',
                         selectedId === p.id ? 'is-selected' : '',
                         spotId === p.id ? 'is-spot' : '',
                         dragId === p.id ? 'is-dragging' : '',
@@ -299,6 +318,22 @@ export default function PlanchesTab() {
                         .join(' ')}
                       style={{ borderBottomColor: meta.color }}
                     >
+                      {art && (
+                        // Owner 2026-12-15: the linked artwork in place of the hatch (F-10 derivatives, a
+                        // plain lazy <img> + srcset, no next/image). Decorative: the link's label names it.
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          className="ep-planches-art"
+                          src={art.thumb}
+                          srcSet={buildSrcSet(art)}
+                          sizes={double ? DOUBLE_ART_SIZES : ART_SIZES}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          draggable={false}
+                          onError={() => onArtError(art.thumb)}
+                        />
+                      )}
                       <span className="ep-planches-num">{numLabel(n.from, n.to)}</span>
                       {double && <span className="ep-planches-badge">Double</span>}
                       {p.openCorrectionCount > 0 && <span className="ep-planches-count">{p.openCorrectionCount}</span>}
@@ -442,7 +477,8 @@ export default function PlanchesTab() {
         const label = n ? `Planche ${numLabel(n.from, n.to)}` : 'Planche';
         const v = drawingVersion(p);
         const close = () => setMenu(null);
-        const view = (to: 'root' | 'stage' | 'type' | 'main') => setMenu({ ...menu, view: to });
+        const view = (to: 'root' | 'stage' | 'type' | 'main' | 'move') => setMenu({ ...menu, view: to });
+        const otherChapters = workspace.chapters.filter((c) => c.id !== p.chapterId);
         return (
           <ContextMenu at={menu.at} label={label} onClose={close} width={menu.view === 'root' ? 268 : 250}>
             {menu.view === 'root' && (
@@ -474,6 +510,9 @@ export default function PlanchesTab() {
                       </MenuRow>
                       <MenuRow onClick={() => view('main')} hint={`${p.assignees[0] ? firstName(p.assignees[0].displayName) : 'sans main'} ›`}>
                         Passer la main
+                      </MenuRow>
+                      <MenuRow onClick={() => view('move')} disabled={otherChapters.length === 0} hint="›">
+                        Déplacer vers un chapitre
                       </MenuRow>
                       <MenuRow
                         sep
@@ -604,6 +643,22 @@ export default function PlanchesTab() {
                 </div>
               </>
             )}
+            {menu.view === 'move' && (
+              // Owner 2026-12-15 (induced deviation, not drawn): R2-5's chapter move, styled like « Changer
+              // d'étape ». The server checks the chapter is this project's and appends the planche (R8-1).
+              <>
+                <MenuHead title={<Parts items={['Déplacer', label.replace('Planche ', 'pl. ')]} />} />
+                <div style={{ padding: '6px 0' }}>
+                  <MenuRow onClick={() => view('root')}>‹ Retour</MenuRow>
+                  {otherChapters.map((c) => (
+                    <MenuRow key={c.id} onClick={() => run(() => updatePage(p.id, { chapterId: c.id }))}>
+                      <Parts items={[`Ch. ${c.number}`, c.title]} />
+                    </MenuRow>
+                  ))}
+                </div>
+                <MenuNote>La planche se place à la fin du chapitre choisi.</MenuNote>
+              </>
+            )}
           </ContextMenu>
         );
       })()}
@@ -634,12 +689,33 @@ export default function PlanchesTab() {
             >
               Plusieurs planches
             </MenuRow>
+            <MenuRow
+              onClick={() => {
+                setMenu(null);
+                setDecoupage(true);
+              }}
+            >
+              Découper depuis le scénario du chapitre
+            </MenuRow>
             <MenuRow sep onClick={() => router.push(`/projet/${slug}?tab=fichiers&${chQs}`)}>
               Importer des images
             </MenuRow>
           </div>
-          <MenuNote>Une planche ajoutée commence à l&apos;étape Scénario, sans main.</MenuNote>
+          <MenuNote>« Découper » lit la prose du chapitre et propose une planche par bloc.</MenuNote>
         </ContextMenu>
+      )}
+
+      {decoupage && chapter && (
+        <DecoupageDialog
+          chapterId={chapter.id}
+          firstNumber={totalNumbered + 1}
+          scenarioHref={`/projet/${slug}?tab=scenario&${chQs}`}
+          onClose={() => setDecoupage(false)}
+          onDone={() => {
+            setDecoupage(false);
+            reload();
+          }}
+        />
       )}
 
       {confirmDelete && (

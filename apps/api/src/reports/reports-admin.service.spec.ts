@@ -61,9 +61,10 @@ function make() {
   const sanctions = { afterTemporary: jest.fn().mockResolvedValue(undefined) };
   const notifications = { create: jest.fn().mockResolvedValue(null) };
   const messages = { afterModeration: jest.fn().mockResolvedValue(undefined) };
+  const email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
   return {
-    tx, prisma, redis, content, bans, sanctions, notifications, messages,
-    svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never, notifications as never, messages as never),
+    tx, prisma, redis, content, bans, sanctions, notifications, messages, email,
+    svc: new ReportsAdminService(prisma as never, redis as never, content as never, bans as never, sanctions as never, notifications as never, messages as never, email as never),
   };
 }
 
@@ -103,6 +104,45 @@ describe('ReportsAdminService', () => {
     expect(call.where).toEqual({ id: 'r1', status: { in: ['queued', 'reviewing'] } });
     expect(call.data).toMatchObject({ status: 'dismissed', resolvedById: 'staff1', resolutionAction: 'dismiss', resolutionNote: 'RAS' });
     expect(call.data.resolvedAt).toBeInstanceOf(Date);
+  });
+
+  describe('F-16: the person who reported is told the decision by e-mail (Modération, mandatory)', () => {
+    const REPORT = { reporterId: 'u-rep', targetType: 'comment', createdAt: new Date('2026-12-03T10:00:00Z') };
+
+    it('dismissed: « report_decided » with what was reported and when, never the staff note, keyed by the report', async () => {
+      const { svc, prisma, email } = make();
+      prisma.report.findUnique.mockImplementation(({ select }: { select?: Record<string, boolean> }) => Promise.resolve(select?.['reporterId'] ? REPORT : row()));
+      await svc.act('r1', 'staff1', { action: 'dismiss', note: 'RAS, contenu conforme' });
+      expect(email.sendToAccount).toHaveBeenCalledWith('report_decided', 'u-rep', { target: 'un commentaire', date: '3 décembre 2026', outcome: 'dismissed' }, { idempotencyKey: 'report-decided-r1' });
+      expect(JSON.stringify(email.sendToAccount.mock.calls)).not.toContain('RAS');
+    });
+
+    it('closed with an action (hide, a sanction, resolve): « actioned », nothing about which measure', async () => {
+      const { svc, prisma, email } = make();
+      prisma.report.findUnique.mockImplementation(({ select }: { select?: Record<string, boolean> }) =>
+        Promise.resolve(select?.['reporterId'] ? { ...REPORT, targetType: 'work' } : row({ targetType: 'comment', targetId: 'c1' })),
+      );
+      await svc.act('r1', 'staff1', { action: 'resolve', note: 'Traité' });
+      expect(email.sendToAccount).toHaveBeenCalledWith('report_decided', 'u-rep', { target: 'une œuvre', date: '3 décembre 2026', outcome: 'actioned' }, { idempotencyKey: 'report-decided-r1' });
+    });
+
+    it('a claim or a restore decides nothing: no e-mail; a report whose author is gone (SetNull) neither', async () => {
+      const { svc, prisma, email } = make();
+      await svc.act('r1', 'staff1', { action: 'claim' });
+      prisma.report.findUnique.mockImplementation(({ select }: { select?: Record<string, boolean> }) => Promise.resolve(select?.['reporterId'] ? { ...REPORT, reporterId: null } : row()));
+      await svc.act('r1', 'staff1', { action: 'dismiss' });
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+    });
+
+    it('a 409 (someone else closed it first) sends nothing; an e-mail failure never undoes the decision', async () => {
+      const { svc, tx, prisma, email } = make();
+      tx.report.updateMany.mockResolvedValueOnce({ count: 0 });
+      await expect(svc.act('r1', 'staff1', { action: 'dismiss' })).rejects.toBeInstanceOf(ConflictException);
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+      prisma.report.findUnique.mockImplementation(({ select }: { select?: Record<string, boolean> }) => Promise.resolve(select?.['reporterId'] ? REPORT : row()));
+      email.sendToAccount.mockRejectedValue(new Error('redis down'));
+      await expect(svc.act('r1', 'staff1', { action: 'dismiss' })).resolves.toMatchObject({ id: 'r1' });
+    });
   });
 
   it('resolve requires a note', async () => {

@@ -53,6 +53,7 @@ describe('CallsService.apply', () => {
     $transaction: jest.Mock;
   };
   let notifications: { create: jest.Mock };
+  let email: { sendToAccount: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -72,11 +73,13 @@ describe('CallsService.apply', () => {
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
     blocks = { isBlockedPair: jest.fn().mockResolvedValue(false) };
+    email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
     service = new CallsService(
       prisma as unknown as PrismaService,
       {} as unknown as QueueService,
       notifications as unknown as NotificationsService,
       blocks as unknown as BlocksService,
+      email as never,
     );
   });
 
@@ -146,6 +149,23 @@ describe('CallsService.apply', () => {
     prisma.projectCall.findUnique.mockResolvedValue(CALL_ROW({ authorId: null }));
     await service.apply('acc-applicant', 'call-1', portfolioSample);
     expect(notifications.create).not.toHaveBeenCalled();
+    expect(email.sendToAccount).not.toHaveBeenCalled();
+  });
+
+  it('F-16: e-mails the call owner (application_received: who, which call, where to answer), keyed by the application', async () => {
+    prisma.projectCall.findUnique.mockResolvedValue(CALL_ROW({ title: 'Polar nocturne' }));
+    await service.apply('acc-applicant', 'call-1', portfolioSample);
+    expect(email.sendToAccount).toHaveBeenCalledWith(
+      'application_received',
+      'acc-owner',
+      { applicantName: 'Camille Roux', callTitle: 'Polar nocturne', url: 'http://localhost:3000/candidatures-recues' },
+      { idempotencyKey: 'application-received-app-1' },
+    );
+  });
+
+  it('F-16: an e-mail failure never fails the (committed) application', async () => {
+    email.sendToAccount.mockRejectedValue(new Error('redis down'));
+    await expect(service.apply('acc-applicant', 'call-1', portfolioSample)).resolves.toMatchObject({ id: 'app-1' });
   });
 
   it('accepts an uploaded image sample (owned, ready, right kind) and uses its thumb as the url', async () => {

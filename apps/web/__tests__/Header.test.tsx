@@ -449,6 +449,14 @@ describe('Header — dropdown entries', () => {
     expect(item).toHaveAttribute('href', '/mes-abonnements');
   });
 
+  it('MR-7: shows the « Mes paiements » link (receipts and refund requests)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await openMenu(user);
+    const item = await screen.findByRole('menuitem', { name: 'Mes paiements' });
+    expect(item).toHaveAttribute('href', '/mes-paiements');
+  });
+
   it('shows Ma liste & coups de cœur link', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });

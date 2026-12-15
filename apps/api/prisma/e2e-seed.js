@@ -118,6 +118,10 @@ const SPECS = [
   // Swept by the teardown with their payouts, payout method, donations and test earnings.
   { key: 'MR6_FAN', email: 'qa_e2e_mr6_fan@test.com', slug: 'e2e-mr6-fan' },
   { key: 'MR6_OWNER', email: 'qa_e2e_mr6_owner@test.com', slug: 'e2e-mr6-owner' },
+  // MR-7 « Mes paiements » — a donor with a recent gift (refundable), an old one (past the 14 days) and a refused
+  // payment, to MR7_OWNER's page. Swept by the teardown with their payments, requests, donations and test earnings.
+  { key: 'MR7_FAN', email: 'qa_e2e_mr7_fan@test.com', slug: 'e2e-mr7-fan' },
+  { key: 'MR7_OWNER', email: 'qa_e2e_mr7_owner@test.com', slug: 'e2e-mr7-owner' },
 ];
 
 async function main() {
@@ -922,6 +926,43 @@ async function main() {
       });
       await prisma.earning.create({
         data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: 2500, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
+      });
+    }
+  }
+
+  // MR-7 « Mes paiements »: MR7_FAN gave MR7_OWNER's page 15 € two days ago (refundable) and 8 € forty days ago (past the
+  // 14 days), each with its Earning and its Payment (receipt numbers from the same function the migration ran); a 12 €
+  // payment refused yesterday has no receipt. Fresh each run: the teardown sweeps them with the accounts.
+  {
+    const owner = accounts.MR7_OWNER.id;
+    const fan = accounts.MR7_FAN.id;
+    const day = 24 * 3600 * 1000;
+    const split = await prisma.revenueSplit.upsert({
+      where: { scope_scopeId_version: { scope: 'profile', scopeId: owner, version: 1 } },
+      create: { scope: 'profile', scopeId: owner, version: 1, shares: [{ accountId: owner, pct: 100 }], createdAt: new Date(Date.now() - 60 * day) },
+      update: {},
+    });
+    for (const g of [{ key: 'recent', cents: 1500, days: 2 }, { key: 'old', cents: 800, days: 40 }]) {
+      const providerRef = `pi_e2e_mr7_${g.key}_${owner.slice(-12)}`;
+      if (await prisma.earning.findUnique({ where: { providerRef } })) continue;
+      const paidAt = new Date(Date.now() - g.days * day);
+      const don = await prisma.donation.create({ data: { donorId: fan, scope: 'profile', scopeId: owner, amountCents: g.cents, status: 'paid', paidAt, providerRef, createdAt: paidAt } });
+      await prisma.earning.create({
+        data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: g.cents, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
+      });
+    }
+    const { RECEIPT_ISSUER } = require('@encre-et-plume/shared');
+    const legalUrl = `${(process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim()}/mentions-legales`;
+    await prisma.$queryRaw`SELECT ep_payments_from_earnings(${RECEIPT_ISSUER}, ${legalUrl})`;
+    const refused = `pi_e2e_mr7_failed_${owner.slice(-12)}`;
+    if (!(await prisma.payment.findUnique({ where: { providerRef: refused } }))) {
+      const at = new Date(Date.now() - day);
+      const don = await prisma.donation.create({ data: { donorId: fan, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', createdAt: at } });
+      await prisma.payment.create({
+        data: {
+          payerId: fan, kind: 'donation', refId: don.id, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', providerRef: refused, createdAt: at,
+          description: 'Don : E2E MR7_OWNER', issuer: RECEIPT_ISSUER, legalUrl,
+        },
       });
     }
   }

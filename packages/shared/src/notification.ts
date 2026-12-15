@@ -29,7 +29,8 @@ export type NotifType =
   | 'sanction' // AD-13: a sanction or an appeal decision on your account
   | 'payout' // MR-6: the bank refused one of your payouts
   | 'report_outcome' // AD-2: the decision on a report you filed (the decision only)
-  | 'message_removed'; // MC-10 × AD-5: the editorial staff removed one of your messages
+  | 'message_removed' // MC-10 × AD-5: the editorial staff removed one of your messages
+  | 'payment'; // MR-7: a refund of one of your payments (decision, or refunded)
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

@@ -211,6 +211,8 @@
 .ep-pay-status { display: inline-block; font-size: 12px; font-weight: 700; border: 1px solid var(--ink); border-radius: 4px; padding: 2px 9px; color: var(--ink); white-space: nowrap; }
 .ep-pay-status--paid { background: var(--red); border-color: var(--red); color: #fff; }
 .ep-pay-status--failed { border-color: var(--line); color: var(--muted); }
+/* MR-7: money given back, a state of its own (not a failure): the chip fill, ink text, dashed rule. */
+.ep-pay-status--refunded { background: var(--chip); border: 1px dashed var(--ink); color: var(--ink); }
 .ep-pay-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
 .ep-pay-line dt, .ep-pay-line dd { margin: 0; }
 .ep-pay-line--total { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 700; font-size: 15px; }

@@ -1,6 +1,9 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type {
   CorrectionDto,
+  CorrectionRepliesResponse,
+  CorrectionReplyDto,
+  CreateCorrectionReplyRequest,
   CorrectionListQuery,
   CorrectionLocationResponse,
   CorrectionListResponse,
@@ -14,10 +17,11 @@ import type {
   UpdateCorrectionRequest,
   ValidateReviewResponse,
 } from '@encre-et-plume/shared';
-import { CORRECTION_STATUSES, CORRECTIONS_PAGE_SIZE } from '@encre-et-plume/shared';
+import { CORRECTION_REPLIES_SHOWN, CORRECTION_REPLY_MAX, CORRECTION_STATUSES, CORRECTIONS_PAGE_SIZE } from '@encre-et-plume/shared';
 import type { CaseCommentDto } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { BlocksService } from '../blocks/blocks.service';
 import { MediaService, sanitizeScenarioHtml } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { PagesService } from './pages.service';
@@ -70,14 +74,31 @@ type CorrectionRow = {
   createdAt: Date;
   author: { displayName: string };
   resolvedBy?: { displayName: string } | null;
+  replies?: ReplyRow[];
+  _count?: { replies: number };
 };
 
+type ReplyRow = { id: string; authorId: string; text: string; createdAt: Date; author: { displayName: string; avatar: string | null } };
+const REPLY_AUTHOR = { author: { select: { displayName: true, avatar: true } } } as const;
+
+/** Newest first: the card shows the LATEST replies, and older ones page behind a cursor. */
+const REPLY_ORDER = [{ createdAt: 'desc' as const }, { id: 'desc' as const }];
+/** MC-10 — the replies a viewer may read: none from an author hidden from them (block either way, own mute). */
+const shownReplies = (hidden: string[]) => (hidden.length ? { authorId: { notIn: hidden } } : {});
+
 // CS-24 — every correction read carries the filer AND the resolver's display name (the row the
-// « en attente de vérification » marker names). One include constant so the two never drift.
-const CORRECTION_INCLUDE = {
-  author: { select: { displayName: true } },
-  resolvedBy: { select: { displayName: true } },
-} as const;
+// « en attente de vérification » marker names). Studio 1D — and its LATEST replies with their count,
+// in the same batched read (no per-correction query), without the authors hidden from the viewer.
+// One builder so the reads never drift.
+function correctionInclude(hidden: string[]) {
+  return {
+    author: { select: { displayName: true } },
+    resolvedBy: { select: { displayName: true } },
+    replies: { where: shownReplies(hidden), orderBy: REPLY_ORDER, take: CORRECTION_REPLIES_SHOWN, include: REPLY_AUTHOR },
+    _count: { select: { replies: { where: shownReplies(hidden) } } },
+  } as const;
+}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * CS-5 review corrections — one unified entity with a polymorphic anchor (scenario text-range | dessin
@@ -97,10 +118,17 @@ export class CorrectionsService {
     private readonly media: MediaService,
     private readonly s3: S3StorageService,
     private readonly gateway: EditorGateway,
+    // MC-10 — reply threads and reply notifications honour blocks. Optional for the direct-construction specs.
+    @Optional() private readonly blocks?: BlocksService,
   ) {}
+
+  private async hiddenFor(viewerId: string): Promise<string[]> {
+    return this.blocks ? [...(await this.blocks.hiddenAuthorIds(viewerId))] : [];
+  }
 
   // ── create (POST /pages/:id/corrections) ──────────────────────────────────
   async create(accountId: string, pageId: string, dto: CreateCorrectionRequest): Promise<CorrectionDto> {
+    const inc = correctionInclude(await this.hiddenFor(accountId));
     const page = (await this.pages.loadMemberPage(accountId, pageId)) as unknown as LoadedPage;
     assertCanCorrect(page, accountId);
     const description = (dto.description ?? '').trim();
@@ -175,7 +203,7 @@ export class CorrectionsService {
         });
         const correction = (await tx.correction.create({
           data: { ...correctionData, commentId: comment.id },
-          include: CORRECTION_INCLUDE,
+          include: inc,
         })) as unknown as CorrectionRow;
         return { correction, comment };
       });
@@ -186,7 +214,7 @@ export class CorrectionsService {
 
     const created = (await this.prisma.correction.create({
       data: correctionData,
-      include: CORRECTION_INCLUDE,
+      include: inc,
     })) as unknown as CorrectionRow;
 
     await this.notifyMembers(page, accountId, `Nouvelle demande de correction sur « ${page.title} »`);
@@ -195,13 +223,14 @@ export class CorrectionsService {
 
   // ── update status (PATCH /corrections/:id) ────────────────────────────────
   async updateStatus(accountId: string, correctionId: string, dto: UpdateCorrectionRequest): Promise<CorrectionDto> {
+    const inc = correctionInclude(await this.hiddenFor(accountId));
     // Feedback round 2 (2026-09-01) — the same PATCH also (re)assigns; both fields are optional but
     // an empty body is a mistake, not a no-op.
     if (dto.status === undefined && dto.assigneeId === undefined) throw new BadRequestException('Aucune modification');
     if (dto.status !== undefined && !STATUS_SET.has(dto.status)) throw new BadRequestException('Statut invalide');
     const correction = (await this.prisma.correction.findUnique({
       where: { id: correctionId },
-      include: { ...CORRECTION_INCLUDE, asset: { select: { currentVersion: true } } },
+      include: { ...inc, asset: { select: { currentVersion: true } } },
     })) as unknown as (CorrectionRow & { asset: { currentVersion: number } }) | null;
     if (!correction) throw new NotFoundException('Demande introuvable');
     const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage;
@@ -230,7 +259,7 @@ export class CorrectionsService {
     const updated = (await this.prisma.correction.update({
       where: { id: correctionId },
       data,
-      include: CORRECTION_INCLUDE,
+      include: inc,
     })) as unknown as CorrectionRow;
     const [result] = await this.toDtos([updated]);
 
@@ -266,9 +295,10 @@ export class CorrectionsService {
 
   // ── verify (POST /corrections/:id/verify) — the filer acknowledges the fix ─
   async verify(accountId: string, correctionId: string): Promise<CorrectionDto> {
+    const inc = correctionInclude(await this.hiddenFor(accountId));
     const correction = (await this.prisma.correction.findUnique({
       where: { id: correctionId },
-      include: CORRECTION_INCLUDE,
+      include: inc,
     })) as unknown as CorrectionRow | null;
     if (!correction) throw new NotFoundException('Demande introuvable');
     const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage;
@@ -281,7 +311,7 @@ export class CorrectionsService {
       : ((await this.prisma.correction.update({
           where: { id: correctionId },
           data: { verifiedAt: new Date() },
-          include: CORRECTION_INCLUDE,
+          include: inc,
         })) as unknown as CorrectionRow);
     return (await this.toDtos([updated]))[0]!;
   }
@@ -323,8 +353,51 @@ export class CorrectionsService {
     }
   }
 
+  // ── Studio 1D « Répondre » (POST /corrections/:id/replies) — member-written ──
+  // A reply is a comment-like affordance, so membership is the gate (like a case comment), not the
+  // « Corrections » permission that filing and resolving need. The filer and the assignee are told.
+  async reply(accountId: string, correctionId: string, dto: CreateCorrectionReplyRequest): Promise<CorrectionReplyDto> {
+    const text = (dto.text ?? '').trim();
+    if (!text) throw new BadRequestException('La réponse ne peut pas être vide');
+    if (text.length > CORRECTION_REPLY_MAX) throw new BadRequestException(`La réponse dépasse ${CORRECTION_REPLY_MAX} caractères`);
+    const correction = await this.prisma.correction.findUnique({ where: { id: correctionId }, select: { pageId: true, authorId: true, assigneeId: true, description: true } });
+    if (!correction) throw new NotFoundException('Demande introuvable');
+    const page = (await this.pages.loadMemberPage(accountId, correction.pageId)) as unknown as LoadedPage; // membership gate
+    const row = (await this.prisma.correctionReply.create({
+      data: { correctionId, authorId: accountId, text },
+      include: REPLY_AUTHOR,
+    })) as unknown as ReplyRow;
+    const recipients = new Set([correction.authorId, correction.assigneeId].filter((id): id is string => !!id));
+    recipients.delete(accountId);
+    // MC-10: nobody in a block with the replier hears about it (NotificationsService does not filter
+    // blocks; its callers do, like PUB-2 comments).
+    for (const r of [...recipients]) if (this.blocks && (await this.blocks.isBlockedPair(accountId, r))) recipients.delete(r);
+    await this.notifyUsers([...recipients], accountId, page.projectId, `Réponse à la correction « ${short(correction.description)} »`, correctionId);
+    return toReplyDto(row);
+  }
+
+  // ── Studio 1D (GET /corrections/:id/replies?cursor=) — the older replies, a page at a time ─────────
+  // The card carries the latest CORRECTION_REPLIES_SHOWN; « Voir les réponses précédentes » pages back
+  // from the oldest one shown (`cursor`). Member-gated, hidden authors out, oldest first within a page.
+  async listReplies(accountId: string, correctionId: string, cursor?: string): Promise<CorrectionRepliesResponse> {
+    if (cursor !== undefined && !UUID_RE.test(cursor)) throw new BadRequestException('Curseur invalide');
+    const correction = await this.prisma.correction.findUnique({ where: { id: correctionId }, select: { pageId: true } });
+    if (!correction) throw new NotFoundException('Demande introuvable');
+    await this.pages.loadMemberPage(accountId, correction.pageId); // membership gate
+    const rows = (await this.prisma.correctionReply.findMany({
+      where: { correctionId, ...shownReplies(await this.hiddenFor(accountId)) },
+      orderBy: REPLY_ORDER,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: CORRECTION_REPLIES_SHOWN + 1,
+      include: REPLY_AUTHOR,
+    })) as unknown as ReplyRow[];
+    const page = rows.slice(0, CORRECTION_REPLIES_SHOWN).reverse();
+    return { items: page.map(toReplyDto), nextCursor: rows.length > CORRECTION_REPLIES_SHOWN ? page[0]!.id : null };
+  }
+
   // ── list (GET /pages/:id/corrections?type=&status=&page=) — paginated ─────
   async list(accountId: string, pageId: string, query: CorrectionListQuery): Promise<CorrectionListResponse> {
+    const inc = correctionInclude(await this.hiddenFor(accountId));
     await this.pages.loadMemberPage(accountId, pageId);
     if (query.type && query.type !== 'scenario' && query.type !== 'dessin') throw new BadRequestException('Type invalide');
     if (query.status && !STATUS_SET.has(query.status)) throw new BadRequestException('Statut invalide');
@@ -340,7 +413,7 @@ export class CorrectionsService {
       orderBy: { createdAt: 'asc' },
       skip: (page - 1) * CORRECTIONS_PAGE_SIZE,
       take: CORRECTIONS_PAGE_SIZE,
-      include: CORRECTION_INCLUDE,
+      include: inc,
     })) as unknown as CorrectionRow[];
 
     return { items: await this.toDtos(rows), total, page, pageSize: CORRECTIONS_PAGE_SIZE, totalPages: Math.max(1, Math.ceil(total / CORRECTIONS_PAGE_SIZE)) };
@@ -551,8 +624,14 @@ export class CorrectionsService {
       verifiedAt: c.verifiedAt?.toISOString() ?? null,
       createdAt: c.createdAt.toISOString(),
       addressed,
+      replies: [...(c.replies ?? [])].reverse().map(toReplyDto), // read newest first, shown oldest first
+      replyCount: c._count?.replies ?? (c.replies ?? []).length,
     };
   }
+}
+
+function toReplyDto(r: ReplyRow): CorrectionReplyDto {
+  return { id: r.id, authorId: r.authorId, authorName: r.author.displayName, authorAvatar: r.author.avatar, text: r.text, createdAt: r.createdAt.toISOString() };
 }
 
 /**

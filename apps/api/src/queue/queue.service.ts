@@ -8,6 +8,15 @@ import { bullmqConnectionOpts, closeRedis, createRedisClient } from '../redis/re
 
 const IDEMPOTENCY_TTL_S = 60 * 60 * 24 * 7; // 7 days
 
+const jobOptions = (opts?: EnqueueOptions): JobsOptions => ({
+  attempts: opts?.attempts ?? 3,
+  backoff: { type: 'exponential', delay: opts?.backoffMs ?? 1000 },
+  removeOnComplete: true,
+  removeOnFail: false, // never silently drop; keep failed jobs for inspection
+  ...(opts?.delayMs !== undefined && { delay: opts.delayMs }),
+  ...(opts?.idempotencyKey !== undefined && { jobId: opts.idempotencyKey }),
+});
+
 /**
  * Enqueue seam: feature services inject QueueService and call enqueue() without touching queue wiring.
  * Mirrors NotificationsService.create() / ActionLogService.record() call-site pattern.
@@ -32,16 +41,16 @@ export class QueueService implements OnModuleDestroy {
   }
 
   async enqueue<T>(queue: QueueName | 'dead-letter', name: string, data: T, opts?: EnqueueOptions): Promise<void> {
-    const q = this.getQueue(queue);
-    const jobOpts: JobsOptions = {
-      attempts: opts?.attempts ?? 3,
-      backoff: { type: 'exponential', delay: opts?.backoffMs ?? 1000 },
-      removeOnComplete: true,
-      removeOnFail: false, // never silently drop; keep failed jobs for inspection
-      ...(opts?.delayMs !== undefined && { delay: opts.delayMs }),
-      ...(opts?.idempotencyKey !== undefined && { jobId: opts.idempotencyKey }),
-    };
-    await q.add(name, data, jobOpts);
+    await this.getQueue(queue).add(name, data, jobOptions(opts));
+  }
+
+  /**
+   * MR-7 fix round 1: several jobs in ONE call (BullMQ addBulk, one Redis transaction): all of them are queued, or none,
+   * so a queue outage can never half-apply a change that needs every one of them.
+   */
+  async enqueueBulk<T>(queue: QueueName, jobs: { name: string; data: T; opts?: EnqueueOptions }[]): Promise<void> {
+    if (!jobs.length) return;
+    await this.getQueue(queue).addBulk(jobs.map((j) => ({ name: j.name, data: j.data, opts: jobOptions(j.opts) })));
   }
 
   /** Cron seam — registers a repeatable job. No live cron registered now; concrete jobs land with MR/their stories. */

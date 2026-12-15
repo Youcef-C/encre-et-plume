@@ -205,6 +205,23 @@ async function main() {
     await prisma.payoutMethod.deleteMany({ where: { accountId: { in: accountIds } } });
   }
 
+  // 4i3. MR-7: the payments paid by or to the throwaway accounts (Payment → Earning blocks the earnings below), with
+  // their refund requests and refunds. Test data only: real payments are never deleted.
+  if (accountIds.length > 0) {
+    const [subs, dons] = await Promise.all([
+      prisma.subscription.findMany({ where: { supporterId: { in: accountIds } }, select: { id: true } }),
+      prisma.donation.findMany({ where: { OR: [{ donorId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }] }, select: { id: true } }),
+    ]);
+    const payments = await prisma.payment.findMany({
+      where: { OR: [{ payerId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }, { refId: { in: [...subs, ...dons].map((x) => x.id) } }] },
+      select: { id: true },
+    });
+    const paymentIds = payments.map((x) => x.id);
+    await prisma.refund.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.refundRequest.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
+  }
+
   // 4j. MR-1: a throwaway supporter's subscriptions, and the TEST earnings behind them (Earning →
   // Subscription is RESTRICT and Earning has no Account FK, so the safety net below cannot reach it).
   // Their profile-scope tiers go too (polymorphic scopeId, no FK). Test data only: real earnings are

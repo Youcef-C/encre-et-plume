@@ -34,6 +34,7 @@ Règlement (UE) 2016/679 (RGPD) et loi n° 78-17 du 6 janvier 1978 modifiée.
 | 13 | **Export et suppression des données à la demande** | Obligation légale (art. 6.1.c ; art. 15, 17 et 20 RGPD) | Archive générée, date, statut, lien de téléchargement | Archive supprimée après [DUREE_ARCHIVE_EXPORT] |
 | 14 | **Mesure d'audience** | Intérêt légitime (art. 6.1.f) : mesure d'audience strictement limitée au sens de la recommandation CNIL (voir l'article 9 bis) | Pages consultées (chemin seul, jamais les paramètres d'URL), domaine du site référent, identifiant technique quotidien non persistant, données agrégées | Évènements bruts : 90 jours ; statistiques agrégées : 25 mois |
 | 15 | **Accès de la modération aux conversations** | Intérêt légitime (art. 6.1.f) : traiter les signalements et protéger la sécurité des personnes ; obligation légale (art. 6.1.c) le cas échéant | Messages, pièces jointes et participants de la conversation consultée ; journal de chaque consultation (membre de l'équipe, conversation, date), sans le contenu des messages | Messages : durée du traitement n° 4 ; journal des consultations : 12 mois, puis effacé |
+| 16 | **Paiements, reçus et avoirs** | Obligation légale (art. 6.1.c ; article L. 123-22 du Code de commerce) et exécution du contrat (art. 6.1.b) | Montant, date et objet de chaque paiement (palier, œuvre ou page de soutien), numéro de reçu, remboursements et avoirs, demandes de remboursement et leur motif, date de la demande d'accès immédiat et de la renonciation au droit de rétractation ; aucune donnée de carte (traitée par le prestataire de paiement) | 10 ans (pièces justificatives comptables), y compris après la suppression du compte ; un reçu ou un avoir émis n'est jamais modifié |
 
 > **À vérifier avant publication.** Chaque durée ci-dessus est une décision de l'exploitant, pas une valeur légale. Une politique qui indique « durée nécessaire » sans chiffre est le manquement le plus fréquemment relevé par la CNIL.
 
@@ -99,7 +100,10 @@ L'effacement peut être refusé ou différé lorsque la conservation est nécess
 - pour le respect d'une obligation légale ;
 - pour la constatation, l'exercice ou la défense de droits en justice ;
 - pour la conservation des décisions de modération et de leurs motifs, aux fins de traitement des recours ;
+- pour la conservation des pièces justificatives comptables, dont les reçus et avoirs émis, pendant dix ans (article L. 123-22 du Code de commerce) : un reçu ou un avoir émis n'est jamais modifié ni effacé, la personne en conserve en outre la copie reçue par courriel (traitement n° 16) ;
 - pour le maintien des **crédits d'auteur** prévus à l'article 8.3 des CGU, le droit à la paternité étant perpétuel et inaliénable (article L. 121-1 du Code de la propriété intellectuelle). Le nom d'auteur peut, à la demande de l'intéressé, être remplacé par un pseudonyme ou une mention neutre lorsque cela reste compatible avec les droits des coauteurs.
+
+> **À faire valider par un avocat avant publication.** La durée de conservation des pièces de paiement (traitement n° 16) et la limite qu'elle pose au droit à l'effacement (article 17.3.b du RGPD) sont la décision de l'exploitant (MR-7), à confirmer.
 
 ## Article 9 : Cookies et traceurs
 

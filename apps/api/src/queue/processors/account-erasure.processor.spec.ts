@@ -103,6 +103,10 @@ function makePrisma() {
     // fix round 1
     application: makeTxModel('application'),
     applicationAsset: makeTxModel('applicationAsset'),
+    // MR-7
+    payment: makeTxModel('payment'),
+    refundRequest: makeTxModel('refundRequest'),
+    refund: makeTxModel('refund'),
   };
   // The report-snapshot scrub is one raw UPDATE (tagged template): record its SQL and bound values.
   // MR-4 seam: the row lock is a raw SELECT … FOR UPDATE, then the « last live member » re-check.
@@ -448,7 +452,7 @@ describe('AccountErasureProcessor', () => {
 
   it('AD-2: staff snapshots of reports ABOUT the account\'s content are scrubbed (one SQL statement, name bound)', async () => {
     await run();
-    const raw = callsOn('$executeRaw').filter((c) => !(c.args as { sql: string }).sql.startsWith('SET LOCAL')); // the lock bound aside
+    const raw = callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('UPDATE "Report"')); // one statement
     expect(raw).toHaveLength(1);
     const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
     expect(sql).toContain('UPDATE "Report"');
@@ -465,6 +469,21 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.roleChangeAudit.updateMany).toHaveBeenCalledWith({ where: { changedBy: ACCOUNT_ID }, data: { changedBy: null } });
     expect(prisma._tx.editorVerificationRequest.updateMany).toHaveBeenCalledWith({ where: { decidedById: ACCOUNT_ID }, data: { decidedById: null } });
     for (const m of ['reportAction', 'moderationAction', 'roleChangeAudit']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('MR-7: its payments and refunds are KEPT (accounting); its refund requests lose their free text; its staff decisions their actor', async () => {
+    await run();
+    expect(prisma._tx.refundRequest.updateMany).toHaveBeenCalledWith({ where: { requesterId: ACCOUNT_ID }, data: { details: null } });
+    expect(prisma._tx.refundRequest.updateMany).toHaveBeenCalledWith({ where: { decidedById: ACCOUNT_ID }, data: { decidedById: null } });
+    expect(prisma._tx.refund.updateMany).toHaveBeenCalledWith({ where: { actorId: ACCOUNT_ID }, data: { actorId: null } });
+    for (const m of ['payment', 'refundRequest', 'refund']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('MR-7 fix round 2: an issued receipt or credit note never changes (C. com. L123-22, RGPD 17(3)(b)): no Payment is written', async () => {
+    await run();
+    expect(callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('"Payment"'))).toEqual([]);
+    expect(prisma._tx.payment.updateMany).not.toHaveBeenCalled();
+    expect(prisma._tx.payment.update).not.toHaveBeenCalled();
   });
 
   it('AD-10: its action log is KEPT (the record of what happened) without the person: actor, ip and browser nulled', async () => {
