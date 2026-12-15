@@ -137,8 +137,8 @@ interface SubscriptionObject {
  *   per invoice against the split in force when it was earned. The tier: a first charge takes the tier its
  *   checkout was for (metadata `tierId`); a renewal (it moves paid-through forward) lands the downgrade the
  *   row scheduled (`nextTierId`); a charge inside the paid period is an upgrade's (metadata `upgradeTierId`).
- *   MR-7: with its Payment (the payer's receipt); a FIRST charge for a page or work nobody is left to receive
- *   (an erased creator, a work with no live member) or by an erased payer is refunded in full and stops at once.
+ *   MR-7: with its Payment (the payer's receipt); a charge for a page or work nobody is left to receive (an erased
+ *   creator, a work with no live member) or by an erased payer is refunded in full and the subscription stops at once.
  * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »); MR-7: the
  *   attempt is in the payer's history as failed.
  * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
@@ -247,15 +247,24 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     return receipt;
   }
 
-  // MR-7 × F-14: the first charge of a checkout paid after its page closed (the creator erased, nobody left on the
-  // work) or by an erased payer (in its checkouts' expiry window). Nobody is there to receive it, or to use it: the
-  // subscription stops at once (no access), the payment is refunded in full (the refund job also cancels it at the
-  // provider), the payer is told. Recorded, so the receipt and the refund are in its history.
-  if (paymentId && sub.status === 'pending' && (sub.supporter.deletedAt || (await scopeClosed(tx, sub.scope, sub.scopeId)))) {
+  // MR-7 × F-14: a charge for a page or work nobody is left to receive (the creator erased, no live member on the work,
+  // a removed collection) or by an erased payer: the first one of a checkout paid in its expiry window, or a renewal
+  // that a lost or racing provider cancel let through. Nobody is there to receive it, or to use it: the subscription
+  // stops at once (the refunded period gives no access), the payment is refunded in full (the refund job also cancels
+  // it at the provider), the payer is told. Recorded, so the receipt and the refund are in its history.
+  if (paymentId && (sub.supporter.deletedAt || (await scopeClosed(tx, sub.scope, sub.scopeId)))) {
     const now = new Date();
     await tx.subscription.update({
       where: { id: sub.id },
-      data: { status: 'cancelled', tierId, providerRef: providerRef ?? sub.providerRef, checkoutRef: null, startedAt: earnedAt, currentPeriodEnd: now, cancelledAt: now },
+      data: {
+        status: 'cancelled',
+        tierId,
+        providerRef: providerRef ?? sub.providerRef,
+        checkoutRef: null,
+        startedAt: sub.startedAt ?? earnedAt,
+        currentPeriodEnd: now,
+        cancelledAt: sub.cancelledAt ?? now,
+      },
     });
     const refund = await openRefund(tx, paymentId, { reason: 'closed' });
     return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];

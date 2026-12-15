@@ -397,6 +397,27 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('cancelled');
   });
 
+  it('MR-7 carry (removed collection): a subscription still renewing at the provider: the charge is refunded and the row stops', async () => {
+    if (!dbAvailable) return;
+    const tier = await prisma.supportTier.findFirstOrThrow({ where: { scopeId: ids.W2 } });
+    const startedAt = ago(40);
+    const sub = await prisma.subscription.create({
+      data: { supporterId: ids.F, scope: 'project', scopeId: ids.W2, tierId: tier.id, status: 'active', providerRef: `sub_sim_renew_${tag}`, startedAt, currentPeriodEnd: ago(1) },
+    });
+    const at = Math.floor(Date.now() / 1000);
+    const renewal = {
+      id: `evt_mr7_${tag}_renew`,
+      type: 'invoice.paid',
+      created: at,
+      data: { object: { id: `in_mr7_renew_${tag}`, amount_paid: 400, currency: 'eur', parent: { subscription_details: { subscription: `sub_sim_renew_${tag}`, metadata: { subscriptionId: sub.id, tierId: tier.id } } }, lines: { data: [{ period: { end: at + 30 * 86_400 } }] } } },
+    };
+    const notices = await prisma.$transaction((tx) => applyPaymentEvent(tx, renewal as never));
+    expect(notices.map((n) => n.kind)).toEqual(['closed_refund']);
+    const row = await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } });
+    expect(row).toMatchObject({ status: 'cancelled', startedAt }); // its history kept
+    expect(row.currentPeriodEnd!.getTime()).toBeLessThanOrEqual(Date.now()); // the refunded month gives no access
+  });
+
   it('a page with someone to receive it is untouched: active, a receipt, no refund', async () => {
     if (!dbAvailable) return;
     const sub = await pending('project', ids.W);
@@ -405,3 +426,4 @@ describe('MR-7 × F-14: a first payment to a page or work nobody is left to rece
     expect((await prisma.subscription.findUniqueOrThrow({ where: { id: sub.id } })).status).toBe('active');
   });
 });
+
