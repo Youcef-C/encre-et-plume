@@ -17,6 +17,7 @@ vi.mock('../lib/api', () => ({
   getPayouts: vi.fn(),
   getPayoutMethod: vi.fn(),
   savePayoutMethod: vi.fn(),
+  startPayoutVerification: vi.fn(),
   withdrawPayout: vi.fn(),
   getRevenueOverview: vi.fn(),
 }));
@@ -49,7 +50,7 @@ const row = (over: Partial<PayoutRow> = {}): PayoutRow => ({
 });
 const history = (items: PayoutRow[] = [row(), row({ id: 'po-0', periodLabel: 'Avril 2026', ...payoutBreakdown(59_800) })]): PayoutsResponse => ({ items, nextCursor: null });
 const method = (over: Partial<NonNullable<PayoutMethodResponse['method']>> | null = {}): PayoutMethodResponse => ({
-  method: over === null ? null : { ibanMasked: '····4471', verified: true, verificationUrl: null, ...over },
+  method: over === null ? null : { ibanMasked: '····4471', verified: true, ...over },
 });
 
 describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
@@ -179,14 +180,32 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(screen.getByRole('region', { name: 'Méthode de versement' })).toHaveTextContent('IBAN ····0189');
   });
 
-  it('a method the provider still checks: « en cours de vérification », with its page to finish it', async () => {
-    vi.mocked(api.getPayoutMethod).mockResolvedValue(method({ verified: false, verificationUrl: 'https://connect.stripe.com/setup/x' }));
+  it('a method the provider still checks: « en cours de vérification »; its page is asked for only on « Terminer la vérification »', async () => {
+    const user = userEvent.setup();
+    const assign = vi.fn();
+    vi.stubGlobal('location', { ...window.location, assign });
+    vi.mocked(api.getPayoutMethod).mockResolvedValue(method({ verified: false }));
     vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ blocked: 'unverified' }));
+    vi.mocked(api.startPayoutVerification).mockRejectedValueOnce({ statusCode: 502, message: "La vérification n'a pas pu démarrer. Réessayez dans un instant." });
+    vi.mocked(api.startPayoutVerification).mockResolvedValueOnce({ url: 'https://connect.stripe.com/setup/x' });
     render(<VersementsClient />);
     const card = await screen.findByRole('region', { name: 'Méthode de versement' });
     expect(card).toHaveTextContent('Vérification en cours');
-    expect(within(card).getByRole('link', { name: 'Terminer la vérification' })).toHaveAttribute('href', 'https://connect.stripe.com/setup/x');
+    expect(api.startPayoutVerification).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Retirer maintenant' })).toHaveAccessibleDescription('Votre IBAN est en cours de vérification.');
+    await user.click(within(card).getByRole('button', { name: 'Terminer la vérification' }));
+    expect(await within(card).findByRole('alert')).toHaveTextContent("La vérification n'a pas pu démarrer.");
+    await user.click(within(card).getByRole('button', { name: 'Terminer la vérification' }));
+    await waitFor(() => expect(assign).toHaveBeenCalledWith('https://connect.stripe.com/setup/x'));
+    vi.unstubAllGlobals();
+  });
+
+  it('the method cannot be read: the balance and the history still show, the card says so', async () => {
+    vi.mocked(api.getPayoutMethod).mockRejectedValue({ statusCode: 503, message: 'down' });
+    render(<VersementsClient />);
+    expect(await screen.findByRole('region', { name: 'Solde disponible' })).toHaveTextContent(/1\s240\s€/);
+    expect(screen.getByRole('region', { name: 'Méthode de versement' })).toHaveTextContent('Impossible de charger votre méthode de versement.');
+    expect(screen.getByRole('table', { name: 'Historique des versements' })).toBeInTheDocument();
   });
 
   it('« Calendrier »: the automatic payout dates and the rules', async () => {

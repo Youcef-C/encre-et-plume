@@ -326,7 +326,7 @@ describe('payment provider seam', () => {
     it('the fake: an account at once, verified; a payout is a transfer marked paid; no ledger of its own to reconcile', async () => {
       const fake = createPaymentProvider({ WEB_ORIGIN: 'http://localhost:3000' });
       const saved = await fake.savePayoutAccount(SAVE);
-      expect(saved).toEqual({ accountRef: expect.stringMatching(/^acct_sim_/), verified: true, verificationUrl: null });
+      expect(saved).toEqual({ accountRef: expect.stringMatching(/^acct_sim_/), verified: true });
       // A new IBAN on an existing account keeps the account.
       await expect(fake.savePayoutAccount({ ...SAVE, accountRef: saved.accountRef })).resolves.toMatchObject({ accountRef: saved.accountRef });
       await expect(fake.payOut({ payoutId: 'po-1', accountRef: saved.accountRef, amountCents: 905 })).resolves.toEqual({ ref: 'tr_sim_po-1' });
@@ -353,23 +353,41 @@ describe('payment provider seam', () => {
       return { provider: stripeProvider({ accounts, accountLinks, transfers, subscriptions } as never, 'whsec_1'), accounts, accountLinks, transfers, subscriptions };
     };
 
-    it('with a key: a new payout account carries the IBAN as its EUR bank account; unverified, the provider\'s identity check is linked', async () => {
+    it('with a key: a new payout account carries the IBAN as its EUR bank account, created ONCE per account and IBAN (idempotency key); no link written here', async () => {
       const { provider, accounts, accountLinks } = stripeConnect();
-      await expect(provider.savePayoutAccount(SAVE)).resolves.toEqual({ accountRef: 'acct_1', verified: false, verificationUrl: 'https://connect.stripe.com/setup/c/acct_1/x' });
-      expect(accounts.create).toHaveBeenCalledWith({
-        type: 'custom',
-        country: 'FR',
-        business_type: 'individual',
-        capabilities: { transfers: { requested: true } },
-        external_account: { object: 'bank_account', country: 'FR', currency: 'eur', account_number: IBAN },
-        metadata: { accountId: 'acc-1' },
-      });
+      await expect(provider.savePayoutAccount(SAVE)).resolves.toEqual({ accountRef: 'acct_1', verified: false });
+      expect(accounts.create).toHaveBeenCalledWith(
+        {
+          type: 'custom',
+          country: 'FR',
+          business_type: 'individual',
+          capabilities: { transfers: { requested: true } },
+          external_account: { object: 'bank_account', country: 'FR', currency: 'eur', account_number: IBAN },
+          metadata: { accountId: 'acc-1' },
+        },
+        { idempotencyKey: expect.stringMatching(/^payout-account-acc-1-[0-9a-f]{16}$/) },
+      );
+      const key = accounts.create.mock.calls[0][1].idempotencyKey;
+      expect(key).not.toContain('30006000'); // never the IBAN itself
+      expect(accountLinks.create).not.toHaveBeenCalled();
+      // The identity check page: only on the creator's explicit action.
+      await expect(provider.payoutAccountLink('acct_1', SAVE.returnUrl)).resolves.toBe('https://connect.stripe.com/setup/c/acct_1/x');
       expect(accountLinks.create).toHaveBeenCalledWith({ account: 'acct_1', type: 'account_onboarding', refresh_url: SAVE.returnUrl, return_url: SAVE.returnUrl });
+    });
+
+    it('with a key: a bank account the provider refuses is a French 400; its message never reaches the logs', async () => {
+      const { provider, accounts } = stripeConnect();
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      accounts.create.mockRejectedValueOnce(new Stripe.errors.StripeInvalidRequestError({ message: 'The bank account Yuki Moreau FR76… is invalid', type: 'invalid_request_error', code: 'account_number_invalid', param: 'external_account' }));
+      await expect(provider.savePayoutAccount(SAVE)).rejects.toMatchObject({ status: 400, message: "Notre prestataire de paiement refuse ce compte bancaire : vérifiez l'IBAN ou utilisez un autre compte." });
+      expect(warn.mock.calls.flat().join(' ')).toContain('account_number_invalid');
+      expect(warn.mock.calls.flat().join(' ')).not.toContain('Yuki');
+      warn.mockRestore();
     });
 
     it('with a key: a new IBAN on an existing account becomes its default EUR bank account; verified, no link', async () => {
       const { provider, accounts, accountLinks } = stripeConnect({ id: 'acct_1', payouts_enabled: true });
-      await expect(provider.savePayoutAccount({ ...SAVE, accountRef: 'acct_1', iban: 'DE89370400440532013000' })).resolves.toEqual({ accountRef: 'acct_1', verified: true, verificationUrl: null });
+      await expect(provider.savePayoutAccount({ ...SAVE, accountRef: 'acct_1', iban: 'DE89370400440532013000' })).resolves.toEqual({ accountRef: 'acct_1', verified: true });
       expect(accounts.create).not.toHaveBeenCalled();
       expect(accounts.createExternalAccount).toHaveBeenCalledWith('acct_1', {
         external_account: { object: 'bank_account', country: 'DE', currency: 'eur', account_number: 'DE89370400440532013000' },

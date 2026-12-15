@@ -1638,7 +1638,7 @@ export const thankDonation = (id: string, message: string): Promise<DonationItem
   request(`/donations/${encodeURIComponent(id)}/thank`, { method: 'POST', body: JSON.stringify({ message }) });
 
 // ─── MR-6 · « Revenus » › « Versements » ────────────────────────────────────────────────────────
-import type { PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse } from '@encre-et-plume/shared';
+import type { PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse, PayoutVerificationResponse } from '@encre-et-plume/shared';
 
 /** My unpaid share (« Solde disponible »), what a withdrawal pays now, and why it may not. */
 export const getPayoutBalance = (): Promise<PayoutBalance> => request('/payouts/balance');
@@ -1651,6 +1651,9 @@ export const withdrawPayout = (amountCents: number): Promise<PayoutRow> =>
   request('/payouts/withdraw', { method: 'POST', body: JSON.stringify({ amountCents }) });
 
 export const getPayoutMethod = (): Promise<PayoutMethodResponse> => request('/payouts/method');
+
+/** « Terminer la vérification »: the provider's identity check page (made on this request only). */
+export const startPayoutVerification = (): Promise<PayoutVerificationResponse> => request('/payouts/method/verification', { method: 'POST' });
 
 /** The IBAN goes to the provider; only its last 4 digits come back. */
 export const savePayoutMethod = (iban: string): Promise<PayoutMethodResponse> =>

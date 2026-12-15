@@ -53,7 +53,8 @@ interface Loaded {
   balance: PayoutBalance;
   rows: PayoutRow[];
   nextCursor: string | null;
-  method: PayoutMethodView | null;
+  /** undefined: it could not be read (the rest of the page still shows). */
+  method: PayoutMethodView | null | undefined;
 }
 
 export default function VersementsClient() {
@@ -61,8 +62,8 @@ export default function VersementsClient() {
   const feed = useFetchState<Loaded | null>(
     async () => {
       if (!account) return null;
-      const [balance, page, m] = await Promise.all([api.getPayoutBalance(), api.getPayouts(), api.getPayoutMethod()]);
-      return { balance, rows: page.items, nextCursor: page.nextCursor, method: m.method };
+      const [balance, page, m] = await Promise.all([api.getPayoutBalance(), api.getPayouts(), api.getPayoutMethod().catch(() => undefined)]);
+      return { balance, rows: page.items, nextCursor: page.nextCursor, method: m?.method };
     },
     [account?.id],
   );
@@ -162,6 +163,11 @@ export default function VersementsClient() {
           <div id="ep-pay-method" className="ep-rev-stat-label">
             Méthode de versement
           </div>
+          {method === undefined ? (
+            <p role="alert" style={{ ...errText, margin: '14px 0 0' }}>
+              Impossible de charger votre méthode de versement.
+            </p>
+          ) : (
           <div className="ep-pay-method">
             <span aria-hidden="true" className="ep-pay-swatch" />
             <div style={{ minWidth: 0 }}>
@@ -181,16 +187,8 @@ export default function VersementsClient() {
               {method ? 'Modifier' : 'Ajouter un IBAN'}
             </button>
           </div>
-          {method && !method.verified && (
-            <p style={{ margin: '10px 0 0', fontSize: 12, lineHeight: 1.5 }}>
-              <b>Vérification en cours</b> : le prestataire de paiement confirme votre identité avant le premier versement.{' '}
-              {method.verificationUrl && (
-                <a href={method.verificationUrl} style={{ color: 'var(--red-text)', fontWeight: 700 }}>
-                  Terminer la vérification
-                </a>
-              )}
-            </p>
           )}
+          {method && !method.verified && <Verification />}
           <p style={{ fontSize: 12, color: 'var(--muted)', margin: '13px 0 0', lineHeight: 1.6 }}>
             Commission plateforme <b style={{ color: 'var(--ink)' }}>{PAYOUT_COMMISSION_PCT} %</b> + TVA sur la commission, collectée automatiquement.
           </p>
@@ -266,6 +264,37 @@ export default function VersementsClient() {
       )}
       {dialog === 'calendar' && <CalendarDialog balance={b} onClose={() => setDialog(null)} />}
     </>
+  );
+}
+
+/** « Vérification en cours », and the provider's identity check page, asked for only when the creator clicks. */
+function Verification() {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function go() {
+    setPending(true);
+    setError(null);
+    try {
+      window.location.assign((await api.startPayoutVerification()).url);
+    } catch (e) {
+      setError(apiErrorMessage(e, "La vérification n'a pas pu démarrer. Réessayez dans un instant."));
+      setPending(false);
+    }
+  }
+  return (
+    <div style={{ margin: '10px 0 0', fontSize: 12, lineHeight: 1.5, display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+      <p style={{ margin: 0 }}>
+        <b>Vérification en cours</b> : le prestataire de paiement confirme votre identité avant le premier versement.
+      </p>
+      <button type="button" onClick={() => void go()} disabled={pending} className="ep-btn-compact ep-btn-compact--dark" style={{ minHeight: 44 }}>
+        Terminer la vérification
+      </button>
+      {error && (
+        <p role="alert" style={{ ...errText, margin: 0 }}>
+          {error}
+        </p>
+      )}
+    </div>
   );
 }
 

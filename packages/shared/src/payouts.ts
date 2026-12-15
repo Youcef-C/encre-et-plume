@@ -76,8 +76,11 @@ export interface PayoutMethodView {
   /** « ····4471 »: never more than the last 4 digits. */
   ibanMasked: string;
   verified: boolean;
-  /** The provider's identity check, while it is not done (null with the local fake, or once verified). */
-  verificationUrl: string | null;
+}
+
+/** POST /payouts/method/verification: the provider's identity check page, made on the creator's request. */
+export interface PayoutVerificationResponse {
+  url: string;
 }
 
 /** GET / PATCH /payouts/method */

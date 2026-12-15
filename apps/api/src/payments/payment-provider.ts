@@ -1,5 +1,5 @@
-import { BadGatewayException, ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { BadGatewayException, BadRequestException, ConflictException, HttpException, HttpStatus, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import Stripe from 'stripe';
 
 /**
@@ -91,8 +91,6 @@ export interface PayoutAccount {
   accountRef: string;
   /** The provider can pay it (identity and bank account checked). */
   verified: boolean;
-  /** While not verified: the provider's identity check page. */
-  verificationUrl: string | null;
 }
 /** MR-6 reconciliation: one money movement as the provider recorded it. */
 export interface ProviderMoney {
@@ -126,9 +124,12 @@ export interface PaymentProvider {
   changeSubscriptionTier(input: TierChangeInput): Promise<TierChangeOutcome>;
   /** MR-4 × MR-6: the tier the subscription's next invoices pay for, once an upgrade was paid (the upgrade tag cleared). */
   retagTier(providerRef: string, subscriptionId: string, tierId: string): Promise<void>;
-  /** MR-6: opens the creator's payout account, or gives an existing one a new bank account. */
+  /**
+   * MR-6: opens the creator's payout account, or gives an existing one a new bank account. A bank account the
+   * provider refuses is a French 400 (its message, which may repeat personal data, is never logged).
+   */
   savePayoutAccount(input: PayoutAccountInput): Promise<PayoutAccount>;
-  /** MR-6: the identity check page of a payout account not verified yet (null: nothing to check). */
+  /** MR-6: the identity check page of a payout account not verified yet (null: nothing to check). A provider write: on request only. */
   payoutAccountLink(accountRef: string, returnUrl: string): Promise<string | null>;
   /**
    * MR-6: moves `amountCents` to the payout account, ONCE per payout id whatever the retries. Throws
@@ -296,21 +297,32 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
     async savePayoutAccount(i) {
       const bank = { object: 'bank_account' as const, country: i.iban.slice(0, 2), currency: 'eur', account_number: i.iban };
       let account: Stripe.Account;
-      if (i.accountRef) {
-        await stripe.accounts.createExternalAccount(i.accountRef, { external_account: bank, default_for_currency: true });
-        account = await stripe.accounts.retrieve(i.accountRef);
-      } else {
-        account = await stripe.accounts.create({
-          type: 'custom',
-          country: 'FR',
-          business_type: 'individual',
-          capabilities: { transfers: { requested: true } },
-          external_account: bank,
-          metadata: { accountId: i.accountId },
-        });
+      try {
+        if (i.accountRef) {
+          await stripe.accounts.createExternalAccount(i.accountRef, { external_account: bank, default_for_currency: true });
+          account = await stripe.accounts.retrieve(i.accountRef);
+        } else {
+          // Created once per creator and IBAN: a retry after a lost answer finds the same account (no orphan). The
+          // key carries a digest of the IBAN, never the IBAN.
+          const digest = createHash('sha256').update(i.iban).digest('hex').slice(0, 16);
+          account = await stripe.accounts.create(
+            {
+              type: 'custom',
+              country: 'FR',
+              business_type: 'individual',
+              capabilities: { transfers: { requested: true } },
+              external_account: bank,
+              metadata: { accountId: i.accountId },
+            },
+            { idempotencyKey: `payout-account-${i.accountId}-${digest}` },
+          );
+        }
+      } catch (e) {
+        if (!(e instanceof Stripe.errors.StripeInvalidRequestError)) throw e;
+        logger.warn(`payout account refused by the provider: code=${e.code ?? 'unknown'} param=${e.param ?? 'none'}`);
+        throw new BadRequestException("Notre prestataire de paiement refuse ce compte bancaire : vérifiez l'IBAN ou utilisez un autre compte.");
       }
-      const verified = !!account.payouts_enabled;
-      return { accountRef: account.id, verified, verificationUrl: verified ? null : await onboardingLink(account.id, i.returnUrl) };
+      return { accountRef: account.id, verified: !!account.payouts_enabled };
     },
     payoutAccountLink: onboardingLink,
     async payOut({ payoutId, accountRef, amountCents }) {
@@ -428,7 +440,7 @@ function simulatedProvider(env: Env): PaymentProvider {
     },
     retagTier: async () => undefined,
     // MR-6: no identity check and no bank here: the account is verified at once, and a payout is paid at once.
-    savePayoutAccount: async (i) => ({ accountRef: i.accountRef ?? `acct_sim_${randomUUID()}`, verified: true, verificationUrl: null }),
+    savePayoutAccount: async (i) => ({ accountRef: i.accountRef ?? `acct_sim_${randomUUID()}`, verified: true }),
     payoutAccountLink: async () => null,
     payOut: async ({ payoutId }) => ({ ref: `tr_sim_${payoutId}` }),
     moneyBetween: async () => null,

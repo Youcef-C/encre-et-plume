@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse } from '@encre-et-plume/shared';
+import type { PayoutBalance, PayoutMethodResponse, PayoutRow, PayoutsResponse, PayoutVerificationResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { PayoutsService } from './payouts.service';
 import { PayoutMethodDto, PayoutsQueryDto, WithdrawDto } from './dto/payments.dto';
@@ -37,5 +37,12 @@ export class PayoutsController {
   @UseGuards(SessionGuard)
   saveMethod(@Body() dto: PayoutMethodDto, @Req() req: AuthRequest): Promise<PayoutMethodResponse> {
     return this.payouts.saveMethod(req.accountId, dto.iban);
+  }
+
+  /** « Terminer la vérification »: the provider's identity check page, made on this explicit request only. */
+  @Post('method/verification')
+  @UseGuards(SessionGuard)
+  startVerification(@Req() req: AuthRequest): Promise<PayoutVerificationResponse> {
+    return this.payouts.startVerification(req.accountId);
   }
 }

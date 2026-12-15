@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Inject, Injectable, Logger } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import {
   PAYOUT_MIN_CENTS,
@@ -12,6 +12,7 @@ import {
   type PayoutMethodResponse,
   type PayoutRow,
   type PayoutsResponse,
+  type PayoutVerificationResponse,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { QueueService } from '../queue/queue.service';
@@ -96,12 +97,26 @@ export class PayoutsService {
     return toPayoutRow(payout);
   }
 
-  /** GET /payouts/method */
+  /** GET /payouts/method — the database only: a provider outage never blanks the page, and a read never writes there. */
   async method(me: string): Promise<PayoutMethodResponse> {
     const m = await this.prisma.payoutMethod.findUnique({ where: { accountId: me } });
-    if (!m) return { method: null };
-    const verificationUrl = !m.verified && m.providerRef ? await this.provider.payoutAccountLink(m.providerRef, webOrigin() + RETURN_PATH) : null;
-    return { method: { ibanMasked: maskIban(m.ibanLast4), verified: m.verified, verificationUrl } };
+    return { method: m && { ibanMasked: maskIban(m.ibanLast4), verified: m.verified } };
+  }
+
+  /** POST /payouts/method/verification — « Terminer la vérification »: the provider's identity check page, made now. */
+  async startVerification(me: string): Promise<PayoutVerificationResponse> {
+    const m = await this.prisma.payoutMethod.findUnique({ where: { accountId: me } });
+    if (!m?.providerRef) throw new NotFoundException('Ajoutez un IBAN avant de vérifier votre identité.');
+    if (m.verified) throw new ConflictException('Votre méthode de versement est déjà vérifiée.');
+    let url: string | null;
+    try {
+      url = await this.provider.payoutAccountLink(m.providerRef, webOrigin() + RETURN_PATH);
+    } catch (e) {
+      this.logger.error(`verification link for ${me} failed: ${(e as { code?: string }).code ?? (e as Error).name}`);
+      throw new BadGatewayException("La vérification n'a pas pu démarrer. Réessayez dans un instant.");
+    }
+    if (!url) throw new ConflictException('Votre méthode de versement est déjà vérifiée.');
+    return { url };
   }
 
   /**
@@ -120,7 +135,7 @@ export class PayoutsService {
       const saved = await this.provider.savePayoutAccount({ accountId: me, accountRef: existing?.providerRef ?? null, iban: normalized, returnUrl: webOrigin() + RETURN_PATH });
       const data = { ibanLast4: normalized.slice(-4), providerRef: saved.accountRef, verified: saved.verified };
       await this.prisma.payoutMethod.upsert({ where: { accountId: me }, create: { accountId: me, ...data }, update: data });
-      return { method: { ibanMasked: maskIban(data.ibanLast4), verified: saved.verified, verificationUrl: saved.verificationUrl } };
+      return { method: { ibanMasked: maskIban(data.ibanLast4), verified: saved.verified } };
     } finally {
       await this.redis.delIfEquals(key, token);
     }

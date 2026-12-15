@@ -150,7 +150,7 @@ describe('MR-6 payout method', () => {
     if (!dbAvailable) return;
     await expect(service().saveMethod(ids.A, 'FR76 3000 6000 0112 3456 7890 188')).rejects.toBeInstanceOf(BadRequestException);
     const saved = await service().saveMethod(ids.A, IBAN);
-    expect(saved).toEqual({ method: { ibanMasked: '····0189', verified: true, verificationUrl: null } });
+    expect(saved).toEqual({ method: { ibanMasked: '····0189', verified: true } });
     expect(await service().method(ids.A)).toEqual(saved);
     const row = await prisma.payoutMethod.findUniqueOrThrow({ where: { accountId: ids.A } });
     expect(JSON.stringify(row)).not.toContain('30006000');
@@ -159,6 +159,22 @@ describe('MR-6 payout method', () => {
     await service().saveMethod(ids.A, 'DE89 3704 0044 0532 0130 00');
     expect(await prisma.payoutMethod.findUniqueOrThrow({ where: { accountId: ids.A } })).toMatchObject({ ibanLast4: '3000', providerRef: row.providerRef });
     expect(await service().method(ids.B)).toEqual({ method: null });
+  });
+
+  it('fix round 1: reading the method never calls the provider; its identity check page is made only on request (a provider error: a French 502)', async () => {
+    if (!dbAvailable) return;
+    await prisma.payoutMethod.update({ where: { accountId: ids.A }, data: { verified: false } });
+    const link = jest.fn().mockRejectedValue(new Error('provider down'));
+    const stripeLike = { ...fake, simulated: false, payoutAccountLink: link };
+    const svc = new PayoutsService(prisma as never, queue as never, stripeLike, redis as never);
+    await expect(svc.method(ids.A)).resolves.toEqual({ method: { ibanMasked: '····3000', verified: false } });
+    expect(link).not.toHaveBeenCalled();
+    await expect(svc.startVerification(ids.A)).rejects.toMatchObject({ status: 502, message: "La vérification n'a pas pu démarrer. Réessayez dans un instant." });
+    link.mockResolvedValueOnce('https://connect.stripe.com/setup/x');
+    await expect(svc.startVerification(ids.A)).resolves.toEqual({ url: 'https://connect.stripe.com/setup/x' });
+    await prisma.payoutMethod.update({ where: { accountId: ids.A }, data: { verified: true } });
+    await expect(svc.startVerification(ids.A)).rejects.toMatchObject({ status: 409 }); // nothing left to check
+    await expect(service().startVerification(ids.C)).rejects.toMatchObject({ status: 404 }); // no method
   });
 
   it('the method change holds a per-account mutex (the provider call runs under it, never under a transaction)', async () => {

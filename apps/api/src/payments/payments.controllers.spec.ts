@@ -117,7 +117,7 @@ describe('payments controllers', () => {
   });
 
   it('MR-6 authorization: « Versements » needs a session and acts on the CALLER\'s own balance, payouts and method only', async () => {
-    const methods = ['balance', 'history', 'withdraw', 'method', 'saveMethod'] as const;
+    const methods = ['balance', 'history', 'withdraw', 'method', 'saveMethod', 'startVerification'] as const;
     for (const m of methods) expect(guardsOf(PayoutsController.prototype, m)).toContain(SessionGuard);
     const payouts = Object.fromEntries(methods.map((m) => [m, jest.fn().mockResolvedValue({})]));
     const ctrl = new PayoutsController(payouts as never);
@@ -132,6 +132,8 @@ describe('payments controllers', () => {
     expect(payouts.method).toHaveBeenCalledWith('acc-me');
     await ctrl.saveMethod({ iban: 'FR7630006000011234567890189' }, req);
     expect(payouts.saveMethod).toHaveBeenCalledWith('acc-me', 'FR7630006000011234567890189');
+    await ctrl.startVerification(req);
+    expect(payouts.startVerification).toHaveBeenCalledWith('acc-me');
   });
 
   it('POST /webhooks/stripe passes the RAW body and the stripe-signature header, answers fast', async () => {
