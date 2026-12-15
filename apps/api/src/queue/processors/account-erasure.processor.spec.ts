@@ -478,13 +478,11 @@ describe('AccountErasureProcessor', () => {
     for (const m of ['payment', 'refundRequest', 'refund']) expect(prisma._tx[m]!.deleteMany).not.toHaveBeenCalled();
   });
 
-  it('MR-7 fix round 1: receipts others hold for its support page keep what they bought, its name replaced by the tombstone label', async () => {
+  it('MR-7 fix round 2: an issued receipt or credit note never changes (C. com. L123-22, RGPD 17(3)(b)): no Payment is written', async () => {
     await run();
-    const raw = callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('UPDATE "Payment"'));
-    expect(raw).toHaveLength(1);
-    const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
-    expect(sql).toMatch(/scope = 'profile' AND "scopeId" = \?::uuid/);
-    expect(values).toEqual([ACTIVE_ACCOUNT.displayName, ANONYMIZED_DISPLAY_NAME, ACCOUNT_ID]);
+    expect(callsOn('$executeRaw').filter((c) => (c.args as { sql: string }).sql.includes('"Payment"'))).toEqual([]);
+    expect(prisma._tx.payment.updateMany).not.toHaveBeenCalled();
+    expect(prisma._tx.payment.update).not.toHaveBeenCalled();
   });
 
   it('AD-10: its action log is KEPT (the record of what happened) without the person: actor, ip and browser nulled', async () => {
@@ -871,7 +869,7 @@ describe('AccountErasureProcessor', () => {
   it('everything runs inside the ONE erasure transaction', async () => {
     await run();
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(5); // + SET LOCAL lock_timeout, + the frozen receipts' name (MR-7)
+    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(4); // + SET LOCAL lock_timeout
   });
 
   it('fix round 1: a lock wait is bounded inside the transaction: SET LOCAL lock_timeout is its first statement, under the 60 s', async () => {
