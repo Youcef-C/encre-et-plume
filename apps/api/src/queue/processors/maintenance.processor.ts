@@ -14,7 +14,7 @@ import { QueueService } from '../queue.service';
 import { EmailService } from '../../email/email.service';
 import { purgeAnonymousTickets, resendPendingReplies } from '../../support/support-sweeps';
 import { purgeDeletedProjects } from '../../projects/project-purge';
-import { purgeExpiredProjectJobs } from '../../projects/project-jobs.service';
+import { purgeExpiredProjectJobs, purgeOrphanJobMedia } from '../../projects/project-jobs.service';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
@@ -145,6 +145,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'message-oversight-reads', run: () => this.purgeOversightReads() }, // AD-11 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
       { name: 'project-jobs', run: () => purgeExpiredProjectJobs(this.prisma, this.media) }, // CS-9 5F exports past their TTL
+      { name: 'project-job-orphans', run: () => purgeOrphanJobMedia(this.prisma, this.media) }, // CS-9: files no job holds
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),

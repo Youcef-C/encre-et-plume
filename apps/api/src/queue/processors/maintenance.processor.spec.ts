@@ -31,6 +31,7 @@ function makePrisma() {
     article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
     chapter: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, // CS-11 held releases
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
+    $queryRaw: jest.fn().mockResolvedValue([]), // CS-9 orphan job files
   };
   return prisma;
 }
@@ -71,6 +72,7 @@ describe('MaintenanceProcessor (F-25)', () => {
     await processor.process({}, { name: 'gc' } as Job);
     const where = prisma.projectJob.findMany.mock.calls[0][0].where;
     expect(Date.now() - where.createdAt.lt.getTime()).toBeGreaterThanOrEqual(7 * DAY - 1000);
+    expect((prisma.$queryRaw.mock.calls.map((c: unknown[]) => (c[0] as string[]).join('?')) as string[]).some((q) => q.includes(`variants ? 'projectJob'`))).toBe(true);
   });
 
   it('targets the maintenance queue', () => {

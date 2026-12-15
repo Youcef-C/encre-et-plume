@@ -26,12 +26,12 @@ export async function runProjectJob(start: () => Promise<ProjectJobItem>, signal
   const deadline = Date.now() + DEADLINE_MS;
   let delay = 1000;
   while (job.status === 'pending') {
-    if (Date.now() > deadline) throw { statusCode: 408, message: 'L’export prend plus de temps que prévu. Réessayez plus tard.', error: 'Timeout' } satisfies ApiError;
+    if (Date.now() > deadline) throw { statusCode: 408, message: 'Cette opération prend plus de temps que prévu. Réessayez plus tard.', error: 'Timeout' } satisfies ApiError;
     await sleep(delay, signal);
     delay = Math.min(delay * 1.5, 5000);
     job = await getProjectJob(job.id);
   }
-  if (job.status === 'failed') throw { statusCode: 422, message: job.error ?? 'L’export a échoué.', error: 'Failed' } satisfies ApiError;
+  if (job.status === 'failed') throw { statusCode: 422, message: job.error ?? 'L’opération a échoué.', error: 'Failed' } satisfies ApiError;
   return job;
 }
 

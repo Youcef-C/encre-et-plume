@@ -58,37 +58,41 @@ export class WorkerRunner implements OnModuleDestroy {
       );
 
       worker.on('completed', (job) => this.metrics.onJobCompleted(job));
-      // BullMQ emits 'failed' after EACH failed attempt, not only the final one.
-      // Only dead-letter when all attempts are exhausted.
-      worker.on('failed', (job, err) => {
-        this.metrics.onJobFailed(job, err);
-        const maxAttempts = job?.opts.attempts ?? 1;
-        const attemptsMade = job?.attemptsMade ?? 1;
-        if (!job || attemptsMade < maxAttempts) return; // retry pending — not the final failure
-
-        // Dead-letter async — never drop permanently failed jobs
-        void this.queueService
-          .enqueue(
-            this.queueService.deadLetterName as 'dead-letter',
-            job.name ?? 'unknown',
-            {
-              queue: processor.queue,
-              name: job.name,
-              data: job.data,
-              failedReason: err.message,
-              originalJobId: job.id,
-            },
-            {},
-          )
-          .then(() => this.metrics.onDeadLetter(processor.queue, job.id, err))
-          .catch((e: Error) => this.logger.error(`dead-letter enqueue failed: ${e.message}`));
-      });
+      worker.on('failed', (job, err) => this.onFailed(processor, job, err));
 
       this.workers.push(worker);
       this.logger.log(
         `Worker started: queue=${processor.queue} concurrency=${processor.concurrency ?? 5}`,
       );
     }
+  }
+
+  /**
+   * BullMQ emits 'failed' after EACH failed attempt, not only the final one. Only the last one dead-letters the job
+   * (never dropped permanently) and tells its processor, so a record the processor keeps does not stay « pending ».
+   */
+  onFailed(processor: JobProcessor, job: Job | undefined, err: Error): void {
+    this.metrics.onJobFailed(job, err);
+    const maxAttempts = job?.opts.attempts ?? 1;
+    const attemptsMade = job?.attemptsMade ?? 1;
+    if (!job || attemptsMade < maxAttempts) return; // retry pending — not the final failure
+
+    void this.queueService
+      .enqueue(
+        this.queueService.deadLetterName as 'dead-letter',
+        job.name ?? 'unknown',
+        {
+          queue: processor.queue,
+          name: job.name,
+          data: job.data,
+          failedReason: err.message,
+          originalJobId: job.id,
+        },
+        {},
+      )
+      .then(() => this.metrics.onDeadLetter(processor.queue, job.id, err))
+      .catch((e: Error) => this.logger.error(`dead-letter enqueue failed: ${e.message}`));
+    void processor.onDeadLetter?.(job.data as never, err).catch((e: Error) => this.logger.error(`onDeadLetter failed: ${e.message}`));
   }
 
   async close(): Promise<void> {

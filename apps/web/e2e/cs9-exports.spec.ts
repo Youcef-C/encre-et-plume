@@ -68,10 +68,24 @@ test.describe.serial('CS-9 « Exporter »', () => {
     expect((await download).suggestedFilename()).toBe(`${slug}-dossier-editeur.pdf`);
   });
 
-  test('a stranger cannot queue an export of the project (404)', async ({ playwright }) => {
+  test('signed out: 401; signed in but not a member: the same 404 as an unknown project', async ({ playwright, browser }) => {
     const anon = await playwright.request.newContext();
-    const res = await anon.post(`${API}/projects/${slug}/exports`, { data: { format: 'project-archive' } });
-    expect([401, 404]).toContain(res.status());
+    expect((await anon.post(`${API}/projects/${slug}/exports`, { data: { format: 'project-archive' } })).status()).toBe(401);
     await anon.dispose();
+
+    const ctx = await browser.newContext({ storageState: undefined });
+    const stranger = await ctx.newPage();
+    await stranger.goto('/connexion');
+    await stranger.getByLabel(/e-mail/i).fill('qa_e2e_cs13_stranger@test.com');
+    await stranger.getByLabel(/mot de passe/i).fill('password123');
+    await stranger.getByRole('button', { name: /se connecter/i }).click();
+    await expect(stranger).toHaveURL('/', { timeout: 10_000 });
+    const res = await stranger.request.post(`${API}/projects/${slug}/exports`, { data: { format: 'project-archive' } });
+    expect(res.status()).toBe(404);
+    const unknown = await stranger.request.post(`${API}/projects/no-such-project-${Date.now()}/exports`, { data: { format: 'project-archive' } });
+    expect(unknown.status()).toBe(404);
+    // A job id is a uuid at the boundary.
+    expect((await stranger.request.get(`${API}/project-jobs/not-a-uuid`)).status()).toBe(400);
+    await ctx.close();
   });
 });

@@ -60,3 +60,6 @@ export interface ImportProjectRequest {
 export interface ImportProjectResponse {
   slug: string;
 }
+
+/** A job still pending after this long lost its worker: it counts as failed (dedup, cap, status). */
+export const PROJECT_JOB_STALE_MINUTES = 30;

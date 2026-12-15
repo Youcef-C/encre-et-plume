@@ -11,6 +11,8 @@ import { S3StorageService } from '../../media/s3-storage.service';
 import { ExportRefused, buildProjectExport } from '../../projects/project-export';
 import { duplicateProject } from '../../projects/project-duplicate';
 import { NotificationsService } from '../../notifications/notifications.service';
+import { GROUP_GATE_CREATORS } from '../../projects/members.service';
+import { isMemberOf } from '../../projects/projects.service';
 
 /**
  * CS-9 / 5F « Exporter »: builds one export file off the request path and stores it as the asker's private
@@ -32,9 +34,17 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
   ) {}
 
   async process({ jobId }: ProjectJobPayload, job?: Job): Promise<void> {
-    const row = await this.prisma.projectJob.findUnique({ where: { id: jobId } });
+    const row = await this.prisma.projectJob.findUnique({
+      where: { id: jobId },
+      include: { project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } } },
+    });
     if (!row || row.status === 'ready') return;
     const fail = (error: string) => this.prisma.projectJob.update({ where: { id: jobId }, data: { status: 'failed', error } });
+    // Membership is checked again when the job runs: someone who left since asking gets nothing built.
+    if (row.project.deletedAt || !isMemberOf(row.project as never, row.requestedById)) {
+      await fail('Vous n’êtes plus membre de ce projet.');
+      return;
+    }
     // Files are built in a temp folder of the job's own, removed whatever happens.
     const dir = await mkdtemp(join(tmpdir(), 'ep-job-'));
     try {
@@ -58,6 +68,11 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  }
+
+  /** Dead-lettered (or stalled past BullMQ's limit) without `process` reporting: fail the row it left pending. */
+  async onDeadLetter({ jobId }: ProjectJobPayload): Promise<void> {
+    await this.prisma.projectJob.updateMany({ where: { id: jobId, status: 'pending' }, data: { status: 'failed', error: 'Le traitement a échoué. Réessayez dans un instant.' } });
   }
 
   /** CS-12 « Dupliquer »: the copy, then the job points at it; the other current members are told (never silent). */

@@ -3,6 +3,7 @@ import {
   CHAPTER_EXPORT_FORMATS,
   PROJECT_EXPORT_TTL_DAYS,
   PROJECT_JOBS_IN_FLIGHT_MAX,
+  PROJECT_JOB_STALE_MINUTES,
   type CreateProjectExportRequest,
   type ProjectJobItem,
   type ProjectJobPayload,
@@ -15,6 +16,10 @@ import { isMemberOf } from './projects.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** A job pending longer than this lost its worker (killed, stalled past retries): it counts as failed. */
+const STALE_MS = PROJECT_JOB_STALE_MINUTES * 60_000;
+const STALE_ERROR = 'Interrompu : relancez-le.';
+const NOUNS: Record<string, string> = { duplicate: 'duplications', import: 'imports' };
 export const PRINT_NEEDS_VALIDATED = 'L’export prêt-presse demande toutes les planches validées.';
 
 type JobRow = {
@@ -68,33 +73,55 @@ export class ProjectJobsService {
   }
 
   async get(accountId: string, id: string): Promise<ProjectJobItem> {
-    const row = UUID_RE.test(id)
+    let row = UUID_RE.test(id)
       ? await this.prisma.projectJob.findUnique({
           where: { id },
           include: { project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } }, resultProject: { select: { slug: true } } },
         })
       : null;
     if (!row || row.requestedById !== accountId || row.project.deletedAt || !isMemberOf(row.project as never, accountId)) {
-      throw new NotFoundException('Export introuvable');
+      throw new NotFoundException('Introuvable');
+    }
+    if (row.status === 'pending' && row.createdAt.getTime() < Date.now() - STALE_MS) {
+      // A worker killed mid-job never reports: past the window the job is dead, said so once.
+      await this.prisma.projectJob.updateMany({ where: { id: row.id, status: 'pending' }, data: { status: 'failed', error: STALE_ERROR } });
+      row = { ...row, status: 'failed', error: STALE_ERROR };
     }
     const url = row.status === 'ready' && row.mediaId ? (await this.media.signedUrl(accountId, row.mediaId)).url : null;
     return toItem(row, url);
   }
 
-  /** One row per (person, project, chapter, format) in flight; a per-person cap; then the queue. */
+  /**
+   * One job in flight per (person, project, chapter, format), held by a partial unique index (the migration): a
+   * concurrent twin gets the job already queued. A per-person cap; then the queue. Jobs pending past STALE_MS
+   * (a killed worker) are failed first, so they hold neither the dedup nor the cap.
+   */
   async enqueue(accountId: string, data: { projectId: string; chapterId: string | null; format: string }): Promise<ProjectJobItem> {
-    const same = await this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...data } });
+    const noun = NOUNS[data.format] ?? 'exports';
+    await this.prisma.projectJob.updateMany({
+      where: { requestedById: accountId, status: 'pending', createdAt: { lt: new Date(Date.now() - STALE_MS) } },
+      data: { status: 'failed', error: STALE_ERROR },
+    });
+    const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...data } });
+    const same = await pendingTwin();
     if (same) return toItem(same, null);
     const inFlight = await this.prisma.projectJob.count({ where: { requestedById: accountId, status: 'pending' } });
     if (inFlight >= PROJECT_JOBS_IN_FLIGHT_MAX) {
-      throw new HttpException(`Déjà ${PROJECT_JOBS_IN_FLIGHT_MAX} exports en cours : patientez un instant.`, HttpStatus.TOO_MANY_REQUESTS);
+      throw new HttpException(`Déjà ${PROJECT_JOBS_IN_FLIGHT_MAX} ${noun} en cours : patientez un instant.`, HttpStatus.TOO_MANY_REQUESTS);
     }
-    const row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } });
+    let row: JobRow;
+    try {
+      row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } });
+    } catch (e) {
+      const twin = (e as { code?: string }).code === 'P2002' ? await pendingTwin() : null;
+      if (twin) return toItem(twin, null);
+      throw e;
+    }
     try {
       await this.queue.enqueue<ProjectJobPayload>('project-jobs', 'run', { jobId: row.id }, { idempotencyKey: `project-job-${row.id}` });
     } catch {
       await this.prisma.projectJob.update({ where: { id: row.id }, data: { status: 'failed', error: 'Service momentanément indisponible.' } });
-      throw new ServiceUnavailableException('Les exports sont momentanément indisponibles. Réessayez dans un instant.');
+      throw new ServiceUnavailableException(`Les ${noun} sont momentanément indisponibles. Réessayez dans un instant.`);
     }
     return toItem(row, null);
   }
@@ -146,4 +173,18 @@ export async function purgeExpiredProjectJobs(
       return count;
     },
   );
+}
+
+/**
+ * Nightly sweep: a file a job made that no job holds (the upload went through but the job's own update did not,
+ * then a retry made another). Tagged at creation (`variants.projectJob`), at least an hour old.
+ */
+export async function purgeOrphanJobMedia(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>): Promise<number> {
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT m.id FROM "Media" m
+    WHERE m.kind = 'attachment' AND m.variants ? 'projectJob' AND m."createdAt" < now() - interval '1 hour'
+      AND NOT EXISTS (SELECT 1 FROM "ProjectJob" j WHERE j."mediaId" = m.id)
+    LIMIT ${SWEEP_PAGE}`;
+  for (const r of rows) await media.deleteMediaById(r.id);
+  return rows.length;
 }

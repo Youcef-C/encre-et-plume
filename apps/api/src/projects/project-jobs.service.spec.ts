@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, HttpException, NotFoundException } from '@nestjs/common';
-import { ProjectJobsService, purgeExpiredProjectJobs } from './project-jobs.service';
+import { ProjectJobsService, purgeExpiredProjectJobs, purgeOrphanJobMedia } from './project-jobs.service';
 
 const CH = '0190a000-0000-7000-8000-0000000000c2';
 const JOB = '0190a000-0000-7000-8000-0000000000a1';
@@ -39,6 +39,7 @@ function setup() {
       count: jest.fn().mockResolvedValue(0),
       create: jest.fn(({ data }: { data: Record<string, unknown> }) => Promise.resolve(ROW(data))),
       update: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
   };
   const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
@@ -93,6 +94,25 @@ describe('ProjectJobsService.requestExport (CS-9 5F)', () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 
+  it('a job pending for over 30 minutes is dead: failed before the dedup and the cap look', async () => {
+    const { service, prisma } = setup();
+    await service.requestExport('acc-me', 'lame-de-fond', { format: 'tome-dossier' });
+    const stale = prisma.projectJob.updateMany.mock.calls[0][0];
+    expect(stale.where).toMatchObject({ requestedById: 'acc-me', status: 'pending' });
+    expect(Date.now() - stale.where.createdAt.lt.getTime()).toBeGreaterThanOrEqual(30 * 60_000 - 1000);
+    expect(stale.data).toMatchObject({ status: 'failed' });
+    expect(prisma.projectJob.updateMany.mock.invocationCallOrder[0]).toBeLessThan(prisma.projectJob.findFirst.mock.invocationCallOrder[0]!);
+  });
+
+  it('the dedup is atomic: a concurrent twin (unique violation) returns the job already in flight', async () => {
+    const { service, prisma, queue } = setup();
+    prisma.projectJob.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce(ROW({ id: 'twin' }));
+    prisma.projectJob.create.mockRejectedValueOnce(Object.assign(new Error('unique'), { code: 'P2002' }));
+    const job = await service.requestExport('acc-me', 'lame-de-fond', { format: 'chapter-pdf', chapterId: CH });
+    expect(job.id).toBe('twin');
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
   it('429 past the per-person cap of jobs in flight', async () => {
     const { service, prisma } = setup();
     prisma.projectJob.count.mockResolvedValue(3);
@@ -127,6 +147,15 @@ describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »)', () => {
   });
 });
 
+describe('wording follows the job', () => {
+  it('a duplicate past the cap speaks of duplications, not exports', async () => {
+    const { service, prisma } = setup();
+    prisma.project.findUnique.mockResolvedValue(PROJECT({ ownerId: 'acc-me' }));
+    prisma.projectJob.count.mockResolvedValue(3);
+    await expect(service.requestDuplicate('acc-me', 'lame-de-fond')).rejects.toThrow('Déjà 3 duplications en cours');
+  });
+});
+
 describe('ProjectJobsService.get', () => {
   const withProject = (o: Record<string, unknown> = {}) => ({ ...ROW(o), project: PROJECT(), resultProject: null });
 
@@ -153,6 +182,13 @@ describe('ProjectJobsService.get', () => {
     expect(await service.get('acc-me', JOB)).toMatchObject({ format: 'duplicate', status: 'ready', projectSlug: 'lame-de-fond-copie', url: null });
   });
 
+  it('a job pending for over 30 minutes reads failed (and is marked so)', async () => {
+    const { service, prisma } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue(withProject({ createdAt: new Date(Date.now() - 31 * 60_000) }));
+    expect(await service.get('acc-me', JOB)).toMatchObject({ status: 'failed', error: expect.stringMatching(/interrompu/i) });
+    expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: JOB, status: 'pending' }, data: { status: 'failed', error: expect.any(String) } });
+  });
+
   it('a failed job carries its reason', async () => {
     const { service, prisma } = setup();
     prisma.projectJob.findUnique.mockResolvedValue(withProject({ status: 'failed', error: 'Ce chapitre n’a pas encore de scénario.' }));
@@ -177,5 +213,17 @@ describe('purgeExpiredProjectJobs (nightly sweep)', () => {
     expect(media.deleteMediaById).toHaveBeenCalledTimes(1);
     expect(media.deleteMediaById).toHaveBeenCalledWith('m1');
     expect(prisma.projectJob.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['j1', 'j2'] } } });
+  });
+});
+
+describe('purgeOrphanJobMedia (nightly sweep)', () => {
+  it('deletes the files a job made but no job holds (a retry after the upload, a lost update)', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ id: 'm-orphan' }]) };
+    const media = { deleteMediaById: jest.fn().mockResolvedValue(undefined) };
+    expect(await purgeOrphanJobMedia(prisma as never, media)).toBe(1);
+    expect(media.deleteMediaById).toHaveBeenCalledWith('m-orphan');
+    const sql = (prisma.$queryRaw.mock.calls[0][0] as string[]).join('?');
+    expect(sql).toContain(`variants ? 'projectJob'`);
+    expect(sql).toContain('NOT EXISTS');
   });
 });

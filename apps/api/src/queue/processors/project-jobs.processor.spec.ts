@@ -12,11 +12,12 @@ jest.mock('../../projects/project-export', () => {
 });
 const build = builder.buildProjectExport as jest.Mock;
 
-const ROW = (o: Record<string, unknown> = {}) => ({ id: 'job-1', projectId: 'proj-1', chapterId: 'c2', requestedById: 'acc-me', format: 'chapter-pdf', status: 'pending', ...o });
+const MEMBER_PROJECT = { ownerId: 'acc-owner', deletedAt: null, work: { creators: [{ accountId: 'acc-me', groupRole: 'member', permissions: [] }] } };
+const ROW = (o: Record<string, unknown> = {}) => ({ id: 'job-1', projectId: 'proj-1', chapterId: 'c2', requestedById: 'acc-me', format: 'chapter-pdf', status: 'pending', project: MEMBER_PROJECT, ...o });
 
 function setup(row: Record<string, unknown> | null = ROW()) {
   const prisma = {
-    projectJob: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}) },
+    projectJob: { findUnique: jest.fn().mockResolvedValue(row), update: jest.fn().mockResolvedValue({}), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Maya Chen' }) },
   };
   const media = { createPrivateFile: jest.fn().mockResolvedValue({ mediaId: 'm-1' }) };
@@ -72,6 +73,23 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     });
     await setup().proc.process({ jobId: 'job-1' }, bull(0));
     expect(existsSync(dir)).toBe(false);
+  });
+
+  it('re-checks membership when the job runs: someone who left (or a deleted project) gets nothing built', async () => {
+    for (const project of [{ ...MEMBER_PROJECT, work: { creators: [] } }, { ...MEMBER_PROJECT, deletedAt: new Date() }]) {
+      const { proc, prisma, media } = setup(ROW({ project }));
+      await proc.process({ jobId: 'job-1' }, bull(0));
+      expect(prisma.projectJob.update).toHaveBeenCalledWith({ where: { id: 'job-1' }, data: { status: 'failed', error: 'Vous n’êtes plus membre de ce projet.' } });
+      expect(media.createPrivateFile).not.toHaveBeenCalled();
+    }
+    expect(build).not.toHaveBeenCalled();
+    expect(duplicateProject).not.toHaveBeenCalled();
+  });
+
+  it('a job that dies (stalled, killed) is failed from the dead-letter hook, if still pending', async () => {
+    const { proc, prisma } = setup();
+    await proc.onDeadLetter({ jobId: 'job-1' });
+    expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: 'job-1', status: 'pending' }, data: { status: 'failed', error: expect.stringMatching(/échoué/) } });
   });
 
   it('is idempotent: a ready or missing job is left alone', async () => {

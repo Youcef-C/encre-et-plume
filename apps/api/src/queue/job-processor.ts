@@ -9,4 +9,7 @@ export interface JobProcessor<T = unknown> {
   /** BullMQ Worker concurrency. Default 5. */
   readonly concurrency?: number;
   process(data: T, job: Job): Promise<void>;
+  /** Called once the job is dead-lettered (last attempt failed, or stalled past BullMQ's limit): a processor that
+   *  keeps a record of its own (a status row) fails it here, since `process` never got to. */
+  onDeadLetter?(data: T, err: Error): Promise<void>;
 }

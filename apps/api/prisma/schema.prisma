@@ -2623,6 +2623,7 @@ model ProjectJob {
   @@index([projectId])
   @@index([chapterId])
   @@index([requestedById, status]) // the per-person « jobs in flight » cap
+  // + partial unique index (migration SQL): one PENDING job per (requestedById, projectId, chapterId, format).
   @@index([resultProjectId])
   @@index([createdAt]) // the expiry sweep
 }

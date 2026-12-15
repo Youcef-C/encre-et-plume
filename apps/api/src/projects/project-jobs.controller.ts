@@ -1,6 +1,6 @@
-import { Body, Controller, Get, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import {
   PROJECT_EXPORT_FORMATS,
   PROJECT_IMPORT_MAX_FILES,
@@ -14,17 +14,17 @@ import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { ProjectJobsService } from './project-jobs.service';
 import { ProjectImportService } from './project-import.service';
 
-class CreateProjectExportDto implements CreateProjectExportRequest {
+export class CreateProjectExportDto implements CreateProjectExportRequest {
   @IsIn(PROJECT_EXPORT_FORMATS)
   format!: ProjectExportFormat;
 
   @IsOptional()
-  @IsString()
+  @IsUUID()
   chapterId?: string;
 }
 
 class ImportFileDto {
-  @IsString()
+  @IsUUID()
   mediaId!: string;
 
   @IsString()
@@ -32,7 +32,7 @@ class ImportFileDto {
   filename!: string;
 }
 
-class ImportProjectDto implements ImportProjectRequest {
+export class ImportProjectDto implements ImportProjectRequest {
   @IsString()
   @MaxLength(200)
   title!: string;
@@ -72,7 +72,7 @@ export class ProjectJobsController {
   }
 
   @Get('project-jobs/:id')
-  get(@Req() req: AuthRequest, @Param('id') id: string): Promise<ProjectJobItem> {
+  get(@Req() req: AuthRequest, @Param('id', new ParseUUIDPipe()) id: string): Promise<ProjectJobItem> {
     return this.jobs.get(req.accountId, id);
   }
 }
