@@ -6,8 +6,10 @@ import type { PrismaService } from '../prisma/prisma.service';
 // same one without pulling in the projects services.
 //
 // RIGHTS-HOLDERS (review ruling, CPI L113-3: an œuvre de collaboration is the joint property of its co-authors): every
-// credited co-author of the work, current OR former (a retired WorkCreator keeps the credit, so it keeps the rights),
-// except an erased account (F-14 tombstone; open owner question, see the CS-11 report). « Solo » = one rights-holder.
+// credited co-author of the work, current OR former (a retired WorkCreator keeps the credit, so it keeps the rights).
+// An erased account (F-14 tombstone) is still a part owner (owner 2026-12-15) but can neither consent nor sign: this
+// rule, the consent set and the signer set read the LIVE rights-holders; the views (Droits & licence, a contract's
+// signatures) list the erased parts apart. « Solo » = one live rights-holder.
 
 type RightsPrisma = Pick<PrismaService, 'workCreator' | 'rightsAgreement' | 'rightsConsent'>;
 

@@ -535,10 +535,10 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.shortlistEntry.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ editorId: ACCOUNT_ID }, { talentId: ACCOUNT_ID }] } });
   });
 
-  it('PUB-7: votes deleted; entries withdrawn only while results are unpublished', async () => {
+  it('PUB-7: votes deleted; its contest entries KEPT, running contests included (owner 2026-12-15: a co-author withdraws it)', async () => {
     await run();
     expect(prisma._tx.contestVote.deleteMany).toHaveBeenCalledWith({ where: { voterId: ACCOUNT_ID } });
-    expect(prisma._tx.contestEntry.deleteMany).toHaveBeenCalledWith({ where: { participantId: ACCOUNT_ID, contest: { resultsPublishedAt: null } } });
+    expect(prisma._tx.contestEntry.deleteMany).not.toHaveBeenCalled();
   });
 
   it('MR-3: donations KEPT (accounting), only the free-text message erased', async () => {

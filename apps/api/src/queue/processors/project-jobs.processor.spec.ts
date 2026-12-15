@@ -110,12 +110,22 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     jest.useFakeTimers();
     try {
       let finish!: () => void;
-      build.mockImplementation(() => new Promise((r) => (finish = () => r({ body: Buffer.from('x'), contentType: 'application/pdf', ext: 'pdf', downloadName: 'x.pdf' }))));
+      let building!: () => void;
+      const built = new Promise<void>((r) => (building = r));
+      build.mockImplementation(
+        () =>
+          new Promise((r) => {
+            finish = () => r({ body: Buffer.from('x'), contentType: 'application/pdf', ext: 'pdf', downloadName: 'x.pdf' });
+            building();
+          }),
+      );
       const { proc, prisma } = setup();
       const run = proc.process({ jobId: 'job-1' }, bull(0));
       await jest.advanceTimersByTimeAsync(0);
       const beats = () => prisma.projectJob.updateMany.mock.calls.filter((c) => 'heartbeatAt' in c[0].data).length;
       expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: 'job-1', status: 'pending' }, data: { heartbeatAt: expect.any(Date) } });
+      // The builder runs after real I/O (the job's temp folder), which advancing fake timers does not wait for.
+      await built;
       await jest.advanceTimersByTimeAsync(11 * 60_000);
       expect(beats()).toBe(3); // start + two beats
       finish();
