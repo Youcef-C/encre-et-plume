@@ -161,9 +161,16 @@ export class ContestOrganizerService {
     }
     const branding = b.branded === undefined ? c.branding : await this.branding(a, b); // a client that does not send it keeps it
     const row = await this.prisma.$transaction(async (tx) => {
+      // Guarded on the state read above: a submission (or results) committing meanwhile makes it match nothing, so an
+      // edit can never land on what the staff are reviewing.
+      const { count } = await tx.contest.updateMany({
+        where: { id, resultsPublishedAt: null, ...(c.publishedAt ? { publishedAt: { not: null } } : { publishedAt: null, submittedAt: null }) },
+        data: { ...next, branding },
+      });
+      if (!count) throw new ConflictException('Le concours vient de changer (soumis, publié ou clos) : rechargez la page.');
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'update' } });
       if (b.articleId) await this.linkArticle(tx, a, id, b.articleId);
-      return tx.contest.update({ where: { id }, data: { ...next, branding } });
+      return tx.contest.findUniqueOrThrow({ where: { id } });
     });
     return toDto(row, (await this.counts([id])).get(id) ?? 0);
   }

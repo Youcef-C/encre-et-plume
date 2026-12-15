@@ -69,6 +69,8 @@ export async function commitChapterPublish(
     // offline check and our commit; once that delete has committed the row no longer matches.
     const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
     if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+    // A delete holding the same lock may have committed first: then there is nothing left to publish.
+    if (!(await tx.chapter.findUnique({ where: { id: chapterId }, select: { id: true } }))) throw new ConflictException('Ce chapitre a été supprimé.');
     // CS-11: the rights gate, read again INSIDE the transaction. The Work row is share-locked, so a terms change or a
     // consent (which lock it for update in syncRightsOptOuts) cannot slip between this read and the commit.
     await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${chapter.workId}::uuid FOR SHARE`;

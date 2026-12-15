@@ -215,11 +215,22 @@ describe('ContestOrganizerService', () => {
   it('after publication only the description, rules and a later deadline change', async () => {
     const { svc, prisma } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
-    prisma.contest.update.mockResolvedValue(row());
+    prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.contest.findUniqueOrThrow = jest.fn().mockResolvedValue(row());
     await expect(svc.update(actor, 'c1', brief({ prizes: ['1re place : autre'] }))).rejects.toBeInstanceOf(ConflictException);
     await expect(svc.update(actor, 'c1', brief({ title: 'T', theme: 'th', prizes: ['1re place : x'], deadline: future(10) }))).rejects.toBeInstanceOf(ConflictException);
     await svc.update(actor, 'c1', brief({ title: 'T', theme: 'th', prizes: ['1re place : x'], deadline: future(40), description: 'Nouveau' }));
-    expect(prisma.contest.update).toHaveBeenCalled();
+    // Guarded on the live state read (no results published meanwhile).
+    expect(prisma.contest.updateMany.mock.calls[0][0].where).toEqual({ id: 'c1', resultsPublishedAt: null, publishedAt: { not: null } });
+  });
+
+  it('AD-9: a draft\'s edit is guarded on « still a draft, not submitted »: a submission committing meanwhile is a 409', async () => {
+    const { svc, prisma } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row());
+    prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 0 });
+    await expect(svc.update(actor, 'c1', brief())).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.contest.updateMany.mock.calls[0][0].where).toEqual({ id: 'c1', resultsPublishedAt: null, publishedAt: null, submittedAt: null });
+    expect(prisma.contestEntryAudit.create).not.toHaveBeenCalled();
   });
 
   it('a decision is audited with who and notifies the entrant', async () => {

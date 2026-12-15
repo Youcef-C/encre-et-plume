@@ -74,6 +74,10 @@ describe('ChaptersService', () => {
         delete: jest.fn().mockResolvedValue({}),
       },
       work: { update: jest.fn().mockResolvedValue({}) },
+      // PUB-1: reader traces a delete checks under the project lock.
+      readingProgress: { findFirst: jest.fn().mockResolvedValue(null) },
+      comment: { findFirst: jest.fn().mockResolvedValue(null) },
+      reaction: { findFirst: jest.fn().mockResolvedValue(null) },
       page: {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
@@ -432,6 +436,19 @@ describe('ChaptersService', () => {
       await expect(service.remove('acc-noa', 'ch-1')).rejects.toThrow(ForbiddenException);
       await expect(service.remove('acc-yuki', 'ch-1')).rejects.toThrow(ForbiddenException);
       expect(prisma.chapter.delete).not.toHaveBeenCalled();
+    });
+
+    it('defense in depth: any reader trace (progress, comment, reaction) refuses it too, read under the project lock', async () => {
+      prisma.page.count.mockResolvedValue(0);
+      for (const model of ['readingProgress', 'comment', 'reaction']) {
+        prisma[model].findFirst.mockResolvedValueOnce({ id: 'trace' });
+        await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow('Un chapitre déjà paru ne se supprime pas');
+      }
+      expect(prisma.comment.findFirst).toHaveBeenCalledWith({ where: { targetType: 'chapter', targetId: 'ch-1' }, select: { id: true } });
+      expect(prisma.$queryRaw.mock.calls[0][0].join('')).toContain('FOR UPDATE'); // the publish path's lock
+      expect(prisma.chapter.delete).not.toHaveBeenCalled();
+      prisma.$queryRaw.mockResolvedValue([]); // the project was deleted meanwhile
+      await expect(service.remove('acc-me', 'ch-1')).rejects.toThrow(ConflictException);
     });
 
     it('a chapter that was ever online is never hard-deleted (its readers, comments and likes are a record): 409', async () => {

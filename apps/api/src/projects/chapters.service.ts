@@ -489,22 +489,35 @@ export class ChaptersService {
     const { chapter, project } = await this.loadWritableChapter(accountId, chapterId);
     // Like unpublishing: a chapter is the group's, deleting one is the leadership's decision.
     if (!canManageProject(project, accountId)) throw new ForbiddenException('Seule la direction du groupe peut supprimer un chapitre.');
-    // PUB-1: a chapter once online has readers (progress), comments and likes: it is a record, never hard-deleted.
-    if (chapter.firstPublishedAt || chapter.status === 'published') {
-      throw new ConflictException('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet avec ses commentaires et l’historique des lecteurs.');
-    }
-    if (chapter.status === 'scheduled') throw new ConflictException('Ce chapitre est programmé : annulez d’abord sa sortie depuis Publier.');
-    // R2-6: never destroy a member's cards as a side effect of deleting a chapter, and never orphan
-    // them either (R2-1d forbids a chapterless card). The user empties the chapter first — moving
-    // the cards to another chapter (R2-5) or deleting them.
-    const held = await this.prisma.page.count({ where: { chapterId } });
-    if (held > 0) {
-      throw new ConflictException(
-        `Ce chapitre contient ${held} carte${held > 1 ? 's' : ''}. Déplacez-les ou supprimez-les d’abord.`,
-      );
-    }
-    await this.prisma.chapter.delete({ where: { id: chapterId } });
-    await syncWorkChapterCount(this.prisma, chapter.workId);
+    const workId = chapter.workId;
+    await this.prisma.$transaction(async (tx) => {
+      // The publish path's lock: a racing publish (or release) cannot slip between the checks below and the delete.
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (locked.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+      const row = await tx.chapter.findUnique({ where: { id: chapterId }, select: { status: true, firstPublishedAt: true } });
+      if (!row) throw new NotFoundException('Chapitre introuvable');
+      // PUB-1: a chapter once online has readers, comments and likes: a record, never hard-deleted. Defense in depth,
+      // any reader trace counts as « was online » even without the marker (and its FK RESTRICT would refuse anyway).
+      const traces =
+        row.firstPublishedAt ||
+        row.status === 'published' ||
+        (await tx.readingProgress.findFirst({ where: { chapterId }, select: { id: true } })) ||
+        (await tx.comment.findFirst({ where: { targetType: 'chapter', targetId: chapterId }, select: { id: true } })) ||
+        (await tx.reaction.findFirst({ where: { targetType: 'chapter', targetId: chapterId }, select: { id: true } }));
+      if (traces) {
+        throw new ConflictException('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet avec ses commentaires et l’historique des lecteurs.');
+      }
+      if (row.status === 'scheduled') throw new ConflictException('Ce chapitre est programmé : annulez d’abord sa sortie depuis Publier.');
+      // R2-6: never destroy a member's cards as a side effect of deleting a chapter, and never orphan
+      // them either (R2-1d forbids a chapterless card). The user empties the chapter first — moving
+      // the cards to another chapter (R2-5) or deleting them.
+      const held = await tx.page.count({ where: { chapterId } });
+      if (held > 0) {
+        throw new ConflictException(`Ce chapitre contient ${held} carte${held > 1 ? 's' : ''}. Déplacez-les ou supprimez-les d’abord.`);
+      }
+      await tx.chapter.delete({ where: { id: chapterId } });
+    });
+    await syncWorkChapterCount(this.prisma, workId);
   }
 
   // ── helpers ────────────────────────────────────────────────────────────────
