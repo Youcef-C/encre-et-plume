@@ -6,6 +6,7 @@ import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
+import { AssetsService } from './assets.service';
 import type { CreateProjectRequest } from '@encre-et-plume/shared';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
 
@@ -806,8 +807,9 @@ describe('ProjectsService workspace (CS-2)', () => {
   let service: ProjectsService;
   let prisma: any;
   let media: { getForOwner: jest.Mock };
+  let assets: { stripArt: jest.Mock };
 
-  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters, creators, reviews.
+  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters and creators.
   const WORKSPACE = (o: Record<string, unknown> = {}) => ({
     id: 'proj-1',
     ownerId: 'acc-me',
@@ -832,10 +834,6 @@ describe('ProjectsService workspace (CS-2)', () => {
         { id: 'ch-0', number: 0, title: 'Prologue', status: 'published', targetPages: 2 },
         { id: 'ch-1', number: 1, title: null, status: 'draft', targetPages: 20 },
       ],
-      reviews: [
-        { id: 'r1', authorName: 'Lea', storyRating: 4, artRating: 5, text: 'super', hidden: false, createdAt: new Date('2024-03-02') },
-        { id: 'r2', authorName: 'Hugo', storyRating: 2, artRating: 3, text: 'secret', hidden: true, createdAt: new Date('2024-03-01') },
-      ],
     },
     pages: [
       { id: 'page-1', chapterId: 'ch-0', title: 'Page 1', stage: 'scenario', version: 1, fileTags: ['scenario'], linkedFileIds: [] },
@@ -859,6 +857,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       ),
     };
     media = { getForOwner: jest.fn() };
+    assets = { stripArt: jest.fn().mockImplementation((c: string[][]) => Promise.resolve(c.map(() => null))) };
     const stub = () => ({}) as never;
     service = new ProjectsService(
       prisma as unknown as PrismaService,
@@ -867,6 +866,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       media as unknown as MediaService,
       stub() as unknown as InvitationsService,
       stub() as unknown as CallsService,
+      assets as unknown as AssetsService,
     );
   };
 
@@ -902,22 +902,28 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(prisma.project.findUnique).toHaveBeenCalledTimes(1);
     });
 
-    it('returns the full payload for a member: ordered members/chapters, pages, review summary, hidden text blanked', async () => {
+    it('returns the full payload for a member: ordered members, chapters and pages', async () => {
       const res = await service.getWorkspace('acc-me', 'lames-de-brume');
       expect(res.title).toBe('Lames de Brume');
       expect(res.workSlug).toBe('lames-de-brume');
+      expect(res.workId).toBe('work-1'); // Infos « Avis du lectorat » reads /works/:workId/reviews
       expect(res.members.map((m) => m.accountId)).toEqual(['acc-me', 'acc-yuki']);
       // Both profile roles → both icons for acc-me; single role for acc-yuki.
       expect(res.members.map((m) => m.roles)).toEqual([['scenariste', 'dessinateur'], ['dessinateur']]);
       expect(res.chapters.map((c) => c.number)).toEqual([0, 1]);
       expect(res.pages).toHaveLength(1);
-      // summary over all reviews: story (4+2)/2=3, art (5+3)/2=4, overall ((4.5)+(2.5))/2=3.5, count 2
-      expect(res.reviews.summary).toEqual({ overall: 3.5, story: 3, art: 4, count: 2 });
-      const hidden = res.reviews.items.find((r) => r.hidden)!;
-      expect(hidden.text).toBe('');
       expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true, isLeader: true, canMerge: true });
       // CS-2 card-modal: the project label palette rides along for the filter row + modal picker.
       expect(res.labels).toEqual([{ id: 'lab-1', name: 'À revoir', color: '#e8261c' }]);
+    });
+
+    // The legacy CS-2 `reviews` block read EVERY review unpaginated and served the text of moderation-deleted
+    // ones (it only knew the pre-PUB-3 `hidden` flag). Infos reads the PUB-3 endpoint now: the workspace
+    // neither loads nor returns reviews.
+    it('neither loads nor returns the work reviews (Infos reads GET /works/:workId/reviews)', async () => {
+      const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+      expect(res).not.toHaveProperty('reviews');
+      expect(prisma.project.findUnique.mock.calls[0][0].include.work.include).not.toHaveProperty('reviews');
     });
 
     it('a non-owner member sees isMember:true, isOwner:false', async () => {
@@ -997,6 +1003,50 @@ describe('ProjectsService workspace (CS-2)', () => {
       // …and the pinned head rides along as a nested select on the same read.
       expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.drawnAgainstAsset).toEqual({
         select: { id: true, currentVersion: true },
+      });
+    });
+
+    // Chemin de fer artwork (owner 2026-12-15, CS7-E15 back): each tile draws its planche's most
+    // advanced drawing. The candidates' media ids ride the SAME workspace read (assetLinks), then ONE
+    // batched F-10 resolution for the whole project: never a lookup per planche.
+    describe('planche artwork (art)', () => {
+      const link = (id: string, type: string, kind: string | null, mediaId: string, updatedAt = '2026-12-01') => ({
+        asset: { id, type, kind, filename: `${id}.png`, currentVersion: 1, mediaId, updatedAt: new Date(updatedAt) },
+      });
+      const ART = (m: string) => ({ thumb: `https://signed/${m}/thumb`, web: `https://signed/${m}/web` });
+      const withLinks = (visibility = 'prive') =>
+        build(
+          WORKSPACE({
+            visibility,
+            pages: [
+              // lettrage beats encrage beats nemu; the scenario and the reference are never artwork.
+              { id: 'p1', chapterId: 'ch-0', title: 'P1', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-nemu', 'dessin', 'nemu', 'm-nemu'), link('a-enc', 'dessin', 'encrage', 'm-enc'), link('a-scn', 'scenario', 'scenario', 'm-scn'), link('a-ref', 'ref', 'references', 'm-ref')] },
+              // the encrage is a .clip (no thumb derivative): the nemu that has one stands in.
+              { id: 'p2', chapterId: 'ch-0', title: 'P2', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-clip', 'dessin', 'encrage', 'm-clip'), link('a-nemu2', 'dessin', 'nemu', 'm-nemu2')] },
+              // a pre-rework (kind-less) page file, and within one rank the latest file wins.
+              { id: 'p3', chapterId: 'ch-0', title: 'P3', stage: 'nemu', fileTags: [], linkedFileIds: [], assetLinks: [link('a-old', 'page', null, 'm-old', '2026-11-01'), link('a-new', 'page', null, 'm-new', '2026-12-10')] },
+              { id: 'p4', chapterId: 'ch-0', title: 'P4', stage: 'scenario', fileTags: [], linkedFileIds: [], assetLinks: [] },
+            ],
+          }),
+        );
+
+      it('hands each planche its drawings best first to ONE batched resolution, and draws what it picks', async () => {
+        withLinks();
+        assets.stripArt.mockResolvedValue([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
+        const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+        expect(res.pages.map((p) => p.art)).toEqual([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
+        expect(assets.stripArt).toHaveBeenCalledTimes(1);
+        // lettrage › encrage › nemu › kind-less page › dessin; the latest file first within a rank.
+        expect(assets.stripArt.mock.calls[0][0]).toEqual([['m-enc', 'm-nemu'], ['m-clip', 'm-nemu2'], ['m-new', 'm-old'], []]);
+        // The media ids come from the workspace read itself.
+        expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.assetLinks.include.asset.select).toMatchObject({ mediaId: true, updatedAt: true });
+      });
+
+      it('is never resolved for a non-member: project files are member-only (CS-3)', async () => {
+        withLinks('public');
+        const res = await service.getWorkspace('stranger', 'lames-de-brume');
+        expect(res.pages.every((p) => p.art === null)).toBe(true);
+        expect(assets.stripArt).not.toHaveBeenCalled();
       });
     });
   });

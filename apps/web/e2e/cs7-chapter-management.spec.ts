@@ -9,6 +9,7 @@
  * Split-test convention: run this spec + the auth/nav smoke only, not the full e2e suite.
  */
 import { test, expect, type Page } from '@playwright/test';
+import { plancheFile } from './fixtures/png';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
@@ -60,6 +61,15 @@ async function addPlanche(page: Page) {
   await strip(page).getByRole('button', { name: '＋', exact: true }).click();
   await page.getByRole('menuitem', { name: 'À la fin du chapitre' }).click();
   await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(before + 1, { timeout: 8_000 });
+}
+
+/** The vignette's menu rows are reached with the arrow keys from its first item. */
+async function arrowTo(page: Page, name: RegExp) {
+  for (let i = 0; i < 15; i++) {
+    if (name.test(await page.evaluate(() => document.activeElement?.textContent ?? ''))) return;
+    await page.keyboard.press('ArrowDown');
+  }
+  throw new Error(`menu item ${name} not reached with the keyboard`);
 }
 
 /** The planche's context menu → a submenu row → an entry. */
@@ -165,7 +175,8 @@ test.describe.serial('CS-7 · chapter management', () => {
   });
 
   // R2-6: deleting a chapter that still holds planches is refused; moving the planche out (R2-5) unblocks it.
-  // The manga Studio draws no chapter delete nor planche move any more, so the server rule is driven directly.
+  // The manga Studio draws no chapter delete, so the server rule is driven directly (the move's own UI,
+  // « Déplacer vers un chapitre », is CS7-E12 / E14).
   test('CS7-E5: a chapter holding planches refuses deletion; moving the planche out unblocks it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     const ws = async () => (await (await page.request.get(`${API}/projects/${slug}`)).json()) as {
@@ -323,9 +334,31 @@ test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round tri
     await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
   });
 
-  test('CS7-E13: a deleted planche stays deleted after the round trip', async ({ page }) => {
+  // Owner 2026-12-15 (induced deviation): the vignette menu's « Déplacer vers un chapitre › » is R2-5's move.
+  test('CS7-E12: a planche moved to another chapter from its menu survives the round trip', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await openChapter(page, slug, 1);
+    // A second chapter to move into: « ＋ Nouveau chapitre » selects it, so come back to Ch. 1.
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 2)).toBeVisible({ timeout: 8_000 });
+    await openChapter(page, slug, 1);
+    await expect(planche(page, '01')).toBeVisible();
+
+    await planche(page, '01').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Déplacer vers un chapitre/ }).click();
+    await page.getByRole('menuitem', { name: /^Ch\. 2/ }).click();
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
+
+    await tabRoundTrip(page);
+    await expect(chapterEyebrow(page, 1)).toBeVisible();
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
+  });
+
+  test('CS7-E13: a deleted planche stays deleted after the round trip', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await openChapter(page, slug, 2);
     await expect(planche(page, '01')).toBeVisible();
 
     await planche(page, '01').click({ button: 'right' });
@@ -337,6 +370,94 @@ test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round tri
 
     await tabRoundTrip(page);
     await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
+  });
+
+  // The move without a pointer: Shift+F10 opens the vignette menu, the arrows and Enter do the rest. The
+  // planche's own chapter is never offered, and both rail counts follow in the same page load (R3-3).
+  test('CS7-E14: the keyboard moves a validated planche to another chapter; both rail counts follow and it persists', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await openChapter(page, slug, 1);
+    await addPlanche(page);
+    await plancheMenu(page, '01', /Changer d'étape/, /Validé/);
+    const ch1 = rail(page).getByRole('button', { name: /^Ch\. 1 / });
+    const ch2 = rail(page).getByRole('button', { name: /^Ch\. 2 / });
+    await expect(ch1).toContainText('01/20', { timeout: 8_000 });
+    await expect(ch2).toContainText('00/20');
+
+    await planche(page, '01').focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Planche 01' })).toBeVisible();
+    await arrowTo(page, /Déplacer vers un chapitre/);
+    await page.keyboard.press('Enter');
+    const sub = page.getByRole('menu', { name: 'Planche 01' });
+    await expect(sub.getByRole('menuitem', { name: /^Ch\. 1/ })).toHaveCount(0);
+    await arrowTo(page, /^Ch\. 2/);
+    await page.keyboard.press('Enter');
+
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
+    await expect(ch1).toContainText('00/20', { timeout: 8_000 });
+    await expect(ch2).toContainText('01/20');
+
+    await tabRoundTrip(page);
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Validé/, { timeout: 8_000 });
+  });
+});
+
+/**
+ * R6, back after the rework (owner 2026-12-15, induced deviation: the redesign's hatch stands in for art).
+ * A vignette draws its planche's linked drawing from the F-10 derivatives, a plain lazy <img> srcset,
+ * the number on top; a planche with no drawing keeps the hatch.
+ */
+test.describe.serial('CS-7 R6 · the chemin de fer draws the linked artwork', () => {
+  let slug: string;
+
+  test.beforeAll(async ({ browser }) => {
+    const page = await browser.newPage();
+    await login(page, OWNER_EMAIL);
+    slug = await createProject(page, `E2E CS7 R6 ${Date.now()}`);
+    await page.close();
+  });
+
+  test('CS7-E15: a linked Encrage file replaces the hatch; a bare planche keeps it', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}`);
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await addPlanche(page);
+    await addPlanche(page);
+
+    // Studio 5A import: an « Encrage » file for Planche 01, at the imposed single format (1400 × 1900).
+    await page.goto(`/projet/${slug}?tab=fichiers`);
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await dialog.getByRole('radio', { name: 'Encrage', exact: true }).check({ force: true });
+    await dialog.getByRole('combobox', { name: 'Planche' }).click();
+    await page.getByRole('option', { name: /^Planche 01/ }).click();
+    await dialog.getByLabel('Fichiers à importer').setInputFiles(plancheFile('planche-01.png'));
+    await dialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 });
+
+    // The thumbnail derivative is made off the request path (F-8): reload until the vignette has it.
+    const art = planche(page, '01').locator('img.ep-planches-art');
+    await expect(async () => {
+      await page.goto(`/projet/${slug}`);
+      await expect(art).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 45_000 });
+
+    // F-10: the bytes come from storage (derivatives, signed for a private file), never from the API.
+    const src = (await art.getAttribute('src'))!;
+    expect(src).toContain('thumb.webp');
+    expect(src).not.toContain('/projects/');
+    const srcset = (await art.getAttribute('srcset'))!;
+    expect(srcset).toMatch(/thumb\.webp\S* 320w/);
+    expect(srcset).toMatch(/web\.webp\S* 1280w/);
+    await expect(art).toHaveAttribute('loading', 'lazy');
+    await expect.poll(() => art.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+
+    // The number stays on top of the drawing; the bare planche keeps the hatch.
+    await expect(planche(page, '01').locator('.ep-planches-num')).toHaveText('01');
+    await expect(planche(page, '02').locator('img')).toHaveCount(0);
   });
 });
 
