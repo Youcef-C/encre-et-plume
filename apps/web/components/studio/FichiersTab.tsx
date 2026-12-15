@@ -260,7 +260,8 @@ export default function FichiersTab() {
                           >
                             Historique des versions
                           </MenuItem>
-                          {canWrite && (
+                          {/* CS-19 Q3: a file a planche uses is taken off it by a delete: « Fusion » (server-enforced). */}
+                          {canWrite && (canMerge || a.linkedPages.length === 0) && (
                             <MenuItem
                               accent
                               onClick={() => {

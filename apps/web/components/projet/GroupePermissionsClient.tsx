@@ -10,8 +10,9 @@
 // RIGHTS below. Rows the redesign draws without a server gate (« Poser les bulles », « Publier un
 // chapitre ») are left out; « Revenus du projet » is MR-5's page, not drawn from here.
 // Induced deviation (owner decision 2026-12-15, Q2; the redesign draws no Fusion control): the « Droit
-// « Fusion » » card under the matrix, one OnBrandCheckbox per member. A leader (or the owner) grants or revokes
-// it; leadership always holds it (checked, locked); nobody toggles their own. The server enforces all of it.
+// « Fusion » » card under the matrix, one OnBrandCheckbox per member. Whoever manages the group (owner, leaders,
+// co-leaders) grants or revokes it; leadership always holds it (checked, locked); nobody toggles their own. The
+// server enforces all of it.
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -323,7 +324,7 @@ export default function GroupePermissionsClient() {
             <div className="ep-groupe-aside-title">Droit « Fusion »</div>
             <p style={{ margin: '0 0 10px', fontSize: 12, lineHeight: 1.5, color: 'var(--muted)' }}>
               Intégrer une version proposée, ou un fichier proposé pour une planche. Les responsables et co-responsables de groupe
-              l&apos;ont toujours ; une personne responsable de groupe l&apos;accorde ou le retire aux autres membres.
+              l’ont toujours, et l’accordent ou le retirent aux autres membres.
             </p>
             {fusionError && (
               <p role="alert" style={{ margin: '0 0 10px', fontSize: 13, fontWeight: 700, color: 'var(--red-text)' }}>
@@ -333,7 +334,7 @@ export default function GroupePermissionsClient() {
             <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
               {group.members.map((m) => {
                 const always = isLead(m);
-                const editable = group.viewer.isLeader && !always && m.accountId !== selfId;
+                const editable = group.viewer.canManage && !always && m.accountId !== selfId;
                 return (
                   <li key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 44, borderTop: '1px solid var(--line)', flexWrap: 'wrap' }}>
                     <MemberAvatar avatar={m.avatar} size={24} />

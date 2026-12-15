@@ -493,7 +493,7 @@ export default function ProjetsClient() {
     () => (account ? getMyProjects({ ...base, archived: true, page: 1 }) : Promise.resolve(null)),
     [account, sort, q, type, status],
   );
-  // CS-16: the soft-deleted projects this person leads, restorable until their purge date.
+  // CS-16: the soft-deleted projects this person leads, listed until their purge date (no restore, owner 2026-12-15).
   const deletedFeed = useFetchState(
     () => (account ? getMyProjects({ ...base, deleted: true, page: 1 }) : Promise.resolve(null)),
     [account, sort, q, type, status],

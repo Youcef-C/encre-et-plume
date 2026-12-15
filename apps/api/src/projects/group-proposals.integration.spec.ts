@@ -25,7 +25,7 @@ let dbAvailable = false;
 const accountIds: string[] = [];
 const workIds: string[] = [];
 const notifications = { create: jest.fn().mockResolvedValue(null) };
-const members = () => new MembersService(prisma as never, notifications as never);
+const members = () => new MembersService(prisma as never, notifications as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never); // Q14 limiter: always under
 
 async function account(k: string) {
   const a = await prisma.account.create({ data: { displayName: `Pers ${k}`, email: `cs10p-${tag}-${k}@example.test`, passwordHash: 'x', profileSlug: `cs10p-${tag}-${k}` } });

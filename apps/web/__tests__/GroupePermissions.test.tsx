@@ -231,7 +231,7 @@ describe('5D — members × part', () => {
   });
 });
 
-// Owner decision 2026-12-15 (Q2): a leader grants or revokes « Fusion » per member; leadership always holds it.
+// Owner decision 2026-12-15 (Q2): the group's managers grant or revoke « Fusion » per member; leadership always holds it.
 describe('5D — the « Fusion » right', () => {
   const lea: GroupMemberDto = { ...yuki, id: 'wc-lea', accountId: 'acc-lea', name: 'Léa Bonnet', slug: 'lea', sharePct: 0, permissions: ['ecriture', 'fusion'], effectivePermissions: ['ecriture', 'fusion'] };
   const co: GroupMemberDto = { ...yuki, id: 'wc-co', accountId: 'acc-co', name: 'Inès Roche', slug: 'ines', groupRole: 'coleader', sharePct: 0, effectivePermissions: ['ecriture', 'corrections', 'fusion'] };
@@ -269,15 +269,25 @@ describe('5D — the « Fusion » right', () => {
     expect(c.getAllByText('toujours')).toHaveLength(2);
   });
 
-  it('a co-leader or a member reads it without changing it', async () => {
+  it('a co-leader toggles it too (fix round 1 ruling), never on their own row', async () => {
     vi.mocked(api.getGroupMembers).mockResolvedValue(
       group({ members: [owner, yuki, lea, co], viewer: { memberId: 'wc-co', groupRole: 'coleader', canManage: true, isLeader: false } }),
     );
     renderPage({ ...account, id: 'acc-co' } as AccountSummary);
     const c = within(await card());
-    expect(c.getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' })).toBeDisabled();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Yuki Moreau' })).toBeEnabled();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Inès Roche' })).toBeDisabled();
+  });
+
+  it('a plain member reads it without changing it', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ members: [owner, yuki, lea, co], viewer: { memberId: 'wc-yuki', groupRole: 'member', canManage: false, isLeader: false } }),
+    );
+    renderPage({ ...account, id: 'acc-yuki' } as AccountSummary);
+    const c = within(await card());
     expect(c.getByRole('checkbox', { name: 'Fusion pour Léa Bonnet' })).toBeChecked();
     expect(c.getByRole('checkbox', { name: 'Fusion pour Léa Bonnet' })).toBeDisabled();
+    expect(c.getByRole('checkbox', { name: 'Fusion pour Moi' })).toBeDisabled();
   });
 
   it('surfaces the server’s refusal and keeps the toggle as it was', async () => {

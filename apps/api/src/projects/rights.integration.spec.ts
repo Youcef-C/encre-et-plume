@@ -30,7 +30,7 @@ const ALL = { publication: true, promotion: true, concours: true, espace_editeur
 const queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
 const notifications = { create: jest.fn().mockResolvedValue(null) };
 const rights = () => new RightsService(prisma as never, queue as never);
-const members = () => new MembersService(prisma as never, notifications as never);
+const members = () => new MembersService(prisma as never, notifications as never, { incrOrThrow: async () => 1, expire: async () => undefined } as never); // Q14 limiter: always under
 const contracts = () =>
   new ContractsService(prisma as never, { assertEligible: jest.fn().mockResolvedValue(undefined) } as never, notifications as never, {
     createConversation: jest.fn().mockRejectedValue(new Error('no messaging here')),

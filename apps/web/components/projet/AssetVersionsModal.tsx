@@ -253,6 +253,51 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
         </div>
 
         <div style={{ flex: '1 1 auto', overflowY: 'auto', padding: 16 }}>
+          {rowError && (
+            <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
+              {rowError}
+            </div>
+          )}
+          {/* CS-19 Q3: proposed planche links come with the file, so they show even when the version list does not load. */}
+          {proposedLinks.length > 0 && (
+            <ul aria-label="Planches proposées" style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {proposedLinks.map((l) => (
+                <li key={l.pageId} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}>
+                  <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+                    <div style={{ fontSize: 13, color: 'var(--ink)' }}>{`Proposé pour ${l.title}`}</div>
+                    <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
+                      <Parts items={[l.authorName, dateFr(l.createdAt)]} />
+                    </div>
+                  </div>
+                  <span style={pendingBadge}>En attente de fusion</span>
+                  {canMerge && (
+                    <button
+                      type="button"
+                      onClick={() => void integrateLink(l)}
+                      disabled={actingLink !== null}
+                      aria-label={`Intégrer le lien vers ${l.title}`}
+                      className="ep-btn-success"
+                      style={rowActionBtn}
+                    >
+                      {actingLink === l.pageId ? 'Intégration…' : 'Intégrer'}
+                    </button>
+                  )}
+                  {(canMerge || l.authorId === account?.id) && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRejectLink(l)}
+                      disabled={actingLink !== null}
+                      aria-label={`${canMerge ? 'Rejeter' : 'Retirer'} le lien vers ${l.title}`}
+                      className="ep-btn-danger-outline"
+                      style={rowActionBtn}
+                    >
+                      {canMerge ? 'Rejeter' : 'Retirer'}
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
           {loadError ? (
             <div style={{ fontSize: 14, color: 'var(--ink2)' }}>
               Impossible de charger les versions.{' '}
@@ -266,50 +311,6 @@ export default function AssetVersionsModal({ slug, asset, readOnly = false, canM
             <>
               {comparable && versions.length < 2 && (
                 <div style={{ fontSize: 12, color: 'var(--ink2)', marginBottom: 10 }}>Une seule version : rien à comparer.</div>
-              )}
-              {rowError && (
-                <div role="alert" style={{ fontSize: 13, color: 'var(--red-text)', fontWeight: 700, marginBottom: 10 }}>
-                  {rowError}
-                </div>
-              )}
-              {proposedLinks.length > 0 && (
-                <ul aria-label="Planches proposées" style={{ listStyle: 'none', margin: '0 0 10px', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {proposedLinks.map((l) => (
-                    <li key={l.pageId} style={{ display: 'flex', flexWrap: 'wrap', gap: 10, border: '1px solid var(--line)', borderRadius: 4, padding: '10px 12px' }}>
-                      <div style={{ flex: '1 1 160px', minWidth: 0 }}>
-                        <div style={{ fontSize: 13, color: 'var(--ink)' }}>{`Proposé pour ${l.title}`}</div>
-                        <div style={{ fontSize: 11, color: 'var(--ink2)', fontWeight: 700, marginTop: 3 }}>
-                          <Parts items={[l.authorName, dateFr(l.createdAt)]} />
-                        </div>
-                      </div>
-                      <span style={pendingBadge}>En attente de fusion</span>
-                      {canMerge && (
-                        <button
-                          type="button"
-                          onClick={() => void integrateLink(l)}
-                          disabled={actingLink !== null}
-                          aria-label={`Intégrer le lien vers ${l.title}`}
-                          className="ep-btn-success"
-                          style={rowActionBtn}
-                        >
-                          {actingLink === l.pageId ? 'Intégration…' : 'Intégrer'}
-                        </button>
-                      )}
-                      {(canMerge || l.authorId === account?.id) && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmRejectLink(l)}
-                          disabled={actingLink !== null}
-                          aria-label={`${canMerge ? 'Rejeter' : 'Retirer'} le lien vers ${l.title}`}
-                          className="ep-btn-danger-outline"
-                          style={rowActionBtn}
-                        >
-                          {canMerge ? 'Rejeter' : 'Retirer'}
-                        </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
               )}
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {versions.map((v, i) => {

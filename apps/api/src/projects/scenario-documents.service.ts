@@ -361,7 +361,9 @@ export class ScenarioDocumentsService {
     const media = await this.media.ingestAsset(accountId, Buffer.from(body.html, 'utf8'), HTML);
     const filename = await this.uniqueScenarioFilename(page.projectId, page.title);
     const created = await this.assets.createAsset(accountId, page.project.slug, { mediaId: media.id, filename, type: 'scenario' });
-    await this.assets.linkToPage(accountId, created.id, { pageId, type: 'scenario' });
+    // The card's own first draft replaces nothing: a direct link even without « Fusion » (CS-19 Q3), or the draft
+    // would vanish on the next open and every save would materialize another file.
+    await this.assets.linkToPage(accountId, created.id, { pageId, type: 'scenario' }, { direct: true });
     // Follow-up 7 — this branch cuts v1, so the doc is born already versioned. `updatedAt` is pinned
     // to the same instant as `versionedAt`: Prisma's auto-@updatedAt lands a hair later and the fresh
     // draft would read as unsaved from birth.

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type {
   GroupMemberDto,
   GroupMembersResponse,
@@ -102,11 +102,10 @@ export function assertCanWrite(project: ProjectWithCreators, accountId: string):
 /**
  * CS-19 — the « Fusion » gate: integrating a proposed version, rejecting someone else's, and repointing
  * the head (`POST /assets/:id/active-version` IS a merge under another name). Leadership implies it.
+ * Q3: also integrating a proposed planche link, and taking a file off a planche (unlink, delete).
  */
-export function assertCanMerge(project: ProjectWithCreators, accountId: string): void {
-  if (!hasGroupPermission(project, accountId, 'fusion')) {
-    throw new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet.");
-  }
+export function assertCanMerge(project: ProjectWithCreators, accountId: string, message = "Vous n'avez pas la permission « Fusion » sur ce projet."): void {
+  if (!hasGroupPermission(project, accountId, 'fusion')) throw new ForbiddenException(message);
 }
 
 /** True for the project owner or a `leader` row (CS-16 project-delete gate). Co-leaders are false. */
@@ -308,8 +307,7 @@ export class MembersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
-    // Optional so the direct-construction specs (new MembersService(prisma, notifications)) still work; Nest injects it.
-    @Optional() private readonly redis?: RedisService,
+    private readonly redis: RedisService, // Q14: the permission-change limiter
   ) {}
 
   // ── GET /projects/:slug/members ───────────────────────────────────────────
@@ -496,7 +494,6 @@ export class MembersService {
   async updateMember(accountId: string, memberId: string, dto: UpdateGroupMemberRequest): Promise<GroupMembersResponse> {
     const { project, row } = await this.loadMemberRow(memberId);
     this.assertCanManage(project, accountId);
-    await this.rateLimitPermissionChange(accountId, project.id);
 
     const data: { groupRole?: string; permissions?: string[]; role?: string } = {};
     let demoteTo: string | null = null; // someone else's demotion: a proposal, applied with consent
@@ -512,11 +509,8 @@ export class MembersService {
       }
       data.permissions = [...new Set(dto.permissions)];
       const held = row.permissions ?? [];
-      // Owner decision 2026-12-15 (Q2): « Fusion » is granted or revoked by a leader (or the owner) only.
-      if (data.permissions.includes('fusion') !== held.includes('fusion') && !isGroupLeader(project, accountId)) {
-        throw new ForbiddenException('Seule une personne responsable de groupe peut accorder ou retirer le droit « Fusion ».');
-      }
-      // CLAUDE.md « nobody grants themselves a permission they lack »: leadership holds every right already, and a
+      // Owner decision 2026-12-15 (Q2): « Fusion » is a toggle like the others, for whoever manages the group
+      // (owner, leaders, co-leaders: assertCanManage above). CLAUDE.md « nobody grants themselves a permission they lack »: leadership holds every right already, and a
       // toggle stored on their own row would outlive stepping down.
       if (row.accountId === accountId && data.permissions.some((p) => !held.includes(p))) {
         throw new ForbiddenException('Personne ne peut s’accorder un droit à soi-même.');
@@ -558,6 +552,8 @@ export class MembersService {
 
     let notices: Notice[] = [];
     if (Object.keys(data).length > 0 || demoteTo) {
+      // Counted once the body is valid and allowed, and only when something is about to change (Q14).
+      await this.rateLimitPermissionChange(accountId, project.id);
       notices = await this.prisma.$transaction(async (tx) => {
         await lockGroup(tx, project.id, project.workId);
         if (Object.keys(data).length > 0) {
@@ -1079,7 +1075,7 @@ export class MembersService {
 
   /** Same shape as the controllers' Redis limiters (fail-closed, e2e escape hatch never in prod), keyed per actor AND project. */
   private async rateLimitPermissionChange(accountId: string, projectId: string): Promise<void> {
-    if (!this.redis || (process.env['DISABLE_RATE_LIMIT'] === 'true' && process.env['NODE_ENV'] !== 'production')) return;
+    if (process.env['DISABLE_RATE_LIMIT'] === 'true' && process.env['NODE_ENV'] !== 'production') return;
     const key = `rl:group-perm:${accountId}:${projectId}`;
     let count: number;
     try {
@@ -1165,6 +1161,13 @@ function shareChanges(from: Share[], to: Share[], name: (id: string) => string):
   return [...new Set([...b.keys(), ...a.keys()])]
     .filter((id) => a.get(id) !== b.get(id))
     .map((id) => ({ name: name(id), from: a.get(id) ?? null, to: b.get(id) ?? null }));
+}
+
+/** The « Fusion » state after a change that moved that toggle and nothing else; undefined otherwise. */
+function fusionToggle(before: GroupPermission[] | undefined, after: GroupPermission[] | undefined): boolean | undefined {
+  if (!before || !after || before.includes('fusion') === after.includes('fusion')) return undefined;
+  const rest = (p: GroupPermission[]) => p.filter((x) => x !== 'fusion').sort().join();
+  return rest(before) === rest(after) ? after.includes('fusion') : undefined;
 }
 
 /** The CURRENT deciders other than `subjectId`, read under the group lock (the set may have changed since the load). */
@@ -1258,10 +1261,8 @@ function toActivityItem(
     targetName: own ? null : (e.subject?.displayName ?? 'Quelqu’un'),
     creatorRole: after.role ?? null,
     ...(after.permissions !== undefined && { permissions: after.permissions }),
-    // Q2: the « Fusion » toggle reads as granted / revoked, not as a generic rights change.
-    ...(after.permissions !== undefined &&
-      before.permissions !== undefined &&
-      after.permissions.includes('fusion') !== before.permissions.includes('fusion') && { fusion: after.permissions.includes('fusion') }),
+    // Q2: a change of the « Fusion » toggle alone reads as granted / revoked (« Lecture seule » stays a role change).
+    ...(fusionToggle(before.permissions, after.permissions) !== undefined && { fusion: fusionToggle(before.permissions, after.permissions) }),
     ...(after.groupRole !== undefined && { groupRole: after.groupRole }),
     ...(e.kind === 'share_changed' && { share: { from: before.sharePct ?? 0, to: after.sharePct ?? 0 } }),
     // CS-11: the agreement version written or accepted, and for new terms what moved.

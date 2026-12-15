@@ -42,7 +42,7 @@ import { CorrectionsService } from './corrections.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OPEN_CORRECTION_STATUS } from './open-corrections';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, hasGroupPermission, type ProjectWithCreators } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, hasGroupPermission, lockGroup, type ProjectWithCreators } from './members.service';
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
@@ -172,7 +172,7 @@ export class AssetsService {
     // The planche link reuses the CS-3 link path (linkedFileIds + file-tag chips stay in step). Without « Fusion »
     // it is only PROPOSED (CS-19 Q3), and the proposal's notice is the one « Prévenir le groupe » sends.
     const proposing = !!pageId && !hasGroupPermission(project, accountId, 'fusion');
-    const item = pageId ? await this.linkToPage(accountId, created.id, { pageId }, !!body.notifyGroup) : await this.getAssetItem(created.id);
+    const item = pageId ? await this.linkToPage(accountId, created.id, { pageId }, { notifyGroup: !!body.notifyGroup }) : await this.getAssetItem(created.id);
     if (body.notifyGroup && !proposing) await this.notifyGroup(project, accountId, `Nouveau fichier : ${filename}`);
     return item;
   }
@@ -445,35 +445,45 @@ export class AssetsService {
 
   // ── link asset → card (2026-07-14: scenario/texte/ref = many cards; dessin/page = one; B8 re-type) ──
   // CS-19 Q3 (owner decision 2026-12-15): without « Fusion » the link is only PROPOSED (proposeLink).
-  async linkToPage(accountId: string, assetId: string, body: LinkAssetRequest, notifyGroup = false): Promise<AssetItem> {
+  // `opts` is internal (no controller passes it): `direct` is for a card's own FIRST draft, created by the CS-4 editor
+  // when the card has none: it replaces nothing, so it links at once whoever writes it.
+  async linkToPage(
+    accountId: string,
+    assetId: string,
+    body: LinkAssetRequest,
+    opts: { notifyGroup?: boolean; direct?: boolean } = {},
+  ): Promise<AssetItem> {
     // CS-10 B-4 follow-up N2: this mutates the asset (`nextType` re-types it) and its page links, so it
     // is a write. Left membership-only, a member without « Écriture » could re-type the scenario asset
     // out of `resolveEditorAsset`'s range and strand the editor into materializing a duplicate.
     const asset = await this.loadWritableAsset(accountId, assetId);
     const page = await this.loadLinkTarget(asset.projectId, body.pageId);
-    if (!hasGroupPermission(asset.project, accountId, 'fusion')) return this.proposeLink(accountId, asset, page, body.type, notifyGroup);
-    await this.prisma.$transaction((tx) => this.writeLink(tx, asset, page, body.type));
+    if (!opts.direct && !hasGroupPermission(asset.project, accountId, 'fusion')) {
+      return this.proposeLink(accountId, asset, page, body.type, !!opts.notifyGroup);
+    }
+    await this.prisma.$transaction((tx) => this.writeLink(tx, assetId, page.id, body.type));
     return this.getAssetItem(assetId);
   }
 
   private async loadLinkTarget(projectId: string, pageId: string) {
     const page = await this.prisma.page.findUnique({
       where: { id: pageId },
-      select: { id: true, projectId: true, title: true, linkedFileIds: true, fileTags: true },
+      select: { id: true, projectId: true, title: true }, // the link itself re-reads the card under its lock (writeLink)
     });
     if (!page || page.projectId !== projectId) throw new BadRequestException('Carte invalide');
     return page;
   }
 
   /** The link write itself (a Fusion holder's link, or an integrated proposal), inside the caller's transaction. */
-  private async writeLink(
-    tx: Prisma.TransactionClient,
-    asset: { id: string; type: AssetType; pageLinks: { pageId: string }[] },
-    page: { id: string; linkedFileIds: string[]; fileTags: string[] },
-    type?: AssetType,
-  ): Promise<void> {
-    const assetId = asset.id;
-    const oldType = asset.type;
+  private async writeLink(tx: Prisma.TransactionClient, assetId: string, pageId: string, type?: AssetType): Promise<void> {
+    // CS-19 Q3: lock the planche, then re-read it and the file's links under the lock, so a link written meanwhile
+    // (another integration, a direct link) is kept instead of being overwritten from a stale read. NO KEY UPDATE:
+    // the writers of a planche's links queue here, child-row inserts (comments, corrections) do not wait.
+    await tx.$queryRaw`SELECT "id" FROM "Page" WHERE "id" = ${pageId}::uuid FOR NO KEY UPDATE`;
+    const page = await tx.page.findUnique({ where: { id: pageId }, select: { id: true, linkedFileIds: true, fileTags: true } });
+    const asset = await tx.asset.findUnique({ where: { id: assetId }, select: { type: true, pageLinks: { select: { pageId: true } } } });
+    if (!page || !asset) throw new NotFoundException('Carte ou fichier introuvable');
+    const oldType = asset.type as AssetType;
     const nextType = type ?? oldType; // B8: section-scoped link re-types the asset
     // Cardinality is decided on the POST-re-type type: dessin/page always replace all other links
     // ("re-link replaces"), scenario/texte/ref add (idempotent). D-ML1: no rejection path.
@@ -499,7 +509,7 @@ export class AssetsService {
     await tx.assetPageLink.createMany({ data: [{ assetId, pageId: page.id }], skipDuplicates: true });
 
     // Target-card fileTags: on same-page re-classification prune the old chip; then add the new chip.
-    let fileTags = page.fileTags;
+    let fileTags: string[] = page.fileTags;
     if (alreadyLinkedHere && nextType !== oldType && PAGE_TAG_SET.has(oldType) && fileTags.includes(oldType)) {
       // asset.type is now nextType → this count only sees OTHER linked assets of the old type.
       const stillJustified = await tx.asset.count({ where: { id: { in: page.linkedFileIds }, type: oldType } });
@@ -539,6 +549,9 @@ export class AssetsService {
     notifyGroup: boolean,
   ): Promise<AssetItem> {
     if (asset.pageLinks.some((l) => l.pageId === page.id) && (type ?? asset.type) === asset.type) return this.getAssetItem(asset.id);
+    // The same proposal again (file, card, type): nothing new to tell anyone.
+    const pending = await this.prisma.assetLinkProposal.findUnique({ where: { assetId_pageId: { assetId: asset.id, pageId: page.id } }, select: { type: true } });
+    if (pending && pending.type === (type ?? null)) return this.getAssetItem(asset.id);
     await this.prisma.assetLinkProposal.upsert({
       where: { assetId_pageId: { assetId: asset.id, pageId: page.id } },
       create: { assetId: asset.id, pageId: page.id, type: (type ?? null) as never, proposedById: accountId },
@@ -565,10 +578,12 @@ export class AssetsService {
     }
     const page = await this.loadLinkTarget(asset.projectId, pageId);
     const integrated = await this.prisma.$transaction(async (tx) => {
-      // Claim first: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
+      // The group lock first (the order every group writer takes), so a Fusion right revoked meanwhile is settled first.
+      await lockGroup(tx, asset.projectId, (asset.project as ProjectWithCreators & { workId: string }).workId);
+      // Claim: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
       const { count } = await tx.assetLinkProposal.deleteMany({ where: { id: proposal.id } });
       if (count === 0) return false;
-      await this.writeLink(tx, asset, page, (proposal.type ?? undefined) as AssetType | undefined);
+      await this.writeLink(tx, assetId, pageId, (proposal.type ?? undefined) as AssetType | undefined);
       return true;
     });
     if (integrated && proposal.proposedById !== accountId) {
@@ -602,6 +617,8 @@ export class AssetsService {
     // D-2 sweep: unlinking mutates the link set AND the card's linkedFileIds/fileTags → a write.
     const asset = await this.loadWritableAsset(accountId, assetId);
     if (!asset.pageLinks.some((l) => l.pageId === pageId)) return this.getAssetItem(assetId); // idempotent no-op
+    // CS-19 Q3 (fix round 1 ruling): taking a file off a planche changes what it uses, like linking one.
+    assertCanMerge(asset.project, accountId, 'Retirer un fichier d’une planche demande le droit « Fusion ».');
     await this.prisma.$transaction(async (tx) => {
       await tx.assetPageLink.delete({ where: { assetId_pageId: { assetId, pageId } } });
       await this.detachFromPage(tx, pageId, assetId, asset.type);
@@ -616,6 +633,8 @@ export class AssetsService {
     // product later wants destroy to be leader-only, tighten here — `canManageProject` is the seam
     // (NOT `isGroupLeader`, which excludes co-leaders — see the D-1 card-delete rule).
     const asset = await this.loadWritableAsset(accountId, assetId);
+    // CS-19 Q3 (fix round 1 ruling): a file a planche uses is taken off it by deleting it too.
+    if (asset.pageLinks.length > 0) assertCanMerge(asset.project, accountId, 'Supprimer un fichier lié à une planche demande le droit « Fusion ».');
     const versions = await this.prisma.assetVersion.findMany({ where: { assetId }, select: { mediaId: true } });
     const mediaIds = [...new Set(versions.map((v) => (v as { mediaId: string }).mediaId))];
     // 5F — a published reader planche stores the file's storage key (original or a variant). Deleting

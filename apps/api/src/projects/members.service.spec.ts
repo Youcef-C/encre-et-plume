@@ -123,7 +123,11 @@ describe('MembersService', () => {
       ),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
-    service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService);
+    // Q14: the permission-change limiter, always under the limit here (its own block below drives it).
+    service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService, {
+      incrOrThrow: jest.fn().mockResolvedValue(1),
+      expire: jest.fn(),
+    } as never);
   };
 
   beforeEach(build);
@@ -462,12 +466,13 @@ describe('MembersService', () => {
     it('a co-leader may edit permissions and promote a member to co-leader', async () => {
       setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2 })]));
       prisma.workCreator.findUnique.mockResolvedValue({ id: 'wc-lea', workId: 'work-1', accountId: 'acc-lea', groupRole: 'member', sharePct: 0 });
-      await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['corrections'] });
-      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['corrections'] } });
+      await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['fusion'] });
+      expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['fusion'] } });
     });
 
-    // Owner decision 2026-12-15 (Q2): the « Fusion » toggle. Leaders (and the owner) grant or revoke it per member;
-    // leadership always holds it; nobody grants a right to themselves; every change lands in the group history.
+    // Owner decision 2026-12-15 (Q2): the « Fusion » toggle. The group's managers (owner, leaders, co-leaders; fix
+    // round 1 ruling) grant or revoke it per member; leadership always holds it; nobody grants a right to themselves;
+    // every change lands in the group history.
     describe('the « Fusion » right', () => {
       const LEA = (o: Record<string, unknown> = {}) =>
         YUKI({ id: 'wc-lea', accountId: 'acc-lea', order: 2, account: { id: 'acc-lea', displayName: 'Léa', avatar: null, profileSlug: 'lea' }, ...o });
@@ -495,13 +500,18 @@ describe('MembersService', () => {
         expect(prisma.workCreator.update).toHaveBeenCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture'] } });
       });
 
-      it('403s a co-leader who grants or revokes it (only a leader changes it)', async () => {
+      it('a co-leader grants or revokes it too (the « gérer le groupe » gate)', async () => {
         setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), LEA()]));
         prisma.workCreator.findUnique.mockResolvedValue({ workId: 'work-1' });
-        const refused = new ForbiddenException('Seule une personne responsable de groupe peut accorder ou retirer le droit « Fusion ».');
-        await expect(service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toThrow(refused);
+        await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture', 'corrections', 'fusion'] });
+        expect(prisma.workCreator.update).toHaveBeenLastCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture', 'corrections', 'fusion'] } });
         setProject(PROJECT([CREATOR(), YUKI({ groupRole: 'coleader' }), LEA({ permissions: ['ecriture', 'fusion'] })]));
-        await expect(service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture'] })).rejects.toThrow(refused);
+        await service.updateMember('acc-yuki', 'wc-lea', { permissions: ['ecriture'] });
+        expect(prisma.workCreator.update).toHaveBeenLastCalledWith({ where: { id: 'wc-lea' }, data: { permissions: ['ecriture'] } });
+      });
+
+      it('a plain member cannot touch it (403, the manage gate)', async () => {
+        await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toThrow(ForbiddenException);
         expect(prisma.workCreator.update).not.toHaveBeenCalled();
       });
 
@@ -520,7 +530,7 @@ describe('MembersService', () => {
         expect(prisma.workCreator.update).not.toHaveBeenCalled();
       });
 
-      it('the history says whether « Fusion » was granted or revoked', async () => {
+      it('the history says whether « Fusion » alone was granted or revoked', async () => {
         const ev = (at: string, before: string[], after: string[]) => ({
           kind: 'role_changed',
           createdAt: new Date(at),
@@ -532,12 +542,13 @@ describe('MembersService', () => {
           after: { permissions: after },
         });
         prisma.groupEvent.findMany.mockResolvedValue([
+          ev('2026-12-08T10:00:00.000Z', ['ecriture', 'corrections', 'fusion'], []), // « Lecture seule »: a role change, not a toggle
           ev('2026-12-07T10:00:00.000Z', ['ecriture', 'fusion'], ['ecriture']),
           ev('2026-12-06T10:00:00.000Z', ['ecriture'], ['ecriture', 'fusion']),
           ev('2026-12-05T10:00:00.000Z', ['ecriture', 'corrections'], ['ecriture']),
         ]);
         const res = await service.getMembers('acc-me', 'lames-de-brume');
-        expect(res.activity.map((a) => a.fusion)).toEqual([false, true, undefined]);
+        expect(res.activity.map((a) => a.fusion)).toEqual([undefined, false, true, undefined]);
       });
     });
 
@@ -659,6 +670,12 @@ describe('MembersService', () => {
       redis.incrOrThrow.mockRejectedValue(new Error('redis down'));
       await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' })).rejects.toMatchObject({ status: 429 });
       expect(prisma.workCreator.update).not.toHaveBeenCalled();
+    });
+
+    it('an invalid body (400) or a refused self-grant (403) never spends the budget', async () => {
+      await expect(service.updateMember('acc-me', 'wc-yuki', { permissions: ['publish'] as never })).rejects.toThrow(BadRequestException);
+      await expect(service.updateMember('acc-me', 'wc-owner', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toThrow(ForbiddenException);
+      expect(redis.incrOrThrow).not.toHaveBeenCalled();
     });
 
     it('a refused caller (not a manager) never spends the budget', async () => {

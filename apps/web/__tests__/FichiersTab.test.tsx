@@ -149,6 +149,18 @@ describe('FichiersTab (5A « Ce qui pèse »)', () => {
     expect(screen.queryByRole('button', { name: 'Actions pour P02_encrage.psd v4' })).not.toBeInTheDocument();
   });
 
+  // CS-19 Q3 fix round 1: deleting a file a planche uses takes it off the planche, so it needs « Fusion » (server-enforced).
+  it('without « Fusion », « Supprimer » is offered only on files no planche uses', async () => {
+    canMerge = false;
+    render(<FichiersTab />);
+    expect(await groupRow('Version courante')).toHaveTextContent('Version courante 4 fichiers');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions pour P02_encrage.psd' }));
+    expect(screen.queryByRole('menuitem', { name: /Supprimer/ })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions pour notes.txt' }));
+    expect(screen.getByRole('menuitem', { name: 'Supprimer notes.txt' })).toBeInTheDocument();
+  });
+
   it('a reader sees no « Importer » and no destructive action', async () => {
     canWrite = false;
     render(<FichiersTab />);

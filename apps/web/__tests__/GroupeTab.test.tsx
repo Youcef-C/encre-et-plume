@@ -207,17 +207,27 @@ describe('5B — « Rôle ▾ » menu', () => {
     expect(api.updateGroupMember).toHaveBeenLastCalledWith('wc-lea', { creatorRole: 'scenariste', permissions: ['ecriture', 'corrections'] });
   });
 
-  // Owner decision 2026-12-15 (Q2): a role pick never touches « Fusion » (a leader's call on Rôles & droits).
-  it('a role pick keeps the member’s « Fusion » right as it is', async () => {
+  // Owner decision 2026-12-15 (Q2, fix round 1): « Lecture seule » clears « Fusion » too; a craft pick keeps it.
+  it('« Lecture seule » clears « Fusion »; a craft pick from read-only keeps it', async () => {
     const base = group();
-    vi.mocked(api.getGroupMembers).mockResolvedValue(
-      group({ members: base.members.map((m) => (m.id === 'wc-yuki' ? { ...m, permissions: ['ecriture', 'corrections', 'fusion'], effectivePermissions: ['ecriture', 'corrections', 'fusion'] } : m)) }),
-    );
-    vi.mocked(api.updateGroupMember).mockResolvedValue(group());
+    const withFusion = group({
+      members: base.members.map((m) =>
+        m.id === 'wc-yuki'
+          ? { ...m, permissions: ['ecriture', 'corrections', 'fusion'], effectivePermissions: ['ecriture', 'corrections', 'fusion'] }
+          : m.id === 'wc-lea'
+            ? { ...m, permissions: ['fusion'], effectivePermissions: ['fusion'] }
+            : m,
+      ),
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(withFusion);
+    vi.mocked(api.updateGroupMember).mockResolvedValue(withFusion);
     renderTab();
     await userEvent.click(await screen.findByRole('button', { name: 'Rôle de Yuki Moreau' }));
     await userEvent.click(screen.getByRole('menuitem', { name: /Lecture seule/ }));
-    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-yuki', { permissions: ['fusion'] });
+    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-yuki', { permissions: [] });
+    await userEvent.click(await screen.findByRole('button', { name: 'Rôle de Léa Bonnet' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: /Scénario/ }));
+    expect(api.updateGroupMember).toHaveBeenLastCalledWith('wc-lea', { creatorRole: 'scenariste', permissions: ['ecriture', 'corrections', 'fusion'] });
   });
 
   it('« Lecture seule » is locked on a leader row and the owner cannot be removed', async () => {

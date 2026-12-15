@@ -3,8 +3,8 @@
 // The redesign speaks in « rôles » (Fondation / Scénario / Dessin / Lettrage / Lecture seule); the data
 // model (CS-10) has a craft credit (`WorkCreator.role`), leadership (`groupRole`) and permission toggles
 // (`ecriture`, `corrections`, `fusion`; CS-19: without `fusion` a version or a file linked to a planche is only
-// PROPOSED; the crafts' default toggles do not include it, leadership always holds it, and a leader grants it per
-// member on Rôles & droits, owner decision 2026-12-15). The mapping lives HERE:
+// PROPOSED; the crafts' default toggles do not include it, leadership always holds it, and the group's managers
+// grant it per member on Rôles & droits, owner decision 2026-12-15). The mapping lives HERE:
 //   Fondation      = the project owner (unique; cannot be removed)
 //   Scénario / Dessin / Lettrage = the craft credit, with the default toggles (écriture + corrections)
 //   Lecture seule  = a non-leader holding neither écriture nor corrections
@@ -40,11 +40,11 @@ export const roleKey = (m: GroupMemberDto): ProjectCreatorRole | 'lecture' =>
   isReadOnly(m) ? 'lecture' : ((m.creatorRole in CRAFT_LABEL ? m.creatorRole : 'scenariste') as ProjectCreatorRole);
 
 /** PATCH /members/:id body for a « Rôle » menu pick. A craft pick restores the default toggles when
- *  the member was read-only; « Lecture seule » clears them (the craft credit stays). « Fusion » is never
- *  touched here: granting or revoking it is a leader's call on Rôles & droits (owner, 2026-12-15). */
+ *  the member was read-only, keeping a « Fusion » granted on Rôles & droits; « Lecture seule » clears every
+ *  toggle, « Fusion » included (the craft credit stays). */
 export function rolePatch(m: GroupMemberDto, key: ProjectCreatorRole | 'lecture') {
+  if (key === 'lecture') return { permissions: [] };
   const fusion: GroupPermission[] = m.permissions.includes('fusion') ? ['fusion'] : [];
-  if (key === 'lecture') return { permissions: fusion };
   return isReadOnly(m) ? { creatorRole: key, permissions: [...DEFAULT_MEMBER_PERMISSIONS, ...fusion] } : { creatorRole: key };
 }
 

@@ -442,6 +442,14 @@ describe('AssetVersionsModal: links proposed without « Fusion » (CS-19 Q3)', (
     expect(screen.queryByRole('button', { name: /le lien vers Planche 7/ })).toBeNull();
   });
 
+  it('still shows the proposed planches when the version list fails to load', async () => {
+    vi.mocked(api.getAssetVersions).mockRejectedValue(new Error('réseau'));
+    mount();
+    expect(await screen.findByText('Impossible de charger les versions.', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText('Proposé pour Planche 7')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Intégrer le lien vers Planche 7' })).toBeInTheDocument();
+  });
+
   it('someone else settled it first (404/409): the row goes, no error', async () => {
     vi.mocked(api.integrateAssetLink).mockRejectedValue({ statusCode: 409, message: 'Cette proposition vient d’être intégrée ou retirée.' });
     mount();
