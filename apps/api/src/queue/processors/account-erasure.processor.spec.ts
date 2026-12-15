@@ -551,7 +551,10 @@ describe('AccountErasureProcessor', () => {
         return Promise.resolve(args.where['work'] ? [{ workId: 'w-solo' }] : []);
       });
       await run();
-      const lock = callsOn('$queryRaw');
+      const [projects, ...rest] = callsOn('$queryRaw');
+      // The projects it owns first (they may pass on: Project before Work, the order every writer uses), then the works.
+      expect((projects.args as { sql: string }).sql).toMatch(/FROM "Project" WHERE "ownerId" = .*FOR UPDATE/s);
+      const lock = rest;
       expect(lock).toHaveLength(1);
       // A joining WorkCreator INSERT takes FOR KEY SHARE on its Work (FK): FOR UPDATE on Work makes it wait. A
       // returning member is an UPDATE of its own WorkCreator row (no parent lock): those rows are locked too.

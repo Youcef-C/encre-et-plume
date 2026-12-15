@@ -18,7 +18,7 @@ import {
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { snapshotSplit } from '../payments/ledger';
+import { redistributeShare, snapshotSplit } from '../payments/ledger';
 import { syncRightsOptOuts } from './rights';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
@@ -264,8 +264,10 @@ export class MembersService {
 
     const owner = await this.prisma.account.findUnique({
       where: { id: project.ownerId },
-      select: { profile: { select: { creatorRoles: true } } },
+      select: { deletedAt: true, profile: { select: { creatorRoles: true } } },
     });
+    // F-14: an erased (or erasing) owner is never brought back as a member; its project passed on, or has nobody left.
+    if (owner?.deletedAt) return project;
     const taken = creators.reduce((sum, c) => sum + c.sharePct, 0);
     await this.prisma.workCreator.create({
       data: {
@@ -388,6 +390,18 @@ export class MembersService {
         // N2: atomic increment — a precomputed `ownerRow.sharePct + row.sharePct` read from the
         // pre-transaction snapshot loses one transfer when two revokes race (sum ≠ 100).
         await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
+      } else if (row.sharePct > 0) {
+        // F-14 fallback: the owner holds no live row (erased before its project passed on): the share goes to the
+        // remaining live members pro rata, as an erasure does, read inside this transaction.
+        const others = await tx.workCreator.findMany({
+          where: { workId: project.workId, retiredAt: null },
+          select: { id: true, accountId: true, sharePct: true },
+          orderBy: { accountId: 'asc' },
+        });
+        const next = redistributeShare(row.sharePct, others.map((o) => ({ accountId: o.accountId, pct: o.sharePct })));
+        for (const [i, o] of others.entries()) {
+          if (next[i].pct !== o.sharePct) await tx.workCreator.update({ where: { id: o.id }, data: { sharePct: next[i].pct } });
+        }
       }
       await snapshotSplit(tx, 'project', project.workId);
       await tx.groupEvent.create({

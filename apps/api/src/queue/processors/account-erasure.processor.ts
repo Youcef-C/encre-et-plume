@@ -281,6 +281,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   parent lock), locked here too. One committed before the lock is seen by the re-check below.
       //   ponytail: a membership change that locks a credit and then inserts a Work child may deadlock with
       //   this; Postgres aborts one side and the erasure job retries.
+      //   The projects it owns are locked FIRST (they may pass to a remaining member, below): Project, then Work,
+      //   the order every writer uses (CS-11 revoke, the publish path).
+      const owned = await p.$queryRaw<{ id: string; workId: string }[]>`
+        SELECT id, "workId" FROM "Project" WHERE "ownerId" = ${accountId}::uuid ORDER BY id FOR UPDATE`;
       await p.$queryRaw`
         SELECT w.id FROM "Work" w
         JOIN "WorkCreator" wc ON wc."workId" = w.id
@@ -309,6 +313,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true },
       });
       for (const row of retiring) await retireErasedMember(p, accountId, row);
+      // Project (CS-10, ruling fix round 1) → a project it OWNS whose work keeps live members passes to the earliest
+      //   joined live co-leader, else the earliest joined live member, who becomes its leader; the group history
+      //   records it. The erased person acted (its own erasure): not a unilateral demotion. A project with no live
+      //   member left keeps its owner (today's behaviour).
+      const kept = new Set(retiring.map((r) => r.workId));
+      for (const project of owned) if (kept.has(project.workId)) await handOverProject(p, accountId, project);
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
@@ -475,6 +485,36 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
 }
 
 type Tx = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
+
+const LEADS = new Set(['leader', 'coleader']);
+
+/**
+ * F-14 × CS-10 (ruling, fix round 1): the erased owner's project passes to a deterministic remaining member: the
+ * earliest joined live co-leader (leader or co-leader), else the earliest joined live member (WorkCreator ids are
+ * UUIDv7: time-ordered). They become its leader. Recorded as a `leader_changed` in the group history, in the
+ * erased person's name. The Project row is already locked by the caller (Project before Work).
+ */
+async function handOverProject(tx: Tx, accountId: string, project: { id: string; workId: string }): Promise<void> {
+  const heirs = await tx.workCreator.findMany({
+    where: { workId: project.workId, retiredAt: null, accountId: { not: accountId }, account: { deletedAt: null } },
+    select: { id: true, accountId: true, groupRole: true },
+    orderBy: { id: 'asc' },
+  });
+  const heir = heirs.find((h) => LEADS.has(h.groupRole)) ?? heirs[0];
+  if (!heir) return;
+  await tx.project.update({ where: { id: project.id }, data: { ownerId: heir.accountId } });
+  if (heir.groupRole !== 'leader') await tx.workCreator.update({ where: { id: heir.id }, data: { groupRole: 'leader' } });
+  await tx.groupEvent.create({
+    data: {
+      workId: project.workId,
+      actorId: accountId,
+      subjectId: heir.accountId,
+      kind: 'leader_changed',
+      before: { groupRole: heir.groupRole },
+      after: { groupRole: 'leader', owner: true, reason: 'account_erased' },
+    },
+  });
+}
 
 /**
  * F-14 × CS-10 (ruling, MR-6): the erased member leaves a work that keeps live members. Its credit is retired
