@@ -390,9 +390,6 @@ export class MembersService {
         await tx.workCreator.update({ where: { id: ownerRow.id }, data: { sharePct: { increment: row.sharePct } } });
       }
       await snapshotSplit(tx, 'project', project.workId);
-      // CS-11: they stay a rights-holder (former co-author), but a departure can complete the agreement (a version that
-      // only grants more than they accepted no longer waits on them): keep the withdrawn clauses and held releases in step.
-      await syncRightsOptOuts(tx, project.workId);
       await tx.groupEvent.create({
         data: {
           projectId: project.id,
@@ -403,6 +400,12 @@ export class MembersService {
           before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct },
         },
       });
+      // CS-11: they stay a rights-holder (former co-author), but a departure can complete the agreement (a version that
+      // only grants more than they accepted no longer waits on them): keep the withdrawn clauses and held releases in
+      // step. AFTER the GroupEvent insert on purpose: every writer takes the Project (that insert's FK lock) before the
+      // Work (this sync), the order the publish path uses (Project FOR UPDATE, then Work FOR SHARE); the reverse
+      // order deadlocks against a concurrent publish.
+      await syncRightsOptOuts(tx, project.workId);
     });
 
     // F-5 side effect — best-effort, never fails the revoke. Leaving is their own move: no notice.

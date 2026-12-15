@@ -69,17 +69,30 @@ describe('rightsStatus / rightsAllow', () => {
     expect(half.prisma.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: { in: ['work-1'] }, account: { deletedAt: null } });
   });
 
-  it('a former co-author is a rights-holder: « solo » means one rights-holder, and they must consent unless the terms only grant more', async () => {
-    // The owner alone in the group, but a former co-author is credited: not solo, and nothing publishes without them.
+  it('a pre-CS-11 group work with a departed member: still publishable under the defaults; a change away from them needs the former co-author', async () => {
+    // The owner alone in the group, a former co-author credited: not solo (two rights-holders), but with no agreement
+    // the work is under the defaults, the state the former contributed under: nothing waits on them.
     const s = await rightsStatus(build(project([LEAD, LEA])).prisma as never, 'work-1');
     expect(s.solo).toBe(false);
-    expect(s.pending).toEqual(['acc-lead', 'acc-lea']);
+    expect(s.pending).toEqual([]);
+    // Terms equal to the defaults, accepted by the owner: the former's consent is not needed.
+    const defaults = await rightsStatus(build(project([LEAD, LEA]), agreement(1, ['acc-lead'])).prisma as never, 'work-1');
+    expect(defaults.pending).toEqual([]);
+    expect(defaults.notRequired).toEqual(['acc-lea']);
+    // Away from the defaults (sole owner, a withdrawn clause, précisions): the former must consent.
+    for (const o of [{ ownershipModel: 'sole', soleOwnerId: 'acc-lead' }, { clauses: { ...ALL, concours: false } }, { notes: 'Partage révisé' }]) {
+      expect((await rightsStatus(build(project([LEAD, LEA]), agreement(1, ['acc-lead'], o)).prisma as never, 'work-1')).pending).toEqual(['acc-lea']);
+    }
+    // Two current members and no agreement: they must still agree on terms.
+    expect((await rightsStatus(build(project([LEAD, YUKI, LEA])).prisma as never, 'work-1')).pending).toEqual(['acc-lead', 'acc-yuki']);
+  });
 
-    const v2 = agreement(2, ['acc-lead']);
-    // Never accepted anything → required.
+  it('a former co-author is a rights-holder: they must consent unless the terms only grant more than their baseline', async () => {
+    const v2 = agreement(2, ['acc-lead'], { clauses: { ...ALL, concours: false } });
+    // Never accepted anything: the baseline is the defaults, and v2 withdraws concours from them → required.
     expect((await rightsStatus(build(project([LEAD, LEA]), v2).prisma as never, 'work-1')).pending).toEqual(['acc-lea']);
     // Accepted the same terms before → v2 only grants (nothing withdrawn, same ownership and précisions) → not required.
-    const same = await rightsStatus(build(project([LEAD, LEA]), v2, { formerConsents: [accepted('acc-lea', { clauses: { ...ALL, concours: false } })] }).prisma as never, 'work-1');
+    const same = await rightsStatus(build(project([LEAD, LEA]), agreement(2, ['acc-lead']), { formerConsents: [accepted('acc-lea', { clauses: { ...ALL, concours: false } })] }).prisma as never, 'work-1');
     expect(same.pending).toEqual([]);
     expect(same.notRequired).toEqual(['acc-lea']);
     // v2 withdraws a clause they had granted → required.
@@ -89,7 +102,9 @@ describe('rightsStatus / rightsAllow', () => {
 
   it('formerMustConsent: ownership, sole owner, précisions or a withdrawn clause need them; a grant does not', () => {
     const before = { ownershipModel: 'equal' as const, soleOwnerId: null, clauses: { ...ALL, concours: false }, notes: null };
+    // Never accepted: compared with the no-agreement defaults (all clauses, equal shares, no précisions).
     expect(formerMustConsent(undefined, before)).toBe(true);
+    expect(formerMustConsent(undefined, { ...before, clauses: ALL })).toBe(false);
     expect(formerMustConsent(before, { ...before, clauses: ALL })).toBe(false);
     expect(formerMustConsent(before, { ...before, ownershipModel: 'sole', soleOwnerId: 'acc-lead' })).toBe(true);
     expect(formerMustConsent({ ...before, ownershipModel: 'sole', soleOwnerId: 'a' }, { ...before, ownershipModel: 'sole', soleOwnerId: 'b' })).toBe(true);
@@ -112,7 +127,8 @@ describe('RightsService', () => {
     await expect(build().svc.get('acc-out', 'x')).rejects.toBeInstanceOf(NotFoundException);
     await expect(build(project(undefined, { visibility: 'public' })).svc.get('acc-out', 'x')).rejects.toBeInstanceOf(ForbiddenException);
 
-    const r = await build(project([LEAD, YUKI, LEA]), agreement(3, ['acc-lead'])).svc.get('acc-yuki', 'x');
+    // v3 withdraws concours from the defaults Léa contributed under: her consent is required.
+    const r = await build(project([LEAD, YUKI, LEA]), agreement(3, ['acc-lead'], { clauses: { ...ALL, concours: false } })).svc.get('acc-yuki', 'x');
     expect(r.agreement).toMatchObject({ version: 3, ownershipModel: 'equal', updatedBy: 'Mira Ito' });
     expect(r.members).toEqual([
       expect.objectContaining({ accountId: 'acc-lead', acceptedAt: '2026-12-02T10:00:00.000Z', former: false, required: true }),
@@ -143,12 +159,23 @@ describe('RightsService', () => {
       before: { version: 2, ownershipModel: 'equal', soleOwnerId: null, clauses: ALL },
       after: { version: 3, ownershipModel: 'equal', soleOwnerId: null, clauses: { ...ALL, concours: false }, notesChanged: true },
     });
-    expect(queue.enqueue.mock.calls.map((c: any[]) => c[2].recipientId)).toEqual(['acc-yuki', 'acc-lea']);
+    expect(queue.enqueue.mock.calls.map((c: any[]) => [c[1], c[2].recipientId])).toEqual([['rights-consent', 'acc-yuki'], ['rights-consent', 'acc-lea']]);
     expect(queue.enqueue.mock.calls[0]).toEqual([
       'notifications-fanout', 'rights-consent', expect.objectContaining({ recipientId: 'acc-yuki', type: 'project_activity', refId: 'ag-new' }), { idempotencyKey: 'rights-ag-new-acc-yuki' },
     ]);
     // The withdrawn clauses are re-synced in the same transaction, under the Work row lock.
     expect(prisma.$queryRaw).toHaveBeenCalled();
+  });
+
+  it('a former co-author whose consent the new terms do not need is informed, not asked', async () => {
+    const { svc, queue } = build(project([LEAD, YUKI, LEA]), agreement(2, ['acc-lead', 'acc-yuki'], { clauses: { ...ALL, concours: false } }), {
+      formerConsents: [accepted('acc-lea', { clauses: { ...ALL, concours: false } })],
+    });
+    await svc.update('acc-lead', 'x', terms); // grants concours back: more than Léa accepted, nothing less
+    const sent = Object.fromEntries(queue.enqueue.mock.calls.map((c: any[]) => [c[2].recipientId, [c[1], c[2].message]]));
+    expect(sent['acc-yuki']).toEqual(['rights-consent', expect.stringContaining('votre accord est demandé')]);
+    expect(sent['acc-lea']).toEqual(['rights-notice', expect.stringContaining("votre accord n'est pas nécessaire")]);
+    expect(sent['acc-lea'][1]).not.toContain('votre accord est demandé');
   });
 
   it('saving the same terms writes nothing (no consent is reset for nothing)', async () => {

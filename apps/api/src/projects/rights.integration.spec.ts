@@ -17,6 +17,9 @@ import { RightsService } from './rights.service';
 import { MembersService } from './members.service';
 import { rightsStatus, syncRightsOptOuts } from './rights';
 import { ContractsService } from '../editeur/contracts.service';
+import { commitChapterPublish } from './chapter-publish';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -82,6 +85,10 @@ afterAll(async () => {
     await prisma.groupEvent.deleteMany({ where: { workId: { in: workIds } } });
     await prisma.earning.deleteMany({ where: { scope: 'project', scopeId: { in: workIds } } });
     await prisma.revenueSplit.deleteMany({ where: { scope: 'project', scopeId: { in: workIds } } });
+    await prisma.planche.deleteMany({ where: { workId: { in: workIds } } });
+    await prisma.page.deleteMany({ where: { project: { workId: { in: workIds } } } });
+    await prisma.asset.deleteMany({ where: { project: { workId: { in: workIds } } } });
+    await prisma.media.deleteMany({ where: { ownerId: { in: accountIds } } });
     await prisma.chapter.deleteMany({ where: { workId: { in: workIds } } });
     await prisma.workCreator.deleteMany({ where: { workId: { in: workIds } } });
     await prisma.project.deleteMany({ where: { workId: { in: workIds } } });
@@ -186,4 +193,70 @@ it('a departure that completes the agreement puts its terms in force and lifts t
   expect(await optOuts(workId)).toEqual([]);
   expect((await prisma.chapter.findUniqueOrThrow({ where: { id: held.id } })).rightsHeldAt).toBeNull();
   await expectNoDrift(workId);
+});
+
+/** A chapter that passes the « Avant de publier » checklist: one validated planche with a web image, cover, résumé. */
+async function publishableChapter(workId: string, ownerId: string) {
+  const project = await prisma.project.findFirstOrThrow({ where: { workId }, select: { id: true } });
+  const chapter = await prisma.chapter.create({
+    data: { workId, number: 1, status: 'draft', publishAt: new Date(), coverImage: 'https://cdn.example.test/c.webp', resume: 'r'.repeat(130) },
+    select: { id: true, workId: true, coverImage: true, resume: true },
+  });
+  const media = await prisma.media.create({ data: { ownerId, kind: 'chapter_page', bucketKey: `cs11/${tag}/p1.png`, contentType: 'image/png', size: 1 } });
+  const asset = await prisma.asset.create({ data: { projectId: project.id, type: 'dessin', filename: 'p1.png', size: 1, mediaId: media.id } });
+  const page = await prisma.page.create({ data: { projectId: project.id, chapterId: chapter.id, title: 'Planche 1', stage: 'valide' } });
+  await prisma.assetPageLink.create({ data: { assetId: asset.id, pageId: page.id } });
+  return chapter;
+}
+
+it('a revoke racing a publish: every writer takes the Project before the Work, so both complete (never 40P01)', async () => {
+  if (!dbAvailable) return;
+  const lead = await account('pub-lead');
+  const m = await account('pub-m');
+  const n = await account('pub-n');
+  const { slug, workId } = await group('pub', [lead, m, n]);
+  await rights().update(lead, slug, terms());
+  for (const who of [lead, m, n]) await rights().consent(who, slug, { version: 1 });
+
+  // Deterministic interleaving: the publish path's own lock order (Project FOR UPDATE, then Work FOR SHARE, then a
+  // write on the Work) held open while M leaves. The revoke must wait at the Project without holding the Work.
+  let revoke!: Promise<unknown>;
+  await prisma.$transaction(
+    async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid FOR UPDATE`;
+      revoke = members().revokeMember(m, (await memberRow(workId, m)).id);
+      await sleep(500); // the revoke is now blocked on its GroupEvent insert
+      await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${workId}::uuid FOR SHARE`;
+      await tx.work.update({ where: { id: workId }, data: { complete: false } });
+    },
+    { timeout: 15_000 },
+  );
+  await expect(revoke).resolves.toBeDefined();
+
+  // And the real publish against the real revoke, at once: both succeed.
+  const chapter = await publishableChapter(workId, lead);
+  const now = new Date();
+  const [published] = await Promise.all([
+    commitChapterPublish(prisma as never, chapter, { premium: false, allowComments: true, allowOffline: false, readingVersion: false, notifyFollowers: false }, now, now, true),
+    members().revokeMember(n, (await memberRow(workId, n)).id),
+  ]);
+  expect(published).toEqual({ planches: 1 });
+  expect((await prisma.workCreator.findFirstOrThrow({ where: { workId, accountId: n } })).retiredAt).not.toBeNull();
+}, 30_000);
+
+it('a pre-CS-11 group work with a departed member publishes under the defaults; a change away from them waits for the former co-author', async () => {
+  if (!dbAvailable) return;
+  const lead = await account('pre-lead');
+  const m = await account('pre-m');
+  const { slug, workId } = await group('pre', [lead, m]);
+  await members().revokeMember(m, (await memberRow(workId, m)).id); // left before any agreement existed
+  expect((await rightsStatus(prisma as never, workId)).pending).toEqual([]);
+  // Writing down the defaults changes nothing for M (their baseline): only the lead accepts.
+  await rights().update(lead, slug, terms());
+  await rights().consent(lead, slug, { version: 1 });
+  expect((await rightsStatus(prisma as never, workId)).pending).toEqual([]);
+  // A withdrawn clause is a change away from what M contributed under: it waits for M.
+  await rights().update(lead, slug, terms({ concours: false }));
+  await rights().consent(lead, slug, { version: 2 });
+  expect((await rightsStatus(prisma as never, workId)).pending).toEqual([m]);
 });

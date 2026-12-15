@@ -324,6 +324,26 @@ describe('CS-11: a contract on a shared title binds the whole group', () => {
     expect(tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'signed' });
   });
 
+  it("the addressee's account erased and one rights-holder left: nobody can sign, the proposal is closed as void and the editor told", async () => {
+    const { service, tx, notifications } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.account.findUnique.mockResolvedValue({ id: TA, deletedAt: new Date() });
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: CO }]); // the talent's credit went with the erasure
+    await expect(service.transition('c1', CO, 'talent', 'signed')).rejects.toThrow('Proposition close : compte supprimé.');
+    expect(tx.contractSignature.createMany).not.toHaveBeenCalled(); // one co-author never signs alone for the addressee
+    expect(tx.contractProposal.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', status: 'negotiation' }, data: { status: 'declined', updatedAt: expect.any(Date) } });
+    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'declined', actorId: CO, at: expect.any(Date) } });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', message: expect.stringContaining('Proposition close : compte supprimé') }));
+  });
+
+  it('erased addressee but two rights-holders left: they sign between them', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.account.findUnique.mockResolvedValue({ id: TA, deletedAt: new Date() });
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: CO }, { accountId: FORMER }]);
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: CO }, { accountId: FORMER }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'signed' });
+  });
+
   it('the last co-author to sign signs the contract (status, event, editor told)', async () => {
     const { service, tx, notifications } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
     tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);

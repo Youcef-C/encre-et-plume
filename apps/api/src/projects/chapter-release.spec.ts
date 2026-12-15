@@ -26,7 +26,10 @@ describe('releaseChapter', () => {
       releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
       workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'work-1', accountId: 'cr-1', retiredAt: null }]) },
       rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
+      // CS-11: the gate and the flip run in one transaction behind the Project and Work locks.
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'p-1' }]),
     };
+    prisma.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(prisma));
   });
 
   it("CS-11: holds a shared work's due chapter while a rights-holder has not accepted; the group is told ONCE, linked to the agreement", async () => {
@@ -55,14 +58,33 @@ describe('releaseChapter', () => {
     expect(JSON.stringify(prisma.chapter.findMany.mock.calls[0][0].where)).toContain('"rightsHeldAt":null');
   });
 
-  it('CS-11: unholdChapters lifts the hold of chapters whose agreement is now complete, paged', async () => {
+  it('CS-11: unholdChapters lifts the hold of chapters whose agreement is now complete', async () => {
     prisma.chapter.findMany.mockResolvedValue([{ id: 'ch-1', workId: 'work-1' }, { id: 'ch-2', workId: 'work-2' }]);
     prisma.workCreator.findMany.mockResolvedValue([
       { workId: 'work-1', accountId: 'cr-1', retiredAt: null },
       { workId: 'work-2', accountId: 'cr-1', retiredAt: null }, { workId: 'work-2', accountId: 'cr-2', retiredAt: null },
     ]);
-    expect(await unholdChapters(prisma)).toBe(1);
+    expect(await unholdChapters(prisma)).toEqual({ lifted: 1, cursor: null }); // reached the end: the next run starts over
     expect(prisma.chapter.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['ch-1'] }, rightsHeldAt: { not: null } }, data: { rightsHeldAt: null } });
+  });
+
+  it('CS-11: unholdChapters resumes after the last id seen and stops at its bound, so pending ones never starve the rest', async () => {
+    const page = (from: number) => Array.from({ length: 200 }, (_, i) => ({ id: `ch-${String(from + i).padStart(4, '0')}`, workId: 'work-2' }));
+    prisma.chapter.findMany.mockResolvedValueOnce(page(0)).mockResolvedValueOnce(page(200));
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'work-2', accountId: 'cr-1', retiredAt: null }, { workId: 'work-2', accountId: 'cr-2', retiredAt: null }]);
+    expect(await unholdChapters(prisma, 'ch-x', 2)).toEqual({ lifted: 0, cursor: 'ch-0399' });
+    expect(prisma.chapter.findMany.mock.calls[0][0].where).toEqual({ status: 'scheduled', rightsHeldAt: { not: null }, id: { gt: 'ch-x' } });
+    expect(prisma.chapter.findMany.mock.calls[1][0].where.id).toEqual({ gt: 'ch-0199' });
+  });
+
+  it('CS-11: the rights gate and the flip share one transaction behind the Project then Work locks (shared)', async () => {
+    await releaseChapter(prisma, queue as never, audience, job());
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const locks = prisma.$queryRaw.mock.calls.map((c: any[]) => (c[0] as string[]).join('?'));
+    expect(locks[0]).toContain('FROM "Project"');
+    expect(locks[0]).toContain('FOR SHARE');
+    expect(locks[1]).toContain('FROM "Work"');
+    expect(locks[1]).toContain('FOR SHARE');
   });
 
   const job = (o: Record<string, unknown> = {}) => ({ chapterId: 'ch-1', publishAt: AT.toISOString(), notifyFollowers: false, ...o });

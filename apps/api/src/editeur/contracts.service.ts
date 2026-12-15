@@ -281,7 +281,8 @@ export class ContractsService {
     if (to === 'signed' && (row.editor.deletedAt || row.editor.role !== 'editor' || !row.editor.verified)) {
       throw new ConflictException("Cette proposition n'est plus valable.");
     }
-    if (to === 'signed' && signersOf(row)) return this.cosign(row, actorId);
+    // A contract that binds a title is always signed through `cosign`, which re-reads the signer set under its lock.
+    if (to === 'signed' && row.work) return this.cosign(row, actorId);
 
     const at = new Date();
     const signedAt = to === 'signed' ? at : row.signedAt;
@@ -332,7 +333,16 @@ export class ContractsService {
         tx.workCreator.findMany({ where: { workId: row.workId!, account: { deletedAt: null } }, select: { accountId: true } }),
         tx.account.findUnique({ where: { id: row.talentId }, select: { id: true, deletedAt: true } }),
       ]);
-      const signers = requiredSigners(talent ?? { id: row.talentId, deletedAt: null }, holders.map((h) => h.accountId)) ?? [row.talentId];
+      const erased = !talent || !!talent.deletedAt;
+      const required = requiredSigners(talent ?? { id: row.talentId, deletedAt: new Date() }, holders.map((h) => h.accountId));
+      // The addressee's account was erased and at most one rights-holder remains: nobody can sign it any more (one
+      // co-author never signs alone for the person it was addressed to). Close it as void, recorded.
+      if (!required && erased) {
+        await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'declined', updatedAt: at } });
+        await tx.contractEvent.create({ data: { contractId: row.id, status: 'declined', actorId, at } });
+        return 'void' as const;
+      }
+      const signers = required ?? [row.talentId]; // one rights-holder: the talent signs alone
       if (!signers.includes(actorId)) throw new ForbiddenException('Seules les personnes titulaires des droits de cette œuvre peuvent signer.');
       await tx.contractSignature.createMany({ data: [{ contractId: row.id, accountId: actorId, signedAt: at }], skipDuplicates: true });
       const signed = new Set((await tx.contractSignature.findMany({ where: { contractId: row.id }, select: { accountId: true } })).map((s) => s.accountId));
@@ -341,6 +351,10 @@ export class ContractsService {
       await tx.contractEvent.create({ data: { contractId: row.id, status: 'signed', actorId, at } });
       return true;
     });
+    if (done === 'void') {
+      await this.notify({ recipientId: row.editorId, type: 'contract_reply', refId: row.id, message: `Proposition close : compte supprimé (« ${row.work!.title} »)` });
+      throw new ConflictException('Proposition close : compte supprimé.');
+    }
     if (done) {
       await this.notify({
         recipientId: row.editorId, type: 'contract_reply', refId: row.id, sourceUserId: actorId,

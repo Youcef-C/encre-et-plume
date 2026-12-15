@@ -86,6 +86,18 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     return due.length;
   }
 
+  /**
+   * CS-11: re-check the releases held for rights consents, resuming where the previous run stopped (the cursor lives
+   * in Redis so any instance picks it up; without Redis every run starts over, still bounded).
+   */
+  private async unholdHeldReleases(): Promise<void> {
+    const key = 'cs11:unhold-cursor';
+    const after = this.redis ? await this.redis.get(key).catch(() => null) : null;
+    const { cursor } = await unholdChapters(this.prisma, after);
+    if (!this.redis) return;
+    await (cursor ? this.redis.set(key, cursor, 'EX', 24 * 3600) : this.redis.del(key)).catch(() => undefined);
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -105,7 +117,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       await this.reannounceContestResults();
       await this.reannounceContestClosures();
       await publishDueArticles(this.prisma); // AD-8: scheduled articles whose date has come
-      await unholdChapters(this.prisma); // CS-11: held releases whose agreement is now complete
+      await this.unholdHeldReleases(); // CS-11: held releases whose agreement is now complete
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue

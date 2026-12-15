@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { RIGHTS_CLAUSES, type RightsClause, type RightsClauses, type RightsOwnershipModel, type RightsSummary } from '@encre-et-plume/shared';
+import { RIGHTS_CLAUSES, RIGHTS_DEFAULT_CLAUSES, type RightsClause, type RightsClauses, type RightsOwnershipModel, type RightsSummary } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 
 // CS-11: the rights rule, dependency-free so the publish gate, the release job, contests and contracts all read the
@@ -21,13 +21,17 @@ const AGREEMENT_INCLUDE = {
 export type RightsTerms = { ownershipModel: RightsOwnershipModel; soleOwnerId: string | null; clauses: unknown; notes: string | null };
 export type RightsHolder = { accountId: string; retiredAt: Date | null };
 
+/** The no-agreement defaults: the rights state every co-author contributed under before any agreement was written. */
+export const DEFAULT_TERMS: RightsTerms = { ownershipModel: 'equal', soleOwnerId: null, clauses: RIGHTS_DEFAULT_CLAUSES, notes: null };
+
 /**
- * Whether a FORMER co-author must consent to `next` (ruling): yes when they never accepted any version, or when `next`
- * changes the ownership (model or sole owner), the précisions, or withdraws a clause their last accepted version
- * granted. A change that only grants more needs nothing from them.
+ * Whether a FORMER co-author must consent to `next` (rulings): when `next` changes the ownership (model or sole owner),
+ * the précisions, or withdraws a clause granted by their baseline. The baseline is the last version they accepted, or,
+ * if they never accepted one, the no-agreement defaults they contributed under. A change that only grants more needs
+ * nothing from them.
  */
 export function formerMustConsent(lastAccepted: RightsTerms | undefined, next: RightsTerms): boolean {
-  if (!lastAccepted) return true;
+  lastAccepted ??= DEFAULT_TERMS;
   const before = lastAccepted.clauses as RightsClauses;
   const after = next.clauses as RightsClauses;
   return (
@@ -39,9 +43,10 @@ export function formerMustConsent(lastAccepted: RightsTerms | undefined, next: R
 }
 
 /**
- * The pure rule. A solo work (one rights-holder) never waits. Otherwise: no agreement → every rights-holder; else every
- * current member without a consent on the latest version, plus every former co-author who must consent to it
- * (`formerMustConsent`) and has not.
+ * The pure rule. A solo work (one rights-holder) never waits. No agreement → the work is under the defaults: former
+ * co-authors never block it (that is their baseline), and the current members must agree on terms, unless there is
+ * only one of them (their acceptance is implicit, as for a solo work). With an agreement: every current member without
+ * a consent on the latest version, plus every former co-author who must consent to it (`formerMustConsent`) and has not.
  */
 export function pendingConsents(
   holders: RightsHolder[],
@@ -49,7 +54,10 @@ export function pendingConsents(
   lastAccepted: Map<string, RightsTerms> = new Map(),
 ): string[] {
   if (holders.length <= 1) return [];
-  if (!latest) return holders.map((h) => h.accountId);
+  if (!latest) {
+    const current = holders.filter((h) => !h.retiredAt).map((h) => h.accountId);
+    return current.length <= 1 ? [] : current;
+  }
   const accepted = new Set(latest.consents.map((c) => c.accountId));
   return holders
     .filter((h) => !accepted.has(h.accountId) && (!h.retiredAt || formerMustConsent(lastAccepted.get(h.accountId), latest)))
@@ -103,10 +111,12 @@ export async function rightsStatus(prisma: RightsPrisma, workId: string): Promis
   return (await rightsStatusMany(prisma, [workId])).get(workId)!;
 }
 
-/** True when the group granted `clause`: a solo work decides alone; a shared one needs a complete agreement granting it. */
+/** True when the group granted `clause`: a solo work decides alone; a shared one needs complete terms granting it (the
+ *  defaults when no agreement is needed yet, see pendingConsents). */
 export async function rightsAllow(prisma: RightsPrisma, workId: string, clause: RightsClause): Promise<boolean> {
   const s = await rightsStatus(prisma, workId);
-  return s.solo || (s.pending.length === 0 && !!(s.agreement?.clauses as RightsClauses | undefined)?.[clause]);
+  const clauses = (s.agreement?.clauses ?? RIGHTS_DEFAULT_CLAUSES) as RightsClauses;
+  return s.solo || (s.pending.length === 0 && !!clauses[clause]);
 }
 
 /** The rights base as a publisher contract shows it (PE-4): no notes, no per-member detail. */

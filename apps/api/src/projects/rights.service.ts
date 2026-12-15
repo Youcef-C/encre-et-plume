@@ -151,19 +151,27 @@ export class RightsService {
     }
 
     // F-5: every other rights-holder (former co-authors included) is told, through the fan-out queue. Best-effort: the
-    // terms are committed. The refId is the agreement: the notification opens « Droits & licence ».
-    const actor = await this.prisma.account.findUnique({ where: { id: accountId }, select: { displayName: true } });
+    // terms are committed. The refId is the agreement: the notification opens « Droits & licence ». A former co-author
+    // whose consent these terms do not need (they only add rights to their baseline) is informed, not asked.
+    const [actor, { notRequired }] = await Promise.all([
+      this.prisma.account.findUnique({ where: { id: accountId }, select: { displayName: true } }),
+      rightsStatus(this.prisma, project.workId),
+    ]);
+    const who = actor?.displayName ?? 'Un membre';
     for (const m of holders.filter((x) => x.accountId !== accountId)) {
+      const informed = notRequired.includes(m.accountId);
       try {
         await this.queue.enqueue(
           'notifications-fanout',
-          'rights-consent',
+          informed ? 'rights-notice' : 'rights-consent',
           {
             recipientId: m.accountId,
             type: 'project_activity',
             refId: created.id,
             sourceUserId: accountId,
-            message: `${actor?.displayName ?? 'Un membre'} propose de nouveaux termes de droits & licence pour « ${project.title} » : votre accord est demandé.`,
+            message: informed
+              ? `${who} a modifié les droits & licence de « ${project.title} » : ces termes ne font qu'ajouter des droits à ce que vous aviez accepté, votre accord n'est pas nécessaire.`
+              : `${who} propose de nouveaux termes de droits & licence pour « ${project.title} » : votre accord est demandé.`,
           },
           { idempotencyKey: `rights-${created.id}-${m.accountId}` },
         );

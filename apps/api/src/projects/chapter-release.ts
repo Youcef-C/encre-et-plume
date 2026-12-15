@@ -5,7 +5,7 @@ import { nextReleaseSlot } from '@encre-et-plume/shared';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { syncWorkChapterCount } from '../works/chapter-count';
 import { commitChapterPublish } from './chapter-publish';
-import { rightsStatus, rightsStatusMany, type RightsState } from './rights';
+import { rightsStatus, rightsStatusMany } from './rights';
 import type { FollowsService } from '../follows/follows.service';
 import type { BlocksService } from '../blocks/blocks.service';
 
@@ -40,7 +40,7 @@ export async function syncNextRelease(prisma: Pick<PrismaService, 'chapter' | 'p
   await prisma.project.updateMany({ where: { workId }, data: { nextReleaseAt: next?.publishAt ?? null } });
 }
 
-type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'releaseFollow' | 'project' | 'workCreator' | 'rightsAgreement' | 'rightsConsent'>;
+type ReleasePrisma = Pick<PrismaService, 'chapter' | 'work' | 'favorite' | 'releaseFollow' | 'project' | 'workCreator' | 'rightsAgreement' | 'rightsConsent' | '$transaction'>;
 
 /** PUB-1/PUB-4: who hears about a release besides the work's favorites: the creators' followers. */
 export type ReleaseAudience = Pick<FollowsService, 'followerIds'> & Pick<BlocksService, 'blockedPairIds'>;
@@ -76,19 +76,32 @@ export async function releaseChapter(
   let online = chapter.status === 'published';
   let released = false;
   if (chapter.status === 'scheduled') {
-    // CS-11: terms changed or a rights-holder joined since it was scheduled: it is HELD (still scheduled) until every
+    // CS-11: the rights gate and the flip in ONE transaction, with the publish path's lock order (Project, then Work,
+    // both shared here): a terms change or a consent (Work FOR NO KEY UPDATE) cannot slip between the read and the
+    // flip. Terms changed or a rights-holder joined since it was scheduled: it is HELD (still scheduled) until every
     // rights-holder accepted the agreement in force. The group is told once; the agreement's completion lifts the hold.
-    const rights = await rightsStatus(prisma, chapter.workId);
-    if (rights.pending.length > 0) {
-      await holdForRights(prisma, queue, chapter, rights, now);
+    const outcome = await prisma.$transaction(async (tx) => {
+      const live = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR SHARE`;
+      if (!live.length) return { gone: true } as const;
+      await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${chapter.workId}::uuid FOR SHARE`;
+      const rights = await rightsStatus(tx, chapter.workId);
+      if (rights.pending.length > 0) {
+        const { count } = await tx.chapter.updateMany({ where: { id: chapter.id, status: 'scheduled', rightsHeldAt: null }, data: { rightsHeldAt: now } });
+        return { held: true, newlyHeld: count > 0, agreementId: rights.agreement?.id ?? null } as const;
+      }
+      const { count } = await tx.chapter.updateMany({
+        where: { id: chapter.id, status: 'scheduled', publishAt: { lte: now } },
+        data: { status: 'published', rightsHeldAt: null },
+      });
+      return { released: count > 0 } as const;
+    });
+    if ('gone' in outcome) return false;
+    if ('held' in outcome) {
+      if (outcome.newlyHeld) await tellHold(prisma, queue, chapter, outcome.agreementId, now);
       return false;
     }
-    const { count } = await prisma.chapter.updateMany({
-      where: { id: chapter.id, status: 'scheduled', publishAt: { lte: now } },
-      data: { status: 'published', rightsHeldAt: null },
-    });
-    released = count > 0;
-    if (count > 0) {
+    released = outcome.released;
+    if (released) {
       online = true;
       await syncWorkChapterCount(prisma, chapter.workId);
       await syncNextRelease(prisma, chapter.workId);
@@ -126,19 +139,18 @@ export async function releaseChapter(
 }
 
 /**
- * CS-11: a due chapter waits on the rights. Marked once (the guarded `rightsHeldAt` write), and only then are the
- * current members told, through the fan-out queue, with a link to « Droits & licence ». The every-minute sweep skips
- * held chapters; `syncRightsOptOuts` lifts the hold when the agreement completes and `unholdChapters` re-checks the rest.
+ * CS-11: a due chapter waits on the rights. Marked once (the guarded `rightsHeldAt` write in releaseChapter), and only
+ * then are the current members told, through the fan-out queue, with a link to « Droits & licence ». The every-minute
+ * sweep skips held chapters; `syncRightsOptOuts` lifts the hold when the agreement completes and `unholdChapters`
+ * re-checks the rest.
  */
-async function holdForRights(
+async function tellHold(
   prisma: ReleasePrisma,
   queue: Pick<QueueService, 'enqueue'>,
   chapter: { id: string; workId: string; number: number },
-  rights: RightsState,
+  agreementId: string | null,
   now: Date,
 ): Promise<void> {
-  const { count } = await prisma.chapter.updateMany({ where: { id: chapter.id, status: 'scheduled', rightsHeldAt: null }, data: { rightsHeldAt: now } });
-  if (!count) return; // already held: the group was told
   const [work, members] = await Promise.all([
     prisma.work.findUnique({ where: { id: chapter.workId }, select: { title: true } }),
     prisma.workCreator.findMany({ where: { workId: chapter.workId, retiredAt: null, account: { deletedAt: null } }, select: { accountId: true } }),
@@ -151,7 +163,7 @@ async function holdForRights(
         {
           recipientId: m.accountId,
           type: 'project_activity',
-          refId: rights.agreement?.id ?? null,
+          refId: agreementId,
           message: `Le chapitre ${chapter.number} de « ${work?.title ?? ''} » attend l'accord de chaque titulaire des droits & licence : sa sortie reprendra dès que tout le monde aura accepté.`,
         },
         { idempotencyKey: `rights-hold-${chapter.id}-${now.getTime()}-${m.accountId}` },
@@ -163,27 +175,29 @@ async function holdForRights(
 }
 
 /**
- * CS-11 safety net, every 10 minutes: re-check the held chapters (paged, at most `pages` pages per run) and lift the
- * hold of those whose work's agreement is now complete (a departure or an erasure can complete it without a consent).
- * The every-minute sweep then releases them.
+ * CS-11 safety net, every 10 minutes: re-check the held chapters and lift the hold of those whose work's agreement is
+ * now complete (a departure or an erasure can complete it without a consent); the every-minute sweep then releases
+ * them. Bounded (`pages` pages of 200 per run) and RESUMED: it starts after `after` (the last id the previous run saw)
+ * and returns where it stopped (null = it reached the end, the next run starts over), so chapters still pending at the
+ * front can never starve the ones behind them.
  */
-export async function unholdChapters(prisma: ReleasePrisma, pages = 10): Promise<number> {
-  let n = 0;
-  for (let cursor: string | undefined, i = 0; i < pages; i++) {
+export async function unholdChapters(prisma: ReleasePrisma, after: string | null = null, pages = 10): Promise<{ lifted: number; cursor: string | null }> {
+  let lifted = 0;
+  let cursor = after;
+  for (let i = 0; i < pages; i++) {
     const held = await prisma.chapter.findMany({
-      where: { status: 'scheduled', rightsHeldAt: { not: null } },
+      where: { status: 'scheduled', rightsHeldAt: { not: null }, ...(cursor ? { id: { gt: cursor } } : {}) },
       select: { id: true, workId: true },
       orderBy: { id: 'asc' },
       take: 200,
-      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     });
     const states = await rightsStatusMany(prisma, held.map((h) => h.workId));
     const ready = held.filter((h) => states.get(h.workId)?.pending.length === 0).map((h) => h.id);
-    if (ready.length) n += (await prisma.chapter.updateMany({ where: { id: { in: ready }, rightsHeldAt: { not: null } }, data: { rightsHeldAt: null } })).count;
-    if (held.length < 200) break;
+    if (ready.length) lifted += (await prisma.chapter.updateMany({ where: { id: { in: ready }, rightsHeldAt: { not: null } }, data: { rightsHeldAt: null } })).count;
+    if (held.length < 200) return { lifted, cursor: null };
     cursor = held[held.length - 1].id;
   }
-  return n;
+  return { lifted, cursor };
 }
 
 async function fanOutRelease(

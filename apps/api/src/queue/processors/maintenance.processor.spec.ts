@@ -58,6 +58,14 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.chapter.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'scheduled', rightsHeldAt: { not: null } }, take: 200 }));
   });
 
+  it('CS-11 · the held-release re-check resumes from the cursor kept in Redis, and clears it at the end', async () => {
+    const redis = { get: jest.fn().mockResolvedValue('ch-9'), set: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn() } as never, { blockedPairIds: jest.fn() } as never, redis as never);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ id: { gt: 'ch-9' } });
+    expect(redis.del).toHaveBeenCalledWith('cs11:unhold-cursor');
+  });
+
   it('targets the maintenance queue', () => {
     expect(processor.queue).toBe('maintenance');
   });
@@ -70,6 +78,7 @@ describe('MaintenanceProcessor (F-25)', () => {
       findFirst: jest.fn().mockResolvedValue(null),
     };
     prisma.project = { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+    prisma.$queryRaw = jest.fn().mockResolvedValue([{ id: 'p-1' }]); // CS-11: the Project / Work locks of the release transaction
     prisma.work = { update: jest.fn().mockResolvedValue({}) };
     prisma.workCreator = { findMany: jest.fn().mockResolvedValue([]) }; // CS-11 rights: solo, never held
     prisma.rightsAgreement = { findMany: jest.fn().mockResolvedValue([]) };
