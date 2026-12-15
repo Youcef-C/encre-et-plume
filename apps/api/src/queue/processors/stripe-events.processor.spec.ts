@@ -709,10 +709,12 @@ describe('StripeEventsProcessor', () => {
       const { tx, prisma } = makeDb(event);
       Object.assign(tx, { payoutMethod: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) } });
       await run(prisma, 'evt_acct');
-      // Fix round 1: only an event newer than the last one applied (delivered out of order, an older state never wins).
+      // Fix round 1: never an event OLDER than the last one applied (delivered out of order, an older state never wins).
+      // MR-7 carry: one of the same second still applies (the provider's time is in whole seconds: a later change in
+      // that second must not be dropped).
       const at = new Date(1_767_600_000 * 1000);
       expect((tx as unknown as { payoutMethod: { updateMany: jest.Mock } }).payoutMethod.updateMany).toHaveBeenCalledWith({
-        where: { providerRef: 'acct_1', OR: [{ providerEventAt: null }, { providerEventAt: { lt: at } }] },
+        where: { providerRef: 'acct_1', OR: [{ providerEventAt: null }, { providerEventAt: { lte: at } }] },
         data: { verified: true, providerEventAt: at },
       });
       expect(tx.earning.create).not.toHaveBeenCalled();

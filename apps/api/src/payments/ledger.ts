@@ -158,11 +158,12 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   if (event.type.startsWith('refund.')) return applyRefundEvent(tx, event);
   if (event.type.startsWith('charge.dispute.')) return applyDisputeEvent(tx, event);
   if (event.type === 'account.updated') {
-    // Only newer than the last applied (events arrive in any order: an older state never flips it back).
+    // Never older than the last applied (events arrive in any order: an older state never flips it back). The same
+    // second applies: the provider's time is whole seconds, and a later change within it must not be dropped.
     const account = event.data.object as { id: string; payouts_enabled?: boolean };
     const at = new Date(event.created * 1000);
     await tx.payoutMethod.updateMany({
-      where: { providerRef: account.id, OR: [{ providerEventAt: null }, { providerEventAt: { lt: at } }] },
+      where: { providerRef: account.id, OR: [{ providerEventAt: null }, { providerEventAt: { lte: at } }] },
       data: { verified: !!account.payouts_enabled, providerEventAt: at },
     });
     return [];
