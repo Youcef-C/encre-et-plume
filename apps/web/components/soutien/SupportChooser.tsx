@@ -76,7 +76,9 @@ export default function SupportChooser({
   const canChoose = tiersOpen || libreOpen;
   const libre = selected === LIBRE;
 
-  const soutenir = () => gate(() => void soutenirNow());
+  const soutenir = () => {
+    if (selected) gate(() => void soutenirNow());
+  };
   async function soutenirNow() {
     if (!selected) return;
     const don = libre ? parseDonation(amount) : null;
@@ -170,7 +172,7 @@ export default function SupportChooser({
               Annuler
             </button>
             {canChoose && (
-              <button type="button" onClick={() => void soutenir()} disabled={pending || !selected} className="ep-btn-primary" style={footerBtn}>
+              <button type="button" onClick={() => void soutenir()} aria-busy={gate.pending || undefined} disabled={pending || !selected} className="ep-btn-primary" style={footerBtn}>
                 Soutenir
               </button>
             )}

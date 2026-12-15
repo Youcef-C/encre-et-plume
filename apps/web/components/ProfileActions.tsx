@@ -48,6 +48,7 @@ export function ProposeCollabButton({
       <button
         type="button"
         onClick={() => gate(() => setOpen(true))}
+        aria-busy={gate.pending || undefined}
         className={className}
         style={style}
       >
@@ -245,7 +246,7 @@ export default function ProfileActions({
       />
       {connectCta()}
       {!hasBlocked && (
-        <button type="button" onClick={() => void handleMessage()} className="ep-btn-secondary" style={btn}>
+        <button type="button" onClick={() => void handleMessage()} aria-busy={gate.pending || undefined} className="ep-btn-secondary" style={btn}>
           Message
         </button>
       )}

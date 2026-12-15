@@ -110,6 +110,7 @@ export default function FollowButton({
         ariaLabel={state.isFollowing ? `Ne plus suivre ${name}` : `Suivre ${name}`}
         pressed={state.isFollowing}
         disabled={pending}
+        busy={gate.pending}
         compact={compact}
         idleIntent={state.isFollowing ? undefined : 'primary'}
         style={style}

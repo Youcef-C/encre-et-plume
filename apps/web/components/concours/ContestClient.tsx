@@ -170,6 +170,7 @@ function Entry({ entry, contest, notify }: { entry: ContestEntryItem; contest: C
           <button
             type="button"
             onClick={() => void toggle()}
+            aria-busy={gate.pending || undefined}
             disabled={busy}
             aria-pressed={vote.hasVoted}
             aria-label={`${vote.hasVoted ? 'Retirer mon vote pour' : 'Voter pour'} ${s.title}`}

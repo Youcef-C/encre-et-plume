@@ -234,6 +234,7 @@ function CommentItem({
                 type="button"
                 className="ep-cm-act"
                 onClick={toggleHeart}
+                aria-busy={gate.pending || undefined}
                 aria-pressed={hearted}
                 aria-label={hearted ? `Retirer le j'aime du commentaire de ${c.authorName}` : `Aimer le commentaire de ${c.authorName}`}
               >

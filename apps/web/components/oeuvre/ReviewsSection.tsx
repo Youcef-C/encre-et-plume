@@ -249,6 +249,7 @@ export default function ReviewsSection({ work, account }: { work: WorkDetail; ac
           <button
             type="button"
             onClick={() => gate(() => setModalOpen(true))}
+            aria-busy={gate.pending || undefined}
             className="ep-btn-dark ep-oeuvre-tap"
             style={{ fontSize: 12, padding: '8px 13px' }}
           >

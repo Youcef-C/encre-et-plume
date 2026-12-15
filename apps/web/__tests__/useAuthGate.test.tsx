@@ -84,8 +84,10 @@ describe('useAuthGate', () => {
     const { rerender } = render(view(null, true));
     await userEvent.click(screen.getByRole('button', { name: 'Suivre Théo M.' }));
     expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Suivre Théo M.' })).toHaveAttribute('aria-busy', 'true');
     await act(async () => rerender(view(me, false)));
     expect(push).not.toHaveBeenCalled();
     expect(followCreator).toHaveBeenCalledWith('theo-1');
+    expect(screen.getByRole('button', { name: /Théo M\./ })).not.toHaveAttribute('aria-busy');
   });
 });

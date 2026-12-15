@@ -3,14 +3,14 @@ import { render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { AccountSummary, SupportTiersResponse } from '@encre-et-plume/shared';
 
-const { push, session } = vi.hoisted(() => ({ push: vi.fn(), session: { account: null as AccountSummary | null } }));
+const { push, session } = vi.hoisted(() => ({ push: vi.fn(), session: { account: null as AccountSummary | null, loading: false } }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>{children}</a>
   ),
 }));
-vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: false }) }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: session.loading }) }));
 vi.mock('../lib/api', () => ({ getSupportTiers: vi.fn(), createSubscription: vi.fn(), createDonation: vi.fn() }));
 
 import * as api from '../lib/api';
@@ -39,6 +39,7 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
   beforeEach(() => {
     vi.clearAllMocks();
     session.account = null;
+    session.loading = false;
     vi.mocked(api.getSupportTiers).mockResolvedValue(page());
     Object.defineProperty(window, 'location', { configurable: true, value: { ...realLocation, assign, pathname: PATH, search: '' } });
   });
@@ -70,6 +71,16 @@ describe('SupportChooser (MR-1, the redesign ŒUVRE « Bouton Soutenir » modal)
     await user.click(screen.getByRole('button', { name: 'Soutenir' }));
     expect(api.createSubscription).toHaveBeenCalledWith({ scope: 'project', scopeId: 'w1', tierId: 't1' });
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example/cs_1'));
+  });
+
+  it('« Soutenir » before the session resolves is held (no redirect), and does nothing with no tier chosen', async () => {
+    session.loading = true;
+    const user = userEvent.setup();
+    render(<SupportChooser work={WORK} onClose={onClose} />);
+    await user.click(await screen.findByRole('button', { name: 'Marin, 3 € / mois' }));
+    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
+    expect(push).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Soutenir' })).toHaveAttribute('aria-busy', 'true');
   });
 
   it('a visitor is sent to sign in first, back to the work afterwards', async () => {

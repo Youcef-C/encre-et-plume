@@ -28,7 +28,7 @@ const FORMAT_OPTIONS = CATALOG_FORMATS.map((f) => ({ value: f, label: f }));
 const fr = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString('fr-FR', o);
 const time = (iso: string) => new Date(iso).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
 
-function ReleaseCard({ item, followed, onFollow }: { item: ReleaseItem; followed: boolean; onFollow: (item: ReleaseItem) => void }) {
+function ReleaseCard({ item, followed, onFollow, busy }: { item: ReleaseItem; followed: boolean; onFollow: (item: ReleaseItem) => void; busy?: boolean }) {
   const { account } = useSession();
   const cleared = useAgeCleared(account);
   const out = item.status === 'published';
@@ -49,7 +49,7 @@ function ReleaseCard({ item, followed, onFollow }: { item: ReleaseItem; followed
           {out && !item.premium && <span style={{ fontWeight: 700 }}>Lire</span>}
         </span>
       </Link>
-      <button type="button" className={`ep-btn-compact ${followed ? 'ep-btn-compact--dark' : 'ep-btn-compact--secondary'} ep-cal-follow`} aria-pressed={followed} aria-label={`Suivre les sorties de ${item.workTitle}`} onClick={() => onFollow(item)}>
+      <button type="button" className={`ep-btn-compact ${followed ? 'ep-btn-compact--dark' : 'ep-btn-compact--secondary'} ep-cal-follow`} aria-pressed={followed} aria-busy={busy || undefined} aria-label={`Suivre les sorties de ${item.workTitle}`} onClick={() => onFollow(item)}>
         Suivre les sorties
       </button>
     </li>
@@ -98,7 +98,7 @@ export default function CalendrierClient() {
   }
   const list = (ds: ReleaseItem[]) => (
     <ul className="ep-cal-list">
-      {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} followed={isFollowed(i)} onFollow={follow} />)}
+      {ds.map((i) => <ReleaseCard key={i.chapterId} item={i} followed={isFollowed(i)} onFollow={follow} busy={gate.pending} />)}
     </ul>
   );
 

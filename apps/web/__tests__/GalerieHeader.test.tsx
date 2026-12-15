@@ -11,9 +11,9 @@ const partsText = (text: string | RegExp) => (_: string, el: Element | null) =>
 
 const summary = { illustrationCount: 14, artistCount: 7 };
 
-function renderWithSession(account: unknown) {
+function renderWithSession(account: unknown, loading = false) {
   return render(
-    <SessionContext.Provider value={{ account: account as never, loading: false, refresh: async () => {}, logout: async () => {} }}>
+    <SessionContext.Provider value={{ account: account as never, loading, refresh: async () => {}, logout: async () => {} }}>
       <GalerieHeader summary={summary} />
     </SessionContext.Provider>,
   );
@@ -34,8 +34,13 @@ describe('GalerieHeader (DR-5 FE-5)', () => {
     renderWithSession(null);
     expect(screen.getByRole('link', { name: '＋ Publier une illustration' })).toHaveAttribute(
       'href',
-      `/connexion?next=${encodeURIComponent('/creer?type=illustration')}`,
+      `/connexion?redirect=${encodeURIComponent('/creer?type=illustration')}`,
     );
+  });
+
+  it('while the session loads, the CTA shows the signed-in target, never the sign-in page', () => {
+    renderWithSession(null, true);
+    expect(screen.getByRole('link', { name: '＋ Publier une illustration' })).toHaveAttribute('href', '/creer?type=illustration');
   });
 
   it('signed-in: the CTA deep-links into the wizard Illustration branch (/creer?type=illustration)', () => {

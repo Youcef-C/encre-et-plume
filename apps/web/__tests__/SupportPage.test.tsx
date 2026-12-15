@@ -5,7 +5,7 @@ import type { AccountSummary, SupportTiersResponse, SupportTierDto } from '@encr
 
 const { push, session } = vi.hoisted(() => ({
   push: vi.fn(),
-  session: { account: null as AccountSummary | null },
+  session: { account: null as AccountSummary | null, loading: false },
 }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, back: vi.fn() }) }));
 vi.mock('next/link', () => ({
@@ -13,7 +13,7 @@ vi.mock('next/link', () => ({
     <a href={href} {...rest}>{children}</a>
   ),
 }));
-vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: false }) }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: session.account, loading: session.loading }) }));
 vi.mock('../lib/api', () => ({
   getWork: vi.fn(),
   getProfile: vi.fn(),
@@ -67,6 +67,7 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     session.account = null;
+    session.loading = false;
     vi.mocked(api.getWork).mockResolvedValue({ id: 'work-1', title: 'Lames de Brume' } as never);
     vi.mocked(api.getProfile).mockResolvedValue({ userId: 'acc-yuki', displayName: 'Yuki Moreau' } as never);
     vi.mocked(api.getSupportTiers).mockResolvedValue(page());
@@ -222,6 +223,16 @@ describe('SupportPageClient (MR-1 « Paliers & récompenses »)', () => {
       await user.click(within(section).getByRole('button', { name: 'Faire un don' }));
       expect(api.createDonation).toHaveBeenCalledWith({ scope: 'profile', scopeId: 'acc-yuki', amountCents: 1500, message: 'Merci pour les timelapses' });
       await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example/cs_d'));
+    });
+
+    it('a « Faire un don » click before the session resolves is held, not redirected', async () => {
+      session.loading = true;
+      const user = userEvent.setup();
+      render(<SupportPageClient scope="oeuvre" slug="lames-de-brume" />);
+      const section = await screen.findByRole('region', { name: 'Soutien libre' });
+      await user.type(within(section).getByLabelText('Montant en euros'), '5');
+      await user.click(within(section).getByRole('button', { name: 'Faire un don' }));
+      expect(push).not.toHaveBeenCalled();
     });
 
     it('validation and payment errors show in the section; a visitor signs in first', async () => {

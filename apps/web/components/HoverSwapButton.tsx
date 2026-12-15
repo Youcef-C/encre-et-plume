@@ -12,6 +12,7 @@ export default function HoverSwapButton({
   ariaLabel,
   pressed,
   disabled,
+  busy,
   compact,
   idleIntent,
   style,
@@ -22,6 +23,8 @@ export default function HoverSwapButton({
   ariaLabel: string;
   pressed?: boolean;
   disabled?: boolean;
+  /** A click is held while the session resolves. */
+  busy?: boolean;
   /** Dense size (`.ep-btn-compact--<intent>`), e.g. next to a credit line. */
   compact?: boolean;
   /** When set, the button shows this intent and does not swap (e.g. « Suivre » before following), so one element keeps focus across states. */
@@ -41,6 +44,7 @@ export default function HoverSwapButton({
       }}
       aria-label={ariaLabel}
       aria-pressed={pressed}
+      aria-busy={busy || undefined}
       aria-disabled={disabled || undefined} // not `disabled`: a disabled button drops keyboard focus in real browsers
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}

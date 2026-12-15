@@ -14,7 +14,6 @@
 // « ok » once it accepted the payment, so the thanks need no poll.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import type { SupportScope, SupportTierDto, SupportTierInput, SupportTiersResponse } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
@@ -85,7 +84,6 @@ export default function SupportPageClient({
   /** Test seam: the confirmation poll interval. */
   pollMs?: number;
 }) {
-  const router = useRouter();
   const { account } = useSession();
   const apiScope = API_SCOPE[scope];
 
@@ -147,8 +145,6 @@ export default function SupportPageClient({
   const canSubscribe = !!page && !page.canEdit && !held;
 
   const gate = useAuthGate(account);
-  const signIn = () => router.push(`/connexion?redirect=${encodeURIComponent(`/soutenir/${scope}/${slug}`)}`);
-
   function subscribe() {
     gate(() => setConfirming(true));
   }
@@ -307,7 +303,7 @@ export default function SupportPageClient({
 
       {page?.canEdit && <SubscribersSection scope={page.scope} scopeId={page.scopeId} title={loaded?.title ?? ''} />}
 
-      {page && !page.canEdit && page.acceptsDonations && <LibreSection page={page} signedIn={!!account} onSignIn={signIn} />}
+      {page && !page.canEdit && page.acceptsDonations && <LibreSection page={page} gate={gate} />}
 
       {page && <GoalsSection scope={page.scope} scopeId={page.scopeId} />}
 
@@ -327,7 +323,7 @@ export default function SupportPageClient({
           <span style={{ fontSize: 13, flex: '1 1 200px' }}>
             Palier <b>{chosen.name}</b> : {tierPrice(chosen.priceCents)} par mois
           </span>
-          <button type="button" onClick={subscribe} className="ep-btn-primary" style={{ minHeight: 44, padding: '10px 22px' }}>
+          <button type="button" onClick={subscribe} aria-busy={gate.pending || undefined} className="ep-btn-primary" style={{ minHeight: 44, padding: '10px 22px' }}>
             S&apos;abonner
           </button>
         </div>
@@ -351,7 +347,7 @@ export default function SupportPageClient({
 }
 
 /** MR-3 « Soutien libre »: amount + optional message, then the provider's one-off payment page. */
-function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse; signedIn: boolean; onSignIn: () => void }) {
+function LibreSection({ page, gate }: { page: SupportTiersResponse; gate: ReturnType<typeof useAuthGate> }) {
   const [amount, setAmount] = useState('');
   const [message, setMessage] = useState('');
   const [pending, setPending] = useState(false);
@@ -359,8 +355,8 @@ function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse
   // Only a refused amount flags the field; a payment error is not the amount's fault.
   const [amountInvalid, setAmountInvalid] = useState(false);
 
+  const submit = () => gate(() => void give());
   async function give() {
-    if (!signedIn) return onSignIn();
     const don = parseDonation(amount);
     setAmountInvalid('error' in don);
     if ('error' in don) return setError(don.error);
@@ -391,7 +387,7 @@ function LibreSection({ page, signedIn, onSignIn }: { page: SupportTiersResponse
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void give();
+          submit();
         }}
         style={{ ...panel, display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 520 }}
       >
