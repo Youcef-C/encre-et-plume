@@ -147,7 +147,7 @@ export interface SupportPageClosedEmailData {
   notice: string;
 }
 
-/** MR-7: the receipt's own lines, pre-formatted in French (number, date, what it paid for, amount TTC). */
+/** MR-7: the receipt's own lines, pre-formatted in French (number, date, what it paid for, the amount paid: no VAT is computed yet). */
 export interface PaymentReceiptEmailData {
   displayName: string;
   receiptNumber: string;

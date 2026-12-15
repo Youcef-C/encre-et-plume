@@ -58,7 +58,7 @@ export interface PaymentDto {
   recipient: string | null;
   amountCents: number;
   currency: 'eur';
-  /** null: no VAT line (the receipt shows the amount TTC only). */
+  /** null: no VAT computed (the receipt shows « Montant payé », never a « TTC » claim; finance to confirm the VAT treatment). */
   vatCents: number | null;
   refundedCents: number;
   status: PaymentStatus;
