@@ -356,7 +356,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   funds not available yet retries, then the re-drive), when it has a verified one and none in flight
       //   (queued after commit, idempotent like any payout).
       //   A remainder it cannot be paid (under the minimum, or no payout account) stays recorded as owed to
-      //   the tombstone: its unpaid shares. PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
+      //   the tombstone: its unpaid shares, for ERASED_BALANCE_HOLD_MONTHS; then the daily `erased-balance-forfeit`
+      //   job moves it to the platform (owner 2026-12-15, payments/erased-balance.ts). PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
       //   account: bank details, no purpose left; the payout keeps its destination). Payout / PayoutItem →
       //   KEEP (accounting retention, L123-22), naming the tombstone id only.
       //   AD-12: payouts frozen by an admin → no final payout either: the balance stays owed to the tombstone, the

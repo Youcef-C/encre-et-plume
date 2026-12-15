@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { Dispute, FinanceAudit, Payout } from '@prisma/client';
 import {
+  ERASED_BALANCE_FORFEIT,
+  ERASED_BALANCE_FORFEIT_LABEL,
   FINANCE_DEFAULT_WINDOW_DAYS,
   FINANCE_PAGE_SIZE,
   FINANCE_SELF_ACTION_MESSAGE,
@@ -687,6 +689,8 @@ export class AdminFinanceService {
 const ADJ_INCLUDE = { creator: { select: { id: true, displayName: true } }, admin: { select: { displayName: true } } } as const;
 
 function toAdjustment(a: { id: string; amountCents: number; reason: string; createdAt: Date; creator: { id: string; displayName: string }; admin: { displayName: string } | null }): BalanceAdjustmentDto {
+  // MR-6 × F-14: an erased account's old balance moved to the platform (no admin): its motif key, shown in French, by the platform.
+  if (a.reason === ERASED_BALANCE_FORFEIT) return { id: a.id, creator: a.creator, amountCents: a.amountCents, reason: ERASED_BALANCE_FORFEIT_LABEL, admin: 'Encre & Plume', createdAt: a.createdAt.toISOString() };
   return { id: a.id, creator: a.creator, amountCents: a.amountCents, reason: a.reason, admin: a.admin?.displayName ?? null, createdAt: a.createdAt.toISOString() };
 }
 
