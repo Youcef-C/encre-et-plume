@@ -157,12 +157,12 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     const dialog = page.getByRole('dialog', { name: 'Proposer une collab' });
     await expect(dialog).toBeVisible();
 
-    // Collaboration-choice radios: "Rejoindre ce projet" disabled (Bientôt disponible), "Proposer
-    // une autre collaboration" is the only selectable/active choice.
+    // Collaboration-choice radios: Camille is in this team, so « Rejoindre ce projet » (Mode B) is disabled
+    // and « Proposer une autre collaboration » is the active choice. Mode B itself: mc3-join-request.spec.ts.
     const choiceGroup = dialog.getByRole('radiogroup', { name: 'Type de collaboration' });
     const joinRadio = choiceGroup.getByRole('radio').filter({ hasText: 'Rejoindre ce projet' });
     await expect(joinRadio).toHaveAttribute('aria-disabled', 'true');
-    await expect(joinRadio).toContainText('Bientôt disponible');
+    await expect(joinRadio).toContainText('Vous faites déjà partie de ce projet.');
     await expect(choiceGroup.getByRole('radio', { name: 'Proposer une autre collaboration' })).toHaveAttribute(
       'aria-checked',
       'true',

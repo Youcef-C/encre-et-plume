@@ -39,6 +39,8 @@ export interface InviteFromWork {
   creators: InviteRecipient[];
   /** MC-3 Mode B: the project takes join requests (CS-2 « Demandes de collaboration »). */
   collabOpen?: boolean;
+  /** The viewer is already in the team: nothing to join. */
+  member?: boolean;
 }
 
 type ProjectsState =
@@ -411,7 +413,7 @@ export default function InviteModal({
                       ['other', 'Proposer une autre collaboration'],
                     ] as const
                   ).map(([key, label]) => {
-                    const disabled = key === 'join' && !fromWork.collabOpen;
+                    const disabled = key === 'join' && (!fromWork.collabOpen || !!fromWork.member);
                     const on = mode === key;
                     const pick = () => {
                       if (disabled) return;
@@ -443,7 +445,7 @@ export default function InviteModal({
                           <b style={{ fontSize: 14 }}>{label}</b>
                           {disabled && (
                             <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
-                              Ce projet n&apos;accepte pas de demandes pour le moment.
+                              {fromWork.member ? 'Vous faites déjà partie de ce projet.' : "Ce projet n'accepte pas de demandes pour le moment."}
                             </div>
                           )}
                         </div>

@@ -334,6 +334,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     render(<WorkHero work={{ ...multiCreatorWork, collabOpen: true }} account={admin} />);
     await openProposer(user);
     expect(await screen.findByRole('radio', { name: /rejoindre ce projet/i })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Vous faites déjà partie de ce projet.')).toBeInTheDocument();
   });
 
   it('MC-3: "Proposer une collab" on a work with no other creators shows the deferred affordance', async () => {

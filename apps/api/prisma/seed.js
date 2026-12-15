@@ -1183,6 +1183,24 @@ async function main() {
         },
       });
     }
+
+    // MC-3 Mode B × CS-2: Lames de Brume takes join requests (« Demandes de collaboration »), and Sora asks to join
+    // its team; Camille (the only leader) decides it from « Reçues ». Rebuilt each run.
+    await prisma.project.update({ where: { id: FID['mc3-proj-lames-de-brume'] }, data: { collabOpen: true } });
+    await prisma.invitation.deleteMany({ where: { kind: 'join', projectId: FID['mc3-proj-lames-de-brume'] } });
+    const sora = await prisma.account.findUnique({ where: { profileSlug: 'mc1-sora-t' }, select: { id: true } });
+    if (sora) {
+      await prisma.invitation.create({
+        data: {
+          kind: 'join',
+          fromUserId: sora.id,
+          projectId: FID['mc3-proj-lames-de-brume'],
+          status: 'pending',
+          createdAt: inDays(-1),
+          message: "Je suis votre série depuis le premier chapitre. J'encre au pinceau et je peux reprendre les décors de brume pour le tome 2, si l'équipe est partante.",
+        },
+      });
+    }
   }
 
   // DR-10: minor test account (no creator profile — a plain reader). emailVerifiedAt is set at
