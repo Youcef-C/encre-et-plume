@@ -105,16 +105,17 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     await expect(check(page, 'couverture').getByRole('link', { name: 'Importer' })).toHaveAttribute('href', `/projet/${slug}?tab=infos&view=chapitre&ch=1`);
   });
 
-  test('5F-2: « Exporter ▾ » opens the anchored menu; every export is listed, disabled, « bientôt »', async ({ page }) => {
+  test('5F-2: « Exporter ▾ » opens the anchored menu; every export is listed and live (CS-9)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/publier?ch=1`);
-    await page.getByRole('button', { name: 'Exporter' }).click();
+    // The Studio bar has its own « Exporter »; the Publier header's comes after it.
+    await page.getByRole('button', { name: 'Exporter' }).last().click();
     const menu = page.getByRole('menu', { name: 'Exporter' });
     await expect(menu).toBeVisible();
     for (const label of ['PDF planches', 'Images PNG', 'Scénario', 'Scénario découpé en cases', 'PDF prêt-presse', 'Dossier éditeur', 'Sources complètes']) {
-      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) }).first()).toHaveAttribute('aria-disabled', 'true');
+      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) }).first()).not.toHaveAttribute('aria-disabled', 'true');
     }
-    await expect(menu.getByText(/bientôt/).first()).toBeVisible();
+    await expect(menu).not.toContainText('bientôt');
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
   });
