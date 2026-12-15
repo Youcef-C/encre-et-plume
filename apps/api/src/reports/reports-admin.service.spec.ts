@@ -1,4 +1,4 @@
-import { ConflictException, NotFoundException, BadRequestException } from '@nestjs/common';
+import { ConflictException, NotFoundException, BadRequestException, Logger } from '@nestjs/common';
 import { ReportsAdminService } from './reports-admin.service';
 
 const row = (over: Record<string, unknown> = {}) => ({
@@ -410,10 +410,14 @@ describe('ReportsAdminService', () => {
       expect(notifications.create).not.toHaveBeenCalled();
     });
 
-    it('a failing notification never undoes or fails the decision', async () => {
+    it('a failing notification never undoes or fails the decision, and is logged (report id, no personal data)', async () => {
       const { svc, notifications } = make();
-      notifications.create.mockRejectedValue(new Error('db blip'));
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      notifications.create.mockRejectedValue(new Error('db blip for acc-reporter'));
       await expect(svc.act('r1', 'staff1', { action: 'dismiss' })).resolves.toMatchObject({ id: 'r1' });
+      expect(warn).toHaveBeenCalledWith('reporter notice failed for report r1');
+      expect(JSON.stringify(warn.mock.calls)).not.toMatch(/acc-reporter|Néon Sutra/);
+      warn.mockRestore();
     });
   });
 });

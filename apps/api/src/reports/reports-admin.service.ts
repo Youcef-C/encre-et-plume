@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   ADMIN_REPORT_FILTER_STATUSES,
   type AdminReportCounts,
@@ -44,6 +44,8 @@ const moderableKind = (t: string): ModerationKind | null => (MODERABLE.includes(
 
 @Injectable()
 export class ReportsAdminService {
+  private readonly logger = new Logger(ReportsAdminService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
@@ -231,7 +233,8 @@ export class ReportsAdminService {
         : "l'équipe éditoriale a pris les mesures nécessaires. Merci de votre vigilance.";
       await this.notifications.create({ recipientId: r.reporterId, type: 'report_outcome', refId: id, message: `Votre signalement${about} a été examiné : ${outcome}` });
     } catch {
-      /* best-effort: the decision is committed and audited */
+      // Best-effort: the decision is committed and audited. The id only: never the reporter, the title or the driver message.
+      this.logger.warn(`reporter notice failed for report ${id}`);
     }
   }
 }
