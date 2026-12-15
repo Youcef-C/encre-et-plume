@@ -92,7 +92,7 @@ export class RefundsService {
   async receipt(me: string, id: string): Promise<{ fileName: string; pdf: Buffer }> {
     const p = await this.prisma.payment.findFirst({ where: { id, payerId: me } });
     if (!p?.receiptNumber || !p.paidAt) throw new NotFoundException('Reçu introuvable.');
-    return { fileName: receiptFileName(p.receiptNumber), pdf: receiptPdf({ ...p, receiptNumber: p.receiptNumber, paidAt: p.paidAt }) };
+    return { fileName: receiptFileName(p.receiptNumber), pdf: await receiptPdf({ ...p, receiptNumber: p.receiptNumber, paidAt: p.paidAt }) };
   }
 
   /** GET /me/payments/:id/credit-notes/:refundId — the credit note (« avoir ») of a refund settled on one of my payments. */
@@ -101,7 +101,7 @@ export class RefundsService {
     if (!r?.creditNoteNumber || !r.settledAt || !r.payment.receiptNumber || !r.payment.paidAt) throw new NotFoundException('Avoir introuvable.');
     return {
       fileName: creditNoteFileName(r.creditNoteNumber),
-      pdf: creditNotePdf({
+      pdf: await creditNotePdf({
         creditNoteNumber: r.creditNoteNumber,
         settledAt: r.settledAt,
         amountCents: r.amountCents,

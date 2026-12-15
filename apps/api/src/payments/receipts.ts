@@ -1,4 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { PrismaClient } from '@prisma/client';
+import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
+import fontkit from '@pdf-lib/fontkit';
 import { creditNoteNumberLabel, paymentLabel, receiptNumberLabel, type PaymentKind } from '@encre-et-plume/shared';
 import { eurosLabel } from './refunds';
 
@@ -33,14 +37,50 @@ export interface ReceiptData {
 export const receiptFileName = (n: number) => `recu-${receiptNumberLabel(n)}.pdf`;
 export const creditNoteFileName = (n: number) => `avoir-${creditNoteNumberLabel(n)}.pdf`;
 
-type Line = { text: string; size: number; bold?: boolean; gap?: number };
+type Line = { text: string; size: number; gap?: number };
+
+/**
+ * Zen Kaku Gothic New (SIL OFL 1.1, assets/fonts/OFL.txt): the app's body face, which also covers Japanese. Found from
+ * the package root, two levels above this file in src/ and in dist/ alike, so the build ships it as it is.
+ */
+export const RECEIPT_FONT_PATH = resolve(__dirname, '..', '..', 'assets', 'fonts', 'ZenKakuGothicNew-Regular.ttf');
+let fontBytes: Buffer | null = null;
+const font = () => (fontBytes ??= readFileSync(RECEIPT_FONT_PATH));
+
+type GlyphSubset = { glyf: Uint8Array[]; offset: number; _addGlyph(gid: number): number };
+const PADDED = Symbol('padded');
+/**
+ * ponytail: @pdf-lib/fontkit 1.1.1's TrueType subsetter copies each glyph's bytes as they are, and writes the subset's
+ * `loca` in its short form (offsets halved) when it is small: a glyph of an odd length (this font has many) shifts every
+ * glyph after it by a byte, and most of the subset renders blank. Each glyph is padded to an even length here, the
+ * TrueType rule for short offsets (trailing glyph bytes are ignored). Patched once, on the subsetter's prototype; drop it
+ * when fontkit pads its glyphs itself.
+ */
+function padSubsetGlyphs(): void {
+  const proto = Object.getPrototypeOf(fontkit.create(new Uint8Array(font())).createSubset()) as GlyphSubset & { [PADDED]?: true };
+  if (proto[PADDED]) return;
+  const addGlyph = proto._addGlyph;
+  proto._addGlyph = function (this: GlyphSubset, gid: number) {
+    const index = addGlyph.call(this, gid);
+    const bytes = this.glyf[index];
+    if (bytes.length % 2) {
+      // fontkit's own Buffer class (its encoder takes nothing else), one zero byte longer.
+      const Bytes = bytes.constructor as typeof Buffer;
+      this.glyf[index] = Bytes.concat([bytes, Bytes.alloc(1)]);
+      this.offset += 1;
+    }
+    return index;
+  };
+  proto[PADDED] = true;
+}
+let padded = false;
 
 /** VAT is printed only when it was computed: no « TTC » claim without it (finance to confirm the treatment). */
 const amountLines = (amountCents: number, vatCents: number | null): Line[] =>
   vatCents === null
-    ? [{ text: `Montant payé : ${eurosLabel(amountCents)}`, size: 12, bold: true, gap: 24 }]
+    ? [{ text: `Montant payé : ${eurosLabel(amountCents)}`, size: 12, gap: 24 }]
     : [
-        { text: `Montant TTC : ${eurosLabel(amountCents)}`, size: 12, bold: true, gap: 24 },
+        { text: `Montant TTC : ${eurosLabel(amountCents)}`, size: 12, gap: 24 },
         { text: `dont TVA : ${eurosLabel(vatCents)}`, size: 11 },
       ];
 
@@ -51,17 +91,15 @@ const footer = (issuer: string, legalUrl: string | null): Line[] => [
 
 /**
  * MR-7: the receipt, a one-page PDF rendered ONLY from what was frozen when it was issued; a refund never edits it (it has
- * its credit note). ponytail: a hand-written PDF 1.4 (two standard fonts, WinAnsi text) instead of a PDF library: a
- * receipt is a dozen lines of text. Characters outside WinAnsi (a Japanese title) print as « ? » until a Unicode font is
- * embedded (fix round 1: held, see the report).
+ * its credit note).
  */
-export function receiptPdf(r: ReceiptData): Buffer {
+export function receiptPdf(r: ReceiptData): Promise<Buffer> {
   return pdfDocument(`Reçu ${receiptNumberLabel(r.receiptNumber)}`, [
-    { text: 'ENCRE & PLUME', size: 20, bold: true },
-    { text: 'Reçu de paiement', size: 14, bold: true, gap: 30 },
-    { text: `Reçu n° ${receiptNumberLabel(r.receiptNumber)}`, size: 11, bold: true, gap: 30 },
+    { text: 'ENCRE & PLUME', size: 20 },
+    { text: 'Reçu de paiement', size: 14, gap: 30 },
+    { text: `Reçu n° ${receiptNumberLabel(r.receiptNumber)}`, size: 11, gap: 30 },
     { text: `Date du paiement : ${frenchDate(r.paidAt)}`, size: 11 },
-    ...wrap(`Description : ${r.description}`, 80).map((text) => ({ text, size: 11 })),
+    { text: `Description : ${r.description}`, size: 11 },
     ...amountLines(r.amountCents, r.vatCents),
     ...footer(r.issuer, r.legalUrl),
   ]);
@@ -75,72 +113,73 @@ export interface CreditNoteData {
   receipt: Pick<ReceiptData, 'receiptNumber' | 'paidAt' | 'description' | 'issuer' | 'legalUrl'>;
 }
 
-export function creditNotePdf(c: CreditNoteData): Buffer {
+export function creditNotePdf(c: CreditNoteData): Promise<Buffer> {
   return pdfDocument(`Avoir ${creditNoteNumberLabel(c.creditNoteNumber)}`, [
-    { text: 'ENCRE & PLUME', size: 20, bold: true },
-    { text: 'Avoir', size: 14, bold: true, gap: 30 },
-    { text: `Avoir n° ${creditNoteNumberLabel(c.creditNoteNumber)}`, size: 11, bold: true, gap: 30 },
+    { text: 'ENCRE & PLUME', size: 20 },
+    { text: 'Avoir', size: 14, gap: 30 },
+    { text: `Avoir n° ${creditNoteNumberLabel(c.creditNoteNumber)}`, size: 11, gap: 30 },
     { text: `Date : ${frenchDate(c.settledAt)}`, size: 11 },
     { text: `Se rapporte au reçu n° ${receiptNumberLabel(c.receipt.receiptNumber)} du ${frenchDate(c.receipt.paidAt)}`, size: 11 },
-    ...wrap(`Objet : remboursement, ${c.receipt.description}`, 80).map((text) => ({ text, size: 11 })),
-    { text: `Montant remboursé : ${eurosLabel(c.amountCents)}`, size: 12, bold: true, gap: 24 },
+    { text: `Objet : remboursement, ${c.receipt.description}`, size: 11 },
+    { text: `Montant remboursé : ${eurosLabel(c.amountCents)}`, size: 12, gap: 24 },
     ...footer(c.receipt.issuer, c.receipt.legalUrl),
   ]);
 }
 
-function pdfDocument(title: string, lines: Line[]): Buffer {
-  let y = 790;
-  const ops = lines.map((l) => {
-    y -= l.gap ?? l.size + 7;
-    return Buffer.concat([Buffer.from(`BT /${l.bold ? 'F2' : 'F1'} ${l.size} Tf 56 ${y} Td (`), pdfText(l.text), Buffer.from(') Tj ET\n')]);
-  });
-  const content = Buffer.concat(ops);
-  const objects: Buffer[] = [
-    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
-    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
-    Buffer.from('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>'),
-    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>'),
-    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>'),
-    Buffer.concat([Buffer.from(`<< /Length ${content.length} >>\nstream\n`), content, Buffer.from('endstream')]),
-    Buffer.concat([Buffer.from('<< /Title ('), pdfText(title), Buffer.from(') /Producer (Encre & Plume) >>')]),
-  ];
-  const parts: Buffer[] = [Buffer.from('%PDF-1.4\n')];
-  const offsets: number[] = [];
-  let at = parts[0].length;
-  objects.forEach((body, i) => {
-    const obj = Buffer.concat([Buffer.from(`${i + 1} 0 obj\n`), body, Buffer.from('\nendobj\n')]);
-    offsets.push(at);
-    parts.push(obj);
-    at += obj.length;
-  });
-  const xref = [`xref\n0 ${objects.length + 1}\n`, '0000000000 65535 f \n', ...offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`)].join('');
-  parts.push(Buffer.from(`${xref}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info 7 0 R >>\nstartxref\n${at}\n%%EOF\n`));
-  return Buffer.concat(parts);
-}
+const PAGE = { width: 595, height: 842, margin: 56 };
+const INK = rgb(0.086, 0.075, 0.059); // #16130f
 
-/** The few characters of French text outside Latin-1 that WinAnsi (cp1252) holds; anything else becomes « ? ». */
-const CP1252: Record<string, number> = { '€': 0x80, '‚': 0x82, '…': 0x85, '‘': 0x91, '’': 0x92, '“': 0x93, '”': 0x94, '–': 0x96, 'Œ': 0x8c, 'œ': 0x9c };
-
-/** A PDF literal string's bytes: WinAnsi, with « ( ) \ » escaped (French spaces from toLocaleString are plain spaces). */
-function pdfText(s: string): Buffer {
-  const out: number[] = [];
-  for (const ch of s.replace(/[  ]/g, ' ')) {
-    const code = CP1252[ch] ?? (ch.codePointAt(0)! < 256 ? ch.codePointAt(0)! : 0x3f);
-    if (code === 0x28 || code === 0x29 || code === 0x5c) out.push(0x5c);
-    out.push(code);
+/**
+ * One A4 page of lines, in the embedded font SUBSET to the glyphs used (a receipt is a few dozen KB, not the 2.3 MB font).
+ * Each line wraps to the page width as measured in that font. ponytail: one page; a receipt is a dozen lines.
+ */
+async function pdfDocument(title: string, lines: Line[]): Promise<Buffer> {
+  if (!padded) {
+    padSubsetGlyphs();
+    padded = true;
   }
-  return Buffer.from(out);
+  const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
+  const face = await doc.embedFont(font(), { subset: true });
+  doc.setTitle(title);
+  doc.setProducer('Encre & Plume');
+  doc.setCreator('Encre & Plume');
+  const page = doc.addPage([PAGE.width, PAGE.height]);
+  let y = PAGE.height - 52;
+  for (const l of lines) {
+    // French number formatting puts narrow no-break spaces in amounts (« 1 234,56 € »): the font has no glyph for them.
+    const shown = l.text.replace(/[\u202f\u00a0]/g, ' ');
+    wrap(face, shown, l.size, PAGE.width - 2 * PAGE.margin).forEach((text, i) => {
+      y -= i === 0 ? (l.gap ?? l.size + 7) : l.size + 5;
+      page.drawText(text, { x: PAGE.margin, y, size: l.size, font: face, color: INK });
+    });
+  }
+  return Buffer.from(await doc.save());
 }
 
-/** Word wrap at `width` characters (Helvetica 11 pt fits about 85 on the page). */
-function wrap(text: string, width: number): string[] {
+/**
+ * Breaks `text` into lines no wider than `width` at `size` in `face`: between words, and inside a run with no space (a
+ * Japanese title, a long URL) between characters.
+ */
+function wrap(face: PDFFont, text: string, size: number, width: number): string[] {
+  const fits = (t: string) => face.widthOfTextAtSize(t, size) <= width;
   const out: string[] = [];
   let line = '';
   for (const word of text.split(' ')) {
-    if (line && line.length + word.length + 1 > width) {
-      out.push(line);
-      line = word;
-    } else line = line ? `${line} ${word}` : word;
+    const next = line ? `${line} ${word}` : word;
+    if (fits(next)) {
+      line = next;
+      continue;
+    }
+    if (line) out.push(line);
+    line = '';
+    for (const ch of word) {
+      if (fits(line + ch)) line += ch;
+      else {
+        out.push(line);
+        line = ch;
+      }
+    }
   }
   return line ? [...out, line] : out;
 }

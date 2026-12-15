@@ -14,6 +14,7 @@ import { executeRefund, openRefund, settleRefund } from './refunds';
 import { applyPaymentEvent } from './ledger';
 import { RefundsService } from './refunds.service';
 import { RECEIPT_ISSUER } from '@encre-et-plume/shared';
+import { pdfText } from './pdf-text.testing';
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -299,14 +300,14 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
     const { fileName, pdf } = await svc().receipt(ids.F, ids.recent);
     expect(fileName).toMatch(/^recu-EP-\d{6}\.pdf$/);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
-    const text = pdf.toString('latin1');
+    const text = pdfText(pdf);
     expect(text).toContain(fileName.slice(5, 14)); // the number
     // No VAT computed: the amount paid, never a « TTC » claim (fix round 1).
-    expect(text).toContain('Montant payé : 5,00 \x80'); // WinAnsi euro sign
+    expect(text).toContain('Montant payé : 5,00 €');
     expect(text).not.toContain('TTC');
     expect(text).toContain('Don : Lames de Brume MR7');
     expect(text).not.toContain('MR7 fan'); // no payer name on a receipt (fix round 1)
-    expect(text).toMatch(/startxref\n\d+\n%%EOF\n$/);
+    expect(pdf.toString('latin1')).toMatch(/%%EOF\s*$/);
     await expect(svc().receipt(ids.F, ids.failed)).rejects.toThrow('Reçu introuvable.');
     await expect(svc().receipt(ids.F, ids.theirs)).rejects.toThrow('Reçu introuvable.');
   });
@@ -582,7 +583,7 @@ describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its o
     await prisma.work.update({ where: { id: ids.W }, data: { title: 'Titre changé MR7' } });
     const r = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'admin', amountCents: 300 }));
     await prisma.$transaction((tx) => settleRefund(tx, r.id, `re_mr7_frozen_${tag}`, new Date()));
-    const receipt = (await svc().receipt(donor.id, p.id)).pdf.toString('latin1');
+    const receipt = pdfText((await svc().receipt(donor.id, p.id)).pdf);
     expect(receipt).toContain('Don : Lames de Brume MR7');
     expect(receipt).not.toContain('Titre changé');
     expect(receipt).not.toContain('rembours'); // the refund is the credit note's, not the receipt's
@@ -593,10 +594,10 @@ describe('MR-7 fix round 1: a receipt is frozen when issued; a refund gets its o
     expect(refund.creditNoteNumber).toEqual(expect.any(Number));
     const { fileName, pdf } = await svc().creditNote(donor.id, p.id, r.id);
     expect(fileName).toMatch(/^avoir-AV-\d{6}\.pdf$/);
-    const note = pdf.toString('latin1');
-    expect(note).toContain(`Avoir n° AV-${String(refund.creditNoteNumber).padStart(6, '0')}`.replace('°', '\xb0'));
+    const note = pdfText(pdf);
+    expect(note).toContain(`Avoir n° AV-${String(refund.creditNoteNumber).padStart(6, '0')}`);
     expect(note).toContain(`EP-${String(p.receiptNumber).padStart(6, '0')}`);
-    expect(note).toContain('Montant remboursé : 3,00 \x80');
+    expect(note).toContain('Montant remboursé : 3,00 €');
     expect(note).not.toContain('MR7 frozen');
     await expect(svc().creditNote(ids.F, p.id, r.id)).rejects.toThrow('Avoir introuvable.');
 
