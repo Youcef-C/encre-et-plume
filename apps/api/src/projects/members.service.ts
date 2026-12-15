@@ -1211,7 +1211,12 @@ function toActivityItem(
     proposalId?: string;
   };
   // CS-11: new terms concern the whole group, never one target. CS-10: a split proposal neither.
-  const own = e.subjectId === e.actorId || e.kind === 'rights_changed' || ((e.kind === 'proposal_made' || e.kind === 'proposal_withdrawn') && after.kind === 'split');
+  // PUB-1: an unpublished chapter neither.
+  const own =
+    e.subjectId === e.actorId ||
+    e.kind === 'rights_changed' ||
+    e.kind === 'chapter_unpublished' ||
+    ((e.kind === 'proposal_made' || e.kind === 'proposal_withdrawn') && after.kind === 'split');
   const waits = after.proposalId ? progress.get(after.proposalId) : undefined;
   return {
     kind: e.kind as GroupEventKind,
@@ -1237,6 +1242,7 @@ function toActivityItem(
       }),
     ...(e.kind === 'proposal_answered' && after.kind && { proposal: { kind: after.kind, decision: after.decision } }),
     ...(e.kind === 'proposal_withdrawn' && after.kind && { proposal: { kind: after.kind } }),
+    ...(e.kind === 'chapter_unpublished' && { chapterNumber: (e.after as { chapterNumber?: number } | null)?.chapterNumber }),
   };
 }
 

@@ -23,6 +23,7 @@ import {
   PROJECT_RHYTHMS,
   DEFAULT_TARGET_PAGES,
   PAGE_STAGES,
+  UNPUBLISH_LOCK_MS,
   chapterProgressPct,
   normalizeHashtags,
 } from '@encre-et-plume/shared';
@@ -35,6 +36,8 @@ import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermissi
 import { QueueService } from '../queue/queue.service';
 import { CHAPTER_RELEASE_JOB, scheduleNextRelease, syncNextRelease, type ChapterReleaseJob } from './chapter-release';
 import { RIGHTS_PENDING_MESSAGE, commitChapterPublish } from './chapter-publish';
+import { RedisService } from '../redis/redis.service';
+import { PUBLIC_LIST_CACHES } from '../moderation/visibility';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -73,6 +76,8 @@ type ChapterRow = {
   tags: string[];
   endNote: string | null;
   publishAt: Date;
+  firstPublishedAt: Date | null;
+  onlineAt: Date | null;
 };
 
 type PageRow = {
@@ -108,6 +113,8 @@ const CHAPTER_SELECT = {
   tags: true,
   endNote: true,
   publishAt: true,
+  firstPublishedAt: true, // PUB-1: once online, never hard-deleted
+  onlineAt: true, // PUB-1: the 24 h unpublish lock
 } as const;
 
 const PAGE_REF_SELECT = {
@@ -149,6 +156,8 @@ export class ChaptersService {
     private readonly media: MediaService,
     // Studio 5F — a scheduled release + the follower fan-out run off the request path (F-8).
     private readonly queue: QueueService,
+    // PUB-1 — an unpublish drops the work page and the 60 s public lists, like a moderation hide.
+    private readonly redis: RedisService,
   ) {}
 
   private readonly logger = new Logger(ChaptersService.name);
@@ -412,23 +421,103 @@ export class ChaptersService {
     return { status: live ? 'published' : 'scheduled', publishAt: publishAt.toISOString(), planches: result.planches };
   }
 
+  // ── POST /chapters/:id/unpublish ───────────────────────────────────────────
+  /**
+   * PUB-1 « Dépublier »: the leadership takes a published (or scheduled) chapter back to draft. Readers lose it
+   * (the reader planches are dropped, rebuilt by the next publish; a pending release job finds a draft and does
+   * nothing), the calendar and the bell's « nouveau chapitre » notices drop it. The last chapter online takes the
+   * œuvre out of the catalogue, sitemap and search (`Work.publishedAt`), which is what lets CS-16 delete the project.
+   * Earnings, reading history, comments and likes are untouched. The redesign's 5F rule holds server-side: a
+   * chapter is « irréversible pour les 24 premières heures ».
+   */
+  async unpublish(accountId: string, chapterId: string): Promise<void> {
+    const chapter = (await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT })) as unknown as ChapterRow | null;
+    if (!chapter) throw new NotFoundException('Chapitre introuvable');
+    const project = (await this.prisma.project.findFirst({
+      where: { workId: chapter.workId, deletedAt: null },
+      include: PROJECT_GATE_INCLUDE,
+    })) as unknown as ProjectRow | null;
+    if (!project) throw new NotFoundException('Chapitre introuvable');
+    assertMember(project, accountId);
+    if (!canManageProject(project, accountId)) throw new ForbiddenException('Seule la direction du groupe peut dépublier un chapitre.');
+    if (chapter.status === 'draft') throw new ConflictException('Ce chapitre n’est pas publié.');
+    if (chapter.status === 'published' && Date.now() - (chapter.onlineAt ?? chapter.publishAt).getTime() < UNPUBLISH_LOCK_MS) {
+      throw new ConflictException('Un chapitre se retire 24 heures après sa mise en ligne.');
+    }
+    const workId = chapter.workId;
+    await this.prisma.$transaction(async (tx) => {
+      // Same row lock as publish and CS-16 delete: the « anything still online? » read below cannot race them.
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (locked.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+      const { count } = await tx.chapter.updateMany({
+        where: { id: chapterId, status: chapter.status as 'published' | 'scheduled' },
+        data: { status: 'draft', announcedAt: null, announceDoneAt: null, rightsHeldAt: null, notifyFollowers: false },
+      });
+      if (!count) throw new ConflictException('Le chapitre a changé entre-temps, rechargez la page.');
+      // Derived from the board on publish; left behind, a later chapter delete would orphan them onto the work grid.
+      await tx.planche.deleteMany({ where: { chapterId } });
+      if (!(await tx.chapter.count({ where: { workId, status: { in: ['published', 'scheduled'] } } }))) {
+        // The first-publication date stays on the chapters (firstPublishedAt): a republish restores it (chapter-publish.ts).
+        await tx.work.update({ where: { id: workId }, data: { publishedAt: null } });
+        await tx.project.updateMany({ where: { workId }, data: { archivedPublishedAt: null } });
+      }
+      // AD-10 / « nothing consequential is silent »: the group's history (the GroupEvent trigger mirrors it to the log).
+      await tx.groupEvent.create({ data: { projectId: project.id, workId, actorId: accountId, kind: 'chapter_unpublished', after: { chapterNumber: chapter.number, title: chapter.title } } });
+    });
+    await syncWorkChapterCount(this.prisma, workId);
+    await syncNextRelease(this.prisma, workId);
+    try {
+      const work = await this.prisma.work.findUnique({ where: { id: workId }, select: { slug: true } });
+      if (work) {
+        await this.redis.del(`work:${work.slug}`);
+        await this.redis.delByPattern(`work:${work.slug}:*`); // its chapter and planche lists
+      }
+      for (const pattern of PUBLIC_LIST_CACHES) await this.redis.delByPattern(pattern);
+    } catch (e) {
+      this.logger.error(`unpublish cache drop failed for ${workId}: ${(e as Error).message}`); // best-effort: the 60 s TTLs catch up
+    }
+    try {
+      // Literal type in the SQL so the partial index (refId WHERE type = 'release') serves it.
+      await this.prisma.$executeRaw`DELETE FROM "Notification" WHERE "type" = 'release' AND "refId" = ${chapterId}::uuid`;
+    } catch (e) {
+      this.logger.error(`release notices cleanup failed for ${chapterId}: ${(e as Error).message}`); // best-effort: the unpublish is committed
+    }
+  }
+
   // ── DELETE /chapters/:id ───────────────────────────────────────────────────
   async remove(accountId: string, chapterId: string): Promise<void> {
-    const { chapter } = await this.loadWritableChapter(accountId, chapterId);
-    if (chapter.status === 'published') {
-      throw new ConflictException('Un chapitre publié ne peut pas être supprimé. Dépubliez-le d’abord.');
-    }
-    // R2-6: never destroy a member's cards as a side effect of deleting a chapter, and never orphan
-    // them either (R2-1d forbids a chapterless card). The user empties the chapter first — moving
-    // the cards to another chapter (R2-5) or deleting them.
-    const held = await this.prisma.page.count({ where: { chapterId } });
-    if (held > 0) {
-      throw new ConflictException(
-        `Ce chapitre contient ${held} carte${held > 1 ? 's' : ''}. Déplacez-les ou supprimez-les d’abord.`,
-      );
-    }
-    await this.prisma.chapter.delete({ where: { id: chapterId } });
-    await syncWorkChapterCount(this.prisma, chapter.workId);
+    const { chapter, project } = await this.loadWritableChapter(accountId, chapterId);
+    // Like unpublishing: a chapter is the group's, deleting one is the leadership's decision.
+    if (!canManageProject(project, accountId)) throw new ForbiddenException('Seule la direction du groupe peut supprimer un chapitre.');
+    const workId = chapter.workId;
+    await this.prisma.$transaction(async (tx) => {
+      // The publish path's lock: a racing publish (or release) cannot slip between the checks below and the delete.
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
+      if (locked.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+      const row = await tx.chapter.findUnique({ where: { id: chapterId }, select: { status: true, firstPublishedAt: true } });
+      if (!row) throw new NotFoundException('Chapitre introuvable');
+      // PUB-1: a chapter once online has readers, comments and likes: a record, never hard-deleted. Defense in depth,
+      // any reader trace counts as « was online » even without the marker (and its FK RESTRICT would refuse anyway).
+      const traces =
+        row.firstPublishedAt ||
+        row.status === 'published' ||
+        (await tx.readingProgress.findFirst({ where: { chapterId }, select: { id: true } })) ||
+        (await tx.comment.findFirst({ where: { targetType: 'chapter', targetId: chapterId }, select: { id: true } })) ||
+        (await tx.reaction.findFirst({ where: { targetType: 'chapter', targetId: chapterId }, select: { id: true } }));
+      if (traces) {
+        throw new ConflictException('Un chapitre déjà paru ne se supprime pas : dépubliez-le, il reste dans le projet avec ses commentaires et l’historique des lecteurs.');
+      }
+      if (row.status === 'scheduled') throw new ConflictException('Ce chapitre est programmé : annulez d’abord sa sortie depuis Publier.');
+      // R2-6: never destroy a member's cards as a side effect of deleting a chapter, and never orphan
+      // them either (R2-1d forbids a chapterless card). The user empties the chapter first — moving
+      // the cards to another chapter (R2-5) or deleting them.
+      const held = await tx.page.count({ where: { chapterId } });
+      if (held > 0) {
+        throw new ConflictException(`Ce chapitre contient ${held} carte${held > 1 ? 's' : ''}. Déplacez-les ou supprimez-les d’abord.`);
+      }
+      await tx.chapter.delete({ where: { id: chapterId } });
+    });
+    await syncWorkChapterCount(this.prisma, workId);
   }
 
   // ── helpers ────────────────────────────────────────────────────────────────

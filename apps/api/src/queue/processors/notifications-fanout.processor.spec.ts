@@ -72,6 +72,43 @@ describe('NotificationsFanoutProcessor contest-results (PE-6)', () => {
   });
 });
 
+describe('NotificationsFanoutProcessor goal-reached (MR-2)', () => {
+  const AT = '2026-12-15T10:00:00.000Z';
+  const setup = (goal: Record<string, unknown> | null) => {
+    const prisma = {
+      fundingGoal: { findUnique: jest.fn().mockResolvedValue(goal) },
+      work: { findFirst: jest.fn().mockResolvedValue({ slug: 'lames', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'owner' } }) },
+      account: { findFirst: jest.fn().mockResolvedValue({ displayName: 'Yuki Moreau', profileSlug: 'yuki' }) },
+      subscription: { findMany: jest.fn().mockResolvedValueOnce([{ id: 's1', supporterId: 'fan1' }, { id: 's2', supporterId: 'fan2' }]).mockResolvedValue([]) },
+    };
+    const queues = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    return { prisma, queues, p: new NotificationsFanoutProcessor({ create: jest.fn() } as never, prisma as never, queues as never) };
+  };
+
+  it('tells the owner and each current supporter, one idempotent job each', async () => {
+    const { p, queues, prisma } = setup({ title: 'Impression', workId: 'work-1', accountId: null, reachedAt: new Date(AT) });
+    await p.process({ goalId: 'g1', reachedAt: AT } as never, { name: 'goal-reached' } as never);
+    expect(queues.enqueue.mock.calls.map((c) => [c[2].recipientId, c[2].type, c[3].idempotencyKey])).toEqual([
+      ['owner', 'support', `goal-reached-g1-${Date.parse(AT)}-owner`],
+      ['fan1', 'support', `goal-reached-g1-${Date.parse(AT)}-fan1`],
+      ['fan2', 'support', `goal-reached-g1-${Date.parse(AT)}-fan2`],
+    ]);
+    expect(queues.enqueue.mock.calls[0][2].message).toBe('Objectif atteint pour « Lames de Brume » : « Impression ».');
+    expect(queues.enqueue.mock.calls[1][2].message).toBe('« Lames de Brume » a atteint son objectif « Impression » grâce à vos soutiens.');
+    // Only live, still-paying supporters of this scope.
+    expect(prisma.subscription.findMany.mock.calls[0][0].where).toMatchObject({ scope: 'project', scopeId: 'work-1', status: 'active', supporter: { deletedAt: null } });
+  });
+
+  it('a goal deleted, or re-armed by a new target since, is not announced', async () => {
+    const gone = setup(null);
+    await gone.p.process({ goalId: 'g1', reachedAt: AT } as never, { name: 'goal-reached' } as never);
+    const rearmed = setup({ title: 'Impression', workId: null, accountId: 'owner', reachedAt: null });
+    await rearmed.p.process({ goalId: 'g1', reachedAt: AT } as never, { name: 'goal-reached' } as never);
+    expect(gone.queues.enqueue).not.toHaveBeenCalled();
+    expect(rearmed.queues.enqueue).not.toHaveBeenCalled();
+  });
+});
+
 describe('NotificationsFanoutProcessor release (PUB-1/PUB-4 × F-16): the in-app notice and the e-mail, once each', () => {
   const CHAPTER = { number: 12, title: 'La passe du nord', work: { title: 'Lames de Brume', slug: 'lames-de-brume', creators: [{ accountId: 'acc-aya' }, { accountId: 'acc-theo' }] } };
   const setup = (chapter: unknown = CHAPTER) => {

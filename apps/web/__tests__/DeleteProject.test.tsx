@@ -68,9 +68,10 @@ describe('CS-16 DeleteProject', () => {
     expect(h.push).not.toHaveBeenCalled();
   });
 
-  it('is blocked up front while a chapter is published or scheduled', () => {
-    mount({ chapters: [{ status: 'published' }] });
-    expect(screen.getByText('Dépubliez d’abord les chapitres publiés.')).toBeInTheDocument();
+  it('is blocked up front while a chapter is published or scheduled, and points to where to unpublish it', () => {
+    mount({ chapters: [{ status: 'published', number: 3 } as never] });
+    expect(screen.getByText(/Dépubliez d’abord les chapitres publiés/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Ouvrir Publier' })).toHaveAttribute('href', '/projet/lame-de-fond/publier?ch=3');
     expect(screen.getByRole('button', { name: 'Supprimer le projet' })).toBeDisabled();
   });
 });

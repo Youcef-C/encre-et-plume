@@ -12,6 +12,8 @@ import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service
 import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
+import { announceReachedGoals } from '../../payments/goals';
+import type { SupportScope } from '@encre-et-plume/shared';
 import { EmailService } from '../../email/email.service';
 import { euros, frDay } from '../../email/format';
 import { enqueueRefund, eurosLabel, tellRefundFailed } from '../../payments/refunds';
@@ -74,12 +76,16 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       if (notice.kind === 'retag') {
         const { kind: _, ...retag } = notice;
         await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
+        await this.goals(await this.prisma.subscription.findUnique({ where: { id: notice.subscriptionId }, select: { scope: true, scopeId: true } }).catch(() => null)); // MR-2: an upgrade raised the amount
       } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice, eventId);
       else if (notice.kind === 'payment_failed') await this.mailPaymentFailed(notice, eventId);
       else if (notice.kind === 'receipt') await this.sendReceipt(notice.paymentId);
       else if (notice.kind === 'closed_refund') await this.refundClosed(notice);
       else if (notice.kind === 'refund_failed') await tellRefundFailed({ prisma: this.prisma, notifications: this.notifications, email: this.email! }, notice.refundId);
-      else await this.notifyOwner(notice, eventId);
+      else {
+        await this.notifyOwner(notice, eventId);
+        if (notice.kind === 'subscription') await this.goals(notice); // MR-2: a new supporter raised the amount
+      }
     }
   }
 
@@ -187,6 +193,16 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       );
     } catch (e) {
       this.logger.error(`payment failure e-mail failed for event ${eventId}: ${(e as Error).message}`);
+    }
+  }
+
+  /** MR-2: a goal the scope now reaches is announced once. Best-effort: the money is already committed. */
+  private async goals(s: { scope: string; scopeId: string } | null): Promise<void> {
+    if (!s || !this.queues) return;
+    try {
+      await announceReachedGoals(this.prisma, this.queues, s.scope as SupportScope, s.scopeId);
+    } catch (e) {
+      this.logger.error(`goal check failed for ${s.scope} ${s.scopeId}: ${(e as Error).message}`);
     }
   }
 

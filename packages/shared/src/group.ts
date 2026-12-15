@@ -65,7 +65,8 @@ export type GroupEventKind =
   | 'proposal_made' // CS-10: a split / demotion / removal that waits for consent
   | 'proposal_answered' // CS-10: someone accepted or refused it
   | 'proposal_withdrawn' // CS-10: the proposer withdrew it
-  | 'joined'; // a person joined (an accepted invitation or join request)
+  | 'joined' // a person joined (an accepted invitation or join request)
+  | 'chapter_unpublished'; // PUB-1: the leadership took a chapter offline
 
 /** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
  *  group history (removals, departures, role / leadership / share changes). */
@@ -90,6 +91,7 @@ export interface GroupActivityItem {
     /** proposal_made, while it waits: « 3 accords sur 4 » (redesign 7 · GROUPE). */
     progress?: { accepted: number; needed: number };
   };
+  chapterNumber?: number; // chapter_unpublished
   /** rights_changed: what moved, before → after (from the GroupEvent). */
   rightsChange?: {
     ownership?: { from: RightsOwnershipModel | null; to: RightsOwnershipModel };

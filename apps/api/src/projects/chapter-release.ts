@@ -91,8 +91,9 @@ export async function releaseChapter(
       }
       const { count } = await tx.chapter.updateMany({
         where: { id: chapter.id, status: 'scheduled', publishAt: { lte: now } },
-        data: { status: 'published', rightsHeldAt: null },
+        data: { status: 'published', rightsHeldAt: null, onlineAt: now }, // PUB-1: the real go-live, later than announced when held
       });
+      if (count) await tx.chapter.updateMany({ where: { id: chapter.id, firstPublishedAt: null }, data: { firstPublishedAt: now } });
       return { released: count > 0 } as const;
     });
     if ('gone' in outcome) return false;

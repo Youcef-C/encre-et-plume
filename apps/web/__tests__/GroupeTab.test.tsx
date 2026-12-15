@@ -405,6 +405,17 @@ describe('5B — viewer rights and side cards', () => {
       'Inès demande à rejoindre le projet (dessin)',
     ]);
   });
+
+  it('PUB-1: the activity says who unpublished which chapter', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ activity: [{ kind: 'chapter_unpublished', at: '2026-12-15T10:00:00.000Z', actorName: 'Camille Roux', targetName: null, creatorRole: null, chapterNumber: 3 }] }),
+    );
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const [item] = await feed.findAllByRole('listitem');
+    expect(item!.querySelector('.ep-parts > :nth-child(2)')?.textContent).toBe('Camille a dépublié le chapitre 3');
+  });
 });
 
 describe('5B — CS-10 proposals', () => {

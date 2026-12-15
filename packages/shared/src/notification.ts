@@ -26,6 +26,7 @@ export type NotifType =
   | 'donation' // MR-3: someone sent you a one-off donation
   | 'contest_jury' // AD-9: you were appointed to a contest's jury
   | 'article_review' // AD-8: an admin approved or refused your contest article
+  | 'contest_review' // AD-9: the staff approved or refused your contest
   | 'sanction' // AD-13: a sanction or an appeal decision on your account
   | 'payout' // MR-6: the bank refused one of your payouts
   | 'report_outcome' // AD-2: the decision on a report you filed (the decision only)

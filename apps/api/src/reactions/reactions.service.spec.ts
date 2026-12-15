@@ -170,7 +170,8 @@ describe('ReactionsService', () => {
 
       const result = await service.toggle('acc-1', 'like', true, { targetType: 'chapter', targetId: 'ch-1' });
 
-      expect(tx.chapter.findFirst).toHaveBeenCalledWith({ where: { id: 'ch-1', work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
+      // Only an online chapter (published and due) of a public work takes a reaction (PUB-1: an unpublished one is gone).
+      expect(tx.chapter.findFirst).toHaveBeenCalledWith({ where: { id: 'ch-1', status: 'published', publishAt: { lte: expect.any(Date) }, work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
       expect(tx.reaction.createMany).toHaveBeenCalledWith({
         data: [{ accountId: 'acc-1', targetType: 'chapter', targetId: 'ch-1', kind: 'like' }],
         skipDuplicates: true,

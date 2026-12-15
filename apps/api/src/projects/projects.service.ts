@@ -750,6 +750,8 @@ export class ProjectsService {
         allowOffline: c.allowOffline,
         readingVersion: c.readingVersion,
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
+        onlineAt: c.status === 'published' ? (c.onlineAt?.toISOString() ?? null) : null,
+        firstPublishedAt: c.firstPublishedAt?.toISOString() ?? null,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
       pages: project.pages.map((p, i) => ({ ...toWorkspacePage(p as never), art: art[i] ?? null })),

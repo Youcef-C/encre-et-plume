@@ -111,4 +111,19 @@ describe('GoalsSection (MR-2 « Objectifs de financement »)', () => {
     expect(api.deleteFundingGoal).toHaveBeenCalledWith('g1');
     expect(await screen.findByText('Aucun objectif défini')).toBeInTheDocument();
   });
+  it('the owner moves a goal up or down (« Monter » / « Descendre »), the first has no up, the last no down', async () => {
+    const goals = [goal('g1', 'Impression', 0, 30000), goal('g2', 'Salon', 0, 20000), goal('g3', 'Traduction', 0, 10000)];
+    vi.mocked(api.getFundingGoals).mockResolvedValue(res(goals, true));
+    vi.mocked(api.updateFundingGoal).mockResolvedValue(res([goals[1]!, goals[0]!, goals[2]!], true));
+    const user = userEvent.setup();
+    render(<GoalsSection scope="project" scopeId="work-1" />);
+    await screen.findByText('Impression');
+    expect(screen.queryByRole('button', { name: "Monter l'objectif Impression" })).toBeNull();
+    expect(screen.queryByRole('button', { name: "Descendre l'objectif Traduction" })).toBeNull();
+    await user.click(screen.getByRole('button', { name: "Monter l'objectif Salon" }));
+    expect(api.updateFundingGoal).toHaveBeenCalledWith('g2', { order: 0 });
+    await waitFor(() => expect(screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual(['Salon', 'Impression', 'Traduction']));
+    await user.click(screen.getByRole('button', { name: "Descendre l'objectif Salon" }));
+    expect(api.updateFundingGoal).toHaveBeenLastCalledWith('g2', { order: 1 });
+  });
 });

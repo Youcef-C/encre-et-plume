@@ -22,6 +22,8 @@ export interface ContestDetail extends ContestListItem {
   myEntryId: string | null;
   /** AD-9: the caller is appointed to this contest's jury (shows the « Jury » link). */
   isJuror: boolean;
+  /** PE-6: « Présenté par … »: the editor's house when branded, « Encre & Plume » for a platform contest, else null. */
+  presentedBy: string | null;
 }
 
 export interface ContestListResponse {

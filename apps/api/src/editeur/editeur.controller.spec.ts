@@ -31,6 +31,16 @@ describe('EditeurController guard stack', () => {
     }
   });
 
+  it('the vitrine routes keep the verified-editor default and act on the session account only', async () => {
+    for (const h of [proto.vitrine, proto.setVitrine]) expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
+    const service = { vitrine: jest.fn().mockResolvedValue({ slots: [] }), setVitrine: jest.fn().mockResolvedValue({ slots: [] }) };
+    const c = new EditeurController(service as never, {} as never, {} as never, {} as never, {} as never);
+    await c.vitrine({ accountId: 'ed-1' } as never);
+    await c.setVitrine({ accountId: 'ed-1' } as never, { workIds: ['w1'] });
+    expect(service.vitrine).toHaveBeenCalledWith('ed-1');
+    expect(service.setVitrine).toHaveBeenCalledWith('ed-1', ['w1']);
+  });
+
   it('the contract routes keep the verified-editor default (no opt-out)', () => {
     for (const h of [proto.propose, proto.contractsList, proto.moveContract, proto.talentWorks]) {
       expect(r.getAllAndOverride(ROLES_KEY, [h, EditeurController])).toEqual(['editor']);
