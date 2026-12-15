@@ -206,6 +206,16 @@ describe('Publier — mise en ligne', () => {
     expect(reload).toHaveBeenCalled();
   });
 
+  // PUB-1 × MR-1: premium gating is live; the hint states the real rule, not a « coming soon ».
+  it('the access hint tells who reads a supporters-only chapter', async () => {
+    render(<Publier />);
+    expect(screen.getByText('Gratuit pour tout le lectorat.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('combobox', { name: 'Accès' }));
+    await userEvent.click(screen.getByRole('option', { name: 'Soutiens seulement' }));
+    expect(screen.getByText("Réservé aux personnes qui soutiennent l'œuvre : pour le reste du lectorat, le chapitre reste verrouillé.")).toBeInTheDocument();
+    expect(screen.queryByText(/arrive avec les abonnements/)).not.toBeInTheDocument();
+  });
+
   it('shows the server’s refusal (the checklist is re-run there)', async () => {
     mocked.publishChapter.mockRejectedValue({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.' });
     render(<Publier />);

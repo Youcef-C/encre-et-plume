@@ -119,6 +119,16 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     await expect(menu).toHaveCount(0);
   });
 
+  test('5F-2b: the access hint states the live MR-1 rule for a supporters-only chapter (no « coming soon »)', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}/publier?ch=1`);
+    await expect(page.getByText('Gratuit pour tout le lectorat.')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('combobox', { name: 'Accès' }).click();
+    await page.getByRole('option', { name: 'Soutiens seulement' }).click();
+    await expect(page.getByText("Réservé aux personnes qui soutiennent l'œuvre : pour le reste du lectorat, le chapitre reste verrouillé.")).toBeVisible();
+    await expect(page.getByText(/arrive avec les abonnements/)).toHaveCount(0);
+  });
+
   test('5F-3: the server re-runs the checklist — a direct POST is refused with the blockers', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     const res = await page.context().request.post(`${API}/chapters/${chapterId}/publish`, {

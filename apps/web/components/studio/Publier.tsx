@@ -393,7 +393,8 @@ function PublierChapter({ chapter }: { chapter: WorkspaceChapter }) {
                   <option value="premium">Soutiens seulement</option>
                 </OnBrandSelect>
                 <div className="ep-pub-hint">
-                  {premium ? 'Verrouillé pour les lecteurs : l’accès des soutiens arrive avec les abonnements.' : 'Gratuit pour tous les lecteurs.'}
+                  {/* MR-1: a premium chapter opens for an active supporter of the work, for no one else (chapter-access.ts). */}
+                  {premium ? "Réservé aux personnes qui soutiennent l'œuvre : pour le reste du lectorat, le chapitre reste verrouillé." : 'Gratuit pour tout le lectorat.'}
                 </div>
               </div>
             </div>
