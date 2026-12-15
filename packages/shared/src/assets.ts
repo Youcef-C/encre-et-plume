@@ -71,6 +71,11 @@ export interface AssetItem {
   frozen?: boolean;
   /** Who uploaded the current version (« Déposé par »). List only. */
   uploadedBy?: string | null;
+  /** CS-19 — versions proposed by members without « Fusion », waiting to be integrated or rejected. */
+  pendingCount?: number;
+  /** CS-19 — set only on the answer to a version-creating call whose version landed as a PROPOSAL
+   *  (the head did not move): « Version proposée : en attente de validation ». */
+  proposedVersion?: number;
 }
 
 export interface AssetListQuery {
@@ -137,6 +142,11 @@ export interface CreateAssetFromUrlRequest {
   url: string;
   filename?: string;
   type?: AssetType; // optional user-declared type (D-H)
+  /** Studio 5A « Depuis un lien »: same destination rule as an upload (kind → planche / chapter / project). */
+  kind?: AssetKind;
+  chapterId?: string;
+  pageId?: string;
+  notifyGroup?: boolean;
 } // POST /projects/:slug/assets/from-url
 export interface AddAssetVersionRequest {
   mediaId: string;
@@ -160,11 +170,19 @@ export interface AssetVersionItem {
   createdAt: string; // ISO
   thumbnailUrl: string | null;
   active: boolean; // true iff version === asset.currentVersion — the version everything downstream shows
+  /** CS-19 — `proposee` waits for a « Fusion » holder; the head is always an `integree` version. */
+  status: AssetVersionStatus;
 }
 
+/** CS-19 « Fusion des versions » — a version's state on the linear chain (no branching). */
+export const ASSET_VERSION_STATUSES = ['proposee', 'integree'] as const;
+export type AssetVersionStatus = (typeof ASSET_VERSION_STATUSES)[number];
+
 export interface SetActiveVersionRequest {
-  version: number; // an existing version number on the asset
-} // POST /assets/:id/active-version → AssetItem — repoints Asset.currentVersion/mediaId/size (no new version)
+  version: number; // an existing INTEGRATED version number on the asset
+} // POST /assets/:id/active-version → AssetItem — repoints Asset.currentVersion/mediaId/size (no new version). CS-19: « Fusion »-gated.
+// CS-19: POST /assets/:id/versions/:version/integrate → AssetItem (« Fusion »; idempotent on an integrated version)
+// CS-19: POST /assets/:id/versions/:version/reject → AssetItem (« Fusion » or the proposer; 409 on an integrated version)
 
 export type AssetPreviewMode = 'image' | 'pdf' | 'text' | 'html' | 'processing' | 'unavailable';
 export interface AssetPreviewResponse {

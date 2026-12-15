@@ -5,6 +5,8 @@ import type { AccountSummary, ProfileResponse } from '@encre-et-plume/shared';
 import ProfileActions from '../components/ProfileActions';
 
 const { mockPush } = vi.hoisted(() => ({ mockPush: vi.fn() }));
+const sess = vi.hoisted(() => ({ loading: false }));
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: sess.loading }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 
 // The invite modal fetches projects on open — stub the API so it renders cleanly.
@@ -16,6 +18,8 @@ vi.mock('../lib/api', () => ({
   sendConnectionRequest: vi.fn().mockResolvedValue({ id: 'c1', status: 'pending' }),
   withdrawConnectionRequest: vi.fn().mockResolvedValue(undefined),
   removeContact: vi.fn().mockResolvedValue(undefined),
+  followCreator: vi.fn().mockResolvedValue(undefined),
+  unfollowCreator: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { createBlock, deleteBlock, sendConnectionRequest, withdrawConnectionRequest, removeContact } from '../lib/api';
@@ -30,6 +34,8 @@ const profile = {
   viewerHasBlocked: false,
   blockedByTarget: false,
   connectionState: 'none',
+  viewerIsFollowing: false,
+  counters: { followers: 12, likes: 0, works: 0, supporters: 0 },
 } as unknown as ProfileResponse;
 
 const account: AccountSummary = {
@@ -51,9 +57,19 @@ const account: AccountSummary = {
 describe('ProfileActions', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it('Suivre follows, reports the new count to the page, and no button shows on your own profile', async () => {
+    const onFollowChange = vi.fn();
+    const { unmount } = render(<ProfileActions profile={profile} account={account} onFollowChange={onFollowChange} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Suivre Théo M.' }));
+    expect(onFollowChange).toHaveBeenCalledWith(true, 13);
+    unmount();
+    render(<ProfileActions profile={profile} account={{ ...account, id: 'theo-1' }} />);
+    expect(screen.queryByRole('button', { name: /suivre/i })).not.toBeInTheDocument();
+  });
+
   it('renders the P8 visitor action row (Suivre · Se connecter · Message) + the collab CTA of a non-seeking profile', () => {
     render(<ProfileActions profile={profile} account={account} />);
-    expect(screen.getByRole('button', { name: /^suivre$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^suivre théo m\.$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /se connecter/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^message$/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /proposer une collab/i })).toBeInTheDocument();
@@ -71,7 +87,7 @@ describe('ProfileActions', () => {
     const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={null} />);
     await user.click(screen.getByRole('button', { name: /^message$/i }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('the ⋯ menu lists the P8 items; « Voir les collections » switches the tab', async () => {
@@ -81,6 +97,7 @@ describe('ProfileActions', () => {
     await user.click(screen.getByRole('button', { name: /plus d'actions sur le profil de théo m\./i }));
     const items = (await screen.findAllByRole('menuitem')).map((i) => i.textContent);
     expect(items).toEqual([
+      'Soutenir Théo M.',
       'Partager le profil',
       'Copier le lien',
       'Voir les œuvres',
@@ -91,6 +108,14 @@ describe('ProfileActions', () => {
     ]);
     await user.click(screen.getByRole('menuitem', { name: 'Voir les collections' }));
     expect(onShowTab).toHaveBeenCalledWith('Collections');
+  });
+
+  it('MR-1: « Soutenir » opens the creator\'s support page, for visitors too (sign-in comes before payment)', async () => {
+    const user = userEvent.setup();
+    render(<ProfileActions profile={profile} account={null} />);
+    await user.click(screen.getByRole('button', { name: /plus d'actions/i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Soutenir Théo M.' }));
+    expect(mockPush).toHaveBeenCalledWith('/soutenir/profil/theo-m');
   });
 
   it('« Masquer ce profil » mutes the account', async () => {
@@ -110,11 +135,20 @@ describe('ProfileActions', () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it('a click before the session resolves neither redirects nor opens anything', async () => {
+    sess.loading = true;
+    render(<ProfileActions profile={profile} account={null} />);
+    await userEvent.click(screen.getByRole('button', { name: /proposer une collab/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^message$/i }));
+    sess.loading = false;
+    expect(mockPush).not.toHaveBeenCalled();
+  });
+
   it('redirects an anonymous visitor to /connexion instead of opening the modal', async () => {
     const user = userEvent.setup();
     render(<ProfileActions profile={profile} account={null} />);
     await user.click(screen.getByRole('button', { name: /proposer une collab/i }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

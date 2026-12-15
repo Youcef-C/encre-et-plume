@@ -73,6 +73,9 @@ export interface EditorDocumentResponse {
   /** Feedback round 2 (2026-09-01) — the project members, so a correction-comment can be (re)assigned
    *  from the editor (« Assignée à » picker on the comment card). */
   members: { accountId: string; displayName: string }[];
+  /** CS-19 — false when the viewer lacks « Fusion »: their version is a proposal, so the editor says
+   *  « Proposer une nouvelle version ». Optional for older fixtures (absent = today's wording). */
+  canMerge?: boolean;
 }
 
 /** Studio 2B — the chapter's CONTINUOUS scenario (GET /chapters/:id/scenario): one document for the
@@ -83,6 +86,24 @@ export interface EditorDocumentResponse {
 export type ChapterScenarioResponse = Omit<EditorDocumentResponse, 'pageId' | 'pageTitle' | 'plancheNo' | 'total' | 'hasDessin' | 'chapter'> & {
   chapter: { id: string; number: number; title: string | null };
 };
+/** Studio 1B « Découper depuis le scénario du chapitre » — GET /chapters/:id/scenario/decoupage proposes
+ *  one planche per non-empty block of the chapter scenario (a one-line excerpt each, in order); POST
+ *  appends them to the chapter, titled with those excerpts. */
+export interface DecoupageProposal {
+  blocks: string[];
+  /** What the proposal was computed from (the chapter's planche count + the blocks): sent back on POST,
+   *  which refuses it with a 409 once the scenario or the chapter has changed. */
+  revision: string;
+}
+/** POST body: the revision the dialog showed, and one idempotency key per dialog (a repeat returns the
+ *  first result instead of cutting twice). */
+export interface ApplyDecoupageRequest {
+  revision: string;
+  key: string;
+}
+export interface DecoupageResult {
+  created: number;
+}
 /** GET /chapters/:id/scenario/versions/:v — one version, sanitized (null = not previewable). */
 export interface ScenarioVersionHtmlResponse {
   html: string | null;

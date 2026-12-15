@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary, GroupActivityItem, GroupMemberDto, GroupMembersResponse, WorkspacePage } from '@encre-et-plume/shared';
+import type { AccountSummary, GroupActivityItem, GroupMemberDto, GroupMembersResponse, GroupProposalDto, WorkspacePage } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
 // Studio 5B « Qui fait quoi » — the Groupe tab.
@@ -33,6 +33,7 @@ vi.mock('../components/collab/InviteModal', () => ({
 }));
 vi.mock('../lib/api', () => ({
   getGroupMembers: vi.fn(),
+  answerGroupProposal: vi.fn(),
   getPresence: vi.fn(),
   getRelay: vi.fn(),
   updateGroupMember: vi.fn(),
@@ -91,6 +92,7 @@ const group = (over: Partial<GroupMembersResponse> = {}): GroupMembersResponse =
   activity: [
     { kind: 'invited', at: '2026-12-01T10:00:00.000Z', actorName: 'Camille Roux', targetName: 'Théo M.', creatorRole: 'dessinateur' },
   ],
+  proposals: [],
   viewer: { memberId: 'wc-owner', groupRole: 'leader', canManage: true, isLeader: true },
   splitTotal: 100,
   ...over,
@@ -212,13 +214,20 @@ describe('5B — « Rôle ▾ » menu', () => {
     expect(screen.queryByRole('menuitem', { name: 'Retirer du projet' })).toBeNull();
   });
 
-  it('another co-leader is not removable (their consent) — a plain member is, after a danger confirm', async () => {
+  it('another co-leader is removed by PROPOSAL (their consent or every other leader’s); a plain member after a danger confirm', async () => {
     vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, { ...yuki, groupRole: 'coleader' }, lea] }));
-    vi.mocked(api.revokeGroupMember).mockResolvedValue(group({ members: [owner, { ...yuki, groupRole: 'coleader' }] }));
+    vi.mocked(api.revokeGroupMember)
+      .mockResolvedValueOnce(group({ members: [owner, { ...yuki, groupRole: 'coleader' }, lea] })) // a proposal: nobody leaves yet
+      .mockResolvedValueOnce(group({ members: [owner, { ...yuki, groupRole: 'coleader' }] }));
     renderTab();
     await userEvent.click(await screen.findByRole('button', { name: 'Rôle de Yuki Moreau' }));
     expect(screen.queryByRole('menuitem', { name: 'Retirer du projet' })).toBeNull();
-    await userEvent.keyboard('{Escape}');
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Proposer de retirer du projet' }));
+    const proposal = await screen.findByRole('alertdialog');
+    expect(within(proposal).getByText('Proposer de retirer Yuki Moreau du projet ?')).toBeInTheDocument();
+    expect(proposal).toHaveTextContent('Rien ne change tant que Yuki Moreau, ou chacun des autres responsables, ne l’a pas accepté.');
+    await userEvent.click(within(proposal).getByRole('button', { name: 'Proposer' }));
+    expect(api.revokeGroupMember).toHaveBeenCalledWith('wc-yuki');
     await userEvent.click(screen.getByRole('button', { name: 'Rôle de Léa Bonnet' }));
     await userEvent.click(screen.getByRole('menuitem', { name: 'Retirer du projet' }));
     const dialog = await screen.findByRole('alertdialog');
@@ -268,6 +277,15 @@ describe('5B — « Rôle ▾ » menu', () => {
     renderTab();
     await userEvent.click(await screen.findByRole('button', { name: 'Plus d’actions pour Camille Roux' }));
     expect(screen.queryByRole('menuitem', { name: 'Quitter le projet' })).toBeNull();
+  });
+
+  it('the ⋯ menu proposes to demote another co-leader (never applied by the menu itself)', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ members: [owner, { ...yuki, groupRole: 'coleader' }, lea] }));
+    vi.mocked(api.updateGroupMember).mockResolvedValue(group());
+    renderTab();
+    await userEvent.click(await screen.findByRole('button', { name: 'Plus d’actions pour Yuki Moreau' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Proposer de passer en membre' }));
+    expect(api.updateGroupMember).toHaveBeenCalledWith('wc-yuki', { groupRole: 'member' });
   });
 
   it('the ⋯ menu offers « Nommer co-responsable » to a manager on a plain member', async () => {
@@ -347,4 +365,130 @@ describe('5B — viewer rights and side cards', () => {
       'Camille a changé la part de Yuki : 0 % → 30 %',
     ]);
   });
+
+  it('CS-11: the activity shows the rights & licence history with its version', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    const ev = (kind: GroupActivityItem['kind'], day: number, actorName: string): GroupActivityItem => ({
+      kind, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, actorName, targetName: null, creatorRole: null, rightsVersion: 2,
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({
+        activity: [
+          ev('rights_consented', 9, 'Yuki Moreau'),
+          ev('rights_changed', 8, 'Camille Roux'),
+          { ...ev('rights_changed', 7, 'Camille Roux'), rightsVersion: 3, rightsChange: { ownership: { from: 'equal', to: 'sole' }, granted: ['espace_editeurs'], withdrawn: ['concours'], notesChanged: true } },
+        ],
+      }),
+    );
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const items = await feed.findAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
+      'Yuki a accepté les droits & licence (version 2)',
+      'Camille a modifié les droits & licence (version 2)',
+      "Camille a modifié les droits & licence (version 3) : Copropriété à parts égales → Propriétaire unique ; retiré : participation aux concours ; accordé : visibilité dans l'espace éditeurs ; précisions modifiées",
+    ]);
+  });
+
+  it('MC-3 Mode B: the activity shows join requests and the leaders\' outcome', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    const ev = (kind: GroupActivityItem['kind'], day: number): GroupActivityItem => ({
+      kind, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, actorName: 'Inès Roche', targetName: null, creatorRole: 'dessinateur',
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ activity: [ev('joined', 9), ev('join_declined', 8), ev('join_requested', 7)] }));
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const items = await feed.findAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
+      'Inès a rejoint le projet',
+      'La demande d’Inès a été refusée',
+      'Inès demande à rejoindre le projet (dessin)',
+    ]);
+  });
+
+  it('PUB-1: the activity says who unpublished which chapter', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({ activity: [{ kind: 'chapter_unpublished', at: '2026-12-15T10:00:00.000Z', actorName: 'Camille Roux', targetName: null, creatorRole: null, chapterNumber: 3 }] }),
+    );
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const [item] = await feed.findAllByRole('listitem');
+    expect(item!.querySelector('.ep-parts > :nth-child(2)')?.textContent).toBe('Camille a dépublié le chapitre 3');
+  });
 });
+
+describe('5B — CS-10 proposals', () => {
+  const proposal = (o: Partial<GroupProposalDto> = {}): GroupProposalDto => ({
+    id: 'prop-9',
+    kind: 'revoke',
+    proposerName: 'Camille Roux',
+    createdAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 9 * 86_400_000 + 3_600_000).toISOString(),
+    subjectName: 'Yuki Moreau',
+    toGroupRole: null,
+    changes: [],
+    needed: 1,
+    accepted: 0,
+    awaiting: ['Léa Bonnet'],
+    viewerAnswer: null,
+    viewerCanAnswer: true,
+    viewerIsProposer: false,
+    ...o,
+  });
+
+  it('a pending removal waits in the aside; the person asked approves it from there', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [proposal()] }));
+    vi.mocked(api.answerGroupProposal).mockResolvedValue(group());
+    renderTab();
+    const card = await screen.findByRole('region', { name: 'Modification en attente' });
+    expect(card).toHaveTextContent('Camille Roux propose de retirer Yuki Moreau du projet.');
+    expect(within(card).getByText('0 accord sur 1')).toBeInTheDocument();
+    expect(within(card).getByText('expire dans 9 j')).toBeInTheDocument();
+    expect(within(card).getByText('L’accord de Yuki Moreau suffit aussi.')).toBeInTheDocument();
+    await userEvent.click(within(card).getByRole('button', { name: 'Approuver' }));
+    expect(api.answerGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-9', 'accept');
+    expect(await screen.findByText('Activité du groupe')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull();
+  });
+
+  it('a split proposal is answered on « Rôles & droits », not here', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [proposal({ kind: 'split', subjectName: null, changes: [{ name: 'Yuki Moreau', from: 40, to: 30 }] })] }));
+    renderTab();
+    await screen.findByText('Activité du groupe');
+    expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull();
+  });
+
+  it('the activity shows proposals and answers', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    const ev = (o: Partial<GroupActivityItem>, day: number): GroupActivityItem => ({
+      kind: 'proposal_made', at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, actorName: 'Camille Roux', targetName: null, creatorRole: null, ...o,
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(
+      group({
+        activity: [
+          ev({ kind: 'proposal_answered', actorName: 'Léa Bonnet', targetName: 'Camille Roux', proposal: { kind: 'split', decision: 'refuse' } }, 9),
+          ev({ kind: 'proposal_answered', actorName: 'Yuki Moreau', targetName: 'Camille Roux', proposal: { kind: 'demote', decision: 'accept' } }, 8),
+          ev({ targetName: 'Yuki Moreau', proposal: { kind: 'demote', toGroupRole: 'member' } }, 7),
+          ev({ targetName: 'Yuki Moreau', proposal: { kind: 'revoke' } }, 6),
+          ev({ proposal: { kind: 'split', changes: [{ name: 'Yuki Moreau', from: 18, to: 22 }, { name: 'Camille Roux', from: 30, to: 26 }] } }, 5),
+          ev({ proposal: { kind: 'split', changes: [{ name: 'Léa Bonnet', from: 0, to: 10 }], progress: { accepted: 1, needed: 2 } } }, 4),
+          ev({ kind: 'proposal_withdrawn', proposal: { kind: 'split' } }, 3),
+        ],
+      }),
+    );
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const items = await feed.findAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
+      'Léa a refusé la proposition de Camille',
+      'Yuki a approuvé la proposition de Camille',
+      'Camille propose de passer Yuki en membre',
+      'Camille propose de retirer Yuki du projet',
+      'Camille propose Yuki à 22 %, Camille à 26 %',
+      'Camille propose Léa à 10 % 1 accord sur 2',
+      'Camille a retiré sa proposition',
+    ]);
+  });
+});
+

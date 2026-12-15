@@ -33,8 +33,12 @@ describe('CreateInvitationDto', () => {
     expect(errors[0].property).toBe('toUsers');
   });
 
-  it("rejects kind: 'join' (Mode B deferred to CS-10)", () => {
-    const errors = errorsFor({ kind: 'join', toUsers: ['a'] });
+  it("accepts kind: 'join' with a workId (Mode B)", () => {
+    expect(errorsFor({ kind: 'join', workId: 'work-1', message: 'Bonjour' })).toHaveLength(0);
+  });
+
+  it('rejects an unknown kind', () => {
+    const errors = errorsFor({ kind: 'merge', toUsers: ['a'] });
     expect(errors.length).toBeGreaterThan(0);
     expect(errors[0].property).toBe('kind');
   });

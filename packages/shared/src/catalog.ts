@@ -105,5 +105,22 @@ export interface EditorPickItem {
   blurb: string; // "« Encre Blanche » repéré par une maison partenaire"
 }
 
+/** PE-1 / P22 « Votre vitrine »: an editor's own slots in the « Sélection éditeur » rail. */
+export const EDITOR_VITRINE_SLOTS = 3;
+export interface EditorVitrineSlot {
+  workId: string;
+  slug: string;
+  title: string;
+  cover: string | null;
+}
+/** GET / PUT /editeur/vitrine: the slots in order (at most EDITOR_VITRINE_SLOTS). */
+export interface EditorVitrineResponse {
+  slots: EditorVitrineSlot[];
+}
+/** PUT /editeur/vitrine: the complete new set, in slot order (an empty list empties the vitrine). */
+export interface SetEditorVitrineRequest {
+  workIds: string[];
+}
+
 // GET /catalog/trending reuses home.ts's TrendingWork (top-3, rank 1-3, growthPct) — import it
 // directly from '@encre-et-plume/shared' (already re-exported via home.js); no re-declaration here.

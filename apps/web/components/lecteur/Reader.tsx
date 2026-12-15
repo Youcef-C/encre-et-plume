@@ -40,7 +40,7 @@ function useMatchMedia(query: string): boolean {
 export default function Reader({ slug }: { slug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { account } = useSession();
+  const { account, loading: sessionLoading } = useSession();
   const cleared = useAgeCleared(account);
   const isNarrow = useMatchMedia('(max-width: 768px)');
   const forceSingleSpread = useMatchMedia('(max-width: 900px)');
@@ -62,10 +62,30 @@ export default function Reader({ slug }: { slug: string }) {
   const [pagesRetryKey, setPagesRetryKey] = useState(0);
   const [page, setPage] = useState(1);
   const [spreadMode, setSpreadMode] = useState<'single' | 'double'>('single');
-  // DR-4 delta: reader's explicit override (per work, remembered on the device). Null → fall back
-  // to the per-format default below. `slug` is a route param and never changes while mounted, so
-  // the lazy initializer stays consistent (direction-dependent UI only mounts after the fetch).
-  const [directionOverride, setDirectionOverride] = useState<ReadingDirection | null>(() => readStoredDirection(slug));
+  // DR-4: the reader's explicit « Sens de lecture » for this work. Null → the per-format default below.
+  // Remembered per reader: on the server once signed in, in this browser for a visitor only. The stage waits
+  // for the stored choice (`directionReady`), so a signed-in reader never sees the default and then a flip.
+  const [directionOverride, setDirectionOverride] = useState<ReadingDirection | null>(null);
+  const [directionReady, setDirectionReady] = useState(false);
+  const readerId = account?.id ?? null;
+  useEffect(() => {
+    if (sessionLoading) return;
+    if (!readerId) {
+      setDirectionOverride(readStoredDirection(slug));
+      setDirectionReady(true);
+      return;
+    }
+    let cancelled = false;
+    setDirectionReady(false);
+    api
+      .getReadingDirection(slug)
+      .then((r) => !cancelled && setDirectionOverride(r.direction))
+      .catch(() => !cancelled && setDirectionOverride(null)) // unreadable: the format default, never a stuck shell
+      .finally(() => !cancelled && setDirectionReady(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [readerId, sessionLoading, slug]);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -265,10 +285,12 @@ export default function Reader({ slug }: { slug: string }) {
   const readingDirection: ReadingDirection = directionOverride ?? defaultDirectionForFormat(work?.format);
   function changeDirection(direction: ReadingDirection) {
     setDirectionOverride(direction);
-    writeStoredDirection(slug, direction);
+    // ponytail: a failed save only means the choice is not remembered; the reader keeps it for this visit.
+    if (account) api.setReadingDirection(slug, direction).catch(() => {});
+    else writeStoredDirection(slug, direction);
   }
 
-  if (workState === 'loading') {
+  if (workState === 'loading' || (workState === 'ready' && !directionReady)) {
     return (
       <div role="status" aria-label="Chargement du lecteur…" className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT }} />
     );
@@ -396,7 +418,7 @@ export default function Reader({ slug }: { slug: string }) {
               onNext={goNext}
             />
             {!showAgeGate && paywallChapter && (
-              <Paywall chapter={paywallChapter} workSlug={slug} onClose={() => setPaywallChapter(null)} />
+              <Paywall chapter={paywallChapter} work={{ id: work.id, slug, title: work.title }} onClose={() => setPaywallChapter(null)} />
             )}
             {!showAgeGate && pagesState === 'age-restricted' && (
               <div
@@ -496,7 +518,7 @@ export default function Reader({ slug }: { slug: string }) {
                   onNext={goNext}
                 />
                 {!showAgeGate && paywallChapter && (
-                  <Paywall chapter={paywallChapter} workSlug={slug} onClose={() => setPaywallChapter(null)} />
+                  <Paywall chapter={paywallChapter} work={{ id: work.id, slug, title: work.title }} onClose={() => setPaywallChapter(null)} />
                 )}
                 {!showAgeGate && pagesState === 'age-restricted' && (
                   <div
@@ -546,7 +568,7 @@ export default function Reader({ slug }: { slug: string }) {
               collapsed={rightCollapsed}
               onToggleCollapsed={() => setRightCollapsed((v) => !v)}
               account={account}
-              pageLabel={`${unit.toLowerCase()} ${page}`}
+              chapterLabel={currentChapter ? `chapitre ${currentChapter.number}` : undefined}
             />
           </div>
         </div>

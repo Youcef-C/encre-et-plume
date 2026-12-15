@@ -13,6 +13,7 @@ import type {
 } from '@encre-et-plume/shared';
 import {
   MESSAGE_MAX_LENGTH,
+  REMOVED_MESSAGE_BODY,
   SALON_MESSAGES_PAGE_MAX,
   SALON_MESSAGES_PAGE_SIZE,
   SALON_NAME,
@@ -41,6 +42,7 @@ interface SalonMsgRow {
   editedAt?: Date | null;
   replyToId?: string | null;
   replyToDeleted?: boolean | null;
+  removedAt?: Date | null; // MC-10 × AD-5
 }
 
 /**
@@ -84,6 +86,7 @@ export class SalonService {
             conversationId: salon.id,
             senderId: { not: accountId },
             createdAt: { gt: member.lastReadAt },
+            removedAt: null, // MC-10 × AD-5: a removed message is not unread news
           },
         })
       : 0;
@@ -282,10 +285,11 @@ export class SalonService {
         conversationId: true,
         body: true,
         attachments: true,
+        removedAt: true,
         sender: { select: { displayName: true } },
       },
     })) as
-      | { id: string; senderId: string; conversationId: string; body: string; attachments: unknown; sender?: { displayName: string } }
+      | { id: string; senderId: string; conversationId: string; body: string; attachments: unknown; removedAt?: Date | null; sender?: { displayName: string } }
       | null;
     if (!parent || parent.conversationId !== salonId) {
       throw new BadRequestException("Ce message n'appartient pas au salon.");
@@ -321,7 +325,7 @@ function toSalonDto(m: SalonMsgRow, extras?: MessageExtras): SalonMessageDto {
     id: m.id,
     senderId: m.senderId,
     senderName: m.sender?.displayName ?? '',
-    body: m.body,
+    body: m.removedAt ? REMOVED_MESSAGE_BODY : m.body, // MC-10 × AD-5: the tombstone, staff read the original (AD-11)
     createdAt: m.createdAt.toISOString(),
     // MC-15 — the same four fields as MessageDto, over the same columns. Neither DTO is merged into
     // the other (that refactor is not this story); they just stopped disagreeing about the data.
@@ -329,5 +333,6 @@ function toSalonDto(m: SalonMsgRow, extras?: MessageExtras): SalonMessageDto {
     editedAt: m.editedAt ? m.editedAt.toISOString() : null,
     likeCount: extras?.likeCount ?? 0,
     likedByMe: extras?.likedByMe ?? false,
+    ...(m.removedAt ? { removed: true } : {}),
   };
 }

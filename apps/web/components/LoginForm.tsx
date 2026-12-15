@@ -26,6 +26,27 @@ function validate(email: string, password: string): FieldErrors {
   return errors;
 }
 
+// Same-origin relative path only. Parsed the way the browser will (tabs/newlines are stripped by URL
+// parsing, so "/\t/evil.com" would become "//evil.com"): any control char is refused, and the result
+// must stay on our origin. Else home.
+export function safeRedirect(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || /[\u0000-\u001f\u007f\\]/.test(raw)) return '/';
+  try {
+    const url = new URL(raw, window.location.origin);
+    // Dot segments can leave "//host" behind ("/.//evil.com"): a protocol-relative result is refused.
+    if (url.origin !== window.location.origin || /^[/\\]{2}/.test(url.pathname)) return '/';
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return '/';
+  }
+}
+
+// `redirect` is the canonical param; `next` is what several route guards still send.
+const redirectTarget = () => {
+  const q = new URLSearchParams(window.location.search);
+  return safeRedirect(q.get('redirect') ?? q.get('next'));
+};
+
 export default function LoginForm() {
   const router = useRouter();
   const { refresh } = useSession();
@@ -71,7 +92,7 @@ export default function LoginForm() {
         return;
       }
       await refresh();
-      router.push('/');
+      router.push(redirectTarget());
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.error === EMAIL_NOT_VERIFIED) {
@@ -96,7 +117,7 @@ export default function LoginForm() {
     try {
       await twoFactorVerify({ challengeToken, code: tfaCode });
       await refresh();
-      router.push('/');
+      router.push(redirectTarget());
     } catch (err) {
       const apiErr = err as ApiError;
       if (apiErr.error === TWO_FACTOR_CHALLENGE_INVALID) {

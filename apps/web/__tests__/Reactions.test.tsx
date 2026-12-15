@@ -4,11 +4,19 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 vi.mock('../lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../lib/api')>();
-  return { ...actual, likeReaction: vi.fn(), unlikeReaction: vi.fn(), saveReaction: vi.fn(), unsaveReaction: vi.fn() };
+  return {
+    ...actual,
+    likeReaction: vi.fn(),
+    unlikeReaction: vi.fn(),
+    saveReaction: vi.fn(),
+    unsaveReaction: vi.fn(),
+    getComments: vi.fn().mockResolvedValue({ items: [], total: 0, nextCursor: null, allowComments: true }),
+  };
 });
 
 import * as api from '../lib/api';
@@ -47,29 +55,30 @@ function renderAside(overrides: Partial<React.ComponentProps<typeof ReactionsAsi
 describe('ReactionsAside (DR-4 FE-6 / DR-9 FE5)', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it('renders like/favorite counts and an empty comments state', () => {
+  it('renders like/favorite counts and an empty comments state', async () => {
     renderAside();
     expect(screen.getByRole('button', { name: "J'aime" })).toHaveTextContent('1,8k');
     expect(screen.getByRole('button', { name: 'Ajouter à ma liste' })).toHaveTextContent('340');
-    expect(screen.getByText(/Aucun commentaire/)).toBeInTheDocument();
+    expect(await screen.findByText(/Aucun commentaire/)).toBeInTheDocument();
   });
 
-  it('has a labeled, stubbed comment composer', () => {
-    renderAside();
-    expect(screen.getByLabelText('Commenter')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Envoyer le commentaire' })).toHaveTextContent('Envoyer');
+  it('loads the chapter thread with a labeled composer for a member', async () => {
+    renderAside({ account });
+    expect(await screen.findByLabelText('Ajouter un commentaire')).toBeInTheDocument();
+    expect(api.getComments).toHaveBeenCalledWith('chapter', 'ch-1', undefined);
+    expect(screen.getByRole('button', { name: 'Publier' })).toBeDisabled();
   });
 
-  it('scopes the comments to the current page', () => {
-    renderAside({ pageLabel: 'planche 14' });
-    expect(screen.getByText(partsText('Commentaires planche 14'))).toBeInTheDocument();
+  it('scopes the comments to the current chapter', () => {
+    renderAside({ chapterLabel: 'chapitre 14' });
+    expect(screen.getByText(partsText('Commentaires chapitre 14'))).toBeInTheDocument();
   });
 
   it('signed-out ♥ click redirects to sign-in and never calls the API', async () => {
     const user = userEvent.setup();
     renderAside();
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(api.likeReaction).not.toHaveBeenCalled();
   });
 

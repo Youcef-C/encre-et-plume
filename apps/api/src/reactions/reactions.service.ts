@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import type { ReactionKind, ReactionStateResponse, ReactionTargetType, ReactionToggleRequest, ReactionToggleResponse } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // ponytail: interactive-transaction row model shape covering just what toggle() needs from
 // each Prisma delegate (create/deleteMany/update/count) — narrower than the full PrismaClient,
@@ -42,7 +43,7 @@ export class ReactionsService {
       const t = tx as unknown as typeof this.prisma;
 
       if (target.targetType === 'work') {
-        const work = await t.work.findUnique({ where: { slug: target.targetId }, select: { id: true, likeCount: true, favoriteCount: true } });
+        const work = await t.work.findFirst({ where: { slug: target.targetId, ...PUBLIC_CONTENT }, select: { id: true, likeCount: true, favoriteCount: true } });
         if (!work) throw new NotFoundException('Cible introuvable');
 
         return kind === 'like'
@@ -155,8 +156,8 @@ export class ReactionsService {
   ): Promise<ReactionToggleResponse> {
     const entity =
       targetType === 'chapter'
-        ? await tx.chapter.findUnique({ where: { id: targetId }, select: { id: true, likeCount: true } })
-        : await tx.illustration.findUnique({ where: { id: targetId }, select: { id: true, likeCount: true } });
+        ? await tx.chapter.findFirst({ where: { id: targetId, status: 'published', publishAt: { lte: new Date() }, work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } }) // online only
+        : await tx.illustration.findFirst({ where: { id: targetId, ...PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
     if (!entity) throw new NotFoundException('Cible introuvable');
 
     const hasCounter = kind === 'like'; // illustration/chapter `save` has no counter column

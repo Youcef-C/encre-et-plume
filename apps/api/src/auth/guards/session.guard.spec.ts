@@ -6,11 +6,12 @@ import { RedisService } from '../../redis/redis.service';
 const NOW_S = 1_000_000; // fixed epoch seconds — avoids Date.now() drift
 const NOW_MS = NOW_S * 1000;
 
-function makeContext(cookieVal?: string): ExecutionContext {
+function makeContext(cookieVal?: string, req: { method?: string; path?: string } = { method: 'GET', path: '/x' }): ExecutionContext {
   return {
     switchToHttp: () => ({
       getRequest: () => ({
         cookies: cookieVal ? { ep_session: cookieVal } : {},
+        ...req,
       }),
     }),
   } as unknown as ExecutionContext;
@@ -170,5 +171,30 @@ describe('SessionGuard — fail closed on Redis errors (M3)', () => {
     );
 
     await expect(guard.canActivate(makeContext('valid-jwt'))).rejects.toThrow();
+  });
+
+  describe('AD-13 suspended account is read-only', () => {
+    const until = String(Date.now() + 3_600_000);
+    beforeEach(() => {
+      jwtService.verify.mockReturnValue({ sub: 'acc-1', iat: NOW_S, exp: NOW_S + 3600 });
+      redis.getOrThrow.mockImplementation((key: string) => Promise.resolve(key === 'suspended:acc-1' ? until : null));
+    });
+
+    it('refuses a write with 403 ACCOUNT_SUSPENDED and the end date', async () => {
+      await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path: '/comments' }))).rejects.toMatchObject({ status: 403, response: expect.objectContaining({ error: 'ACCOUNT_SUSPENDED', message: expect.stringContaining('suspendu jusqu') }) });
+    });
+    it('lets reads through', async () => {
+      await expect(guard.canActivate(makeContext('jwt', { method: 'GET', path: '/works' }))).resolves.toBe(true);
+    });
+    it.each(['/auth/logout', '/me/sanctions/s1/appeal', '/me/sanctions/s1/acknowledge', '/support/tickets', '/me/data-export', '/me/account', '/me/blocks/u9', '/me/sessions', '/me/sessions/j1', '/me/password', '/me/2fa/setup', '/me/notification-preferences'] as string[])('keeps %s open (sign out, notice, appeal, support, RGPD, protective actions)', async (path) => {
+      await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path }))).resolves.toBe(true);
+    });
+    it.each(['/support/tiers', '/support/goals', '/support/tiers/t1', '/comments', '/messages'])('refuses the write %s (paid tiers and goals are creator writes)', async (path) => {
+      await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path }))).rejects.toMatchObject({ status: 403 });
+    });
+    it('a Redis outage on the check never lets a write through', async () => {
+      redis.getOrThrow.mockImplementation((key: string) => (key.startsWith('suspended:') ? Promise.reject(new Error('redis down')) : Promise.resolve(null)));
+      await expect(guard.canActivate(makeContext('jwt', { method: 'POST', path: '/comments' }))).rejects.toThrow('redis down');
+    });
   });
 });

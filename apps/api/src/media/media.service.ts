@@ -6,6 +6,8 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import sharp from 'sharp';
 import mammoth from 'mammoth';
 import sanitizeHtml from 'sanitize-html';
@@ -47,6 +49,18 @@ const RATE_LIMIT_WINDOW_S = 3600;
 // CS-3: project asset WIP files are private by default (F-10 "private attachments").
 const PRIVATE_KINDS = new Set<MediaKind>(['attachment', 'chapter_page', 'asset']);
 
+// F-14 erasure (RGPD follow-up 2026-12-14): the kinds that are the person's alone and go with the account.
+// Every other kind is WORK and stays, owned by the tombstone: chapter_page / asset (co-creators' published
+// chapters and studio files, CS-10), cover (project / collection / chapter covers), illustration (kept
+// published under the tombstone name: droit de paternité, CPI L121-1), contest, article (editorial),
+// call_sample / call_document (the kept ProjectCall points at them). A profile cover has no upload path
+// (Profile.coverImage has no writer), so `cover` is never personal; the Profile row goes with the account.
+// Controller ruling (2026-12-14, fix round 1): an `attachment` a Message references follows the message and
+// is KEPT, in project chats (CS-8) and DMs / groups alike; participants still read it through
+// isConversationAttachmentReadable and Message.attachments is never stripped. A personal attachment is an
+// UNREFERENCED file only (the export archive, an abandoned upload): see personalMediaWhere.
+export const PERSONAL_MEDIA_KINDS: MediaKind[] = ['avatar', 'portfolio', 'attachment', 'application_sample', 'application_document'];
+
 // CS-3: magic-byte signatures for the asset-only formats (docx = zip container, psd = 8BPS).
 const DOCX_ZIP_MAGIC = Buffer.from([0x50, 0x4b, 0x03, 0x04]); // "PK\x03\x04"
 const PSD_MAGIC = Buffer.from('8BPS');
@@ -65,7 +79,7 @@ function maxBytesForKind(kind: MediaKind): number {
   return kind === 'asset' ? MAX_ASSET_BYTES : MAX_UPLOAD_BYTES;
 }
 
-const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
+export const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 
 // MC-4X §7: content-verify document bytes (the trust boundary — client headers are not trusted).
 // PDF: must start with the "%PDF-" magic. Plain text: must NOT be disguised markup (HTML/SVG/XML/JS)
@@ -354,16 +368,17 @@ export class MediaService {
     }
 
     // BE-11: Strip EXIF by re-encoding with sharp (auto-rotates for EXIF orientation, no withMetadata = no EXIF)
-    const stripped = await sharp(buffer).rotate().toBuffer();
+    const { data: stripped, info } = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true });
     await this.s3.putObject(bucketKey, stripped, declaredContentType);
 
-    // Persist real dimensions; keep status=pending (worker flips to ready)
+    // Persist what is STORED: the stripped bytes' size (the upload's head size is stale once re-encoded; the
+    // sources archive and the storage quota read it) and the dimensions after the EXIF rotation.
     const updated = await this.prisma.media.update({
       where: { id: mediaId },
       data: {
-        width: metadata.width ?? null,
-        height: metadata.height ?? null,
-        size: head.size || declaredSize,
+        width: info.width ?? metadata.width ?? null,
+        height: info.height ?? metadata.height ?? null,
+        size: stripped.length,
       },
     });
 
@@ -409,6 +424,7 @@ export class MediaService {
     const msg = await this.prisma.message.findFirst({
       where: {
         attachmentIds: { has: mediaId },
+        removedAt: null, // MC-10 × AD-5: a removed message's files are no longer served to participants
         conversation: { participants: { some: { accountId } } },
       },
       select: { id: true },
@@ -424,6 +440,7 @@ export class MediaService {
         mediaId,
         asset: {
           project: {
+            deletedAt: null,
             OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
           },
         },
@@ -574,6 +591,45 @@ export class MediaService {
   }
 
   /**
+   * CS-9 5F exports: a generated file stored as a private, ready attachment of `ownerId` (signed download,
+   * owner-gated by `signedUrl`). A buffer, or a file on disk streamed at its stat size; served with
+   * `Content-Disposition: attachment` under `downloadName` (header-safe ASCII, it is built from a slug).
+   * `jobId` tags the media with the job that made it (the orphan sweep reads it).
+   */
+  async createPrivateFile(
+    ownerId: string,
+    body: Buffer | { path: string },
+    file: { contentType: string; ext: string; downloadName: string },
+    jobId?: string,
+  ): Promise<{ mediaId: string }> {
+    const mediaId = uuidv7();
+    const bucketKey = `attachment/${ownerId}/${mediaId}.${file.ext}`;
+    const disposition = `attachment; filename="${file.downloadName.replace(/[^A-Za-z0-9._-]+/g, '_')}"`;
+    let size: number;
+    if (Buffer.isBuffer(body)) {
+      size = body.length;
+      await this.s3.putObject(bucketKey, body, file.contentType, disposition);
+    } else {
+      size = (await stat(body.path)).size;
+      await this.s3.putObjectStream(bucketKey, createReadStream(body.path), size, file.contentType, disposition);
+    }
+    await this.prisma.media.create({
+      data: {
+        id: mediaId,
+        ownerId,
+        kind: 'attachment' as never,
+        bucketKey,
+        contentType: file.contentType,
+        size,
+        status: 'ready' as never,
+        visibility: 'private' as never,
+        variants: jobId ? { projectJob: jobId } : {},
+      },
+    });
+    return { mediaId };
+  }
+
+  /**
    * CS-3 (B3): ingest a server-fetched buffer as a private `asset` Media (the one sanctioned exception
    * to "never proxy bytes" — from-url has no browser to presign for). Same magic-byte verification and
    * routing as finalize: images strip EXIF + enqueue variants, docx enqueues its HTML derivative, pdf/txt
@@ -601,9 +657,10 @@ export class MediaService {
       if ((metadata.width ?? 0) > MAX_IMAGE_DIMENSION || (metadata.height ?? 0) > MAX_IMAGE_DIMENSION) {
         throw new BadRequestException(`Image dimensions exceed ${MAX_IMAGE_DIMENSION}px`);
       }
-      width = metadata.width ?? null;
-      height = metadata.height ?? null;
-      stored = await sharp(buffer).rotate().toBuffer(); // strip EXIF
+      const out = await sharp(buffer).rotate().toBuffer({ resolveWithObject: true }); // strip EXIF
+      stored = out.data;
+      width = out.info.width ?? metadata.width ?? null; // after the EXIF rotation, like finalize
+      height = out.info.height ?? metadata.height ?? null;
       await this.s3.putObject(bucketKey, stored, contentType);
     } else {
       // Verify magic bytes (client-supplied URL is not trusted).
@@ -671,11 +728,21 @@ export class MediaService {
   }
 
   /**
-   * Delete ALL Media rows for an owner across all kinds.
-   * Used by AccountErasureProcessor as the S3 best-effort step before the DB transaction.
+   * F-14 erasure: the owner's media that are its alone, as a `where` (PERSONAL_MEDIA_KINDS minus the
+   * attachments a message still references). Only its own messages can carry its uploads (MC-9 send checks
+   * the owner), so the scan is by sender, on the indexed senderId.
    */
-  async deleteAllOwnerMedia(ownerId: string): Promise<void> {
-    const rows = await this.prisma.media.findMany({ where: { ownerId } });
+  async personalMediaWhere(ownerId: string) {
+    const sent = await this.prisma.message.findMany({ where: { senderId: ownerId, attachmentIds: { isEmpty: false } }, select: { attachmentIds: true } });
+    return { ownerId, kind: { in: PERSONAL_MEDIA_KINDS }, id: { notIn: sent.flatMap((m) => m.attachmentIds) } };
+  }
+
+  /**
+   * F-14 erasure: delete the owner's PERSONAL media (rows + S3 bytes, best-effort), never its work.
+   * Used by AccountErasureProcessor as the S3 step before the DB transaction.
+   */
+  async deletePersonalMedia(ownerId: string): Promise<void> {
+    const rows = await this.prisma.media.findMany({ where: await this.personalMediaWhere(ownerId) });
     if (rows.length === 0) return;
 
     for (const row of rows) {

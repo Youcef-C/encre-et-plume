@@ -45,6 +45,10 @@ export const WORKSPACE_PAGE_INCLUDE = {
           kind: true,
           filename: true,
           currentVersion: true,
+          // Chemin de fer artwork: the head's media id (one batched F-10 resolution in the workspace read)
+          // and the recency that breaks a tie between two drawings of the same rank.
+          mediaId: true,
+          updatedAt: true,
           // CS-20 D-5 — the handoff OFFER's signal: an editor draft newer than the head version means
           // moving the card out of Scénario would pin a version that does not contain those edits.
           // Nested selects, so it rides the SAME batched relation read as linkedFiles (no per-card query).
@@ -84,6 +88,8 @@ type PageRow = {
       kind?: string | null;
       filename: string;
       currentVersion: number;
+      mediaId?: string;
+      updatedAt?: Date;
       scenarioDoc?: { updatedAt: Date; versionedAt?: Date | null } | null;
       versions?: { createdAt: Date }[];
     };
@@ -104,6 +110,22 @@ function pinnableScenarioAsset(p: PageRow) {
     .map((l) => l.asset)
     .filter((a) => a.type === 'scenario')
     .sort((a, b) => a.filename.localeCompare(b.filename))[0];
+}
+
+/** Chemin de fer artwork rank, the most advanced drawing first; -1 = not artwork (scénario, texte,
+ *  annotations, références, ressource, couverture). Kind-less files predate the Studio rework. */
+function artRank(a: { type: string; kind?: string | null }): number {
+  if (a.kind) return ['lettrage', 'encrage', 'nemu'].indexOf(a.kind);
+  return a.type === 'page' ? 3 : a.type === 'dessin' ? 4 : -1;
+}
+
+/** A planche's linked drawings, best first: by rank, then the latest file within a rank. The tile
+ *  shows the first one whose media has a thumbnail derivative (a .clip or .psd has none). */
+export function artCandidates(p: PageRow) {
+  return (p.assetLinks ?? [])
+    .map((l) => l.asset)
+    .filter((a) => artRank(a) >= 0)
+    .sort((a, b) => artRank(a) - artRank(b) || (b.updatedAt?.getTime() ?? 0) - (a.updatedAt?.getTime() ?? 0));
 }
 
 /** Serialize a date-only column as 'YYYY-MM-DD' (stored at UTC midnight). */
@@ -318,9 +340,9 @@ export class PagesService {
    *  member → full read; non-member + public project → read; non-member + non-public → 404 (no leak). */
   async getDetail(accountId: string, pageId: string): Promise<PageDetailResponse> {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       include: {
-        project: { select: { ownerId: true, visibility: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
+        project: { select: { ownerId: true, visibility: true, deletedAt: true, work: { select: { creators: { where: { retiredAt: null }, select: { accountId: true } } } } } },
         labels: { include: { label: true } },
         assignees: { orderBy: ASSIGNEE_ORDER, include: { user: { select: { id: true, displayName: true, avatar: true } } } },
         checklistItems: { orderBy: { order: 'asc' } },
@@ -580,7 +602,7 @@ export class PagesService {
    */
   async loadMemberPage(accountId: string, pageId: string) {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       include: {
         // CS-10: the group columns ride along so the write resolver can gate. One shared select
         // constant — the whole B-2/B-4 bug class started as a select that omitted these.
@@ -634,7 +656,7 @@ export class PagesService {
   /** READ resolver for the by-slug routes (the relay journal): 404 unknown, 403 non-member. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
     });
     if (!project) throw new NotFoundException('Projet introuvable');

@@ -54,19 +54,20 @@ test('CS2-E0: logged out /projet/{slug} redirects to sign-in', async ({ browser 
   await ctx.close();
 });
 
-/**
- * R2-1: a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES the board
- * (no chip row at all), so the only affordance is its « Créer un chapitre » CTA. Wait for whichever
- * of the two renders before deciding — the board is fetched client-side, and checking too early used
- * to fall through to a chip that does not exist.
- */
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
+const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+/** Studio rework: the kanban is gone. Planches live on the Planches tab's chemin de fer. */
+const strip = (page: Page) => page.getByRole('region', { name: 'Chemin de fer' });
+/** The strip's « Chapitre N » eyebrow (the h1 under it is the chapter's title, « Chapitre N » too when auto-named). */
+const chapterEyebrow = (page: Page, n: number) => strip(page).locator('.ep-eyebrow', { hasText: new RegExp(`^Chapitre ${n}$`) });
+const tabs = (page: Page) => page.getByRole('navigation', { name: 'Sections du projet' });
+const plancheLink = (page: Page, num: string) => strip(page).getByRole('link', { name: new RegExp(`^Planche ${num} : `) });
+
+/** A chapter and one planche through the API the Planches tab uses. */
+async function seedPlanche(page: Page, slug: string) {
+  const ch = await page.request.post(`${API}/projects/${slug}/chapters`, { data: {} });
+  expect(ch.ok()).toBe(true);
+  const created = await page.request.post(`${API}/projects/${slug}/pages`, { data: { chapterId: (await ch.json()).id } });
+  expect(created.ok()).toBe(true);
 }
 
 test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
@@ -76,74 +77,63 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
   const baseTitle = `E2E CS2 Workspace ${Date.now()}`;
   let currentTitle = baseTitle;
 
-  test('CS2-E1: creating a project lands on /projet/{slug} — header + 6-tab ARIA tablist replica', async ({ page }) => {
+  test('CS2-E1: creating a project lands on /projet/{slug} — Studio bar + the six section links', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     slug = await createProject(page, baseTitle);
 
-    // Header (proto 1295–1304).
-    await expect(page.getByRole('link', { name: '‹ Projets' })).toHaveAttribute('href', '/projets');
-    await expect(page.getByText(baseTitle, { exact: true })).toBeVisible();
-    await expect(page.getByText('E2E CS12_OWNER')).toBeVisible(); // member label (owner's display name)
-    await expect(page.getByRole('button', { name: 'Gérer le groupe' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Éditeur' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Réorganiser & Publier' })).toBeVisible(); // aria-label overrides the caret
+    // Studio bar (redesign « Studio - Directions »).
+    const bar = page.getByRole('banner');
+    await expect(bar.getByRole('link', { name: '‹ Projets' })).toHaveAttribute('href', '/projets');
+    await expect(bar.getByRole('link', { name: baseTitle, exact: true })).toHaveAttribute('href', `/projet/${slug}`);
+    await expect(bar.getByRole('link', { name: 'Tout le tome' })).toBeVisible();
+    await expect(bar.getByRole('link', { name: 'Publier', exact: true })).toBeVisible();
 
-    // Tab bar — ARIA tablist, 6 tabs, Tableau active by default.
-    const tablist = page.getByRole('tablist', { name: 'Sections du projet' });
-    await expect(tablist.getByRole('tab')).toHaveCount(6);
-    for (const label of ['Tableau', 'Chapitres', 'Fichiers', 'Discussion', 'Soutien', 'Infos']) {
-      await expect(tablist.getByRole('tab', { name: label })).toBeVisible();
+    // Section links, Planches current by default.
+    await expect(tabs(page).getByRole('link')).toHaveCount(6);
+    for (const label of ['Planches', 'Scénario du chapitre', 'Relais', 'Fichiers', 'Groupe', 'Infos']) {
+      await expect(tabs(page).getByRole('link', { name: label, exact: true })).toBeVisible();
     }
-    await expect(tablist.getByRole('tab', { name: 'Tableau' })).toHaveAttribute('aria-selected', 'true');
+    await expect(tabs(page).getByRole('link', { name: 'Planches', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    // Fresh project: no chapters yet. CS-7 R2-1/R2-3 — a card needs a chapter, so the empty state
-    // REPLACES the board entirely (no chip row, no columns) instead of showing an inert one.
-    await expect(page.getByText('Aucun chapitre pour l’instant')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Créer un chapitre' })).toBeVisible();
-    await expect(page.getByRole('group')).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '＋ Ajouter une carte' })).toHaveCount(0);
+    // Fresh project: no chapter yet, so no chemin de fer to add a planche to.
+    await expect(strip(page).getByText("Ce projet n'a pas encore de chapitre.")).toBeVisible();
+    await expect(strip(page).getByRole('button', { name: '＋', exact: true })).toHaveCount(0);
   });
 
-  test('CS2-E2: TABLEAU — "＋ Ajouter une carte" creates a card; dragging it to Nemu changes its stage and persists', async ({ page }) => {
+  test('CS2-E2: PLANCHES — a chapter, then « ＋ » adds a planche; « Changer d’étape › Nemu » persists', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
 
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    const nemuCol = page.getByRole('group').filter({ hasText: 'Nemu' });
+    await page.getByRole('complementary', { name: 'Chapitres' }).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await strip(page).getByRole('button', { name: '＋', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'À la fin du chapitre' }).click();
+    await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Scénario/, { timeout: 8_000 });
 
-    await ensureChapter(page);
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await plancheLink(page, '01').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Changer d'étape/ }).click();
+    await page.getByRole('menuitem', { name: /Nemu/ }).click();
+    await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
 
-    const card = page.locator('div[draggable="true"]').filter({ hasText: 'Page 1' });
-    await card.dragTo(nemuCol);
-
-    await expect(nemuCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toHaveCount(0);
-
-    // Reload — stage change persisted server-side (PATCH /pages/:id/stage), not just optimistic local state.
+    // Reload — the stage change persisted server-side, not just optimistic local state.
     await page.reload();
-    const nemuColAfter = page.getByRole('group').filter({ hasText: 'Nemu' });
-    await expect(nemuColAfter.getByText('Page 1', { exact: true })).toBeVisible();
+    await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 10_000 });
   });
 
-  test('CS2-E3: keyboard move — ⋯ menu "Déplacer vers → Corrections" moves the card (also seeds the F-5 notification path)', async ({ page }) => {
+  test('CS2-E3: keyboard move — Shift+F10 opens the planche menu; « Changer d’étape › Corrections » by keyboard', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
 
-    const nemuCol = page.getByRole('group').filter({ hasText: 'Nemu' });
-    const card = nemuCol.locator('div[draggable="true"]').filter({ hasText: 'Page 1' });
-    await card.getByRole('button', { name: 'Menu' }).click();
-    // R5-3: the stage move lives in the « Déplacer vers une colonne » submenu now.
-    await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-    await page.getByRole('menuitem', { name: 'Corrections' }).click();
-
-    const correctionsCol = page.getByRole('group').filter({ hasText: 'Corrections' });
-    await expect(correctionsCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await plancheLink(page, '01').focus();
+    await page.keyboard.press('Shift+F10');
+    const menu = page.getByRole('menu', { name: 'Planche 01' });
+    await expect(menu).toBeVisible();
+    await menu.getByRole('menuitem', { name: /Changer d'étape/ }).press('Enter');
+    await page.getByRole('menu').getByRole('menuitem', { name: /Corrections/ }).press('Enter');
+    await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Corrections/, { timeout: 8_000 });
 
     await page.reload();
-    const correctionsColAfter = page.getByRole('group').filter({ hasText: 'Corrections' });
-    await expect(correctionsColAfter.getByText('Page 1', { exact: true })).toBeVisible();
+    await expect(plancheLink(page, '01')).toHaveAccessibleName(/^Planche 01 : Corrections/, { timeout: 10_000 });
   });
 
   // Studio 5C « La fiche publique ». Labels are exact: « Titre » would also match « Titre alternatif ».
@@ -200,7 +190,7 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
   test('CS2-E6: deep-link ?tab=infos opens on INFOS; tab click updates the URL', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}?tab=infos`);
-    await expect(page.getByRole('link', { name: 'Infos' })).toHaveAttribute('aria-current', 'page');
+    await expect(tabs(page).getByRole('link', { name: 'Infos', exact: true })).toHaveAttribute('aria-current', 'page');
     await expect(page.getByLabel('Titre', { exact: true })).toBeVisible();
     // ?view=chapitre opens 5E « La fiche du chapitre » (this project has a chapter since CS2-E2);
     // « ‹ Fiche de l’œuvre » comes back to 5C.
@@ -209,27 +199,26 @@ test.describe('CS-2 Espace projet — signed in (e2e-cs12-owner)', () => {
     await page.getByRole('link', { name: '‹ Fiche de l’œuvre' }).click();
     await expect(page.getByRole('heading', { name: 'La fiche publique' })).toBeVisible();
 
-    await page.getByRole('tab', { name: 'Chapitres' }).click();
-    await expect(page).toHaveURL(/\?tab=chapitres/);
-    // The CS-2 placeholder was replaced by the real CS-7 "Chapitres" panel.
-    await expect(page.getByRole('button', { name: '＋ Ajouter un chapitre' })).toBeVisible();
-
-    await page.getByRole('tab', { name: 'Fichiers' }).click();
+    // Discussion and Soutien are gone (Studio rework D1): the project thread lives in the Messages widget.
+    await tabs(page).getByRole('link', { name: 'Fichiers', exact: true }).click();
     await expect(page).toHaveURL(/\?tab=fichiers/);
-    // The CS-3 panel is now the Studio 5A « Fichiers · Ce qui pèse » table.
     await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible();
 
-    await page.getByRole('tab', { name: 'Discussion' }).click();
-    await expect(page).toHaveURL(/\?tab=discussion/);
-    // The CS-2 placeholder was replaced by the real CS-8 "Discussion du projet" panel.
-    await expect(page.getByText('Discussion du projet')).toBeVisible();
+    await tabs(page).getByRole('link', { name: 'Groupe', exact: true }).click();
+    await expect(page).toHaveURL(/\?tab=groupe/);
+    await expect(page.getByRole('heading', { name: 'Qui fait quoi' })).toBeVisible();
 
-    await page.getByRole('tab', { name: 'Soutien' }).click();
-    await expect(page).toHaveURL(/\?tab=soutien/);
-    await expect(page.getByText('Le panneau de soutien arrive bientôt.')).toBeVisible();
+    await tabs(page).getByRole('link', { name: 'Relais', exact: true }).click();
+    await expect(page).toHaveURL(/\?tab=relais/);
+    await expect(tabs(page).getByRole('link', { name: 'Relais', exact: true })).toHaveAttribute('aria-current', 'page');
 
-    await page.getByRole('tab', { name: 'Tableau' }).click();
+    await tabs(page).getByRole('link', { name: 'Scénario du chapitre', exact: true }).click();
+    await expect(page).toHaveURL(/\?tab=scenario/);
+    await expect(page.getByRole('group', { name: 'Document' })).toBeVisible({ timeout: 10_000 });
+
+    await tabs(page).getByRole('link', { name: 'Planches', exact: true }).click();
     await expect(page).not.toHaveURL(/\?tab=/);
+    await expect(strip(page)).toBeVisible();
   });
 });
 
@@ -254,18 +243,16 @@ test.describe('CS-2 Espace projet — authorization (non-member)', () => {
     await expect(page.getByRole('link', { name: '‹ Projets' })).toBeVisible();
   });
 
-  test('CS2-E7b: non-member on a public project → read-only workspace (no header actions, no add-card, INFOS read-only)', async ({ page }) => {
+  test('CS2-E7b: non-member on a public project → read-only Studio (no chapter or planche creation, INFOS read-only)', async ({ page }) => {
     await login(page, STRANGER_EMAIL);
     await page.goto(`/projet/${publicSlug}`);
 
-    await expect(page.getByRole('tablist', { name: 'Sections du projet' })).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByRole('button', { name: 'Gérer le groupe' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Éditeur' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Réorganiser & Publier' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '＋ Ajouter une carte' })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Ajouter un chapitre' })).toHaveCount(0);
+    await expect(tabs(page)).toBeVisible({ timeout: 10_000 });
+    await expect(strip(page)).toBeVisible();
+    await expect(page.getByRole('button', { name: '＋ Nouveau chapitre' })).toHaveCount(0);
+    await expect(strip(page).getByRole('button', { name: '＋', exact: true })).toHaveCount(0);
 
-    await page.getByRole('link', { name: 'Infos' }).click();
+    await tabs(page).getByRole('link', { name: 'Infos', exact: true }).click();
     await expect(page.getByLabel('Titre', { exact: true })).toHaveAttribute('readonly', '');
     // 5C read-only: the hatched cover frame stays, but « Changer » (and its hidden file input),
     // « Enregistrer » and « ＋ ajouter » are absent for a non-member.
@@ -283,11 +270,7 @@ test.describe('CS-2 Espace projet — responsive sweep (375/768/1280)', () => {
     const page = await browser.newPage();
     await login(page, OWNER_EMAIL);
     slug = await createProject(page, `E2E CS2 Responsive ${Date.now()}`);
-    // Seed one card so the board has content to lay out.
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await ensureChapter(page);
-  await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    await seedPlanche(page, slug); // content for the chemin de fer to lay out
     await page.close();
   });
 
@@ -296,16 +279,16 @@ test.describe('CS-2 Espace projet — responsive sweep (375/768/1280)', () => {
     { width: 768, label: '768px' },
     { width: 1280, label: '1280px' },
   ]) {
-    test(`${label} — TABLEAU + INFOS: no page-level horizontal overflow; board scrolls internally`, async ({ page }) => {
+    test(`${label} — PLANCHES + INFOS: no page-level horizontal overflow`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       await login(page, OWNER_EMAIL);
 
       await page.goto(`/projet/${slug}`);
-      await expect(page.getByRole('tablist', { name: 'Sections du projet' })).toBeVisible({ timeout: 10_000 });
+      await expect(plancheLink(page, '01')).toBeVisible({ timeout: 10_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `test-results/cs2-tableau-${width}.png`, fullPage: true });
 
-      await page.getByRole('link', { name: 'Infos' }).click();
+      await tabs(page).getByRole('link', { name: 'Infos', exact: true }).click();
       await expect(page.getByLabel('Titre', { exact: true })).toBeVisible();
       expect(await noHorizontalOverflow(page)).toBe(true);
       await page.screenshot({ path: `test-results/cs2-infos-${width}.png`, fullPage: true });

@@ -13,6 +13,7 @@ export const QUEUE_NAMES = [
   'calls',           // MC-4: auto-close an "Appels à projets" call at its deadline
   'analytics',       // DR-13: nightly trending recompute; F-23/AD-7 hang off the same cron
   'maintenance',     // F-25: nightly retention sweeps
+  'project-jobs',    // CS-9 5F exports + CS-12 « Dupliquer »: built off the request path
 ] as const;
 export type QueueName = (typeof QUEUE_NAMES)[number];
 
@@ -36,8 +37,17 @@ export interface NotificationsFanoutJob {
   type: NotifType;
   refId?: string | null;
   sourceUserId?: string | null;
+  /** Per-notification copy override. */
+  message?: string | null;
   /** Caller-supplied idempotency key (also passed as EnqueueOptions.idempotencyKey). */
   idempotencyKey?: string;
+}
+
+/** PE-6: one job per published contest result; the worker expands it into per-entrant notifications. */
+export interface ContestResultsFanoutJob {
+  contestId: string;
+  /** The sweep window that queued it: part of the job ids, so a failed earlier attempt cannot block a re-queue. */
+  bucket?: number;
 }
 
 // ── F-16: Email job (catalog grown from F-11/F-12) ───────────────────────────
@@ -52,6 +62,11 @@ export type EmailTemplate = EmailTemplateKey;
 /** Payload for the `email` queue. Rendered + delivered by EmailProcessor. */
 export interface EmailJob {
   to: string;
+  /**
+   * F-16: the account it is addressed to (always set for an opt-out e-mail). The processor reads THIS account again
+   * at send time: its current address, its state, its preferences, its unsubscribe token.
+   */
+  accountId?: string;
   template: EmailTemplateKey;
   /** Template params (stringy wire payload; EmailService.send() takes typed data). */
   params: Record<string, string>;
@@ -66,6 +81,11 @@ export interface DataExportJob {
 
 export interface AccountErasureJob {
   accountId: string;
+}
+
+/** MR-1: payload for the `stripe-events` queue. The raw event lives in PaymentEvent (the job only names it). */
+export interface StripeEventJob {
+  eventId: string;
 }
 
 export interface QueueHealthCounts {

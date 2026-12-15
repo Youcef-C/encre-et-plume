@@ -12,6 +12,9 @@ import {
 } from '@encre-et-plume/shared';
 import { requestUpload, finalizeMedia, getMedia } from './api';
 
+/** CS-19 — what a version saved without « Fusion » says: it landed as a proposal, the head did not move. */
+export const PROPOSED_NOTICE = 'Version proposée : en attente de validation';
+
 const ALLOWED = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXTS = new Set<string>(DRAWING_SOURCE_EXTENSIONS);
 const MAX_MB = Math.round(MAX_UPLOAD_BYTES / 1_048_576);

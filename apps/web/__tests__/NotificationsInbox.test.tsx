@@ -243,7 +243,7 @@ describe('NotificationsInbox', () => {
 
   it('row menu hides « Ne plus recevoir ce type » for a type with no preference toggle', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.getNotifications).mockResolvedValue([{ ...unreadItem, id: 'n3', type: 'invitation' }]);
+    vi.mocked(api.getNotifications).mockResolvedValue([{ ...unreadItem, id: 'n3', type: 'comment' }]);
     renderInbox();
     await user.click(await screen.findByRole('button', { name: 'Actions de la notification' }));
     expect(screen.queryByRole('menuitem', { name: 'Ne plus recevoir ce type' })).not.toBeInTheDocument();

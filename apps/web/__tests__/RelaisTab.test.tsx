@@ -121,7 +121,7 @@ describe('RelaisTab (2C « Qui a la main »)', () => {
     const r1 = screen.getByRole('row', { name: 'Planche 01' });
     await user.click(within(r1).getByRole('button', { name: 'Passer' }));
     const menu = screen.getByRole('menu', { name: 'Passer la main, Pl. 01' });
-    expect(within(menu).getByText('Scénaristes')).toBeInTheDocument();
+    expect(within(menu).getByText('Scénario')).toBeInTheDocument();
     expect(within(menu).getByText('Dessin')).toBeInTheDocument();
     await user.click(within(menu).getByRole('menuitem', { name: /Théo Lambert/ }));
     expect(api.updatePage).toHaveBeenCalledWith('a', { assigneeIds: ['theo'] });

@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { ReactionsService } from './reactions.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /**
  * Interactive $transaction mock (mirrors account-erasure.processor.spec.ts's tx pattern):
@@ -11,6 +12,7 @@ import { RedisService } from '../redis/redis.service';
 function makeModel(overrides: Record<string, jest.Mock> = {}) {
   return {
     findUnique: jest.fn().mockResolvedValue(null),
+    findFirst: jest.fn().mockResolvedValue(null),
     findMany: jest.fn().mockResolvedValue([]),
     create: jest.fn().mockResolvedValue({}),
     createMany: jest.fn().mockResolvedValue({ count: 1 }), // default: a fresh (non-duplicate) insert
@@ -98,19 +100,19 @@ describe('ReactionsService', () => {
 
   describe('toggle — work', () => {
     it('POST like work creates a Favorite and increments Work.likeCount', async () => {
-      tx.work.findUnique.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
+      tx.work.findFirst.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
       tx.work.update.mockResolvedValue({ likeCount: 11 });
 
       const result = await service.toggle('acc-1', 'like', true, { targetType: 'work', targetId: 'lames-de-brume' });
 
-      expect(tx.work.findUnique).toHaveBeenCalledWith({ where: { slug: 'lames-de-brume' }, select: { id: true, likeCount: true, favoriteCount: true } });
+      expect(tx.work.findFirst).toHaveBeenCalledWith({ where: { slug: 'lames-de-brume', ...PUBLIC_CONTENT }, select: { id: true, likeCount: true, favoriteCount: true } });
       expect(tx.favorite.create).toHaveBeenCalledWith({ data: { accountId: 'acc-1', workId: 'work-1' } });
       expect(tx.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { likeCount: { increment: 1 } }, select: { likeCount: true } });
       expect(result).toEqual({ active: true, count: 11 });
     });
 
     it('POST like work when a Favorite already exists (P2002) is a no-op returning current count', async () => {
-      tx.work.findUnique.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
+      tx.work.findFirst.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
       tx.favorite.create.mockRejectedValue(uniqueViolation());
 
       const result = await service.toggle('acc-1', 'like', true, { targetType: 'work', targetId: 'lames-de-brume' });
@@ -120,7 +122,7 @@ describe('ReactionsService', () => {
     });
 
     it('DELETE like work deletes the Favorite and decrements likeCount', async () => {
-      tx.work.findUnique.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
+      tx.work.findFirst.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
       tx.favorite.deleteMany.mockResolvedValue({ count: 1 });
       tx.work.update.mockResolvedValue({ likeCount: 9 });
 
@@ -132,7 +134,7 @@ describe('ReactionsService', () => {
     });
 
     it('DELETE like work when absent (deleteMany count 0) is a no-op returning current count', async () => {
-      tx.work.findUnique.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
+      tx.work.findFirst.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
       tx.favorite.deleteMany.mockResolvedValue({ count: 0 });
 
       const result = await service.toggle('acc-1', 'like', false, { targetType: 'work', targetId: 'lames-de-brume' });
@@ -142,7 +144,7 @@ describe('ReactionsService', () => {
     });
 
     it('POST save work creates a WatchlistItem and increments Work.favoriteCount', async () => {
-      tx.work.findUnique.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
+      tx.work.findFirst.mockResolvedValue({ id: 'work-1', likeCount: 10, favoriteCount: 2 });
       tx.work.update.mockResolvedValue({ favoriteCount: 3 });
 
       const result = await service.toggle('acc-1', 'save', true, { targetType: 'work', targetId: 'lames-de-brume' });
@@ -153,7 +155,7 @@ describe('ReactionsService', () => {
     });
 
     it('throws NotFoundException when the work slug does not resolve', async () => {
-      tx.work.findUnique.mockResolvedValue(null);
+      tx.work.findFirst.mockResolvedValue(null);
 
       await expect(
         service.toggle('acc-1', 'like', true, { targetType: 'work', targetId: 'introuvable' }),
@@ -163,12 +165,13 @@ describe('ReactionsService', () => {
 
   describe('toggle — chapter', () => {
     it('POST like chapter creates a Reaction and bumps Chapter.likeCount', async () => {
-      tx.chapter.findUnique.mockResolvedValue({ id: 'ch-1', likeCount: 5 });
+      tx.chapter.findFirst.mockResolvedValue({ id: 'ch-1', likeCount: 5 });
       tx.chapter.update.mockResolvedValue({ likeCount: 6 });
 
       const result = await service.toggle('acc-1', 'like', true, { targetType: 'chapter', targetId: 'ch-1' });
 
-      expect(tx.chapter.findUnique).toHaveBeenCalledWith({ where: { id: 'ch-1' }, select: { id: true, likeCount: true } });
+      // Only an online chapter (published and due) of a public work takes a reaction (PUB-1: an unpublished one is gone).
+      expect(tx.chapter.findFirst).toHaveBeenCalledWith({ where: { id: 'ch-1', status: 'published', publishAt: { lte: expect.any(Date) }, work: PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
       expect(tx.reaction.createMany).toHaveBeenCalledWith({
         data: [{ accountId: 'acc-1', targetType: 'chapter', targetId: 'ch-1', kind: 'like' }],
         skipDuplicates: true,
@@ -178,7 +181,7 @@ describe('ReactionsService', () => {
     });
 
     it('DELETE like chapter decrements Chapter.likeCount', async () => {
-      tx.chapter.findUnique.mockResolvedValue({ id: 'ch-1', likeCount: 5 });
+      tx.chapter.findFirst.mockResolvedValue({ id: 'ch-1', likeCount: 5 });
       tx.reaction.deleteMany.mockResolvedValue({ count: 1 });
       tx.chapter.update.mockResolvedValue({ likeCount: 4 });
 
@@ -189,7 +192,7 @@ describe('ReactionsService', () => {
     });
 
     it('throws NotFoundException when the chapter id does not resolve', async () => {
-      tx.chapter.findUnique.mockResolvedValue(null);
+      tx.chapter.findFirst.mockResolvedValue(null);
 
       await expect(
         service.toggle('acc-1', 'like', true, { targetType: 'chapter', targetId: 'nope' }),
@@ -199,7 +202,7 @@ describe('ReactionsService', () => {
 
   describe('toggle — illustration', () => {
     it('POST like illustration creates a Reaction and bumps Illustration.likeCount', async () => {
-      tx.illustration.findUnique.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
+      tx.illustration.findFirst.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
       tx.illustration.update.mockResolvedValue({ likeCount: 101 });
 
       const result = await service.toggle('acc-1', 'like', true, { targetType: 'illustration', targetId: 'illus-1' });
@@ -208,8 +211,13 @@ describe('ReactionsService', () => {
       expect(result).toEqual({ active: true, count: 101 });
     });
 
+    it('AD-4: a revoked or unpublished illustration takes no reaction', async () => {
+      await expect(service.toggle('acc-1', 'like', true, { targetType: 'illustration', targetId: 'illus-1' })).rejects.toBeInstanceOf(NotFoundException);
+      expect(tx.illustration.findFirst).toHaveBeenCalledWith({ where: { id: 'illus-1', ...PUBLIC_CONTENT }, select: { id: true, likeCount: true } });
+    });
+
     it('POST save illustration creates a Reaction with no counter column, count = reaction.count(save)', async () => {
-      tx.illustration.findUnique.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
+      tx.illustration.findFirst.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
       tx.reaction.count.mockResolvedValue(1);
 
       const result = await service.toggle('acc-1', 'save', true, { targetType: 'illustration', targetId: 'illus-1' });
@@ -224,7 +232,7 @@ describe('ReactionsService', () => {
     });
 
     it('DELETE save illustration when absent is a no-op returning the current reaction count', async () => {
-      tx.illustration.findUnique.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
+      tx.illustration.findFirst.mockResolvedValue({ id: 'illus-1', likeCount: 100 });
       tx.reaction.deleteMany.mockResolvedValue({ count: 0 });
       tx.reaction.count.mockResolvedValue(0);
 
@@ -234,7 +242,7 @@ describe('ReactionsService', () => {
     });
 
     it('throws NotFoundException when the illustration id does not resolve', async () => {
-      tx.illustration.findUnique.mockResolvedValue(null);
+      tx.illustration.findFirst.mockResolvedValue(null);
 
       await expect(
         service.toggle('acc-1', 'like', true, { targetType: 'illustration', targetId: 'nope' }),
@@ -253,7 +261,7 @@ describe('ReactionsService', () => {
   describe('toggle — idempotent double-POST under REAL aborted-transaction semantics (B1 regression)', () => {
     it('POST save illustration when already active is a no-op returning current count (not a 500)', async () => {
       const abortableTx = makeAbortableTx({
-        illustration: { findUnique: async () => ({ id: 'illus-1', likeCount: 100 }) },
+        illustration: { findFirst: async () => ({ id: 'illus-1', likeCount: 100 }) },
         reaction: {
           // createMany({skipDuplicates:true}) never throws P2002 — insertedCount:0 IS the signal
           // that the row already existed (simulates the second of two concurrent/repeat POSTs).
@@ -270,7 +278,7 @@ describe('ReactionsService', () => {
 
     it('POST like chapter when already active is a no-op returning current count (pre-read, no post-write query)', async () => {
       const abortableTx = makeAbortableTx({
-        chapter: { findUnique: async () => ({ id: 'ch-1', likeCount: 5 }) },
+        chapter: { findFirst: async () => ({ id: 'ch-1', likeCount: 5 }) },
         reaction: {
           createMany: async () => ({ count: 0 }),
           // Must NOT be called: the `like` (hasCounter) branch returns the pre-read entity.likeCount.
@@ -288,7 +296,7 @@ describe('ReactionsService', () => {
 
     it('POST save illustration for a genuinely NEW row still increments correctly (createMany count:1 path)', async () => {
       const abortableTx = makeAbortableTx({
-        illustration: { findUnique: async () => ({ id: 'illus-1', likeCount: 100 }) },
+        illustration: { findFirst: async () => ({ id: 'illus-1', likeCount: 100 }) },
         reaction: {
           createMany: async () => ({ count: 1 }),
           count: async () => 1,

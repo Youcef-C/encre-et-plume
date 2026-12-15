@@ -375,6 +375,38 @@ export default function Atelier({ pageId }: { pageId: string }) {
       setBusy(null);
     }
   };
+  // Studio 1D « Répondre »: the reply joins the card's thread; a refusal stays on the card, text kept.
+  const reply = async (c: CorrectionDto, text: string): Promise<boolean> => {
+    setBusy({ id: c.id });
+    setRowError(null);
+    try {
+      const r = await api.replyToCorrection(c.id, { text });
+      setAll((list) =>
+        list.map((x) => (x.id === c.id ? { ...x, replies: [...(x.replies ?? []), r], replyCount: (x.replyCount ?? x.replies?.length ?? 0) + 1 } : x)),
+      );
+      return true;
+    } catch (e) {
+      setRowError({ id: c.id, message: errMessage(e, 'Réponse refusée.') });
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+  // « Voir les réponses précédentes »: the page before the oldest reply shown goes in front of the thread.
+  const olderReplies = async (c: CorrectionDto) => {
+    const oldest = c.replies?.[0];
+    if (!oldest) return;
+    setBusy({ id: c.id });
+    setRowError(null);
+    try {
+      const { items } = await api.listCorrectionReplies(c.id, oldest.id);
+      setAll((list) => list.map((x) => (x.id === c.id ? { ...x, replies: [...items, ...(x.replies ?? [])] } : x)));
+    } catch (e) {
+      setRowError({ id: c.id, message: errMessage(e, 'Les réponses précédentes n’ont pas pu être lues.') });
+    } finally {
+      setBusy(null);
+    }
+  };
   const verify = async (c: CorrectionDto) => {
     setBusy({ id: c.id });
     setRowError(null);
@@ -563,6 +595,8 @@ export default function Atelier({ pageId }: { pageId: string }) {
         setAssignMenu({ at: { x: r.left, y: r.bottom + 4 }, c });
       }}
       onDelete={() => setConfirmDel({ kind: 'correction', id: c.id })}
+      onReply={(text) => reply(c, text)}
+      onOlderReplies={() => void olderReplies(c)}
     />
   );
   const renderComment = (n: CommentNote) => (
@@ -843,7 +877,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
                           {fileLabel(f)} v{v.version}
                         </b>
                         <span className="ep-atelier-version-meta">
-                          <Parts items={[firstName(v.authorName), relativeTime(v.createdAt), shown && <b style={{ color: 'var(--red-text)' }}>affichée</b>]} />
+                          <Parts items={[firstName(v.authorName), relativeTime(v.createdAt), v.status === 'proposee' && 'en attente de fusion', shown && <b style={{ color: 'var(--red-text)' }}>affichée</b>]} />
                         </span>
                       </span>
                       {shown ? (
@@ -945,7 +979,7 @@ export default function Atelier({ pageId }: { pageId: string }) {
                         >
                           <span style={{ paddingLeft: 14, fontSize: 12 }}>v{v.version}</span>
                           <span style={{ fontSize: 10, color: 'var(--muted2)', fontWeight: 400 }}>
-                            <Parts items={[files.length > 1 && f.filename, firstName(v.authorName), relativeTime(v.createdAt)]} />
+                            <Parts items={[files.length > 1 && f.filename, firstName(v.authorName), relativeTime(v.createdAt), v.status === 'proposee' && 'en attente de fusion']} />
                           </span>
                         </MenuRow>
                       );
@@ -1070,6 +1104,8 @@ export default function Atelier({ pageId }: { pageId: string }) {
       {versionModal && (
         <AssetVersionsModal
           slug={slug}
+          canManage={workspace.viewer.canManage}
+          canMerge={workspace.viewer.canMerge ?? false}
           asset={versionModal}
           onClose={() => setVersionModal(null)}
           onUpdated={() => {

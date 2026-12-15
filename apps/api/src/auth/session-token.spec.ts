@@ -18,6 +18,13 @@ describe('verifySessionToken (shared by SessionGuard + MC-9 WS gateway)', () => 
     expect(jwt.verify).toHaveBeenCalledWith('good', { algorithms: ['HS256'] });
   });
 
+  it('returns null for a banned account whatever the token age (AD-6)', async () => {
+    const { jwt, redis, run } = build();
+    jwt.verify.mockReturnValue({ sub: 'acc-1', jti: 'tok-1', iat: 1000, ims: 9e12, exp: 999999999 });
+    redis.getOrThrow.mockImplementation((key: string) => Promise.resolve(key === 'banned:acc-1' ? '1' : null));
+    await expect(run('good')).resolves.toBeNull();
+  });
+
   it('returns null when the JWT is invalid/expired', async () => {
     const { jwt, run } = build();
     jwt.verify.mockImplementation(() => {

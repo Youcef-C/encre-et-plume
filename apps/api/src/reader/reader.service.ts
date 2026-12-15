@@ -1,12 +1,14 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import type { ChapterPagesResponse, ReaderPageDto } from '@encre-et-plume/shared';
 import { isWork18Plus } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { RedisService } from '../redis/redis.service';
 import { AnalyticsService } from '../analytics/analytics.service';
+import { assertChapterUnlocked } from './chapter-access';
 import { chapterTotalPages } from './chapter-pagination';
 import { S3StorageService } from '../media/s3-storage.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** F-23 B10: one read per visitor per chapter per 30 minutes. */
 const READ_DEDUPE_S = 1800;
@@ -38,7 +40,7 @@ export class ReaderService {
     accountId?: string,
     client?: { ip?: string; userAgent?: string; identityDegraded?: boolean },
   ): Promise<ChapterPagesResponse> {
-    const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+    const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
     if (!work) throw new NotFoundException('Chapitre introuvable');
 
     const chapter = await this.prisma.chapter.findFirst({
@@ -51,10 +53,8 @@ export class ReaderService {
       await this.ageGate.assertMayView18Plus(accountId, client?.identityDegraded);
     }
 
-    // B7: premium chapters are locked for everyone until an access/subscription system exists.
-    if (chapter.premium) {
-      throw new ForbiddenException({ statusCode: 403, message: 'Chapitre verrouillé', reason: 'premium' });
-    }
+    // MR-1: one premium decision (reader + comments): an active supporter of the work reads it.
+    await assertChapterUnlocked(this.prisma, chapter, accountId);
 
     // B8 side effect: bump the denormalized read counter once per accessible open (FE fetches
     // pages once per chapter open, paginates client-side — one bump per open, not per page).

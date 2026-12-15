@@ -1,9 +1,12 @@
 import { Injectable } from '@nestjs/common';
-import type { CollectionItemDto, FundingGoalDto, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
-import { WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
+import type { CollectionItemDto, ContentModeration, PlancheDto, WorkChaptersResponse, WorkCreatorDto, WorkDetail, WorkReviewDto } from '@encre-et-plume/shared';
+import { REVIEWS_PAGE_SIZE, WORK_CHAPTER_PAGE_SIZE, WORK_FORMAT_ILLUSTRATIONS, galleryCategoryLabel, hasPlus18Genre } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { workMeta } from './work-meta';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT, mayViewHidden, revokeNotices } from '../moderation/visibility';
+import { currentMonthlyCents, goalDto } from '../payments/goals';
+import { mayReadPremium } from '../reader/chapter-access';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL, mirrors HomeService/CatalogService's cached().
 
@@ -21,22 +24,31 @@ export class WorksService {
 
   async getWork(slug: string): Promise<WorkDetail | null> {
     return this.cached(`work:${slug}`, async () => {
+      // AD-4: not PUBLIC_CONTENT on purpose: a revoked work keeps reaching its creators and the staff (with the
+      // notice); the controller answers the public 404 through mayViewHidden. The payload is viewer-agnostic.
+      // `moderation` is set iff the STORED status is hidden (revokeNotices gives every hidden id a notice).
       const work = await this.prisma.work.findFirst({
         where: { slug, publishedAt: { not: null } },
         include: {
           creators: { orderBy: { order: 'asc' }, include: { account: { include: { profile: true } } } },
           fundingGoals: { orderBy: { order: 'asc' } },
-          reviews: { orderBy: { createdAt: 'desc' } },
+          // PUB-3: first page only (ReviewsService pages the rest); a deleted review or an erased author is never served.
+          reviews: {
+            where: { status: { in: ['visible', 'hidden'] }, OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+            orderBy: { id: 'desc' },
+            take: REVIEWS_PAGE_SIZE,
+          },
           // DR-12: ordered member illustrations — mapped only for Illustration(s) (collection) works.
           // BE-9: the œuvre page is public — exclude private (unpublished) members.
           collectionItems: {
-            where: { illustration: { publishedAt: { not: null } } },
+            where: { illustration: PUBLIC_CONTENT },
             orderBy: { order: 'asc' },
             include: { illustration: true },
           },
           // DR-12: a collection work's meta line counts its MEMBERS, not chapters — and it counts
           // every member, not just the publicly visible ones the grid above filters to.
           _count: { select: { collectionItems: true } },
+          project: { select: { collabOpen: true, deletedAt: true, archivedAt: true } }, // MC-3 Mode B
         },
       });
       if (!work) return null;
@@ -45,13 +57,21 @@ export class WorksService {
         where: { workId: work.id, status: 'published', publishAt: { lte: new Date() } },
       });
 
-      return mapWorkDetail(work, chapterCount);
+      const stats = await this.prisma.review.aggregate({
+        where: { workId: work.id, status: 'visible', OR: [{ authorId: null }, { author: { deletedAt: null } }] },
+        _avg: { storyRating: true, artRating: true },
+        _count: { _all: true },
+      });
+      const moderation = work.moderationStatus === 'hidden' ? ((await revokeNotices(this.prisma, 'work', [work.id])).get(work.id) ?? null) : null;
+      // MR-2: the goals' progress is the project's live monthly support, not a stored figure.
+      const monthly = work.fundingGoals.length ? await currentMonthlyCents(this.prisma, 'project', work.id) : 0;
+      return mapWorkDetail(work, chapterCount, stats, monthly, moderation);
     });
   }
 
   async getChapters(slug: string, page: number): Promise<WorkChaptersResponse | null> {
     return this.cached(`work:${slug}:chapters:${page}`, async () => {
-      const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+      const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
       if (!work) return null;
 
       const where = { workId: work.id, status: 'published' as const, publishAt: { lte: new Date() } };
@@ -82,7 +102,7 @@ export class WorksService {
 
   async getPlanches(slug: string): Promise<PlancheDto[] | null> {
     return this.cached(`work:${slug}:planches`, async () => {
-      const work = await this.prisma.work.findFirst({ where: { slug, publishedAt: { not: null } } });
+      const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT } });
       if (!work) return null;
 
       // DR-4: chapterId:null excludes reader pages (Planche rows scoped to a Chapter) — this
@@ -92,13 +112,24 @@ export class WorksService {
     });
   }
 
+  /** MR-1: may this viewer read the work's premium chapters (the chapter-access decision)? Never cached. */
+  async isSupporter(accountId: string, slug: string): Promise<boolean> {
+    const work = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT }, select: { id: true } });
+    return !!work && mayReadPremium(this.prisma, work.id, accountId);
+  }
+
   /** H2: lightweight lookup so the controller can gate 18+ content on public listing routes. */
   async getAudienceRating(slug: string): Promise<string | null> {
     const work = await this.prisma.work.findFirst({
-      where: { slug, publishedAt: { not: null } },
+      where: { slug, ...PUBLIC_CONTENT },
       select: { audienceRating: true },
     });
     return work?.audienceRating ?? null;
+  }
+
+  /** AD-4: a revoked work reaches its current creators and the staff only. */
+  mayViewHidden(viewerId: string | undefined, workId: string): Promise<boolean> {
+    return mayViewHidden(this.prisma, viewerId, 'work', workId);
   }
 
   /** Fail-open Redis cache: any read/write error falls through to `fn` — never errors the request. */
@@ -115,6 +146,7 @@ interface CreatorRow {
   id: string;
   role: string;
   order: number;
+  retiredAt?: Date | null;
   account: {
     id: string;
     displayName: string;
@@ -127,7 +159,7 @@ interface CreatorRow {
 interface FundingGoalRow {
   id: string;
   title: string;
-  currentCents: number;
+  description: string;
   targetCents: number;
   order: number;
 }
@@ -139,8 +171,13 @@ interface ReviewRow {
   storyRating: number;
   artRating: number;
   text: string;
-  hidden: boolean;
+  status: string;
   createdAt: Date;
+}
+
+interface ReviewStats {
+  _avg: { storyRating: number | null; artRating: number | null };
+  _count: { _all: number };
 }
 
 interface WorkRow {
@@ -153,6 +190,7 @@ interface WorkRow {
   complete: boolean;
   audienceRating: string;
   publishedAt: Date | null;
+  moderationStatus: string;
   synopsis: string | null;
   themes: string[];
   hashtags: string[];
@@ -165,6 +203,7 @@ interface WorkRow {
   reviews: ReviewRow[];
   collectionItems?: CollectionItemRow[];
   _count?: { collectionItems: number };
+  project?: { collabOpen: boolean; deletedAt: Date | null; archivedAt: Date | null } | null;
 }
 
 interface CollectionItemRow {
@@ -183,11 +222,14 @@ interface ChapterRow {
   _count: { pages: number };
 }
 
-function mapWorkDetail(work: WorkRow, chapterCount: number): WorkDetail {
-  const team = work.creators.map(mapCreator);
-  const fundingGoals = work.fundingGoals.map(mapFundingGoal);
+function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, monthlyCents: number, moderation: ContentModeration | null): WorkDetail {
+  // CS-11: the credit block is per contribution: a former co-author keeps theirs, after the current team.
+  const team = [...work.creators.filter((c) => !c.retiredAt), ...work.creators.filter((c) => c.retiredAt)].map(mapCreator);
+  const fundingGoals = work.fundingGoals.map((g) => goalDto(g, monthlyCents));
   const reviews = work.reviews.map(mapReview);
-  const { ratingAvg, ratingStoryAvg, ratingArtAvg } = aggregateRatings(work.reviews);
+  const ratingStoryAvg = stats._avg.storyRating ?? 0;
+  const ratingArtAvg = stats._avg.artRating ?? 0;
+  const ratingAvg = (ratingStoryAvg + ratingArtAvg) / 2;
 
   return {
     id: work.id,
@@ -212,14 +254,17 @@ function mapWorkDetail(work: WorkRow, chapterCount: number): WorkDetail {
     ratingAvg,
     ratingStoryAvg,
     ratingArtAvg,
-    reviewCount: work.reviews.length,
+    reviewCount: stats._count._all,
     chapterCount,
     team,
+    // MC-3 Mode B: « Rejoindre ce projet » is offered while the live project takes requests (CS-2 toggle).
+    collabOpen: !!work.project && work.project.collabOpen && !work.project.deletedAt && !work.project.archivedAt,
     fundingGoals,
     reviews,
     // DR-12: member grid for a collection; null for every other format.
     // ponytail: unpaginated member grid, bounded by one artist's uploads; paginate past ~100.
     collectionItems: work.format === WORK_FORMAT_ILLUSTRATIONS ? (work.collectionItems ?? []).map(mapCollectionItem) : null,
+    moderation,
   };
 }
 
@@ -244,12 +289,8 @@ function mapCreator(c: CreatorRow): WorkCreatorDto {
     role: c.role,
     city: c.account.profile?.city ?? null,
     avatar: c.account.avatar,
+    ...(c.retiredAt ? { former: true } : {}),
   };
-}
-
-function mapFundingGoal(g: FundingGoalRow): FundingGoalDto {
-  const pct = g.targetCents > 0 ? Math.min(100, Math.round((g.currentCents / g.targetCents) * 100)) : 0;
-  return { id: g.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, pct };
 }
 
 function mapReview(r: ReviewRow): WorkReviewDto {
@@ -259,25 +300,14 @@ function mapReview(r: ReviewRow): WorkReviewDto {
     authorName: r.authorName,
     storyRating: r.storyRating,
     artRating: r.artRating,
-    text: r.hidden ? '' : r.text,
-    hidden: r.hidden,
-  };
-}
-
-function mean(values: number[]): number {
-  return values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
-}
-
-function aggregateRatings(reviews: ReviewRow[]): { ratingAvg: number; ratingStoryAvg: number; ratingArtAvg: number } {
-  return {
-    ratingAvg: mean(reviews.map((r) => (r.storyRating + r.artRating) / 2)),
-    ratingStoryAvg: mean(reviews.map((r) => r.storyRating)),
-    ratingArtAvg: mean(reviews.map((r) => r.artRating)),
+    text: r.status === 'hidden' ? '' : r.text,
+    hidden: r.status === 'hidden',
   };
 }
 
 function mapChapter(c: ChapterRow) {
-  // DR-4: no access system yet — premium ⇒ locked for every viewer.
+  // Viewer-agnostic (this payload is cached): premium ⇒ locked. The controller unlocks it per viewer
+  // for an active supporter (MR-1).
   return {
     id: c.id,
     number: c.number,

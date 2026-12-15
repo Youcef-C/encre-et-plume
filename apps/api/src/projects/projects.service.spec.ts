@@ -1,11 +1,12 @@
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ProjectsService, toProjectSummary } from './projects.service';
+import { ProjectsService, isMemberOf, toProjectSummary } from './projects.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CollectionsService } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
 import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
+import { AssetsService } from './assets.service';
 import type { CreateProjectRequest } from '@encre-et-plume/shared';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
 
@@ -105,7 +106,7 @@ describe('ProjectsService', () => {
   it('legacy: no-arg call returns the caller\'s projects as bare summaries, no collections/summary', async () => {
     const res = await service.getMine('acc-me');
     expect(prisma.project.findMany).toHaveBeenCalledWith({
-      where: { ownerId: 'acc-me', archivedAt: null },
+      where: { ownerId: 'acc-me', archivedAt: null, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     expect(collections.getMine).not.toHaveBeenCalled();
@@ -211,16 +212,21 @@ describe('ProjectsService', () => {
     expect(res.items[0].kind).toBe('collection');
   });
 
-  it('q matches an uncollected illustration\'s title', async () => {
+  // CS-12: the title search is the database's job (see « search and filters run in the queries »): the
+  // rows the queries return are listed as they come.
+  it('q matches an uncollected illustration\'s title (case-insensitive, in the query)', async () => {
     const illu = [{ id: 'i1', title: 'Carnet secret', image: null, createdAt: new Date('2024-05-01') }];
-    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], [], illu);
+    build([], [], illu);
     const res = await service.getMine('acc-me', q({ q: 'carnet' }));
+    expect(prisma.illustration.findMany.mock.calls[0][0].where).toEqual({ artistId: 'acc-me', collections: { none: {} }, title: { contains: 'carnet', mode: 'insensitive' } });
     expect(res.items.map((i) => i.id)).toEqual(['i1']);
   });
 
-  it('q filters both kinds by title, case-insensitive', async () => {
-    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], [{ id: 'c1', slug: 's', title: 'Carnet', cover: null, count: 3 }]);
+  it('q filters both kinds by title, case-insensitive, in their queries', async () => {
+    build([PROJECT({ id: 'p1', title: 'Lames de Brume' })], []);
     const res = await service.getMine('acc-me', q({ q: 'brume' }));
+    expect(prisma.project.findMany.mock.calls[0][0].where.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+    expect(collections.getMine).toHaveBeenCalledWith('acc-me', 'brume');
     expect(res.items.map((i) => i.id)).toEqual(['p1']);
     expect(res.total).toBe(1);
   });
@@ -336,12 +342,49 @@ describe('ProjectsService', () => {
     await service.getMine('acc-me', q());
     expect(prisma.project.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { archivedAt: null, OR: [{ ownerId: 'acc-me' }, { work: { creators: { some: { accountId: 'acc-me', retiredAt: null } } } }] },
+        where: { deletedAt: null, archivedAt: null, OR: [{ ownerId: 'acc-me' }, { work: { creators: { some: { accountId: 'acc-me', retiredAt: null } } } }] },
       }),
     );
   });
 
+  it('CS-16: isMemberOf grants nothing on a soft-deleted project, not even to its owner', () => {
+    const project = { ownerId: 'acc-me', work: { creators: [{ accountId: 'acc-yuki' }] } };
+    expect(isMemberOf(project, 'acc-me')).toBe(true);
+    expect(isMemberOf({ ...project, deletedAt: new Date() }, 'acc-me')).toBe(false);
+    expect(isMemberOf({ ...project, deletedAt: new Date() }, 'acc-yuki')).toBe(false);
+  });
+
+  it('CS-16: the « supprimés » list is the projects the caller can restore (owner, leader, co-leader), with their purge date', async () => {
+    const at = new Date('2026-12-01T00:00:00Z');
+    build([PROJECT({ deletedAt: at })], []);
+    const res = await service.getMine('acc-me', q({ deleted: true }));
+    const where = prisma.project.findMany.mock.calls[0][0].where;
+    expect(where.deletedAt).toEqual({ not: null });
+    expect(where.OR[1].work.creators.some.groupRole).toEqual({ in: ['leader', 'coleader'] });
+    expect(res.items[0]).toMatchObject({ deletedAt: at.toISOString(), purgeAt: '2026-12-31T00:00:00.000Z' });
+  });
+
   // ── Studio 3A « Ce que tu produis » ─────────────────────────────────────────
+  describe('CS-12 search and filters run in the queries', () => {
+    it('the title search is part of the project, collection and illustration queries', async () => {
+      await service.getMine('acc-me', q({ q: 'brume' }));
+      const projectWhere = prisma.project.findMany.mock.calls[0][0].where;
+      expect(projectWhere.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+      expect(collections.getMine).toHaveBeenCalledWith('acc-me', 'brume');
+      expect(prisma.illustration.findMany.mock.calls[0][0].where.title).toEqual({ contains: 'brume', mode: 'insensitive' });
+    });
+
+    it('a type filter only loads what it can show', async () => {
+      await service.getMine('acc-me', q({ type: 'manga' }));
+      expect(collections.getMine).not.toHaveBeenCalled();
+      expect(prisma.illustration.findMany).not.toHaveBeenCalled();
+      prisma.project.findMany.mockClear();
+      await service.getMine('acc-me', q({ type: 'collections' }));
+      expect(prisma.project.findMany).not.toHaveBeenCalled();
+      expect(collections.getMine).toHaveBeenCalled();
+    });
+  });
+
   describe('Studio 3A', () => {
     const WORK = (o: Record<string, unknown> = {}) => ({
       format: 'Manga',
@@ -564,7 +607,15 @@ describe('ProjectsService.create', () => {
         create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve({ id: 'proj-1', slug: data.slug })),
         findMany: jest.fn().mockResolvedValue([]),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}) },
+      workCreator: {
+        create: jest.fn().mockResolvedValue({}),
+        // MR-1: the first RevenueSplit version reads the owner's 100 % back inside the transaction.
+        findMany: jest.fn().mockResolvedValue([{ accountId: 'acc-me', sharePct: 100 }]),
+      },
+      revenueSplit: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'split-1' }),
+      },
       fundingGoal: { create: jest.fn().mockResolvedValue({}) },
       conversation: { create: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
@@ -676,6 +727,13 @@ describe('ProjectsService.create', () => {
     });
   });
 
+  it('MR-1: versions the first revenue split (owner 100 %) in the same transaction', async () => {
+    await service.create('acc-me', dto());
+    expect((prisma.revenueSplit as Record<string, jest.Mock>).create).toHaveBeenCalledWith({
+      data: { scope: 'project', scopeId: 'work-1', version: 1, shares: [{ accountId: 'acc-me', pct: 100 }] },
+    });
+  });
+
   it('defaults the owner WorkCreator role to scenariste when the profile has no creator roles', async () => {
     (prisma.account as Record<string, jest.Mock>).findUnique.mockResolvedValue({ displayName: 'Moi', profile: { creatorRoles: [] } });
     await service.create('acc-me', dto());
@@ -774,8 +832,9 @@ describe('ProjectsService workspace (CS-2)', () => {
   let service: ProjectsService;
   let prisma: any;
   let media: { getForOwner: jest.Mock };
+  let assets: { stripArt: jest.Mock };
 
-  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters, creators, reviews.
+  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters and creators.
   const WORKSPACE = (o: Record<string, unknown> = {}) => ({
     id: 'proj-1',
     ownerId: 'acc-me',
@@ -800,10 +859,6 @@ describe('ProjectsService workspace (CS-2)', () => {
         { id: 'ch-0', number: 0, title: 'Prologue', status: 'published', targetPages: 2 },
         { id: 'ch-1', number: 1, title: null, status: 'draft', targetPages: 20 },
       ],
-      reviews: [
-        { id: 'r1', authorName: 'Lea', storyRating: 4, artRating: 5, text: 'super', hidden: false, createdAt: new Date('2024-03-02') },
-        { id: 'r2', authorName: 'Hugo', storyRating: 2, artRating: 3, text: 'secret', hidden: true, createdAt: new Date('2024-03-01') },
-      ],
     },
     pages: [
       { id: 'page-1', chapterId: 'ch-0', title: 'Page 1', stage: 'scenario', version: 1, fileTags: ['scenario'], linkedFileIds: [] },
@@ -819,11 +874,15 @@ describe('ProjectsService workspace (CS-2)', () => {
         update: jest.fn().mockResolvedValue({}),
       },
       work: { update: jest.fn().mockResolvedValue({}) },
+      // CS-11 rights: no agreement, current members as loaded
+      workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'work-1', accountId: 'acc-me', retiredAt: null }]) },
+      rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: jest.fn((ops: unknown) =>
         Array.isArray(ops) ? Promise.all(ops as Promise<unknown>[]) : (ops as (tx: unknown) => Promise<unknown>)(prisma),
       ),
     };
     media = { getForOwner: jest.fn() };
+    assets = { stripArt: jest.fn().mockImplementation((c: string[][]) => Promise.resolve(c.map(() => null))) };
     const stub = () => ({}) as never;
     service = new ProjectsService(
       prisma as unknown as PrismaService,
@@ -832,6 +891,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       media as unknown as MediaService,
       stub() as unknown as InvitationsService,
       stub() as unknown as CallsService,
+      assets as unknown as AssetsService,
     );
   };
 
@@ -839,6 +899,13 @@ describe('ProjectsService workspace (CS-2)', () => {
 
   // ── getWorkspace ───────────────────────────────────────────────────────────
   describe('getWorkspace', () => {
+    it('CS-11: counts the current members still to accept the rights in force (the « Avant de publier » row)', async () => {
+      prisma.workCreator.findMany.mockResolvedValue([{ workId: 'work-1', accountId: 'acc-me', retiredAt: null }, { workId: 'work-1', accountId: 'acc-yuki', retiredAt: null }]);
+      prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag-1', workId: 'work-1', version: 1, clauses: {}, consents: [{ accountId: 'acc-me' }] }]);
+      expect((await service.getWorkspace('acc-me', 'lames-de-brume')).rightsPending).toBe(1);
+      expect(prisma.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: { in: ['work-1'] }, account: { deletedAt: null } });
+    });
+
     // R2-8b — the Tableau's chip row draws a progress bar, so the workspace payload carries the same
     // derived value as the Chapitres tab. Derived in-memory from the pages already loaded (no N+1).
     it('carries a targetPages / progressPct for EVERY chapter (R3-2 — never null)', async () => {
@@ -860,34 +927,41 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(prisma.project.findUnique).toHaveBeenCalledTimes(1);
     });
 
-    it('returns the full payload for a member: ordered members/chapters, pages, review summary, hidden text blanked', async () => {
+    it('returns the full payload for a member: ordered members, chapters and pages', async () => {
       const res = await service.getWorkspace('acc-me', 'lames-de-brume');
       expect(res.title).toBe('Lames de Brume');
       expect(res.workSlug).toBe('lames-de-brume');
+      expect(res.workId).toBe('work-1'); // Infos « Avis du lectorat » reads /works/:workId/reviews
       expect(res.members.map((m) => m.accountId)).toEqual(['acc-me', 'acc-yuki']);
       // Both profile roles → both icons for acc-me; single role for acc-yuki.
       expect(res.members.map((m) => m.roles)).toEqual([['scenariste', 'dessinateur'], ['dessinateur']]);
       expect(res.chapters.map((c) => c.number)).toEqual([0, 1]);
       expect(res.pages).toHaveLength(1);
-      // summary over all reviews: story (4+2)/2=3, art (5+3)/2=4, overall ((4.5)+(2.5))/2=3.5, count 2
-      expect(res.reviews.summary).toEqual({ overall: 3.5, story: 3, art: 4, count: 2 });
-      const hidden = res.reviews.items.find((r) => r.hidden)!;
-      expect(hidden.text).toBe('');
-      expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true });
+      expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true, isLeader: true, canMerge: true });
       // CS-2 card-modal: the project label palette rides along for the filter row + modal picker.
       expect(res.labels).toEqual([{ id: 'lab-1', name: 'À revoir', color: '#e8261c' }]);
     });
 
+    // The legacy CS-2 `reviews` block read EVERY review unpaginated and served the text of moderation-deleted
+    // ones (it only knew the pre-PUB-3 `hidden` flag). Infos reads the PUB-3 endpoint now: the workspace
+    // neither loads nor returns reviews.
+    it('neither loads nor returns the work reviews (Infos reads GET /works/:workId/reviews)', async () => {
+      const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+      expect(res).not.toHaveProperty('reviews');
+      expect(prisma.project.findUnique.mock.calls[0][0].include.work.include).not.toHaveProperty('reviews');
+    });
+
     it('a non-owner member sees isMember:true, isOwner:false', async () => {
       const res = await service.getWorkspace('acc-yuki', 'lames-de-brume');
-      // acc-yuki is a plain `member` row: holds « Écriture » but no leadership → canManage false.
-      expect(res.viewer).toEqual({ isMember: true, isOwner: false, canWrite: true, canManage: false });
+      // acc-yuki is a plain `member` row: holds « Écriture » but no leadership → canManage false, and the
+      // default permissions carry no « Fusion » → canMerge false (CS-19: their versions are proposals).
+      expect(res.viewer).toEqual({ isMember: true, isOwner: false, canWrite: true, canManage: false, isLeader: false, canMerge: false });
     });
 
     it('a non-member on a PUBLIC project gets a read-only payload (isMember:false)', async () => {
       build(WORKSPACE({ visibility: 'public' }));
       const res = await service.getWorkspace('stranger', 'lames-de-brume');
-      expect(res.viewer).toEqual({ isMember: false, isOwner: false, canWrite: false, canManage: false });
+      expect(res.viewer).toEqual({ isMember: false, isOwner: false, canWrite: false, canManage: false, isLeader: false, canMerge: false });
     });
 
     it('a non-member on a PRIVE project gets 404 (no existence leak)', async () => {
@@ -956,6 +1030,50 @@ describe('ProjectsService workspace (CS-2)', () => {
         select: { id: true, currentVersion: true },
       });
     });
+
+    // Chemin de fer artwork (owner 2026-12-15, CS7-E15 back): each tile draws its planche's most
+    // advanced drawing. The candidates' media ids ride the SAME workspace read (assetLinks), then ONE
+    // batched F-10 resolution for the whole project: never a lookup per planche.
+    describe('planche artwork (art)', () => {
+      const link = (id: string, type: string, kind: string | null, mediaId: string, updatedAt = '2026-12-01') => ({
+        asset: { id, type, kind, filename: `${id}.png`, currentVersion: 1, mediaId, updatedAt: new Date(updatedAt) },
+      });
+      const ART = (m: string) => ({ thumb: `https://signed/${m}/thumb`, web: `https://signed/${m}/web` });
+      const withLinks = (visibility = 'prive') =>
+        build(
+          WORKSPACE({
+            visibility,
+            pages: [
+              // lettrage beats encrage beats nemu; the scenario and the reference are never artwork.
+              { id: 'p1', chapterId: 'ch-0', title: 'P1', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-nemu', 'dessin', 'nemu', 'm-nemu'), link('a-enc', 'dessin', 'encrage', 'm-enc'), link('a-scn', 'scenario', 'scenario', 'm-scn'), link('a-ref', 'ref', 'references', 'm-ref')] },
+              // the encrage is a .clip (no thumb derivative): the nemu that has one stands in.
+              { id: 'p2', chapterId: 'ch-0', title: 'P2', stage: 'encrage', fileTags: [], linkedFileIds: [], assetLinks: [link('a-clip', 'dessin', 'encrage', 'm-clip'), link('a-nemu2', 'dessin', 'nemu', 'm-nemu2')] },
+              // a pre-rework (kind-less) page file, and within one rank the latest file wins.
+              { id: 'p3', chapterId: 'ch-0', title: 'P3', stage: 'nemu', fileTags: [], linkedFileIds: [], assetLinks: [link('a-old', 'page', null, 'm-old', '2026-11-01'), link('a-new', 'page', null, 'm-new', '2026-12-10')] },
+              { id: 'p4', chapterId: 'ch-0', title: 'P4', stage: 'scenario', fileTags: [], linkedFileIds: [], assetLinks: [] },
+            ],
+          }),
+        );
+
+      it('hands each planche its drawings best first to ONE batched resolution, and draws what it picks', async () => {
+        withLinks();
+        assets.stripArt.mockResolvedValue([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
+        const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+        expect(res.pages.map((p) => p.art)).toEqual([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
+        expect(assets.stripArt).toHaveBeenCalledTimes(1);
+        // lettrage › encrage › nemu › kind-less page › dessin; the latest file first within a rank.
+        expect(assets.stripArt.mock.calls[0][0]).toEqual([['m-enc', 'm-nemu'], ['m-clip', 'm-nemu2'], ['m-new', 'm-old'], []]);
+        // The media ids come from the workspace read itself.
+        expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.assetLinks.include.asset.select).toMatchObject({ mediaId: true, updatedAt: true });
+      });
+
+      it('is never resolved for a non-member: project files are member-only (CS-3)', async () => {
+        withLinks('public');
+        const res = await service.getWorkspace('stranger', 'lames-de-brume');
+        expect(res.pages.every((p) => p.art === null)).toBe(true);
+        expect(assets.stripArt).not.toHaveBeenCalled();
+      });
+    });
   });
 
   // ── updateInfo ─────────────────────────────────────────────────────────────
@@ -974,6 +1092,41 @@ describe('ProjectsService workspace (CS-2)', () => {
     it('writes synopsis to Work', async () => {
       await service.updateInfo('acc-me', 'lames-de-brume', { synopsis: 'Nouvelle intrigue.' });
       expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { synopsis: 'Nouvelle intrigue.' } }));
+    });
+
+    // CS-14 — En cours / Terminé
+    const withWork = (o: Record<string, unknown>) => build(WORKSPACE({ work: { ...WORKSPACE().work, ...o } }));
+
+    it('CS-14: writes complete on a Manga work', async () => {
+      withWork({ format: 'Manga', complete: false });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: true });
+      expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { complete: true } }));
+      expect(res.complete).toBe(true);
+    });
+
+    it('CS-14: a non-member gets 403 when sending complete', async () => {
+      build(WORKSPACE({ visibility: 'public' }));
+      await expect(service.updateInfo('stranger', 'lames-de-brume', { complete: true })).rejects.toThrow(ForbiddenException);
+      expect(prisma.work.update).not.toHaveBeenCalled();
+    });
+
+    it('CS-14: rejects complete on an Illustration(s) work (400)', async () => {
+      withWork({ format: 'Illustration(s)' });
+      await expect(service.updateInfo('acc-me', 'lames-de-brume', { complete: true })).rejects.toThrow(BadRequestException);
+      expect(prisma.work.update).not.toHaveBeenCalled();
+    });
+
+    it('CS-14: a published one-shot is always normalized to complete=true, whatever the client sends', async () => {
+      withWork({ format: 'One-shot', publishedAt: new Date(), complete: true });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: false });
+      expect(prisma.work.update).toHaveBeenCalledWith(expect.objectContaining({ data: { complete: true } }));
+      expect(res.complete).toBe(true);
+    });
+
+    it('CS-14: an unpublished one-shot keeps the client value', async () => {
+      withWork({ format: 'One-shot', publishedAt: null, complete: false });
+      const res = await service.updateInfo('acc-me', 'lames-de-brume', { complete: false });
+      expect(res.complete).toBe(false);
     });
 
     it('normalizes hashtags → Work.hashtags', async () => {
@@ -1234,6 +1387,16 @@ describe('ProjectsService workspace (CS-2)', () => {
 
       it('rejects an unknown value (400)', async () => {
         await expect(service.updateInfo('acc-me', 'lames-de-brume', { visibility: 'secret' as never })).rejects.toThrow(BadRequestException);
+      });
+
+      // CS-2 « Demandes de collaboration » (MC-3 Mode B): who may ask to join is a leadership call, like visibility.
+      it('opens the project to join requests for a co-leader, never for a member holding « Écriture »', async () => {
+        withRoster();
+        await expect(service.updateInfo('acc-writer', 'lames-de-brume', { collabOpen: true })).rejects.toThrow(ForbiddenException);
+        expect(prisma.project.update).not.toHaveBeenCalled();
+        const res = await service.updateInfo('acc-co', 'lames-de-brume', { collabOpen: true });
+        expect(prisma.project.update).toHaveBeenCalledWith(expect.objectContaining({ data: { collabOpen: true } }));
+        expect(res.collabOpen).toBe(true);
       });
     });
   });

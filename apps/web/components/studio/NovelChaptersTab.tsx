@@ -346,15 +346,18 @@ function NovelChemin({ table }: { table: boolean }) {
                           Insérer un chapitre après
                         </MenuRow>
                         <MenuRow onClick={() => run(() => duplicateChapter(c.id))}>Dupliquer</MenuRow>
-                        <MenuRow
-                          danger
-                          onClick={() => {
-                            close();
-                            setConfirmDelete(c);
-                          }}
-                        >
-                          Supprimer le chapitre
-                        </MenuRow>
+                        {workspace.viewer.canManage && (
+                          // The leadership's decision (the API refuses a writer, and a chapter that was ever online).
+                          <MenuRow
+                            danger
+                            onClick={() => {
+                              close();
+                              setConfirmDelete(c);
+                            }}
+                          >
+                            Supprimer le chapitre
+                          </MenuRow>
+                        )}
                       </>
                     )}
                   </div>

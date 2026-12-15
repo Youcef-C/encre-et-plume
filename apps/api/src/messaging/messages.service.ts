@@ -5,6 +5,7 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import type {
@@ -35,9 +36,11 @@ import {
   MESSAGE_MAX_LENGTH,
   MESSAGES_PAGE_MAX,
   MESSAGES_PAGE_SIZE,
+  REMOVED_MESSAGE_BODY,
   SEND_RATE_LIMIT,
 } from '@encre-et-plume/shared';
-import type { DmPolicy } from '@encre-et-plume/shared';
+import type { DmPolicy, ShareCard } from '@encre-et-plume/shared';
+import { loadShareCards, resolveShare } from '../share/share.service';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -78,6 +81,8 @@ interface MsgRow {
   editedAt?: Date | null;
   replyToId?: string | null;
   replyToDeleted?: boolean | null;
+  shareRef?: unknown; // PUB-5
+  removedAt?: Date | null; // MC-10 × AD-5
 }
 /** MC-15 R2-B: a like row joined to its account, as loaded by `listLikes`. */
 interface LikeRow {
@@ -117,6 +122,8 @@ const CONV_INCLUDE = {
  */
 @Injectable()
 export class MessagesService {
+  private readonly logger = new Logger(MessagesService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
@@ -165,7 +172,7 @@ export class MessagesService {
         ON p."conversationId" = m."conversationId" AND p."accountId" = ${accountId}::uuid
       JOIN "Conversation" c
         ON c."id" = m."conversationId" AND c."type" <> 'salon' AND c."status" = 'open'
-      WHERE m."senderId" <> ${accountId}::uuid AND m."createdAt" > p."lastReadAt"
+      WHERE m."senderId" <> ${accountId}::uuid AND m."createdAt" > p."lastReadAt" AND m."removedAt" IS NULL
       GROUP BY m."conversationId"
     `) as { conversationId: string; unread: bigint | number }[];
 
@@ -200,7 +207,8 @@ export class MessagesService {
 
     // MC-15: likes + resolved quotes for the WHOLE page in a fixed number of queries (never per row).
     const extras = await loadMessageExtras(this.prisma, rows, accountId);
-    const items = rows.map((m) => this.toMessageDto(m, conv.participants, extras.get(m.id)));
+    const shares = await loadShareCards(this.prisma, rows);
+    const items = rows.map((m) => this.toMessageDto(m, conv.participants, extras.get(m.id), shares.get(m.id)));
     const nextCursor = items.length === limit ? (items[items.length - 1]?.id ?? null) : null;
     return { items, nextCursor };
   }
@@ -214,7 +222,7 @@ export class MessagesService {
       throw new BadRequestException(`Le message ne peut pas dépasser ${MESSAGE_MAX_LENGTH} caractères.`);
     }
     const attachmentRefs = dto.attachments ?? [];
-    if (body.length === 0 && attachmentRefs.length === 0) {
+    if (body.length === 0 && attachmentRefs.length === 0 && !dto.share) {
       throw new BadRequestException('Écrivez un message ou joignez un fichier.');
     }
     if (attachmentRefs.length > MESSAGE_MAX_ATTACHMENTS) {
@@ -227,6 +235,9 @@ export class MessagesService {
     // MC-15: a quote must point INSIDE this conversation (400 otherwise) — checked before any write.
     const replyTo = await this.assertReplyTarget(dto.replyToId, conversationId);
     const attachments = await this.resolveAttachments(accountId, attachmentRefs);
+    // PUB-5: a shared target must be public (400 bad type / 404 unknown or unpublished), checked before any write.
+    const shareMeta = dto.share ? await resolveShare(this.prisma, dto.share.targetType, dto.share.targetId) : null;
+    const shareRef = dto.share ? { targetType: dto.share.targetType, targetId: dto.share.targetId } : undefined;
 
     // ACID: persist the message + bump the conversation ordering key together.
     const [created] = (await this.prisma.$transaction([
@@ -238,6 +249,7 @@ export class MessagesService {
           attachments: attachments as unknown as object,
           attachmentIds: attachments.map((a) => a.mediaId),
           ...(replyTo ? { replyToId: replyTo.id } : {}),
+          ...(shareRef ? { shareRef } : {}),
         },
       }),
       this.prisma.conversation.update({
@@ -251,7 +263,7 @@ export class MessagesService {
       likeCount: 0,
       likedByMe: false,
       replyTo,
-    });
+    }, shareMeta && shareRef ? { ...shareRef, title: shareMeta.title, url: shareMeta.url, imageUrl: shareMeta.imageUrl } : undefined);
 
     // Side effects after commit: realtime emit (sync, first) + offline notification fan-out. Awaited so
     // a notification is never dropped and callers can rely on it (the emit itself is synchronous).
@@ -279,6 +291,7 @@ export class MessagesService {
     if (message.senderId !== accountId) {
       throw new ForbiddenException('Vous ne pouvez supprimer que vos propres messages.');
     }
+    assertNotRemoved(message);
 
     await this.prisma.$transaction([
       // D-3: the FK nulls the children's `replyToId`, which would erase the fact that they quoted
@@ -316,6 +329,7 @@ export class MessagesService {
     if (message.senderId !== accountId) {
       throw new ForbiddenException('Vous ne pouvez modifier que vos propres messages.');
     }
+    assertNotRemoved(message);
 
     const body = (dto.text ?? '').trim();
     if (body.length > MESSAGE_MAX_LENGTH) {
@@ -341,6 +355,45 @@ export class MessagesService {
     return dtoOut;
   }
 
+  /**
+   * MC-10 × AD-5: after the editorial staff removed (or restored) a reported message, in the report decision's
+   * transaction. Open threads swap in the tombstone live, every list refetches its preview, and on a removal the
+   * sender gets the motif and the contestation path. Best-effort: the decision is committed and audited.
+   */
+  async afterModeration(messageId: string, removed: boolean, motif: string | null): Promise<void> {
+    try {
+      const m = await this.prisma.message.findUnique({
+        where: { id: messageId },
+        select: { id: true, conversationId: true, senderId: true, editedAt: true, removedAt: true },
+      });
+      if (!m) return;
+      // The salon's membership is public and unbounded: its audience is the room, never a loaded list.
+      const conv = await this.prisma.conversation.findUnique({
+        where: { id: m.conversationId },
+        select: { id: true, type: true, participants: { where: { conversation: { type: { not: 'salon' } } }, select: { accountId: true } } },
+      });
+      if (!conv) return;
+      const participantIds = conv.participants.map((p) => p.accountId);
+      if (removed) {
+        this.gateway.emitMessageEdited(
+          { salon: conv.type === 'salon', participantIds },
+          { conversationId: conv.id, messageId, body: REMOVED_MESSAGE_BODY, editedAt: m.editedAt?.toISOString() ?? null, removed: true },
+        );
+      }
+      if (conv.type !== 'salon') this.gateway.emitConversationUpdated(participantIds, { conversationId: conv.id });
+      if (!removed || !m.removedAt) return;
+      const message = `L'équipe éditoriale a retiré l'un de vos messages : les autres personnes de la conversation ne le voient plus, il reste conservé.${motif ? ` Motif : ${motif}.` : ''} Pour contester cette décision, écrivez-nous depuis la page Contact.`;
+      await this.queue.enqueue(
+        'notifications-fanout',
+        'message_removed',
+        { recipientId: m.senderId, type: 'message_removed', refId: messageId, message },
+        { idempotencyKey: `msg-removed-${messageId}-${m.removedAt.getTime()}` },
+      );
+    } catch {
+      this.logger.warn(`moderation side effects failed for message ${messageId}`);
+    }
+  }
+
   // ── POST/DELETE /messages/:id/like (MC-15) ──────────────────────────────────
   /**
    * Toggle the caller's like. Idempotent BOTH ways by construction: the composite PK makes a second
@@ -349,7 +402,8 @@ export class MessagesService {
    * notifies (noise).
    */
   async setLike(accountId: string, messageId: string, on: boolean): Promise<void> {
-    const { conv } = await this.loadMessageForMember(messageId, accountId);
+    const { message, conv } = await this.loadMessageForMember(messageId, accountId);
+    assertNotRemoved(message); // MC-10 × AD-5: nothing to react to on a tombstone
 
     if (on) {
       await this.prisma.messageLike.upsert({
@@ -381,12 +435,14 @@ export class MessagesService {
    * sees — filtered in the WHERE clause, so a page never silently shrinks under the caller.
    */
   async listLikes(accountId: string, messageId: string, opts: PageOpts): Promise<MessageLikesPage> {
-    await this.loadMessageForMember(messageId, accountId);
+    const { message } = await this.loadMessageForMember(messageId, accountId);
+    if (message.removedAt) return { items: [], nextCursor: null }; // MC-10 × AD-5: a tombstone has no likers to show
     const limit = clampLimit(opts.limit, MESSAGE_LIKES_PAGE_SIZE, MESSAGE_LIKES_PAGE_MAX);
     const blocked = await this.blocks.blockedPairIds(accountId);
 
     const rows = (await this.prisma.messageLike.findMany({
-      where: { messageId, ...(blocked.size > 0 ? { accountId: { notIn: [...blocked] } } : {}) },
+      // F-14: an erased account's like stays in the count, never in the list.
+      where: { messageId, account: { deletedAt: null }, ...(blocked.size > 0 ? { accountId: { notIn: [...blocked] } } : {}) },
       // (createdAt, accountId) is a total order, so the cursor can never skip or repeat a row.
       orderBy: [{ createdAt: 'desc' }, { accountId: 'desc' }],
       take: limit,
@@ -472,6 +528,7 @@ export class MessagesService {
         editedAt: true,
         replyToId: true,
         replyToDeleted: true,
+        removedAt: true,
       },
     })) as unknown as MsgRow | null;
     if (!message) throw new NotFoundException(MESSAGE_NOT_FOUND);
@@ -499,10 +556,11 @@ export class MessagesService {
         conversationId: true,
         body: true,
         attachments: true,
+        removedAt: true,
         sender: { select: { displayName: true } },
       },
     })) as
-      | { id: string; senderId: string; conversationId: string; body: string; attachments: unknown; sender?: { displayName: string } }
+      | { id: string; senderId: string; conversationId: string; body: string; attachments: unknown; removedAt?: Date | null; sender?: { displayName: string } }
       | null;
     if (!parent || parent.conversationId !== conversationId) {
       throw new BadRequestException("Ce message n'appartient pas à cette conversation.");
@@ -958,7 +1016,7 @@ export class MessagesService {
       unreadCount,
       lastMessage: last
         ? {
-            body: last.body || attachmentPreview(last.attachments),
+            body: last.removedAt ? REMOVED_MESSAGE_BODY : last.body || attachmentPreview(last.attachments),
             senderName: last.sender?.displayName ?? '',
             createdAt: last.createdAt.toISOString(),
           }
@@ -971,8 +1029,10 @@ export class MessagesService {
     };
   }
 
-  private toMessageDto(m: MsgRow, participants: PartRow[], extras?: MessageExtras): MessageDto {
-    const attachments = normalizeAttachments(m.attachments);
+  private toMessageDto(m: MsgRow, participants: PartRow[], extras?: MessageExtras, share?: ShareCard): MessageDto {
+    // MC-10 × AD-5: a message the staff removed reads as the tombstone, without its files or share card.
+    const removed = !!m.removedAt;
+    const attachments = removed ? [] : normalizeAttachments(m.attachments);
     const readBy = participants
       .filter((p) => p.accountId !== m.senderId && p.lastReadAt >= m.createdAt)
       .map((p) => p.accountId);
@@ -980,7 +1040,7 @@ export class MessagesService {
       id: m.id,
       conversationId: m.conversationId,
       senderId: m.senderId,
-      body: m.body,
+      body: removed ? REMOVED_MESSAGE_BODY : m.body,
       attachments,
       createdAt: m.createdAt.toISOString(),
       readBy,
@@ -989,8 +1049,15 @@ export class MessagesService {
       editedAt: m.editedAt ? m.editedAt.toISOString() : null,
       likeCount: extras?.likeCount ?? 0,
       likedByMe: extras?.likedByMe ?? false,
+      share: removed ? null : share ?? null,
+      ...(removed ? { removed: true } : {}),
     };
   }
+}
+
+/** MC-10 × AD-5: a message the staff removed stays as it is (AD-11 retention, the sender's appeal): no edit, no delete. */
+function assertNotRemoved(message: { removedAt?: Date | null }): void {
+  if (message.removedAt) throw new ForbiddenException('Ce message a été retiré par la modération.');
 }
 
 /**

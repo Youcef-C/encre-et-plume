@@ -78,7 +78,7 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     pageId = card.id;
 
     await page.goto(`/projet/${slug}/publier?ch=1`);
-    await expect(page.getByText('Publier · Chapitre 1')).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText('Publier Chapitre 1')).toBeVisible({ timeout: 15_000 });
     await expect(page.getByRole('heading', { name: 'Mettre en ligne' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Avant de publier' })).toBeVisible();
 
@@ -91,7 +91,7 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     }
     await expect(page.getByText('4 points bloquants')).toBeVisible();
     await expect(check(page, 'planches')).toContainText('1 planche validée');
-    await expect(check(page, 'planches')).toContainText('0 sur 1 · P.01');
+    await expect(check(page, 'planches')).toContainText('0 sur 1 P.01');
     await expect(check(page, 'couverture')).toContainText('Manquante');
     await expect(check(page, 'resume')).toContainText('0 caractères sur 120 minimum');
     await expect(page.getByText("Une planche non validée peut être publiée si le groupe l'accepte", { exact: false })).toBeVisible();
@@ -105,18 +105,29 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     await expect(check(page, 'couverture').getByRole('link', { name: 'Importer' })).toHaveAttribute('href', `/projet/${slug}?tab=infos&view=chapitre&ch=1`);
   });
 
-  test('5F-2: « Exporter ▾ » opens the anchored menu; every export is listed, disabled, « bientôt »', async ({ page }) => {
+  test('5F-2: « Exporter ▾ » opens the anchored menu; every export is listed and live (CS-9)', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}/publier?ch=1`);
-    await page.getByRole('button', { name: 'Exporter' }).click();
+    // The Studio bar has its own « Exporter »; the Publier header's comes after it.
+    await page.getByRole('button', { name: 'Exporter' }).last().click();
     const menu = page.getByRole('menu', { name: 'Exporter' });
     await expect(menu).toBeVisible();
     for (const label of ['PDF planches', 'Images PNG', 'Scénario', 'Scénario découpé en cases', 'PDF prêt-presse', 'Dossier éditeur', 'Sources complètes']) {
-      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) }).first()).toHaveAttribute('aria-disabled', 'true');
+      await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) }).first()).not.toHaveAttribute('aria-disabled', 'true');
     }
-    await expect(menu.getByText(/bientôt/).first()).toBeVisible();
+    await expect(menu).not.toContainText('bientôt');
     await page.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
+  });
+
+  test('5F-2b: the access hint states the live MR-1 rule for a supporters-only chapter (no « coming soon »)', async ({ page }) => {
+    await login(page, OWNER_EMAIL);
+    await page.goto(`/projet/${slug}/publier?ch=1`);
+    await expect(page.getByText('Gratuit pour tout le lectorat.')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('combobox', { name: 'Accès' }).click();
+    await page.getByRole('option', { name: 'Soutiens seulement' }).click();
+    await expect(page.getByText('Réservé aux personnes qui soutiennent l’œuvre : pour le reste du lectorat, le chapitre reste verrouillé.')).toBeVisible();
+    await expect(page.getByText(/arrive avec les abonnements/)).toHaveCount(0);
   });
 
   test('5F-3: the server re-runs the checklist — a direct POST is refused with the blockers', async ({ page }) => {

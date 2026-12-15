@@ -20,7 +20,7 @@ function fire(event: string, payload?: unknown) {
   });
 }
 vi.mock('socket.io-client', () => ({ io: () => mockSocket }));
-// « Signaler ce message » uses the app-wide personal-action stub, which reads the router.
+// MC-10 « Signaler ce message » goes through the PUB-6 report hook (its auth gate reads the router).
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), usePathname: () => '/' }));
 
 // The provider drives F-5 badge refresh through this hook — stub it.
@@ -52,6 +52,7 @@ vi.mock('../lib/api', () => ({
   likeMessage: vi.fn(),
   unlikeMessage: vi.fn(),
   getMessageLikes: vi.fn(),
+  createReport: vi.fn().mockResolvedValue({ reportId: 'r1', status: 'queued' }), // MC-10
 }));
 
 import * as api from '../lib/api';
@@ -250,6 +251,26 @@ describe('MessagingWidget — thread + states', () => {
     expect(await screen.findByText('boom')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
   });
+
+  it('keeps a message sent while the thread is still loading (the late first page does not wipe it)', async () => {
+    let firstPage!: (p: MessagesPage) => void;
+    (api.getMessages as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<MessagesPage>((r) => { firstPage = r; }));
+    (api.sendMessage as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'm-new', conversationId: 'd1', senderId: 'me-1', body: 'Tout de suite !', attachments: [],
+      createdAt: '2026-07-09T09:00:00.000Z', readBy: [], editedAt: null, replyTo: null, likeCount: 0, likedByMe: false,
+    });
+    renderWidget();
+    await userEvent.click(await screen.findByRole('button', { name: 'Messages, 1 non lus' }));
+    await userEvent.click(await screen.findByText('Léa B.'));
+
+    await userEvent.type(screen.getByLabelText('Écrire un message'), 'Tout de suite !');
+    await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalled());
+
+    // The page was read before the send landed: it does not carry the new message.
+    await act(async () => firstPage(emptyPage));
+    expect(await screen.findByText('Tout de suite !')).toBeInTheDocument();
+  }, 15_000);
 
   it('shows the reconnecting banner when the socket drops', async () => {
     renderWidget();
@@ -760,6 +781,41 @@ describe('MessagingWidget — MC-15 actions', () => {
       'Signaler ce message',
       'Bloquer Léa B.',
     ]);
+  });
+
+  it('MC-10: « Signaler ce message » opens the report modal and reports that message', async () => {
+    await openDm([theirMsg]);
+    await screen.findByText('Partante pour le Seinen ?');
+    await userEvent.click(screen.getByRole('button', { name: 'Actions du message de Léa B.' }));
+    await userEvent.click(screen.getByRole('menuitem', { name: 'Signaler ce message' }));
+    const dialog = await screen.findByRole('dialog', { name: /signaler/i });
+    await userEvent.click(within(dialog).getByRole('radio', { name: 'Spam' }));
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Envoyer le signalement' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledWith({ targetType: 'message', targetId: 'm-theirs', reason: 'spam' }));
+    expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
+  });
+
+  it('MC-10 × AD-5: a message removed by moderation shows the tombstone, without actions, likes or « modifié »', async () => {
+    await openDm([{ ...theirMsg, body: 'Message retiré par la modération', removed: true, editedAt: '2026-07-08T09:06:00.000Z' } as unknown as typeof theirMsg]);
+    expect(await screen.findByText('Message retiré par la modération')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Actions du message de Léa B.' })).not.toBeInTheDocument();
+    expect(screen.queryByText('modifié')).not.toBeInTheDocument();
+  });
+
+  it('MC-10 × AD-5: a live removal swaps the bubble for the tombstone and drops its files', async () => {
+    await openDm([{ ...theirMsg, attachments: [{ mediaId: 'med-1', name: 'preuve.pdf', kind: 'document' }] } as typeof theirMsg]);
+    await screen.findByText('Partante pour le Seinen ?');
+    await fire(WS_EVENTS.messageEdited, { conversationId: 'd1', messageId: 'm-theirs', body: 'Message retiré par la modération', editedAt: null, removed: true });
+    expect(await screen.findByText('Message retiré par la modération')).toBeInTheDocument();
+    expect(screen.queryByText('Partante pour le Seinen ?')).not.toBeInTheDocument();
+    expect(screen.queryByText('preuve.pdf')).not.toBeInTheDocument();
+  });
+
+  it('PUB-5: a shared message renders a preview card linking to the target', async () => {
+    const share = { targetType: 'work' as const, targetId: 'w1', title: 'Kuro', url: 'http://x/oeuvre/kuro', imageUrl: null };
+    await openDm([{ ...theirMsg, share }] as unknown as (typeof theirMsg)[]);
+    const card = await screen.findByRole('link', { name: /Kuro/ });
+    expect(card).toHaveAttribute('href', 'http://x/oeuvre/kuro');
   });
 
   it('Répondre carries replyToId on the send', async () => {

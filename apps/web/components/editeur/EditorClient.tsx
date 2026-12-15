@@ -8,7 +8,7 @@
 // Engine (unchanged from CS-4/CS-21/CS-22): TipTap v3 + Yjs over the /editor WS namespace, background
 // compaction (no « Enregistrer »), explicit version snapshots, compare, per-case comments with durable
 // anchors, live presence + named carets.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import * as Y from 'yjs';
@@ -33,7 +33,7 @@ import {
 import { useSession } from '../../lib/session';
 import * as api from '../../lib/api';
 import { useFetchState } from '../../lib/useFetchState';
-import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { PROPOSED_NOTICE, uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { EditorCollabProvider, type CollabStatus } from '../../lib/editor-collab';
 import { buildRichTextExtensions } from '../editor/richtext/core';
 import { plancheExtensions, blankPlancheDoc, casePlaceholder } from '../editor/richtext/planche-schema';
@@ -51,6 +51,8 @@ import CompareVersionsModal from './CompareVersionsModal';
 import SnapshotConfirmModal from './SnapshotConfirmModal';
 import CommentsPanel, { type NovelPanel } from './CommentsPanel';
 import EditorToolbar from './EditorToolbar';
+import ZoomControl from './ZoomControl';
+import { SHEET_W, WHEEL_STEP, fitZoom, stepZoom, useEditorZoom } from './zoom';
 import { CaretDownIcon } from '../icons';
 import './editeur.css';
 
@@ -82,7 +84,7 @@ interface Peer {
 export type EditorTarget = { kind: 'page'; pageId: string; assetId?: string } | { kind: 'chapter'; chapterId: string };
 
 /** What both loaders return (EditorDocumentResponse for a planche, ChapterScenarioResponse for a chapter). */
-export type EditorInitial = Pick<EditorDocumentResponse, 'asset' | 'documentId' | 'ydocState' | 'contentJson' | 'initialHtml' | 'comments' | 'members'> & {
+export type EditorInitial = Pick<EditorDocumentResponse, 'asset' | 'documentId' | 'ydocState' | 'contentJson' | 'initialHtml' | 'comments' | 'members' | 'canMerge'> & {
   chapter: { id: string; number: number; title: string | null } | null;
   hasDessin?: boolean;
   plancheNo?: number;
@@ -681,12 +683,16 @@ export function EditorLoaded({
   }, [flushCompaction]);
 
   const onVersionSaved = (updated: AssetItem) => {
+    setAsset({ id: updated.id, filename: updated.filename, currentVersion: updated.currentVersion });
+    // CS-19 — without « Fusion » the version is a proposal: the head (and its « vN » chip) stays put.
+    if (updated.proposedVersion != null) return pushToast(PROPOSED_NOTICE);
     // Fb-6 — the server no-ops an identical snapshot (returns the unchanged head): say so.
     const unchanged = asset != null && updated.currentVersion === asset.currentVersion;
-    setAsset({ id: updated.id, filename: updated.filename, currentVersion: updated.currentVersion });
     pushToast(unchanged ? `Aucune modification depuis la v${updated.currentVersion}` : 'Nouvelle version enregistrée');
     if (novel && !unchanged) studioReload?.(); // the chemin de fer's open comments + « Validé » gate
   };
+  // CS-19 — a writer without « Fusion » proposes; a read-only member keeps the plain (disabled) wording.
+  const propose = initial.canMerge === false && canWrite;
 
   // Fb-5 — the asset's version list (for the picker), refreshed when the head advances.
   useEffect(() => {
@@ -760,6 +766,69 @@ export function EditorLoaded({
     ro.observe(sticky);
     return () => ro.disconnect();
   }, []);
+
+  // CS-17 — zoom of the writing sheet only (CSS `zoom` on .ep-ed-sheet), remembered per user. The first
+  // visit defaults to fit-to-width when the canvas is narrower than the sheet (mobile/tablet).
+  const canvasRef = useRef<HTMLElement>(null);
+  const fit = useCallback(() => fitZoom((canvasRef.current?.clientWidth ?? 0) - 24), []);
+  const [zoom, setZoom] = useEditorZoom(account.id, fit);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  // Wheel anchoring: the scroll correction needs the NEW layout, so it is applied after the commit.
+  const anchor = useRef<{ k: number; x: number; y: number } | null>(null);
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    const canvas = canvasRef.current;
+    if (!a || !canvas) return;
+    anchor.current = null;
+    canvas.scrollLeft += a.x * (a.k - 1);
+    window.scrollBy(0, a.y * (a.k - 1));
+  }, [zoom]);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !(e.metaKey || e.ctrlKey) || e.altKey) return;
+      // Leave the shortcuts to modals and form fields (the editor itself is a contenteditable).
+      const t = e.target as HTMLElement | null;
+      if (t?.closest?.('[role="dialog"],[aria-modal="true"],input,textarea,select') || (t?.isContentEditable && !t.closest('.ProseMirror'))) return;
+      if (e.key === '=' || e.key === '+') setZoom(stepZoom(zoomRef.current, 1));
+      else if (e.key === '-') setZoom(stepZoom(zoomRef.current, -1));
+      else if (e.key === '0') setZoom(100);
+      else return;
+      e.preventDefault();
+    };
+    // Cmd/Ctrl + wheel (also a trackpad pinch): one 25% step per WHEEL_STEP of accumulated delta, keeping
+    // the point under the pointer in place.
+    let acc = 0;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || !canvas) return;
+      e.preventDefault();
+      if (acc * e.deltaY < 0) acc = 0; // direction change
+      acc += e.deltaY;
+      if (Math.abs(acc) < WHEEL_STEP) return;
+      const from = zoomRef.current;
+      const to = stepZoom(from, acc < 0 ? 1 : -1);
+      acc = 0;
+      if (to === from) return;
+      const sheet = canvas.querySelector('.ep-ed-sheet[data-zoom]') ?? canvas;
+      anchor.current = {
+        k: to / from,
+        x: e.clientX - canvas.getBoundingClientRect().left + canvas.scrollLeft,
+        y: e.clientY - sheet.getBoundingClientRect().top,
+      };
+      zoomRef.current = to; // the next event of the same gesture steps from here
+      setZoom(to);
+    };
+    window.addEventListener('keydown', onKey);
+    canvas?.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      canvas?.removeEventListener('wheel', onWheel);
+    };
+  }, [setZoom]);
+
+  // zoom > 100 keeps the sheet at its full layout width so the canvas scrolls instead of reflowing.
+  const sheetStyle = { zoom: zoom / 100, minWidth: zoom > 100 ? SHEET_W : undefined } as React.CSSProperties;
 
   // ── The chapter and its planches (from the Studio's one workspace fetch). ──────────────────
   const chapter = initial.chapter;
@@ -884,6 +953,7 @@ export function EditorLoaded({
           )}
           <div style={{ flex: '1 1 auto', minWidth: 12 }} />
           <Presence self={{ color: myColor, avatar: account.avatar ?? null }} peers={peers} />
+          <ZoomControl zoom={zoom} onZoom={setZoom} onFit={() => setZoom(fit())} />
           <span className="ep-ed-count">
             {novel ? (
               <Parts
@@ -916,7 +986,8 @@ export function EditorLoaded({
             onSnapshot={onVersionSaved}
             onError={pushToast}
             urlAssetId={urlAssetId}
-            label={novel ? 'Enregistrer une version' : undefined}
+            label={propose ? (novel ? 'Proposer une version' : 'Proposer une nouvelle version') : novel ? 'Enregistrer une version' : undefined}
+            propose={propose}
             requestRef={versionRequest}
           />
           <MoreMenu
@@ -986,10 +1057,10 @@ export function EditorLoaded({
         </aside>
         )}
 
-        <main className="ep-ed-canvas">
+        <main className="ep-ed-canvas" ref={canvasRef}>
           <ConnectionBanner status={status} />
           {viewVersion != null ? (
-            <div className="ep-ed-sheet">
+            <div className="ep-ed-sheet" style={sheetStyle} data-zoom={zoom}>
               <div role="status" className="ep-ed-note">
                 <Parts items={['Lecture seule', `v${viewVersion}`]} />
                 <button type="button" onClick={backToLive} className="ep-btn-secondary ep-ed-note-btn">
@@ -1008,7 +1079,7 @@ export function EditorLoaded({
               )}
             </div>
           ) : (
-            <div className="ep-ed-sheet">
+            <div className="ep-ed-sheet" style={sheetStyle} data-zoom={zoom}>
               {/* CS-10 — a member without the group « Écriture » permission reads but never writes. */}
               {!canWrite && (
                 <div role="status" className="ep-ed-note">
@@ -1168,9 +1239,12 @@ function VersionButton({
   onSnapshot,
   onError,
   label = 'Enregistrer une nouvelle version',
+  propose = false,
   requestRef,
 }: {
   label?: string;
+  /** CS-19 — the version will be a proposal (no « Fusion »): the confirm modal says so. */
+  propose?: boolean;
   /** Lets another control (6A « ＋ Version », « Résoudre ») open the same confirm. */
   requestRef?: React.MutableRefObject<(() => void) | null>;
   pageId: string | null;
@@ -1234,6 +1308,7 @@ function VersionButton({
       {confirmOpen && ready && (
         <SnapshotConfirmModal
           version={version ?? 0}
+          propose={propose}
           previewText={editorText()}
           snapping={snapping}
           onConfirm={(note) => void run(note)}
@@ -1407,7 +1482,7 @@ function NovelVersionList({
                   <Parts items={[`v${v.version}`, v.note]} />
                 </b>
                 <span className="ep-ed-card-meta">
-                  <Parts items={[v.authorName, ago(now - new Date(v.createdAt).getTime()), v.version === head && 'actuelle']} />
+                  <Parts items={[v.authorName, ago(now - new Date(v.createdAt).getTime()), v.version === head && 'actuelle', v.status === 'proposee' && 'en attente de fusion']} />
                 </span>
               </button>
             </li>

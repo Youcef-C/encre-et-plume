@@ -15,7 +15,23 @@ export type NotifType =
   | 'connection_request' // MC-8: someone sent a connection request ("souhaite se connecter")
   | 'connection_accepted' // MC-8: the recipient accepted the connection request
   | 'group_removed' // MC-12: the group creator removed you from a group
-  | 'mention'; // CS-2: mentioned via @name in a card comment
+  | 'mention' // CS-2: mentioned via @name in a card comment
+  | 'support' // MR-1: someone started supporting your work / profile
+  | 'contest' // PUB-7: contest entry received
+  | 'review' // PUB-3: a new review on your work
+  | 'editor_verification' // AD-3: decision on your editor-account verification
+  | 'moderation' // AD-4: your work or illustration was revoked or restored
+  | 'contract' // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
+  | 'contract_reply' // PE-4: the talent answered your contract proposal (negotiation, signed, declined)
+  | 'donation' // MR-3: someone sent you a one-off donation
+  | 'contest_jury' // AD-9: you were appointed to a contest's jury
+  | 'article_review' // AD-8: an admin approved or refused your contest article
+  | 'contest_review' // AD-9: the staff approved or refused your contest
+  | 'sanction' // AD-13: a sanction or an appeal decision on your account
+  | 'payout' // MR-6: the bank refused one of your payouts
+  | 'report_outcome' // AD-2: the decision on a report you filed (the decision only)
+  | 'message_removed' // MC-10 × AD-5: the editorial staff removed one of your messages
+  | 'payment'; // MR-7: a refund of one of your payments (decision, or refunded)
 
 export type NotifArea = 'messages' | 'demandes' | 'signalements' | 'autres';
 

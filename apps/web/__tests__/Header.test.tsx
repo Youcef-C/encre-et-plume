@@ -103,6 +103,13 @@ describe('Header', () => {
     expect(await screen.findByRole('menuitem', { name: /déconnexion/i })).toBeInTheDocument();
   });
 
+  it('PE-4: the account menu leads to « Mes contrats »', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await user.click(screen.getByRole('button', { name: /menu de yuki moreau/i }));
+    expect(await screen.findByRole('menuitem', { name: 'Mes contrats' })).toHaveAttribute('href', '/contrats');
+  });
+
   it('calls logout and closes menu when "Déconnexion" clicked', async () => {
     const mockLogout = vi.fn().mockResolvedValue(undefined);
     const user = userEvent.setup();
@@ -130,13 +137,22 @@ describe('Header — role-gated links', () => {
     await user.click(screen.getByRole('button', { name: /menu de yuki moreau/i }));
   }
 
-  it('shows "Espace éditeur" link only for editor role', async () => {
+  it('shows "Espace édition" link only for editor role', async () => {
     const user = userEvent.setup();
-    renderHeader({ account: { ...mockAccount, role: 'editor' } });
+    renderHeader({ account: { ...mockAccount, role: 'editor', verified: true } });
     await openMenu(user);
-    expect(await screen.findByRole('menuitem', { name: /espace éditeur/i })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: /espace édition/i })).toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
+    // PE-4: editors propose contracts from their space; « Mes contrats » is the talent side.
+    expect(screen.queryByRole('menuitem', { name: 'Mes contrats' })).not.toBeInTheDocument();
+  });
+
+  it('hides "Espace édition" from an editor the admin has not verified yet', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: { ...mockAccount, role: 'editor', verified: false } });
+    await openMenu(user);
+    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
   });
 
   it('shows "Espace rédaction" link only for maintainer role', async () => {
@@ -144,7 +160,7 @@ describe('Header — role-gated links', () => {
     renderHeader({ account: { ...mockAccount, role: 'maintainer' } });
     await openMenu(user);
     expect(await screen.findByRole('menuitem', { name: /espace rédaction/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace éditeur/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
   });
 
@@ -153,7 +169,7 @@ describe('Header — role-gated links', () => {
     renderHeader({ account: { ...mockAccount, role: 'admin' } });
     await openMenu(user);
     expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /espace éditeur/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
   });
 
@@ -161,7 +177,7 @@ describe('Header — role-gated links', () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
     await openMenu(user);
-    expect(screen.queryByRole('menuitem', { name: /espace éditeur/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /espace édition/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /espace rédaction/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
   });
@@ -181,6 +197,19 @@ describe('Header — demo role switcher', () => {
     expect(screen.getByText(/mode démo/i)).toBeInTheDocument();
   });
 
+  it('is absent when the build turns demo roles off (deployed builds)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ROLES', '0');
+    try {
+      const user = userEvent.setup();
+      renderHeader({ account: mockAccount });
+      await openMenu(user);
+      expect(screen.queryByText(/mode démo/i)).not.toBeInTheDocument();
+      expect(screen.queryByRole('group', { name: /changer de rôle/i })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it('clicking "Admin" switcher reveals "Panneau admin" link', async () => {
     const user = userEvent.setup();
     renderHeader({ account: mockAccount });
@@ -189,14 +218,14 @@ describe('Header — demo role switcher', () => {
     expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toBeInTheDocument();
   });
 
-  it('clicking "Lecteur" switcher hides all gated links', async () => {
+  it('clicking "Membre" switcher hides all gated links', async () => {
     const user = userEvent.setup();
     renderHeader({ account: { ...mockAccount, role: 'admin' } });
     await openMenu(user);
     // Start as admin → "Panneau admin" visible
     expect(await screen.findByRole('menuitem', { name: /panneau admin/i })).toBeInTheDocument();
     // Switch to Lecteur
-    await user.click(screen.getByRole('button', { name: /^lecteur$/i }));
+    await user.click(screen.getByRole('button', { name: /^membre$/i }));
     expect(screen.queryByRole('menuitem', { name: /panneau admin/i })).not.toBeInTheDocument();
   });
 
@@ -209,9 +238,9 @@ describe('Header — demo role switcher', () => {
     expect(group).toBeInTheDocument();
 
     // All four switcher buttons are present and focusable
-    const lecteur = screen.getByRole('button', { name: /^lecteur$/i });
-    const redacteur = screen.getByRole('button', { name: /^rédacteur$/i });
-    const editeur = screen.getByRole('button', { name: /^éditeur$/i });
+    const lecteur = screen.getByRole('button', { name: /^membre$/i });
+    const redacteur = screen.getByRole('button', { name: /^rédaction$/i });
+    const editeur = screen.getByRole('button', { name: /^édition$/i });
     const admin = screen.getByRole('button', { name: /^admin$/i });
 
     expect(lecteur).toBeInTheDocument();
@@ -402,6 +431,30 @@ describe('Header — dropdown entries', () => {
     await openMenu(user);
     const item = await screen.findByRole('menuitem', { name: /mon profil/i });
     expect(item).toHaveAttribute('href', '/yuki-moreau');
+  });
+
+  it('MR-3 / MR-5: shows the Revenus link (its « Aperçu » tab)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await openMenu(user);
+    const item = await screen.findByRole('menuitem', { name: 'Revenus' });
+    expect(item).toHaveAttribute('href', '/revenus');
+  });
+
+  it('MR-4: shows the « Mes abonnements » link (the supporter manages their subscriptions)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await openMenu(user);
+    const item = await screen.findByRole('menuitem', { name: 'Mes abonnements' });
+    expect(item).toHaveAttribute('href', '/mes-abonnements');
+  });
+
+  it('MR-7: shows the « Mes paiements » link (receipts and refund requests)', async () => {
+    const user = userEvent.setup();
+    renderHeader({ account: mockAccount });
+    await openMenu(user);
+    const item = await screen.findByRole('menuitem', { name: 'Mes paiements' });
+    expect(item).toHaveAttribute('href', '/mes-paiements');
   });
 
   it('shows Ma liste & coups de cœur link', async () => {

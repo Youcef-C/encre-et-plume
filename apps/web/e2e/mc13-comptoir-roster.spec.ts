@@ -198,7 +198,7 @@ test('MC13-E1: single-user Rejoindre/Quitter toggle — count and the "· vous" 
   await expect(async () => {
     expect(await readRosterCount(page)).toBe(countBeforeJoin + 1);
   }).toPass({ timeout: 10_000 });
-  await expect(rosterRegion(page).getByText('· vous')).toBeVisible({ timeout: 10_000 });
+  await expect(rosterRegion(page).getByText('vous', { exact: true })).toBeVisible({ timeout: 10_000 });
   const countAfterJoin = await readRosterCount(page);
   await expect(async () => {
     expect(await readDockOnlineCount(page)).toBe(countAfterJoin);
@@ -217,14 +217,14 @@ test('MC13-E1: single-user Rejoindre/Quitter toggle — count and the "· vous" 
   await expect(async () => {
     expect(await readRosterCount(page)).toBe(countBeforeJoin);
   }).toPass({ timeout: 10_000 });
-  await expect(rosterRegion(page).getByText('· vous')).toHaveCount(0);
+  await expect(rosterRegion(page).getByText('vous', { exact: true })).toHaveCount(0);
 
   // Re-join → count bumps again (not stuck at 0 / not a no-op second time).
   await joinSalon(page);
   await expect(async () => {
     expect(await readRosterCount(page)).toBe(countAfterJoin);
   }).toPass({ timeout: 10_000 });
-  await expect(rosterRegion(page).getByText('· vous')).toBeVisible({ timeout: 10_000 });
+  await expect(rosterRegion(page).getByText('vous', { exact: true })).toBeVisible({ timeout: 10_000 });
 
   await leaveSalon(page); // hermetic: don't leave a permanent member behind
 });
@@ -328,10 +328,6 @@ test('MC13-E4: the roster trigger only renders once the dock is unfolded; its la
   await expect(salonHeader(page)).toBeVisible({ timeout: 10_000 });
   expect(await salonHeader(page).getAttribute('aria-expanded')).toBe('false');
   await expect(rosterToggle(page)).toHaveCount(0);
-  // Relative baseline, not assumed 0 — the shared salon is a persistent DB table with no per-run
-  // reseed, so unrelated long-lived members may already be present (same reasoning as MC13-E1).
-  const countBeforeJoin = await readDockOnlineCount(page);
-
   // Unfold → the trigger appears.
   await ensureExpanded(page);
   const toggle = rosterToggle(page);
@@ -347,8 +343,12 @@ test('MC13-E4: the roster trigger only renders once the dock is unfolded; its la
   expect(collapsedLabel).not.toContain('Le Comptoir');
 
   await joinSalon(page); // dock already unfolded — its own ensureExpanded is a no-op here
+  // Other workers' salon specs join and leave the same room meanwhile, so the trigger is checked against the
+  // dock's own live count (the two must agree) and against our join, not against an exact baseline + 1.
   await expect(async () => {
-    expect(await readTriggerCount(page)).toBe(countBeforeJoin + 1);
+    const trigger = await readTriggerCount(page);
+    expect(trigger).toBeGreaterThanOrEqual(1);
+    expect(trigger).toBe(await readDockOnlineCount(page));
   }).toPass({ timeout: 10_000 });
   // Redesign P9: « Présents » carries no badge — the count lives in its label (above) and in the
   // list's « N au comptoir » header.

@@ -154,6 +154,8 @@
   margin-bottom: 12px;
 }
 .ep-groupe-activity { padding: 16px; }
+/* CS-10 « Modification en attente » (5D aside). */
+.ep-groupe-pending { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
 .ep-groupe-aside-title {
   font-size: 10px;
   letter-spacing: 0.16em;
@@ -289,3 +291,19 @@
 @media (min-width: 1024px) {
   .ep-droits-grid { grid-template-columns: minmax(0, 1fr) repeat(4, 96px) 104px; column-gap: 14px; }
 }
+
+/* CS-11 « Droits & licence »: the head row of its sibling cards (10px uppercase --muted2 over the 2px ink rule). */
+.ep-droits-cardhead {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 11px 18px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted2);
+}
+.ep-droits-cardhead h2 { margin: 0; font: inherit; letter-spacing: inherit; color: inherit; }

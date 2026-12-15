@@ -81,6 +81,12 @@ describe('createEmailTransport — SMTP_HOST set', () => {
     const callArg = (nodemailer.createTransport as jest.Mock).mock.calls[0][0] as Record<string, unknown>;
     expect(callArg['auth']).toEqual({ user: 'user@test.com', pass: 'secret' });
   });
+
+  it('F-16: explicit 60 s connection, greeting and socket timeouts, so a send never outlives its 10-minute pending claim', () => {
+    createEmailTransport();
+    const callArg = (nodemailer.createTransport as jest.Mock).mock.calls.at(-1)[0] as Record<string, unknown>;
+    expect(callArg).toMatchObject({ connectionTimeout: 60_000, greetingTimeout: 60_000, socketTimeout: 60_000 });
+  });
 });
 
 describe('createEmailTransport — SMTP_HOST empty (log transport)', () => {
@@ -99,7 +105,7 @@ describe('createEmailTransport — SMTP_HOST empty (log transport)', () => {
     await expect(transport.send(MSG)).resolves.toBeUndefined();
   });
 
-  it('LogTransport logs subject and recipient but NOT the HTML body or tokens', async () => {
+  it('LogTransport logs neither the recipient, the subject, the HTML body nor tokens', async () => {
     const transport = createEmailTransport();
     // ponytail: public logger on LogTransport, mirrors EmailProcessor pattern
     const mockLogger = { log: jest.fn() };
@@ -113,8 +119,9 @@ describe('createEmailTransport — SMTP_HOST empty (log transport)', () => {
     await transport.send(sensitiveMsg);
 
     const allLogs = (mockLogger.log.mock.calls as [string][]).map(([m]) => m).join(' ');
-    expect(allLogs).toContain('yuki@test.com');
-    expect(allLogs).toContain('Test email'); // subject
+    // RGPD (F-9): neither the address nor the subject (it can carry a name or a title) is logged.
+    expect(allLogs).not.toContain('yuki@test.com');
+    expect(allLogs).not.toContain('Test email');
     expect(allLogs).not.toContain('secret-token-abc123');
     expect(allLogs).not.toContain('plain text');
     expect(allLogs).not.toContain('<p>');

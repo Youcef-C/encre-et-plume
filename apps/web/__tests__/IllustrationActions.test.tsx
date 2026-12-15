@@ -6,6 +6,7 @@ import type { IllustrationDetail, AccountSummary } from '@encre-et-plume/shared'
 import IllustrationActions from '../components/illustration/IllustrationActions';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -60,22 +61,35 @@ describe('IllustrationActions (DR-6 / DR-9)', () => {
     const user = userEvent.setup();
     render(<IllustrationActions detail={detail} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     push.mockClear();
     await user.click(screen.getByRole('button', { name: 'Ajouter à ma liste' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     push.mockClear();
     await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
     await user.click(screen.getByRole('menuitem', { name: /Signaler/ }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
-  it('authed Signaler still shows the "Bientôt disponible" stub notice', async () => {
+  it('authed Signaler opens the report modal', async () => {
     const user = userEvent.setup();
     render(<IllustrationActions detail={detail} account={reader} />);
     await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
     await user.click(screen.getByRole('menuitem', { name: /Signaler/ }));
-    expect(await screen.findByText('Bientôt disponible')).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Signaler' })).toBeInTheDocument();
+  });
+
+  it('MR-1: « Soutenir Yuki » leads to the artist\'s support page (not offered to the artist)', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<IllustrationActions detail={detail} account={null} />);
+    await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
+    await user.click(screen.getByRole('menuitem', { name: 'Soutenir Yuki' }));
+    expect(push).toHaveBeenCalledWith('/soutenir/profil/dr1-yuki-moreau');
+    unmount();
+
+    render(<IllustrationActions detail={detail} account={{ ...reader, id: 'a1' } as AccountSummary} />);
+    await user.click(screen.getByRole('button', { name: "Plus d'actions" }));
+    expect(screen.queryByRole('menuitem', { name: 'Soutenir Yuki' })).not.toBeInTheDocument();
   });
 
   it('the ⋯ menu offers the visitor entries, and the owner entries only to the owner', async () => {

@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, Optional, forwardRef } from '@nestjs/common';
 import type {
   ArchiveProjectResponse,
   CreateProjectRequest,
   CreateProjectResponse,
   CreatorRole,
+  PlancheArt,
   MyProjectItem,
   MyProjectsResponse,
   MyProjectsSummary,
@@ -19,8 +20,6 @@ import type {
   UpdateProjectInfoRequest,
   UpdateProjectInfoResponse,
   WorkspaceMember,
-  WorkspaceReview,
-  WorkspaceReviewSummary,
 } from '@encre-et-plume/shared';
 import {
   CATALOG_AUDIENCE_RATINGS,
@@ -28,6 +27,7 @@ import {
   CONTENT_WARNINGS,
   GENRES,
   PAGE_STAGES,
+  PROJECT_DELETION_GRACE_DAYS,
   PROJECT_RHYTHMS,
   PROJECT_VISIBILITIES,
   PROJECTS_PAGE_SIZE,
@@ -35,11 +35,14 @@ import {
   chapterProgressPct,
   normalizeHashtags,
 } from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { snapshotSplit } from '../payments/ledger';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
 // the resulting file-level cycle is safe for exactly that reason (same pattern as assets.service).
-import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
-import { WORKSPACE_PAGE_INCLUDE, toWorkspacePage } from './pages.service';
+import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission, isGroupLeader } from './members.service';
+import { WORKSPACE_PAGE_INCLUDE, artCandidates, toWorkspacePage } from './pages.service';
+import { AssetsService } from './assets.service';
 import { createProjectConversation } from './project-conversation';
 import { CollectionsService, buildSoutien } from '../collections/collections.service';
 import { SlugService } from '../slug/slug.service';
@@ -48,6 +51,7 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
 import { workspaceManuscripts } from './manuscript';
+import { rightsStatus } from './rights';
 
 const GENRE_IDS = new Set(GENRES.map((g) => g.id));
 const DEFAULT_GENRE = 'Art'; // Work.genre is required; mirrors the collections default when no genre picked
@@ -150,7 +154,8 @@ function statusMatches(filter: ProjectStatusFilter, status: string | null): bool
   }
 }
 
-type InviteeRow = { status: string; toUser: { id: string; displayName: string; profile: { creatorRoles: string[] } | null } };
+type InviteeAccount = { id: string; displayName: string; profile: { creatorRoles: string[] } | null };
+type InviteeRow = { status: string; toUser: InviteeAccount | null; fromUser: InviteeAccount };
 type OwnerRow = { id: string; displayName: string; profile: { creatorRoles: string[] } | null };
 
 /**
@@ -170,6 +175,9 @@ export class ProjectsService {
     private readonly media: MediaService,
     private readonly invitations: InvitationsService,
     private readonly calls: CallsService,
+    // Chemin de fer artwork goes through CS-3's ONE public/signed resolution. forwardRef: assets.service
+    // imports isMemberOf from this file. Optional for the direct-construction specs.
+    @Optional() @Inject(forwardRef(() => AssetsService)) private readonly assets?: AssetsService,
   ) {}
 
   /**
@@ -179,7 +187,13 @@ export class ProjectsService {
    * Project. Side effects (MC-3 invites, MC-4 call, contest link, raw Soutien) run after the tx;
    * a side-effect failure never rolls back the created project.
    */
-  async create(accountId: string, dto: CreateProjectRequest): Promise<CreateProjectResponse> {
+  /** `within` runs the caller's own writes in the SAME transaction (CS-12 « Importer »: chapter 1 and its job), so
+   *  the project exists only if they commit too. */
+  async create(
+    accountId: string,
+    dto: CreateProjectRequest,
+    within?: (tx: Prisma.TransactionClient, created: { projectId: string; workId: string; slug: string }) => Promise<void>,
+  ): Promise<CreateProjectResponse> {
     const title = (dto.title ?? '').trim();
     if (!title) throw new BadRequestException('Un titre est requis');
 
@@ -229,6 +243,9 @@ export class ProjectsService {
       await tx.workCreator.create({
         data: { workId: work.id, accountId, role: ownerRole, order: 0, groupRole: 'leader', sharePct: 100 },
       });
+      // MR-1: the project's first RevenueSplit version (owner 100 %), so every later earning finds the
+      // split in force when it was earned.
+      await snapshotSplit(tx, 'project', work.id);
       for (let i = 0; i < goals.length; i++) {
         await tx.fundingGoal.create({
           data: { workId: work.id, title: goals[i].title, targetCents: goals[i].targetCents, currentCents: 0, order: i },
@@ -251,6 +268,7 @@ export class ProjectsService {
       // every member's Messages widget from day one instead of appearing only once somebody opens
       // the Discussion tab (review BLK-3).
       await createProjectConversation(tx as never, { id: project.id, title, ownerId: accountId });
+      if (within) await within(tx, { projectId: (project as { id: string }).id, workId: work.id, slug });
       return { project: project as { id: string }, workId: work.id };
     });
 
@@ -279,17 +297,8 @@ export class ProjectsService {
     return resolveCoverMedia(this.media, accountId, mediaId);
   }
 
-  /** `base` if free, else `base-2`, `base-3`, … — unique across BOTH Work.slug and Project.slug. */
-  private async uniqueProjectAndWorkSlug(base: string): Promise<string> {
-    const [works, projects] = await Promise.all([
-      this.prisma.work.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
-      this.prisma.project.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
-    ]);
-    const taken = new Set<string>([...works.map((w) => w.slug), ...projects.map((p) => p.slug).filter((s): s is string => !!s)]);
-    if (!taken.has(base)) return base;
-    let i = 2;
-    while (taken.has(`${base}-${i}`)) i++;
-    return `${base}-${i}`;
+  private uniqueProjectAndWorkSlug(base: string): Promise<string> {
+    return uniqueProjectAndWorkSlug(this.prisma, base);
   }
 
   /**
@@ -333,7 +342,7 @@ export class ProjectsService {
   private async legacyPicker(accountId: string): Promise<MyProjectsResponse> {
     const rows = await this.prisma.project.findMany({
       // Archived projects are « hors ligne »: never offered by the pickers (invite, calls, Studio bar).
-      where: { ownerId: accountId, archivedAt: null },
+      where: { ownerId: accountId, archivedAt: null, deletedAt: null },
       orderBy: { createdAt: 'desc' },
     });
     return {
@@ -350,15 +359,28 @@ export class ProjectsService {
   private async dashboard(accountId: string, query: ParsedMyProjectsQuery): Promise<MyProjectsResponse> {
     // Studio 3A: the active list and the « Archivés » list are two calls on the same pipeline.
     // Collections and standalone illustrations have no archive column → active list only.
-    const archived = query.archived === true;
+    const deleted = query.deleted === true;
+    const archived = !deleted && query.archived === true;
+    // CS-12: the title search runs in each query; a type filter loads only the rows it can show.
+    const title = query.q ? { title: { contains: query.q, mode: 'insensitive' as const } } : {};
+    const wants = (...types: ProjectTypeFilter[]) => types.includes(query.type);
     const [projects, owner, collections, illustrations] = await Promise.all([
-      this.prisma.project.findMany({
+      !wants('tous', 'manga', 'histoire', 'collaborations', 'studio') ? [] : this.prisma.project.findMany({
         // CS-12 bugfix: owned OR member (a WorkCreator on the linked Work — e.g. after accepting a
         // collaboration invite). SQL OR never duplicates a Project row; the loop dedupes by id anyway.
-        where: {
-          archivedAt: archived ? { not: null } : null,
-          OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
-        },
+        where: deleted
+          ? // CS-16: the soft-deleted projects the caller can restore (owner, leader or co-leader); members see them gone.
+            {
+              deletedAt: { not: null },
+              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null, groupRole: { in: ['leader', 'coleader'] } } } } }],
+              ...title,
+            }
+          : {
+              deletedAt: null,
+              archivedAt: archived ? { not: null } : null,
+              OR: [{ ownerId: accountId }, { work: { creators: { some: { accountId, retiredAt: null } } } }],
+              ...title,
+            },
         include: {
           // CS-1 §11: the linked œuvre drives the "terminé" status for a published one-shot.
           // 3A: creators carry the CS-10 gate columns → memberCount + canManage / canWrite per row.
@@ -366,22 +388,26 @@ export class ProjectsService {
           owner: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
           invitations: {
             where: { status: 'accepted' },
-            include: { toUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } } },
+            include: {
+              toUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
+              // MC-3 Mode B: an accepted join request's sender is the one who joined.
+              fromUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
+            },
           },
         },
       }),
       this.prisma.account.findUnique({ where: { id: accountId }, select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } }),
-      archived ? [] : this.collections.getMine(accountId),
+      archived || deleted || !wants('tous', 'collections', 'studio') ? [] : this.collections.getMine(accountId, query.q),
       // Illustrations: owned, private/unpublished included (owner view). In the `illustrations` view we
       // want EVERY illustration as a flat row (drop the membership filter); in every other view only the
       // UNCOLLECTED ones (collected ones already surface via their collection row — no double-count).
-      archived || query.type === 'studio'
+      archived || deleted || !wants('tous', 'illustrations')
         ? []
         : this.prisma.illustration.findMany({
             where:
               query.type === 'illustrations'
-                ? { artistId: accountId }
-                : { artistId: accountId, collections: { none: {} } },
+                ? { artistId: accountId, ...title }
+                : { artistId: accountId, collections: { none: {} }, ...title },
             orderBy: [{ publishedAt: 'desc' }, { id: 'asc' }],
           }),
     ]);
@@ -415,11 +441,12 @@ export class ProjectsService {
         projectOwnerRef,
         ...p.invitations
           .filter((inv) => inv.status === 'accepted')
-          .map((inv) => ({
-          id: inv.toUser.id,
-          name: inv.toUser.displayName,
-          role: firstRole(inv.toUser.profile?.creatorRoles),
-          self: inv.toUser.id === accountId,
+          .map((inv) => inv.toUser ?? inv.fromUser)
+          .map((u) => ({
+            id: u.id,
+            name: u.displayName,
+            role: firstRole(u.profile?.creatorRoles),
+            self: u.id === accountId,
           })),
       ];
       const nextReleaseAt = p['nextReleaseAt'] as Date | null;
@@ -429,6 +456,7 @@ export class ProjectsService {
         | null;
       const gate = { ownerId, work: { creators: work?.creators ?? [] } };
       const archivedAt = p['archivedAt'] as Date | null | undefined;
+      const deletedAt = p['deletedAt'] as Date | null | undefined;
       const status =
         work?.format === 'One-shot' && work.publishedAt !== null ? 'terminé' : (p['status'] as string);
       rows.push({
@@ -445,6 +473,7 @@ export class ProjectsService {
         // 3A: the per-card stats are attached after the page slice (attachStudioStats).
         memberCount: new Set([ownerId, ...gate.work.creators.map((c) => c.accountId)]).size,
         archivedAt: archivedAt ? archivedAt.toISOString() : null,
+        ...(deletedAt && { deletedAt: deletedAt.toISOString(), purgeAt: new Date(deletedAt.getTime() + PROJECT_DELETION_GRACE_DAYS * 86_400_000).toISOString() }),
         canManage: canManageProject(gate, accountId),
         canWrite: hasGroupPermission(gate, accountId, 'ecriture'),
         _createdAt: (p['createdAt'] as Date).getTime(),
@@ -506,13 +535,7 @@ export class ProjectsService {
     // creator ever owns hundreds of projects+collections.
     const summary = deriveSummary(rows);
 
-    const needle = query.q?.toLowerCase();
-    const filtered = rows.filter(
-      (r) =>
-        statusMatches(query.status, r.status ?? null) &&
-        typeMatches(query.type, r) &&
-        (!needle || r.title.toLowerCase().includes(needle)),
-    );
+    const filtered = rows.filter((r) => statusMatches(query.status, r.status ?? null) && typeMatches(query.type, r));
     if (query.sort === 'titre') {
       filtered.sort((a, b) => a.title.localeCompare(b.title, 'fr'));
     } else {
@@ -630,7 +653,7 @@ export class ProjectsService {
    */
   async getWorkspace(accountId: string, slug: string): Promise<ProjectWorkspaceResponse> {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       include: {
         work: {
           include: {
@@ -644,7 +667,6 @@ export class ProjectsService {
             },
             // Studio 5F « Dernière publication · N planches » — the reader pages, counted in the same read.
             chapters: { orderBy: { number: 'asc' }, include: { _count: { select: { pages: true } } } },
-            reviews: { orderBy: { createdAt: 'desc' } },
           },
         },
         // R8-1 — slot order, so the board's columns and the Chapitres strip agree on placement.
@@ -673,21 +695,31 @@ export class ProjectsService {
     });
     const members = gate.work.creators.map(toMember);
 
-    const allReviews = work.reviews.map(mapWorkspaceReview);
     // Studio 6A/6B — a novel's chapters carry their own stage / la main / signes (2 queries, novels only).
     const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
+    // CS-11 « Avant de publier »: the members still to accept the rights in force (the server gate re-checks).
+    const rightsPending = isMember ? (await rightsStatus(this.prisma, work.id)).pending.length : 0;
+    // Chemin de fer artwork: each planche's drawings (best first) rode the read above; ONE batched F-10
+    // resolution for the whole project signs only the file each tile draws. Members only: project files
+    // are member-gated (CS-3), never signed for a visitor.
+    const art: (PlancheArt | null)[] =
+      isMember && this.assets ? await this.assets.stripArt(project.pages.map((p) => artCandidates(p as never).map((a) => a.mediaId!))) : [];
     return {
       id: project.id,
       slug: project.slug ?? slug,
       workSlug: work.slug,
+      workId: work.id,
       title: work.title,
       synopsis: work.synopsis ?? '',
       hashtags: work.hashtags,
       collabOpen: project.collabOpen,
+      complete: work.complete,
+      format: work.format,
       visibility: project.visibility as ProjectVisibility,
       cover: work.coverImage ?? null,
       members,
       credits: work.creators.map(toMember),
+      rightsPending,
       // CS-7 R2-7/R2-8b: the chip row draws the same progress the Chapitres tab reports, so derive it
       // here from the pages ALREADY loaded above (no extra query, no N+1).
       chapters: work.chapters.map((c) => ({
@@ -716,11 +748,12 @@ export class ProjectsService {
         allowOffline: c.allowOffline,
         readingVersion: c.readingVersion,
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
+        onlineAt: c.status === 'published' ? (c.onlineAt?.toISOString() ?? null) : null,
+        firstPublishedAt: c.firstPublishedAt?.toISOString() ?? null,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
-      pages: project.pages.map((p) => toWorkspacePage(p as never)),
+      pages: project.pages.map((p, i) => ({ ...toWorkspacePage(p as never), art: art[i] ?? null })),
       labels: project.labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
-      reviews: { summary: reviewSummary(allReviews), items: allReviews.slice(0, 20) },
       // CS-10 B-4: the Fichiers panel offers upload/version/delete, all « Écriture »-gated server-side.
       // Ship the viewer's answer so the UI can disable them instead of dead-ending on a 403.
       // `canManage` (leader ∪ co-leader ∪ owner) is the leadership half of the D-1 card-delete rule —
@@ -730,6 +763,9 @@ export class ProjectsService {
         isOwner,
         canWrite: hasGroupPermission(gate as never, accountId, 'ecriture'),
         canManage: canManageProject(gate as never, accountId),
+        isLeader: isGroupLeader(gate as never, accountId),
+        // CS-19: « Fusion » — integrate / reject proposed versions, pick the active one.
+        canMerge: hasGroupPermission(gate as never, accountId, 'fusion'),
       },
       // Studio 5C « La fiche publique » — Project + Work columns already loaded by this one read.
       altTitle: project.altTitle,
@@ -770,7 +806,18 @@ export class ProjectsService {
     }
     if (body.synopsis !== undefined) workUpdate.synopsis = body.synopsis;
     if (body.hashtags !== undefined) workUpdate.hashtags = normalizeHashtags(body.hashtags);
-    if (body.collabOpen !== undefined) projectUpdate.collabOpen = body.collabOpen;
+    if (body.collabOpen !== undefined) {
+      // MC-3 Mode B: who may ask to join the group is a leadership decision, like who can see the project.
+      if (!canManageProject(project as never, accountId)) {
+        throw new ForbiddenException('Seule la direction du groupe peut ouvrir le projet aux demandes de collaboration.');
+      }
+      projectUpdate.collabOpen = body.collabOpen;
+    }
+    if (body.complete !== undefined) {
+      if (work.format === 'Illustration(s)') throw new BadRequestException('Une collection d’illustrations n’a pas de statut d’avancement');
+      // A published one-shot is always Terminé, whatever the client sends.
+      workUpdate.complete = work.format === 'One-shot' && work.publishedAt ? true : body.complete;
+    }
     if (body.cover !== undefined) {
       const url = body.cover === null ? null : await this.resolveCover(accountId, body.cover.mediaId);
       workUpdate.coverImage = url;
@@ -821,6 +868,7 @@ export class ProjectsService {
       synopsis: (workUpdate.synopsis as string | undefined) ?? work.synopsis ?? '',
       hashtags: (workUpdate.hashtags as string[] | undefined) ?? work.hashtags,
       collabOpen: (projectUpdate.collabOpen as boolean | undefined) ?? project.collabOpen,
+      complete: (workUpdate.complete as boolean | undefined) ?? work.complete,
       cover: 'coverImage' in workUpdate ? (workUpdate.coverImage as string | null) : work.coverImage ?? null,
       altTitle: 'altTitle' in projectUpdate ? (projectUpdate.altTitle as string | null) : project.altTitle,
       rhythm: 'rhythm' in projectUpdate ? (projectUpdate.rhythm as string | null) : project.rhythm,
@@ -837,7 +885,7 @@ export class ProjectsService {
    *  the deliberate opt-out; writes use `resolveWritableProject`. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 D-2: always the shared gate select — a resolver that cannot see the permission columns
       // cannot gate, which is precisely how B-4 happened.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
@@ -858,6 +906,20 @@ export class ProjectsService {
   }
 }
 
+/** `base` if free, else `base-2`, `base-3`, … — unique across BOTH Work.slug and Project.slug (CS-1 create,
+ *  CS-12 duplicate). */
+export async function uniqueProjectAndWorkSlug(prisma: Pick<PrismaService, 'work' | 'project'>, base: string): Promise<string> {
+  const [works, projects] = await Promise.all([
+    prisma.work.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
+    prisma.project.findMany({ where: { slug: { startsWith: base } }, select: { slug: true } }),
+  ]);
+  const taken = new Set<string>([...works.map((w) => w.slug), ...projects.map((p) => p.slug).filter((s): s is string => !!s)]);
+  if (!taken.has(base)) return base;
+  let i = 2;
+  while (taken.has(`${base}-${i}`)) i++;
+  return `${base}-${i}`;
+}
+
 function firstRole(roles: string[] | undefined | null): CreatorRole | null {
   return (roles?.[0] as CreatorRole | undefined) ?? null;
 }
@@ -876,42 +938,13 @@ export async function resolveCoverMedia(media: MediaService, accountId: string, 
 /** CS-2 membership: the project owner OR a WorkCreator on the linked Work. Shared by the workspace
  *  read, the info PATCH, and the page routes (PagesService) — the single membership rule for CS-2. */
 export function isMemberOf(
-  project: { ownerId: string; work: { creators: { accountId: string }[] } | null },
+  project: { ownerId: string; deletedAt?: Date | null; work: { creators: { accountId: string }[] } | null },
   accountId: string,
 ): boolean {
+  // CS-16: a soft-deleted project has no members for any route that reaches it (by slug, page, asset, label…).
+  if (project.deletedAt) return false;
   if (project.ownerId === accountId) return true;
   return project.work?.creators.some((c) => c.accountId === accountId) ?? false;
-}
-
-function mapWorkspaceReview(r: {
-  id: string;
-  authorName: string;
-  storyRating: number;
-  artRating: number;
-  text: string;
-  hidden: boolean;
-  createdAt: Date;
-}): WorkspaceReview {
-  return {
-    id: r.id,
-    authorName: r.authorName,
-    storyRating: r.storyRating,
-    artRating: r.artRating,
-    text: r.hidden ? '' : r.text, // blank hidden review text (moderation) — mirrors DR-3
-    hidden: r.hidden,
-    createdAt: r.createdAt.toISOString(),
-  };
-}
-
-/** DR-3 review math, mirrored: overall = mean of per-review (story+art)/2; story/art = column means. */
-function reviewSummary(reviews: WorkspaceReview[]): WorkspaceReviewSummary {
-  const mean = (vals: number[]) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0);
-  return {
-    overall: mean(reviews.map((r) => (r.storyRating + r.artRating) / 2)),
-    story: mean(reviews.map((r) => r.storyRating)),
-    art: mean(reviews.map((r) => r.artRating)),
-    count: reviews.length,
-  };
 }
 
 function strip(row: MyProjectItem & { _createdAt: number; _workId?: string; _workPublished?: boolean }): MyProjectItem {

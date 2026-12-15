@@ -3,6 +3,7 @@
 // Dates are ISO 8601 strings; all counters are plain integers formatted client-side.
 
 import type { CollectionItemDto } from './collections.js';
+import type { ContentModeration } from './moderation.js';
 import { WORK_FORMAT_ILLUSTRATIONS } from './collections.js';
 
 export const WORK_CHAPTER_PAGE_SIZE = 10;
@@ -15,6 +16,9 @@ export interface WorkCreatorDto {
   role: string; // "scenariste" | "dessinateur" | …
   city: string | null;
   avatar: string | null;
+  /** CS-11: left or was removed from the group. Still credited on what they made (droit de paternité), shown
+   *  apart as « a aussi contribué ». Optional for old fixtures. */
+  former?: boolean;
 }
 
 /**
@@ -48,7 +52,8 @@ export function collectionMetaLine(count: number): string {
 export interface FundingGoalDto {
   id: string;
   title: string;
-  currentCents: number;
+  description: string; // MR-2
+  currentCents: number; // MR-2: sum of the scope's active subscriptions' monthly prices
   targetCents: number;
   pct: number; // min(100, round(current/target*100))
 }
@@ -89,10 +94,14 @@ export interface WorkDetail {
   chapterCount: number; // published chapters
   // relations
   team: WorkCreatorDto[];
+  /** MC-3 Mode B × CS-2 « Demandes de collaboration »: the work's project takes join requests (absent = no). */
+  collabOpen?: boolean;
   fundingGoals: FundingGoalDto[];
   reviews: WorkReviewDto[]; // read-only preview list (PUB-3 owns write)
   // DR-12: ordered member illustrations when format === 'Illustration(s)' (a collection); null otherwise.
   collectionItems: CollectionItemDto[] | null;
+  /** AD-4: set while revoked (only its creators and the staff are then served the work); absent or null when visible. */
+  moderation?: ContentModeration | null;
 }
 
 export interface WorkChapterDto {

@@ -18,6 +18,7 @@ export interface ParsedMyProjectsQuery {
   page: number;
   sort: ProjectSort; // Studio 3A « Trier »
   archived: boolean; // Studio 3A « Archivés » list
+  deleted?: boolean; // CS-16 « Supprimés » list (projects the caller leads)
 }
 
 /**
@@ -49,5 +50,7 @@ export function parseMyProjectsQuery(raw: Record<string, unknown>): ParsedMyProj
   }
   const archived = raw['archived'] === '1' || raw['archived'] === 'true';
 
-  return { scope, q, status, type, page, sort, archived };
+  const deleted = raw['deleted'] === '1' || raw['deleted'] === 'true';
+
+  return { scope, q, status, type, page, sort, archived, deleted };
 }

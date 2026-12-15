@@ -42,10 +42,10 @@
 .ep-pub-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 16px; }
 .ep-pub-foot-btns { display: flex; flex-wrap: wrap; gap: 12px; }
 
-/* Export menu rows (anchored popover): label left, format right. */
+/* Export menu rows (anchored popover): label left, format right. Also in the Studio bar (ExportMenu). */
 .ep-pub-export {
   display: flex !important; align-items: baseline; gap: 10px; width: 100%; padding: 7px 14px !important; border: 0;
-  font: inherit; font-size: 13px; text-align: left; cursor: not-allowed;
+  font: inherit; font-size: 13px; text-align: left; cursor: pointer;
 }
 
 /* Phones: every control reaches the 44px tap target. */

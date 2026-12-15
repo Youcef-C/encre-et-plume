@@ -3,7 +3,7 @@
 // DR-7 — "Classement" page. Replica of the redesign CLASSEMENT screen (Plateforme - Ecrans, p21):
 // ‹ Accueil · CLASSEMENT title + subtitle · category tabs + period pill · ranked list card · rail
 // (« Plus fortes hausses » dark card, « Comment ça se compte » card).
-// Category tabs (user-requested 2026-07-05): Mangas, Romans, Illustrations, Dessinateurs & Scénaristes
+// Category tabs (user-requested 2026-07-05): Mangas, Romans, Illustrations, Artistes
 // each rank a different entity type via GET /ranking?category=. URL is the source of truth
 // (?category=, "mangas" is the default and needs no param); tabs auto-apply on click.
 // Redesign deviations (see the report): the period is a static pill naming the real window (works
@@ -28,7 +28,7 @@ const CATEGORY_TABS: { key: RankingCategory; label: string }[] = [
   { key: 'mangas', label: 'Mangas' },
   { key: 'romans', label: 'Romans' },
   { key: 'illustrations', label: 'Illustrations' },
-  { key: 'createurs', label: 'Dessinateurs & Scénaristes' },
+  { key: 'createurs', label: 'Artistes' },
 ];
 
 // Row action verb (user-requested polish, 2026-07-05): you can't "read" an illustration or a
@@ -184,7 +184,7 @@ export default function ClassementClient() {
           <div className="ep-card" style={{ padding: 17, display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ ...railEyebrow, color: 'var(--muted2)' }}>Comment ça se compte</div>
             <div style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.55 }}>
-              Œuvres et illustrations sont classées par j&apos;aime, depuis toujours ; les créateurs, par les lectures et
+              Œuvres et illustrations sont classées par j&apos;aime, depuis toujours ; les artistes, par les lectures et
               j&apos;aime des sept derniers jours. Les soutiens ne pèsent pas dans le classement.
             </div>
           </div>

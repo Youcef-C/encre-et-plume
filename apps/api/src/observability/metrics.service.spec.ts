@@ -38,6 +38,25 @@ describe('MetricsService', () => {
     expect(text).toMatch(/signups_total \d/);
   });
 
+  it('MR-6: setReconciliationDrift sets payments_reconciliation_drift per kind (the alert reads > 0)', async () => {
+    metrics.setReconciliationDrift('earning_missing', 3);
+    metrics.setReconciliationDrift('payout_unknown', 0);
+    const text = await metrics.expose();
+    expect(text).toContain('payments_reconciliation_drift{kind="earning_missing"} 3');
+    expect(text).toContain('payments_reconciliation_drift{kind="payout_unknown"} 0');
+  });
+
+  it('MR-6 fix round 1: at scrape, the reconciliation gauges come from the last run kept in Redis (any instance), with its time', async () => {
+    const at = '2026-06-15T05:00:00.000Z';
+    const redis = { get: jest.fn().mockResolvedValue(JSON.stringify({ at, drift: { earning_missing: 2, payout_unknown: 0 } })) };
+    const withRedis = new MetricsService(undefined, redis as never);
+    const text = await withRedis.expose();
+    expect(redis.get).toHaveBeenCalledWith('reconciliation:last');
+    expect(text).toContain('payments_reconciliation_drift{kind="earning_missing"} 2');
+    expect(text).toContain(`payments_reconciliation_last_run_seconds ${Date.parse(at) / 1000}`);
+    withRedis.clearForTest();
+  });
+
   it('setDbUp/setRedisUp reflect in db_up and redis_up gauges', async () => {
     metrics.setDbUp(true);
     metrics.setRedisUp(false);

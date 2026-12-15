@@ -11,16 +11,24 @@ vi.mock('../lib/api', async (importOriginal) => {
     getMyProjects: vi.fn(),
     archiveProject: vi.fn(),
     restoreProject: vi.fn(),
+    restoreDeletedProject: vi.fn(),
     updateProjectInfo: vi.fn(),
     updateCollection: vi.fn(),
     deleteCollection: vi.fn(),
+    createProjectExport: vi.fn(),
+    duplicateProject: vi.fn(),
+    importProject: vi.fn(),
   };
 });
+vi.mock('../lib/projectJobs', () => ({ runProjectJob: vi.fn(), downloadFile: vi.fn() }));
+vi.mock('../lib/assetUpload', () => ({ uploadAssetFile: vi.fn(), validateAssetFile: vi.fn(() => null) }));
 
 const push = vi.fn();
+const replace = vi.fn();
+let search = new URLSearchParams();
 vi.mock('next/navigation', () => ({
-  useSearchParams: () => new URLSearchParams(),
-  useRouter: () => ({ replace: vi.fn(), push, prefetch: vi.fn() }),
+  useSearchParams: () => search,
+  useRouter: () => ({ replace, push, prefetch: vi.fn() }),
   usePathname: () => '/projets',
 }));
 
@@ -33,6 +41,8 @@ vi.mock('next/link', () => ({
 }));
 
 import * as api from '../lib/api';
+import * as jobs from '../lib/projectJobs';
+import * as upload from '../lib/assetUpload';
 import ProjetsClient from '../components/projets/ProjetsClient';
 
 const account: AccountSummary = {
@@ -108,8 +118,8 @@ const response = (items: MyProjectItem[], over: Partial<MyProjectsResponse> = {}
 const getMine = () => api.getMyProjects as ReturnType<typeof vi.fn>;
 
 /** Active list + « Archivés » list — the component asks for each separately. */
-function serve(active: MyProjectsResponse, archived: MyProjectsResponse = response([])) {
-  getMine().mockImplementation((p: MyProjectsQuery) => Promise.resolve(p.archived ? archived : active));
+function serve(active: MyProjectsResponse, archived: MyProjectsResponse = response([]), deleted: MyProjectsResponse = response([])) {
+  getMine().mockImplementation((p: MyProjectsQuery) => Promise.resolve(p.deleted ? deleted : p.archived ? archived : active));
 }
 
 function renderClient(acc: AccountSummary | null = account) {
@@ -130,6 +140,7 @@ async function openMenu(title: string) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  search = new URLSearchParams();
 });
 
 describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
@@ -138,7 +149,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     renderClient();
     expect(screen.getByText('mes projets').closest('.ep-eyebrow')).toHaveTextContent('Studio mes projets');
     expect(screen.getByRole('heading', { level: 1, name: 'Ce que tu produis' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Importer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Importer' })).toBeEnabled();
     expect(screen.getByRole('combobox', { name: 'Trier les projets' })).toHaveTextContent('Trier : activité');
     await screen.findByText('Lame de fond');
     for (const head of ['Projet', 'À faire', 'Avancement', 'Publication', 'Action']) {
@@ -222,10 +233,208 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(within(menu).getByRole('menuitem', { name: 'Publier un chapitre' })).toHaveAttribute('href', '/projet/lame-de-fond/publier');
     expect(within(menu).getByRole('menuitem', { name: 'Renommer' })).toBeInTheDocument();
     expect(within(menu).getByRole('menuitem', { name: 'Archiver' })).toBeInTheDocument();
-    // No backend yet → not offered (reported as gaps), and a project cannot be deleted (CS-16 not built).
-    for (const absent of ['Dupliquer', 'Exporter le projet', 'Retirer de la vitrine', 'Supprimer']) {
+    // CS-12: Dupliquer and Exporter le projet sit with Renommer, as drawn.
+    expect(within(menu).getByRole('menuitem', { name: 'Dupliquer' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Exporter le projet' })).toBeInTheDocument();
+    // « Retirer de la vitrine » and the row's « Supprimer » are outside this package (reported).
+    for (const absent of ['Retirer de la vitrine', 'Supprimer']) {
       expect(within(menu).queryByRole('menuitem', { name: absent })).not.toBeInTheDocument();
     }
+  });
+
+  it('CS-12 « Exporter le projet » downloads the project archive once the worker built it', async () => {
+    serve(response([project()]));
+    (api.createProjectExport as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j1', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', url: 'https://s3/sources.zip' }));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Exporter le projet' }));
+    expect(api.createProjectExport).toHaveBeenCalledWith('lame-de-fond', { format: 'project-archive' });
+    await waitFor(() => expect(jobs.downloadFile).toHaveBeenCalledWith('https://s3/sources.zip'));
+  });
+
+  it('CS-12 « Dupliquer » queues a private copy (a solo draft), then lists it', async () => {
+    serve(response([project()]));
+    (api.duplicateProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j2', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'lame-de-fond-copie' }));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const before = getMine().mock.calls.length;
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Dupliquer' }));
+    expect(api.duplicateProject).toHaveBeenCalledWith('lame-de-fond');
+    expect(await screen.findByRole('status')).toHaveTextContent('La copie est prête.');
+    expect(screen.getByRole('status')).not.toHaveTextContent('scénario partagé');
+    expect(screen.getByRole('link', { name: 'Ouvrir la copie' })).toHaveAttribute('href', '/projet/lame-de-fond-copie');
+    await waitFor(() => expect(getMine().mock.calls.length).toBeGreaterThan(before)); // the list reloads
+  });
+
+  it('« Dupliquer » says when the shared scenario was not copied (it holds someone else’s writing)', async () => {
+    serve(response([project()]));
+    (api.duplicateProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j2', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'lame-de-fond-copie', note: 'Le scénario partagé n’est pas copié.' }));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { user, menu } = await openMenu('Lame de fond');
+    await user.click(within(menu).getByRole('menuitem', { name: 'Dupliquer' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('La copie est prête. Le scénario partagé n’est pas copié.');
+  });
+
+  it('any member is offered « Dupliquer » (the copy holds only their own files), not only the leadership', async () => {
+    serve(response([project({ canManage: false, canWrite: false })]));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    const { menu } = await openMenu('Lame de fond');
+    expect(within(menu).getByRole('menuitem', { name: 'Dupliquer' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: 'Exporter le projet' })).toBeInTheDocument();
+  });
+
+  it('CS-12 search: a debounced title search re-queries both lists and lands in the URL', async () => {
+    serve(response([project()]));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.type(screen.getByRole('searchbox', { name: 'Rechercher un projet' }), 'lame');
+    const calls = () => getMine().mock.calls.map(([p]) => p as MyProjectsQuery);
+    await waitFor(() => expect(calls().some((p) => p.q === 'lame' && !p.archived)).toBe(true));
+    expect(calls().some((p) => p.q === 'lame' && p.archived)).toBe(true);
+    expect(calls().filter((p) => p.q && p.q !== 'lame' && !p.archived)).toEqual([]); // debounced: not one call per key
+    expect(replace).toHaveBeenLastCalledWith('/projets?q=lame', { scroll: false });
+  });
+
+  it('CS-12 filters: type and status auto-apply, an empty result reads « Aucun résultat »', async () => {
+    serve(response([project()]));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    serve(response([]));
+    await user.click(screen.getByRole('combobox', { name: 'Filtrer par type' }));
+    await user.click(screen.getByRole('option', { name: 'Collections' }));
+    await user.click(screen.getByRole('combobox', { name: 'Filtrer par statut' }));
+    await user.click(screen.getByRole('option', { name: 'En pause' }));
+    const calls = () => getMine().mock.calls.map(([p]) => p as MyProjectsQuery);
+    await waitFor(() => expect(calls().some((p) => p.type === 'collections' && p.status === 'en-pause' && !p.archived)).toBe(true));
+    expect(await screen.findByText('Aucun résultat')).toBeInTheDocument();
+  });
+
+  it('reads the search and the filters back from the URL', async () => {
+    search = new URLSearchParams('q=brume&type=manga&statut=publies');
+    serve(response([project()]));
+    renderClient();
+    await screen.findByText('Lame de fond');
+    expect(getMine()).toHaveBeenCalledWith(expect.objectContaining({ q: 'brume', type: 'manga', status: 'publies' }));
+    expect(screen.getByRole('searchbox', { name: 'Rechercher un projet' })).toHaveValue('brume');
+  });
+
+  it('CS-12 « Importer »: planche images become a new manga project (a job), then the Studio opens', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValueOnce('m2').mockResolvedValueOnce('m1');
+    (api.importProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j3', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'carnet-de-route' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'Carnet de route');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), [
+      new File(['b'], 'P10.png', { type: 'image/png' }),
+      new File(['a'], 'P2.png', { type: 'image/png' }),
+    ]);
+    // Reading order = file names in natural order (P2 before P10).
+    expect(within(dialog).getAllByRole('listitem').map((li) => li.firstChild?.textContent)).toEqual(['P2.png', 'P10.png']);
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 2 planches' }));
+    await waitFor(() =>
+      expect(api.importProject).toHaveBeenCalledWith({
+        title: 'Carnet de route',
+        files: [{ mediaId: 'm2', filename: 'P2.png' }, { mediaId: 'm1', filename: 'P10.png' }],
+        idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      }),
+    );
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/carnet-de-route'));
+  });
+
+  it('« Importer »: a retry after a refusal re-sends the same key and never re-uploads what went up', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
+    (api.importProject as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce({ statusCode: 503, message: 'Les imports sont momentanément indisponibles.', error: 'X' })
+      .mockResolvedValueOnce({ id: 'j4', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'x' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'X');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('momentanément indisponibles');
+    await user.click(within(dialog).getByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/x'));
+    expect(upload.uploadAssetFile).toHaveBeenCalledTimes(1);
+    const [first, second] = vi.mocked(api.importProject).mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(first).toBe(second);
+  });
+
+  it('« Importer »: after a WORKER-side failure, « Réessayer » re-runs that import (same key: the server resumes its job, never a second project)', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
+    (api.importProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j5', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob)
+      .mockImplementationOnce(async (start) => {
+        await start();
+        throw { statusCode: 422, message: 'L’import a échoué. Réessayez dans un instant.', error: 'Failed' };
+      })
+      .mockImplementationOnce(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'carnet' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'Carnet');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('L’import a échoué');
+    await user.click(within(dialog).getByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/carnet'));
+    const keys = vi.mocked(api.importProject).mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  it('« Importer »: past 200 planches it says so and does not import (nothing silently dropped)', async () => {
+    serve(response([project()]));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'X');
+    await user.upload(
+      within(dialog).getByLabelText('Planches à importer'),
+      Array.from({ length: 201 }, (_, i) => new File(['a'], `P${i}.png`, { type: 'image/png' })),
+    );
+    expect(within(dialog).getByText(/200 planches au plus par import/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Importer 201 planches' })).toBeDisabled();
+  });
+
+  it('« Importer »: a refused planche keeps the dialog open with the reason', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
+    (api.importProject as ReturnType<typeof vi.fn>).mockRejectedValue({ statusCode: 400, message: 'P1.png n’a pas le format d’une planche (B5, rapport 3:4 ou 3:2).', error: 'Bad Request' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => start());
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'X');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('format d’une planche');
+    expect(push).not.toHaveBeenCalled();
   });
 
   it('hides Renommer without « Écriture » and Archiver without leadership', async () => {
@@ -353,7 +562,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('loads the next page of active rows with « Charger plus »', async () => {
     getMine().mockImplementation((p: MyProjectsQuery) =>
       Promise.resolve(
-        p.archived
+        p.archived || p.deleted
           ? response([])
           : p.page === 2
             ? response([project({ id: 'p21', title: 'Vingt-et-un', slug: 'p21' })], { total: 2, page: 2 })
@@ -372,7 +581,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('shows a loading skeleton, then an empty state with the ＋ Nouveau projet row', async () => {
     let resolve!: (r: MyProjectsResponse) => void;
     getMine().mockImplementation((p: MyProjectsQuery) =>
-      p.archived ? Promise.resolve(response([])) : new Promise<MyProjectsResponse>((r) => (resolve = r)),
+      (p.archived || p.deleted) ? Promise.resolve(response([])) : new Promise<MyProjectsResponse>((r) => (resolve = r)),
     );
     renderClient();
     expect(screen.getByRole('status', { name: /chargement/i })).toBeInTheDocument();
@@ -386,7 +595,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
 
   it('a terminal failure shows the error with Réessayer, which reloads', async () => {
     getMine().mockImplementation((p: MyProjectsQuery) =>
-      p.archived ? Promise.resolve(response([])) : Promise.reject({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' }),
+      (p.archived || p.deleted) ? Promise.resolve(response([])) : Promise.reject({ statusCode: 403, message: 'boom', error: 'FORBIDDEN' }),
     );
     renderClient();
     const retry = await screen.findByRole('button', { name: 'Réessayer' });
@@ -399,7 +608,7 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
   it('keeps the skeleton and retries on a transient failure', async () => {
     let calls = 0;
     getMine().mockImplementation((p: MyProjectsQuery) => {
-      if (p.archived) return Promise.resolve(response([]));
+      if (p.archived || p.deleted) return Promise.resolve(response([]));
       calls += 1;
       return calls === 1 ? Promise.reject({ statusCode: 500, message: 'boom', error: 'X' }) : Promise.resolve(response([project()]));
     });
@@ -413,5 +622,43 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     renderClient(null);
     expect(screen.getByRole('heading', { name: 'Mes projets' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /se connecter/i })).toHaveAttribute('href', '/connexion?redirect=/projets');
+  });
+  it('CS-16: « Supprimés » lists the deleted projects with their purge date; Restaurer moves one back', async () => {
+    const gone = project({ id: 'p-del', title: 'Carnets de la marée', slug: 'carnets', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2027-01-08T10:00:00.000Z' });
+    serve(response([]), response([]), response([gone]));
+    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
+    renderClient();
+    const list = await screen.findByRole('list', { name: 'Projets supprimés' });
+    expect(list).toHaveTextContent('Supprimé le 9 décembre, purge le 8 janvier');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Restaurer Carnets de la marée' }));
+    expect(api.restoreDeletedProject).toHaveBeenCalledWith('carnets');
+    await waitFor(() => expect(screen.queryByRole('list', { name: 'Projets supprimés' })).toBeNull());
+  });
+  it('CS-16: the Supprimés count is the total, a row past its window reads « En cours de purge » without Restaurer, and Charger plus pages', async () => {
+    const fresh = project({ id: 'p-a', title: 'Récent', slug: 'recent', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
+    const stale = project({ id: 'p-b', title: 'Périmé', slug: 'perime', deletedAt: '2025-01-01T10:00:00.000Z', purgeAt: '2025-01-31T10:00:00.000Z' });
+    const next = project({ id: 'p-c', title: 'Page deux', slug: 'deux', deletedAt: '2026-12-10T10:00:00.000Z', purgeAt: '2999-01-09T10:00:00.000Z' });
+    getMine().mockImplementation((p: MyProjectsQuery) =>
+      Promise.resolve(p.deleted ? (p.page === 2 ? response([next], { total: 3, page: 2 }) : response([fresh, stale], { total: 3 })) : p.archived ? response([]) : response([])),
+    );
+    renderClient();
+    const list = await screen.findByRole('list', { name: 'Projets supprimés' });
+    expect(screen.getByText('Supprimés').closest('div')).toHaveTextContent('3');
+    expect(within(list).getByRole('button', { name: 'Restaurer Récent' })).toBeInTheDocument();
+    expect(within(list).queryByRole('button', { name: 'Restaurer Périmé' })).toBeNull();
+    expect(within(list).getByText('En cours de purge')).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Charger plus' }));
+    expect(await screen.findByText('Page deux')).toBeInTheDocument();
+  });
+
+  it('CS-16: restoring a project that was archived before it was deleted puts it back under Archivés, not in the active list', async () => {
+    const gone = project({ id: 'p-arch', title: 'Ancien', slug: 'ancien', archivedAt: '2026-10-01T10:00:00.000Z', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
+    serve(response([]), response([]), response([gone]));
+    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
+    renderClient();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restaurer Ancien' }));
+    const archived = await screen.findByRole('list', { name: 'Projets archivés' });
+    expect(within(archived).getByText('Ancien')).toBeInTheDocument();
   });
 });

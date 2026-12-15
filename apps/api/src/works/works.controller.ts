@@ -26,6 +26,8 @@ export class WorksController {
   async getWork(@Param('slug') slug: string, @Req() req: AuthRequest): Promise<WorkDetail> {
     let work = await this.worksService.getWork(slug);
     if (!work) throw new NotFoundException('Œuvre introuvable');
+    // AD-4: a revoked work answers the public like an unknown slug; its creators and the staff get it with the notice.
+    if (work.moderation && !(await this.worksService.mayViewHidden(req.accountId, work.id))) throw new NotFoundException('Œuvre introuvable');
     // Gate check runs AFTER the (Redis-cached, viewer-agnostic) read — per-viewer state is never cached.
     if (isWork18Plus(work.audienceRating)) {
       await this.ageGate.assertMayView18Plus(req.accountId, req.identityDegraded);
@@ -59,6 +61,10 @@ export class WorksController {
     }
     const result = await this.worksService.getChapters(slug, clampPage(page));
     if (!result) throw new NotFoundException('Œuvre introuvable');
+    // MR-1: an active supporter reads premium chapters — unlocked on a COPY, never the cached payload.
+    if (req.accountId && result.items.some((c) => c.locked) && (await this.worksService.isSupporter(req.accountId, slug))) {
+      return { ...result, items: result.items.map((c) => ({ ...c, locked: false, lockReason: null })) };
+    }
     return result;
   }
 

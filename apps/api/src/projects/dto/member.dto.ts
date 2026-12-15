@@ -2,8 +2,10 @@ import { Type } from 'class-transformer';
 import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator';
 import type {
   GroupPermission,
+  GroupProposalConsentRequest,
   GroupRole,
   ProjectCreatorRole,
+  ProposalAnswer,
   UpdateGroupMemberRequest,
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
@@ -44,4 +46,10 @@ export class UpdateRevenueSplitDto implements UpdateRevenueSplitRequest {
   @ValidateNested({ each: true })
   @Type(() => RevenueShareDto)
   shares!: RevenueShareDto[];
+}
+
+/** CS-10: the answer to a pending proposal. */
+export class GroupProposalConsentDto implements GroupProposalConsentRequest {
+  @IsIn(['accept', 'refuse'], { message: 'Réponse invalide (accept ou refuse attendu).' })
+  action!: ProposalAnswer;
 }

@@ -1,5 +1,6 @@
 /**
- * CS-7 "Espace projet → Chapitres" — scoped e2e acceptance suite.
+ * CS-7 chapter management — scoped e2e acceptance suite (Studio rework: Planches rail + chemin de fer,
+ * « La fiche du chapitre » under Infos).
  *
  * Real backend + seeded e2e DB. Same fixture/pattern as cs2-espace-projet.spec.ts: the CS-12 owner
  * (qa_e2e_cs12_owner@test.com / password123) creates a FRESH project per describe block via the
@@ -8,13 +9,11 @@
  * Split-test convention: run this spec + the auth/nav smoke only, not the full e2e suite.
  */
 import { test, expect, type Page } from '@playwright/test';
-import * as path from 'path';
+import { plancheFile } from './fixtures/png';
 
 const PASSWORD = 'password123';
 const OWNER_EMAIL = 'qa_e2e_cs12_owner@test.com';
 const API = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
-/** R6-1: a real image to link as a PAGE asset — the same fixture CS-3/CS-2 iter2 import. */
-const IMAGE_FIXTURE = path.join(__dirname, 'fixtures/avatar-50x50.jpg');
 
 async function login(page: Page, email: string) {
   await page.goto('/connexion');
@@ -37,9 +36,47 @@ async function createProject(page: Page, title: string): Promise<string> {
   return page.url().split('/projet/')[1];
 }
 
-async function openChapitres(page: Page, slug: string) {
-  await page.goto(`/projet/${slug}?tab=chapitres`);
-  await expect(page.getByRole('tab', { name: 'Chapitres' })).toHaveAttribute('aria-selected', 'true');
+/**
+ * Studio rework: the Chapitres tab and the kanban are gone. Chapters live in the Planches tab's left rail
+ * (« ＋ Nouveau chapitre », one row per chapter with its « done/planned » count) and planches on the chemin
+ * de fer (the « ＋ » tile, a right-click / Shift+F10 menu for « Changer d'étape », « Type de page »,
+ * « Supprimer la planche »).
+ */
+const rail = (page: Page) => page.getByRole('complementary', { name: 'Chapitres' });
+const strip = (page: Page) => page.getByRole('region', { name: 'Chemin de fer' });
+/** The strip's « Chapitre N » eyebrow (the h1 under it is the chapter's title, « Chapitre N » too when auto-named). */
+const chapterEyebrow = (page: Page, n: number) => strip(page).locator('.ep-eyebrow', { hasText: new RegExp(`^Chapitre ${n}$`) });
+/** A planche on the chemin de fer, by its number label (« 01 », « 02–03 »). */
+const planche = (page: Page, num: string) => strip(page).getByRole('link', { name: new RegExp(`^Planche ${num} : `) });
+
+async function openChapter(page: Page, slug: string, number: number) {
+  await page.goto(`/projet/${slug}`);
+  await rail(page).getByRole('button', { name: new RegExp(`^Ch\\. ${number} `) }).click();
+  await expect(chapterEyebrow(page, number)).toBeVisible({ timeout: 10_000 });
+}
+
+/** « ＋ » tile → « À la fin du chapitre ». */
+async function addPlanche(page: Page) {
+  const before = await strip(page).getByRole('link', { name: /^Planche / }).count();
+  await strip(page).getByRole('button', { name: '＋', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'À la fin du chapitre' }).click();
+  await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(before + 1, { timeout: 8_000 });
+}
+
+/** The vignette's menu rows are reached with the arrow keys from its first item. */
+async function arrowTo(page: Page, name: RegExp) {
+  for (let i = 0; i < 15; i++) {
+    if (name.test(await page.evaluate(() => document.activeElement?.textContent ?? ''))) return;
+    await page.keyboard.press('ArrowDown');
+  }
+  throw new Error(`menu item ${name} not reached with the keyboard`);
+}
+
+/** The planche's context menu → a submenu row → an entry. */
+async function plancheMenu(page: Page, num: string, submenu: RegExp, entry: RegExp) {
+  await planche(page, num).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: submenu }).click();
+  await page.getByRole('menuitem', { name: entry }).click();
 }
 
 /** Studio 5E — the chapter form is « La fiche du chapitre » under Infos (`?view=chapitre&ch=N`). */
@@ -68,29 +105,13 @@ async function fillChapterForm(page: Page, values: { title?: string; number?: st
   await page.getByRole('button', { name: 'Enregistrer' }).click();
 }
 
-/**
- * R2-1: a card needs a chapter first. On a chapterless board the R2-3 empty state REPLACES the board
- * (no chip row at all), so the only affordance is its « Créer un chapitre » CTA. Wait for whichever
- * of the two renders before deciding — the board is fetched client-side, and checking too early used
- * to fall through to a chip that does not exist.
- */
-async function ensureChapter(page: Page) {
-  const add = page.getByRole('button', { name: '＋ Ajouter une carte' }).first();
-  const cta = page.getByRole('button', { name: 'Créer un chapitre' });
-  await expect(add.or(cta).first()).toBeVisible({ timeout: 15_000 });
-  if (await add.isVisible().catch(() => false)) return;
-  await cta.click();
-  await expect(add).toBeVisible({ timeout: 8_000 });
-}
-
 test.describe.serial('CS-7 · chapter management', () => {
   let slug: string;
 
   test.beforeAll(async ({ browser }) => {
     const page = await browser.newPage();
     await login(page, OWNER_EMAIL);
-    // A bare project: zero chapters, zero cards. R2-1 makes a chapter a prerequisite for a card, so
-    // the board card CS7-E4 links is created there, once its chapter exists.
+    // A bare project: zero chapters, zero planches.
     slug = await createProject(page, `E2E CS7 Chapitres ${Date.now()}`);
     await page.close();
   });
@@ -138,72 +159,45 @@ test.describe.serial('CS-7 · chapter management', () => {
     await expect(page.getByLabel('Titre du chapitre')).toHaveValue('Ch. 2 — La rencontre');
   });
 
-  // R5-5 — the dashed tile CREATES a page in this chapter (it used to open a link picker, retiring
-  // story criterion F6). Crossing the tab boundary, per round 4's lesson: the new page must also be
-  // on the Tableau board under the same chapter.
-  test('CS7-E4: the dashed tile creates a page in this chapter, visible on the board too', async ({ page }) => {
+  // R5-5 — the « ＋ » tile CREATES a planche in this chapter. Crossing a view boundary (round 4's lesson):
+  // « Tout le tome » lists it under the same chapter.
+  test('CS7-E4: the « ＋ » tile creates a planche in this chapter, listed in « Tout le tome » too', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
-    const card = page.getByRole('listitem').filter({ hasText: 'Prologue — La foudre' });
-    await card.getByRole('button', { name: /Prologue — La foudre/ }).click();
+    await openChapter(page, slug, 1);
+    await addPlanche(page);
+    await expect(planche(page, '01')).toBeVisible();
+    await expect(rail(page).getByRole('button', { name: /^Ch\. 1 / })).toContainText('00/20');
 
-    // The picker is gone; only a create affordance remains.
-    await expect(card.getByRole('button', { name: /Lier une page/ })).toHaveCount(0);
-    await card.getByRole('button', { name: /Nouvelle page/ }).click();
-
-    await expect(card.getByText('1 planche')).toBeVisible({ timeout: 8_000 });
-    await expect(page.getByRole('dialog')).toHaveCount(0);
-
-    // …and it is a real board card in THIS chapter (tab boundary). CS7-E2 renumbered the Prologue
-    // to 1, so its chip reads « Ch. 1 ».
-    await page.getByRole('tab', { name: 'Tableau' }).click();
-    await page.getByRole('button', { name: 'Ch. 1' }).click();
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await page.goto(`/projet/${slug}/arrangement`);
+    // The chapter's group row (the Studio bar's chapter picker reads « Ch. 1 Prologue… » too).
+    await expect(page.locator('.ep-tome-group-toggle', { hasText: /^Ch\. 1 Prologue/ })).toContainText('1 planche');
+    await expect(page.getByRole('link', { name: /^Planche 01/ })).toBeVisible();
   });
 
-  // R2-6 (retracts round 1's orphan-and-recover): deleting a chapter that still holds cards is
-  // refused. The user empties it with R2-5's chapter->chapter move, and only then may delete it.
-  test('CS7-E5: a chapter holding cards refuses deletion; moving the card out unblocks it', async ({ page }) => {
+  // R2-6: deleting a chapter that still holds planches is refused; moving the planche out (R2-5) unblocks it.
+  // The manga Studio draws no chapter delete, so the server rule is driven directly (the move's own UI,
+  // « Déplacer vers un chapitre », is CS7-E12 / E14).
+  test('CS7-E5: a chapter holding planches refuses deletion; moving the planche out unblocks it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await openChapitres(page, slug);
+    const ws = async () => (await (await page.request.get(`${API}/projects/${slug}`)).json()) as {
+      chapters: { id: string; number: number }[];
+      pages: { id: string; chapterId: string }[];
+    };
+    let w = await ws();
+    const ch1 = w.chapters.find((c) => c.number === 1)!;
+    const ch2 = w.chapters.find((c) => c.number === 2)!;
+    const held = w.pages.find((p) => p.chapterId === ch1.id)!;
 
-    // 1 · blocked — the dialog states why and offers no destroy at all.
-    const card = page.getByRole('listitem').filter({ hasText: 'Prologue — La foudre' });
-    await card.getByRole('button', { name: 'Modifier' }).click();
-    await card.getByRole('button', { name: 'Supprimer le chapitre' }).click();
-    const blocked = page.getByRole('alertdialog');
-    await expect(blocked).toContainText('Déplacez-les ou supprimez-les d’abord');
-    await expect(blocked.getByRole('button', { name: 'Supprimer' })).toHaveCount(0);
-    await blocked.getByRole('button', { name: 'Fermer' }).click();
-    await expect(page.getByText('Prologue — La foudre')).toBeVisible();
+    expect((await page.request.delete(`${API}/chapters/${ch1.id}`)).status()).toBe(409);
+    expect((await page.request.patch(`${API}/pages/${held.id}`, { data: { chapterId: ch2.id } })).ok()).toBe(true);
+    expect((await page.request.delete(`${API}/chapters/${ch1.id}`)).status()).toBe(204);
 
-    // 2 · move the card to the other chapter from the card modal (R2-5).
-    await page.getByRole('tab', { name: 'Tableau' }).click();
-    await page.getByRole('button', { name: 'Ch. 1' }).click();
-    await page.getByRole('button', { name: 'Ouvrir Page 1' }).click();
-    const modal = page.getByRole('dialog');
-    await expect(modal.getByText('CHAPITRE')).toBeVisible({ timeout: 10_000 });
-    await modal.getByRole('combobox', { name: 'Chapitre' }).click();
-    await page.getByRole('option', { name: /La rencontre/ }).click();
-    await modal.getByRole('button', { name: 'Fermer' }).click();
-
-    // 3 · now empty → the delete goes through.
-    await openChapitres(page, slug);
-    const emptied = page.getByRole('listitem').filter({ hasText: 'Prologue — La foudre' });
-    await emptied.getByRole('button', { name: 'Modifier' }).click();
-    await emptied.getByRole('button', { name: 'Supprimer le chapitre' }).click();
-    const confirm = page.getByRole('alertdialog');
-    await expect(confirm).toContainText('Supprimer le chapitre ?');
-    await confirm.getByRole('button', { name: 'Supprimer' }).click();
-    await expect(page.getByText('Prologue — La foudre')).toHaveCount(0, { timeout: 5_000 });
-    await page.reload();
-    await expect(page.getByText('Prologue — La foudre')).toHaveCount(0);
-
-    // 4 · the card was never destroyed — it lives under the chapter it was moved to.
-    await page.getByRole('tab', { name: 'Tableau' }).click();
-    await page.getByRole('button', { name: 'Ch. 2' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    // The planche was never destroyed: it lives under the chapter it was moved to.
+    w = await ws();
+    expect(w.chapters.map((c) => c.id)).not.toContain(ch1.id);
+    expect(w.pages.find((p) => p.id === held.id)?.chapterId).toBe(ch2.id);
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toBeVisible();
   });
 
   test('CS7-E6: usable at 375 / 768 / 1280 with no horizontal overflow', async ({ page }) => {
@@ -225,12 +219,8 @@ test.describe.serial('CS-7 · chapter management', () => {
   });
 });
 
-/**
- * Round 2 — a chapter is a prerequisite for a card (R2-1), the Tableau "＋" chip quick-creates one
- * (R2-2) and the zero-chapter board says so (R2-3). Own fresh project: these assertions need a
- * project that has never had a chapter.
- */
-test.describe.serial('CS-7 R2 · chapter prerequisite on the Tableau', () => {
+/** R2 — a chapter is a prerequisite for a planche; the rail's « ＋ Nouveau chapitre » creates and selects one. */
+test.describe.serial('CS-7 R2 · chapter prerequisite on the chemin de fer', () => {
   let slug: string;
 
   test.beforeAll(async ({ browser }) => {
@@ -240,74 +230,64 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the Tableau', () => {
     await page.close();
   });
 
-  test('CS7-E7: zero chapters → inert board + message; the CTA creates « Chapitre 1 » in one click', async ({ page }) => {
+  test('CS7-E7: zero chapters → no strip, a message; « ＋ Nouveau chapitre » creates « Chapitre 1 » in one click', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
 
-    await expect(page.getByText('Aucun chapitre pour l’instant')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Créez un premier chapitre pour organiser vos planches.')).toBeVisible();
-    await expect(page.getByRole('button', { name: '＋ Ajouter une carte' })).toHaveCount(0);
+    await expect(strip(page).getByText("Ce projet n'a pas encore de chapitre.")).toBeVisible({ timeout: 10_000 });
+    await expect(strip(page).getByRole('button', { name: '＋', exact: true })).toHaveCount(0);
 
-    await page.getByRole('button', { name: 'Créer un chapitre' }).click();
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
 
-    // The board is live again and the new chapter is the selected one — no form, no tab switch.
-    await expect(page.getByRole('button', { name: 'Ch. 1' })).toHaveAttribute('aria-pressed', 'true', { timeout: 8_000 });
-    await expect(page.getByText('Aucun chapitre pour l’instant')).toHaveCount(0);
-
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 5_000 });
+    // The new chapter is the selected one and the strip is live — no form, no tab switch.
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await expect(rail(page).getByRole('button', { name: /^Ch\. 1 / })).toHaveAttribute('aria-current', 'true');
+    await addPlanche(page);
+    await expect(planche(page, '01')).toBeVisible();
   });
 
-  test('CS7-E8: the "＋" chip creates « Chapitre 2 » and switches the board to it', async ({ page }) => {
+  test('CS7-E8: « ＋ Nouveau chapitre » again creates « Chapitre 2 » and switches the strip to it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await openChapter(page, slug, 1);
+    await expect(planche(page, '01')).toBeVisible();
 
-    await page.getByRole('button', { name: 'Ajouter un chapitre' }).click();
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
 
-    await expect(page.getByRole('button', { name: 'Ch. 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 8_000 });
-    // Ch. 1's card is out of scope now that Ch. 2 is selected.
-    await expect(page.getByText('Page 1', { exact: true })).toHaveCount(0);
+    await expect(rail(page).getByRole('button', { name: /^Ch\. 2 / })).toHaveAttribute('aria-current', 'true', { timeout: 8_000 });
+    await expect(chapterEyebrow(page, 2)).toBeVisible();
+    // Ch. 1's planche is out of scope now that Ch. 2 is selected.
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
   });
 
-  // R3-3 (bug): the chip's bar was a server-derived prop while the board mutates its pages locally,
-  // so it froze until a manual reload. It is now derived from the board's own pages — assert it moves
-  // WITHIN the same page load, with no reload anywhere in this test.
-  test('CS7-E10: moving a card to VALIDÉ advances the chip bar in the same page load', async ({ page }) => {
+  // R3-3: the chapter's progress is derived from its planches — it moves in the same page load.
+  test('CS7-E10: moving a planche to Validé advances the chapter count in the same page load', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
+    await openChapter(page, slug, 1);
+    const ch1 = rail(page).getByRole('button', { name: /^Ch\. 1 / });
+    await expect(ch1).toContainText('00/20');
 
-    await page.getByRole('button', { name: 'Ch. 1' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 10_000 });
-    const bar = page.getByRole('progressbar', { name: 'Avancement Ch. 1' });
-    await expect(bar).toHaveAttribute('aria-valuenow', '0');
+    await plancheMenu(page, '01', /Changer d'étape/, /Validé/);
 
-    // Scope to the card — the global header has a "Menu" button too.
-    const cardEl = page.locator('[draggable="true"]').filter({ hasText: 'Page 1' });
-    await cardEl.getByRole('button', { name: 'Menu' }).click();
-    await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-    await page.getByRole('menuitem', { name: 'VALIDÉ' }).click();
+    await expect(ch1).toContainText('01/20', { timeout: 8_000 });
 
-    // 1 done of the default 20 planned → 5 %, without touching the network for the workspace.
-    await expect(bar).toHaveAttribute('aria-valuenow', '5', { timeout: 8_000 });
-
-    // R3-1: the chips are smaller now, but the 44px tap-target floor at ~375px is not negotiable.
+    // The 44px tap-target floor at ~375px is not negotiable for the planche either.
     await page.setViewportSize({ width: 375, height: 800 });
-    const chip = page.getByRole('button', { name: 'Ch. 1' });
-    await expect(chip).toBeVisible();
-    expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-    expect(await noHorizontalOverflow(page)).toBe(true);
+    await expect(planche(page, '01')).toBeVisible();
+    expect((await planche(page, '01').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    // Polled: the Studio's resize handles unmount a render after the viewport change (Resizable.tsx).
+    await expect.poll(() => noHorizontalOverflow(page)).toBe(true);
   });
 
   test('CS7-E9: the auto-named chapters are listed and renamable from « La fiche du chapitre »', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await openChapterSheet(page, slug, 2);
 
-    // The sheet's « Chapitres » card lists every chapter and switches between them.
-    await expect(page.getByRole('button', { name: /Ch\. 1 · Chapitre 1/ })).toBeVisible({ timeout: 10_000 });
+    // The sheet's « Chapitres » card lists every chapter and switches between them (scoped to the sheet: the
+    // Studio's chapter rail lists them too).
+    const sheetRow = (name: RegExp) => page.locator('button.ep-infos-row', { hasText: name });
+    await expect(sheetRow(/^Ch\. 1 Chapitre 1/)).toBeVisible({ timeout: 10_000 });
     await fillChapterForm(page, { title: 'La rencontre' });
-    await expect(page.getByRole('button', { name: /Ch\. 2 · La rencontre/ })).toBeVisible({ timeout: 5_000 });
+    await expect(sheetRow(/^Ch\. 2 La rencontre/)).toBeVisible({ timeout: 5_000 });
 
     await page.reload();
     await expect(page.getByLabel('Titre du chapitre')).toHaveValue('La rencontre');
@@ -315,15 +295,11 @@ test.describe.serial('CS-7 R2 · chapter prerequisite on the Tableau', () => {
 });
 
 /**
- * Round 4 — R4-1, the blocking bug: the board is rendered only while the Tableau tab is active, so
- * leaving the tab UNMOUNTS it and returning re-seeds it from the once-fetched workspace payload.
- * Card mutations lived in the board's local state only, so a freshly created card was there until
- * you came back from another tab, then gone (while its auto-number kept climbing — it WAS saved).
- *
- * Every one of these assertions is made AFTER a Chapitres → Tableau round trip. Mutating and
- * asserting inside a single tab, which is what CS7-E1…E10 do, cannot see this class of bug at all.
+ * Round 4 — R4-1: leaving a view unmounted the board and re-seeded it from the once-fetched workspace, so a
+ * fresh mutation vanished on the way back. Every assertion here is made AFTER a Planches → Fichiers →
+ * Planches round trip.
  */
-test.describe.serial('CS-7 R4 · board mutations survive a tab round trip', () => {
+test.describe.serial('CS-7 R4 · chemin de fer mutations survive a tab round trip', () => {
   let slug: string;
 
   test.beforeAll(async ({ browser }) => {
@@ -333,170 +309,107 @@ test.describe.serial('CS-7 R4 · board mutations survive a tab round trip', () =
     await page.close();
   });
 
-  /** Leave the Tableau for the Chapitres tab and come back — the board unmounts and remounts. */
   async function tabRoundTrip(page: Page) {
-    await page.getByRole('tab', { name: 'Chapitres' }).click();
-    await expect(page.getByRole('tab', { name: 'Chapitres' })).toHaveAttribute('aria-selected', 'true');
-    await page.getByRole('tab', { name: 'Tableau' }).click();
-    await expect(page.getByRole('tab', { name: 'Tableau' })).toHaveAttribute('aria-selected', 'true');
+    const tabs = page.getByRole('navigation', { name: 'Sections du projet' });
+    await tabs.getByRole('link', { name: 'Fichiers' }).click();
+    await expect(page.getByRole('heading', { name: 'Ce qui pèse' })).toBeVisible({ timeout: 10_000 });
+    await tabs.getByRole('link', { name: 'Planches', exact: true }).click();
+    await expect(strip(page)).toBeVisible({ timeout: 10_000 });
   }
 
-  /**
-   * Run a mutation and wait for the `onWorkspaceStale` refetch it triggers to land, so the round
-   * trip that follows reads a payload that already includes the write (the seam is asynchronous:
-   * the write, then the GET the board is re-seeded from).
-   */
-  async function mutateAndSettle(page: Page, act: () => Promise<void>) {
-    const refreshed = page.waitForResponse(
-      (r) => r.url().endsWith(`/projects/${slug}`) && r.request().method() === 'GET',
-      { timeout: 15_000 },
-    );
-    await act();
-    await refreshed;
-  }
-
-  test('CS7-E11: a created card, and its stage change, are still there after Chapitres → Tableau', async ({ page }) => {
+  test('CS7-E11: a created planche, and its stage change, are still there after a tab round trip', async ({ page }) => {
     await login(page, OWNER_EMAIL);
     await page.goto(`/projet/${slug}`);
-    await ensureChapter(page);
-
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await mutateAndSettle(page, async () => {
-      await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-      await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
-    });
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await addPlanche(page);
 
     await tabRoundTrip(page);
+    await expect(planche(page, '01')).toBeVisible({ timeout: 8_000 });
 
-    // The bug: this card used to be gone here. Its title is unchanged too — the auto-number
-    // climbing was the tell that the card had been saved all along.
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
-
-    // Same for a stage change: the card must be in NEMU, not back in SCÉNARIO.
-    const cardEl = page.locator('[draggable="true"]').filter({ hasText: 'Page 1' });
-    await mutateAndSettle(page, async () => {
-      await cardEl.getByRole('button', { name: 'Menu' }).click();
-      await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-      await page.getByRole('menuitem', { name: 'Nemu' }).click();
-    });
+    await plancheMenu(page, '01', /Changer d'étape/, /Nemu/);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
 
     await tabRoundTrip(page);
-
-    const nemuCol = page.getByRole('group').filter({ hasText: 'Nemu' });
-    await expect(nemuCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
-    await expect(scenarioCol.getByText('Page 1', { exact: true })).toHaveCount(0);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
   });
 
-  test('CS7-E12: an R2-5 chapter move survives the round trip', async ({ page }) => {
+  // Owner 2026-12-15 (induced deviation): the vignette menu's « Déplacer vers un chapitre › » is R2-5's move.
+  test('CS7-E12: a planche moved to another chapter from its menu survives the round trip', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await openChapter(page, slug, 1);
+    // A second chapter to move into: « ＋ Nouveau chapitre » selects it, so come back to Ch. 1.
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 2)).toBeVisible({ timeout: 8_000 });
+    await openChapter(page, slug, 1);
+    await expect(planche(page, '01')).toBeVisible();
 
-    // A second chapter to move into — the quick-create chip selects it, so go back to Ch. 1.
-    await mutateAndSettle(page, async () => {
-      await page.getByRole('button', { name: 'Ajouter un chapitre' }).click();
-      await expect(page.getByRole('button', { name: 'Ch. 2' })).toHaveAttribute('aria-pressed', 'true', { timeout: 8_000 });
-    });
-    await page.getByRole('button', { name: 'Ch. 1' }).click();
-
-    await mutateAndSettle(page, async () => {
-      await page.getByRole('button', { name: 'Ouvrir Page 1' }).click();
-      const modal = page.getByRole('dialog');
-      // Wait on the control, not its « CHAPITRE » label: these chapters are auto-named
-      // « Chapitre N », so the label text also matches the combobox's own value.
-      const chapterField = modal.getByRole('combobox', { name: 'Chapitre' });
-      await expect(chapterField).toBeVisible({ timeout: 10_000 });
-      await chapterField.click();
-      await page.getByRole('option', { name: /Ch\. 2/ }).click();
-      await modal.getByRole('button', { name: 'Fermer' }).click();
-    });
+    await planche(page, '01').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /Déplacer vers un chapitre/ }).click();
+    await page.getByRole('menuitem', { name: /^Ch\. 2/ }).click();
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
 
     await tabRoundTrip(page);
-
-    // Back on the board the first chapter is selected again — and the card is no longer in it.
-    await expect(page.getByRole('button', { name: 'Ch. 1' })).toHaveAttribute('aria-pressed', 'true');
-    await expect(page.getByText('Page 1', { exact: true })).toHaveCount(0);
-    await page.getByRole('button', { name: 'Ch. 2' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(chapterEyebrow(page, 1)).toBeVisible();
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Nemu/, { timeout: 8_000 });
   });
 
-  test('CS7-E13: a deleted card stays deleted after the round trip', async ({ page }) => {
+  test('CS7-E13: a deleted planche stays deleted after the round trip', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await page.getByRole('button', { name: 'Ch. 2' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 10_000 });
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toBeVisible();
 
-    const cardEl = page.locator('[draggable="true"]').filter({ hasText: 'Page 1' });
-    await mutateAndSettle(page, async () => {
-      await cardEl.getByRole('button', { name: 'Menu' }).click();
-      await page.getByRole('menuitem', { name: 'Supprimer la carte' }).click();
-      const confirm = page.getByRole('alertdialog');
-      await confirm.getByRole('button', { name: 'Supprimer' }).click();
-      await expect(page.getByText('Page 1', { exact: true })).toHaveCount(0);
-    });
+    await planche(page, '01').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Supprimer la planche' }).click();
+    const confirm = page.getByRole('alertdialog');
+    await expect(confirm).toBeVisible();
+    await confirm.getByRole('button', { name: /^Supprimer/ }).click();
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
 
     await tabRoundTrip(page);
-
-    await page.getByRole('button', { name: 'Ch. 2' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toHaveCount(0);
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0);
   });
 
-  // R5-2 / R5-3 — the "⋯" menu is the documented non-drag path, and it can now do everything the
-  // card modal can. Combined with round 4's tab-crossing assertion.
-  test('CS7-E14: the ⋯ menu moves a card to another chapter; both bars follow and it persists', async ({ page }) => {
+  // The move without a pointer: Shift+F10 opens the vignette menu, the arrows and Enter do the rest. The
+  // planche's own chapter is never offered, and both rail counts follow in the same page load (R3-3).
+  test('CS7-E14: the keyboard moves a validated planche to another chapter; both rail counts follow and it persists', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    await page.goto(`/projet/${slug}`);
-    await page.getByRole('button', { name: 'Ch. 1' }).click();
+    await openChapter(page, slug, 1);
+    await addPlanche(page);
+    await plancheMenu(page, '01', /Changer d'étape/, /Validé/);
+    const ch1 = rail(page).getByRole('button', { name: /^Ch\. 1 / });
+    const ch2 = rail(page).getByRole('button', { name: /^Ch\. 2 / });
+    await expect(ch1).toContainText('01/20', { timeout: 8_000 });
+    await expect(ch2).toContainText('00/20');
 
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    await mutateAndSettle(page, async () => {
-      await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-      await expect(scenarioCol.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
-    });
+    await planche(page, '01').focus();
+    await page.keyboard.press('Shift+F10');
+    await expect(page.getByRole('menu', { name: 'Planche 01' })).toBeVisible();
+    await arrowTo(page, /Déplacer vers un chapitre/);
+    await page.keyboard.press('Enter');
+    const sub = page.getByRole('menu', { name: 'Planche 01' });
+    await expect(sub.getByRole('menuitem', { name: /^Ch\. 1/ })).toHaveCount(0);
+    await arrowTo(page, /^Ch\. 2/);
+    await page.keyboard.press('Enter');
 
-    // Nested submenu #1 — move to the VALIDÉ column so the source chapter's bar is non-zero.
-    const cardEl = page.locator('[draggable="true"]').filter({ hasText: 'Page 1' });
-    await mutateAndSettle(page, async () => {
-      await cardEl.getByRole('button', { name: 'Menu' }).click();
-      await page.getByRole('menuitem', { name: 'Déplacer vers une colonne' }).click();
-      await page.getByRole('menuitem', { name: 'VALIDÉ' }).click();
-    });
-    const bar1 = page.getByRole('progressbar', { name: 'Avancement Ch. 1' });
-    const bar2 = page.getByRole('progressbar', { name: 'Avancement Ch. 2' });
-    await expect(bar1).toHaveAttribute('aria-valuenow', '5', { timeout: 8_000 });
-    await expect(bar2).toHaveAttribute('aria-valuenow', '0');
-
-    // Nested submenu #2 — move to the other chapter. Same PATCH the card modal uses (R2-5).
-    const validCard = page.locator('[draggable="true"]').filter({ hasText: 'Page 1' });
-    await mutateAndSettle(page, async () => {
-      await validCard.getByRole('button', { name: 'Menu' }).click();
-      const chapterSub = page.getByRole('menuitem', { name: 'Déplacer vers un chapitre' });
-      await expect(chapterSub).toHaveAttribute('aria-haspopup', 'menu');
-      await chapterSub.click();
-      // The card's own chapter is never offered as a destination.
-      await expect(page.getByRole('menu', { name: 'Déplacer vers un chapitre' }).getByRole('menuitem', { name: /Ch\. 1/ })).toHaveCount(0);
-      await page.getByRole('menuitem', { name: /Ch\. 2/ }).click();
-    });
-
-    // It left the selected chapter's board, and R3-3's derived bars followed BOTH ways.
-    await expect(page.getByText('Page 1', { exact: true })).toHaveCount(0);
-    await expect(bar1).toHaveAttribute('aria-valuenow', '0', { timeout: 8_000 });
-    await expect(bar2).toHaveAttribute('aria-valuenow', '5');
+    await expect(strip(page).getByRole('link', { name: /^Planche / })).toHaveCount(0, { timeout: 8_000 });
+    await expect(ch1).toContainText('00/20', { timeout: 8_000 });
+    await expect(ch2).toContainText('01/20');
 
     await tabRoundTrip(page);
-    await page.getByRole('button', { name: 'Ch. 2' }).click();
-    await expect(page.getByText('Page 1', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await openChapter(page, slug, 2);
+    await expect(planche(page, '01')).toHaveAccessibleName(/^Planche 01 : Validé/, { timeout: 8_000 });
   });
 });
 
 /**
- * Round 6 — the strip draws the card, not a decoration: a linked PAGE file renders as a real image
- * (R6-1) and a « Double page » card takes two slots' width whether or not it holds artwork (R6-2).
- *
- * Crossing the tab boundary is round 4's lesson: the file is linked from the Tableau's card modal,
- * and the assertion is made in Chapitres, on a payload fetched after the link.
+ * R6, back after the rework (owner 2026-12-15, induced deviation: the redesign's hatch stands in for art).
+ * A vignette draws its planche's linked drawing from the F-10 derivatives, a plain lazy <img> srcset,
+ * the number on top; a planche with no drawing keeps the hatch.
  */
-test.describe.serial('CS-7 R6 · the page strip shows the linked planche', () => {
+test.describe.serial('CS-7 R6 · the chemin de fer draws the linked artwork', () => {
   let slug: string;
 
   test.beforeAll(async ({ browser }) => {
@@ -506,80 +419,49 @@ test.describe.serial('CS-7 R6 · the page strip shows the linked planche', () =>
     await page.close();
   });
 
-  test('CS7-E15: a linked page file replaces the placeholder; a double card is twice as wide', async ({ page }) => {
+  test('CS7-E15: a linked Encrage file replaces the hatch; a bare planche keeps it', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-
-    // 1 · three cards in one chapter: Page 1 gets artwork, Page 2 becomes a double, Page 3 stays bare.
     await page.goto(`/projet/${slug}`);
-    await ensureChapter(page);
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    for (const title of ['Page 1', 'Page 2', 'Page 3']) {
-      await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-      await expect(scenarioCol.getByText(title, { exact: true })).toBeVisible({ timeout: 8_000 });
-    }
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await addPlanche(page);
+    await addPlanche(page);
 
-    // 2 · import an image DECLARED as « Page » (CS-3 type selector), then link it to Page 1.
+    // Studio 5A import: an « Encrage » file for Planche 01, at the imposed single format (1400 × 1900).
     await page.goto(`/projet/${slug}?tab=fichiers`);
-    // Studio 5A import: « Ressource » (project-wide) — the CS-3 « Page » type no longer exists; the card
-    // modal below still re-types it on link.
-    await page.getByRole('button', { name: '＋ Importer' }).click({ timeout: 10_000 });
-    const importDialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
-    await importDialog.getByRole('radio', { name: 'Ressource', exact: true }).check({ force: true });
-    await importDialog.getByLabel('Fichiers à importer').setInputFiles(IMAGE_FIXTURE);
-    await importDialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
-    await expect(importDialog).toHaveCount(0, { timeout: 30_000 });
-    await expect(page.locator('[data-asset-card]').filter({ hasText: 'avatar-50x50.jpg' })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole('button', { name: '＋ Importer' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Importer des fichiers' });
+    await dialog.getByRole('radio', { name: 'Encrage', exact: true }).check({ force: true });
+    await dialog.getByRole('combobox', { name: 'Planche' }).click();
+    await page.getByRole('option', { name: /^Planche 01/ }).click();
+    await dialog.getByLabel('Fichiers à importer').setInputFiles(plancheFile('planche-01.png'));
+    await dialog.getByRole('button', { name: 'Importer 1 fichier' }).click();
+    await expect(dialog).toHaveCount(0, { timeout: 30_000 });
 
-    await page.goto(`/projet/${slug}`);
-    await page.getByRole('button', { name: 'Ouvrir Page 1' }).click();
-    const modal = page.getByRole('dialog', { name: 'Page 1' });
-    await modal.getByRole('button', { name: 'Lier un fichier (PAGE)' }).click();
-    const picker = page.getByRole('dialog', { name: 'Lier · remplacer' });
-    await picker.getByRole('button', { name: /avatar-50x50\.jpg/ }).click();
-    await expect(picker).toHaveCount(0, { timeout: 10_000 });
-    await expect(modal.getByText('avatar-50x50.jpg')).toBeVisible();
-    await modal.getByRole('button', { name: 'Fermer' }).click();
-    await expect(modal).toHaveCount(0, { timeout: 10_000 });
+    // The thumbnail derivative is made off the request path (F-8): reload until the vignette has it.
+    const art = planche(page, '01').locator('img.ep-planches-art');
+    await expect(async () => {
+      await page.goto(`/projet/${slug}`);
+      await expect(art).toBeVisible({ timeout: 3_000 });
+    }).toPass({ timeout: 45_000 });
 
-    // 3 · Page 2 → « ⇿ Double page », with no file linked at all.
-    await page.getByRole('button', { name: 'Ouvrir Page 2' }).click();
-    const modal2 = page.getByRole('dialog', { name: 'Page 2' });
-    // CS-2's card modal auto-saves on a 600 ms debounce and does NOT flush on close, so wait for the
-    // PATCH itself rather than closing straight away (see frontend-notes R6 · observed).
-    const saved = page.waitForResponse((r) => /\/pages\/[^/]+$/.test(r.url()) && r.request().method() === 'PATCH', {
-      timeout: 15_000,
-    });
-    await modal2.getByRole('combobox', { name: 'Type de page' }).click();
-    await page.getByRole('option', { name: /Double page/ }).click();
-    await saved;
-    await modal2.getByRole('button', { name: 'Fermer' }).click();
-    await expect(modal2).toHaveCount(0, { timeout: 10_000 });
+    // F-10: the bytes come from storage (derivatives, signed for a private file), never from the API.
+    const src = (await art.getAttribute('src'))!;
+    expect(src).toContain('thumb.webp');
+    expect(src).not.toContain('/projects/');
+    const srcset = (await art.getAttribute('srcset'))!;
+    expect(srcset).toMatch(/thumb\.webp\S* 320w/);
+    expect(srcset).toMatch(/web\.webp\S* 1280w/);
+    await expect(art).toHaveAttribute('loading', 'lazy');
+    await expect.poll(() => art.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 
-    // 4 · across the tab boundary: the strip renders the real file and the double's width.
-    await openChapitres(page, slug);
-    const chapterCard = page.getByRole('listitem').filter({ hasText: 'Chapitre 1' });
-    await chapterCard.getByRole('button', { name: /Chapitre 1/ }).click();
-
-    const planche = page.locator('img[alt="Page 1"]');
-    await expect(planche).toBeVisible({ timeout: 15_000 });
-    // F-10: the bytes come from storage/CDN, never from the API.
-    expect(await planche.getAttribute('src')).not.toContain('/projects/');
-    await expect(planche).toHaveJSProperty('naturalWidth', 50);
-
-    const widthOf = async (selector: string) => (await page.locator(selector).boundingBox())!.width;
-    const single = await widthOf('.ep-chapter-thumb:has(img[alt="Page 1"])');
-    const double = await widthOf('.ep-chapter-thumb:has-text("Page 2")');
-    const bare = await widthOf('.ep-chapter-thumb:has-text("Page 3")');
-    expect(single).toBeCloseTo(bare, 0);
-    expect(double).toBeCloseTo(bare * 2, 0);
+    // The number stays on top of the drawing; the bare planche keeps the hatch.
+    await expect(planche(page, '01').locator('.ep-planches-num')).toHaveText('01');
+    await expect(planche(page, '02').locator('img')).toHaveCount(0);
   });
 });
 
-/**
- * Round 8 — PLACEMENT. A card's slot in its chapter is explicit (`Page.position`), the strip's badge
- * shows the page number(s) that slot yields, and a « double » consumes TWO of them. Both write paths
- * — dragging a tile and the card modal's « PLACEMENT » field — go through `PATCH /pages/:id`.
- */
+/** R8 — a double takes two numbers and two columns; drag reorders. */
 test.describe.serial('CS-7 R8 · page placement', () => {
   let slug: string;
 
@@ -590,69 +472,27 @@ test.describe.serial('CS-7 R8 · page placement', () => {
     await page.close();
   });
 
-  test('CS7-E16: a double is numbered as two pages; drag and the modal both place a card', async ({ page }) => {
+  test('CS7-E16: a double is numbered as two pages and drawn twice as wide; dragging reorders', async ({ page }) => {
     await login(page, OWNER_EMAIL);
-    const patched = () =>
-      page.waitForResponse((r) => /\/pages\/[^/]+$/.test(r.url()) && r.request().method() === 'PATCH', { timeout: 15_000 });
-
-    // 1 · three cards, the second turned into a « double » spread.
     await page.goto(`/projet/${slug}`);
-    await ensureChapter(page);
-    const scenarioCol = page.getByRole('group').filter({ hasText: 'Scénario' });
-    for (const title of ['Page 1', 'Page 2', 'Page 3']) {
-      await scenarioCol.getByRole('button', { name: '＋ Ajouter une carte' }).click();
-      await expect(scenarioCol.getByText(title, { exact: true })).toBeVisible({ timeout: 8_000 });
-    }
-    await page.getByRole('button', { name: 'Ouvrir Page 2' }).click();
-    const modal2 = page.getByRole('dialog', { name: 'Page 2' });
-    let saved = patched();
-    await modal2.getByRole('combobox', { name: 'Type de page' }).click();
-    await page.getByRole('option', { name: /Double page/ }).click();
-    await saved;
-    await modal2.getByRole('button', { name: 'Fermer' }).click();
-    await expect(modal2).toHaveCount(0, { timeout: 10_000 });
+    await rail(page).getByRole('button', { name: '＋ Nouveau chapitre' }).click();
+    await expect(chapterEyebrow(page, 1)).toBeVisible({ timeout: 8_000 });
+    await addPlanche(page);
+    await addPlanche(page);
 
-    // 2 · the strip numbers the tiles, the double showing BOTH pages it represents.
-    await openChapitres(page, slug);
-    const chapterCard = page.getByRole('listitem').filter({ hasText: 'Chapitre 1' });
-    await chapterCard.getByRole('button', { name: /Chapitre 1/ }).click();
-    const tile = (title: string) => page.locator('.ep-chapter-thumb', { hasText: title });
-    await expect(tile('Page 1').getByText('1', { exact: true })).toBeVisible({ timeout: 15_000 });
-    await expect(tile('Page 2').getByText('2-3', { exact: true })).toBeVisible();
-    await expect(tile('Page 3').getByText('4', { exact: true })).toBeVisible();
+    // « Type de page › Double page » on the first: it takes 01–02, the next one renumbers to 03.
+    await plancheMenu(page, '01', /Type de page/, /Double page/);
+    await expect(planche(page, '01–02')).toBeVisible({ timeout: 8_000 });
+    await expect(planche(page, '03')).toBeVisible();
+    const single = (await planche(page, '03').boundingBox())!;
+    const double = (await planche(page, '01–02').boundingBox())!;
+    expect(double.width).toBeGreaterThan(single.width * 1.8);
 
-    // 3 · drag the last tile onto the first — the placement survives a reload.
-    saved = patched();
-    await tile('Page 3').dragTo(tile('Page 1'));
-    await saved;
+    // Drag the single in front of the double: it becomes 01 and the double 02–03, and it persists.
+    await planche(page, '03').dragTo(planche(page, '01–02'));
+    await expect(planche(page, '01')).toBeVisible({ timeout: 8_000 });
+    await expect(planche(page, '02–03')).toBeVisible();
     await page.reload();
-    await chapterCard.getByRole('button', { name: /Chapitre 1/ }).click();
-    await expect(page.locator('.ep-chapter-thumb').first()).toContainText('Page 3', { timeout: 15_000 });
-    await expect(tile('Page 3').getByText('1', { exact: true })).toBeVisible();
-
-    // 4 · the modal's « PLACEMENT » field is the keyboard path to the same move, and it spells out
-    //     the page numbers the slot yields — two of them for the double.
-    await page.goto(`/projet/${slug}`);
-    await page.getByRole('button', { name: 'Ouvrir Page 2' }).click();
-    const modal = page.getByRole('dialog', { name: 'Page 2' });
-    // Three cards, one of them a spread → the chapter is 4 pages, and Page 2 sits last on 3–4.
-    await expect(modal.getByText('Pages 3–4 sur 4')).toBeVisible({ timeout: 10_000 });
-    saved = patched();
-    await modal.getByLabel('Placement').fill('1');
-    await modal.getByLabel('Placement').press('Enter');
-    await saved;
-    await expect(modal.getByText('Pages 1–2 sur 4')).toBeVisible({ timeout: 10_000 });
-    await modal.getByRole('button', { name: 'Fermer' }).click();
-
-    await openChapitres(page, slug);
-    await chapterCard.getByRole('button', { name: /Chapitre 1/ }).click();
-    await expect(page.locator('.ep-chapter-thumb').first()).toContainText('Page 2', { timeout: 15_000 });
-    await expect(tile('Page 2').getByText('1-2', { exact: true })).toBeVisible();
-
-    // 5 · the spread stays two tiles wide on mobile — the ≤480px rule scales both sizes.
-    await page.setViewportSize({ width: 375, height: 780 });
-    const widthOf = async (title: string) => (await tile(title).boundingBox())!.width;
-    expect(await widthOf('Page 2')).toBeCloseTo((await widthOf('Page 3')) * 2, 0);
-    await noHorizontalOverflow(page);
+    await expect(planche(page, '02–03')).toBeVisible({ timeout: 10_000 });
   });
 });

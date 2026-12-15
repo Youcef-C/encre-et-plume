@@ -10,12 +10,13 @@ import type {
   AssetType,
   AssetUsageResponse,
   AssetVersionItem,
+  AssetVersionStatus,
+  CreateAssetFromUrlRequest,
   CreateAssetRequest,
   LinkAssetRequest,
+  PlancheArt,
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
-import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
 import {
   ASSET_ALLOWED_CONTENT_TYPES,
   ASSET_KIND_META,
@@ -34,16 +35,18 @@ import {
   isPlancheFormat,
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { fetchPublic } from './public-fetch';
 import { MediaService, sanitizeDocxHtml } from '../media/media.service';
 import { S3StorageService } from '../media/s3-storage.service';
 import { CorrectionsService } from './corrections.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { OPEN_CORRECTION_STATUS } from './open-corrections';
 import { isMemberOf } from './projects.service';
-import { GROUP_GATE_CREATORS, assertCanWrite, type ProjectWithCreators } from './members.service';
+import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, hasGroupPermission, type ProjectWithCreators } from './members.service';
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
+const FETCH_TIMEOUT_MS = 15_000; // « Depuis un lien »: the whole fetch (every hop) has this budget
 
 const ASSET_ALLOWED_SET = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXT_SET = new Set<string>(DRAWING_SOURCE_EXTENSIONS);
@@ -60,11 +63,13 @@ const ASSET_PAGE_LINKS_INCLUDE = {
   pageLinks: { include: { page: { select: { id: true, title: true } } }, orderBy: { createdAt: 'asc' } },
 } as const;
 
-/** Everything `toAssetItem` reads: links + Studio 5A « N NOTES » (open corrections) + « FIGÉ » (CS-20 pins). */
+/** Everything `toAssetItem` reads: links + Studio 5A « N NOTES » (open corrections) + « FIGÉ » (CS-20 pins)
+ *  + CS-19 proposals waiting for a « Fusion » holder. */
 const ASSET_ITEM_INCLUDE = {
   ...ASSET_PAGE_LINKS_INCLUDE,
   corrections: { where: OPEN_CORRECTION_STATUS, select: { filedAgainstVersion: true } },
   handoffPinnedPages: { select: { drawnAgainstVersion: true }, distinct: ['drawnAgainstVersion' as const] },
+  _count: { select: { versions: { where: { status: 'proposee' as const } } } },
 };
 
 /** Studio 5A — a chapter's files: its own (chapter kinds), its planches' (via the link join), and the
@@ -111,25 +116,6 @@ function deriveAssetType(contentType: string, filename: string): AssetType {
   return /sc[eé]nario/i.test(filename) ? 'scenario' : 'texte';
 }
 
-/** D14: reject loopback / private / link-local / CGNAT ranges (IPv4 + IPv6) to block SSRF. */
-function isPrivateIp(ip: string): boolean {
-  if (isIP(ip) === 4) {
-    const [a, b] = ip.split('.').map(Number);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true; // link-local (cloud metadata)
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
-    return false;
-  }
-  const v = ip.toLowerCase();
-  if (v === '::1' || v === '::') return true;
-  if (v.startsWith('fc') || v.startsWith('fd')) return true; // unique-local
-  if (v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb')) return true; // link-local
-  if (v.startsWith('::ffff:')) return isPrivateIp(v.slice(7)); // IPv4-mapped
-  return false;
-}
-
 /**
  * CS-3 project assets — versioned logical files backed by F-10 Media. Every route is member-gated
  * (owner or WorkCreator via isMemberOf, mirroring CS-2): unknown → 404, non-member public → 403,
@@ -164,17 +150,13 @@ export class AssetsService {
     const existing = await this.prisma.asset.findUnique({
       where: { projectId_filename: { projectId: project.id, filename } },
     });
-    if (existing) {
-      const item = await this.appendVersion(accountId, existing as { id: string; currentVersion: number }, media, body.note);
-      if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouvelle version de ${filename}`);
-      return item;
-    }
+    if (existing) return this.appendVersion(accountId, project, existing, media, body.note, body.notifyGroup);
 
     // B7: a declared type overrides derivation; Studio 5A: the kind decides the type.
     const type = body.type ?? (kind ? ASSET_KIND_META[kind].type : deriveAssetType(media.contentType, filename));
     const created = await this.prisma.$transaction(async (tx) => {
       const asset = await tx.asset.create({
-        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, size: media.size, mediaId: media.id },
+        data: { projectId: project.id, type: type as never, kind, chapterId, filename, currentVersion: 1, lastVersion: 1, size: media.size, mediaId: media.id },
       });
       await tx.assetVersion.create({
         data: { assetId: (asset as { id: string }).id, version: 1, mediaId: media.id, size: media.size, note: body.note ?? null, authorId: accountId },
@@ -213,65 +195,41 @@ export class AssetsService {
     return { kind, chapterId, pageId };
   }
 
-  /** « Prévenir le groupe » — every other member gets a project_activity notification. Never throws.
+  /** « Prévenir le groupe » — every other member (or only those `only` keeps) gets a project_activity
+   *  notification. Never throws.
    *  ponytail: inline like CS-5's notifyMembers; move to the F-8 queue if groups grow large. */
-  private async notifyGroup(project: ProjectWithCreators & { id: string }, actorId: string, message: string): Promise<void> {
-    if (!this.notifications) return;
-    const recipients = new Set([project.ownerId, ...(project.work?.creators.map((c) => c.accountId) ?? [])]);
+  private async notifyGroup(
+    project: ProjectWithCreators & { id: string },
+    actorId: string,
+    message: string,
+    only: (accountId: string) => boolean = () => true,
+  ): Promise<void> {
+    const recipients = new Set([project.ownerId, ...(project.work?.creators.map((c) => c.accountId) ?? [])].filter(only));
     recipients.delete(actorId);
-    for (const recipientId of recipients) {
-      await this.notifications
-        .create({ recipientId, type: 'project_activity', refId: project.id, sourceUserId: actorId, message })
-        .catch(() => null);
-    }
+    for (const recipientId of recipients) await this.notifyOne(recipientId, actorId, project.id, message);
+  }
+
+  private async notifyOne(recipientId: string, actorId: string, projectId: string, message: string): Promise<void> {
+    await this.notifications?.create({ recipientId, type: 'project_activity', refId: projectId, sourceUserId: actorId, message }).catch(() => null);
   }
 
   // ── B3: import from a URL (SSRF-guarded server-side fetch) ────────────────
-  async createFromUrl(accountId: string, slug: string, body: { url: string; filename?: string; type?: AssetType }): Promise<AssetItem> {
+  async createFromUrl(accountId: string, slug: string, body: CreateAssetFromUrlRequest): Promise<AssetItem> {
     // Gate BEFORE fetching — never fetch on behalf of a non-member, and never burn a server-side fetch
-    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1).
-    await this.resolveWritableProject(accountId, slug);
-    const { buffer, contentType } = await this.fetchGuarded(body.url);
+    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1). The
+    // Studio 5A destination is checked here too, for the same reason.
+    const project = await this.resolveWritableProject(accountId, slug);
+    await this.resolveDestination(project, body);
+    // SSRF boundary (public-fetch.ts): blocked literals, connect-time address check, ≤3 hops, one 15 s budget.
+    const { buffer, contentType } = await fetchPublic(body.url, {
+      maxBytes: MAX_UPLOAD_BYTES,
+      accept: (ct) => ASSET_ALLOWED_SET.has(ct),
+      timeoutMs: FETCH_TIMEOUT_MS,
+    });
     const media = await this.media.ingestAsset(accountId, buffer, contentType);
     const filename = (body.filename ?? lastPathSegment(body.url)).trim() || 'fichier';
-    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type });
-  }
-
-  /** D14: http(s) only; DNS-resolve + IP-range check every hop; ≤3 redirects; hard byte cap; allowlist. */
-  private async fetchGuarded(url: string): Promise<{ buffer: Buffer; contentType: string }> {
-    let current = url;
-    for (let hop = 0; hop <= 3; hop++) {
-      await this.assertSafeUrl(current);
-      const res = await fetch(current, { redirect: 'manual' });
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (!location) throw new BadRequestException('Redirection invalide');
-        current = new URL(location, current).toString();
-        continue;
-      }
-      const contentType = (res.headers.get('content-type') ?? '').split(';')[0]?.trim() ?? '';
-      if (!ASSET_ALLOWED_SET.has(contentType)) throw new BadRequestException('Format non pris en charge');
-      const buffer = await readCapped(res, MAX_UPLOAD_BYTES);
-      return { buffer, contentType };
-    }
-    throw new BadRequestException('Trop de redirections');
-  }
-
-  private async assertSafeUrl(url: string): Promise<void> {
-    let u: URL;
-    try {
-      u = new URL(url);
-    } catch {
-      throw new BadRequestException('URL invalide');
-    }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new BadRequestException('URL non autorisée');
-    const host = u.hostname.replace(/^\[|\]$/g, ''); // strip IPv6 brackets
-    if (isIP(host)) {
-      if (isPrivateIp(host)) throw new BadRequestException('URL non autorisée');
-      return;
-    }
-    const addrs = await lookup(host, { all: true });
-    for (const a of addrs) if (isPrivateIp(a.address)) throw new BadRequestException('URL non autorisée');
+    const { kind, chapterId, pageId, notifyGroup } = body;
+    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type, kind, chapterId, pageId, notifyGroup });
   }
 
   // ── B5: add a new version of an existing asset ────────────────────────────
@@ -283,48 +241,125 @@ export class AssetsService {
     if (!asset) throw new NotFoundException('Fichier introuvable');
     const media = await this.loadOwnReadyAssetMedia(accountId, body.mediaId);
     assertPlancheFormat(asset.kind, media);
-    const item = await this.appendVersion(accountId, asset, media, body.note);
-    if (body.notifyGroup) await this.notifyGroup(project, accountId, `Nouvelle version de ${asset.filename}`);
-    return item;
+    return this.appendVersion(accountId, project, asset, media, body.note, body.notifyGroup);
   }
 
+  /**
+   * CS-19 — THE version chokepoint: the upload, the re-import and the CS-4 editor snapshot all land here.
+   * A « Fusion » holder's version is integrated and becomes the head (unchanged behaviour); anyone
+   * else's is a PROPOSAL: saved and visible, but the head (what the œuvre shows) does not move until a
+   * Fusion holder integrates it. Same transaction either way.
+   */
   private async appendVersion(
     accountId: string,
-    asset: { id: string; currentVersion: number },
+    project: ProjectWithCreators & { id: string },
+    asset: { id: string; filename: string },
     media: MediaRow,
     note?: string,
+    notifyGroup?: boolean,
   ): Promise<AssetItem> {
-    const nextVersion = asset.currentVersion + 1;
-    await this.prisma.$transaction(async (tx) => {
+    const integrate = hasGroupPermission(project, accountId, 'fusion');
+    const version = await this.prisma.$transaction(async (tx) => {
+      // High-water mark, not currentVersion + 1 nor max(surviving) + 1: deleting versions repoints the head,
+      // and a reused number would retarget Correction.filedAgainstVersion / handoff pins (the past is never
+      // rewritten). The increment also row-locks the asset, serializing concurrent uploads.
+      const { lastVersion } = await tx.asset.update({ where: { id: asset.id }, data: { lastVersion: { increment: 1 } }, select: { lastVersion: true } });
       await tx.assetVersion.create({
-        data: { assetId: asset.id, version: nextVersion, mediaId: media.id, size: media.size, note: note ?? null, authorId: accountId },
+        data: { assetId: asset.id, version: lastVersion, mediaId: media.id, size: media.size, note: note ?? null, authorId: accountId, status: integrate ? 'integree' : 'proposee' },
       });
-      await tx.asset.update({
-        where: { id: asset.id },
-        data: { currentVersion: nextVersion, mediaId: media.id, size: media.size },
-      });
+      if (integrate) await this.repointHead(tx, asset.id, { version: lastVersion, mediaId: media.id, size: media.size });
+      return lastVersion;
     });
-    // CS-5 B5: a new version lands → notify authors of this file's open corrections (never throws).
-    await this.corrections?.notifyNewVersion(asset.id, accountId);
-    return this.getAssetItem(asset.id);
+    if (integrate) {
+      // CS-5 B5: a new version lands → notify authors of this file's open corrections (never throws).
+      await this.corrections?.notifyNewVersion(asset.id, accountId);
+      if (notifyGroup) await this.notifyGroup(project, accountId, `Nouvelle version de ${asset.filename}`);
+      return this.getAssetItem(asset.id);
+    }
+    // Whoever can integrate it has to learn it exists; « Prévenir le groupe » widens that to every member.
+    await this.notifyGroup(
+      project,
+      accountId,
+      `Nouvelle version proposée de ${asset.filename}, en attente de fusion`,
+      notifyGroup ? undefined : (id) => hasGroupPermission(project, id, 'fusion'),
+    );
+    return { ...(await this.getAssetItem(asset.id)), proposedVersion: version };
+  }
+
+  /** The head repoint (CS-3 active version, new integrated version, CS-18 delete; CS-19 integrate uses its
+   *  forward-only form): currentVersion drives linkedFiles[].version, the "⎘ vN" badge, the preview
+   *  (getPreview signs asset.mediaId), the grid. */
+  private async repointHead(db: Prisma.TransactionClient, assetId: string, to: { version: number; mediaId: string; size: number }): Promise<void> {
+    await db.asset.update({ where: { id: assetId }, data: { currentVersion: to.version, mediaId: to.mediaId, size: to.size } });
   }
 
   // ── set the active/current version (repoints the Asset head; does NOT create a version) ──
   async setActiveVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
-    const asset = await this.loadWritableAsset(accountId, assetId);
+    const asset = await this.loadMemberAsset(accountId, assetId);
+    // CS-19: repointing the head IS a merge, so « Fusion » (was « Écriture ») — a deliberate tightening.
+    assertCanMerge(asset.project, accountId);
     if (!Number.isInteger(version) || version < 1) throw new BadRequestException('Version invalide');
     if (version === asset.currentVersion) return this.getAssetItem(assetId); // idempotent no-op
     const target = (await this.prisma.assetVersion.findUnique({
       where: { assetId_version: { assetId, version } },
-    })) as { mediaId: string; size: number } | null;
+    })) as { mediaId: string; size: number; status?: string } | null;
     if (!target) throw new NotFoundException('Version introuvable');
-    // Repoint the denormalized head: currentVersion drives linkedFiles[].version, the "⎘ vN" badge,
-    // the preview (getPreview signs asset.mediaId), and the Fichiers grid.
-    await this.prisma.asset.update({
-      where: { id: assetId },
-      data: { currentVersion: version, mediaId: target.mediaId, size: target.size },
-    });
+    if (target.status === 'proposee') throw new ConflictException('Cette version attend sa fusion : intégrez-la ou rejetez-la.');
+    await this.repointHead(this.prisma, assetId, { version, mediaId: target.mediaId, size: target.size });
     return this.getAssetItem(assetId);
+  }
+
+  // ── CS-19: integrate a proposed version (« Fusion »): it becomes integree AND the head ──
+  async integrateVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId);
+    assertCanMerge(asset.project, accountId); // a proposer never integrates their own without the right
+    const row = await this.loadVersionRow(assetId, version);
+    if (row.status === 'integree') return this.getAssetItem(assetId); // idempotent no-op
+    const integrated = await this.prisma.$transaction(async (tx) => {
+      // Conditional: of two concurrent integrations (or an integrate racing a reject) exactly one writes.
+      const { count } = await tx.assetVersion.updateMany({ where: { assetId, version, status: 'proposee' }, data: { status: 'integree' } });
+      if (count === 0) return false;
+      // The forward-only form of repointHead: integrating an older proposal over a newer integrated head
+      // would silently roll the œuvre back. The WHERE is re-checked under the row lock, so it holds under races.
+      const { count: forward } = await tx.asset.updateMany({
+        where: { id: assetId, currentVersion: { lt: version } },
+        data: { currentVersion: version, mediaId: row.mediaId, size: row.size },
+      });
+      if (forward === 0) throw new ConflictException('Une version plus récente est déjà intégrée.');
+      return true;
+    });
+    if (integrated) {
+      await this.corrections?.notifyNewVersion(assetId, accountId);
+      if (row.authorId !== accountId) await this.notifyOne(row.authorId, accountId, asset.projectId, `Votre version ${version} de ${asset.filename} a été intégrée`);
+    }
+    return this.getAssetItem(assetId);
+  }
+
+  // ── CS-19: reject a proposed version (« Fusion », or its author withdrawing it): row + blob go ──
+  async rejectVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId);
+    const row = await this.loadVersionRow(assetId, version);
+    if (row.authorId !== accountId && !hasGroupPermission(asset.project, accountId, 'fusion')) {
+      throw new ForbiddenException("Vous n'avez pas la permission « Fusion » sur ce projet.");
+    }
+    // An integrated version is history: CS-18's delete is that path, so neither becomes a backdoor for the other.
+    if (row.status === 'integree') throw new ConflictException('Cette version est déjà intégrée : supprimez-la depuis l’historique.');
+    const blobStillUsed = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.assetVersion.deleteMany({ where: { assetId, version, status: 'proposee' } });
+      if (count === 0) throw new ConflictException('Cette version vient d’être intégrée ou retirée.');
+      return (await tx.assetVersion.count({ where: { assetId, mediaId: row.mediaId } })) > 0;
+    });
+    if (!blobStillUsed) await this.media.deleteMediaById(row.mediaId).catch(() => {}); // best effort, like deleteVersion
+    if (row.authorId !== accountId) await this.notifyOne(row.authorId, accountId, asset.projectId, `Votre version ${version} de ${asset.filename} a été rejetée`);
+    return this.getAssetItem(assetId);
+  }
+
+  private async loadVersionRow(assetId: string, version: number) {
+    const row = (await this.prisma.assetVersion.findUnique({ where: { assetId_version: { assetId, version } } })) as
+      | { status: 'proposee' | 'integree'; authorId: string; mediaId: string; size: number }
+      | null;
+    if (!row) throw new NotFoundException('Version introuvable');
+    return row;
   }
 
   // ── B6: version chain ─────────────────────────────────────────────────────
@@ -342,7 +377,7 @@ export class AssetsService {
     return Promise.all(
       rows.map(async (r) => {
         const row = r as unknown as {
-          version: number; mediaId: string; size: number; note: string | null;
+          version: number; mediaId: string; size: number; note: string | null; status: AssetVersionStatus;
           authorId: string; createdAt: Date; author: { displayName: string };
         };
         return {
@@ -355,9 +390,49 @@ export class AssetsService {
           createdAt: row.createdAt.toISOString(),
           thumbnailUrl: await this.resolveThumb(mediaById.get(row.mediaId)),
           active: row.version === asset.currentVersion,
+          status: row.status,
         };
       }),
     );
+  }
+
+  // ── CS-18: delete ONE version (author or project leader); the chain stays linear and never empty ──
+  async deleteVersion(accountId: string, assetId: string, version: number): Promise<AssetItem> {
+    const asset = await this.loadMemberAsset(accountId, assetId); // soft-deleted projects 404 here
+    const row = await this.prisma.assetVersion.findUnique({ where: { assetId_version: { assetId, version } } });
+    if (!row) throw new NotFoundException('Version introuvable');
+    if (row.authorId !== accountId && !canManageProject(asset.project as never, accountId)) {
+      throw new ForbiddenException('Seuls l’auteur de la version et les responsables du projet peuvent la supprimer.');
+    }
+    // CS-19: a proposal is withdrawn through reject (row + blob); this path is for integrated history only.
+    if (row.status === 'proposee') throw new ConflictException('Cette version attend sa fusion : rejetez-la plutôt.');
+    // Deleting the active version MOVES the head, which is a merge: « Fusion » (leadership implies it).
+    if (version === asset.currentVersion) assertCanMerge(asset.project, accountId);
+    const blobStillUsed = await this.prisma.$transaction(async (tx) => {
+      // A correction still open against this number would silently point at nothing: refuse, the past stays readable.
+      if ((await tx.correction.count({ where: { assetId, filedAgainstVersion: version, ...OPEN_CORRECTION_STATUS } })) > 0) {
+        throw new ConflictException('Des corrections ouvertes portent sur cette version : elle ne peut pas être supprimée.');
+      }
+      // 5F — same rule as a whole-file delete, inside the transaction so a publish cannot slip in between.
+      const media = await tx.media.findMany({ where: { id: row.mediaId }, select: { bucketKey: true, variants: true } });
+      const keys = media.flatMap((m) => [m.bucketKey, ...Object.values((m.variants ?? {}) as Record<string, string>)]).filter(Boolean);
+      if (keys.length > 0 && (await tx.planche.count({ where: { image: { in: keys } } })) > 0) {
+        throw new ConflictException('Cette version illustre un chapitre publié : elle ne peut pas être supprimée.');
+      }
+      // CS-19: a file always keeps one INTEGRATED version — proposals alone can never be what the œuvre shows.
+      if ((await tx.assetVersion.count({ where: { assetId, status: 'integree' } })) <= 1) throw new ConflictException('Impossible de supprimer la seule version intégrée du fichier.');
+      const rest = await tx.assetVersion.findMany({ where: { assetId, version: { not: version } }, orderBy: { version: 'asc' }, select: { version: true, mediaId: true, size: true, status: true } });
+      if (version === asset.currentVersion) {
+        // CS-3 active-version rule: repoint the head to the nearest remaining INTEGRATED version (older first) BEFORE the row goes.
+        const integrated = rest.filter((v) => v.status !== 'proposee');
+        const nearest = [...integrated].reverse().find((v) => v.version < version) ?? integrated[0]!;
+        await this.repointHead(tx, assetId, nearest);
+      }
+      await tx.assetVersion.delete({ where: { assetId_version: { assetId, version } } });
+      return rest.some((v) => v.mediaId === row.mediaId);
+    });
+    if (!blobStillUsed) await this.media.deleteMediaById(row.mediaId).catch(() => {}); // best effort, like deleteAsset
+    return this.getAssetItem(assetId);
   }
 
   // ── link asset → card (2026-07-14: scenario/texte/ref = many cards; dessin/page = one; B8 re-type) ──
@@ -574,6 +649,7 @@ export class AssetsService {
     const where = {
       assetId: { in: heads.map((h) => h.id) },
       NOT: heads.map((h) => ({ assetId: h.id, version: h.currentVersion })),
+      status: 'integree' as const, // CS-19: a pending proposal is not a « previous » version
     };
     const total = await this.prisma.assetVersion.count({ where });
     const rows = (await this.prisma.assetVersion.findMany({
@@ -686,6 +762,7 @@ export class AssetsService {
       kind?: string | null; chapterId?: string | null;
       corrections?: { filedAgainstVersion: number }[];
       handoffPinnedPages?: { drawnAgainstVersion: number | null }[];
+      _count?: { versions: number };
     },
     media: MediaRow | undefined,
   ): Promise<AssetItem> {
@@ -707,6 +784,7 @@ export class AssetsService {
       // Same against-current rule as the planche tally (CS-26): a note on v2 of a file now at v5 is superseded.
       openNoteCount: (asset.corrections ?? []).filter((c) => c.filedAgainstVersion === asset.currentVersion).length,
       frozen: (asset.handoffPinnedPages ?? []).some((p) => p.drawnAgainstVersion === asset.currentVersion),
+      pendingCount: asset._count?.versions ?? 0,
     };
   }
 
@@ -724,20 +802,46 @@ export class AssetsService {
     return urls;
   }
 
+  /**
+   * Chemin de fer artwork, batched: `candidates[i]` is planche i's drawings, best first. ONE `Media`
+   * query for all of them; per planche the first one with a `thumb` derivative wins (a .psd or .clip has
+   * none) and ONLY that one is signed, its `thumb` (320w) and `web` (1280w) for the strip's srcset. No
+   * `web` derivative → null, never the original. Signed per 5-minute window (S3 presignGetStable), so a
+   * workspace reload keeps the same URLs and the browser cache holds.
+   */
+  async stripArt(candidates: string[][]): Promise<(PlancheArt | null)[]> {
+    const ids = [...new Set(candidates.flat())];
+    if (ids.length === 0) return candidates.map(() => null);
+    const rows = (await this.prisma.media.findMany({ where: { id: { in: ids } } })) as unknown as MediaRow[];
+    const byId = new Map(rows.map((m) => [m.id, m]));
+    return Promise.all(
+      candidates.map(async (list) => {
+        const m = list.map((id) => byId.get(id)).find((x) => x?.variants?.thumb);
+        if (!m) return null;
+        const web = m.variants.web;
+        return { thumb: await this.deliver(m, m.variants.thumb!, true), web: web ? await this.deliver(m, web, true) : null };
+      }),
+    );
+  }
+
   /** Thumbnail from the media's `thumb` variant — public → as stored, private → short-lived signed;
    *  documents/psd have no thumb variant → null (FE renders a placeholder tile). */
   private async resolveThumb(media: MediaRow | undefined): Promise<string | null> {
     const key = media?.variants?.thumb;
     if (!media || !key) return null;
-    if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return this.deliver(media, key);
   }
 
   /** Sign a variant key (fall back to `orig`); public media returns the stored URL as-is. */
   private async signVariant(media: MediaRow, variant: 'web' | 'orig'): Promise<string> {
-    const key = media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey;
+    return this.deliver(media, media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey);
+  }
+
+  /** F-10 delivery of one stored key: public media as stored (its CDN URL), private signed short-lived.
+   *  `stable` signs per 5-minute window, so repeated reads return the same URL. */
+  private async deliver(media: MediaRow, key: string, stable = false): Promise<string> {
     if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return stable ? this.s3.presignGetStable(key, SIGNED_URL_TTL()) : this.s3.presignGet(key, SIGNED_URL_TTL());
   }
 
   private async loadOwnReadyAssetMedia(accountId: string, mediaId: string): Promise<MediaRow> {
@@ -751,7 +855,7 @@ export class AssetsService {
   /** READ resolver — membership only (list/preview/versions). Writes use `resolveWritableProject`. */
   private async resolveMemberProject(accountId: string, slug: string) {
     const project = await this.prisma.project.findUnique({
-      where: { slug },
+      where: { slug, deletedAt: null },
       // CS-10 B-4: load groupRole/permissions, not just accountId — without them no gate is possible
       // downstream, which is exactly how the write routes below stayed open to any member.
       include: { work: { include: { creators: GROUP_GATE_CREATORS } } },
@@ -775,7 +879,7 @@ export class AssetsService {
   /** READ resolver — an asset with its project membership context + current link set. */
   private async loadMemberAsset(accountId: string, assetId: string) {
     const asset = await this.prisma.asset.findUnique({
-      where: { id: assetId },
+      where: { id: assetId, project: { deletedAt: null } },
       include: {
         project: { include: { work: { include: { creators: GROUP_GATE_CREATORS } } } },
         pageLinks: { select: { pageId: true } },
@@ -818,23 +922,3 @@ function lastPathSegment(url: string): string {
   }
 }
 
-/** Stream-read a fetch Response with a hard byte cap (aborts once exceeded). */
-async function readCapped(res: Response, cap: number): Promise<Buffer> {
-  const reader = res.body?.getReader();
-  if (!reader) return Buffer.alloc(0);
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      total += value.length;
-      if (total > cap) {
-        await reader.cancel().catch(() => {});
-        throw new BadRequestException('Fichier trop volumineux (max 10 Mo)');
-      }
-      chunks.push(Buffer.from(value));
-    }
-  }
-  return Buffer.concat(chunks);
-}

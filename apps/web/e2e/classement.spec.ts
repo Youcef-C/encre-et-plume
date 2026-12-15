@@ -2,7 +2,7 @@
  * DR-7 "Classement" all-time ranking — e2e acceptance suite.
  *
  * Category tabs (user-requested 2026-07-05 — replaces the genre-filter chips): Mangas, Romans,
- * Illustrations, Dessinateurs & Scénaristes, each backed by GET /ranking?category=. The row
+ * Illustrations, Artistes, each backed by GET /ranking?category=. The row
  * action verb also depends on the category (polish fix, 2026-07-05): "Lire" for mangas/romans,
  * "Voir" for illustrations, "Voir le profil" for créateurs.
  *
@@ -77,15 +77,16 @@ test.describe('Classement all-time ranking', () => {
     await expect(rows.first()).toContainText('Néon Sutra');
     await expect(page.getByRole('button', { name: 'Mangas' })).toHaveAttribute('aria-pressed', 'true');
     // Redesign period pill: works rank on all-time likes.
-    await expect(page.getByText('Depuis toujours')).toBeVisible();
+    // exact: the subtitle and « Comment ça se compte » also say « depuis toujours ».
+    await expect(page.getByText('Depuis toujours', { exact: true })).toBeVisible();
   });
 
-  test('clicking "Dessinateurs & Scénaristes" filters the list and updates the URL + pressed tab', async ({ page }) => {
+  test('clicking "Artistes" filters the list and updates the URL + pressed tab', async ({ page }) => {
     await page.goto('/classement');
     await expect(page.getByText('Néon Sutra')).toBeVisible();
-    await page.getByRole('button', { name: 'Dessinateurs & Scénaristes' }).click();
+    await page.getByRole('button', { name: 'Artistes' }).click();
     await expect(page).toHaveURL(/category=createurs/);
-    await expect(page.getByRole('button', { name: 'Dessinateurs & Scénaristes' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByRole('button', { name: 'Artistes' })).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByText('Yuki Moreau')).toBeVisible();
     await expect(page.getByText('Néon Sutra')).not.toBeVisible();
   });

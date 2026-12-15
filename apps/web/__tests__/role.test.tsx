@@ -1,9 +1,9 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
 import type { AccountSummary, UserRole } from '@encre-et-plume/shared';
-import { RoleSimulationProvider, useEffectiveRole } from '../lib/role';
+import { RoleSimulationProvider, useEffectiveRole, canReach, demoRolesEnabled } from '../lib/role';
 
 const base: AccountSummary = {
   id: 'a1',
@@ -80,5 +80,60 @@ describe('useEffectiveRole', () => {
     expect(screen.getByTestId('role')).toHaveTextContent('admin');
     await user.click(screen.getByText('set editor'));
     expect(screen.getByTestId('role')).toHaveTextContent('editor');
+  });
+});
+
+// F-2 security: the client-side demo switcher must not exist in deployed builds.
+describe('demo role switcher availability', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('is on outside production builds (dev, tests) by default', () => {
+    expect(demoRolesEnabled()).toBe(true);
+  });
+
+  it('is off when NEXT_PUBLIC_DEMO_ROLES=0', () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ROLES', '0');
+    expect(demoRolesEnabled()).toBe(false);
+  });
+
+  it('is off in a production build unless NEXT_PUBLIC_DEMO_ROLES=1', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(demoRolesEnabled()).toBe(false);
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ROLES', '1');
+    expect(demoRolesEnabled()).toBe(true);
+  });
+
+  it('ignores a simulated role when the switcher is off', async () => {
+    vi.stubEnv('NEXT_PUBLIC_DEMO_ROLES', '0');
+    const user = userEvent.setup();
+    wrap({ ...base, role: 'utilisateur' });
+    await user.click(screen.getByText('set admin'));
+    expect(screen.getByTestId('role')).toHaveTextContent('utilisateur');
+  });
+});
+
+describe('canReach', () => {
+  const editor = { ...base, role: 'editor' as UserRole, verified: true };
+
+  it('is false when signed out', () => {
+    expect(canReach('admin', 'admin', null)).toBe(false);
+  });
+
+  it('needs the exact role', () => {
+    expect(canReach('admin', 'admin', { ...base, role: 'admin' })).toBe(true);
+    expect(canReach('maintainer', 'maintainer', { ...base, role: 'maintainer' })).toBe(true);
+    expect(canReach('admin', 'maintainer', { ...base, role: 'maintainer' })).toBe(false);
+    expect(canReach('editor', 'utilisateur', base)).toBe(false);
+    expect(canReach(['admin', 'maintainer'], 'maintainer', { ...base, role: 'maintainer' })).toBe(true);
+    expect(canReach(['admin', 'maintainer'], 'editor', { ...base, role: 'editor', verified: true })).toBe(false);
+  });
+
+  it('a real editor also needs the admin-set verified flag', () => {
+    expect(canReach('editor', 'editor', editor)).toBe(true);
+    expect(canReach('editor', 'editor', { ...editor, verified: false })).toBe(false);
+  });
+
+  it('a simulated editor (demo builds only) skips the verified flag', () => {
+    expect(canReach('editor', 'editor', base)).toBe(true);
   });
 });

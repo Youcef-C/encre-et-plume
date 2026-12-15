@@ -145,6 +145,9 @@ async function main() {
       await prisma.editorPick.deleteMany({ where: { workId: { in: ids } } });
       await prisma.illustrationCollection.deleteMany({ where: { workId: { in: ids } } });
       await prisma.chapter.deleteMany({ where: { workId: { in: ids } } });
+      // CS-11: an e2e project's rights agreement (its consents first; both FK-restrict the delete).
+      await prisma.rightsConsent.deleteMany({ where: { agreement: { workId: { in: ids } } } });
+      await prisma.rightsAgreement.deleteMany({ where: { workId: { in: ids } } });
       await prisma.workCreator.deleteMany({ where: { workId: { in: ids } } });
       const { count } = await prisma.work.deleteMany({ where: { id: { in: ids } } });
       process.stdout.write(`[e2e-teardown] swept ${count} orphan e2e Work row(s)\n`);
@@ -193,6 +196,59 @@ async function main() {
   // itself has no FK to a seeded account, so it doesn't need cleanup here.
   if (accountIds.length > 0) {
     await prisma.application.deleteMany({ where: { applicantId: { in: accountIds } } });
+  }
+
+  // 4i2. MR-6: the throwaway accounts' payouts (their items cascade) and payout methods (Payout and
+  // PayoutMethod RESTRICT Account deletion; PayoutItem RESTRICTs Earning deletion, below).
+  if (accountIds.length > 0) {
+    await prisma.payout.deleteMany({ where: { creatorId: { in: accountIds } } });
+    await prisma.payoutMethod.deleteMany({ where: { accountId: { in: accountIds } } });
+  }
+
+  // 4i3. MR-7: the payments paid by or to the throwaway accounts (Payment → Earning blocks the earnings below), with
+  // their refund requests and refunds. Test data only: real payments are never deleted.
+  if (accountIds.length > 0) {
+    const [subs, dons] = await Promise.all([
+      prisma.subscription.findMany({ where: { supporterId: { in: accountIds } }, select: { id: true } }),
+      prisma.donation.findMany({ where: { OR: [{ donorId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }] }, select: { id: true } }),
+    ]);
+    const payments = await prisma.payment.findMany({
+      where: { OR: [{ payerId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }, { refId: { in: [...subs, ...dons].map((x) => x.id) } }] },
+      select: { id: true },
+    });
+    const paymentIds = payments.map((x) => x.id);
+    await prisma.refund.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.refundRequest.deleteMany({ where: { paymentId: { in: paymentIds } } });
+    await prisma.dispute.deleteMany({ where: { paymentId: { in: paymentIds } } }); // AD-12
+    await prisma.payment.deleteMany({ where: { id: { in: paymentIds } } });
+  }
+
+  // 4j. MR-1: a throwaway supporter's subscriptions, and the TEST earnings behind them (Earning →
+  // Subscription is RESTRICT and Earning has no Account FK, so the safety net below cannot reach it).
+  // Their profile-scope tiers go too (polymorphic scopeId, no FK). Test data only: real earnings are
+  // never deleted.
+  if (accountIds.length > 0) {
+    const subs = await prisma.subscription.findMany({ where: { supporterId: { in: accountIds } }, select: { id: true } });
+    // MR-6: a seeded creator's payout may have settled a test earning (Camille is paid on the 1st).
+    await prisma.payoutItem.deleteMany({ where: { earning: { subscriptionId: { in: subs.map((s) => s.id) } } } });
+    await prisma.earning.deleteMany({ where: { subscriptionId: { in: subs.map((s) => s.id) } } });
+    await prisma.subscription.deleteMany({ where: { supporterId: { in: accountIds } } });
+    await prisma.supportTier.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, subscriptions: { none: {} } } });
+  }
+
+  // 4k. MR-3: donations by or to the throwaway accounts, and the TEST earnings behind them (Earning →
+  // Donation is RESTRICT and Earning has no Account FK). The split versions of their profiles go once no
+  // earning points at them (polymorphic scopeId, no FK). Test data only: real earnings are never deleted.
+  if (accountIds.length > 0) {
+    const dons = await prisma.donation.findMany({
+      where: { OR: [{ donorId: { in: accountIds } }, { scope: 'profile', scopeId: { in: accountIds } }] },
+      select: { id: true },
+    });
+    const donationIds = dons.map((d) => d.id);
+    await prisma.payoutItem.deleteMany({ where: { earning: { donationId: { in: donationIds } } } });
+    await prisma.earning.deleteMany({ where: { donationId: { in: donationIds } } });
+    await prisma.donation.deleteMany({ where: { id: { in: donationIds } } });
+    await prisma.revenueSplit.deleteMany({ where: { scope: 'profile', scopeId: { in: accountIds }, earnings: { none: {} } } });
   }
 
   // 4z. Safety net for every OTHER table that FK-restricts Account deletion.

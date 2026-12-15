@@ -31,7 +31,8 @@ import { WorkerRunner } from './queue/worker-runner';
 import { RedisIoAdapter } from './messaging/redis-io.adapter';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  // rawBody: MR-1 — the Stripe webhook signature is computed over the exact bytes received (req.rawBody).
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   app.useLogger(app.get(AppLoggerService));
 
   // H3: security headers (X-Frame-Options, nosniff, HSTS, ...). crossOriginResourcePolicy off —

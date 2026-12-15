@@ -70,7 +70,18 @@ export interface MyProjectItem extends ProjectSummary {
   online?: boolean; // publicly visible (project: some chapter online; collection/illustration: published)
   archivedAt?: string | null; // ISO; archived rows come back only with `archived: true`
   canManage?: boolean; // owner ∪ leader ∪ co-leader → Archiver / Restaurer
+  deletedAt?: string | null; // CS-16: ISO; soft-deleted rows come back only with `deleted: true`
+  purgeAt?: string | null; // CS-16: ISO, deletedAt + PROJECT_DELETION_GRACE_DAYS
   canWrite?: boolean; // « Écriture » → Renommer
+}
+
+/** CS-16: a deleted project is restorable for this long, then the maintenance sweep purges it. */
+export const PROJECT_DELETION_GRACE_DAYS = 30;
+
+/** DELETE /projects/:slug and POST /projects/:slug/restore (CS-16). `deletedAt` is null after a restore. */
+export interface DeleteProjectResponse {
+  deletedAt: string | null;
+  purgeAt: string | null;
 }
 
 /** POST / DELETE /projects/:slug/archive (Studio 3A Archiver / Restaurer). */
@@ -92,6 +103,7 @@ export interface MyProjectsQuery {
   page?: number; // 1-based, pageSize fixed PROJECTS_PAGE_SIZE
   sort?: ProjectSort; // default 'activite'
   archived?: boolean; // true → only archived projects (« Archivés »); default → only active rows
+  deleted?: boolean; // CS-16: true → the projects the caller leads that are soft-deleted (« Supprimés »)
 }
 
 export interface MyProjectsResponse {
@@ -282,6 +294,17 @@ export interface WorkspacePage {
   /** CS-20 D-5 — the linked scenario doc has edits newer than its head version, so moving the card
    *  out of Scénario would pin a version that does not contain them (drives the handoff offer). */
   scenarioUnsaved: boolean;
+  /** Chemin de fer — the planche's most advanced drawing (lettrage › encrage › nemu › a pre-rework
+   *  page › dessin) as its F-10 derivatives for a plain <img> srcset: `thumb` 320w, `web` 1280w, CDN
+   *  URLs for public media, short-lived signed URLs for private. Set by the workspace read only, and
+   *  only for members; null (or absent) → the tile's empty state (hatch, flat at Scénario). */
+  art?: PlancheArt | null;
+}
+
+export interface PlancheArt {
+  thumb: string;
+  /** null when the media has no `web` derivative: the srcset then offers the thumb only, never the original. */
+  web: string | null;
 }
 
 /** CS-20 — the scenario handoff pin carried by a board card. `stale` is derived SERVER-side (one
@@ -328,25 +351,12 @@ export interface WorkspaceChapter {
   allowOffline?: boolean;
   readingVersion?: boolean;
   readerPageCount?: number; // reader `Planche` rows (« Dernière publication · N planches »)
+  /** PUB-1: the real go-live of the current publication (the 24 h unpublish lock), null when not online. */
+  onlineAt?: string | null;
+  /** PUB-1: the first go-live, kept after an unpublish (such a chapter is never deleted). */
+  firstPublishedAt?: string | null;
   /** Studio 6A/6B — a novel's chapter state (stage, la main, signes); null on manga projects. */
   manuscript?: NovelChapterState | null;
-}
-
-export interface WorkspaceReview {
-  id: string;
-  authorName: string;
-  storyRating: number;
-  artRating: number;
-  text: string; // '' when hidden
-  hidden: boolean;
-  createdAt: string;
-}
-
-export interface WorkspaceReviewSummary {
-  overall: number;
-  story: number;
-  art: number;
-  count: number;
 }
 
 /** GET /projects/{slug} — the full workspace payload the FE binds to. */
@@ -354,6 +364,8 @@ export interface ProjectWorkspaceResponse {
   id: string;
   slug: string;
   workSlug: string;
+  /** The œuvre's id: Infos « Avis du lectorat » reads GET /works/:workId/reviews. Optional for old fixtures. */
+  workId?: string;
   title: string;
   synopsis: string;
   hashtags: string[];
@@ -367,15 +379,24 @@ export interface ProjectWorkspaceResponse {
   chapters: WorkspaceChapter[];
   pages: WorkspacePage[];
   labels: ProjectLabelItem[]; // CS-2: the project's label palette (filter row + modal picker)
-  reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
-  viewer: { isMember: boolean; isOwner: boolean; canWrite: boolean; canManage: boolean };
+  viewer: {
+    isMember: boolean;
+    isOwner: boolean;
+    canWrite: boolean;
+    canManage: boolean;
+    isLeader?: boolean /* CS-16: owner or leader (not co-leader) → « Supprimer le projet » */;
+    /** CS-19 — the viewer holds « Fusion »: integrates / rejects proposed versions, picks the active one. */
+    canMerge?: boolean;
+  };
   // ── Studio 5C « La fiche publique » (the server always sends these; optional for old fixtures) ──
   altTitle?: string | null;
   rhythm?: string | null; // a PROJECT_RHYTHMS label
   warnings?: string[]; // CONTENT_WARNINGS subset
   genre?: string; // Work.genre (fr label)
+  complete?: boolean; // CS-14: Work.complete (true = Terminé)
+  format?: string; // Work.format (CATALOG_FORMATS) — the INFOS STATUT control is series-only
   audienceRating?: string; // Work.audienceRating (CATALOG_AUDIENCE_RATINGS)
   language?: string; // Work.language (CATALOG_LANGUAGES)
   readCount?: number; // « Lectures »
@@ -384,6 +405,8 @@ export interface ProjectWorkspaceResponse {
   novel?: boolean;
   /** « 18 520 signes sur 200 000 visés » — the manuscript's target (`Project.targetChars`), null = none. */
   targetChars?: number | null;
+  /** CS-11: current members who have not accepted the rights & licence in force (0 = publishing is not held). */
+  rightsPending?: number;
 }
 
 /** Studio 5C « Résumé » cap (N / 600 caractères). */
@@ -395,6 +418,22 @@ export const PROJECT_RHYTHMS = [
   'Un chapitre par mois',
   'Irrégulier',
 ] as const;
+/** Days (or one month) between two releases, by rhythm label. « Irrégulier » has no slot. */
+const RHYTHM_STEP: Record<string, { days?: number; months?: number }> = {
+  'Un chapitre par semaine': { days: 7 },
+  'Un chapitre toutes les deux semaines': { days: 14 },
+  'Un chapitre par mois': { months: 1 },
+};
+
+/** CS-9: the next release slot after `from` for a project's announced rhythm; null for « Irrégulier » or none. */
+export function nextReleaseSlot(from: Date, rhythm: string | null | undefined): Date | null {
+  const step = rhythm ? RHYTHM_STEP[rhythm] : undefined;
+  if (!step) return null;
+  const d = new Date(from);
+  if (step.days) d.setDate(d.getDate() + step.days);
+  if (step.months) d.setMonth(d.getMonth() + step.months);
+  return d;
+}
 /** Studio 5C/5E « Avertissements de contenu » — closed vocabulary; a chapter can only ADD to the work's. */
 export const CONTENT_WARNINGS = ['Violence', 'Sexualité', 'Addictions', 'Automutilation', 'Noyade', 'Langage cru'] as const;
 
@@ -404,6 +443,7 @@ export interface UpdateProjectInfoRequest {
   synopsis?: string;
   hashtags?: string[];
   collabOpen?: boolean;
+  complete?: boolean; // CS-14: true = Terminé; rejected on Illustration(s), forced true on a published one-shot
   cover?: { mediaId: string } | null; // F-10 media reference — never bytes; null clears the cover
   // Studio 5C
   altTitle?: string | null;
@@ -420,6 +460,7 @@ export interface UpdateProjectInfoResponse {
   synopsis: string;
   hashtags: string[];
   collabOpen: boolean;
+  complete: boolean;
   cover: string | null;
   altTitle: string | null;
   rhythm: string | null;

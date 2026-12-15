@@ -1,5 +1,6 @@
 import { ReadingHistoryService } from './reading-history.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   page: 12,
@@ -91,7 +92,7 @@ describe('ReadingHistoryService', () => {
         expect.objectContaining({
           where: expect.objectContaining({
             accountId: 'acc-1',
-            work: { publishedAt: { not: null } },
+            work: { ...PUBLIC_CONTENT },
             chapter: { status: 'published', publishAt: { lte: expect.any(Date) } },
           }),
           orderBy: { updatedAt: 'desc' },

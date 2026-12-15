@@ -12,7 +12,7 @@
 const { e2ePrisma } = require('./_e2e-prisma');
 const bcrypt = require('bcryptjs');
 // F-22: single source of truth for hashtag shape — seeded tags match the BE `tag` filter & FE chips.
-const { normalizeHashtags } = require('@encre-et-plume/shared');
+const { normalizeHashtags, payoutBreakdown, RECEIPT_ISSUER } = require('@encre-et-plume/shared');
 // F-13: the four legal documents are derived from `legal/*.md` at seed time — that folder stays the
 // editable source of truth, so the published rows can never drift from the reviewed text.
 const { loadLegalDocuments } = require('./legal-content');
@@ -32,10 +32,17 @@ const inDays = (n) => new Date(Date.now() + n * DAY_MS);
  *
  * Shape: `00000000-0000-7000-8000-0000000GGNN` — version nibble 7, variant nibble 8, `GG` a fixture
  * group, `NN` the item. Nothing derives meaning from it; it is a naming convention, not a protocol.
- *   01 contests · 02 illustrations · 03 project calls · 04 projects   (05 is e2e-seed.js's range)
+ *   01 contests · 02 illustrations · 03 project calls · 04 projects   (05 is e2e-seed.js's range) · 06 news articles
  */
 const FID = {
   'dr2-contest-1': '00000000-0000-7000-8000-000000000101',
+  'pub8-article-1': '00000000-0000-7000-8000-000000000601',
+  'pub8-article-2': '00000000-0000-7000-8000-000000000602',
+  'pub8-article-3': '00000000-0000-7000-8000-000000000603',
+  'pub8-article-4': '00000000-0000-7000-8000-000000000604',
+  'pub8-article-draft': '00000000-0000-7000-8000-000000000605',
+  'ad8-article-scheduled': '00000000-0000-7000-8000-000000000606',
+  'ad8-article-unpublished': '00000000-0000-7000-8000-000000000607',
   'dr5-illus-1': '00000000-0000-7000-8000-000000000201',
   'dr5-illus-2': '00000000-0000-7000-8000-000000000202',
   'dr5-illus-3': '00000000-0000-7000-8000-000000000203',
@@ -262,8 +269,17 @@ const REACTIONS = [
 // DR-3: 2 funding goals for the showcase manga (percentages exercise the progress bars).
 const WORK_FUNDING_GOALS = {
   'lames-de-brume': [
-    { title: 'Impression papier', currentCents: 45000, targetCents: 60000, order: 0 },
-    { title: 'Traduction anglaise', currentCents: 12000, targetCents: 40000, order: 1 },
+    // MR-2: the current amount is computed from the work's active subscriptions (30 € / mois in the MR-1
+    // seed below), so these three show 50 %, 75 % and a reached goal.
+    { title: 'Impression papier', description: 'Un premier tirage du tome 1 pour les librairies partenaires.', targetCents: 6000, order: 0 },
+    { title: 'Traduction anglaise', description: 'Faire traduire les cinq premiers chapitres.', targetCents: 4000, order: 1 },
+    { title: 'Un chapitre bonus par mois', description: 'Des pages en plus, au rythme de la série.', targetCents: 2500, order: 2 },
+  ],
+};
+// MR-2: profile-scope goals (support page of a creator).
+const PROFILE_FUNDING_GOALS = {
+  'dr1-yuki-moreau': [
+    { title: 'Une tablette graphique pro', description: 'Pour dessiner plus vite et publier plus souvent.', targetCents: 5000, order: 0 },
   ],
 };
 
@@ -280,10 +296,61 @@ const WORK_REVIEWS = {
 // DR-2: "Actualités" concours card + "SÉLECTION ÉDITEUR" pick (namespaced dr2-* per DR-1's
 // slug-collision note — QA fixtures from other stories reuse bare slugs).
 const CONTESTS = [
-  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true },
+  { id: FID['dr2-contest-1'], category: 'CONCOURS', title: 'Prix du jeune mangaka 2026', subtitle: 'Doté par un éditeur, clôture dans 30 j', ctaLabel: 'Participer', href: '/concours', active: true, endsAt: inDays(30), theme: 'Ombre et lumière', description: 'Un one-shot inédit, une illustration ou une œuvre déjà publiée : présentez votre meilleur travail sur le thème « Ombre et lumière ».', rules: "Une participation par personne, avec une œuvre ou une illustration déjà publiée sur la plateforme et dont vous êtes l'autrice ou l'auteur.\nLes participations sont publiques dès leur envoi. Le jury et le public votent après la clôture des dépôts.\nLe palmarès est annoncé sur la page du concours.", publicVoting: true, publishedAt: inDays(-10), prizes: ["Contrat d'édition et 3 000 €", 'Mise en avant auprès des éditeurs et une tablette graphique', "Prix du public : une de l'accueil pendant un mois"] },
 ];
 const EDITOR_PICKS = [
   { workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire', order: 0 },
+];
+
+// PUB-8: « Actualités ». Bodies are markdown (pull-quote = blockquote, figure = image with a title).
+// The first one links the seeded contest so the « Concours lié » sidebar has data; the last one is a
+// draft that must never reach the public feed.
+const NEWS_AUTHOR = { email: 'redaction@seed.encre-et-plume.local', displayName: 'Rédaction Encre & Plume', profileSlug: 'redaction-encre-et-plume' };
+const ARTICLES = [
+  {
+    id: FID['pub8-article-1'], category: 'concours', daysAgo: 2, contestId: FID['dr2-contest-1'], readMinutes: 3,
+    title: 'Prix du jeune mangaka 2026 : les dépôts sont ouverts',
+    excerpt: 'Soumettez un one-shot inédit de 20 à 45 planches. La personne lauréate signe un contrat d\'édition avec une maison partenaire.',
+    body: "**Pour sa quatrième édition, le Prix du jeune mangaka récompense un talent émergent francophone.**\n\n## Qui peut participer\n\nToute personne majeure, seule ou en binôme Scénario et Dessin, avec un one-shot inédit de 20 à 45 planches, tous genres confondus.\n\n> Une œuvre originale, complète et inédite.\n\n## Le calendrier\n\n- ouverture des dépôts le 20 juin\n- clôture le 20 juillet\n- annonce du palmarès le 15 septembre\n\nLe jury réunit des éditeurs et des artistes confirmés. [Lire le règlement](/concours).",
+  },
+  {
+    id: FID['pub8-article-2'], category: 'evenement', daysAgo: 5, readMinutes: 4,
+    title: 'Live de sortie : « Lames de Brume » chapitre 2',
+    excerpt: 'Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2, en direct sur la plateforme.',
+    body: "**Vendredi à 18 h, Camille Roux et Yuki Moreau lèvent le voile sur le chapitre 2 de leur thriller à l'encre, en direct sur la plateforme.**\n\nAprès un prologue salué par la communauté, le duo revient avec « La rencontre », un chapitre charnière où Rin franchit enfin les portes du sanctuaire. Les artistes commenteront les planches en temps réel et répondront aux questions du lectorat.\n\n> « On voulait que la pluie devienne un personnage à part entière. »\n\n### Et après\n\nLe live sera suivi d'une session de dédicaces numériques. Les personnes abonnées reçoivent une notification au lancement.",
+  },
+  {
+    id: FID['pub8-article-3'], category: 'a_chaud', daysAgo: 9, readMinutes: 2,
+    title: '« Néon Sutra » dépasse les 8 000 j\'aime',
+    excerpt: 'Le seinen cyberpunk franchit un cap et entre dans le top 3 de la semaine.',
+    body: "**« Néon Sutra » vient de dépasser les 8 000 j'aime, moins de trois mois après son premier chapitre.**\n\nLe titre entre dans le top 3 de la semaine du [classement](/classement), porté par un bouche-à-oreille très fort sur les planches du chapitre 7.\n\n---\n\nLe prochain chapitre est annoncé pour la fin du mois.",
+  },
+  {
+    id: FID['pub8-article-4'], category: 'evenement', daysAgo: 20, readMinutes: 2,
+    title: 'Atelier en ligne : réussir ses trames',
+    excerpt: 'Un atelier de deux heures pour maîtriser les trames numériques, ouvert à toute la communauté.',
+    body: "**Deux heures pour maîtriser les trames numériques, du choix de la finesse à l'impression.**\n\n1. Choisir sa trame\n2. Poser les ombres\n3. Préparer l'export\n\nL'atelier est gratuit et ouvert à toute la communauté.",
+  },
+  {
+    id: FID['pub8-article-draft'], category: 'a_chaud', daysAgo: 0, status: 'draft', readMinutes: 1,
+    title: 'Brouillon : annonce à venir',
+    excerpt: 'Cet article n\'est pas publié.',
+    body: "Cet article n'est pas publié et ne doit jamais apparaître dans le fil public.",
+  },
+  {
+    // AD-8: a draft with a publication date (« Programmé »): the 10-minute sweep publishes it when the date comes.
+    id: FID['ad8-article-scheduled'], category: 'evenement', daysAgo: 0, status: 'draft', scheduledInDays: 3, readMinutes: 1,
+    title: 'Rencontre avec les éditeurs, le programme',
+    excerpt: 'Le programme complet de la rencontre avec les maisons partenaires.',
+    body: 'Le programme complet de la rencontre avec les **maisons partenaires** sera en ligne dans quelques jours.',
+  },
+  {
+    // AD-8: taken down by the rédaction; reads answer 404 until it is published again.
+    id: FID['ad8-article-unpublished'], category: 'a_chaud', daysAgo: 30, status: 'unpublished', readMinutes: 1,
+    title: 'Annonce retirée : erreur de date',
+    excerpt: 'Cette annonce a été retirée en attendant une correction.',
+    body: 'Cette annonce a été retirée en attendant une correction de la date.',
+  },
 ];
 
 // "Sorties programmées" — countdowns match the prototype (dans 1/4/7/16 j, lines 460-463) as
@@ -306,8 +373,8 @@ const SCHEDULED_CHAPTERS = [
 // via ANNOUNCEMENT_LABEL — see packages/shared/src/home.ts + apps/web/lib/home.ts).
 const ANNOUNCEMENTS = [
   { type: 'concours', label: '« Prix du jeune mangaka 2026 », clôture dans 30 j', href: '/concours', order: 0 },
-  { type: 'a_chaud', label: "« Néon Sutra » dépasse les 8k j'aime", href: '/actualites', order: 1 },
-  { type: 'evenement', label: '« Lames de Brume » Ch.2 vendredi', href: '/actualites', order: 2 },
+  { type: 'a_chaud', label: "« Néon Sutra » dépasse les 8k j'aime", href: `/actualites/${FID['pub8-article-3']}`, order: 1 },
+  { type: 'evenement', label: '« Lames de Brume » Ch.2 vendredi', href: `/actualites/${FID['pub8-article-2']}`, order: 2 },
 ];
 
 // DR-5: gallery "Galerie" — 14 illustrations = the prototype's 2 feature/trending cards + 12 grid
@@ -536,6 +603,66 @@ const RETIRED_PROJECT_SLUGS = ['carnet-encre'];
 // seeded before the change by removing the leftover duplicate.
 const DUPLICATE_WORK_SLUGS = ['spectres-avril'];
 
+// MR-1 « Paliers & récompenses ». Tier names are gender-neutral (the prototype's « Lecteur·rice » /
+// « Apprenti·e » become « Lecture » / « Apprentissage », CLAUDE.md inclusive-writing rule). `id`s use
+// fixture group 18. The project tiers belong to « Lames de Brume » (owner Camille Roux); the profile
+// tiers to Yuki Moreau's own page.
+const SUPPORT_TIERS = [
+  { id: '00000000-0000-7000-8000-000000001801', scope: 'project', target: 'lames-de-brume', order: 0, name: 'Lecture', priceCents: 300, popular: false,
+    perks: ['Les chapitres 48 h avant tout le monde', "Le fil d'actualité réservé"] },
+  { id: '00000000-0000-7000-8000-000000001802', scope: 'project', target: 'lames-de-brume', order: 1, name: 'Apprentissage', priceCents: 600, popular: false,
+    perks: ['Tout le palier Lecture', 'Les planches de travail et les storyboards', "Un fond d'écran chaque mois"] },
+  { id: '00000000-0000-7000-8000-000000001803', scope: 'project', target: 'lames-de-brume', order: 2, name: 'Mécène', priceCents: 1200, popular: true,
+    perks: ['Tout le palier Apprentissage', 'Votre nom au générique de chaque chapitre', "Un vote sur les choix d'histoire"] },
+  { id: '00000000-0000-7000-8000-000000001804', scope: 'project', target: 'lames-de-brume', order: 3, name: 'Atelier', priceCents: 2500, popular: false,
+    perks: ['Tout le palier Mécène', 'Un croquis dédicacé chaque mois', "Les lives en direct de l'atelier"] },
+  { id: '00000000-0000-7000-8000-000000001805', scope: 'profile', target: 'dr1-yuki-moreau', order: 0, name: 'Soutien', priceCents: 300, popular: false,
+    perks: ['Le fil privé', 'Les coulisses et les travaux en cours'] },
+  { id: '00000000-0000-7000-8000-000000001806', scope: 'profile', target: 'dr1-yuki-moreau', order: 1, name: 'Atelier', priceCents: 800, popular: true,
+    perks: ['Le croquis du mois en haute définition', 'Mes brosses et mes timelapses', 'Un vote sur les prochains dessins'] },
+  { id: '00000000-0000-7000-8000-000000001807', scope: 'profile', target: 'dr1-yuki-moreau', order: 2, name: 'Mécène', priceCents: 1500, popular: false,
+    perks: ['Tout le palier Atelier', 'Une petite commande chaque mois', 'Votre nom au générique de mes œuvres'] },
+];
+// Supporters of « Lames de Brume » (and one of Yuki Moreau's page), each with their latest paid month in
+// the earnings ledger against the split in force (Camille Roux 100 %, Yuki 100 % on her page), so
+// subscriber counts and MR-5's revenue agree. MR-4 adds the roster's other cases: long-time supporters,
+// a renewal the bank refused (past_due, « À risque : paiement échoué »), a cancel whose paid month still
+// runs (« À risque ») and one that ended ten days ago (the 30-day churn), plus a downgrade scheduled for
+// the next renewal (`nextTierId`: Atelier until the period end, then Mécène). The past_due row survives the
+// fake's renewal job (it renews `active` rows only). `periodEndInDays` defaults to the first month.
+// MR-5: every paid month is in the ledger (the first charge, then one renewal every 30 days up to the latest
+// paid month), so « Revenus » draws a real monthly series; Théo started at « Apprentissage » and upgraded
+// to « Mécène » two days ago (`upgradedFrom`: the first month's tier, and the proration of the change).
+const SUPPORT_SUBSCRIPTIONS = [
+  { id: '00000000-0000-7000-8000-000000001811', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 20,
+    upgradedFrom: { tierId: '00000000-0000-7000-8000-000000001802', daysAgo: 2 } },
+  { id: '00000000-0000-7000-8000-000000001812', supporterSlug: 'mc1-ines-k', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 12 },
+  { id: '00000000-0000-7000-8000-000000001813', supporterSlug: 'mc1-hugo-d', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 5 },
+  { id: '00000000-0000-7000-8000-000000001814', supporterSlug: 'mc1-lea-b', tierId: '00000000-0000-7000-8000-000000001804', startedDaysAgo: 426, periodEndInDays: 10, nextTierId: '00000000-0000-7000-8000-000000001803' },
+  { id: '00000000-0000-7000-8000-000000001815', supporterSlug: 'mc1-noe-p', tierId: '00000000-0000-7000-8000-000000001801', startedDaysAgo: 150, periodEndInDays: 18 },
+  { id: '00000000-0000-7000-8000-000000001816', supporterSlug: 'mc1-diego-s', tierId: '00000000-0000-7000-8000-000000001802', startedDaysAgo: 335, periodEndInDays: -1, status: 'past_due' },
+  { id: '00000000-0000-7000-8000-000000001817', supporterSlug: 'mc1-sora-t', tierId: '00000000-0000-7000-8000-000000001803', startedDaysAgo: 270, periodEndInDays: 8, status: 'cancelled', cancelledDaysAgo: 3 },
+  { id: '00000000-0000-7000-8000-000000001818', supporterSlug: 'mc1-marta-l', tierId: '00000000-0000-7000-8000-000000001801', startedDaysAgo: 200, periodEndInDays: -10, status: 'cancelled', cancelledDaysAgo: 40 },
+  { id: '00000000-0000-7000-8000-000000001819', supporterSlug: 'mc1-theo-m', tierId: '00000000-0000-7000-8000-000000001806', startedDaysAgo: 60, periodEndInDays: 25 },
+];
+
+// MR-3 « Soutien libre »: paid one-off donations, each with its Earning against the split in force (Camille
+// Roux 100 % on « Lames de Brume », Yuki Moreau 100 % on her profile), so the « Dons » tab and MR-5 agree.
+// No emoji in the messages (the prototype's ☕ / 🙌 are dropped, CLAUDE.md).
+const DONATIONS = [
+  { id: '00000000-0000-7000-8000-000000001821', donorSlug: 'mc1-lea-b', scope: 'project', target: 'lames-de-brume', amountCents: 2000, hoursAgo: 5,
+    message: 'La planche de la pluie au chapitre 2 est sublime, continue !' },
+  { id: '00000000-0000-7000-8000-000000001822', donorSlug: 'mc1-noe-p', scope: 'project', target: 'lames-de-brume', amountCents: 5000, hoursAgo: 26, thanked: true,
+    message: "Pour un café et beaucoup d'encre." },
+  { id: '00000000-0000-7000-8000-000000001823', donorSlug: 'mc1-diego-s', scope: 'project', target: 'lames-de-brume', amountCents: 800, hoursAgo: 50,
+    message: 'Hâte du prochain chapitre !' },
+  { id: '00000000-0000-7000-8000-000000001824', donorSlug: 'mc1-sora-t', scope: 'project', target: 'lames-de-brume', amountCents: 1500, hoursAgo: 74,
+    message: "Merci pour le making-of, c'est passionnant." },
+  { id: '00000000-0000-7000-8000-000000001825', donorSlug: 'mc1-marta-l', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 1000, hoursAgo: 98,
+    message: "Tes timelapses m'aident à progresser, merci !" },
+  { id: '00000000-0000-7000-8000-000000001826', donorSlug: 'mc1-theo-m', scope: 'profile', target: 'dr1-yuki-moreau', amountCents: 500, hoursAgo: 220, message: null },
+];
+
 // MC-2: a loginable creator with an EMPTY tag/genre profile — exercises the minimum-data guard
 // (GET /matches/suggestions → { items: [], incompleteProfile: true }, "Complétez votre profil…").
 const MC2_SPARSE_ACCOUNT = {
@@ -676,11 +803,27 @@ async function main() {
     await prisma.contest.upsert({ where: { id: c.id }, create: c, update: c });
   }
 
+  {
+    const author = await prisma.account.upsert({
+      where: { email: NEWS_AUTHOR.email },
+      create: { ...NEWS_AUTHOR, passwordHash: hash, role: 'maintainer', birthdate: new Date('1990-01-01'), emailVerifiedAt: new Date() },
+      update: { displayName: NEWS_AUTHOR.displayName },
+    });
+    for (const { daysAgo, status = 'published', scheduledInDays, ...a } of ARTICLES) {
+      const data = {
+        ...a, status, authorId: author.id, contestId: a.contestId ?? null,
+        publishedAt: status === 'published' || status === 'unpublished' ? inDays(-daysAgo) : null,
+        scheduledAt: scheduledInDays ? inDays(scheduledInDays) : null,
+      };
+      await prisma.article.upsert({ where: { id: a.id }, create: data, update: data });
+    }
+  }
+
   for (const p of EDITOR_PICKS) {
     const work = await prisma.work.findUnique({ where: { slug: p.workSlug } });
     if (!work) continue;
     // Clear + recreate so reseeding doesn't accumulate duplicate picks for the same work.
-    await prisma.editorPick.deleteMany({ where: { workId: work.id } });
+    await prisma.editorPick.deleteMany({ where: { workId: work.id, editorId: null } }); // platform picks only: an editor's vitrine is theirs
     await prisma.editorPick.create({ data: { workId: work.id, blurb: p.blurb, order: p.order } });
   }
 
@@ -908,6 +1051,27 @@ async function main() {
     }
   }
 
+  // PUB-4: a few readers and creators follow Camille (profile counter + publish-notification audience).
+  // Idempotent: reset the follow graph between seed accounts, then recreate it. dr1-yuki-moreau is
+  // deliberately NOT a follower: the PUB-4 e2e follows then unfollows as her.
+  {
+    const seedIds = (
+      await prisma.account.findMany({ where: { email: { endsWith: '@seed.encre-et-plume.local' } }, select: { id: true } })
+    ).map((a) => a.id);
+    await prisma.follow.deleteMany({ where: { followerId: { in: seedIds }, creatorId: { in: seedIds } } });
+    const creator = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const followers = await prisma.account.findMany({
+      where: { profileSlug: { in: ['mc1-theo-m', 'mc1-lea-b', 'mc1-hugo-d'] } },
+      select: { id: true },
+    });
+    if (creator) {
+      await prisma.follow.createMany({
+        data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id })),
+        skipDuplicates: true,
+      });
+    }
+  }
+
   // MC-3 (CS-1 seam): projects owned by the login-tested sender (dr1-camille-roux) so the invite
   // modal's optional project picker renders. mc2-sans-profil stays project-less → empty-picker hint.
   // Idempotent: upsert on fixed ids. CS-1 will own real project creation.
@@ -935,6 +1099,20 @@ async function main() {
       });
       const data = { ownerId: camille.id, title: p.title, kind: p.kind, genre: p.genre, status: p.status, cover: null, slug: p.slug, step: p.step, nextReleaseAt: p.nextReleaseAt, workId: work.id };
       await prisma.project.upsert({ where: { id: p.id }, create: { id: p.id, ...data }, update: data });
+    }
+
+    // CS-16: a project Camille deleted five days ago, still inside its 30-day grace window, so
+    // « Mes projets » shows a « Supprimés » row with « Restaurer ».
+    {
+      const slug = 'carnets-de-la-maree';
+      const work = await prisma.work.upsert({ where: { slug }, create: { slug, title: 'Carnets de la marée', genre: 'Seinen' }, update: {} });
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId: camille.id } },
+        create: { workId: work.id, accountId: camille.id, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+        update: { groupRole: 'leader' },
+      });
+      const data = { ownerId: camille.id, title: 'Carnets de la marée', kind: 'Manga', genre: 'Seinen', status: 'en cours', cover: null, slug, workId: work.id, deletedAt: new Date(Date.now() - 5 * 86_400_000), deletedById: camille.id };
+      await prisma.project.upsert({ where: { slug }, create: data, update: { deletedAt: data.deletedAt, deletedById: camille.id } });
     }
 
     // Remove the duplicate Work left behind by the old `spectres-avril` project fixture. Best-effort
@@ -1002,6 +1180,24 @@ async function main() {
           status: inv.status,
           createdAt: inv.createdAt,
           respondedAt: inv.respondedAt ?? null,
+        },
+      });
+    }
+
+    // MC-3 Mode B × CS-2: Lames de Brume takes join requests (« Demandes de collaboration »), and Sora asks to join
+    // its team; Camille (the only leader) decides it from « Reçues ». Rebuilt each run.
+    await prisma.project.update({ where: { id: FID['mc3-proj-lames-de-brume'] }, data: { collabOpen: true } });
+    await prisma.invitation.deleteMany({ where: { kind: 'join', projectId: FID['mc3-proj-lames-de-brume'] } });
+    const sora = await prisma.account.findUnique({ where: { profileSlug: 'mc1-sora-t' }, select: { id: true } });
+    if (sora) {
+      await prisma.invitation.create({
+        data: {
+          kind: 'join',
+          fromUserId: sora.id,
+          projectId: FID['mc3-proj-lames-de-brume'],
+          status: 'pending',
+          createdAt: inDays(-1),
+          message: "Je suis votre série depuis le premier chapitre. J'encre au pinceau et je peux reprendre les décors de brume pour le tome 2, si l'équipe est partante.",
         },
       });
     }
@@ -1126,6 +1322,18 @@ async function main() {
     });
   }
 
+  // DR-15: « Mes séries » of the calendar = the favorites' works, followed for their releases too.
+  for (const f of FAVORITES) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: f.accountSlug } });
+    const work = await prisma.work.findUnique({ where: { slug: f.workSlug } });
+    if (!account || !work) continue;
+    await prisma.releaseFollow.upsert({
+      where: { accountId_workId: { accountId: account.id, workId: work.id } },
+      create: { accountId: account.id, workId: work.id },
+      update: {},
+    });
+  }
+
   // DR-11: reading-history/resume fixtures — upsert on the model's own unique key so reseeding
   // never accumulates duplicates or clobbers other accounts' progress.
   for (const rp of READING_PROGRESS) {
@@ -1170,8 +1378,14 @@ async function main() {
     if (!work) continue;
     await prisma.fundingGoal.deleteMany({ where: { workId: work.id } });
     for (const g of goals) {
-      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, currentCents: g.currentCents, targetCents: g.targetCents, order: g.order } });
+      await prisma.fundingGoal.create({ data: { workId: work.id, title: g.title, description: g.description, targetCents: g.targetCents, order: g.order } });
     }
+  }
+  for (const [slug, goals] of Object.entries(PROFILE_FUNDING_GOALS)) {
+    const account = await prisma.account.findUnique({ where: { profileSlug: slug }, select: { id: true } });
+    if (!account) continue;
+    await prisma.fundingGoal.deleteMany({ where: { accountId: account.id } });
+    for (const g of goals) await prisma.fundingGoal.create({ data: { accountId: account.id, ...g } });
   }
 
   for (const [slug, reviews] of Object.entries(WORK_REVIEWS)) {
@@ -1208,6 +1422,38 @@ async function main() {
       publishedAt: i.publishAt,
     };
     await prisma.illustration.upsert({ where: { id: i.id }, create: { id: i.id, ...data }, update: data });
+  }
+
+  // PUB-7: contest entries, public votes and one jury comment visible to the applicant (one internal
+  // note that must never be served). Idempotent: entries upsert on (contest, participant), votes dedupe.
+  {
+    const contestId = FID['dr2-contest-1'];
+    const yuki = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' } });
+    const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+    const encre = await prisma.work.findUnique({ where: { slug: 'encre-blanche' }, select: { id: true, creators: { where: { retiredAt: null }, take: 1, select: { accountId: true } } } });
+    const planned = [
+      yuki && { participantId: yuki.id, illustrationId: FID['dr5-illus-1'], workId: null },
+      encre?.creators[0] && encre.creators[0].accountId !== yuki?.id && { participantId: encre.creators[0].accountId, workId: encre.id, illustrationId: null },
+    ].filter(Boolean);
+    const entries = [];
+    for (const e of planned) {
+      entries.push(await prisma.contestEntry.upsert({ where: { contestId_participantId: { contestId, participantId: e.participantId } }, create: { contestId, ...e }, update: e }));
+    }
+    if (theo) {
+      for (const e of entries) {
+        if (e.participantId === theo.id) continue;
+        await prisma.contestVote.upsert({ where: { entryId_voterId: { entryId: e.id, voterId: theo.id } }, create: { entryId: e.id, voterId: theo.id }, update: {} });
+      }
+    }
+    if (entries[0]) {
+      await prisma.contestEntryComment.deleteMany({ where: { entryId: entries[0].id } });
+      await prisma.contestEntryComment.createMany({
+        data: [
+          { entryId: entries[0].id, body: 'Un contraste très maîtrisé entre les aplats noirs et les reflets, la composition guide bien le regard.', visibleToApplicant: true },
+          { entryId: entries[0].id, body: 'Note interne : à départager avec la deuxième participation au second tour.', visibleToApplicant: false },
+        ],
+      });
+    }
   }
 
   // Sweep collections left behind by previous e2e runs. DR-12's specs create timestamped
@@ -1296,6 +1542,215 @@ async function main() {
     }
   }
 
+  // MR-1: support tiers + a few active supporters with their earnings (see SUPPORT_TIERS). Idempotent:
+  // fixed ids, upserts; the split version is reused when it already names the same shares.
+  {
+    const scopeIdOf = async (t) =>
+      t.scope === 'project'
+        ? (await prisma.work.findUnique({ where: { slug: t.target }, select: { id: true } }))?.id
+        : (await prisma.account.findUnique({ where: { profileSlug: t.target }, select: { id: true } }))?.id;
+    for (const t of SUPPORT_TIERS) {
+      const scopeId = await scopeIdOf(t);
+      if (!scopeId) continue;
+      const data = { scope: t.scope, scopeId, name: t.name, priceCents: t.priceCents, perks: t.perks, popular: t.popular, order: t.order, deletedAt: null };
+      await prisma.supportTier.upsert({ where: { id: t.id }, create: { id: t.id, ...data }, update: data });
+    }
+    // Owner of each scope (the work's project owner, a profile's account) → its version 1 split, 100 %.
+    const owner = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const splits = new Map();
+    const splitOf = async (scope, scopeId, ownerId) => {
+      if (!splits.has(scopeId)) {
+        splits.set(scopeId, await prisma.revenueSplit.upsert({
+          where: { scope_scopeId_version: { scope, scopeId, version: 1 } },
+          create: { scope, scopeId, version: 1, shares: [{ accountId: ownerId, pct: 100 }] },
+          update: {},
+        }));
+      }
+      return splits.get(scopeId);
+    };
+    for (const s of SUPPORT_SUBSCRIPTIONS) {
+      const supporter = await prisma.account.findUnique({ where: { profileSlug: s.supporterSlug }, select: { id: true } });
+      const tier = SUPPORT_TIERS.find((t) => t.id === s.tierId);
+      const scopeId = tier && (await scopeIdOf(tier));
+      const ownerId = tier?.scope === 'profile' ? scopeId : owner?.id;
+      if (!supporter || !tier || !scopeId || !ownerId) continue;
+      const split = await splitOf(tier.scope, scopeId, ownerId);
+      const startedAt = inDays(-s.startedDaysAgo);
+      const periodEnd = inDays(s.periodEndInDays ?? 30 - s.startedDaysAgo);
+      const data = {
+        supporterId: supporter.id, scope: tier.scope, scopeId, tierId: s.tierId, status: s.status ?? 'active',
+        providerRef: `sub_seed_${s.id.slice(-4)}`, startedAt, currentPeriodEnd: periodEnd,
+        cancelledAt: s.cancelledDaysAgo === undefined ? null : inDays(-s.cancelledDaysAgo),
+        nextTierId: s.nextTierId ?? null,
+      };
+      await prisma.subscription.upsert({ where: { id: s.id }, create: { id: s.id, ...data }, update: data });
+      // Every paid month: the first charge at `startedAt`, then a renewal every 30 days up to the month that
+      // paid up to `periodEnd` (a refused renewal: the month before it), which keeps its historic ref.
+      const latest = new Date(Math.max(startedAt.getTime(), periodEnd.getTime() - 30 * DAY_MS));
+      const months = Math.floor((latest.getTime() - startedAt.getTime()) / (30 * DAY_MS));
+      const charge = (providerRef, earnedAt, reason, t, amountCents) => {
+        const earning = { kind: 'subscription', scope: tier.scope, scopeId, amountCents, currency: 'eur', earnedAt, subscriptionId: s.id, splitId: split.id, tierId: t.id, reason };
+        // update: earnedAt never moves (written once); the MR-5 tier and reason converge on older DBs.
+        return prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: { amountCents, tierId: t.id, reason } });
+      };
+      const first = SUPPORT_TIERS.find((t) => t.id === s.upgradedFrom?.tierId) ?? tier;
+      for (let k = 0; k <= months; k++) {
+        const ref = k === months ? `in_seed_${s.id.slice(-4)}` : `in_seed_${s.id.slice(-4)}_m${k}`;
+        const at = k === 0 ? startedAt : new Date(latest.getTime() - (months - k) * 30 * DAY_MS);
+        await charge(ref, at, k === 0 ? 'first' : 'renewal', k === 0 ? first : tier, k === 0 ? first.priceCents : tier.priceCents);
+      }
+      if (s.upgradedFrom) {
+        // The proration of the rest of the paid month at the new price (what the provider charges an upgrade).
+        const left = (periodEnd.getTime() - inDays(-s.upgradedFrom.daysAgo).getTime()) / (30 * DAY_MS);
+        const amount = Math.round((tier.priceCents - first.priceCents) * left);
+        await charge(`in_seed_${s.id.slice(-4)}_up`, inDays(-s.upgradedFrom.daysAgo), 'upgrade', tier, amount);
+      }
+    }
+  }
+
+  // MR-3: paid donations + their earnings (see DONATIONS). Idempotent: fixed ids, upserts; the scope's
+  // version 1 split is reused (created here for Yuki's profile, by the MR-1 block for the work).
+  {
+    const HOUR_MS = 3600 * 1000;
+    for (const d of DONATIONS) {
+      const scopeId =
+        d.scope === 'project'
+          ? (await prisma.work.findUnique({ where: { slug: d.target }, select: { id: true } }))?.id
+          : (await prisma.account.findUnique({ where: { profileSlug: d.target }, select: { id: true } }))?.id;
+      const donor = await prisma.account.findUnique({ where: { profileSlug: d.donorSlug }, select: { id: true } });
+      const owner = d.scope === 'project'
+        ? (await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } }))?.id
+        : scopeId;
+      if (!scopeId || !donor || !owner) continue;
+      const split = await prisma.revenueSplit.upsert({
+        where: { scope_scopeId_version: { scope: d.scope, scopeId, version: 1 } },
+        create: { scope: d.scope, scopeId, version: 1, shares: [{ accountId: owner, pct: 100 }] },
+        update: {},
+      });
+      const paidAt = new Date(Date.now() - d.hoursAgo * HOUR_MS);
+      const providerRef = `pi_seed_${d.id.slice(-4)}`;
+      const data = {
+        donorId: donor.id, scope: d.scope, scopeId, amountCents: d.amountCents, message: d.message, status: 'paid',
+        providerRef, paidAt, thankedAt: d.thanked ? new Date(paidAt.getTime() + 2 * HOUR_MS) : null, createdAt: paidAt,
+      };
+      // update: {} so a reseed never moves paidAt away from its Earning's earnedAt (both written once).
+      await prisma.donation.upsert({ where: { id: d.id }, create: { id: d.id, ...data }, update: {} });
+      const earning = { kind: 'donation', scope: d.scope, scopeId, amountCents: d.amountCents, currency: 'eur', earnedAt: paidAt, donationId: d.id, splitId: split.id };
+      await prisma.earning.upsert({ where: { providerRef }, create: { providerRef, ...earning }, update: {} });
+    }
+  }
+
+  // MR-6 « Versements »: Camille Roux (100 % of « Lames de Brume ») has her IBAN on file (the prototype's
+  // « ····4471 », verified) and was paid on the 1st of each of the last three months, plus one first payout
+  // for everything older; this month's earnings are her « Solde disponible ». Yuki Moreau has no method yet
+  // (the « Ajoutez un IBAN » state). Written once: skipped when Camille already has payouts (a payout settles
+  // fixed earnings; a reseed next month must not move them).
+  {
+    const camille = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const lames = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    if (camille && lames) {
+      const method = { ibanLast4: '4471', providerRef: 'acct_seed_camille', verified: true };
+      await prisma.payoutMethod.upsert({ where: { accountId: camille.id }, create: { accountId: camille.id, ...method }, update: method });
+      if ((await prisma.payout.count({ where: { creatorId: camille.id } })) === 0) {
+        const now = new Date();
+        const monthStart = (back) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1));
+        const earnings = await prisma.earning.findMany({
+          where: { scope: 'project', scopeId: lames.id, earnedAt: { lt: monthStart(0) } },
+          select: { id: true, amountCents: true, earnedAt: true, split: { select: { shares: true } } },
+          orderBy: { earnedAt: 'asc' },
+        });
+        // Her share under each earning's own version (every seeded version gives her 100 %).
+        const mine = earnings
+          .map((e) => ({ ...e, cents: Math.floor((e.amountCents * (e.split.shares.find((x) => x.accountId === camille.id)?.pct ?? 0)) / 100) }))
+          .filter((e) => e.cents > 0);
+        // Payout k settles [from, to) and is paid on `to` (the 1st); k = 3 takes everything before three months ago.
+        const slots = [
+          { from: new Date(0), to: monthStart(3) },
+          { from: monthStart(3), to: monthStart(2) },
+          { from: monthStart(2), to: monthStart(1) },
+          { from: monthStart(1), to: monthStart(0) },
+        ];
+        for (const slot of slots) {
+          const items = mine.filter((e) => e.earnedAt >= slot.from && e.earnedAt < slot.to);
+          const gross = items.reduce((sum, e) => sum + e.cents, 0);
+          if (gross === 0) continue;
+          const paidAt = new Date(slot.to.getTime() + 6 * 3600 * 1000); // the 06:00 UTC run
+          await prisma.payout.create({
+            data: {
+              creatorId: camille.id,
+              periodStart: items[0].earnedAt,
+              periodEnd: items[items.length - 1].earnedAt,
+              ...payoutBreakdown(gross),
+              status: 'paid',
+              destinationRef: method.providerRef,
+              providerRef: `tr_seed_${slot.to.toISOString().slice(0, 7)}`,
+              requestedAt: paidAt,
+              paidAt,
+              items: { create: items.map((e) => ({ earningId: e.id, accountId: camille.id, amountCents: e.cents })) },
+            },
+          });
+        }
+      }
+    }
+  }
+
+  // MR-7 « Mes paiements »: every seeded charge gets its Payment and receipt number (the function the migration ran:
+  // charges already numbered are skipped), and Léa Bernard asked for a refund of her 20 € gift to « Lames de Brume »:
+  // she meant to give 10 € (« Remboursement demandé », for the staff in AD-12). Written once.
+  {
+    // Receipts are frozen when issued: the issuer and the legal notice's link of today.
+    const legalUrl = `${(process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim()}/mentions-legales`;
+    await prisma.$queryRaw`SELECT ep_payments_from_earnings(${RECEIPT_ISSUER}, ${legalUrl})`;
+    const lea = await prisma.account.findUnique({ where: { profileSlug: 'mc1-lea-b' }, select: { id: true } });
+    const gift = await prisma.payment.findFirst({ where: { refId: '00000000-0000-7000-8000-000000001821' }, select: { id: true } });
+    if (lea && gift && (await prisma.refundRequest.count({ where: { paymentId: gift.id } })) === 0) {
+      await prisma.refundRequest.create({
+        data: { paymentId: gift.id, requesterId: lea.id, reason: 'wrong_amount', details: "Je voulais donner 10 €, j'ai saisi 20 € par erreur." },
+      });
+    }
+  }
+
+  // AD-12 « Finances »: a chargeback on one of the gifts to « Lames de Brume » (the bank says the card was used without
+  // its holder's consent; evidence due in 9 days), held from Camille's balance as the ledger does it (an entry reversing
+  // the earning against its own split version); and one correction of Camille's balance by the admin (the commission
+  // of November's payout was taken twice: the excess goes back to her as it is, a correction being no revenue, so no new
+  // commission on it), with its audit row (the AD-10 log gets it from the trigger). Written once.
+  {
+    const admin = await prisma.account.findFirst({ where: { role: 'admin', deletedAt: null }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+    const camille = await prisma.account.findUnique({ where: { profileSlug: 'dr1-camille-roux' }, select: { id: true } });
+    const lames = await prisma.work.findUnique({ where: { slug: 'lames-de-brume' }, select: { id: true } });
+    const lea = await prisma.account.findUnique({ where: { profileSlug: 'mc1-lea-b' }, select: { id: true } });
+    const pspDisputeId = 'dp_seed_lames_1';
+    if (lames && !(await prisma.dispute.findUnique({ where: { pspDisputeId } }))) {
+      const p = await prisma.payment.findFirst({
+        where: { scope: 'project', scopeId: lames.id, status: 'paid', kind: 'donation', earningId: { not: null }, refundedCents: 0, ...(lea && { payerId: { not: lea.id } }), disputes: { none: {} } },
+        orderBy: { paidAt: 'desc' },
+        include: { earning: true },
+      });
+      if (p?.earning) {
+        const at = new Date(Date.now() - 2 * 24 * 3600 * 1000);
+        const o = p.earning;
+        await prisma.earning.create({
+          data: {
+            kind: o.kind, scope: o.scope, scopeId: o.scopeId, amountCents: -p.amountCents, currency: o.currency, earnedAt: at, providerRef: pspDisputeId,
+            subscriptionId: o.subscriptionId, donationId: o.donationId, tierId: o.tierId, reason: 'dispute', splitId: o.splitId, reversesId: o.id,
+          },
+        });
+        await prisma.dispute.create({
+          data: { paymentId: p.id, pspDisputeId, status: 'evidence_required', amountCents: p.amountCents, reason: 'fraudulent', dueBy: new Date(Date.now() + 9 * 24 * 3600 * 1000), createdAt: at },
+        });
+      }
+    }
+    const key = '00000000-0000-7000-8000-00000000ad12';
+    if (admin && camille && !(await prisma.financeAudit.findUnique({ where: { idempotencyKey: key } }))) {
+      const reason = "Commission du versement du 1er novembre prélevée deux fois : l'écart vous est reversé tel quel, sans nouvelle commission.";
+      await prisma.$transaction([
+        prisma.balanceAdjustment.create({ data: { creatorId: camille.id, amountCents: 640, reason, adminId: admin.id } }),
+        prisma.financeAudit.create({ data: { actorId: admin.id, action: 'balance_adjusted', targetType: 'account', targetId: camille.id, amountCents: 640, reason, idempotencyKey: key } }),
+      ]);
+    }
+  }
+
   // DR-9: pre-active chapter/illustration Reaction fixtures — upsert on the model's own unique key
   // so reseeding never accumulates duplicates.
   for (const r of REACTIONS) {
@@ -1321,8 +1776,334 @@ async function main() {
 // Studio demo (owner, 2026-12-13) — its own project, rebuilt each run; see seed-studio-demo.js.
 const { seedStudioDemo } = require('./seed-studio-demo');
 
+// AD-2: a few reports so the « Signalements » queue is populated (one per status group), idempotent.
+async function seedReports() {
+  const reporters = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } } });
+  const theo = await prisma.account.findUnique({ where: { profileSlug: 'mc1-theo-m' } });
+  const work = await prisma.work.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true, title: true, slug: true } });
+  if (reporters.length < 2 || !theo || !work) return;
+  const rows = [
+    { reporterId: reporters[0].id, targetType: 'profile', targetId: theo.id, reason: 'usurpation', details: "Ce profil reprend les planches d'une autre personne.", status: 'queued', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}` },
+    { reporterId: reporters[1].id, targetType: 'work', targetId: work.id, reason: 'spam', details: 'Le résumé contient des liens publicitaires.', status: 'reviewing', targetTitle: work.title, targetPath: `/oeuvre/${work.slug}` },
+    { reporterId: reporters[1].id, targetType: 'profile', targetId: theo.id, reason: 'contenu_sensible', details: null, status: 'dismissed', targetTitle: theo.displayName, targetPath: `/${theo.profileSlug}`, resolutionAction: 'dismiss', resolutionNote: 'Contenu conforme à la charte.', resolvedAt: new Date() },
+  ];
+  for (const r of rows) {
+    const exists = await prisma.report.findFirst({ where: { reporterId: r.reporterId, targetType: r.targetType, targetId: r.targetId, reason: r.reason } });
+    if (exists) continue;
+    const report = await prisma.report.create({ data: r });
+    // The decision lands in the append-only history too.
+    if (r.resolutionAction) {
+      await prisma.reportAction.create({ data: { reportId: report.id, actorId: null, action: r.resolutionAction, note: r.resolutionNote } });
+      // ...and the person who filed it heard the decision (same copy as ReportsAdminService.tellReporter).
+      await prisma.notification.create({
+        data: { recipientId: r.reporterId, type: 'report_outcome', refId: report.id, message: `Votre signalement sur « ${r.targetTitle} » a été examiné : l'équipe éditoriale n'a pas relevé de manquement aux règles.` },
+      });
+    }
+  }
+}
+
+// AD-14: a small inbox for « Assistance »: one new bug report with its technical context, one open account problem
+// with a note, one resolved question with the reply that closed it. Idempotent on the message text.
+async function seedSupportTickets() {
+  const yuki = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' } });
+  const staff = await prisma.account.findFirst({ where: { role: 'maintainer', deletedAt: null }, select: { id: true } });
+  const rows = [
+    { category: 'bug', accountId: yuki?.id, name: yuki?.displayName ?? 'Yuki Moreau', email: yuki?.email ?? 'yuki@example.com', status: 'new', message: "Le lecteur se fige quand j'ouvre la planche 3 du chapitre 2.\nJ'ai essayé sur deux navigateurs.", context: { url: '/oeuvre/neon-sutra/chapitre-2', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) Firefox/128.0', requestId: 'req-7c1e3a' } },
+    { category: 'account', name: 'Camille Roux', email: 'camille.roux@example.com', status: 'open', message: "Je ne reçois plus l'e-mail de confirmation de mon adresse.", events: [{ kind: 'note', body: 'Vérifié : le message est parti, probablement dans les courriers indésirables.' }] },
+    { category: 'general', name: 'Théo Martin', email: 'theo.martin@example.com', status: 'resolved', message: 'Comment ajouter une personne à mon projet de manga ?', events: [{ kind: 'reply', body: "Depuis la page du projet, ouvrez l'onglet Membres puis invitez la personne par son profil." }] },
+  ];
+  for (const { events = [], ...r } of rows) {
+    if (await prisma.supportTicket.findFirst({ where: { message: r.message }, select: { id: true } })) continue;
+    const t = await prisma.supportTicket.create({ data: r });
+    for (const e of events) await prisma.supportTicketEvent.create({ data: { ticketId: t.id, actorId: staff?.id ?? null, ...e } });
+  }
+}
+
+// AD-4: one revoked illustration so the « Contenus » console's « Masqué » filter and the revoked banner have a
+// real case (the AD-2 report above already makes a work « Signalé »). Reversible; idempotent through its audit row.
+async function seedModeration() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  const id = FID['dr5-illus-12']; // « Spectre d'avril »
+  if (!admin || (await prisma.moderationAction.findFirst({ where: { targetType: 'illustration', targetId: id }, select: { id: true } }))) return;
+  const { count } = await prisma.illustration.updateMany({ where: { id, moderationStatus: 'visible' }, data: { moderationStatus: 'hidden' } });
+  if (!count) return;
+  await prisma.moderationAction.create({
+    data: {
+      targetType: 'illustration', targetId: id, action: 'hide', actorId: admin.id, actorWasStaff: true,
+      note: "Reprise non créditée d'une illustration publiée ailleurs. Elle sera rétablie dès réception de l'autorisation de l'artiste d'origine.",
+    },
+  });
+}
+
+// AD-6: one banned account (no published content) so the « Utilisateurs » console's « Banni » filter and the
+// Débannir action have a real case. Idempotent: the account is upserted, the sanction only created when it has none.
+async function seedBan() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  if (!admin) return;
+  const at = new Date('2026-12-01T10:00:00Z');
+  const account = await prisma.account.upsert({
+    where: { email: 'lucas.perrin@seed.encre-et-plume.local' },
+    create: { email: 'lucas.perrin@seed.encre-et-plume.local', displayName: 'Lucas Perrin', passwordHash: bcrypt.hashSync('password123', 10), profileSlug: 'ad6-lucas-perrin', birthdate: new Date('1998-06-12'), emailVerifiedAt: at, bannedAt: at },
+    update: {},
+  });
+  if (await prisma.sanction.findFirst({ where: { userId: account.id }, select: { id: true } })) return;
+  await prisma.sanction.create({
+    data: { userId: account.id, type: 'ban', reason: "Messages injurieux répétés envers d'autres membres, malgré deux avertissements.", sourceContext: 'profil', sourceId: account.id, startsAt: at, actorId: admin.id },
+  });
+}
+
+// AD-13: the lower levels and the appeals queue. A warning to acknowledge, a running 7-day suspension, and a pending
+// appeal on it and on Lucas Perrin's ban (a decided one is left to the staff to produce). Idempotent per account.
+// The `suspended:` Redis flag is not seeded: the nightly sweep (or the next suspension write) sets it.
+async function seedSanctions() {
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  if (!admin) return;
+  const now = Date.now();
+  const mk = (email, displayName, slug) =>
+    prisma.account.upsert({
+      where: { email },
+      create: { email, displayName, passwordHash: bcrypt.hashSync('password123', 10), profileSlug: slug, birthdate: new Date('1996-03-04'), emailVerifiedAt: new Date(now) },
+      update: {},
+    });
+  const warned = await mk('mathilde.roux@seed.encre-et-plume.local', 'Mathilde Roux', 'ad13-mathilde-roux');
+  const suspended = await mk('hugo.meyer@seed.encre-et-plume.local', 'Hugo Meyer', 'ad13-hugo-meyer');
+  if (!(await prisma.sanction.findFirst({ where: { userId: warned.id }, select: { id: true } }))) {
+    await prisma.sanction.create({ data: { userId: warned.id, type: 'warning', reason: 'Ton agressif dans les commentaires de la planche 4 de « Spectres d’avril ».', sourceContext: 'profil', sourceId: warned.id, startsAt: new Date(now - 2 * 86_400_000), actorId: admin.id } });
+  }
+  if (!(await prisma.sanction.findFirst({ where: { userId: suspended.id }, select: { id: true } }))) {
+    const s = await prisma.sanction.create({ data: { userId: suspended.id, type: 'suspension', reason: 'Publication répétée de liens promotionnels dans les commentaires.', sourceContext: 'profil', sourceId: suspended.id, startsAt: new Date(now - 86_400_000), endsAt: new Date(now + 6 * 86_400_000), actorId: admin.id } });
+    await prisma.appeal.create({ data: { sanctionId: s.id, userId: suspended.id, message: 'Les liens menaient vers ma propre page de portfolio, je ne savais pas que c’était interdit. Je ne le referai pas.', createdAt: new Date(now - 3_600_000) } });
+  }
+  const ban = await prisma.sanction.findFirst({ where: { type: 'ban', user: { email: 'lucas.perrin@seed.encre-et-plume.local' }, appeal: null }, select: { id: true, userId: true } });
+  if (ban) await prisma.appeal.create({ data: { sanctionId: ban.id, userId: ban.userId, message: 'Je reconnais mes messages et je m’en excuse. Je demande une seconde chance.', createdAt: new Date(now - 7_200_000) } });
+}
+
+// AD-3: two unverified editor accounts with a pending verification request (the admin « Comptes éditeurs » queue)
+// and one already approved, idempotent (a request per account is only created when it has none).
+// PE-5: a fortnight of daily reads per public work (the F-23 rollup series), the last week climbing for
+// some titles and flat or falling for others, so « Tendances » shows both lists. Idempotent (upsert SETS).
+async function seedTrends() {
+  const shape = {
+    'spectres-davril': [20, 52],
+    'lames-de-brume': [30, 44],
+    onibi: [24, 31],
+    'encre-blanche': [18, 38],
+    'neon-sutra': [60, 62],
+    vertige: [40, 22],
+  };
+  const today = new Date();
+  today.setUTCHours(0, 0, 0, 0);
+  for (const [slug, [before, now]] of Object.entries(shape)) {
+    const work = await prisma.work.findUnique({ where: { slug }, select: { id: true } });
+    if (!work) continue;
+    for (let back = 1; back <= 14; back++) {
+      const day = new Date(today.getTime() - back * 864e5);
+      const value = (back <= 7 ? now : before) + ((back * 7) % 5);
+      await prisma.dailyStat.upsert({
+        where: { day_metric_dim: { day, metric: 'reads', dim: work.id } },
+        create: { day, metric: 'reads', dim: work.id, value },
+        update: { value },
+      });
+    }
+  }
+}
+
+async function seedEditorAccounts() {
+  const hash = bcrypt.hashSync('password123', 10);
+  const admin = await prisma.account.findFirst({ where: { role: 'admin' }, select: { id: true } });
+  const editors = [
+    { email: 'editions.kodama@seed.encre-et-plume.local', displayName: 'Mathilde Vasseur', slug: 'ad3-mathilde-vasseur', house: 'Éditions Kodama', website: 'https://editions-kodama.example.fr', message: "Maison indépendante spécialisée dans le manga d'auteur, nous lançons une collection seinen et cherchons de nouveaux talents francophones.", status: 'pending' },
+    { email: 'atelier.hoshi@seed.encre-et-plume.local', displayName: 'Antoine Lefèvre', slug: 'ad3-antoine-lefevre', house: 'Atelier Hoshi', website: null, message: 'Petite structure de bande dessinée numérique, nous souhaitons repérer des séries courtes à adapter en recueil.', status: 'pending' },
+    { email: 'maison.tsubaki@seed.encre-et-plume.local', displayName: 'Sophie Marchand', slug: 'ad3-sophie-marchand', house: 'Maison Tsubaki', website: 'https://maison-tsubaki.example.fr', message: null, status: 'approved' },
+  ];
+  for (const e of editors) {
+    const approved = e.status === 'approved';
+    const account = await prisma.account.upsert({
+      where: { email: e.email },
+      create: { email: e.email, displayName: e.displayName, passwordHash: hash, profileSlug: e.slug, role: 'editor', verified: approved, birthdate: new Date('1985-03-20'), emailVerifiedAt: new Date() },
+      update: {},
+    });
+    if (await prisma.editorVerificationRequest.findFirst({ where: { accountId: account.id }, select: { id: true } })) continue;
+    await prisma.editorVerificationRequest.create({
+      data: { accountId: account.id, houseName: e.house, website: e.website, message: e.message, status: e.status, decidedAt: approved ? new Date() : null, decidedById: approved ? admin?.id ?? null : null },
+    });
+  }
+
+  // PE-2 radar: the verified house declares its editorial line (its profile tags), and a few seed
+  // creators gain readers 40 and 5 days ago so « abonnés » and « croissance » read like a real month.
+  const tsubaki = await prisma.account.findUnique({ where: { email: 'maison.tsubaki@seed.encre-et-plume.local' }, select: { id: true } });
+  if (tsubaki) await prisma.profile.upsert({ where: { accountId: tsubaki.id }, create: { accountId: tsubaki.id, tags: ['Seinen', 'Josei', 'Fantastique'] }, update: { tags: ['Seinen', 'Josei', 'Fantastique'] } });
+  // PE-1 « Votre vitrine »: the house's three slots in the « Sélection éditeur » rail, in its editorial line.
+  if (tsubaki) {
+    await prisma.editorPick.deleteMany({ where: { editorId: tsubaki.id } });
+    const vitrine = [['lames-de-brume', 'Lames de Brume'], ['spectres-davril', "Spectres d'Avril"], ['encre-blanche', 'Encre Blanche']];
+    for (const [order, [slug, title]] of vitrine.entries()) {
+      const w = await prisma.work.findUnique({ where: { slug }, select: { id: true } });
+      if (w) await prisma.editorPick.create({ data: { editorId: tsubaki.id, workId: w.id, order, blurb: `« ${title} » repéré par Maison Tsubaki` } });
+    }
+  }
+  // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one contest in preparation,
+  // submitted yesterday for the staff's approval (AD-9 « En attente »).
+  if (tsubaki) {
+    const brief = { contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'court'], genres: ['Seinen'], level: 'ouvert', participation: 'solo', winnerCount: 3, judgingCriteria: ['Narration', 'Dessin', 'Originalité'], scoreScale: 10 };
+    await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { organizerId: tsubaki.id, branding: 'Maison Tsubaki', ...brief } }); // PE-6: presented by the house
+    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, submittedAt: inDays(-1), ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
+    await prisma.contest.upsert({ where: { id: '00000000-0000-7000-8000-000000000102' }, create: { id: '00000000-0000-7000-8000-000000000102', ...draft }, update: draft });
+  }
+  // AD-9: a platform contest (no organizer account, drafted by staff), and a jury member appointed to the seeded prize.
+  const platformId = '00000000-0000-7000-8000-000000000103';
+  const platform = { category: 'CONCOURS', title: 'Prix de la plateforme : le regard neuf', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: `/concours/${platformId}`, theme: 'Le regard neuf', description: 'Une illustration ou un one-shot qui porte un regard neuf sur un genre établi.', prizes: ['1re place : une mise en avant sur la page d\'accueil', '2e place : un entretien avec la rédaction'], endsAt: inDays(45), organizerId: null, publishedAt: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'illustration-seule'], genres: [], level: 'ouvert', participation: 'solo', winnerCount: 2, judgingCriteria: ['Originalité', 'Dessin', 'Respect du thème'], scoreScale: 10 };
+  await prisma.contest.upsert({ where: { id: platformId }, create: { id: platformId, ...platform }, update: platform });
+  await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { publicWeight: 30 } });
+  const juror = await prisma.account.findUnique({ where: { profileSlug: 'dr1-yuki-moreau' }, select: { id: true } });
+  if (juror && admin) await prisma.contestReviewer.upsert({ where: { contestId_accountId: { contestId: FID['dr2-contest-1'], accountId: juror.id } }, create: { contestId: FID['dr2-contest-1'], accountId: juror.id, addedById: admin.id }, update: {} });
+  const day = 86_400_000;
+  const gains = [
+    ['dr1-yuki-moreau', ['mc1-theo-m', 'mc1-lea-b'], 40],
+    ['dr1-yuki-moreau', ['mc1-hugo-d'], 5],
+    ['dr1-camille-roux', ['mc1-theo-m'], 40],
+  ];
+  for (const [creatorSlug, followerSlugs, ago] of gains) {
+    const creator = await prisma.account.findUnique({ where: { profileSlug: creatorSlug }, select: { id: true } });
+    const followers = await prisma.account.findMany({ where: { profileSlug: { in: followerSlugs } }, select: { id: true } });
+    if (creator) await prisma.follow.createMany({ data: followers.map((f) => ({ followerId: f.id, creatorId: creator.id, createdAt: new Date(Date.now() - ago * day) })), skipDuplicates: true });
+  }
+
+  // PE-4: Maison Tsubaki's proposals, one in negotiation and one signed, each with its who/when history.
+  // Idempotent: skipped once the house has a proposal for that talent.
+  if (!tsubaki) return;
+  const contracts = [
+    {
+      talentSlug: 'dr1-yuki-moreau', workSlug: 'lames-de-brume', scope: 'Lames de Brume, édition papier des tomes 1 et 2', contractType: 'edition', amountCents: 400000, royaltyBps: 800,
+      message: 'Votre trait sur Lames de Brume correspond à notre nouvelle collection seinen. Nous aimerions en publier une édition papier en librairie.',
+      steps: [['proposed', 'editor', 12], ['negotiation', 'talent', 9]],
+    },
+    {
+      talentSlug: 'dr1-camille-roux', scope: 'Vertige, scénario d\'un tome inédit', contractType: 'commande', amountCents: 250000, royaltyBps: null,
+      message: 'Nous cherchons une plume pour un tome inédit de Vertige, à paraître au printemps.',
+      steps: [['proposed', 'editor', 30], ['negotiation', 'editor', 25], ['signed', 'talent', 20]],
+    },
+  ];
+  for (const c of contracts) {
+    const talent = await prisma.account.findUnique({ where: { profileSlug: c.talentSlug }, select: { id: true } });
+    // CS-11: the Lames de Brume offer binds the shared title, so Camille co-signs it with Yuki.
+    const work = c.workSlug ? await prisma.work.findUnique({ where: { slug: c.workSlug }, select: { id: true } }) : null;
+    if (talent && work) await prisma.contractProposal.updateMany({ where: { editorId: tsubaki.id, talentId: talent.id, scope: c.scope, workId: null }, data: { workId: work.id } });
+    if (!talent || (await prisma.contractProposal.findFirst({ where: { editorId: tsubaki.id, talentId: talent.id }, select: { id: true } }))) continue;
+    const at = (ago) => new Date(Date.now() - ago * day);
+    const [last] = c.steps.slice(-1);
+    await prisma.contractProposal.create({
+      data: {
+        editorId: tsubaki.id, talentId: talent.id, houseName: 'Maison Tsubaki', scope: c.scope, contractType: c.contractType,
+        amountCents: c.amountCents, royaltyBps: c.royaltyBps, message: c.message, status: last[0], workId: work?.id ?? null,
+        createdAt: at(c.steps[0][2]), signedAt: last[0] === 'signed' ? at(last[2]) : null,
+        events: { create: c.steps.map(([status, side, ago]) => ({ status, actorId: side === 'editor' ? tsubaki.id : talent.id, at: at(ago) })) },
+      },
+    });
+  }
+}
+
+// CS-11 « Droits & licence » for the two co-authored studio projects: Lames de Brume is fully accepted (its chapters
+// publish), Spectres d'Avril changed its terms last week and still waits on Inès. Idempotent: skipped once a work has
+// an agreement. Each step also lands in the group history, as the service writes it.
+async function seedRights() {
+  const day = 86_400_000;
+  const all = { publication: true, promotion: true, concours: true, espace_editeurs: true };
+  const rows = [
+    { slug: 'lames-de-brume', ownershipModel: 'equal', clauses: all, notes: null, acceptedBy: null, daysAgo: 40 },
+    {
+      slug: 'spectres-davril', ownershipModel: 'by_revenue_share', clauses: { ...all, concours: false },
+      notes: "L'univers et les personnages restent communs au groupe. Les extraits promotionnels sont choisis ensemble avant chaque sortie.",
+      acceptedBy: ['dr1-camille-roux', 'mc1-noe-p'], daysAgo: 6,
+    },
+  ];
+  for (const r of rows) {
+    const project = await prisma.project.findUnique({ where: { slug: r.slug }, select: { id: true, ownerId: true, workId: true } });
+    if (!project || (await prisma.rightsAgreement.findFirst({ where: { workId: project.workId }, select: { id: true } }))) continue;
+    const members = await prisma.workCreator.findMany({ where: { workId: project.workId, retiredAt: null }, select: { accountId: true, account: { select: { profileSlug: true } } } });
+    const at = new Date(Date.now() - r.daysAgo * day);
+    const base = { projectId: project.id, workId: project.workId };
+    const agreement = await prisma.rightsAgreement.create({
+      data: { workId: project.workId, version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses, notes: r.notes, createdById: project.ownerId, createdAt: at },
+    });
+    await prisma.groupEvent.create({ data: { ...base, actorId: project.ownerId, kind: 'rights_changed', after: { version: 1, ownershipModel: r.ownershipModel, clauses: r.clauses }, createdAt: at } });
+    // The withdrawn clauses the promotion and editor-space surfaces filter on (RightsService keeps them in step).
+    await prisma.work.update({ where: { id: project.workId }, data: { rightsOptOuts: Object.keys(r.clauses).filter((k) => r.clauses[k] === false) } });
+    for (const [i, m] of members.entries()) {
+      if (r.acceptedBy && !r.acceptedBy.includes(m.account.profileSlug)) continue;
+      const when = new Date(at.getTime() + (i + 1) * 3_600_000);
+      await prisma.rightsConsent.create({ data: { agreementId: agreement.id, accountId: m.accountId, agreementVersion: 1, acceptedAt: when } });
+      await prisma.groupEvent.create({ data: { ...base, actorId: m.accountId, subjectId: m.accountId, kind: 'rights_consented', after: { version: 1 }, createdAt: when } });
+    }
+  }
+}
+
+// PUB-2: a small thread on the first published illustration and chapter, idempotent (skipped once the target has comments).
+async function seedComments() {
+  const authors = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux', 'mc1-theo-m'] } }, orderBy: { profileSlug: 'asc' } });
+  if (authors.length < 3) return;
+  const [camille, theo, yuki] = authors;
+  const illustration = await prisma.illustration.findFirst({ where: { publishedAt: { not: null } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const chapter = await prisma.chapter.findFirst({ where: { status: 'published', allowComments: true, work: { publishedAt: { not: null } } }, orderBy: { createdAt: 'asc' }, select: { id: true } });
+  const threads = [
+    illustration && { targetType: 'illustration', targetId: illustration.id, top: [[camille, "Les ombres à l'encre sont superbes, on sent le geste du pinceau."], [theo, 'La palette est très cohérente avec le reste de la série.']], reply: [yuki, 'Merci beaucoup pour ce retour !'] },
+    chapter && { targetType: 'chapter', targetId: chapter.id, top: [[yuki, "Cette fin de chapitre m'a donné envie de lire la suite tout de suite."], [camille, 'Le rythme des dernières planches est parfait.']], reply: [theo, 'Rendez-vous au prochain chapitre.'] },
+  ].filter(Boolean);
+  for (const t of threads) {
+    if (await prisma.comment.findFirst({ where: { targetType: t.targetType, targetId: t.targetId }, select: { id: true } })) continue;
+    const parents = [];
+    for (const [author, body] of t.top) {
+      parents.push(await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: author.id, body, heartCount: 1 } }));
+      await prisma.commentHeart.create({ data: { commentId: parents[parents.length - 1].id, accountId: t.reply[0].id } });
+    }
+    await prisma.comment.create({ data: { targetType: t.targetType, targetId: t.targetId, authorId: t.reply[0].id, body: t.reply[1], parentId: parents[0].id } });
+  }
+}
+
+// AD-10: session events for two demo members so « Mon activité » and the staff « Journal d'activité » have real rows
+// (the audit records above reach the log through their triggers). Documentation IPs (RFC 5737). Idempotent per account.
+async function seedActionLog() {
+  const people = await prisma.account.findMany({ where: { profileSlug: { in: ['dr1-yuki-moreau', 'dr1-camille-roux'] } }, select: { id: true, profileSlug: true } });
+  const day = 86_400_000;
+  const now = Date.now();
+  const firefox = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) Gecko/20100101 Firefox/133.0';
+  const safari = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 Version/18.1 Mobile/15E148 Safari/604.1';
+  for (const p of people) {
+    if (await prisma.userActionLog.findFirst({ where: { actorId: p.id, action: 'login' }, select: { id: true } })) continue;
+    const ip = p.profileSlug === 'dr1-yuki-moreau' ? '203.0.113.24' : '198.51.100.7';
+    const rows = [
+      { action: 'signup', at: 60, ip, userAgent: firefox },
+      { action: 'login', at: 59, ip, userAgent: firefox },
+      { action: 'profile_update', at: 59 },
+      { action: 'preferences_update', at: 30 },
+      { action: 'logout', at: 30, ip, userAgent: firefox },
+      { action: 'login', at: 2, ip: '192.0.2.41', userAgent: safari },
+      { action: 'profile_update', at: 1 },
+    ];
+    await prisma.userActionLog.createMany({
+      data: rows.map((r, i) => ({ actorId: p.id, action: r.action, ip: r.ip ?? null, userAgent: r.userAgent ?? null, createdAt: new Date(now - r.at * day + i * 60_000) })),
+    });
+  }
+}
+
 main()
+  .then(() => seedComments().catch((err) => console.warn('[seed] comments failed (non-fatal):', err.message)))
+  .then(() => seedEditorAccounts().catch((err) => console.warn('[seed] editor accounts failed (non-fatal):', err.message)))
+  .then(() => seedReports().catch((err) => console.warn('[seed] reports failed (non-fatal):', err.message)))
+  .then(() => seedSupportTickets().catch((err) => console.warn('[seed] support tickets failed (non-fatal):', err.message)))
+  .then(() => seedBan().catch((err) => console.warn('[seed] ban failed (non-fatal):', err.message)))
+  .then(() => seedSanctions().catch((err) => console.warn('[seed] sanctions failed (non-fatal):', err.message)))
+  .then(() => seedModeration().catch((err) => console.warn('[seed] moderation failed (non-fatal):', err.message)))
+  .then(() => seedTrends().catch((err) => console.warn('[seed] trends failed (non-fatal):', err.message)))
+  .then(() => seedRights().catch((err) => console.warn('[seed] rights failed (non-fatal):', err.message)))
   .then(() => seedStudioDemo(prisma).catch((err) => console.warn('[seed] studio demo failed (non-fatal):', err.message)))
+  .then(() => seedActionLog().catch((err) => console.warn('[seed] action log failed (non-fatal):', err.message)))
+  // PUB-1: every seeded chapter online carries its first-publication marker and go-live time, like the migration's backfill.
+  .then(() =>
+    prisma.$executeRaw`UPDATE "Chapter" SET "firstPublishedAt" = COALESCE("announcedAt", "publishAt"), "onlineAt" = COALESCE("onlineAt", "announcedAt", "publishAt") WHERE "status" = 'published' AND "firstPublishedAt" IS NULL`.catch((err) =>
+      console.warn('[seed] chapter publication markers failed (non-fatal):', err.message),
+    ),
+  )
   .catch((err) => {
     process.stderr.write(String(err) + '\n');
     process.exitCode = 1;

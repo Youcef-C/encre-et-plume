@@ -2,8 +2,9 @@
 // the /trouver "Contacter" dialog: surface panel with a 1px ink border, an Anton 11px tracked title
 // row with a ✕ (XIcon), a 12px-gap body and a surface2 footer of equal-width buttons. One copy of the
 // focus trap instead of one per modal.
-import type { CSSProperties, KeyboardEvent, ReactNode, RefObject } from 'react';
+import { useEffect, useRef, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { XIcon } from '../icons';
+import { useScrollLock } from '../../lib/useScrollLock';
 import './appels.css';
 
 export function focusTrap(e: KeyboardEvent, dialogRef: RefObject<HTMLDivElement | null>) {
@@ -17,7 +18,8 @@ export function focusTrap(e: KeyboardEvent, dialogRef: RefObject<HTMLDivElement 
   const first = focusable[0];
   const last = focusable[focusable.length - 1];
   if (e.shiftKey) {
-    if (document.activeElement === first) {
+    // Focus parked on the dialog itself (after a failed send disabled the button) counts as the start.
+    if (document.activeElement === first || document.activeElement === dialogRef.current) {
       e.preventDefault();
       last.focus();
     }
@@ -176,3 +178,31 @@ export const errText: CSSProperties = {
   fontWeight: 700,
   margin: '6px 0 0',
 };
+
+/**
+ * A confirmation dialog in this shell (MR-4 « Mes abonnements », MR-7 « Mes paiements »): header, scrolling body,
+ * equal-width footer; focus moves in on open and is trapped, Escape and the scrim close it, the page does not scroll.
+ */
+export function DialogShell({ id, title, onClose, children, footer, width = 400 }: { id: string; title: string; onClose: () => void; children: ReactNode; footer: ReactNode; width?: number }) {
+  useScrollLock();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => ref.current?.focus(), []);
+  return (
+    <div style={overlayStyle} onClick={onClose}>
+      <div
+        ref={ref}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => (e.key === 'Escape' ? onClose() : focusTrap(e, ref))}
+        style={{ ...panelStyle(width), outline: 'none' }}
+      >
+        <ModalHeader id={id} title={title} onClose={onClose} />
+        <div style={bodyStyle}>{children}</div>
+        <div style={footerStyle}>{footer}</div>
+      </div>
+    </div>
+  );
+}

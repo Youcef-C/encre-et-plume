@@ -197,9 +197,12 @@ export const CHAPTER_END_NOTE_MAX = 600;
 
 /** « Résumé du chapitre » — the minimum length to publish (« 78 caractères sur 120 minimum »). */
 export const CHAPTER_RESUME_MIN = 120;
+/** PUB-1, redesign 5F: « Publier est irréversible pour les 24 premières heures » (from the real go-live). */
+export const UNPUBLISH_LOCK_MS = 24 * 60 * 60 * 1000;
 
 /** What blocks « Publier le chapitre ». `planches` = a planche is not validated (or there is none). */
-export type PublishBlocker = 'planches' | 'corrections' | 'couverture' | 'resume' | 'fichiers';
+/** `droits` (CS-11) is server-side: a current member has not accepted the rights & licence version in force. */
+export type PublishBlocker = 'planches' | 'corrections' | 'couverture' | 'resume' | 'fichiers' | 'droits';
 
 export interface PublishCheckPage {
   stage: string;
@@ -265,6 +268,8 @@ export interface PublishChapterRequest {
   readingVersion: boolean;
   /** « Prévenir les abonnés de l'œuvre » — a `release` notification to every follower when it goes live. */
   notifyFollowers: boolean;
+  /** CS-9 « Rythme »: a PROJECT_RHYTHMS label, saved on the project. Required to schedule a series. */
+  cadence?: string;
 }
 
 export interface PublishChapterResponse {

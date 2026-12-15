@@ -17,6 +17,11 @@ const CREDIT_READERS: Record<string, string> = {
   'collections/collections.service.ts': 'collection ownership',
   // An artist's published illustration works — a credit listing.
   'profiles/profiles.service.ts': 'credit listing',
+  // F-14: a never-published Work is dropped only when NO credit but the erased person's exists, retired ones included.
+  'projects/project-purge.ts': 'sole-credit check at erasure',
+  // CS-11: a former co-author keeps the RIGHTS of a credited contribution (CPI L113-3): they see and co-sign the
+  // publisher contracts that bind the title. Rights, not Studio access.
+  'editeur/contracts.service.ts': 'rights-holder (contract co-signature)',
 };
 
 const GATE = /creators:\s*\{\s*(?:select|some):\s*(?:GROUP_GATE_SELECT|\{\s*accountId)[^\n]*/g;

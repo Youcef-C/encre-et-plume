@@ -14,6 +14,9 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { RANKING_ORDER_BY, toRankingRow } from '../ranking/ranking.util';
 import { WORK_META_INCLUDE, workMeta } from '../works/work-meta';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { ReleasesService } from '../releases/releases.service';
+import { rightsAllowWhere } from '../projects/rights';
 
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 invalidates on like events.
 
@@ -30,12 +33,14 @@ export class HomeService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly releases: ReleasesService,
   ) {}
 
   async getFeatured(): Promise<FeaturedWork[]> {
     return this.cached('home:featured', async () => {
       const works = await this.prisma.work.findMany({
-        where: { featuredRank: { not: null } },
+        // CS-11: a work whose group withdrew « Extraits pour la promotion » is never featured.
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -54,6 +59,7 @@ export class HomeService {
   async getTrendingThisWeek(): Promise<TrendingWork[]> {
     return this.cached('home:trending', async () => {
       const works = await this.prisma.work.findMany({
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });
@@ -83,12 +89,7 @@ export class HomeService {
 
   async getScheduledReleases(): Promise<ScheduledRelease[]> {
     return this.cached('home:scheduled', async () => {
-      const chapters = await this.prisma.chapter.findMany({
-        where: { status: 'scheduled', publishAt: { gt: new Date() } },
-        orderBy: { publishAt: 'asc' },
-        take: 4,
-        include: { work: true },
-      });
+      const chapters = await this.releases.upcoming(4); // DR-15: the calendar's own visibility rules
       return chapters.map((c) => ({
         id: c.id,
         workId: c.workId,
@@ -105,6 +106,8 @@ export class HomeService {
   async getRankingAllTime(): Promise<RankingRow[]> {
     return this.cached('home:ranking', async () => {
       const works = await this.prisma.work.findMany({
+        // CS-11: the home « Classement » is a home highlight slot, so promotion; the full classement page is not.
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: RANKING_ORDER_BY,
         take: 8,
         include: WORK_META_INCLUDE,

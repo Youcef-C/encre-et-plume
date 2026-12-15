@@ -94,7 +94,7 @@ describe('ClassementClient (DR-7 category tabs)', () => {
     vi.mocked(api.getRankingByCategory).mockResolvedValue(mangas);
     render(<ClassementClient />);
     await waitFor(() => expect(screen.getByText('Néon Sutra')).toBeInTheDocument());
-    const tabs = ['Mangas', 'Romans', 'Illustrations', 'Dessinateurs & Scénaristes'].map((label) =>
+    const tabs = ['Mangas', 'Romans', 'Illustrations', 'Artistes'].map((label) =>
       screen.getByRole('button', { name: label }),
     );
     expect(tabs).toHaveLength(4);
@@ -116,7 +116,7 @@ describe('ClassementClient (DR-7 category tabs)', () => {
     render(<ClassementClient />);
     await waitFor(() => expect(screen.getByText('Néon Sutra')).toBeInTheDocument());
 
-    await user.click(screen.getByRole('button', { name: 'Dessinateurs & Scénaristes' }));
+    await user.click(screen.getByRole('button', { name: 'Artistes' }));
     expect(push).toHaveBeenCalledWith('/classement?category=createurs');
   });
 

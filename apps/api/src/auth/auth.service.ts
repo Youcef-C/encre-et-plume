@@ -24,6 +24,7 @@ import type { LoginDto } from './dto/login.dto';
 import { Prisma } from '@prisma/client';
 import type { Account } from '@prisma/client';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
+import { activeSanction } from '../accounts/sanction';
 
 const BCRYPT_ROUNDS = 10;
 // ACID: the DB unique constraints are the real concurrency control for email/slug —
@@ -209,6 +210,8 @@ export class AuthService {
       });
     }
 
+    this.assertNotBanned(account);
+
     // BE-2 R2: bcrypt compare runs first (above) so we don't leak which check failed
     if (!account.emailVerifiedAt) {
       throw new ForbiddenException({
@@ -231,8 +234,18 @@ export class AuthService {
     };
   }
 
+  /** AD-6: no new session for a banned account (403 after the credentials were proven, so nothing leaks to a guesser). */
+  private assertNotBanned(account: Account): void {
+    if (account.bannedAt) {
+      throw new ForbiddenException({ statusCode: 403, message: "Ce compte a été banni par l'équipe d'Encre & Plume. Le lien d'appel figure dans l'e-mail qui vous a été envoyé.", error: 'ACCOUNT_BANNED' });
+    }
+  }
+
   /** BE-4 R2: public seam so AuthController can issue a session token after email confirm. */
-  issueSessionToken(accountId: string): string {
+  async issueSessionToken(accountId: string): Promise<string> {
+    const account = await this.prisma.account.findUnique({ where: { id: accountId } });
+    if (!account) throw new UnauthorizedException();
+    this.assertNotBanned(account); // AD-6: a banned account that confirms its e-mail gets no session
     return this.signToken(accountId);
   }
 
@@ -243,6 +256,7 @@ export class AuthService {
   ): Promise<{ account: AccountSummary; token: string }> {
     const account = await this.prisma.account.findUnique({ where: { id: accountId } });
     if (!account) throw new UnauthorizedException();
+    this.assertNotBanned(account);
     const maxAge = rememberMe ? REMEMBER_ME_MAX_AGE_S : undefined;
     return { account: this.toSummary(account), token: this.signToken(accountId, maxAge) };
   }
@@ -272,7 +286,21 @@ export class AuthService {
     return {
       ...this.toSummary(account),
       needsCguReconsent: await this.legal.needsCguReconsent(accountId), // F-13: live flag
+      sanctionNotice: await this.sanctionNotice(accountId),
     };
+  }
+
+  /** AD-13: the banner's data, folded into /auth/me (no extra request per page): a running suspension first, else a warning not yet acknowledged. */
+  private async sanctionNotice(userId: string): Promise<AccountSummary['sanctionNotice']> {
+    const rows = await this.prisma.sanction.findMany({
+      where: { userId, OR: [{ type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] },
+      // 'suspension' sorts before 'warning': a running suspension always wins, however many newer warnings exist.
+      orderBy: [{ type: 'asc' }, { startsAt: 'desc' }],
+      take: 1,
+      select: { id: true, type: true, endsAt: true, appeal: { select: { id: true } } },
+    });
+    const s = rows[0];
+    return s ? { id: s.id, level: s.type as 'warning' | 'suspension', endsAt: s.endsAt?.toISOString() ?? null, appealed: !!s.appeal } : null;
   }
 
   private signToken(

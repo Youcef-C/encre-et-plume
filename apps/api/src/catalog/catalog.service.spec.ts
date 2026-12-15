@@ -1,8 +1,10 @@
+import { rightsAllowWhere } from '../projects/rights';
 import type { CatalogQuery } from '@encre-et-plume/shared';
 import { CATALOG_PAGE_SIZE, GENRES } from '@encre-et-plume/shared';
 import { CatalogService } from './catalog.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const MATURE_FR = GENRES.filter((g) => g.mature).map((g) => g.fr);
 
@@ -68,7 +70,7 @@ describe('CatalogService', () => {
     await service.findWorks(EMPTY_QUERY);
 
     const where = prisma.work.findMany.mock.calls[0][0].where;
-    expect(where.publishedAt).toEqual({ not: null });
+    expect(where).toMatchObject(PUBLIC_CONTENT);
   });
 
   it('genre facet: maps ids to fr labels, matches a work via genre OR themes (round-2 rule)', async () => {
@@ -139,7 +141,7 @@ describe('CatalogService', () => {
     await service.findWorks({ ...EMPTY_QUERY, genre: ['seinen'], format: ['Manga'], public: ['mature'], q: 'brume' });
 
     const where = prisma.work.findMany.mock.calls[0][0].where;
-    expect(where.publishedAt).toEqual({ not: null });
+    expect(where).toMatchObject(PUBLIC_CONTENT);
     expect(where.format).toEqual({ in: ['Manga'] });
     expect(where.AND).toEqual([
       { OR: [{ genre: { in: ['Seinen'] } }, { themes: { hasSome: ['Seinen'] } }] },
@@ -263,6 +265,7 @@ describe('CatalogService', () => {
       const result = await service.getTrending();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 3,
       });
@@ -297,7 +300,7 @@ describe('CatalogService', () => {
       const result = await service.getActiveContest();
 
       expect(prisma.contest.findMany).toHaveBeenCalledWith({
-        where: { active: true },
+        where: { active: true, publishedAt: { not: null } },
         orderBy: { createdAt: 'desc' },
         take: 1,
       });
@@ -320,6 +323,33 @@ describe('CatalogService', () => {
     });
   });
 
+  describe('PE-1: editors set their own vitrine', () => {
+    it('the rail is bounded, one entry per work, and skips an erased editor\'s picks', async () => {
+      prisma.editorPick.findMany.mockResolvedValue([
+        { id: 'p1', blurb: 'a', work: { slug: 'quai-nord' } },
+        { id: 'p2', blurb: 'b', work: { slug: 'quai-nord' } },
+        { id: 'p3', blurb: 'c', work: { slug: 'fil-de-sel' } },
+      ]);
+      expect(await service.getEditorPicks()).toEqual([{ id: 'p1', workSlug: 'quai-nord', blurb: 'a' }, { id: 'p3', workSlug: 'fil-de-sel', blurb: 'c' }]);
+      const q = prisma.editorPick.findMany.mock.calls[0][0];
+      expect(q.take).toBeLessThanOrEqual(24);
+      // A vitrine is a verified editor's: a demoted, unverified or erased account's picks leave the rail.
+      expect(q.where.OR).toEqual([{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }]);
+    });
+  });
+
+  describe('CS-11: promotion is a clause the group grants', () => {
+    it('a work whose group withdrew « Extraits pour la promotion » is neither a staff pick nor « En vogue »', async () => {
+      await service.getEditorPicks();
+      await service.getTrending();
+      expect(prisma.editorPick.findMany.mock.calls[0][0].where.work).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+      expect(prisma.work.findMany.mock.calls[0][0].where).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+      // The catalog itself is publication, not promotion: an opted-out work stays listed.
+      await service.findWorks(EMPTY_QUERY);
+      expect(JSON.stringify(prisma.work.findMany.mock.calls[1][0].where)).not.toContain('rightsOptOuts');
+    });
+  });
+
   describe('getEditorPicks', () => {
     it('orders by order asc and maps blurb + workSlug (joined Work)', async () => {
       prisma.editorPick.findMany.mockResolvedValue([
@@ -329,8 +359,10 @@ describe('CatalogService', () => {
       const result = await service.getEditorPicks();
 
       expect(prisma.editorPick.findMany).toHaveBeenCalledWith({
-        orderBy: { order: 'asc' },
-        include: { work: true },
+        where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] },
+        orderBy: [{ order: 'asc' }, { id: 'desc' }],
+        take: 24,
+        select: { id: true, blurb: true, work: { select: { slug: true } } },
       });
       expect(result).toEqual([{ id: 'ep1', workSlug: 'encre-blanche', blurb: '« Encre Blanche » repéré par une maison partenaire' }]);
     });

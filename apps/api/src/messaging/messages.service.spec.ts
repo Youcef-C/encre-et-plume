@@ -971,6 +971,15 @@ describe('MessagesService — replies (MC-15 B4/B6)', () => {
       deleted: false,
     });
   });
+
+  it('MC-10 × AD-5: a quote of a message removed by moderation shows the tombstone, never its text', async () => {
+    const { service, prisma } = build();
+    prisma.message.findUnique.mockResolvedValue(
+      MSG({ id: 'msg-9', body: 'Contenu insultant', sender: { displayName: 'Name acc-2' }, senderId: 'acc-2', removedAt: new Date() }),
+    );
+    const dto = await service.sendMessage('acc-1', 'conv-1', { body: 'hi', replyToId: 'msg-9' });
+    expect(dto.replyTo?.excerpt).toBe('Message retiré par la modération');
+  });
 });
 
 describe('MessagesService.getMessages — likes + quotes (MC-15 B3 read path)', () => {
@@ -1085,9 +1094,19 @@ describe('MessagesService.listLikes (MC-15 R2-B1)', () => {
 
     expect(prisma.messageLike.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { messageId: 'msg-1', accountId: { notIn: ['acc-9'] } },
+        where: { messageId: 'msg-1', account: { deletedAt: null }, accountId: { notIn: ['acc-9'] } },
       }),
     );
+  });
+
+  // F-14: an erased account's like is kept (the count others see), but the account is never listed.
+  it('F-14: never lists an erased account (filtered in the query, so a page never shrinks)', async () => {
+    const { service, prisma } = build();
+    prisma.message.findUnique.mockResolvedValue(MSG());
+
+    await service.listLikes('acc-1', 'msg-1', {});
+
+    expect(prisma.messageLike.findMany.mock.calls[0][0].where).toEqual({ messageId: 'msg-1', account: { deletedAt: null } });
   });
 
   it('paginates: a full page returns the last accountId as the cursor, and the cursor is applied', async () => {
@@ -1126,5 +1145,148 @@ describe('MessagesService.listLikes (MC-15 R2-B1)', () => {
       expect.objectContaining({ select: { messageId: true, accountId: true } }),
     );
     expect(res.items[0]).not.toHaveProperty('likers');
+  });
+});
+
+describe('MessagesService.sendMessage, PUB-5 share', () => {
+  const WID = '0193e6a0-0000-7000-8000-000000000001';
+  const withWork = (found: unknown) => {
+    const prisma = makePrisma() as ReturnType<typeof makePrisma> & { work: { findFirst: jest.Mock } };
+    prisma.work = { findFirst: jest.fn().mockResolvedValue(found) };
+    prisma.message.create = jest.fn().mockImplementation(({ data }) =>
+      Promise.resolve({ id: 'm9', createdAt: new Date(), attachments: [], ...data }),
+    );
+    return { ...build({ prisma }), prisma };
+  };
+
+  it('stores the normalized reference and returns the preview card', async () => {
+    const { service, prisma } = withWork({ slug: 'kuro', title: 'Kuro', synopsis: null, coverImage: '/c.jpg' });
+    const msg = await service.sendMessage('acc-1', 'conv-1', { body: 'regarde', share: { targetType: 'work', targetId: WID } });
+    expect(prisma.message.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ shareRef: { targetType: 'work', targetId: WID } }) }),
+    );
+    expect(msg.share).toEqual({ targetType: 'work', targetId: WID, title: 'Kuro', url: 'http://localhost:3000/oeuvre/kuro', imageUrl: '/c.jpg' });
+  });
+
+  it('404s an unpublished target and writes nothing', async () => {
+    const { service, prisma } = withWork(null);
+    await expect(service.sendMessage('acc-1', 'conv-1', { share: { targetType: 'work', targetId: WID } })).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.message.create).not.toHaveBeenCalled();
+  });
+
+  it('400s a type outside the allowlist', async () => {
+    const { service } = withWork(null);
+    await expect(
+      service.sendMessage('acc-1', 'conv-1', { share: { targetType: 'account' as never, targetId: WID } }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('getMessages resolves cards for a page without per-message lookups', async () => {
+    const { service, prisma } = withWork({ slug: 'kuro', title: 'Kuro', synopsis: null, coverImage: null });
+    const row = { id: 'a', conversationId: 'conv-1', senderId: 'acc-2', body: 'x', attachments: [], createdAt: new Date(), shareRef: { targetType: 'work', targetId: WID } };
+    prisma.message.findMany = jest.fn().mockResolvedValue([row, { ...row, id: 'b' }, { ...row, id: 'c', shareRef: null }]);
+    const page = await service.getMessages('acc-1', 'conv-1', {});
+    expect(prisma.work.findFirst).toHaveBeenCalledTimes(1);
+    expect(page.items.map((m) => m.share?.title ?? null)).toEqual(['Kuro', 'Kuro', null]);
+  });
+});
+
+describe('MessagesService — MC-10 × AD-5 message removed by moderation', () => {
+  const removedRow = (over: Record<string, unknown> = {}) => ({
+    id: 'msg-9',
+    conversationId: 'conv-1',
+    senderId: 'acc-2',
+    body: 'Contenu insultant',
+    attachments: [{ mediaId: 'med-1', name: 'preuve.png', kind: 'image' }],
+    attachmentIds: ['med-1'],
+    createdAt: new Date('2026-07-07T11:00:00.000Z'),
+    editedAt: null,
+    shareRef: { targetType: 'work', targetId: 'w1' },
+    removedAt: new Date('2026-07-08T09:00:00.000Z'),
+    ...over,
+  });
+
+  it('participants read the tombstone in place of the body, attachments and share card', async () => {
+    const { service, prisma } = build();
+    prisma.message.findMany.mockResolvedValue([removedRow()]);
+    const { items } = await service.getMessages('acc-1', 'conv-1', {});
+    expect(items[0]).toMatchObject({ body: 'Message retiré par la modération', attachments: [], share: null, removed: true });
+    expect(JSON.stringify(items[0])).not.toMatch(/insultant|preuve/);
+  });
+
+  it('the conversation list preview shows the tombstone too', async () => {
+    const { service, prisma } = build();
+    prisma.conversation.findMany.mockResolvedValue([CONV({ messages: [{ ...removedRow(), sender: { displayName: 'Name acc-2' } }] })]);
+    const { items } = await service.listConversations('acc-1', {});
+    expect(items[0].lastMessage?.body).toBe('Message retiré par la modération');
+  });
+
+  it('the sender can neither edit nor delete a removed message (the record stays for the appeal)', async () => {
+    const { service, prisma } = build();
+    prisma.message.findUnique.mockResolvedValue({ id: 'msg-9', senderId: 'acc-1', conversationId: 'conv-1', body: 'x', attachments: [], removedAt: new Date() });
+    await expect(service.editMessage('acc-1', 'msg-9', { text: 'autre' })).rejects.toThrow('Ce message a été retiré par la modération.');
+    await expect(service.deleteMessage('acc-1', 'msg-9')).rejects.toThrow('Ce message a été retiré par la modération.');
+    expect(prisma.message.update).not.toHaveBeenCalled();
+    expect(prisma.message.delete).not.toHaveBeenCalled();
+  });
+
+  it('afterModeration (removed): open threads get the tombstone live, lists refetch, the sender is told with the motif and how to contest', async () => {
+    const { service, prisma, gateway, queue } = build();
+    prisma.message.findUnique.mockResolvedValue(removedRow());
+    prisma.conversation.findUnique.mockResolvedValue({ id: 'conv-1', type: 'dm', participants: [{ accountId: 'acc-1' }, { accountId: 'acc-2' }] });
+    await service.afterModeration('msg-9', true, 'Insultes répétées');
+    expect(gateway.emitMessageEdited).toHaveBeenCalledWith(
+      { salon: false, participantIds: ['acc-1', 'acc-2'] },
+      { conversationId: 'conv-1', messageId: 'msg-9', body: 'Message retiré par la modération', editedAt: null, removed: true },
+    );
+    expect(gateway.emitConversationUpdated).toHaveBeenCalledWith(['acc-1', 'acc-2'], { conversationId: 'conv-1' });
+    expect(queue.enqueue).toHaveBeenCalledWith(
+      'notifications-fanout',
+      'message_removed',
+      {
+        recipientId: 'acc-2',
+        type: 'message_removed',
+        refId: 'msg-9',
+        message:
+          "L'équipe éditoriale a retiré l'un de vos messages : les autres personnes de la conversation ne le voient plus, il reste conservé. Motif : Insultes répétées. Pour contester cette décision, écrivez-nous depuis la page Contact.",
+      },
+      { idempotencyKey: 'msg-removed-msg-9-1783501200000' },
+    );
+  });
+
+  it('afterModeration (restored): lists refetch, nobody is notified', async () => {
+    const { service, prisma, gateway, queue } = build();
+    prisma.message.findUnique.mockResolvedValue(removedRow({ removedAt: null }));
+    prisma.conversation.findUnique.mockResolvedValue({ id: 'conv-1', type: 'dm', participants: [{ accountId: 'acc-1' }, { accountId: 'acc-2' }] });
+    await service.afterModeration('msg-9', false, null);
+    expect(gateway.emitMessageEdited).not.toHaveBeenCalled();
+    expect(gateway.emitConversationUpdated).toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('a removed message can be neither liked nor unliked, and its likers list is empty', async () => {
+    const { service, prisma, gateway } = build();
+    prisma.message.findUnique.mockResolvedValue({ id: 'msg-9', senderId: 'acc-2', conversationId: 'conv-1', body: 'x', attachments: [], removedAt: new Date() });
+    await expect(service.setLike('acc-1', 'msg-9', true)).rejects.toThrow('Ce message a été retiré par la modération.');
+    await expect(service.setLike('acc-1', 'msg-9', false)).rejects.toThrow('Ce message a été retiré par la modération.');
+    expect(prisma.messageLike.upsert).not.toHaveBeenCalled();
+    expect(prisma.messageLike.deleteMany).not.toHaveBeenCalled();
+    expect(gateway.emitMessageLiked).not.toHaveBeenCalled();
+    await expect(service.listLikes('acc-1', 'msg-9', {})).resolves.toEqual({ items: [], nextCursor: null });
+    expect(prisma.messageLike.findMany).not.toHaveBeenCalled();
+  });
+
+  it('the unread count of a conversation leaves removed messages out', async () => {
+    const { service, prisma } = build();
+    await service.listConversations('acc-1', {});
+    const parts = prisma.$queryRaw.mock.calls[0][0] as { raw?: string[] } | TemplateStringsArray;
+    const sql = (Array.isArray((parts as { raw?: string[] }).raw) ? (parts as { raw: string[] }).raw : (parts as unknown as string[])).join('?');
+    expect(sql).toContain('m."removedAt" IS NULL');
+  });
+
+  it('afterModeration never throws (the decision is committed)', async () => {
+    const { service, prisma } = build();
+    prisma.message.findUnique.mockRejectedValue(new Error('db blip'));
+    await expect(service.afterModeration('msg-9', true, null)).resolves.toBeUndefined();
   });
 });

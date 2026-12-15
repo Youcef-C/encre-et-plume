@@ -50,7 +50,7 @@ async function loginAs(ctx: APIRequestContext, account: { email: string; id: str
  * FE helper: mock /auth/me so the UI renders as logged-in without hitting the API.
  * Uses page.route() to intercept the SessionProvider's fetch on mount.
  */
-async function mockLoginAndLandHome(page: Page, displayName: string, verified = false) {
+async function mockLoginAndLandHome(page: Page, displayName: string, verified = false, role = 'utilisateur') {
   await page.route('**/auth/me', async (route) => {
     if (route.request().method() === 'GET') {
       await route.fulfill({
@@ -60,7 +60,7 @@ async function mockLoginAndLandHome(page: Page, displayName: string, verified = 
           id: 'mock-' + Math.random().toString(36).slice(2, 7),
           email: 'mock@test.com',
           displayName,
-          role: 'utilisateur',
+          role,
           verified,
           createdAt: new Date().toISOString(),
         }),
@@ -181,7 +181,7 @@ test('FE-AC6: utilisateur sees NO gated links in avatar dropdown by default', as
   await expect(page.getByRole('menu')).toBeVisible();
 
   // None of the three gated links should be visible
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).not.toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
@@ -199,31 +199,31 @@ test('FE-AC5 / FE-AC2: demo switcher "Admin" reveals "Panneau admin", hides othe
   // "Panneau admin" link should now appear
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).toBeVisible();
   // Others still absent (FE-AC6: hidden not disabled)
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).not.toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).not.toBeVisible();
 });
 
-test('FE-AC5 / FE-AC2: demo switcher "Éditeur" reveals "Espace éditeur"', async ({ page }) => {
+test('FE-AC5 / FE-AC2: demo switcher "Édition" reveals "Espace édition"', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Switcher Editeur');
   await page.getByRole('button', { name: /menu de switcher editeur/i }).click();
   await expect(page.getByRole('menu')).toBeVisible();
 
-  await page.getByRole('button', { name: /^éditeur$/i }).click();
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).toBeVisible();
+  await page.getByRole('button', { name: /^édition$/i }).click();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
 
-test('FE-AC5 / FE-AC2: demo switcher "Rédacteur" reveals "Espace rédaction"', async ({ page }) => {
+test('FE-AC5 / FE-AC2: demo switcher "Rédaction" reveals "Espace rédaction"', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Switcher Redacteur');
   await page.getByRole('button', { name: /menu de switcher redacteur/i }).click();
   await expect(page.getByRole('menu')).toBeVisible();
 
-  await page.getByRole('button', { name: /^rédacteur$/i }).click();
+  await page.getByRole('button', { name: /^rédaction$/i }).click();
   await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).toBeVisible();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
 
-test('FE-AC5 / FE-AC6: switching back to "Lecteur" hides all gated links', async ({ page }) => {
+test('FE-AC5 / FE-AC6: switching back to "Membre" hides all gated links', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Back To Lecteur');
   await page.getByRole('button', { name: /menu de back to lecteur/i }).click();
   await expect(page.getByRole('menu')).toBeVisible();
@@ -233,9 +233,9 @@ test('FE-AC5 / FE-AC6: switching back to "Lecteur" hides all gated links', async
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).toBeVisible();
 
   // Switch back to Lecteur
-  await page.getByRole('button', { name: /^lecteur$/i }).click();
+  await page.getByRole('button', { name: /^membre$/i }).click();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
-  await expect(page.getByRole('menuitem', { name: /espace éditeur/i })).not.toBeVisible();
+  await expect(page.getByRole('menuitem', { name: /espace édition/i })).not.toBeVisible();
   await expect(page.getByRole('menuitem', { name: /espace rédaction/i })).not.toBeVisible();
 });
 
@@ -246,11 +246,11 @@ test('FE-AC3: "Panneau admin" absent for non-admin roles', async ({ page }) => {
   await expect(page.getByRole('menu')).toBeVisible();
 
   // Switch to editor — no "Panneau admin"
-  await page.getByRole('button', { name: /^éditeur$/i }).click();
+  await page.getByRole('button', { name: /^édition$/i }).click();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 
   // Switch to maintainer — no "Panneau admin"
-  await page.getByRole('button', { name: /^rédacteur$/i }).click();
+  await page.getByRole('button', { name: /^rédaction$/i }).click();
   await expect(page.getByRole('menuitem', { name: /panneau admin/i })).not.toBeVisible();
 });
 
@@ -258,15 +258,15 @@ test('FE-AC3: "Panneau admin" absent for non-admin roles', async ({ page }) => {
 // FE-AC4 / FE-AC6: editor banner + verified pill
 // ---------------------------------------------------------------------------
 
-test('FE-AC4: editor banner visible when role simulated as Éditeur', async ({ page }) => {
+test('FE-AC4: editor banner visible when role simulated as Édition', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Banner Test');
   await page.getByRole('button', { name: /menu de banner test/i }).click();
   await expect(page.getByRole('menu')).toBeVisible();
 
-  await page.getByRole('button', { name: /^éditeur$/i }).click();
+  await page.getByRole('button', { name: /^édition$/i }).click();
 
   // Banner should appear outside the dropdown
-  await expect(page.getByText('Session éditeur', { exact: true })).toBeVisible();
+  await expect(page.getByText('Session édition', { exact: true })).toBeVisible();
 });
 
 test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=false)', async ({
@@ -276,10 +276,10 @@ test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=fal
   await page.getByRole('button', { name: /menu de unverified editor/i }).click();
   await expect(page.getByRole('menu')).toBeVisible();
 
-  await page.getByRole('button', { name: /^éditeur$/i }).click();
+  await page.getByRole('button', { name: /^édition$/i }).click();
 
   // Banner appears
-  await expect(page.getByText('Session éditeur', { exact: true })).toBeVisible();
+  await expect(page.getByText('Session édition', { exact: true })).toBeVisible();
   // Pill is absent (account.verified === false)
   await expect(page.getByText(/compte vérifié/i)).not.toBeVisible();
 });
@@ -287,7 +287,7 @@ test('FE-AC6: "compte vérifié" pill ABSENT for unverified editor (verified=fal
 test('FE-AC6: editor banner absent when role is utilisateur', async ({ page }) => {
   await mockLoginAndLandHome(page, 'No Banner');
   // Don't switch role — stays as utilisateur
-  await expect(page.getByText('Session éditeur', { exact: true })).not.toBeVisible();
+  await expect(page.getByText('Session édition', { exact: true })).not.toBeVisible();
 });
 
 // ---------------------------------------------------------------------------
@@ -311,9 +311,9 @@ test('FE-AC7: demo switcher buttons are focusable and activatable via keyboard',
 
   // Buttons have aria-label (keyboard navigation context)
   await expect(adminBtn).toHaveAttribute('aria-label', 'Admin');
-  await expect(page.getByRole('button', { name: /^lecteur$/i })).toHaveAttribute(
+  await expect(page.getByRole('button', { name: /^membre$/i })).toHaveAttribute(
     'aria-label',
-    'Lecteur',
+    'Membre',
   );
 });
 
@@ -328,24 +328,66 @@ test('FE-AC7: switcher fieldset has aria-label "Changer de rôle (démo)"', asyn
 });
 
 // ---------------------------------------------------------------------------
-// FE-AC2: gated routes resolve (links point to real pages)
+// FE-AC2 + F-2 security: the staff spaces open only for their role (StaffGate), never for a visitor
+// or the wrong account. The API's RolesGuard still protects the data behind them (BE tests above).
 // ---------------------------------------------------------------------------
 
-// P22 redesign: /espace-editeur is no longer a stub — « Espace éditeur » eyebrow + « Repérer, suivre,
-// contacter » title over live catalogue data.
-test('FE-AC2: /espace-editeur page loads', async ({ page }) => {
+const STAFF_PAGES = ['/espace-editeur', '/espace-redaction', '/admin'];
+
+test('F-2: a signed-out visitor gets the sign-in prompt on every staff space', async ({ page }) => {
+  for (const path of STAFF_PAGES) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: 'Espace réservé' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Se connecter' }).last()).toHaveAttribute('href', `/connexion?redirect=${encodeURIComponent(path)}`);
+    await expect(page.getByRole('heading', { name: /repérer, suivre, contacter|espace rédaction|panneau admin/i })).toHaveCount(0);
+  }
+});
+
+test('F-2: a member without a staff role gets the 404 block on every staff space', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Plain Member');
+  for (const path of STAFF_PAGES) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: /page introuvable/i })).toBeVisible();
+  }
+});
+
+// PE-1: an unverified editor gets the verification guard (not the 404); other roles keep the 404.
+test('F-2: an editor the admin has not verified yet sees the verification guard on the editor space', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Unverified Real Editor', false, 'editor');
+  await page.route('**/editeur/access', (route) => route.fulfill({ json: { verified: false, request: null } }));
+  await page.goto('/espace-editeur');
+  await expect(page.getByRole('heading', { name: 'Vérification en attente' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /page introuvable/i })).toHaveCount(0);
+  await expect(page.getByRole('heading', { level: 1, name: /repérer, suivre, contacter/i })).toHaveCount(0);
+});
+
+// P22 redesign: « Espace édition » eyebrow + « Repérer, suivre, contacter » title over live catalogue data.
+test('FE-AC2: a verified editor opens /espace-editeur', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Verified Editor', true, 'editor');
   await page.goto('/espace-editeur');
   await expect(page.getByRole('heading', { level: 1, name: /repérer, suivre, contacter/i })).toBeVisible();
-  await expect(page.getByText('Espace éditeur', { exact: true })).toBeVisible();
+  await expect(page.getByText('Espace édition', { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: /à repérer/i })).toBeVisible();
 });
 
-test('FE-AC2: /espace-redaction stub page loads', async ({ page }) => {
+test('FE-AC2: a maintainer opens the /espace-redaction desk', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Real Maintainer', false, 'maintainer');
   await page.goto('/espace-redaction');
-  await expect(page.getByText(/espace rédaction/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: /espace rédaction/i })).toBeVisible();
 });
 
-test('FE-AC2: /admin stub page loads', async ({ page }) => {
+test('FE-AC2: an admin opens /admin and lands on the first section', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Real Admin', false, 'admin');
   await page.goto('/admin');
-  await expect(page.getByText(/panneau admin/i)).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toBeVisible();
+});
+
+test('AD-2: a maintainer lands on Signalements and has no Utilisateurs tab', async ({ page }) => {
+  await mockLoginAndLandHome(page, 'Real Maintainer', false, 'maintainer');
+  await page.goto('/admin');
+  await expect(page).toHaveURL(/\/admin\/signalements$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Administration & modération' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Utilisateurs' })).toHaveCount(0);
 });

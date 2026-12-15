@@ -36,6 +36,15 @@ describe('RolesGuard', () => {
     expect(result).toBe(true);
   });
 
+  it('AD-1: reads the role from the DB on every request, so a role change bites the very next call', async () => {
+    reflector.getAllAndOverride.mockReturnValue(['admin']);
+    prisma.account.findUniqueOrThrow.mockResolvedValueOnce({ role: 'admin', verified: false });
+    expect(await guard.canActivate(makeContext('id-1'))).toBe(true);
+    prisma.account.findUniqueOrThrow.mockResolvedValueOnce({ role: 'utilisateur', verified: false }); // demoted meanwhile
+    await expect(guard.canActivate(makeContext('id-1'))).rejects.toBeInstanceOf(ForbiddenException);
+    expect(prisma.account.findUniqueOrThrow).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects utilisateur on @Roles("admin") with 403 (BE-AC3)', async () => {
     reflector.getAllAndOverride.mockReturnValue(['admin']);
     prisma.account.findUniqueOrThrow.mockResolvedValue({ role: 'utilisateur', verified: false });

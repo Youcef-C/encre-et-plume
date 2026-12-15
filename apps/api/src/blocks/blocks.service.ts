@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import type { BlockDto, BlockKind, BlocksResponse, CreateBlockRequest } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const LIST_CAP = 200; // ponytail: personal list fits (mirrors MC-8 LIST_CAP); paginate if it ever doesn't.
 
@@ -72,7 +73,16 @@ export class BlocksService {
               ],
             },
           }),
-        ])) as unknown as [BlockRow, unknown];
+          // PUB-4: a block also severs the follow graph both ways.
+          this.prisma.follow.deleteMany({
+            where: {
+              OR: [
+                { followerId: blockerId, creatorId: dto.userId },
+                { followerId: dto.userId, creatorId: blockerId },
+              ],
+            },
+          }),
+        ])) as unknown as [BlockRow, unknown, unknown];
         // ponytail: AD-10 ActionLogService.record('user_blocked') seam (like privacy.service.ts).
         return toDto(row);
       }
@@ -226,5 +236,47 @@ export class BlocksService {
       workSlugs.add(c.work.slug);
     }
     return { accountIds, workIds, workSlugs, illustrationIds: new Set(illos.map((i) => i.id)) };
+  }
+
+  /**
+   * DR-3 « Masquer cette série »: the discovery lists (catalog, home, ranking, release calendar) also drop the series
+   * the viewer hid. Only there: the work page, the reader, search, Ma liste and history still reach it, so the person
+   * can always find it again and unhide it. Same struct as hiddenContent so the routes keep their one filter.
+   * ponytail: the person's hidden series load whole (a personal list, tens of rows); page it if that ever grows.
+   */
+  async discoveryHidden(viewerId: string): Promise<HiddenContent | null> {
+    const [hc, rows] = await Promise.all([
+      this.hiddenContent(viewerId),
+      this.prisma.workPreference.findMany({ where: { accountId: viewerId, hidden: true }, select: { work: { select: { id: true, slug: true } } } }),
+    ]);
+    if (!rows.length) return hc;
+    const out = hc ?? { accountIds: new Set<string>(), workIds: new Set<string>(), workSlugs: new Set<string>(), illustrationIds: new Set<string>() };
+    for (const { work } of rows) {
+      out.workIds.add(work.id);
+      out.workSlugs.add(work.slug);
+    }
+    return out;
+  }
+
+  async workHidden(accountId: string, slug: string): Promise<{ hidden: boolean }> {
+    const workId = await this.publicWorkId(slug);
+    const row = await this.prisma.workPreference.findUnique({ where: { accountId_workId: { accountId, workId } }, select: { hidden: true } });
+    return { hidden: !!row?.hidden };
+  }
+
+  async setWorkHidden(accountId: string, slug: string, hidden: boolean): Promise<void> {
+    const workId = await this.publicWorkId(slug);
+    if (hidden) {
+      await this.prisma.workPreference.upsert({ where: { accountId_workId: { accountId, workId } }, create: { accountId, workId, hidden }, update: { hidden } });
+    } else {
+      await this.prisma.workPreference.updateMany({ where: { accountId, workId }, data: { hidden } });
+    }
+  }
+
+  /** Unknown, unpublished and moderation-hidden works answer the same 404. */
+  private async publicWorkId(slug: string): Promise<string> {
+    const w = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT }, select: { id: true } });
+    if (!w) throw new NotFoundException('Œuvre introuvable.');
+    return w.id;
   }
 }

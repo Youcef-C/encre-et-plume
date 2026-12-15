@@ -9,71 +9,50 @@ BullMQ on the existing Redis ([[F-1]]), with a dedicated worker process that sha
 | `notifications-fanout` | F-8 (this story) | **Live** — `NotificationsFanoutProcessor` |
 | `email` | future email story | Named seam; processor lands with owner |
 | `image-processing` | F-10 (media storage) | Named seam; processor lands with F-10 |
-| `stripe-events` | MR-1/MR-3/MR-4/MR-6 | **DEFERRED to MR** — see below |
+| `stripe-events` | MR-1 (MR-3/MR-4/MR-6 extend) | **Live** — `StripeEventsProcessor` → `payments/ledger.ts` |
 | `payouts` | MR-3/MR-4 | **DEFERRED to MR** — see below |
+| `project-jobs` | CS-9 5F exports, CS-12 « Dupliquer » | **Live** — `ProjectJobsProcessor` (concurrency 1) |
 | `dead-letter` | all | Permanent failures land here; never silently dropped |
 
 ---
 
-## DEFERRED: Stripe / money path (builds in the MR epic)
+## Stripe / money path (MR-1)
 
-**Do NOT implement this in F-8.** Stripe is not installed. This section documents the exact flow the MR epic must wire.
-
-### Reliable Stripe webhook flow
+Built in MR-1; MR-3..MR-7 extend it, none calls Stripe directly. The seam is `payments/payment-provider.ts`
+(Stripe when `STRIPE_SECRET_KEY` is set, a local fake otherwise, unavailable in production without a key).
 
 ```
-Stripe → POST /webhooks/stripe
-  1. Verify signature (stripe.webhooks.constructEvent) → 400 if invalid
-  2. Persist raw event in ProcessedEvent table (dedup on event.id):
-       prisma.processedEvent.upsert({ where: { eventId: event.id }, ... })
-     If already exists → return 200 immediately (already enqueued on first receipt)
-  3. Return 200 fast (< 5 s, Stripe times out otherwise)
-  4. queueService.enqueue('stripe-events', event.type, { eventId: event.id, raw: event },
-       { idempotencyKey: event.id, attempts: 5, backoffMs: 2000 })
+POST /webhooks/stripe   (or the fake's « paiement simulé » confirm, same path)
+  1. verify the signature over req.rawBody → 400 if invalid
+  2. PaymentEvent createMany(skipDuplicates) on event.id (the raw event, deduped)
+  3. already processedAt → 200; else enqueue('stripe-events', { eventId }, { idempotencyKey: event.id })
+StripeEventsProcessor
+  prisma.$transaction: claim (processedAt null → now) + applyPaymentEvent (Earning keyed on the invoice
+  id, RevenueSplit version in force, subscription activated). Failure rolls both back → retry → dead-letter.
+  MR-3 donations: a payment-mode `checkout.session.completed` / `async_payment_succeeded` claims the
+  Donation (pending → paid) and records its Earning (kind 'donation'); `expired` / `async_payment_failed`
+  mark it failed.
+  MR-4 lifecycle: `invoice.paid` only moves `currentPeriodEnd` forward; a renewal (it moves it) lands the
+  downgrade scheduled in `nextTierId` and brings a past_due subscription back (never a cancelled one); a
+  charge inside the paid period is an upgrade's proration (metadata `upgradeTierId` names its tier);
+  `invoice.payment_failed` for an unpaid period → past_due; `customer.subscription.deleted` → cancelled.
+  Cancel / resume / tier change are API calls to the provider under a row lock; the API writes the row once
+  the provider confirmed (no `customer.subscription.updated` mirror: no other writer exists).
+  MR-4 `subscription-renewal` job (same queue, every 5 min, registered by PaymentsModule with the fake
+  only): the fake charges no card, so each due active subscription gets the `invoice.paid` the provider
+  would send, stored (deduped on a period-keyed event id) and applied in one transaction. past_due and
+  cancelled rows are left alone.
+  Stripe setting REQUIRED (see .env.example): after all retries fail, CANCEL the subscription.
 ```
 
-### Stripe worker processor (inside ACID transaction)
+Attribution: `applyPaymentEvent` records the RevenueSplit version in force WHEN the money was earned
+(`splitAt`: latest version created at or before `earnedAt`, else the earliest). CS-10 writes a version
+before and after every split change inside its own transaction (`snapshotSplit`), so queue lag, retries
+and dead-letter replays never re-attribute earned money.
 
-```ts
-// StripeEventsProcessor.process(data)
-await prisma.$transaction(async (tx) => {
-  // Re-check idempotency inside txn — Redis key guards at-most-once delivery,
-  // Postgres ProcessedEvent guards exactly-once money writes.
-  const already = await tx.processedEvent.findUnique({ where: { eventId: data.eventId } });
-  if (already?.processedAt) return; // already handled — no-op
-
-  // ... handle event.type: subscription created/updated, payment succeeded, etc.
-
-  await tx.processedEvent.update({
-    where: { eventId: data.eventId },
-    data: { processedAt: new Date() },
-  });
-});
-```
-
-### Reconciliation (scheduled job)
-
-```ts
-// Runs nightly via queueService.schedule('stripe-events', 'reconcile', {}, { pattern: '0 2 * * *' })
-// Compares local subscription/payment state vs Stripe API; patches drift.
-```
-
-### Money correctness rule
-
-The queue does NOT replace DB transactions. Money writes happen in `prisma.$transaction` + the `ProcessedEvent` idempotency key; the queue provides reliable async retrying/ordering AROUND them. A permanently failed payout job lands in `dead-letter` for manual review — never silently dropped.
-
-### Future Prisma model (MR seam)
-
-```prisma
-model ProcessedEvent {
-  id          String   @id @default(cuid())
-  eventId     String   @unique   // Stripe event.id
-  createdAt   DateTime @default(now())
-  processedAt DateTime?          // null = enqueued but not yet processed
-}
-```
-
----
+For MR-6 (not built): reconciliation (provider state vs ours), and a sweep of `PaymentEvent` rows with
+`processedAt IS NULL` (dead-lettered or never enqueued) re-enqueued with a FRESH job id: the dead-lettered
+job keeps its `jobId = event.id` in BullMQ, so re-adding with the same id is a no-op.
 
 ## Adding a new processor
 

@@ -10,7 +10,14 @@ import type { AuthRequest } from '../auth/guards/session.guard';
 
 describe('WorksController', () => {
   let controller: WorksController;
-  let service: { getWork: jest.Mock; getChapters: jest.Mock; getPlanches: jest.Mock; getAudienceRating: jest.Mock };
+  let service: {
+    getWork: jest.Mock;
+    getChapters: jest.Mock;
+    getPlanches: jest.Mock;
+    getAudienceRating: jest.Mock;
+    isSupporter: jest.Mock;
+    mayViewHidden: jest.Mock;
+  };
   let ageGate: { assertMayView18Plus: jest.Mock };
   let blocks: { hiddenAuthorIds: jest.Mock; hiddenContent: jest.Mock };
 
@@ -20,6 +27,8 @@ describe('WorksController', () => {
       getChapters: jest.fn().mockResolvedValue({ items: [], total: 0, page: 1, pageSize: 10, totalPages: 0 }),
       getPlanches: jest.fn().mockResolvedValue([]),
       getAudienceRating: jest.fn().mockResolvedValue('Tous publics'),
+      isSupporter: jest.fn().mockResolvedValue(false),
+      mayViewHidden: jest.fn().mockResolvedValue(false),
     };
     ageGate = { assertMayView18Plus: jest.fn().mockResolvedValue(undefined) };
     blocks = {
@@ -51,6 +60,28 @@ describe('WorksController', () => {
   it('GET /works/:slug applies OptionalSessionGuard at the method level (DR-10 BE-6)', () => {
     const guards = Reflect.getMetadata(GUARDS_METADATA, WorksController.prototype.getWork) as unknown[] | undefined;
     expect(guards).toContain(OptionalSessionGuard);
+  });
+
+  describe('AD-4: a revoked work', () => {
+    const revoked = { id: 'w1', slug: 'lames-de-brume', audienceRating: 'Tous publics', moderation: { motif: 'Plagiat', at: '2026-12-10T10:00:00.000Z' } };
+
+    it('404s for the public, with the same copy as an unknown slug', async () => {
+      service.getWork.mockResolvedValue(revoked);
+      await expect(controller.getWork('lames-de-brume', {} as AuthRequest)).rejects.toThrow(new NotFoundException('Œuvre introuvable'));
+      expect(service.mayViewHidden).toHaveBeenCalledWith(undefined, 'w1');
+    });
+
+    it('reaches its current creators and the staff, with the notice', async () => {
+      service.getWork.mockResolvedValue(revoked);
+      service.mayViewHidden.mockResolvedValue(true);
+      expect(await controller.getWork('lames-de-brume', { accountId: 'creator' } as AuthRequest)).toMatchObject({ moderation: { motif: 'Plagiat' } });
+      expect(service.mayViewHidden).toHaveBeenCalledWith('creator', 'w1');
+    });
+
+    it('a visible work never asks', async () => {
+      await controller.getWork('lames-de-brume', { accountId: 'u' } as AuthRequest);
+      expect(service.mayViewHidden).not.toHaveBeenCalled();
+    });
   });
 
   it('GET /works/:slug delegates to getWork', async () => {
@@ -211,6 +242,43 @@ describe('WorksController', () => {
     const result = await controller.getChapters('lames-de-brume', {} as AuthRequest, '3');
     expect(service.getChapters).toHaveBeenCalledWith('lames-de-brume', 3);
     expect(result).toEqual({ items: [], total: 0, page: 1, pageSize: 10, totalPages: 0 });
+  });
+
+  describe('MR-1: premium chapters unlocked for an active supporter (per viewer, never cached)', () => {
+    const LOCKED = {
+      items: [
+        { id: 'c1', number: 1, locked: false, lockReason: null },
+        { id: 'c2', number: 2, locked: true, lockReason: 'premium' },
+      ],
+      total: 2,
+      page: 1,
+      pageSize: 10,
+      totalPages: 1,
+    };
+
+    it('an active supporter sees the list unlocked, on a copy of the cached payload', async () => {
+      service.getChapters.mockResolvedValue(LOCKED);
+      service.isSupporter.mockResolvedValue(true);
+      const result = await controller.getChapters('lames-de-brume', { accountId: 'acc-fan' } as AuthRequest, '1');
+      expect(service.isSupporter).toHaveBeenCalledWith('acc-fan', 'lames-de-brume');
+      expect(result.items.map((c) => [c.locked, c.lockReason])).toEqual([
+        [false, null],
+        [false, null],
+      ]);
+      expect(LOCKED.items[1].locked).toBe(true); // the shared cached object is untouched
+    });
+
+    it('a visitor or a non-supporter keeps the lock; nothing is looked up when nothing is locked', async () => {
+      service.getChapters.mockResolvedValue(LOCKED);
+      expect((await controller.getChapters('lames-de-brume', {} as AuthRequest, '1')).items[1].locked).toBe(true);
+      expect(service.isSupporter).not.toHaveBeenCalled();
+      expect((await controller.getChapters('lames-de-brume', { accountId: 'acc-x' } as AuthRequest, '1')).items[1].locked).toBe(true);
+
+      service.isSupporter.mockClear();
+      service.getChapters.mockResolvedValue({ ...LOCKED, items: [LOCKED.items[0]] });
+      await controller.getChapters('lames-de-brume', { accountId: 'acc-x' } as AuthRequest, '1');
+      expect(service.isSupporter).not.toHaveBeenCalled();
+    });
   });
 
   it('GET /works/:slug/chapters clamps a missing/invalid page to 1', async () => {

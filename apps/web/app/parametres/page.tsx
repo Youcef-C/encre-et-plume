@@ -8,6 +8,7 @@
 
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { useSession } from '../../lib/session';
 import MesDonnees from '../../components/MesDonnees';
 import PreferencesNotifications from '../../components/PreferencesNotifications';
@@ -97,6 +98,18 @@ export default function ParametresPage() {
             <SecurityIdentifiants />
             <SecurityTwoFactor />
             <SecuritySessions />
+            {/* AD-10 */}
+            <div className="ep-set-row">
+              <span className="ep-set-text">
+                <h3 className="ep-set-title">Mon activité</h3>
+                <span className="ep-set-desc">Connexions, modifications et décisions enregistrées sur votre compte.</span>
+              </span>
+              <span className="ep-set-ctl">
+                <Link href="/mon-activite" className="ep-btn-compact ep-btn-compact--secondary" style={{ textDecoration: 'none' }}>
+                  Voir
+                </Link>
+              </span>
+            </div>
           </Section>
 
           {/* DR-10 */}
@@ -112,6 +125,18 @@ export default function ParametresPage() {
           {/* F-14 — export (RGPD art. 20) + deletion (art. 17) */}
           <Section id="mes-donnees" title="Mes données">
             <MesDonnees />
+            {/* MR-7: « Mes paiements » (receipts, refund requests) lives on its own page, like « Mon activité ». */}
+            <div className="ep-set-row">
+              <span className="ep-set-text">
+                <h3 className="ep-set-title">Mes paiements</h3>
+                <span className="ep-set-desc">Vos reçus et vos demandes de remboursement.</span>
+              </span>
+              <span className="ep-set-ctl">
+                <Link href="/mes-paiements" className="ep-btn-compact ep-btn-compact--secondary" style={{ textDecoration: 'none' }}>
+                  Voir
+                </Link>
+              </span>
+            </div>
             <div className="ep-set-row">
               <span className="ep-set-text">
                 <b className="ep-set-title">Supprimer mon compte</b>

@@ -13,7 +13,9 @@ import { EDITOR_WS_EVENTS } from '@encre-et-plume/shared';
 import type { CaseCommentDto, WsEditorJoin, WsEditorUpdate, WsEditorAwareness, WsEditorStateResponse } from '@encre-et-plume/shared';
 import { RedisService } from '../redis/redis.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { addScenarioContributor } from './scenario-compaction';
 import { verifySessionToken } from '../auth/session-token';
+import { suspendedKey } from '../accounts/sanction';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, hasGroupPermission } from './members.service';
 
@@ -36,6 +38,12 @@ function webOrigins(): string[] {
 }
 
 const pageRoom = (pageId: string) => `editor:page:${pageId}`;
+/**
+ * CS-10 / AD-13: only a socket that joined with « Écriture » (and is not suspended) is a source of document
+ * content: its updates AND its full-state answers. Fails closed: a socket whose flag was never set writes nothing.
+ * Awareness (presence, cursors, selections) is not document state and stays open to read-only members.
+ */
+const mayWrite = (socket: Socket) => socket.data['canWrite'] === true;
 const assetRoom = (assetId: string) => `editor:asset:${assetId}`;
 
 /**
@@ -81,6 +89,7 @@ export class EditorGateway implements OnGatewayInit {
     }
     if (!verified) return next(new Error('unauthorized'));
     socket.data['accountId'] = verified.accountId;
+    await socket.join(`user:${verified.accountId}`); // AD-6: a ban disconnects every socket of the person
     next();
   }
 
@@ -94,7 +103,9 @@ export class EditorGateway implements OnGatewayInit {
     // Membership gate — a non-member never joins the room (silent, no existence probe).
     if (!scope || !isMemberOf(scope.project as never, accountId)) return;
     // CS-10 write gate — a member without « Écriture » joins read-only (presence still works).
-    const canWrite = hasGroupPermission(scope.project as never, accountId, 'ecriture');
+    // AD-13: a suspended account is read-only here too (strict read: a Redis outage fails closed).
+    let canWrite = hasGroupPermission(scope.project as never, accountId, 'ecriture');
+    canWrite &&= (await this.redis.getOrThrow(suspendedKey(accountId))) === null;
     socket.data['canWrite'] = canWrite;
 
     // D9 — explicit assetId opens a CHOSEN scenario/texte asset room. Invalid (foreign project / wrong
@@ -141,13 +152,13 @@ export class EditorGateway implements OnGatewayInit {
     const room = socket.data['editorRoom'] as string | undefined;
     if (!room || !body?.u) return;
     // CS-10: a read-only member's edits are dropped server-side (never trust the client's editable flag).
-    if (socket.data['canWrite'] === false) return;
+    if (!mayWrite(socket)) return;
     socket.to(room).emit(EDITOR_WS_EVENTS.update, { u: body.u }); // relay to peers (not sender)
     // Append to the pending log when materialized (room is editor:asset:<id>). Fire-and-forget: a lost
     // row is recovered by peer sync / the next autosave.
     if (room.startsWith('editor:asset:')) {
       const assetId = room.slice('editor:asset:'.length);
-      this.appendUpdate(assetId, body.u).catch((e) => this.logger.debug(`update append skipped: ${(e as Error).message}`));
+      this.appendUpdate(assetId, body.u, socket).catch((e) => this.logger.debug(`update append skipped: ${(e as Error).message}`));
     }
   }
 
@@ -161,7 +172,7 @@ export class EditorGateway implements OnGatewayInit {
   @SubscribeMessage(EDITOR_WS_EVENTS.stateResponse)
   handleStateResponse(@ConnectedSocket() socket: Socket, @MessageBody() body: WsEditorStateResponse): void {
     const room = socket.data['editorRoom'] as string | undefined;
-    if (!room || !body?.s) return;
+    if (!room || !body?.s || !mayWrite(socket)) return; // a full Y state is document content: writers only
     socket.to(room).emit(EDITOR_WS_EVENTS.stateResponse, { s: body.s }); // peer seeding/freshness
   }
 
@@ -183,25 +194,40 @@ export class EditorGateway implements OnGatewayInit {
     this.server.to(assetRoom(assetId)).emit(EDITOR_WS_EVENTS.commentDeleted, { id });
   }
 
-  private async appendUpdate(assetId: string, u: string): Promise<void> {
-    const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId }, select: { id: true } });
+  private async appendUpdate(assetId: string, u: string, socket: Socket): Promise<void> {
+    // CS-16: nothing persists into a soft-deleted project, even from a socket that joined before the delete.
+    const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId, asset: { project: { deletedAt: null } } }, select: { id: true } });
     if (!doc) return;
+    // CS-12: who wrote in the draft, once per socket and document, remembered only once the write succeeded. A
+    // failure is logged and retried on the next update, and never costs the update its row: a collaborator's writing
+    // is kept whatever happens. (« Dupliquer » does not rely on this record alone: see project-duplicate.ts.)
+    const recorded = ((socket.data['contributedTo'] as Set<string> | undefined) ??= new Set<string>());
+    const accountId = socket.data['accountId'] as string | undefined;
+    if (accountId && !recorded.has(doc.id)) {
+      try {
+        await addScenarioContributor(this.prisma, doc.id, accountId);
+        recorded.add(doc.id);
+      } catch (e) {
+        this.logger.warn(`contributor not recorded for document ${doc.id}, retried on the next update: ${(e as Error).message}`);
+      }
+    }
     await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
   }
 
   private static readonly GATE = {
     ownerId: true,
+    deletedAt: true,
     work: { select: { creators: GROUP_GATE_CREATORS } },
   } as const;
 
   private async pageScope(pageId: string) {
-    const page = await this.prisma.page.findUnique({ where: { id: pageId }, select: { projectId: true, project: { select: EditorGateway.GATE } } });
+    const page = await this.prisma.page.findUnique({ where: { id: pageId, project: { deletedAt: null } }, select: { projectId: true, project: { select: EditorGateway.GATE } } });
     return page ? { projectId: page.projectId, project: page.project } : null;
   }
 
   private async chapterScope(chapterId: string) {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { workId: true } });
-    const project = chapter ? await this.prisma.project.findFirst({ where: { workId: chapter.workId }, select: { id: true, ...EditorGateway.GATE } }) : null;
+    const project = chapter ? await this.prisma.project.findFirst({ where: { workId: chapter.workId, deletedAt: null }, select: { id: true, ...EditorGateway.GATE } }) : null;
     return project ? { projectId: project.id, project } : null;
   }
 

@@ -99,6 +99,7 @@ describe('CorrectionsService', () => {
         findUnique: jest.fn().mockResolvedValue({ filename: 'planche.png' }),
       },
       assetVersion: {
+        findFirst: jest.fn().mockResolvedValue(null), // CS-19: no pending proposal by the resolver
         findMany: jest.fn().mockResolvedValue([
           { version: 3, mediaId: 'media-3', note: null, createdAt: new Date('2026-07-15T09:00:00Z'), author: { displayName: 'Moi' } },
           { version: 2, mediaId: 'media-2', note: 'v2', createdAt: new Date('2026-07-14T09:00:00Z'), author: { displayName: 'Yuki' } },
@@ -395,6 +396,55 @@ describe('CorrectionsService', () => {
   });
 
   // ── list ─────────────────────────────────────────────────────────────────────
+  // ── CS-19: « addressed » (CS-5: resolvedInVersion > filedAgainstVersion) means INTEGRATED ──────
+  describe('CS-19 — a fix counts as addressed only once its version is integrated', () => {
+    const chain = new Map<number, string>();
+    const resolved = (o: Record<string, unknown> = {}) =>
+      CORRECTION({ status: 'corrige', filedAgainstVersion: 3, resolvedInVersion: 4, resolvedById: 'acc-yuki', asset: { id: 'asset-dessin', currentVersion: 3 }, ...o });
+    beforeEach(() => {
+      chain.clear();
+      chain.set(3, 'integree').set(4, 'proposee');
+      prisma.assetVersion.findMany.mockImplementation(({ where }: any) =>
+        Promise.resolve(
+          (where.OR as { assetId: string; version: number }[])
+            .filter((p) => chain.get(p.version) === where.status)
+            .map((p) => ({ assetId: p.assetId, version: p.version })),
+        ),
+      );
+    });
+
+    it('marking corrigé stamps the resolver’s own newer pending proposal, not the unchanged head', async () => {
+      prisma.correction.findUnique.mockResolvedValue(CORRECTION({ authorId: 'acc-me', filedAgainstVersion: 3, asset: { id: 'asset-dessin', currentVersion: 3 } }));
+      prisma.assetVersion.findFirst.mockResolvedValue({ version: 4 });
+      await service.updateStatus('acc-me', 'corr-1', { status: 'corrige' });
+      expect(prisma.assetVersion.findFirst).toHaveBeenCalledWith({
+        where: { assetId: 'asset-dessin', status: 'proposee', authorId: 'acc-me', version: { gt: 3 } },
+        orderBy: { version: 'desc' },
+        select: { version: true },
+      });
+      expect(prisma.correction.update.mock.calls[0][0].data).toMatchObject({ status: 'corrige', resolvedInVersion: 4 });
+    });
+
+    it('propose → corrigé → integrate: not addressed while proposed, addressed once integrated', async () => {
+      prisma.correction.findMany.mockResolvedValue([resolved()]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+      chain.set(4, 'integree');
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(true);
+    });
+
+    it('propose → corrigé → reject: never addressed', async () => {
+      chain.delete(4);
+      prisma.correction.findMany.mockResolvedValue([resolved()]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+    });
+
+    it('marked corrigé on the very version it was filed against: not addressed (CS-5 rule), no lookup', async () => {
+      prisma.correction.findMany.mockResolvedValue([resolved({ resolvedInVersion: 3 })]);
+      expect((await service.list('acc-me', 'page-1', {})).items[0]!.addressed).toBe(false);
+      expect(prisma.assetVersion.findMany).not.toHaveBeenCalled();
+    });
+  });
+
   describe('list', () => {
     it('composes type + status filters and returns the paginated shape', async () => {
       prisma.correction.count.mockResolvedValue(1);
@@ -407,6 +457,111 @@ describe('CorrectionsService', () => {
     it('orders by createdAt asc', async () => {
       await service.list('acc-me', 'page-1', {});
       expect(prisma.correction.findMany.mock.calls[0][0].orderBy).toEqual({ createdAt: 'asc' });
+    });
+  });
+
+  // ── Studio 1D « Répondre »: a thread under a correction (owner 2026-12-15) ──
+  describe('replies', () => {
+    const REPLY = (o: Record<string, unknown> = {}) => ({
+      id: 'rep-1', correctionId: 'corr-1', authorId: 'acc-yuki', text: 'Je redécoupe la bulle en deux.',
+      createdAt: new Date('2026-12-15T09:00:00Z'), author: { displayName: 'Yuki', avatar: null }, ...o,
+    });
+    let blocks: { hiddenAuthorIds: jest.Mock; isBlockedPair: jest.Mock };
+    beforeEach(() => {
+      prisma.correctionReply = {
+        create: jest.fn().mockImplementation(({ data }: any) => Promise.resolve(REPLY({ ...data }))),
+        findMany: jest.fn().mockResolvedValue([]),
+      };
+      prisma.correction.findUnique.mockResolvedValue(CORRECTION({ assigneeId: 'acc-noa' }));
+      blocks = { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()), isBlockedPair: jest.fn().mockResolvedValue(false) };
+      service = new CorrectionsService(prisma, pages as any, notifications as any, media as any, s3 as any, gateway as any, blocks as any);
+    });
+
+    it('every correction read carries its LATEST replies (shown oldest first) and the reply count', async () => {
+      // The read takes the newest first; the card shows them in reading order.
+      prisma.correction.findMany.mockResolvedValue([
+        CORRECTION({ replies: [REPLY({ id: 'rep-2', text: 'Parfait.' }), REPLY()], _count: { replies: 57 } }),
+      ]);
+      const res = await service.list('acc-me', 'page-1', {});
+      const include = prisma.correction.findMany.mock.calls[0][0].include;
+      expect(include.replies).toEqual({
+        where: {},
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: 50,
+        include: { author: { select: { displayName: true, avatar: true } } },
+      });
+      expect(include._count).toEqual({ select: { replies: { where: {} } } });
+      expect(res.items[0]!.replies!.map((r) => r.id)).toEqual(['rep-1', 'rep-2']);
+      expect(res.items[0]!.replies![0]).toEqual({ id: 'rep-1', authorId: 'acc-yuki', authorName: 'Yuki', authorAvatar: null, text: 'Je redécoupe la bulle en deux.', createdAt: '2026-12-15T09:00:00.000Z' });
+      expect(res.items[0]!.replyCount).toBe(57);
+    });
+
+    it('MC-10: a viewer never reads the replies (nor counts them) of an author hidden from them', async () => {
+      blocks.hiddenAuthorIds.mockResolvedValue(new Set(['acc-blocked']));
+      await service.list('acc-me', 'page-1', {});
+      expect(blocks.hiddenAuthorIds).toHaveBeenCalledWith('acc-me');
+      const include = prisma.correction.findMany.mock.calls[0][0].include;
+      expect(include.replies.where).toEqual({ authorId: { notIn: ['acc-blocked'] } });
+      expect(include._count).toEqual({ select: { replies: { where: { authorId: { notIn: ['acc-blocked'] } } } } });
+    });
+
+    it('GET /corrections/:id/replies pages older replies behind a cursor (member-gated, hidden authors out)', async () => {
+      blocks.hiddenAuthorIds.mockResolvedValue(new Set(['acc-blocked']));
+      // 51 rows back (newest first) = one more page exists.
+      const rows = Array.from({ length: 51 }, (_, i) => REPLY({ id: `00000000-0000-7000-8000-${String(100 - i).padStart(12, '0')}`, text: `r${100 - i}` }));
+      prisma.correctionReply.findMany.mockResolvedValue(rows);
+      const cursor = '00000000-0000-7000-8000-000000000101';
+      const res = await service.listReplies('acc-me', 'corr-1', cursor);
+      expect(pages.loadMemberPage).toHaveBeenCalledWith('acc-me', 'page-1');
+      expect(prisma.correctionReply.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: { correctionId: 'corr-1', authorId: { notIn: ['acc-blocked'] } },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        cursor: { id: cursor },
+        skip: 1,
+        take: 51,
+      }));
+      expect(res.items).toHaveLength(50);
+      expect(res.items[0]!.text).toBe('r51'); // oldest of the page first
+      expect(res.items[49]!.text).toBe('r100');
+      expect(res.nextCursor).toBe(res.items[0]!.id);
+
+      prisma.correctionReply.findMany.mockResolvedValue(rows.slice(0, 3));
+      expect((await service.listReplies('acc-me', 'corr-1')).nextCursor).toBeNull();
+      await expect(service.listReplies('acc-me', 'corr-1', 'pas-un-uuid')).rejects.toBeInstanceOf(BadRequestException);
+      pages.loadMemberPage.mockRejectedValue(new ForbiddenException());
+      await expect(service.listReplies('stranger', 'corr-1')).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('MC-10: a reply never notifies someone in a block with the replier', async () => {
+      blocks.isBlockedPair.mockImplementation((a: string, b: string) => Promise.resolve(a === 'acc-yuki' && b === 'acc-noa'));
+      await service.reply('acc-yuki', 'corr-1', { text: 'Oui' });
+      expect(notifications.create.mock.calls.map((c: any[]) => c[0].recipientId)).toEqual(['acc-me']);
+    });
+
+    it('a member replies (trimmed); the filer and the assignee are told, never the replier', async () => {
+      const dto = await service.reply('acc-yuki', 'corr-1', { text: '  Je redécoupe la bulle en deux.  ' });
+      expect(pages.loadMemberPage).toHaveBeenCalledWith('acc-yuki', 'page-1'); // the membership gate
+      expect(prisma.correctionReply.create).toHaveBeenCalledWith(expect.objectContaining({
+        data: { correctionId: 'corr-1', authorId: 'acc-yuki', text: 'Je redécoupe la bulle en deux.' },
+      }));
+      expect(dto).toMatchObject({ id: 'rep-1', authorName: 'Yuki', text: 'Je redécoupe la bulle en deux.' });
+      const recipients = notifications.create.mock.calls.map((c: any[]) => c[0].recipientId).sort();
+      expect(recipients).toEqual(['acc-me', 'acc-noa']);
+      expect(notifications.create.mock.calls[0][0]).toMatchObject({ type: 'project_activity', refId: 'corr-1', sourceUserId: 'acc-yuki' });
+    });
+
+    it('refuses an empty or too long reply (400) and an unknown correction (404)', async () => {
+      await expect(service.reply('acc-me', 'corr-1', { text: '   ' })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.reply('acc-me', 'corr-1', { text: 'x'.repeat(2001) })).rejects.toBeInstanceOf(BadRequestException);
+      prisma.correction.findUnique.mockResolvedValue(null);
+      await expect(service.reply('acc-me', 'nope', { text: 'Oui' })).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.correctionReply.create).not.toHaveBeenCalled();
+    });
+
+    it('a non-member gets the membership gate’s refusal and nothing is written', async () => {
+      pages.loadMemberPage.mockRejectedValue(new ForbiddenException());
+      await expect(service.reply('stranger', 'corr-1', { text: 'Oui' })).rejects.toBeInstanceOf(ForbiddenException);
+      expect(prisma.correctionReply.create).not.toHaveBeenCalled();
     });
   });
 

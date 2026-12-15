@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import type {
   AssetItem,
   AutosaveDocumentRequest,
@@ -6,7 +7,10 @@ import type {
   AutosaveDocumentResponse,
   CaseCommentDto,
   CaseSummary,
+  ApplyDecoupageRequest,
   CreateCaseCommentRequest,
+  DecoupageProposal,
+  DecoupageResult,
   DeleteCaseCommentResponse,
   EditorDocumentResponse,
   EditorTemplate,
@@ -21,7 +25,8 @@ import { S3StorageService } from '../media/s3-storage.service';
 import { AssetsService } from './assets.service';
 import { EditorGateway } from './editor.gateway';
 import { decodeAnchorBytes, toCommentDto, type CommentRow } from './comment-mapper';
-import { compactDocument } from './scenario-compaction';
+import { addScenarioContributor, compactDocument } from './scenario-compaction';
+import * as Y from 'yjs';
 import { isMemberOf } from './projects.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, hasGroupPermission } from './members.service';
 
@@ -62,16 +67,20 @@ function textToHtml(text: string): string {
     .join('');
 }
 
-/** Recursively collect plain text from a TipTap node projection. */
-function plainText(node: unknown): string {
+/** Recursively collect plain text from a TipTap node projection (sibling paragraphs on their own lines). */
+export function plainText(node: unknown): string {
   const n = node as { text?: string; content?: unknown[] };
   if (typeof n?.text === 'string') return n.text;
-  if (Array.isArray(n?.content)) return n.content.map(plainText).join('');
+  if (Array.isArray(n?.content)) {
+    const blocks = n.content.some((c) => (c as { type?: string })?.type === 'paragraph');
+    return n.content.map(plainText).join(blocks ? '\n' : '');
+  }
   return '';
 }
 
-/** Project the stored PlancheDoc JSON to the story-shaped cases[] (the PUB-1-exploitable artifact). */
-function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
+/** Project the stored PlancheDoc JSON to the story-shaped cases[] (the PUB-1-exploitable artifact; the 5F
+ *  scenario exports read it too). */
+export function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
   const content = (contentJson as { content?: unknown[] } | null)?.content;
   if (!Array.isArray(content)) return [];
   const cases: CaseSummary[] = [];
@@ -87,6 +96,41 @@ function deriveCases(contentJson: PlancheDocJson | null): CaseSummary[] {
   }
   return cases;
 }
+
+/** Studio 1B découpage — a node's text, inline runs joined as written, blocks (paragraphs, the
+ *  description and the dialogue) apart by a space. */
+function blockText(node: unknown): string {
+  const n = node as { type?: string; text?: string; content?: unknown[] };
+  if (typeof n?.text === 'string') return n.text;
+  return Array.isArray(n?.content) ? n.content.map(blockText).join(n.type === 'paragraph' ? '' : ' ') : '';
+}
+
+/** The same, read from the live CRDT (y-prosemirror: an XmlElement per node, XmlText for inline runs). */
+function yBlockText(node: unknown): string {
+  if (node instanceof Y.XmlText) return (node.toDelta() as { insert?: unknown }[]).map((d) => (typeof d.insert === 'string' ? d.insert : '')).join('');
+  if (node instanceof Y.XmlElement) return node.toArray().map(yBlockText).join(node.nodeName === 'paragraph' ? '' : ' ');
+  return '';
+}
+
+const EXCERPT_MAX = 90;
+/** One line: whitespace collapsed, cut on a word boundary with « … » past EXCERPT_MAX characters. */
+function excerpt(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= EXCERPT_MAX) return t;
+  const cut = t.slice(0, EXCERPT_MAX);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : EXCERPT_MAX)}…`;
+}
+
+/** A chapter is tens of planches; a scenario cut into hundreds of blocks is a mistake, not a chapter. */
+const DECOUPAGE_MAX = 200;
+
+/** What a proposal was computed from: the chapter's planche count (the numbers it showed) + its blocks. */
+function decoupageRevision(count: number, blocks: string[]): string {
+  return `${count}.${createHash('sha256').update(blocks.join('\n')).digest('hex').slice(0, 16)}`;
+}
+
+/** The slice of Prisma the cut reads through: the service's client, or the transaction under the lock. */
+type DecoupageDb = Pick<PrismaService, 'scenarioDocument' | 'scenarioUpdate' | 'asset'>;
 
 type LinkedAsset = { id: string; filename: string; currentVersion: number };
 type DocProject = { id: string; slug: string; title: string; ownerId: string; work: { creators: { accountId: string }[] } | null };
@@ -148,6 +192,7 @@ export class ScenarioDocumentsService {
       ...docPayload,
       hasDessin: dessinLinks > 0,
       members,
+      canMerge: hasGroupPermission(page.project as never, accountId, 'fusion'),
     };
   }
 
@@ -168,18 +213,19 @@ export class ScenarioDocumentsService {
       asset: asset ? { id: asset.id, filename: asset.filename, currentVersion: asset.currentVersion } : null,
       ...docPayload,
       members,
+      canMerge: hasGroupPermission(project as never, accountId, 'fusion'),
     };
   }
 
   async autosaveChapter(accountId: string, chapterId: string, body: AutosaveDocumentRequest): Promise<AutosaveDocumentResponse> {
     const { asset } = await this.resolveChapterAsset(accountId, chapterId, true);
-    await this.compactInto(asset, body);
+    await this.compactInto(accountId, asset, body);
     return { savedAt: new Date().toISOString(), materialized: null };
   }
 
   async snapshotChapter(accountId: string, chapterId: string, body: SnapshotVersionRequest): Promise<AssetItem> {
     const { project, asset } = await this.resolveChapterAsset(accountId, chapterId, true);
-    return this.snapshotAsset(accountId, project.slug, asset, body);
+    return this.snapshotAsset(accountId, project.slug, asset, body, hasGroupPermission(project as never, accountId, 'fusion'));
   }
 
   async addChapterComment(accountId: string, chapterId: string, caseNo: number, body: CreateCaseCommentRequest): Promise<CaseCommentDto> {
@@ -190,6 +236,93 @@ export class ScenarioDocumentsService {
   async deleteChapterComment(accountId: string, chapterId: string, commentId: string): Promise<DeleteCaseCommentResponse> {
     const { asset } = await this.resolveChapterAsset(accountId, chapterId, false);
     return this.uncomment(accountId, asset, commentId);
+  }
+
+  // ── Studio 1B « Découper depuis le scénario du chapitre » ─────────────────────
+  // « lit la prose du chapitre et propose une planche par bloc »: a block is one caseBlock of the stored
+  // chapter scenario. Read from the last autosave; the live CRDT state never reaches the API.
+
+  /** The non-empty blocks of the chapter scenario, as excerpts. Never creates the scenario.
+   *
+   *  Freshness: every open editor's edits are stored as `ScenarioUpdate` rows the moment the gateway
+   *  relays them, while `contentJson` only follows the ~5 s autosave. So the blocks come from the merged
+   *  CRDT (stored state + pending rows), read-only (folding them in stays the editors' and the queue's
+   *  job); the projection is the fallback for a document no editor has opened yet (empty CRDT). */
+  private async chapterBlocks(chapterId: string, db: DecoupageDb = this.prisma): Promise<string[]> {
+    const asset = await this.findChapterScenario(chapterId, db);
+    const doc = asset
+      ? await db.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { id: true, contentJson: true, ydocState: true } })
+      : null;
+    if (!doc) return [];
+    const pending = await db.scenarioUpdate.findMany({ where: { documentId: doc.id }, select: { update: true }, orderBy: { id: 'asc' } });
+    const parts: Uint8Array[] = [doc.ydocState, ...pending.map((r) => r.update)].filter((u) => !!u && u.length > 0) as Uint8Array[];
+    let live: unknown[] = [];
+    if (parts.length) {
+      const ydoc = new Y.Doc();
+      try {
+        Y.applyUpdate(ydoc, Y.mergeUpdates(parts));
+        live = ydoc.getXmlFragment('default').toArray().filter((n) => n instanceof Y.XmlElement && n.nodeName === 'caseBlock');
+      } catch {
+        live = []; // an unloadable state never breaks the cut: the projection stands in
+      }
+    }
+    const projected = (doc.contentJson as { content?: unknown[] } | null)?.content;
+    const texts = live.length
+      ? live.map(yBlockText)
+      : Array.isArray(projected)
+        ? projected.filter((b) => (b as { type?: string })?.type === 'caseBlock').map(blockText)
+        : [];
+    return texts.map(excerpt).filter(Boolean);
+  }
+
+  /** GET /chapters/:id/scenario/decoupage — member read: what « Découper » would add, and its revision. */
+  async proposeDecoupage(accountId: string, chapterId: string): Promise<DecoupageProposal> {
+    await this.resolveMemberChapter(accountId, chapterId);
+    const [blocks, count] = await Promise.all([this.chapterBlocks(chapterId), this.prisma.page.count({ where: { chapterId } })]);
+    return { blocks, revision: decoupageRevision(count, blocks) };
+  }
+
+  /**
+   * POST /chapters/:id/scenario/decoupage — an « Écriture » write: one planche per block, appended after
+   * the chapter's last one (R8-1 dense positions), at Scénario, titled with its excerpt.
+   *
+   * Race-free and idempotent: the chapter row is locked (SELECT … FOR UPDATE, transaction-scoped, so it
+   * holds under PgBouncer) before anything is read; a key already applied returns its first result; the
+   * blocks and the planche count are re-read under the lock and must still be the ones the dialog showed
+   * (409 otherwise), so a second concurrent cut, or an edit since, never appends a stale or doubled cut.
+   */
+  async applyDecoupage(accountId: string, chapterId: string, body: ApplyDecoupageRequest): Promise<DecoupageResult> {
+    const { project } = await this.resolveMemberChapter(accountId, chapterId);
+    assertCanWrite(project as never, accountId);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Chapter" WHERE id = ${chapterId}::uuid FOR UPDATE`;
+      const done = await tx.chapterDecoupage.findUnique({ where: { chapterId_key: { chapterId, key: body.key } }, select: { created: true } });
+      if (done) return { created: done.created };
+
+      const [blocks, count] = await Promise.all([this.chapterBlocks(chapterId, tx), tx.page.count({ where: { chapterId } })]);
+      const [shownCount] = body.revision.split('.');
+      if (decoupageRevision(count, blocks) !== body.revision) {
+        throw new ConflictException(
+          String(count) !== shownCount ? 'Le chapitre a changé : relisez la proposition.' : 'Le scénario a changé : relisez la proposition.',
+        );
+      }
+      if (blocks.length === 0) throw new BadRequestException('Le scénario du chapitre est vide : écrivez-le avant de le découper.');
+      if (blocks.length > DECOUPAGE_MAX) throw new BadRequestException(`Le scénario compte plus de ${DECOUPAGE_MAX} blocs : découpez-le en plusieurs chapitres.`);
+      await tx.page.createMany({
+        data: blocks.map((title, i) => ({
+          projectId: project.id,
+          chapterId,
+          title,
+          stage: 'scenario' as const,
+          position: count + i,
+          fileTags: [],
+          linkedFileIds: [],
+          createdById: accountId, // CS-10 D-1: the delete gate reads it back
+        })),
+      });
+      await tx.chapterDecoupage.create({ data: { chapterId, key: body.key, authorId: accountId, created: blocks.length } });
+      return { created: blocks.length };
+    });
   }
 
   /** One version of the chapter scenario as sanitized HTML — the read-only view and the compare modal
@@ -216,7 +349,7 @@ export class ScenarioDocumentsService {
     const template = body.template;
 
     if (asset) {
-      await this.compactInto(asset, body);
+      await this.compactInto(accountId, asset, body);
       return { savedAt: new Date().toISOString(), materialized: null };
     }
 
@@ -234,7 +367,7 @@ export class ScenarioDocumentsService {
     // draft would read as unsaved from birth.
     const versionedAt = new Date();
     const doc = await this.prisma.scenarioDocument.create({
-      data: { assetId: created.id, ydocState: ydoc, contentJson: body.contentJson as never, versionedAt, updatedAt: versionedAt, ...(template ? { template } : {}) },
+      data: { assetId: created.id, ydocState: ydoc, contentJson: body.contentJson as never, versionedAt, updatedAt: versionedAt, contributorIds: [accountId], ...(template ? { template } : {}) },
     });
 
     this.gateway.emitMaterialized(pageId, created.id); // pre-materialization clients rejoin the asset room
@@ -245,15 +378,20 @@ export class ScenarioDocumentsService {
     const page = await this.resolveWritablePage(accountId, pageId);
     const asset = await this.resolveEditorAsset(page, assetId);
     if (!asset) throw new BadRequestException('Aucun scénario à versionner');
-    return this.snapshotAsset(accountId, page.project.slug, asset, body);
+    return this.snapshotAsset(accountId, page.project.slug, asset, body, hasGroupPermission(page.project as never, accountId, 'fusion'));
   }
 
-  private async snapshotAsset(accountId: string, slug: string, asset: LinkedAsset, body: SnapshotVersionRequest): Promise<AssetItem> {
+  /** `canMerge` = the caller holds « Fusion » (their snapshot integrates; CS-19). */
+  private async snapshotAsset(accountId: string, slug: string, asset: LinkedAsset, body: SnapshotVersionRequest, canMerge: boolean): Promise<AssetItem> {
     // Fb-6 — dedupe guard: autosave writes the draft in place but does NOT bump the head; a re-click of
     // "Enregistrer une nouvelle version" without edits would otherwise clone the head (V3 == V4). If this
     // snapshot's bytes equal the current head version's (only comparable when the head is text/html — an
     // imported .docx/.txt head is never byte-equal to editor HTML), create nothing and return the head.
-    if (await this.snapshotEqualsHead(asset, body.html)) return this.assets.getAssetItem(asset.id);
+    const duplicate = await this.duplicatedVersion(accountId, asset, body.html, canMerge);
+    if (duplicate) {
+      const item = await this.assets.getAssetItem(asset.id);
+      return duplicate.status === 'proposee' ? { ...item, proposedVersion: duplicate.version } : item; // CS-19: still waiting
+    }
     const media = await this.media.ingestAsset(accountId, Buffer.from(body.html, 'utf8'), HTML);
     // Item 22 — carry the optional note onto the AssetVersion (omit the key entirely when absent).
     const note = body.note?.trim();
@@ -375,7 +513,7 @@ export class ScenarioDocumentsService {
   }
 
   /** Edit-existing (or a subsequent autosave): update the draft in place; NEVER touch AssetVersion. */
-  private async compactInto(asset: LinkedAsset, body: AutosaveDocumentRequest): Promise<void> {
+  private async compactInto(accountId: string, asset: LinkedAsset, body: AutosaveDocumentRequest): Promise<void> {
     const ydoc = Buffer.from(body.ydocState, 'base64');
     // Item 20/26 — persist the chosen scheme in place; `undefined` (older client) leaves it untouched.
     const template = body.template;
@@ -385,8 +523,11 @@ export class ScenarioDocumentsService {
       // delete exactly the rows merged. The blanket `deleteMany({ documentId })` this replaced dropped
       // anything that arrived mid-transaction; on the idle timer that is routine. See scenario-compaction.ts.
       await compactDocument(this.prisma, existing.id, { state: ydoc, contentJson: body.contentJson, ...(template ? { template } : {}) });
+      await addScenarioContributor(this.prisma, existing.id, accountId); // CS-12 ruling: who wrote in the draft
     } else {
-      await this.prisma.scenarioDocument.create({ data: { assetId: asset.id, ydocState: ydoc, contentJson: body.contentJson as never, ...(template ? { template } : {}) } });
+      await this.prisma.scenarioDocument.create({
+        data: { assetId: asset.id, ydocState: ydoc, contentJson: body.contentJson as never, contributorIds: [accountId], ...(template ? { template } : {}) },
+      });
     }
   }
 
@@ -396,8 +537,8 @@ export class ScenarioDocumentsService {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: { id: true, number: true, title: true, workId: true } });
     const project = chapter
       ? ((await this.prisma.project.findFirst({
-          where: { workId: chapter.workId },
-          select: { id: true, slug: true, title: true, ownerId: true, work: { select: { creators: GROUP_GATE_CREATORS } } },
+          where: { workId: chapter.workId, deletedAt: null },
+          select: { id: true, slug: true, title: true, ownerId: true, deletedAt: true, work: { select: { creators: GROUP_GATE_CREATORS } } },
         })) as DocProject | null)
       : null;
     if (!chapter || !project || !isMemberOf(project as never, accountId)) throw new NotFoundException('Chapitre introuvable');
@@ -415,8 +556,8 @@ export class ScenarioDocumentsService {
   }
 
   /** The chapter scenario = its OLDEST chapter-scoped `scenario` file (an imported .docx counts). */
-  private async findChapterScenario(chapterId: string): Promise<LinkedAsset | null> {
-    return (await this.prisma.asset.findFirst({
+  private async findChapterScenario(chapterId: string, db: Pick<PrismaService, 'asset'> = this.prisma): Promise<LinkedAsset | null> {
+    return (await db.asset.findFirst({
       where: { chapterId, kind: 'scenario' },
       orderBy: { createdAt: 'asc' },
       select: { id: true, filename: true, currentVersion: true },
@@ -432,36 +573,50 @@ export class ScenarioDocumentsService {
     accountId: string,
     chapter: { id: string; number: number },
     project: DocProject,
-    seed?: { ydocState: Uint8Array; contentJson: unknown },
+    seed?: { ydocState: Uint8Array; contentJson: unknown; contributorIds?: string[] },
   ): Promise<LinkedAsset> {
     const media = await this.media.ingestAsset(accountId, Buffer.from(BLANK_HTML, 'utf8'), HTML);
     const filename = await this.uniqueScenarioFilename(project.id, `chapitre-${chapter.number}`);
     const created = await this.assets.createAsset(accountId, project.slug, { mediaId: media.id, filename, kind: 'scenario', chapterId: chapter.id, note: 'Création du scénario' });
     await this.prisma.scenarioDocument.create({
-      data: { assetId: created.id, ydocState: seed ? Buffer.from(seed.ydocState) : Buffer.alloc(0), contentJson: (seed?.contentJson ?? BLANK_DOC) as never, template: 'prose' },
+      data: {
+        assetId: created.id,
+        ydocState: seed ? Buffer.from(seed.ydocState) : Buffer.alloc(0),
+        contentJson: (seed?.contentJson ?? BLANK_DOC) as never,
+        template: 'prose',
+        // A seeded draft carries the seed's writers: its text is theirs too.
+        contributorIds: [...new Set([accountId, ...(seed?.contributorIds ?? [])])],
+      },
     });
     return { id: created.id, filename: created.filename, currentVersion: created.currentVersion };
   }
 
-  /** Fb-6 — true when the editor snapshot html is byte-identical to the head AssetVersion's media (only
-   *  compared when that media is text/html; a binary head is treated as always-different). */
-  private async snapshotEqualsHead(asset: LinkedAsset, html: string): Promise<boolean> {
-    const head = await this.prisma.assetVersion.findUnique({
-      where: { assetId_version: { assetId: asset.id, version: asset.currentVersion } },
-      select: { mediaId: true },
+  /** Fb-6 — the version this editor snapshot would duplicate byte for byte, or null. Compared against the
+   *  head, or, for a caller WITHOUT « Fusion », their own pending proposal newer than it (CS-19: their
+   *  snapshot leaves the head in place, so re-clicking would otherwise stack identical proposals). A Fusion
+   *  holder's snapshot integrates, so only the head can be its duplicate. Only text/html media compare; a
+   *  binary one is treated as always-different. */
+  private async duplicatedVersion(accountId: string, asset: LinkedAsset, html: string, canMerge: boolean): Promise<{ version: number; status: string } | null> {
+    const head = { version: asset.currentVersion };
+    const latest = await this.prisma.assetVersion.findFirst({
+      where: canMerge
+        ? { assetId: asset.id, ...head }
+        : { assetId: asset.id, OR: [head, { status: 'proposee', authorId: accountId, version: { gt: asset.currentVersion } }] },
+      orderBy: { version: 'desc' },
+      select: { version: true, status: true, mediaId: true },
     });
-    if (!head) return false;
-    const media = await this.prisma.media.findUnique({ where: { id: head.mediaId }, select: { bucketKey: true, contentType: true } });
-    if (!media || media.contentType !== HTML) return false;
-    const headBytes = await this.s3.getObjectBuffer(media.bucketKey);
-    return headBytes.equals(Buffer.from(html, 'utf8'));
+    if (!latest) return null;
+    const media = await this.prisma.media.findUnique({ where: { id: latest.mediaId }, select: { bucketKey: true, contentType: true } });
+    if (!media || media.contentType !== HTML) return null;
+    const bytes = await this.s3.getObjectBuffer(media.bucketKey);
+    return bytes.equals(Buffer.from(html, 'utf8')) ? latest : null;
   }
 
   /** READ resolver — page + membership; unknown OR non-member → 404 (no existence leak — the editor
    *  is reachable only to members). Reads and comments use this; writes use `resolveWritablePage`. */
   private async resolveMemberPage(accountId: string, pageId: string) {
     const page = await this.prisma.page.findUnique({
-      where: { id: pageId },
+      where: { id: pageId, project: { deletedAt: null } },
       select: {
         id: true,
         title: true,
@@ -476,6 +631,7 @@ export class ScenarioDocumentsService {
             slug: true,
             title: true,
             ownerId: true,
+            deletedAt: true,
             work: { select: { creators: GROUP_GATE_CREATORS } },
           },
         },

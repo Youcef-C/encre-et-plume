@@ -1,0 +1,218 @@
+/* MR-3 / MR-5 « Revenus » (prototype sections in the redesign tokens). Mobile first: the stat cards reflow
+   from one or two columns to four, the projects table stacks into labelled cards under 640px, the chart and
+   « Par palier » sit side by side from 1024px; nothing overflows at 375px. */
+.ep-rev {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 22px 16px 60px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+@media (min-width: 768px) {
+  .ep-rev { padding: 28px 28px 80px; }
+}
+
+.ep-rev-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 2px solid var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ep-rev-tab {
+  padding: 11px 4px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 3px solid transparent;
+  white-space: nowrap;
+}
+.ep-rev-tab[aria-current='page'] {
+  color: var(--ink);
+  border-bottom-color: var(--red);
+}
+.ep-rev-tab:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+.ep-rev-stats {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 12px;
+}
+.ep-rev-stat {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 15px 17px;
+  min-width: 0;
+}
+.ep-rev-stat--dark {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--paper);
+}
+.ep-rev-stat-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.ep-rev-stat--dark .ep-rev-stat-label { color: var(--paper); opacity: 0.8; }
+.ep-rev-stat-value {
+  font-family: var(--font-display);
+  font-size: 38px;
+  line-height: 1;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+.ep-rev-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ep-rev-card-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 13px 18px;
+  border-bottom: 2px solid var(--ink);
+}
+.ep-rev-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.ep-rev-row:last-child { border-bottom: 0; }
+.ep-rev-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+
+/* ── MR-5 « Aperçu » ─────────────────────────────────────────────────────────── */
+.ep-rev-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+.ep-rev-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 10px 17px;
+  font-size: 14px;
+  text-decoration: none;
+}
+
+@media (min-width: 1024px) {
+  .ep-rev-stats--4 { grid-template-columns: repeat(4, 1fr); }
+}
+.ep-rev-stat-sub { font-size: 12px; margin-top: 7px; color: var(--muted); }
+.ep-rev-stat--dark .ep-rev-stat-sub { color: var(--paper); opacity: 0.8; }
+
+.ep-rev-pad { padding: 18px; }
+.ep-rev-empty { margin: 0; padding: 30px 18px; text-align: center; font-size: 14px; color: var(--muted); }
+
+.ep-rev-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ep-rev-table th {
+  text-align: left;
+  padding: 9px 18px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  border-bottom: 2px solid var(--ink);
+}
+.ep-rev-table td { padding: 12px 18px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+.ep-rev-table th:last-child, .ep-rev-table td:last-child { text-align: right; }
+.ep-rev-td-name { color: var(--ink) !important; font-weight: 700; font-size: 14px !important; overflow-wrap: anywhere; }
+.ep-rev-td-name a { color: inherit; text-decoration: none; }
+.ep-rev-td-name a:hover { text-decoration: underline; }
+.ep-rev-td-share { color: var(--red-text) !important; font-weight: 700; }
+.ep-rev-td-mine { color: var(--ink) !important; font-weight: 700; }
+.ep-rev-table tfoot td { border-top: 2px solid var(--ink); border-bottom: 0; color: var(--ink); font-weight: 700; }
+.ep-rev-table tfoot td:first-child { font-family: var(--font-display); font-weight: 400; font-size: 15px; text-transform: uppercase; }
+.ep-rev-table tfoot td:last-child { font-family: var(--font-display); font-weight: 400; font-size: 17px; color: var(--red-text); }
+
+/* Phone: each row becomes a card of labelled lines (the header row stays for screen readers only). */
+@media (max-width: 639px) {
+  .ep-rev-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .ep-rev-table, .ep-rev-table tbody, .ep-rev-table tfoot, .ep-rev-table tr { display: block; }
+  .ep-rev-table tr { padding: 10px 18px; border-bottom: 1px solid var(--line); }
+  .ep-rev-table tfoot tr { border-top: 2px solid var(--ink); border-bottom: 0; }
+  .ep-rev-table td, .ep-rev-table tfoot td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; text-align: right; }
+  .ep-rev-table td:empty { display: none; }
+  .ep-rev-table td::before { content: attr(data-label); color: var(--muted2); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em; text-align: left; }
+  .ep-rev-td-name { font-size: 15px !important; }
+  .ep-rev-td-name::before { content: none !important; }
+}
+
+.ep-rev-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@media (min-width: 1024px) {
+  .ep-rev-split { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+}
+
+.ep-rev-bars { display: flex; align-items: flex-end; gap: clamp(6px, 2vw, 14px); height: 172px; padding: 0 4px; }
+.ep-rev-bar-col { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+.ep-rev-bar { width: 100%; border: 1px solid var(--line); border-radius: 4px 4px 0 0; background: var(--chip); }
+.ep-rev-bar--ink { background: var(--ink); border-color: var(--ink); }
+.ep-rev-bar--now { background: var(--red); border-color: var(--red); }
+
+.ep-rev-meter { height: 8px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; background: var(--paper); }
+.ep-rev-meter > div { height: 100%; background: var(--red); }
+
+.ep-rev-activity { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.ep-rev-activity:last-child { border-bottom: 0; }
+.ep-rev-disc {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 700;
+}
+.ep-rev-disc--red { background: var(--red); border-color: var(--red); color: #fff; }
+.ep-rev-disc--ink { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+
+/* ── MR-6 « Versements » ─────────────────────────────────────────────────────── */
+.ep-pay-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+@media (min-width: 768px) {
+  .ep-pay-top { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+}
+.ep-pay-balance { background: var(--ink); border-color: var(--ink); color: var(--paper); padding: 20px; }
+.ep-pay-balance .ep-rev-stat-label { color: var(--paper); opacity: 0.8; }
+.ep-pay-amount { font-family: var(--font-display); font-size: clamp(40px, 9vw, 52px); line-height: 1; margin-top: 8px; overflow-wrap: anywhere; }
+.ep-pay-method { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-top: 14px; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
+.ep-pay-swatch {
+  width: 42px;
+  height: 30px;
+  flex: none;
+  border: 1px solid var(--ink);
+  border-radius: 4px;
+  background-color: var(--red);
+  background-image: radial-gradient(var(--ink) 1.3px, transparent 1.4px);
+  background-size: 5px 5px;
+}
+/* Status pills: the text is the status, the fill only repeats it. */
+.ep-pay-status { display: inline-block; font-size: 12px; font-weight: 700; border: 1px solid var(--ink); border-radius: 4px; padding: 2px 9px; color: var(--ink); white-space: nowrap; }
+.ep-pay-status--paid { background: var(--red); border-color: var(--red); color: #fff; }
+.ep-pay-status--failed { border-color: var(--line); color: var(--muted); }
+/* MR-7: money given back, a state of its own (not a failure): the chip fill, ink text, dashed rule. */
+.ep-pay-status--refunded { background: var(--chip); border: 1px dashed var(--ink); color: var(--ink); }
+.ep-pay-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.ep-pay-line dt, .ep-pay-line dd { margin: 0; }
+.ep-pay-line--total { border-top: 2px solid var(--ink); border-bottom: 0; font-weight: 700; font-size: 15px; }

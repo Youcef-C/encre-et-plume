@@ -47,7 +47,8 @@ describe('AuthService', () => {
         findUnique: jest.fn(),
         create: jest.fn(),
       },
-    };
+      sanction: { findMany: jest.fn().mockResolvedValue([]) }, // AD-13: the notice folded into me()
+    } as never;
     slugService = {
       slugify: jest.fn().mockReturnValue('yuki-moreau'),
       ensureUniqueSlug: jest.fn().mockResolvedValue('yuki-moreau'),
@@ -516,10 +517,16 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('BE-4: issueSessionToken returns a signed JWT string', () => {
-      const token = (service as unknown as { issueSessionToken: (id: string) => string }).issueSessionToken('cuid-1');
+    it('BE-4: issueSessionToken returns a signed JWT string', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const token = await service.issueSessionToken('cuid-1');
       expect(typeof token).toBe('string');
       expect(token).toBe('jwt-token'); // matches jwtService.sign mock
+    });
+
+    it('AD-6: issueSessionToken refuses a banned account (e-mail confirmation gives no session)', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.issueSessionToken('cuid-1')).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
     });
 
     it('F-13: login result has needsCguReconsent: false (default — live flag only on /me)', async () => {
@@ -559,6 +566,21 @@ describe('AuthService', () => {
     });
   });
 
+  describe('login (AD-6: banned account)', () => {
+    it('403 ACCOUNT_BANNED after the credentials were proven, and no token is issued', async () => {
+      const bcrypt = await import('bcryptjs');
+      const hash = await bcrypt.hash('password123', 10);
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, passwordHash: hash, emailVerifiedAt: new Date(), bannedAt: new Date() });
+      await expect(service.login({ email: 'yuki@test.com', password: 'password123' })).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
+      await expect(service.login({ email: 'yuki@test.com', password: 'wrong-password' })).rejects.toBeInstanceOf(UnauthorizedException);
+    });
+
+    it('also refuses the post-2FA session', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...MOCK_ACCOUNT, bannedAt: new Date() });
+      await expect(service.loginByAccountId('cuid-1', false)).rejects.toMatchObject({ response: { error: 'ACCOUNT_BANNED' } });
+    });
+  });
+
   describe('me', () => {
     it('returns AccountSummary for existing account', async () => {
       prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
@@ -568,6 +590,26 @@ describe('AuthService', () => {
       expect(result.id).toBe('cuid-1');
       expect(result.slug).toBe('yuki-moreau');
       expect(result.role).toBe('utilisateur');
+    });
+
+    it('AD-13: folds the banner data into me() (a running suspension wins over a warning), null otherwise', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const end = new Date('2026-12-21T10:00:00.000Z');
+      (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([
+        { id: 's1', type: 'suspension', endsAt: end, appeal: { id: 'a1' } },
+      ]);
+      expect((await service.me('cuid-1')).sanctionNotice).toEqual({ id: 's1', level: 'suspension', endsAt: end.toISOString(), appealed: true });
+      (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany.mockResolvedValue([]);
+      expect((await service.me('cuid-1')).sanctionNotice).toBeNull();
+    });
+
+    it('AD-13: newer warnings never push a running suspension out of the banner query (suspension ranked first)', async () => {
+      prisma.account.findUnique.mockResolvedValue(MOCK_ACCOUNT);
+      const findMany = (prisma as unknown as { sanction: { findMany: jest.Mock } }).sanction.findMany;
+      findMany.mockClear();
+      await service.me('cuid-1');
+      // 'suspension' < 'warning': the type order puts any running suspension ahead of every warning, whatever their dates.
+      expect(findMany.mock.calls[0][0]).toEqual(expect.objectContaining({ orderBy: [{ type: 'asc' }, { startsAt: 'desc' }], take: 1 }));
     });
 
     it('surfaces verified:false on a fresh account (BE-AC2)', async () => {

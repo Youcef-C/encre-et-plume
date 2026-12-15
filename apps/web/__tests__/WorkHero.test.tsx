@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import type { WorkDetail, AccountSummary, ReadingHistoryEntry } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push }),
 }));
@@ -25,6 +26,11 @@ vi.mock('../lib/api', async (importOriginal) => {
     unsaveReaction: vi.fn(),
     getMyProjects: vi.fn(),
     createInvitation: vi.fn(),
+    getSupportTiers: vi.fn().mockResolvedValue({ scope: 'project', scopeId: 'w1', canEdit: false, mySubscription: null, tiers: [] }),
+    // DR-3 ⋯ menu
+    getWorkHidden: vi.fn().mockResolvedValue({ hidden: false }),
+    setWorkHidden: vi.fn(),
+    markWorkRead: vi.fn(),
   };
 });
 
@@ -92,7 +98,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
 
   it('renders the status / age / genre badges and the title (redesign P2 hero)', () => {
     render(<WorkHero work={work} account={null} />);
-    expect(screen.getByText('Complet')).toBeInTheDocument();
+    expect(screen.getByText('Terminé')).toBeInTheDocument();
     expect(screen.getByText('16+')).toBeInTheDocument();
     expect(screen.getByText('Seinen')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeInTheDocument();
@@ -108,6 +114,16 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByRole('link', { name: /Théo Lambert/ })).toHaveAttribute('href', '/theo');
     // P2 credits the team under the title only (the cover credits bar is the HOME hero's).
     expect(document.querySelector('.ep-oeuvre-cover-credits')).toBeNull();
+  });
+
+  it('CS-11: a former co-author stays credited, marked « a aussi contribué »', () => {
+    const team = [
+      { id: 'c1', name: 'Théo Lambert', slug: 'theo', role: 'scenariste', city: null, avatar: null },
+      { id: 'c2', name: 'Maya Chen', slug: 'maya', role: 'dessinateur', city: null, avatar: null, former: true },
+    ];
+    render(<WorkHero work={{ ...work, team }} account={null} />);
+    expect(screen.getByRole('link', { name: /Maya Chen/ })).toHaveTextContent('Maya Chen dessin (a aussi contribué)');
+    expect(screen.getByRole('link', { name: /Théo Lambert/ })).not.toHaveTextContent('a aussi contribué');
   });
 
   it('F-22: the genre badge is a link to the Découvrir genre facet', () => {
@@ -145,19 +161,79 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.getByText('MODÉRATION')).toBeInTheDocument();
   });
 
-  it('anonymous clicking a personal action ("Soutenir") redirects to /connexion', async () => {
+  it('MR-1: « Soutenir » opens the drawn chooser for everyone (sign-in comes before payment)', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
     await user.click(screen.getByRole('button', { name: 'Soutenir' }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(await screen.findByRole('dialog', { name: `Soutenir ${work.title}` })).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
   });
 
-  it('authed clicking a personal action shows a "Bientôt disponible" affordance', async () => {
-    const user = userEvent.setup();
-    render(<WorkHero work={work} account={admin} />);
-    await user.click(screen.getByRole('button', { name: 'Soutenir' }));
-    expect(screen.getByText('Bientôt disponible')).toBeInTheDocument();
-    expect(push).not.toHaveBeenCalled();
+  describe('DR-3 ⋯ menu commands', () => {
+    const openMenu = async (user: ReturnType<typeof userEvent.setup>) => user.click(screen.getByRole('button', { name: "Plus d'actions sur l'œuvre" }));
+
+    it('« Marquer comme lu » records the work as read and confirms it', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.markWorkRead).mockResolvedValue(undefined);
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
+      expect(api.markWorkRead).toHaveBeenCalledWith('lames-de-brume');
+      expect(await screen.findByText('Série marquée comme lue')).toBeInTheDocument();
+      expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
+    });
+
+    it('« Marquer comme lu » says so when it fails', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.markWorkRead).mockRejectedValue({ statusCode: 404, message: "Aucun chapitre n'est encore paru." });
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Marquer comme lu' }));
+      expect(await screen.findByText("Aucun chapitre n'est encore paru.")).toBeInTheDocument();
+    });
+
+    it('« Copier vers Ma liste » saves the work once (no second toggle when already saved)', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.saveReaction).mockResolvedValue({ active: true, count: 341 });
+      render(<WorkHero work={work} account={admin} />);
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Copier vers Ma liste' }));
+      await waitFor(() => expect(api.saveReaction).toHaveBeenCalledWith({ targetType: 'work', targetId: 'lames-de-brume' }));
+      expect(await screen.findByRole('button', { name: 'Retirer de ma liste' })).toBeInTheDocument();
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: /Copier vers Ma liste/ }));
+      expect(await screen.findByText('Déjà dans Ma liste')).toBeInTheDocument();
+      expect(api.saveReaction).toHaveBeenCalledTimes(1);
+      expect(api.unsaveReaction).not.toHaveBeenCalled();
+    });
+
+    it('« Masquer cette série » hides it from the person’s discovery lists, then offers to show it again', async () => {
+      const user = userEvent.setup();
+      vi.mocked(api.getWorkHidden).mockResolvedValue({ hidden: false });
+      vi.mocked(api.setWorkHidden).mockResolvedValue(undefined);
+      render(<WorkHero work={work} account={admin} />);
+      await waitFor(() => expect(api.getWorkHidden).toHaveBeenCalledWith('lames-de-brume'));
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Masquer cette série' }));
+      expect(api.setWorkHidden).toHaveBeenCalledWith('lames-de-brume', true);
+      expect(await screen.findByText('Série masquée de vos listes de découverte')).toBeInTheDocument();
+      await openMenu(user);
+      await user.click(screen.getByRole('menuitem', { name: 'Ne plus masquer cette série' }));
+      expect(api.setWorkHidden).toHaveBeenLastCalledWith('lames-de-brume', false);
+    });
+
+    it('signed out, the three commands send to sign-in', async () => {
+      const user = userEvent.setup();
+      render(<WorkHero work={work} account={null} />);
+      for (const name of ['Marquer comme lu', 'Masquer cette série']) {
+        await openMenu(user);
+        await user.click(screen.getByRole('menuitem', { name }));
+      }
+      expect(push).toHaveBeenCalledTimes(2);
+      expect(api.markWorkRead).not.toHaveBeenCalled();
+      expect(api.setWorkHidden).not.toHaveBeenCalled();
+      expect(api.getWorkHidden).not.toHaveBeenCalled();
+    });
   });
 
   it('DR-9: ♥ "j\'aime" toggles aria-pressed and increments the shown count', async () => {
@@ -188,7 +264,7 @@ describe('WorkHero (DR-3 FE-2)', () => {
     const user = userEvent.setup();
     render(<WorkHero work={work} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('DR-9: a rejected like toggle reverts and shows an inline error', async () => {
@@ -307,6 +383,20 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(await screen.findByRole('checkbox', { name: /yuki m\./i })).toBeInTheDocument();
     expect(screen.getByRole('checkbox', { name: /camille r\./i })).toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /^admin$/i })).not.toBeInTheDocument();
+  });
+
+  it('MC-3 Mode B: « Rejoindre ce projet » is offered to an outsider while the project takes requests, never to a member', async () => {
+    const user = userEvent.setup();
+    const outsiders = { ...multiCreatorWork, collabOpen: true, team: multiCreatorWork.team.filter((c) => c.id !== 'a1') };
+    const { unmount } = render(<WorkHero work={outsiders} account={admin} />);
+    await openProposer(user);
+    expect(await screen.findByRole('radio', { name: /rejoindre ce projet/i })).not.toHaveAttribute('aria-disabled');
+    unmount();
+
+    render(<WorkHero work={{ ...multiCreatorWork, collabOpen: true }} account={admin} />);
+    await openProposer(user);
+    expect(await screen.findByRole('radio', { name: /rejoindre ce projet/i })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByText('Vous faites déjà partie de ce projet.')).toBeInTheDocument();
   });
 
   it('MC-3: "Proposer une collab" on a work with no other creators shows the deferred affordance', async () => {

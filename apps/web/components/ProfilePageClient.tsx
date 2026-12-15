@@ -28,6 +28,7 @@ import { getProfile, getProfileCollections, updateMyProfile, setAvatar, buildSrc
 import { apiErrorMessage } from '../lib/apiError';
 import { useFetchState, useOverride } from '../lib/useFetchState';
 import { useSession } from '../lib/session';
+import { canBan, useBan } from './moderation/BanDialog';
 import { coverStyle } from '../lib/cover';
 import ProfileTags from './ProfileTags';
 import ProfileTabs, { type ProfileTab } from './ProfileTabs';
@@ -194,7 +195,14 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const loading = feed.state === 'loading';
   // Local edits (avatar upload/delete, profile save, tags) layered over the fetched profile; a
   // refetch or a slug change drops them.
-  const [profile, setProfile] = useOverride<ProfileResponse | null>(feed.data);
+  const [profileBase, setProfile] = useOverride<ProfileResponse | null>(feed.data);
+  // PUB-4: the viewer's own follow action outranks any refetch, including one that started before
+  // the click and lands after it (it would otherwise reset the optimistic count). Keyed by slug.
+  const [followEdit, setFollowEdit] = useState<{ slug: string; viewerIsFollowing: boolean; followers: number } | null>(null);
+  const profile =
+    profileBase && followEdit?.slug === slug
+      ? { ...profileBase, viewerIsFollowing: followEdit.viewerIsFollowing, counters: { ...profileBase.counters, followers: followEdit.followers } }
+      : profileBase;
   const [tab, setTab] = useState<ProfileTab>('Œuvres publiées');
 
   // Edit-mode state (F-6) — P10: editing REPLACES the profile with a full-width form (not a modal).
@@ -217,6 +225,7 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
   const [blockedOverride, setBlockedOverride] = useState<boolean | null>(null);
 
   const isOwner = !!account && account.slug === slug;
+  const ban = useBan('profil');
 
   const hasBlocked = blockedOverride ?? Boolean(feed.data?.viewerHasBlocked);
 
@@ -916,15 +925,21 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
         {/* Owner: « Modifier » (P10 replaces the page with the form) / Visitor: action row + ⋯ */}
         <div className="pp-actions">
           {isOwner ? (
-            <button
-              type="button"
-              onClick={handleStartEdit}
-              aria-label="Modifier le profil"
-              className="ep-btn-secondary"
-              style={{ fontSize: 12, padding: '10px 14px' }}
-            >
-              Modifier
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleStartEdit}
+                aria-label="Modifier le profil"
+                className="ep-btn-secondary"
+                style={{ fontSize: 12, padding: '10px 14px' }}
+              >
+                Modifier
+              </button>
+              {/* MR-1: the owner's own support tiers (« Paliers & récompenses » editor). */}
+              <Link href={`/soutenir/profil/${slug}`} className="ep-btn-secondary" style={{ fontSize: 12, padding: '10px 14px', textDecoration: 'none' }}>
+                Mes paliers
+              </Link>
+            </>
           ) : (
             <ProfileActions
               profile={profile}
@@ -932,8 +947,16 @@ export default function ProfilePageClient({ slug, initialProfile = null }: Props
               hasBlocked={hasBlocked}
               onBlockedChange={setBlockedOverride}
               onShowTab={showTab}
+              onFollowChange={(viewerIsFollowing, followers) => setFollowEdit({ slug, viewerIsFollowing, followers })}
             />
           )}
+          {/* AD-6: the admin entry point (the API re-checks the role). */}
+          {!isOwner && canBan(account) && (
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Sanctionner ce compte, ${profile.displayName}`} onClick={() => ban.open([{ id: profile.userId, name: profile.displayName }], profile.userId)} style={{ fontSize: 12, padding: '10px 14px' }}>
+              Sanctionner ce compte
+            </button>
+          )}
+          {ban.element}
         </div>
       </div>
 

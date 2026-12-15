@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse } from '@encre-et-plume/shared';
-import { ACCOUNT_SEARCH_MAX, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
+import type { AccountSearchResponse, AccountSummary, UserRole, AccountPreferences, ReachableUser, ThemePreference, DmPolicy, UpdatePreferencesRequest, MediaVariants, BirthdateResponse, AdminUsersResponse, AdminUserStatus } from '@encre-et-plume/shared';
+import { ACCOUNT_SEARCH_MAX, ADMIN_USERS_PAGE_SIZE, deriveIsAdult, DM_POLICIES, DM_POLICY_DEFAULT } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { MediaService } from '../media/media.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { BlocksService } from '../blocks/blocks.service';
-import type { Account } from '@prisma/client';
+import type { Account, Prisma } from '@prisma/client';
+import { activeSanction } from './sanction';
 
 const SEARCH_QUERY_MAX = 100; // bound the input at the trust boundary
 const SEARCH_CANDIDATE_WINDOW = 60; // DB window before the in-memory reachability filter caps at ACCOUNT_SEARCH_MAX
@@ -41,6 +42,19 @@ function toSummary(account: Account): AccountSummary {
     onboarded: false, // F-17: ponytail: hardcoded like needsCguReconsent; accounts endpoints don't need live onboarding state
     isAdult: deriveIsAdult(account.birthdate), // DR-10
   };
+}
+
+/** AD-13: the console status filter, derived from the sanction rows (a ban also keeps the Account.bannedAt flag). */
+function statusWhere(status: AdminUserStatus): Prisma.AccountWhereInput {
+  if (status === 'banned') return { bannedAt: { not: null } };
+  if (status === 'suspended') return { bannedAt: null, sanctions: { some: { type: 'suspension', ...activeSanction() } } };
+  if (status === 'warned') return { bannedAt: null, sanctions: { some: { type: 'warning', liftedAt: null, acknowledgedAt: null } } };
+  return { bannedAt: null, sanctions: { none: { OR: [{ type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] } } };
+}
+function userStatus(a: { bannedAt: Date | null; sanctions: { type: string }[] }): AdminUserStatus {
+  if (a.bannedAt) return 'banned';
+  if (a.sanctions.some((x) => x.type === 'suspension')) return 'suspended';
+  return a.sanctions.some((x) => x.type === 'warning') ? 'warned' : 'active';
 }
 
 @Injectable()
@@ -113,12 +127,70 @@ export class AccountsService {
     return { id: c.id, name: c.displayName, avatarUrl: c.avatar, slug: c.profileSlug, isContact };
   }
 
-  async updateRole(id: string, role: UserRole): Promise<AccountSummary> {
-    const exists = await this.prisma.account.findUnique({ where: { id } });
-    if (!exists) throw new NotFoundException();
+  /**
+   * AD-1: change a role, audited. Never a no-op write; refuses to remove the last admin (the admin rows
+   * are locked FOR UPDATE inside the transaction, so two concurrent demotions cannot both pass).
+   * Row locks are transaction-scoped, so this is safe behind PgBouncer.
+   */
+  async updateRole(id: string, role: UserRole, actorId: string | null = null, reason?: string): Promise<AccountSummary> {
+    return this.prisma.$transaction(async (tx) => {
+      const target = await tx.account.findUnique({ where: { id } });
+      if (!target) throw new NotFoundException();
+      if (target.role === role) return toSummary(target);
 
-    const account = await this.prisma.account.update({ where: { id }, data: { role } });
-    return toSummary(account);
+      if (target.role === 'admin') {
+        const admins = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM "Account" WHERE role = 'admin' AND "deletedAt" IS NULL AND "bannedAt" IS NULL FOR UPDATE`;
+        if (admins.length <= 1) throw new ConflictException('Impossible de retirer le dernier compte admin.');
+      }
+
+      const account = await tx.account.update({ where: { id }, data: { role } });
+      await tx.roleChangeAudit.create({
+        data: { userId: id, oldRole: target.role, newRole: role, changedBy: actorId, reason: reason ?? null },
+      });
+      return toSummary(account);
+    });
+  }
+
+  /** AD-1: paginated user list for the admin console (role filter + name/email search). */
+  async listUsers(q: { role?: UserRole; status?: AdminUserStatus; search?: string; page?: number }): Promise<AdminUsersResponse> {
+    const page = Math.max(1, Math.floor(q.page ?? 1) || 1);
+    const search = (q.search ?? '').trim().slice(0, SEARCH_QUERY_MAX);
+    const where = {
+      deletedAt: null,
+      ...(q.role ? { role: q.role } : {}),
+      ...(q.status ? statusWhere(q.status) : {}),
+      ...(search
+        ? { OR: [{ displayName: { contains: search, mode: 'insensitive' as const } }, { email: { contains: search, mode: 'insensitive' as const } }] }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.account.findMany({
+        where,
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+        skip: (page - 1) * ADMIN_USERS_PAGE_SIZE,
+        take: ADMIN_USERS_PAGE_SIZE,
+        // One indexed lookup per page row set, no N+1: the active ban, the running suspension, the unacknowledged warnings (AD-13).
+        include: { sanctions: { where: { OR: [{ type: 'ban', liftedAt: null }, { type: 'suspension', ...activeSanction() }, { type: 'warning', liftedAt: null, acknowledgedAt: null }] }, select: { type: true, reason: true, endsAt: true } } },
+      }),
+      this.prisma.account.count({ where }),
+    ]);
+    return {
+      items: rows.map((a) => ({
+        id: a.id,
+        displayName: a.displayName,
+        email: a.email,
+        role: a.role as UserRole,
+        slug: a.profileSlug,
+        createdAt: a.createdAt.toISOString(),
+        status: userStatus(a),
+        banReason: a.bannedAt ? (a.sanctions.find((x) => x.type === 'ban')?.reason ?? null) : null,
+        bannedAt: a.bannedAt?.toISOString() ?? null,
+        suspendedUntil: a.sanctions.find((x) => x.type === 'suspension')?.endsAt?.toISOString() ?? null,
+      })),
+      page,
+      pageSize: ADMIN_USERS_PAGE_SIZE,
+      total,
+    };
   }
 
   /**

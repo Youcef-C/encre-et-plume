@@ -51,6 +51,10 @@ async function clearPendingInvitesTo(email: string) {
 
 const trouverGrid = (page: Page) => page.locator('.ep-partners-grid');
 
+/** Until the session resolves, a signed-in page treats the viewer as a visitor (« Proposer une collab »
+ *  then sends to /connexion). The header's account menu is the sign it has. */
+const sessionReady = (page: Page) => expect(page.getByRole('button', { name: /^Menu de / })).toBeVisible({ timeout: 10_000 });
+
 test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () => {
   test.beforeAll(async () => {
     await clearPendingInvitesTo(THEO_EMAIL);
@@ -129,6 +133,7 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     await loginAsCamille(page);
     await page.goto('/mc1-theo-m');
     await expect(page.getByRole('heading', { name: 'Théo M.' })).toBeVisible({ timeout: 10_000 });
+    await sessionReady(page);
 
     await page.getByRole('button', { name: 'Proposer une collab' }).click();
     const dialog = page.getByRole('dialog', { name: /Inviter Théo M\./ });
@@ -144,17 +149,20 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     await loginAsCamille(page);
     await page.goto('/oeuvre/lames-de-brume');
     await expect(page.getByRole('heading', { name: 'Lames de Brume' })).toBeVisible({ timeout: 10_000 });
+    await sessionReady(page);
 
-    await page.getByRole('button', { name: 'Proposer une collab' }).click();
+    // Redesign P2: « Proposer une collab » lives in the hero's ⋯ menu.
+    await page.getByRole('button', { name: "Plus d'actions sur l'œuvre" }).click();
+    await page.getByRole('menuitem', { name: 'Proposer une collab' }).click();
     const dialog = page.getByRole('dialog', { name: 'Proposer une collab' });
     await expect(dialog).toBeVisible();
 
-    // Collaboration-choice radios: "Rejoindre ce projet" disabled (Bientôt disponible), "Proposer
-    // une autre collaboration" is the only selectable/active choice.
+    // Collaboration-choice radios: Camille is in this team, so « Rejoindre ce projet » (Mode B) is disabled
+    // and « Proposer une autre collaboration » is the active choice. Mode B itself: mc3-join-request.spec.ts.
     const choiceGroup = dialog.getByRole('radiogroup', { name: 'Type de collaboration' });
     const joinRadio = choiceGroup.getByRole('radio').filter({ hasText: 'Rejoindre ce projet' });
     await expect(joinRadio).toHaveAttribute('aria-disabled', 'true');
-    await expect(joinRadio).toContainText('Bientôt disponible');
+    await expect(joinRadio).toContainText('Vous faites déjà partie de ce projet.');
     await expect(choiceGroup.getByRole('radio', { name: 'Proposer une autre collaboration' })).toHaveAttribute(
       'aria-checked',
       'true',
@@ -174,8 +182,11 @@ test.describe('MC-3 collaboration invite — signed in (dr1-camille-roux)', () =
     // seed.js FID['dr5-illus-1'] — « Pluie de Néons » (artist Yuki Moreau)
     await page.goto('/illustration/00000000-0000-7000-8000-000000000201');
     await expect(page.getByText('Yuki Moreau', { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+    await sessionReady(page);
 
-    await page.getByRole('button', { name: 'Proposer une collab' }).click();
+    // Redesign: the visitor actions sit in the « Plus d'actions » menu.
+    await page.getByRole('button', { name: "Plus d'actions", exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Proposer une collab' }).click();
     const dialog = page.getByRole('dialog', { name: /Inviter Yuki Moreau/ });
     await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');

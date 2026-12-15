@@ -19,6 +19,14 @@ vi.mock('next/navigation', () => ({
 vi.mock('../components/studio/StudioProject', () => ({ useStudioProject: () => h.ctx }));
 vi.mock('../lib/api', () => ({ updateProjectInfo: vi.fn(), updateChapter: vi.fn() }));
 vi.mock('../lib/attachmentUpload', () => ({ uploadMediaFile: vi.fn().mockResolvedValue('m1') }));
+// The Œuvre page's « Avis du lectorat » is reused as is (its own suite covers it): here only its wiring.
+vi.mock('../components/oeuvre/ReviewsSection', () => ({
+  default: ({ work }: { work: { id: string; team: { id: string }[] } }) => (
+    <section aria-label="Avis du lectorat">
+      {work.id} {work.team.map((t) => t.id).join(',')}
+    </section>
+  ),
+}));
 
 import * as api from '../lib/api';
 import InfosTab from '../components/studio/InfosTab';
@@ -38,7 +46,7 @@ function workspace(o: Partial<ProjectWorkspaceResponse> = {}): ProjectWorkspaceR
       { accountId: 'maya', displayName: 'Maya Chen', avatar: null, roles: [], role: 'dessinateur' },
     ],
     chapters: [chapter({ id: 'c1', number: 1, title: 'Le port', status: 'published' }), chapter()],
-    pages: [], labels: [], reviews: { summary: { overall: 0, story: 0, art: 0, count: 0 }, items: [] },
+    pages: [], labels: [],
     viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
     altTitle: null, rhythm: 'Un chapitre par mois', warnings: ['Violence', 'Addictions'], genre: 'Seinen',
     audienceRating: '16+', language: 'Français', readCount: 9800, favoriteCount: 1240, ...o,
@@ -66,6 +74,55 @@ beforeEach(() => {
   vi.clearAllMocks();
   projectPatch().mockImplementation(async (_slug: string, delta: object) => ({ ...workspace(), ...delta }));
   chapterPatch().mockImplementation(async (id: string, delta: object) => ({ ...chapter(), id, ...delta }));
+});
+
+// CS-2 « Retours du lectorat » (owner 2026-12-15): the reader reviews of the online work, with the AD-5
+// moderation the creators hold, in the Infos tab. Not drawn in 5C: the Œuvre page's section is reused.
+describe('CS-2 « Avis du lectorat » in Infos', () => {
+  it('lists the reviews of an online work, the current team as its creators', () => {
+    mount(workspace({ workId: 'w1' }));
+    expect(screen.getByRole('region', { name: 'Avis du lectorat' })).toHaveTextContent('w1 theo,maya');
+  });
+
+  it('shows nothing while no chapter is online (a work nobody can review yet)', () => {
+    mount(workspace({ workId: 'w1', chapters: [chapter()] }));
+    expect(screen.queryByRole('region', { name: 'Avis du lectorat' })).toBeNull();
+  });
+});
+
+describe('CS-14 « Statut » En cours / Terminé', () => {
+  it('saves complete from the Statut select and shows « Enregistré »', async () => {
+    const { user } = mount(workspace({ format: 'Manga', complete: false }));
+    await user.click(screen.getByRole('combobox', { name: 'Statut' }));
+    await user.click(screen.getByRole('option', { name: 'Terminé' }));
+    await waitFor(() => expect(projectPatch()).toHaveBeenCalledWith('lame-de-fond', { complete: true }));
+    expect(await screen.findByText('Enregistré')).toBeInTheDocument();
+  });
+
+  it('reverts the Statut select and shows the error when the save fails', async () => {
+    projectPatch().mockRejectedValueOnce(new Error('boom'));
+    const { user } = mount(workspace({ format: 'Manga', complete: false }));
+    await user.click(screen.getByRole('combobox', { name: 'Statut' }));
+    await user.click(screen.getByRole('option', { name: 'Terminé' }));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Statut' })).toHaveTextContent('En cours'));
+  });
+
+  it('locks a scheduled-only one-shot too (the server forces Terminé once publishedAt is set)', () => {
+    mount(workspace({ format: 'One-shot', chapters: [chapter({ status: 'scheduled' })] }));
+    expect(screen.getByRole('combobox', { name: 'Statut' })).toBeDisabled();
+  });
+
+  it('is hidden for an Illustration(s) œuvre', () => {
+    mount(workspace({ format: 'Illustration(s)' }));
+    expect(screen.queryByRole('combobox', { name: 'Statut' })).not.toBeInTheDocument();
+  });
+
+  it('reads Terminé and is locked for a published one-shot', () => {
+    mount(workspace({ format: 'One-shot', complete: false }));
+    const sel = screen.getByRole('combobox', { name: 'Statut' });
+    expect(sel).toHaveTextContent('Terminé');
+    expect(sel).toBeDisabled();
+  });
 });
 
 describe('5C « La fiche publique »', () => {
@@ -158,6 +215,19 @@ describe('5C « La fiche publique »', () => {
     unmount();
     mount(workspace({ viewer: { isMember: true, isOwner: false, canWrite: true, canManage: false } }));
     expect(screen.getByRole('radio', { name: 'Privé' })).toBeDisabled();
+  });
+
+  it('« Demandes de collaboration » (CS-2 × MC-3): leadership opens the project to join requests; others see it locked', async () => {
+    const { user, unmount } = mount();
+    const toggle = screen.getByRole('checkbox', { name: 'Accepter les demandes pour rejoindre le projet' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(api.updateProjectInfo).toHaveBeenCalledWith('lame-de-fond', { collabOpen: true }));
+    unmount();
+    mount(workspace({ collabOpen: true, viewer: { isMember: true, isOwner: false, canWrite: true, canManage: false } }));
+    const locked = screen.getByRole('checkbox', { name: 'Accepter les demandes pour rejoindre le projet' });
+    expect(locked).toBeChecked();
+    expect(locked).toBeDisabled();
   });
 
   it('is read-only for a viewer without « Écriture »: no Enregistrer, no cover input', () => {

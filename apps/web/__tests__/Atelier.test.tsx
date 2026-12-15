@@ -28,6 +28,8 @@ vi.mock('../lib/api', () => ({
   createCorrection: vi.fn(),
   updateCorrection: vi.fn(),
   verifyCorrection: vi.fn(),
+  replyToCorrection: vi.fn(),
+  listCorrectionReplies: vi.fn(),
   deleteCorrection: vi.fn(),
   validateReview: vi.fn(),
   addCaseComment: vi.fn(),
@@ -267,10 +269,98 @@ describe('Atelier — corrections (CS-5 / CS-24)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Vérification impossible');
   });
 
+  // CS-19 — the fix was resolved in a version still waiting for a responsable: say so on the card.
+  it('a correction resolved in a not-yet-integrated version says so', async () => {
+    const pending = correction({ status: 'corrige', filedAgainstVersion: 5, resolvedInVersion: 6, resolvedById: 'theo', resolvedByName: 'Théo Lambert', addressed: false });
+    mocked.getReview.mockResolvedValue(payload([pending, { ...pending, id: 'corr-2', description: 'Trame du ciel.', addressed: true }]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    const lines = screen.getAllByText(/^Résolu par Théo/).map((el) => el.closest('.ep-atelier-resolved')!);
+    expect(lines[0]).toHaveTextContent('pas encore intégrée');
+    expect(lines[1]).not.toHaveTextContent('pas encore intégrée');
+  });
+
   it('shows « Aucune demande » on an untouched planche', async () => {
     mocked.getReview.mockResolvedValue(payload([]));
     render(<Atelier pageId="p7" />);
     expect(await screen.findByText('Aucune demande')).toBeInTheDocument();
+  });
+});
+
+// Redesign 1D: a thread under each correction (« Maya il y a 2 h · Je redécoupe la bulle en deux »), the
+// « Répondre » action beside « Résoudre », and « Résolu par Maya · 1 réponse » once closed.
+describe('Atelier — « Répondre » (Studio 1D)', () => {
+  const REPLY = { id: 'r1', authorId: 'me', authorName: 'Maya Chen', authorAvatar: null, text: 'Je redécoupe la bulle en deux, ça tient.', createdAt: '2026-12-15T08:00:00.000Z' };
+
+  it('draws the thread under the correction, oldest first', async () => {
+    mocked.getReview.mockResolvedValue(payload([correction({ replies: [REPLY, { ...REPLY, id: 'r2', authorId: 'theo', authorName: 'Théo Lambert', text: 'Parfait.' }] })]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    const items = within(screen.getByRole('list', { name: 'Réponses' })).getAllByRole('listitem');
+    expect(items.map((i) => i.textContent)).toEqual([expect.stringContaining('Je redécoupe la bulle en deux, ça tient.'), expect.stringContaining('Parfait.')]);
+    expect(items[0]).toHaveTextContent('Maya');
+  });
+
+  it('« Répondre » opens a focused field; Enter sends through the API and the reply joins the thread', async () => {
+    const user = userEvent.setup();
+    mocked.replyToCorrection.mockResolvedValue({ ...REPLY, id: 'r9', text: 'On coupe après « désolé ».' });
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Répondre' }));
+    const field = screen.getByRole('textbox', { name: 'Répondre à la correction' });
+    expect(field).toHaveFocus();
+    await user.type(field, 'On coupe après « désolé ».{Enter}');
+    expect(api.replyToCorrection).toHaveBeenCalledWith('corr-1', { text: 'On coupe après « désolé ».' });
+    expect(await within(screen.getByRole('list', { name: 'Réponses' })).findByText('On coupe après « désolé ».')).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Répondre à la correction' })).toBeNull();
+  });
+
+  it('a refused reply keeps the text and says why', async () => {
+    const user = userEvent.setup();
+    mocked.replyToCorrection.mockRejectedValue({ message: 'La réponse ne peut pas être vide' });
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Répondre' }));
+    await user.type(screen.getByRole('textbox', { name: 'Répondre à la correction' }), 'Oui{Enter}');
+    expect(await screen.findByRole('alert')).toHaveTextContent('La réponse ne peut pas être vide');
+    expect(screen.getByRole('textbox', { name: 'Répondre à la correction' })).toHaveValue('Oui');
+  });
+
+  it('any member replies, even one who can neither resolve nor reassign', async () => {
+    mocked.getReview.mockResolvedValue(payload([correction({ assigneeId: 'theo' })]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    expect(screen.queryByRole('button', { name: 'Résoudre' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Répondre' })).toBeInTheDocument();
+  });
+
+  it('past the latest replies, « Voir les réponses précédentes » pages the older ones in front', async () => {
+    const user = userEvent.setup();
+    mocked.getReview.mockResolvedValue(payload([correction({ replies: [{ ...REPLY, id: 'r60', text: 'La dernière.' }], replyCount: 3 })]));
+    mocked.listCorrectionReplies.mockResolvedValue({
+      items: [{ ...REPLY, id: 'r1', text: 'La première.' }, { ...REPLY, id: 'r2', text: 'La deuxième.' }],
+      nextCursor: null,
+    });
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await user.click(screen.getByRole('button', { name: 'Voir les réponses précédentes' }));
+    expect(api.listCorrectionReplies).toHaveBeenCalledWith('corr-1', 'r60');
+    await waitFor(() => expect(within(screen.getByRole('list', { name: 'Réponses' })).getAllByRole('listitem')).toHaveLength(3));
+    expect(within(screen.getByRole('list', { name: 'Réponses' })).getAllByRole('listitem').map((i) => i.textContent)).toEqual([
+      expect.stringContaining('La première.'),
+      expect.stringContaining('La deuxième.'),
+      expect.stringContaining('La dernière.'),
+    ]);
+    expect(screen.queryByRole('button', { name: 'Voir les réponses précédentes' })).toBeNull(); // all 3 shown
+  });
+
+  it('a resolved correction counts its replies', async () => {
+    const closed = correction({ status: 'corrige', resolvedById: 'me', resolvedByName: 'Maya Chen', replies: [REPLY], replyCount: 4 });
+    mocked.getReview.mockResolvedValue(payload([closed]));
+    render(<Atelier pageId="p7" />);
+    await ready();
+    expect(screen.getByText(/^Résolu par Maya/).closest('.ep-atelier-resolved')).toHaveTextContent('4 réponses'); // the count, not the page
+    expect(screen.queryByRole('button', { name: 'Répondre' })).toBeNull();
   });
 });
 
@@ -348,5 +438,18 @@ describe('Atelier — versions', () => {
     expect(screen.getByRole('button', { name: '＋ Corriger' })).toBeDisabled();
     await userEvent.click(screen.getByRole('button', { name: 'Revenir sur v5' }));
     expect(api.getReview).toHaveBeenLastCalledWith('p7', { file: 'enc' });
+  });
+
+  // CS-19 — a proposed drawing version is listed with its state, so nobody mistakes it for the current one.
+  it('a proposed version says it waits for « Fusion »', async () => {
+    mocked.getAssetVersions.mockImplementation((id: string) =>
+      Promise.resolve(id === 'enc' ? [{ ...version(6, 'Yuki M.'), status: 'proposee' }, version(5), version(4)] : [version(4, 'Sofiane B.')]),
+    );
+    render(<Atelier pageId="p7" />);
+    await ready();
+    await userEvent.click(await screen.findByRole('tab', { name: 'Versions 4' }));
+    const rows = screen.getAllByRole('listitem').filter((li) => li.classList.contains('ep-atelier-version'));
+    expect(rows.find((li) => li.textContent?.includes('Encrage v6'))).toHaveTextContent('en attente de fusion');
+    expect(rows.find((li) => li.textContent?.includes('Encrage v5'))).not.toHaveTextContent('en attente de fusion');
   });
 });

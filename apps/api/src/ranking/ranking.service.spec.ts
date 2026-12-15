@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { RANKING_LIMIT, RANKING_ORDER_BY } from './ranking.util';
 import { WORK_META_INCLUDE } from '../works/work-meta';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const ILLUSTRATION = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'illus-1',
@@ -54,7 +55,7 @@ describe('RankingService', () => {
     await service.getAllTime(undefined, RANKING_LIMIT);
 
     expect(prisma.work.findMany).toHaveBeenCalledWith({
-      where: {},
+      where: { ...PUBLIC_CONTENT },
       orderBy: RANKING_ORDER_BY,
       take: RANKING_LIMIT,
       include: WORK_META_INCLUDE,
@@ -66,7 +67,7 @@ describe('RankingService', () => {
 
     await service.getAllTime(undefined, RANKING_LIMIT);
 
-    expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
+    expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...PUBLIC_CONTENT } }));
   });
 
   it('with genre "Seinen", queries with a genre-equality where clause', async () => {
@@ -74,7 +75,7 @@ describe('RankingService', () => {
 
     await service.getAllTime('Seinen', RANKING_LIMIT);
 
-    expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { genre: 'Seinen' } }));
+    expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...PUBLIC_CONTENT, genre: 'Seinen' } }));
   });
 
   it('returns an empty array for an unknown genre with no matches', async () => {
@@ -134,7 +135,7 @@ describe('RankingService', () => {
       expect(redis.get).toHaveBeenCalledWith('ranking:all-time:Seinen');
       expect(redis.set).toHaveBeenCalledWith('ranking:all-time:Seinen', expect.any(String), 'EX', 60);
       // Same where-filter as the trimmed genre — must not query with the raw trailing space.
-      expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { genre: 'Seinen' } }));
+      expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...PUBLIC_CONTENT, genre: 'Seinen' } }));
     });
 
     it('treats a whitespace-only genre as no filter (empty-after-trim = "Tout")', async () => {
@@ -143,7 +144,7 @@ describe('RankingService', () => {
       await service.getAllTime('   ', RANKING_LIMIT);
 
       expect(redis.get).toHaveBeenCalledWith('ranking:all-time:all');
-      expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
+      expect(prisma.work.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ...PUBLIC_CONTENT } }));
     });
   });
 
@@ -153,7 +154,7 @@ describe('RankingService', () => {
 
       const result = await service.getByCategory('mangas', RANKING_LIMIT);
 
-      expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { format: 'Manga' }, orderBy: RANKING_ORDER_BY, take: RANKING_LIMIT, include: WORK_META_INCLUDE });
+      expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { format: 'Manga', ...PUBLIC_CONTENT }, orderBy: RANKING_ORDER_BY, take: RANKING_LIMIT, include: WORK_META_INCLUDE });
       expect(result).toEqual([{ rank: 1, id: 'w1', title: 'Néon Sutra', meta: 'Léa Bernard × Hugo Duval, 24 ch.', cover: null, href: '/oeuvre/neon-sutra', is18plus: false }]);
     });
 
@@ -162,7 +163,7 @@ describe('RankingService', () => {
 
       await service.getByCategory('romans', RANKING_LIMIT);
 
-      expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { format: 'Roman' }, orderBy: RANKING_ORDER_BY, take: RANKING_LIMIT, include: WORK_META_INCLUDE });
+      expect(prisma.work.findMany).toHaveBeenCalledWith({ where: { format: 'Roman', ...PUBLIC_CONTENT }, orderBy: RANKING_ORDER_BY, take: RANKING_LIMIT, include: WORK_META_INCLUDE });
     });
 
     it('illustrations: queries published Illustration ordered by likeCount desc, id asc, and maps to RankingEntry', async () => {
@@ -171,7 +172,7 @@ describe('RankingService', () => {
       const result = await service.getByCategory('illustrations', RANKING_LIMIT);
 
       expect(prisma.illustration.findMany).toHaveBeenCalledWith({
-        where: { publishedAt: { not: null } },
+        where: { ...PUBLIC_CONTENT },
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: RANKING_LIMIT,
       });

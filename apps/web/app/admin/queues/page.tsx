@@ -68,13 +68,9 @@ export default function QueuesPage() {
 
   return (
     <section style={sectionStyle}>
-      <div className="ep-eyebrow" style={{ marginBottom: 6 }}>
-        Administration
-      </div>
-
-      <h1 className="ep-page-title" style={{ marginBottom: 8 }}>
+      <h2 className="ep-page-title" style={{ marginBottom: 8, fontSize: 28 }}>
         <Parts items={["Files d'attente", 'santé']} />
-      </h1>
+      </h2>
 
       <p style={{ fontSize: 13, color: 'var(--muted)', marginBottom: 32 }}>
         Généré le{' '}
@@ -192,9 +188,7 @@ export default function QueuesPage() {
 }
 
 const sectionStyle: CSSProperties = {
-  padding: '60px 28px',
   maxWidth: 900,
-  margin: '0 auto',
 };
 
 const thStyle: CSSProperties = {

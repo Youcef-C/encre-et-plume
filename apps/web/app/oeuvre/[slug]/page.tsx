@@ -25,7 +25,7 @@ const DEFAULT_DESCRIPTION = 'Découvrez cette œuvre sur Encre & Plume.';
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
   const { data: work, status } = await getWorkSeo(slug);
-  notFoundOn404(status);
+  notFoundOn404(status); // AD-4: a revoked item still opens for its creators and the staff, see ./not-found.tsx
   const path = `/oeuvre/${slug}`;
   // 403 = DR-10's 18+/private gate. The page still renders the gate; it must not be indexed (D-2).
   if (!work) return buildMetadata({ title: 'Œuvre', description: DEFAULT_DESCRIPTION, path, noindex: status === 403 });
@@ -43,7 +43,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function OeuvrePage({ params }: Props) {
   const { slug } = await params;
   const { data: work, status } = await getWorkSeo(slug);
-  notFoundOn404(status);
+  notFoundOn404(status); // AD-4: a revoked item still opens for its creators and the staff, see ./not-found.tsx
 
   return (
     <>

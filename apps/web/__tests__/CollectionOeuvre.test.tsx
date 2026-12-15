@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import type { AccountSummary, WorkDetail } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -25,6 +26,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     unlikeReaction: vi.fn(),
     saveReaction: vi.fn(),
     unsaveReaction: vi.fn(),
+    createReport: vi.fn().mockResolvedValue({ reportId: 'r1', status: 'queued' }),
   };
 });
 
@@ -148,12 +150,31 @@ describe('CollectionOeuvre (DR-12 V3)', () => {
     const user = userEvent.setup();
     render(<CollectionOeuvre work={makeWork()} account={null} />);
     await user.click(screen.getByRole('button', { name: "J'aime" }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('renders the ShareReportBox ("Partager" / "Signaler") in the sidebar', () => {
     render(<CollectionOeuvre work={makeWork()} account={null} />);
     expect(screen.getByRole('button', { name: /Partager/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Signaler/ })).toBeInTheDocument();
+  });
+
+  it('PUB-6: the sidebar « Signaler » opens the report modal on the work', async () => {
+    const user = userEvent.setup();
+    render(<CollectionOeuvre work={makeWork()} account={{ ...owner, id: 'acc-reader' }} />);
+    await user.click(screen.getByRole('button', { name: 'Signaler' }));
+    await user.click(await screen.findByRole('radio', { name: 'Contenu sensible' }));
+    await user.click(screen.getByRole('button', { name: 'Envoyer le signalement' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledWith({ targetType: 'work', targetId: 'w-carnet', reason: 'contenu_sensible' }));
+    expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
+  });
+
+  // AD-4: a revoked collection opens read-only for its owner and the staff: no like, save, share or report.
+  it('a revoked collection shows the notice and disables like and save, without the share box', () => {
+    render(<CollectionOeuvre work={makeWork({ moderation: { motif: 'Plagiat', at: null } })} account={owner} />);
+    expect(screen.getByRole('status', { name: 'Œuvre révoquée' })).toHaveTextContent('Motif : Plagiat');
+    expect(screen.getByRole('button', { name: "J'aime" })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ajouter à ma liste' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: /Signaler/ })).not.toBeInTheDocument();
   });
 });

@@ -1,7 +1,10 @@
+import { rightsAllowWhere } from '../projects/rights';
 import { HomeService } from './home.service';
+import { RELEASABLE_WORK, ReleasesService } from '../releases/releases.service';
 import { WORK_META_INCLUDE } from '../works/work-meta';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'work-1',
@@ -39,7 +42,18 @@ describe('HomeService', () => {
     };
     // Cache miss on every read so tests exercise the Prisma path deterministically.
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
-    service = new HomeService(prisma as unknown as PrismaService, redis as unknown as RedisService);
+    service = new HomeService(prisma as unknown as PrismaService, redis as unknown as RedisService, new ReleasesService(prisma as unknown as PrismaService));
+  });
+
+  describe('CS-11: promotion is a clause the group grants', () => {
+    it('a work whose group withdrew « Extraits pour la promotion » is never featured, nor in the week trending strip or the home « Classement » slot', async () => {
+      prisma.work.findMany.mockResolvedValue([]);
+      await service.getFeatured();
+      await service.getTrendingThisWeek();
+      await service.getRankingAllTime();
+      expect(prisma.work.findMany).toHaveBeenCalledTimes(3);
+      for (const [args] of prisma.work.findMany.mock.calls) expect(args.where).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+    });
   });
 
   describe('getFeatured', () => {
@@ -49,7 +63,7 @@ describe('HomeService', () => {
       const result = await service.getFeatured();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { featuredRank: { not: null } },
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -76,6 +90,7 @@ describe('HomeService', () => {
       const result = await service.getTrendingThisWeek();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });
@@ -109,6 +124,7 @@ describe('HomeService', () => {
       const result = await service.getRankingAllTime();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: 8,
         include: WORK_META_INCLUDE,
@@ -135,7 +151,7 @@ describe('HomeService', () => {
       const result = await service.getScheduledReleases();
 
       expect(prisma.chapter.findMany).toHaveBeenCalledWith({
-        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) } },
+        where: { status: 'scheduled', publishAt: { gt: expect.any(Date) }, work: RELEASABLE_WORK },
         orderBy: { publishAt: 'asc' },
         take: 4,
         include: { work: true },

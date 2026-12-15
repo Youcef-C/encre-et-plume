@@ -102,7 +102,7 @@ test.describe('CS-20 — scenario handoff pin', () => {
     await expect(stageButton(page, 'Nemu')).toHaveAttribute('aria-current', 'step', { timeout: 10_000 });
     await expect(page.getByRole('alertdialog')).toHaveCount(0);
     await expect(page.getByText(MARKER)).toHaveCount(0);
-    await expect(page.getByText(/· figé$/)).toHaveCount(0);
+    await expect(page.getByText(/^v\d+ figé$/)).toHaveCount(0);
   });
 
   test('CS20-E2: an unsaved scenario offers « Créer une version »; « Passer sans version » still moves and pins the head', async ({ page }) => {
@@ -139,7 +139,7 @@ test.describe('CS-20 — scenario handoff pin', () => {
 
     // The pin is at head → the cases panel states it, and no marker anywhere.
     await page.reload();
-    await expect(page.getByText('v1 · figé')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('v1 figé')).toBeVisible({ timeout: 10_000 });
     await expect(page.getByText(MARKER)).toHaveCount(0);
   });
 
@@ -154,7 +154,7 @@ test.describe('CS-20 — scenario handoff pin', () => {
 
     await page.goto(`/projet/${slug}/revision/${p1}`);
     const left = page.getByRole('complementary', { name: 'Scénario de la planche' });
-    await expect(left.getByText('v1 · figé')).toBeVisible({ timeout: 10_000 });
+    await expect(left.getByText('v1 figé')).toBeVisible({ timeout: 10_000 });
     await expect(left.getByText(MARKER)).toBeVisible();
     await expect(left.getByText('v1 → v2')).toBeVisible();
   });
@@ -171,8 +171,12 @@ test.describe('CS-20 — scenario handoff pin', () => {
       const left = page.getByRole('complementary', { name: 'Scénario de la planche' });
       await expect(left.getByText(MARKER)).toBeVisible({ timeout: 10_000 });
       expect(await noHorizontalOverflow(page)).toBe(true);
-      // The marker WRAPS inside the panel; it never widens it.
-      expect(await left.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      // The marker WRAPS inside the panel; it never widens it. (Measured on the marker itself: since the
+      // Studio rework the panel's resize handle straddles its edge on purpose, so the panel's own scrollWidth
+      // is a few px wider at 1280.)
+      const panelBox = (await left.boundingBox())!;
+      const markerBox = (await left.getByRole('button', { name: /a changé depuis la passation/ }).boundingBox())!;
+      expect(markerBox.x + markerBox.width).toBeLessThanOrEqual(panelBox.x + panelBox.width + 1);
       await page.screenshot({ path: `e2e/screenshots/cs20-handoff-${name}.png`, fullPage: true });
     }
   });
@@ -194,6 +198,6 @@ test.describe('CS-20 — scenario handoff pin', () => {
     // Persisted, not just optimistic: the pin moved to v2.
     await page.reload();
     await expect(page.getByText(MARKER)).toHaveCount(0);
-    await expect(page.getByText('v2 · figé')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('v2 figé')).toBeVisible({ timeout: 10_000 });
   });
 });

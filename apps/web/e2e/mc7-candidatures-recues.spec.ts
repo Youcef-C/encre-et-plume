@@ -117,7 +117,7 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
     // Léa B. — pending, has a message, image sample, dot avatar, red role chip, « ● En attente »
     // badge, the name as the profile link (pending cards draw no « Voir le profil »), named actions.
     const lea = rowByApplicant(page, 'Léa B.');
-    await expect(lea.getByText(/Scénariste/)).toBeVisible();
+    await expect(lea.getByText('Scénario', { exact: true })).toBeVisible();
     await expect(lea.getByText('● En attente')).toBeVisible();
     await expect(lea.getByText(/Vos ambiances nocturnes/)).toBeVisible();
     // exact:true — Playwright's default name match is substring, and the sample link's own
@@ -539,8 +539,8 @@ test.describe('MC-7 "Mes appels à projets" — signed in as the call owner (mc7
     await expect(detail).toBeVisible();
     // Redesign P5: the header row carries the call title (ink); labels are 10px tracked --muted.
     await expect(detail.getByRole('heading', { name: 'Polar nocturne', level: 2 })).toHaveCSS('color', 'rgb(22, 19, 15)');
-    await expect(detail.getByText('Le projet', { exact: true })).toHaveCSS('color', 'rgb(95, 95, 91)');
-    await expect(detail.getByText('Postes', { exact: true })).toHaveCSS('color', 'rgb(95, 95, 91)');
+    await expect(detail.getByText('Le projet', { exact: true })).toHaveCSS('color', 'rgb(85, 85, 81)');
+    await expect(detail.getByText('Postes', { exact: true })).toHaveCSS('color', 'rgb(85, 85, 81)');
   });
 });
 

@@ -95,7 +95,7 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
     await expect(page.getByRole('heading', { level: 1, name: collectionTitle })).toBeVisible({ timeout: 10_000 });
     // "Collection" also appears in the DÉTAILS sidebar ("Type: Collection") — .first() is the badge.
     await expect(page.getByText('Collection', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('1 illustration collection')).toBeVisible();
+    await expect(page.getByText('Collection de 1 illustration')).toBeVisible();
     await expect(page.getByRole('link', { name: illustrationTitle })).toBeVisible();
 
     const manageLink = page.getByRole('link', { name: 'Gérer la collection' });
@@ -164,7 +164,7 @@ test.describe('DR-12 E1-E5 — assign at publish, collection page, manage view, 
     // P8 redesign: the collection shows in the works list, the « Collections » row and the aside
     // « Œuvres » card — scope to the list row. exact:true — a non-exact match also catches
     // "Carnet d'encre · planche 12" (the standalone illustration, lowercase "encre").
-    const row = page.locator('li').filter({ hasText: 'Collection · 3 illustrations' });
+    const row = page.locator('li').filter({ hasText: 'Collection 3 illustrations' });
     await expect(row.getByText("Carnet d'Encre", { exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(row.getByRole('link', { name: "Ouvrir Carnet d'Encre" })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Collections', level: 2 })).toBeVisible();
@@ -302,7 +302,7 @@ test.describe('DR-12 E6-E9 — Galerie browse/search, hashtags, cover-as-member'
     await page.locator('input[type="file"]').first().setInputFiles(IMAGE_FIXTURE);
 
     await expect(page.getByText('2 illustrations collection')).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText(/Couverture ·/)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/Couverture :/)).toBeVisible({ timeout: 10_000 });
 
     // Drop box and side preview form one consistent frame (FE-10/FE-15: same fixed frame height).
     const boxBounds = await dropBox.boundingBox();

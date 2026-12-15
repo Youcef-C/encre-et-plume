@@ -323,7 +323,7 @@ test.describe('MC-12 — authz backstop', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 test.describe('MC-12 — responsive', () => {
-  test('MC12-E7: members panel at 375/768/1280px — no horizontal overflow, tap targets ≥44px', async ({ page }) => {
+  test('MC12-E7: members panel at 375/768/1280px — no horizontal overflow, tap targets ≥44px on narrow screens', async ({ page }) => {
     await login(page, ACCOUNTS.MC12_A.email, /menu de e2e mc12_a/i);
     const groupName = `Groupe MC12 responsive ${Date.now()}`;
 
@@ -349,9 +349,11 @@ test.describe('MC-12 — responsive', () => {
       const noOverflow = await page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
       expect(noOverflow).toBe(true);
       const kickBox = await panel(page).getByRole('button', { name: 'Retirer E2E MC12_B du groupe' }).boundingBox();
-      expect(kickBox && kickBox.height).toBeGreaterThanOrEqual(30); // compact row action, still comfortably tappable
+      // messaging.css `.msg-tap`: the drawn dense size with a fine pointer, ≥44px on touch / narrow screens.
+      // Desktop keeps WCAG 2.2's 24px minimum target.
+      expect(kickBox && kickBox.height).toBeGreaterThanOrEqual(width <= 480 ? 44 : 24);
       const leaveBox = await panel(page).getByRole('button', { name: 'Quitter le groupe' }).boundingBox();
-      expect(leaveBox && leaveBox.height).toBeGreaterThanOrEqual(44);
+      expect(leaveBox && leaveBox.height).toBeGreaterThanOrEqual(width <= 480 ? 44 : 24);
       await page.screenshot({ path: `test-results/mc12-members-panel-${label}.png`, fullPage: true });
     }
 

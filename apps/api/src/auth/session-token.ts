@@ -43,6 +43,9 @@ export async function verifySessionToken(
     if (denied) return null;
   }
 
+  // AD-6: a banned account has no session, whatever the token's age (set/cleared by the ban, strict read).
+  if ((await redis.getOrThrow(`banned:${payload.sub}`)) !== null) return null;
+
   // F-12: reject JWTs issued before the last password reset. ms precision via `ims`; legacy tokens
   // fall back to iat*1000 (<= boundary counts as pre-reset — keeps the same-second hole closed).
   const epochStr = await redis.getOrThrow(`session-epoch-ms:${payload.sub}`);

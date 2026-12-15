@@ -31,8 +31,26 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   connection_accepted: 'autres',
   // MC-12: kicked from a group — informational, not an actionable request.
   group_removed: 'autres',
+  review: 'autres',
   // CS-2: @name mention in a card comment — informational.
   mention: 'autres',
+  // MR-1: a new supporter — informational.
+  support: 'autres',
+  contest: 'autres', // PUB-7
+  editor_verification: 'autres', // AD-3
+  // PE-4: informational here (the 'demandes' badge counts call applicants and connection requests).
+  contract: 'autres',
+  contract_reply: 'autres',
+  moderation: 'autres', // AD-4: your work or illustration was revoked or restored
+  donation: 'autres', // MR-3: a one-off donation, informational like a new supporter
+  contest_jury: 'autres', // AD-9: appointed to a jury
+  article_review: 'autres', // AD-8: approval or refusal of a contest article
+  contest_review: 'autres', // AD-9: approval or refusal of an editor's contest
+  sanction: 'autres', // AD-13
+  payout: 'autres', // MR-6: a refused bank transfer, about the person's own money
+  report_outcome: 'autres', // AD-2: the reporter's own notice ('report' is the staff queue badge)
+  message_removed: 'autres', // MC-10 × AD-5: the sender of a message the staff removed
+  payment: 'autres', // MR-7: a refund of one of the person's payments
 };
 
 /**

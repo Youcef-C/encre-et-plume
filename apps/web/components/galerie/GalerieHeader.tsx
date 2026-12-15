@@ -4,7 +4,7 @@
 // "＋ Publier une illustration" CTA on the right. The count stays "N illustrations · N artistes"
 // (the API's GallerySummary has no collection count — the redesign's "· 96 collections" is not
 // available). CS-1: the CTA deep-links into the "Nouveau projet" wizard's Illustration branch
-// (/creer?type=illustration); anonymous -> /connexion?next=… (auth gate).
+// (/creer?type=illustration); anonymous -> /connexion?redirect=… (auth gate).
 import Link from 'next/link';
 import type { GallerySummary } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
@@ -13,8 +13,9 @@ import Parts from '../Parts';
 const CREATE_ILLUSTRATION_ROUTE = '/creer?type=illustration';
 
 export default function GalerieHeader({ summary }: { summary: GallerySummary }) {
-  const { account } = useSession();
-  const ctaHref = account ? CREATE_ILLUSTRATION_ROUTE : `/connexion?next=${encodeURIComponent(CREATE_ILLUSTRATION_ROUTE)}`;
+  const { account, loading } = useSession();
+  // While the session loads the signed-in target is shown: /creer redirects a visitor itself once resolved.
+  const ctaHref = account || loading ? CREATE_ILLUSTRATION_ROUTE : `/connexion?redirect=${encodeURIComponent(CREATE_ILLUSTRATION_ROUTE)}`;
 
   return (
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 14, flexWrap: 'wrap' }}>

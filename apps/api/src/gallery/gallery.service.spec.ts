@@ -6,6 +6,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { CollectionsService } from '../collections/collections.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const ILLUSTRATION_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'i1',
@@ -25,6 +26,7 @@ const ILLUSTRATION_ROW = (overrides: Partial<Record<string, unknown>> = {}) => (
   likeCount: 12400,
   weeklyLikeDelta: 900,
   publishedAt: new Date('2026-06-01'),
+  moderationStatus: 'visible',
   createdAt: new Date('2026-06-01'),
   ...overrides,
 });
@@ -37,6 +39,7 @@ describe('GalleryService', () => {
     illustration: { findMany: jest.Mock; count: jest.Mock; findFirst: jest.Mock; findUnique: jest.Mock; create: jest.Mock; update: jest.Mock; delete: jest.Mock };
     illustrationCollection: { findMany: jest.Mock };
     account: { findUnique: jest.Mock };
+    moderationAction: { findMany: jest.Mock };
   };
   let redis: { get: jest.Mock; set: jest.Mock; del: jest.Mock; delByPattern: jest.Mock };
   let collections: { assertCreator: jest.Mock; assertOwnsCollections: jest.Mock; appendMembership: jest.Mock; resolveContestId: jest.Mock };
@@ -55,6 +58,7 @@ describe('GalleryService', () => {
       },
       illustrationCollection: { findMany: jest.fn().mockResolvedValue([]) },
       account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Yuki Moreau' }) },
+      moderationAction: { findMany: jest.fn().mockResolvedValue([]) },
     };
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined), delByPattern: jest.fn().mockResolvedValue(undefined) };
     collections = {
@@ -252,7 +256,7 @@ describe('GalleryService', () => {
 
     expect(summary).toEqual({ illustrationCount: 14, artistCount: 2 });
     expect(prisma.illustration.findMany.mock.calls[0][0]).toEqual(
-      expect.objectContaining({ where: { publishedAt: { not: null } }, distinct: ['artistName'] }),
+      expect.objectContaining({ where: { ...PUBLIC_CONTENT }, distinct: ['artistName'] }),
     );
   });
 
@@ -265,7 +269,7 @@ describe('GalleryService', () => {
     const result = await service.getTrending();
 
     const args = prisma.illustration.findMany.mock.calls[0][0];
-    expect(args.where).toEqual({ publishedAt: { not: null } });
+    expect(args.where).toEqual({ ...PUBLIC_CONTENT });
     expect(args.orderBy).toEqual([{ weeklyLikeDelta: 'desc' }, { id: 'asc' }]);
     expect(args.take).toBe(2);
     expect(result.map((c) => c.rank)).toEqual([1, 2]);
@@ -293,6 +297,33 @@ describe('GalleryService', () => {
     prisma.illustration.findFirst.mockResolvedValue(null);
 
     await expect(service.getPreview('nope')).rejects.toThrow(NotFoundException);
+  });
+
+  describe('getIllustration: AD-4 revoked illustration', () => {
+    const at = new Date('2026-12-10T10:00:00Z');
+    beforeEach(() => {
+      prisma.illustration.findFirst.mockResolvedValue(ILLUSTRATION_ROW({ artistId: 'acc1', moderationStatus: 'hidden' }));
+      prisma.moderationAction.findMany.mockResolvedValue([{ targetId: 'i1', note: 'Plagiat', createdAt: at }]);
+    });
+
+    it('is a 404 (null) for the public and for another reader', async () => {
+      expect(await service.getIllustration('i1')).toBeNull();
+      prisma.account.findUnique.mockResolvedValue({ role: 'utilisateur' });
+      expect(await service.getIllustration('i1', 'someone')).toBeNull();
+    });
+
+    it('reaches its artist and the staff, with the notice', async () => {
+      prisma.account.findUnique.mockResolvedValue({ role: 'utilisateur' });
+      expect((await service.getIllustration('i1', 'acc1'))?.moderation).toEqual({ motif: 'Plagiat', at: at.toISOString() });
+      prisma.account.findUnique.mockResolvedValue({ role: 'maintainer' });
+      expect((await service.getIllustration('i1', 'staff'))?.moderation).toEqual({ motif: 'Plagiat', at: at.toISOString() });
+    });
+
+    it('a visible illustration carries no notice, and only public collections show as chips', async () => {
+      prisma.illustration.findFirst.mockResolvedValue(ILLUSTRATION_ROW());
+      expect((await service.getIllustration('i1'))?.moderation).toBeNull();
+      expect(prisma.illustration.findFirst.mock.calls.at(-1)[0].include.collections.where).toEqual({ work: PUBLIC_CONTENT });
+    });
   });
 
   describe('getIllustration (DR-6 detail)', () => {
@@ -461,11 +492,11 @@ describe('GalleryService', () => {
       const result = await service.getMoreByArtist('i1');
 
       expect(prisma.illustration.findFirst.mock.calls[0][0]).toEqual({
-        where: { id: 'i1', publishedAt: { not: null } },
+        where: { id: 'i1', ...PUBLIC_CONTENT },
         select: { artistName: true },
       });
       const args = prisma.illustration.findMany.mock.calls[0][0];
-      expect(args.where).toEqual({ artistName: 'Yuki Moreau', publishedAt: { not: null }, id: { not: 'i1' } });
+      expect(args.where).toEqual({ artistName: 'Yuki Moreau', ...PUBLIC_CONTENT, id: { not: 'i1' } });
       expect(args.orderBy).toEqual([{ likeCount: 'desc' }, { id: 'asc' }]);
       expect(args.take).toBe(4); // CS-13/DR-6: "Plus de cet·te artiste" caps at 4
       expect(result.map((c) => c.id)).toEqual(['i2', 'i3']);

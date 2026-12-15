@@ -489,3 +489,12 @@ a.ep-ed-switch-item:hover { color: var(--ink); background: var(--paper); }
   pointer-events: none;
   z-index: -1;
 }
+
+/* CS-17 zoom: the controls sit in the document bar; the canvas scrolls sideways inside itself. */
+.ep-ed-zoom { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; }
+.ep-ed-zoom .ep-btn-compact { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 769px) {
+  .ep-ed-zoom .ep-btn-compact { min-width: 32px; min-height: 32px; }
+}
+.ep-ed-zoom-level { min-width: 56px; font-variant-numeric: tabular-nums; }
+.ep-ed-canvas { overflow-x: auto; align-items: safe center; }

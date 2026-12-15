@@ -7,10 +7,17 @@ vi.mock('../lib/api', () => ({
   getAssetVersions: vi.fn(),
   addAssetVersion: vi.fn(),
   setAssetActiveVersion: vi.fn(),
+  deleteAssetVersion: vi.fn(),
+  integrateAssetVersion: vi.fn(),
+  rejectAssetVersion: vi.fn(),
+  getReview: vi.fn(),
+  getChapterScenarioVersion: vi.fn(),
   requestUpload: vi.fn(),
   finalizeMedia: vi.fn(),
   getMedia: vi.fn(),
 }));
+
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: { id: 'u1' } }) }));
 
 import * as api from '../lib/api';
 import AssetVersionsModal from '../components/projet/AssetVersionsModal';
@@ -38,6 +45,7 @@ const versions: AssetVersionItem[] = [
     createdAt: '2026-07-13T10:00:00.000Z',
     thumbnailUrl: null,
     active: true,
+    status: 'integree',
   },
   {
     version: 1,
@@ -49,6 +57,7 @@ const versions: AssetVersionItem[] = [
     createdAt: '2026-07-12T09:00:00.000Z',
     thumbnailUrl: null,
     active: false,
+    status: 'integree',
   },
 ];
 
@@ -128,7 +137,7 @@ describe('AssetVersionsModal', () => {
   });
 
   it('marks the active version and offers "Rendre active" only on the others', async () => {
-    render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+    render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
     await screen.findByText('v2');
     // v2 is active → badge, no switch button; v1 is not → switch button, no badge.
     expect(screen.getByText('Version active')).toBeInTheDocument();
@@ -140,7 +149,7 @@ describe('AssetVersionsModal', () => {
     const updated: AssetItem = { ...asset, currentVersion: 1 };
     vi.mocked(api.setAssetActiveVersion).mockResolvedValue(updated);
     const onUpdated = vi.fn();
-    render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={onUpdated} />);
+    render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={onUpdated} />);
     await screen.findByText('v2');
 
     await userEvent.click(screen.getByRole('button', { name: /Rendre active la version 1/ }));
@@ -161,7 +170,7 @@ describe('AssetVersionsModal', () => {
     ];
     vi.mocked(api.getAssetVersions).mockResolvedValueOnce(versions).mockResolvedValue(flipped);
     const onClose = vi.fn();
-    render(<AssetVersionsModal slug="s1" asset={asset} onClose={onClose} onUpdated={vi.fn()} />);
+    render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={onClose} onUpdated={vi.fn()} />);
     await screen.findByText('v2');
 
     await userEvent.click(screen.getByRole('button', { name: /Rendre active la version 1/ }));
@@ -192,5 +201,188 @@ describe('AssetVersionsModal', () => {
     await screen.findByText('v2');
     await userEvent.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalled();
+  });
+
+  describe('CS-18 compare + delete a version', () => {
+    const scenario: AssetItem = { ...asset, type: 'scenario', filename: 'scenario.html', linkedPages: [{ id: 'p1', title: 'Ch. 1' }] };
+
+    it('"Comparer" opens the diff between a version and its previous one', async () => {
+      vi.mocked(api.getReview).mockImplementation((_p, o) =>
+        Promise.resolve({ selected: { fromHtml: `<p>Avant ${o?.from}</p>`, toHtml: `<p>Après ${o?.to}</p>` } } as never),
+      );
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Comparer la version 2 avec la précédente' }));
+      await waitFor(() => expect(api.getReview).toHaveBeenCalledWith('p1', { file: 'a1', from: 1, to: 2 }));
+      expect(await screen.findByText('Comparer les versions')).toBeInTheDocument();
+    });
+
+    it('the oldest version has no previous one to compare with', async () => {
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Comparer la version 1/ })).not.toBeInTheDocument();
+    });
+
+    it('a single version disables compare with a hint', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue([versions[1]!]);
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v1');
+      expect(screen.getByText('Une seule version : rien à comparer.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Comparer/ })).not.toBeInTheDocument();
+    });
+
+    it('non-scenario files offer no compare', async () => {
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Comparer/ })).not.toBeInTheDocument();
+    });
+
+    it('the author deletes a version after confirming, and the list reloads', async () => {
+      const updated: AssetItem = { ...asset, currentVersion: 1 };
+      vi.mocked(api.deleteAssetVersion).mockResolvedValue(updated);
+      const onUpdated = vi.fn();
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={onUpdated} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer la version 1' }));
+      expect(api.deleteAssetVersion).not.toHaveBeenCalled();
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+      await waitFor(() => expect(api.deleteAssetVersion).toHaveBeenCalledWith('a1', 1));
+      expect(onUpdated).toHaveBeenCalledWith(updated);
+    });
+
+    it('no trash for a member who is neither the author nor a leader, nor on the only version', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue(versions.map((v) => ({ ...v, authorId: 'someone-else' })));
+      const { unmount } = render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: /Supprimer la version/ })).not.toBeInTheDocument();
+      unmount();
+      render(<AssetVersionsModal slug="s1" asset={asset} canManage canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      expect(await screen.findAllByRole('button', { name: /Supprimer la version/ })).toHaveLength(2);
+    });
+
+    // CS-19 review: deleting the ACTIVE version moves the head, a merge: « Fusion » only.
+    it('an author without « Fusion » can delete an older version of theirs, not the active one', async () => {
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      expect(screen.queryByRole('button', { name: 'Supprimer la version 2' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Supprimer la version 1' })).toBeInTheDocument();
+    });
+
+    it('a delete error is shown and the row stays', async () => {
+      vi.mocked(api.deleteAssetVersion).mockRejectedValue(new Error('Impossible de supprimer la seule version du fichier.'));
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v2');
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer la version 2' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Supprimer' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('seule version');
+      expect(screen.getByText('v2')).toBeInTheDocument();
+    });
+  });
+  describe('CS-19 Fusion des versions', () => {
+    const proposal: AssetVersionItem = {
+      version: 3, mediaId: 'm3', size: 10, note: 'Bulle recoupée', authorId: 'u2', authorName: 'Inès', createdAt: '2026-07-14T10:00:00.000Z',
+      thumbnailUrl: null, active: false, status: 'proposee',
+    };
+    const chain = [proposal, ...versions];
+    beforeEach(() => vi.mocked(api.getAssetVersions).mockResolvedValue(chain));
+
+    it('a proposal shows its state as text, the proposer, and Intégrer / Rejeter for a « Fusion » holder only', async () => {
+      const { unmount } = render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v3');
+      expect(screen.getByText('En attente de fusion')).toBeInTheDocument();
+      expect(screen.getByText('Bulle recoupée')).toBeInTheDocument();
+      expect(screen.getByText('Inès')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Intégrer la version 3' })).toHaveClass('ep-btn-success');
+      expect(screen.getByRole('button', { name: 'Rejeter la version 3' })).toHaveClass('ep-btn-danger-outline');
+      // The head is only ever an integrated version: no « Rendre active » and no CS-18 trash on a proposal.
+      expect(screen.queryByRole('button', { name: 'Rendre active la version 3' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Supprimer la version 3' })).not.toBeInTheDocument();
+      unmount();
+
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v3');
+      expect(screen.getByText('En attente de fusion')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Intégrer/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Rejeter/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Rendre active/ })).not.toBeInTheDocument(); // repointing is a merge too
+    });
+
+    // CS-19 review: the head never moves backwards — an older proposal can only be rejected.
+    it('a proposal older than the active version offers Rejeter but no Intégrer', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue([
+        { ...versions[0]!, version: 3, active: true },
+        { ...proposal, version: 2 },
+        versions[1]!,
+      ]);
+      render(<AssetVersionsModal slug="s1" asset={{ ...asset, currentVersion: 3 }} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v3');
+      expect(screen.queryByRole('button', { name: 'Intégrer la version 2' })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Rejeter la version 2' })).toBeInTheDocument();
+    });
+
+    it('the proposer without « Fusion » can withdraw their own proposal', async () => {
+      vi.mocked(api.getAssetVersions).mockResolvedValue([{ ...proposal, authorId: 'u1' }, ...chain.slice(1)]);
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Retirer la version 3' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Retirer' }));
+      await waitFor(() => expect(api.rejectAssetVersion).toHaveBeenCalledWith('a1', 3));
+    });
+
+    it('Intégrer integrates, bubbles the new head and reloads the list', async () => {
+      const updated: AssetItem = { ...asset, currentVersion: 3 };
+      vi.mocked(api.integrateAssetVersion).mockResolvedValue(updated);
+      const onUpdated = vi.fn();
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={onUpdated} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Intégrer la version 3' }));
+      await waitFor(() => expect(api.integrateAssetVersion).toHaveBeenCalledWith('a1', 3));
+      expect(onUpdated).toHaveBeenCalledWith(updated);
+      expect(api.getAssetVersions).toHaveBeenCalledTimes(2);
+    });
+
+    it('Rejeter is two-step, then the row goes', async () => {
+      vi.mocked(api.rejectAssetVersion).mockResolvedValue(asset);
+      vi.mocked(api.getAssetVersions).mockResolvedValueOnce(chain).mockResolvedValue(chain.slice(1));
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Rejeter la version 3' }));
+      expect(api.rejectAssetVersion).not.toHaveBeenCalled();
+      expect(screen.getByRole('alertdialog')).toHaveTextContent('Inès');
+      await userEvent.click(screen.getByRole('button', { name: 'Rejeter' }));
+      await waitFor(() => expect(api.rejectAssetVersion).toHaveBeenCalledWith('a1', 3));
+      await waitFor(() => expect(screen.queryByText('v3')).not.toBeInTheDocument());
+    });
+
+    it('someone else got there first (409): the list refetches, no error is shown', async () => {
+      vi.mocked(api.rejectAssetVersion).mockRejectedValue({ statusCode: 409, message: 'Cette version vient d’être intégrée ou retirée.' });
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Rejeter la version 3' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Rejeter' }));
+      await waitFor(() => expect(api.getAssetVersions).toHaveBeenCalledTimes(2));
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    });
+
+    it('an integrate error reverts the row and says so', async () => {
+      vi.mocked(api.integrateAssetVersion).mockRejectedValue({ statusCode: 500, message: 'Erreur serveur' });
+      render(<AssetVersionsModal slug="s1" asset={asset} canMerge onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Intégrer la version 3' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Erreur serveur');
+      expect(screen.getByText('En attente de fusion')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Intégrer la version 3' })).toBeEnabled();
+    });
+
+    it('a version saved without « Fusion » says it waits for validation', async () => {
+      vi.mocked(api.addAssetVersion).mockResolvedValue({ ...asset, proposedVersion: 4 });
+      render(<AssetVersionsModal slug="s1" asset={asset} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await screen.findByText('v3');
+      await userEvent.upload(screen.getByLabelText('Choisir un fichier pour la nouvelle version'), new File(['x'], 'ruelle-nemu.png', { type: 'image/png' }));
+      expect(await screen.findByRole('status')).toHaveTextContent('Version proposée : en attente de validation');
+    });
+
+    it('a proposal compares against the active version (what integrating would change)', async () => {
+      const scenario: AssetItem = { ...asset, type: 'scenario', filename: 'scenario.html', linkedPages: [{ id: 'p1', title: 'Ch. 1' }] };
+      vi.mocked(api.getReview).mockResolvedValue({ selected: { fromHtml: '<p>a</p>', toHtml: '<p>b</p>' } } as never);
+      render(<AssetVersionsModal slug="s1" asset={scenario} onClose={vi.fn()} onUpdated={vi.fn()} />);
+      await userEvent.click(await screen.findByRole('button', { name: 'Comparer la version 3 avec la version active' }));
+      await waitFor(() => expect(api.getReview).toHaveBeenCalledWith('p1', { file: 'a1', from: 2, to: 3 }));
+    });
   });
 });

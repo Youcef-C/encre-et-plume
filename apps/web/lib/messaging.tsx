@@ -359,7 +359,11 @@ export function MessagingProvider({ children }: { children: React.ReactNode }) {
       if (activeIdRef.current !== payload.conversationId) return;
       setActiveMessages((list) =>
         list.map((m) =>
-          m.id === payload.messageId ? { ...m, body: payload.body, editedAt: payload.editedAt } : m,
+          m.id !== payload.messageId
+            ? m
+            : payload.removed // MC-10 × AD-5: the staff removed it, the tombstone replaces the body and the files go
+              ? { ...m, body: payload.body, editedAt: payload.editedAt, attachments: [], share: null, removed: true }
+              : { ...m, body: payload.body, editedAt: payload.editedAt },
         ),
       );
     });
@@ -421,8 +425,11 @@ export function MessagingProvider({ children }: { children: React.ReactNode }) {
       api
         .getMessages(conversationId)
         .then((page) => {
-          // API is newest-first; the thread renders oldest→newest.
-          setActiveMessages([...page.items].reverse());
+          // API is newest-first; the thread renders oldest→newest. Keep what arrived while the page was in
+          // flight (a send, a realtime message): the page may have been read before them.
+          const fetched = [...page.items].reverse();
+          const ids = new Set(fetched.map((m) => m.id));
+          setActiveMessages((cur) => [...fetched, ...cur.filter((m) => !ids.has(m.id))]);
           setNextCursor(page.nextCursor);
           setMessagesState('ready');
         })

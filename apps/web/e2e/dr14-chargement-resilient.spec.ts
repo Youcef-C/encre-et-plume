@@ -127,3 +127,20 @@ test.describe('DR-14 — chargement résilient', () => {
     }
   });
 });
+
+// DR-14 (backlog gap): the work page's chapter list fetches its remaining pages through useFetchState: skeleton rows,
+// never a bare « Chargement… », and a transient failure is retried on its own. Real seeded « lames-de-brume » (12
+// chapters, so page 2 exists); only the client-side page-2 request is mocked.
+test('DR14-CH1: expanding the chapter list keeps a skeleton through a transient failure, then shows every chapter', async ({ page }) => {
+  let calls = 0;
+  await page.route(`${API}/works/lames-de-brume/chapters?page=2`, (route) =>
+    ++calls === 1 ? route.fulfill({ status: 503, json: { statusCode: 503, message: 'Service indisponible' } }) : route.continue(),
+  );
+  await page.goto('/oeuvre/lames-de-brume');
+  await page.getByRole('button', { name: 'Voir les 12 chapitres' }).click();
+  await expect(page.getByRole('status', { name: 'Chargement des chapitres…' })).toBeVisible();
+  await expect(page.getByText('Chargement…', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Ch. 12', { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole('status', { name: 'Chargement des chapitres…' })).toHaveCount(0);
+  expect(calls).toBeGreaterThanOrEqual(2);
+});

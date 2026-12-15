@@ -5,6 +5,7 @@ import type { ProfileCollectionsResponse } from '@encre-et-plume/shared';
 import type { FetchResult } from '../lib/useFetchState';
 import PortfolioGrid from './PortfolioGrid';
 import ProfileWorks from './ProfileWorks';
+import ProfileReviews from './ProfileReviews';
 
 // F-4 / P8 — accessible tablist (arrow keys, Home/End) over the redesign's five profile sections.
 // The F-5 portfolio has no tab of its own in the redesign: it sits in « Illustrations », under the
@@ -78,11 +79,7 @@ export default function ProfileTabs({ slug, bio, works, ownerName, tab, onTabCha
       </div>
     );
   } else {
-    panel = (
-      <div className="pp-card" style={{ gap: 0 }}>
-        <p className="pp-empty">À venir</p>
-      </div>
-    );
+    panel = <ProfileReviews slug={slug} ownerName={ownerName} />;
   }
 
   return (

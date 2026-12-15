@@ -137,7 +137,8 @@ test('FE-4: legal footer present on home page with all required links and copyri
   await expect(page.getByRole('link', { name: /charte de la communauté/i })).toBeVisible();
   await expect(page.getByRole('link', { name: /mentions légales/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /gérer les cookies/i })).toBeVisible();
-  await expect(page.getByText(/© encre & plume/i)).toBeVisible();
+  // Redesign footer (replica rule): the brand line, no « © » prefix.
+  await expect(page.getByRole('contentinfo', { name: 'Informations légales' }).getByText('Encre & Plume', { exact: true })).toBeVisible();
 });
 
 test('FE-4/FE-2: footer CGU link → /cgu renders content and version', async ({ page }) => {

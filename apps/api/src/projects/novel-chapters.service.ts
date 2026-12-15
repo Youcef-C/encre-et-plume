@@ -119,6 +119,7 @@ export class NovelChaptersService {
       await this.scenarios.createChapterScenario(accountId, copy, { ...project, slug: project.slug! }, {
         ydocState: source.scenarioDoc.ydocState,
         contentJson: source.scenarioDoc.contentJson,
+        contributorIds: source.scenarioDoc.contributorIds,
       });
     }
     return { id: copy.id };
@@ -131,8 +132,8 @@ export class NovelChaptersService {
     const chapter = await this.prisma.chapter.findUnique({ where: { id: chapterId }, select: CHAPTER_SELECT });
     const project = chapter
       ? await this.prisma.project.findFirst({
-          where: { workId: chapter.workId },
-          select: { id: true, slug: true, title: true, ownerId: true, kind: true, work: { select: { format: true, creators: GROUP_GATE_CREATORS } } },
+          where: { workId: chapter.workId, deletedAt: null },
+          select: { id: true, slug: true, title: true, ownerId: true, deletedAt: true, kind: true, work: { select: { format: true, creators: GROUP_GATE_CREATORS } } },
         })
       : null;
     if (!chapter || !project || !isMemberOf(project, accountId)) throw new NotFoundException('Chapitre introuvable');
@@ -147,7 +148,7 @@ export class NovelChaptersService {
     return this.prisma.asset.findFirst({
       where: MANUSCRIPT_WHERE(chapterId),
       orderBy: { createdAt: 'asc' },
-      select: { currentVersion: true, scenarioDoc: { select: { contentJson: true, ydocState: true, comments: { select: { version: true } } } } },
+      select: { currentVersion: true, scenarioDoc: { select: { contentJson: true, ydocState: true, contributorIds: true, comments: { select: { version: true } } } } },
     });
   }
 }

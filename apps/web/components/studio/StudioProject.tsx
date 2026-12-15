@@ -10,6 +10,7 @@ import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigat
 import type { ProjectWorkspaceResponse, WorkspaceChapter, WorkspacePage } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
 import { getProjectWorkspace } from '../../lib/api';
+import ExportMenu from './ExportMenu';
 import StudioBar from './StudioBar';
 import { fmt, novelHref, stateOf } from './novel-kit';
 import './studio.css';
@@ -49,7 +50,8 @@ interface StudioProjectCtx {
   /** Replace the workspace locally after an optimistic write. */
   setWorkspace: (w: ProjectWorkspaceResponse) => void;
   chapter: WorkspaceChapter | null;
-  setChapterId: (id: string) => void;
+  /** `number` lets a caller select a chapter it just created, before the reloaded workspace lists it. */
+  setChapterId: (id: string, number?: number) => void;
   /** The current chapter's planches, in reading order. */
   chapterPages: WorkspacePage[];
   /** Put screen-specific controls in the Studio bar after « Tout le tome » (the Atelier's planche and
@@ -131,11 +133,11 @@ export default function StudioProject({ children }: { children: React.ReactNode 
   }, [workspace, chParam]);
 
   const setChapterId = useCallback(
-    (id: string) => {
-      const c = workspace?.chapters.find((x) => x.id === id);
-      if (!c) return;
+    (id: string, number?: number) => {
+      const n = workspace?.chapters.find((x) => x.id === id)?.number ?? number;
+      if (n === undefined) return;
       const qs = new URLSearchParams(search.toString());
-      qs.set('ch', String(c.number));
+      qs.set('ch', String(n));
       router.replace(`${pathname}?${qs.toString()}`, { scroll: false });
     },
     [workspace, search, pathname, router],
@@ -209,6 +211,7 @@ export default function StudioProject({ children }: { children: React.ReactNode 
           tomeActive={novel ? search.get('view') === 'table' : pathname.startsWith(`/projet/${slug}/arrangement`)}
           tome={novel ? { label: 'Tout le manuscrit', href: novelHref(slug, chapter?.number, 'table') } : undefined}
           extra={barExtra}
+          exporter={<ExportMenu variant="bar" />}
         />
         {tab && (
           <nav className="ep-studio-tabs" aria-label="Sections du projet">

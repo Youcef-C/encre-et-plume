@@ -46,6 +46,22 @@ enum NotifType {
   connection_accepted // MC-8: the recipient accepted the connection request
   group_removed // MC-12: the group creator removed you from a group
   mention // CS-2: mentioned via @name in a card comment
+  support // MR-1: someone started supporting your work / profile
+  contest // PUB-7: your contest entry was received
+  review // PUB-3: a new review on your work
+  editor_verification // AD-3: decision on your editor-account verification
+  contract // PE-4: an editor proposed you a contract, or moved a proposal addressed to you
+  contract_reply // PE-4: the talent answered your contract proposal
+  moderation // AD-4: your work or illustration was revoked or restored by the editorial staff
+  donation // MR-3: someone sent you a one-off donation
+  contest_jury // AD-9: you were appointed to a contest's jury (links to its judging view)
+  article_review // AD-8: an admin approved or refused your contest article
+  contest_review // AD-9: the staff approved or refused your contest
+  sanction // AD-13: a sanction or an appeal decision on your account
+  payout // MR-6: the bank refused one of your payouts
+  report_outcome // AD-2: the decision on a report you filed (the decision only, never the sanction)
+  message_removed // MC-10 × AD-5: the editorial staff removed one of your messages (motif + how to contest)
+  payment // MR-7: a refund of one of your payments (decision, or refunded)
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -115,23 +131,32 @@ enum ConsentDocument {
 }
 
 model Account {
-  id                         String                    @id @default(uuid(7)) @db.Uuid
+  fundingGoals               FundingGoal[] // MR-2 (profile scope)
+  id                         String                      @id @default(uuid(7)) @db.Uuid
   displayName                String
-  email                      String                    @unique
+  email                      String                      @unique
   passwordHash               String
-  role                       Role                      @default(utilisateur)
-  verified                   Boolean                   @default(false) // ponytail: flat flag; AD-3 sets it, no separate Editor table
-  profileSlug                String                    @unique
+  role                       Role                        @default(utilisateur)
+  verified                   Boolean                     @default(false) // ponytail: flat flag; AD-3 sets it, no separate Editor table
+  profileSlug                String                      @unique
   avatar                     String?
-  preferences                Json                      @default("{\"theme\":\"system\"}") // F-6: extensible JSON; promote to sub-model if preferences multiply
-  createdAt                  DateTime                  @default(now())
+  preferences                Json                        @default("{\"theme\":\"system\"}") // F-6: extensible JSON; promote to sub-model if preferences multiply
+  createdAt                  DateTime                    @default(now())
   emailVerifiedAt            DateTime? // F-11: null = unverified; set on confirmation
-  birthdate                  DateTime?                 @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
+  birthdate                  DateTime?                   @db.Date // DR-10: RGPD PII, never public; null = not yet declared (prompt on next 18+ access)
   deletedAt                  DateTime? // F-14: null = active; non-null = tombstoned (RGPD erasure)
+  bannedAt                   DateTime? // AD-6: set while a ban sanction is active (the Sanction row holds who/why/when)
+  unsubscribeKey             String?                     @unique // F-16: opaque e-mail unsubscribe key (keyed hash of the id, never the id), looked up by the one-click link
+  sanctions                  Sanction[]                @relation("SanctionUser") // AD-6
+  sanctionsIssued            Sanction[]                @relation("SanctionActor")
+  sanctionsLifted            Sanction[]                @relation("SanctionLifter")
+  appeals                    Appeal[]                  @relation("AppealUser") // AD-13
+  appealsDecided             Appeal[]                  @relation("AppealDecider") // AD-13
+  actionLog                  UserActionLog[]           @relation("ActionLogActor") // AD-10
   onboardedAt                DateTime? // F-17: null = show onboarding wizard; set on completion/skip
   profile                    Profile?
-  notificationsReceived      Notification[]            @relation("NotifRecipient")
-  notificationsSent          Notification[]            @relation("NotifSource")
+  notificationsReceived      Notification[]              @relation("NotifRecipient")
+  notificationsSent          Notification[]              @relation("NotifSource")
   notificationPreferences    NotificationPreference[]
   media                      Media[]
   emailVerificationTokens    EmailVerificationToken[]
@@ -141,39 +166,100 @@ model Account {
   twoFactor                  TwoFactorCredential? // F-18: TOTP credential (optional; 1-to-1)
   emailChangeTokens          EmailChangeToken[] // F-18: pending email-change requests
   workCredits                WorkCreator[] // DR-3: works this account is credited on
+  releaseFollows             ReleaseFollow[] // DR-15
+  workPreferences            WorkPreference[] // DR-3 / DR-4
   favorites                  Favorite[] // DR-4: favorited works (reads only; DR-9 owns the toggle write)
   readingProgress            ReadingProgress[] // DR-4: per-chapter reading position (feeds DR-8)
   illustrations              Illustration[] // DR-5: gallery illustrations credited to this artist
   watchlist                  WatchlistItem[] // DR-8: saved "Ma liste" works (reads + remove only; DR-9 owns the add)
   reactions                  Reaction[] // DR-9: chapter/illustration like+save toggles (works reuse Favorite/WatchlistItem)
+  editorVerificationRequests EditorVerificationRequest[] @relation("EditorVerifRequester") // PE-1
+  editorVerificationsDecided EditorVerificationRequest[] @relation("EditorVerifDecider") // PE-1
+  shortlistEntries           ShortlistEntry[]            @relation("ShortlistEditor") // PE-3
+  vitrinePicks               EditorPick[]                @relation("EditorVitrine") // PE-1: the editor's « Votre vitrine »
+  shortlistedBy              ShortlistEntry[]            @relation("ShortlistTalent") // PE-3
+  contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
+  contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
+  contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
+  contractSignatures         ContractSignature[]         @relation("ContractSigner") // CS-11
+  rightsAgreementsWritten    RightsAgreement[]           @relation("RightsAuthor") // CS-11
+  rightsAgreementsOwned      RightsAgreement[]           @relation("RightsSoleOwner") // CS-11
+  rightsConsents             RightsConsent[] // CS-11
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
-  projects                   Project[]                 @relation("ProjectOwner") // CS-1 seam: projects this account owns
-  invitationsSent            Invitation[]              @relation("InvitationsSent") // MC-3: collab invites sent
-  invitationsReceived        Invitation[]              @relation("InvitationsReceived") // MC-3: collab invites received
+  assignedTickets            SupportTicket[] @relation("TicketAssignee") // AD-14
+  supportTicketEvents        SupportTicketEvent[] // AD-14: what this staff member did on tickets
+  projects                   Project[]                   @relation("ProjectOwner") // CS-1 seam: projects this account owns
+  projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
+  invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
+  invitationsReceived        Invitation[]                @relation("InvitationsReceived") // MC-3: collab invites received
+  invitationDecisions        InvitationDecision[] // MC-3 Mode B: answers to join requests
   applications               Application[] // MC-5: call applications this account submitted
-  connectionsSent            Connection[]              @relation("ConnectionsSent") // MC-8: requests this account initiated
-  connectionsReceived        Connection[]              @relation("ConnectionsReceived") // MC-8: requests addressed to this account
+  connectionsSent            Connection[]                @relation("ConnectionsSent") // MC-8: requests this account initiated
+  following                  Follow[]                    @relation("Following") // PUB-4: creators this account follows
+  followers                  Follow[]                    @relation("Followers") // PUB-4: accounts following this creator
+  articles                   Article[]                   @relation("ArticleAuthor") // PUB-8: news articles authored by this account
+  articlesReviewed           Article[]                   @relation("ArticleReviewer") // AD-8
+  articleEvents              ArticleEvent[] // AD-8
+  contestEntries             ContestEntry[]              @relation("ContestParticipant") // PUB-7
+  contestVotes               ContestVote[]               @relation("ContestVoter") // PUB-7
+  organizedContests          Contest[]                   @relation("ContestOrganizer") // PUB-7 / PE-6
+  contestAudits              ContestEntryAudit[]         @relation("ContestAuditActor")
+  contestReviews             ContestReviewer[]           @relation("ContestReviewerAccount") // AD-9
+  contestReviewersAdded      ContestReviewer[]           @relation("ContestReviewerAddedBy")
+  contestScores              ContestEntryScore[]         @relation("ContestScoreReviewer")
+  connectionsReceived        Connection[]                @relation("ConnectionsReceived") // MC-8: requests addressed to this account
   conversationParticipations ConversationParticipant[] // MC-9: conversations this account is a member of
-  messagesSent               Message[]                 @relation("MessagesSent") // MC-9: messages this account sent
+  messagesSent               Message[]                   @relation("MessagesSent") // MC-9: messages this account sent
   messageLikes               MessageLike[] // MC-15: messages this account liked
-  blocksMade                 UserBlock[]               @relation("BlocksMade") // MC-10: block/mute rows this account created
-  blocksReceived             UserBlock[]               @relation("BlocksReceived") // MC-10: rows where this account is the target
-  pageAssignments            PageAssignee[]            @relation("PageAssignee") // CS-2: kanban cards this account is assigned to
-  pagesCreated               Page[]                    @relation("PageAuthor") // CS-10: kanban cards this account created (delete gate)
-  pageComments               PageComment[]             @relation("PageCommentAuthor") // CS-2: card comments this account authored
-  assetVersions              AssetVersion[]            @relation("AssetVersionAuthor") // CS-3: asset versions this account uploaded
-  scenarioComments           ScenarioComment[]         @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
-  corrections                Correction[]              @relation("CorrectionAuthor") // CS-5: review corrections this account filed
-  correctionsResolved        Correction[]              @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
+  blocksMade                 UserBlock[]                 @relation("BlocksMade") // MC-10: block/mute rows this account created
+  blocksReceived             UserBlock[]                 @relation("BlocksReceived") // MC-10: rows where this account is the target
+  pageAssignments            PageAssignee[]              @relation("PageAssignee") // CS-2: kanban cards this account is assigned to
+  pagesCreated               Page[]                      @relation("PageAuthor") // CS-10: kanban cards this account created (delete gate)
+  pageComments               PageComment[]               @relation("PageCommentAuthor") // CS-2: card comments this account authored
+  assetVersions              AssetVersion[]              @relation("AssetVersionAuthor") // CS-3: asset versions this account uploaded
+  scenarioComments           ScenarioComment[]           @relation("ScenarioCommentAuthor") // CS-4: per-case comments this account authored
+  corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
+  correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
+  correctionReplies          CorrectionReply[]           @relation("CorrectionReplyAuthor") // Studio 1D: replies under a correction
+  chapterDecoupages          ChapterDecoupage[]          @relation("ChapterDecoupageAuthor") // Studio 1B: cuts this account applied
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
-  relayActs                  RelayEvent[]              @relation("RelayActor")
-  relayReceived              RelayEvent[]              @relation("RelayTo")
-  groupEventsActed           GroupEvent[]              @relation("GroupEventActor")
-  groupEventsAbout           GroupEvent[]              @relation("GroupEventSubject")
-  heldChapters               Chapter[]                 @relation("ChapterHolder")
+  relayActs                  RelayEvent[]                @relation("RelayActor")
+  relayReceived              RelayEvent[]                @relation("RelayTo")
+  groupEventsActed           GroupEvent[]                @relation("GroupEventActor")
+  groupEventsAbout           GroupEvent[]                @relation("GroupEventSubject")
+  groupProposalsMade         GroupProposal[]             @relation("GroupProposalProposer") // CS-10
+  groupProposalsAbout        GroupProposal[]             @relation("GroupProposalSubject") // CS-10
+  groupProposalConsents      GroupProposalConsent[] // CS-10
+  roleChangesAbout           RoleChangeAudit[]           @relation("RoleAuditUser") // AD-1
+  roleChangesMade            RoleChangeAudit[]           @relation("RoleAuditActor") // AD-1
+  reportsMade                Report[]                    @relation("ReportsMade") // PUB-6
+  reportsResolved            Report[]                    @relation("ReportsResolved")
+  comments                   Comment[]                   @relation("CommentAuthor") // PUB-2
+  commentsModerated          Comment[]                   @relation("CommentModerator") // PUB-2 / AD-5
+  reviews                    Review[]                    @relation("ReviewAuthor") // PUB-3
+  reviewsModerated           Review[]                    @relation("ReviewModerator") // PUB-3 / AD-5
+  commentHearts              CommentHeart[] // PUB-2
+  reportActions              ReportAction[]              @relation("ReportActionActor")
+  moderationActions          ModerationAction[]          @relation("ModerationActionActor")
+  heldChapters               Chapter[]                   @relation("ChapterHolder")
+  subscriptions              Subscription[] // MR-1: monthly support subscriptions this account pays
+  donations                  Donation[] // MR-3: one-off donations this account sent
+  payouts                    Payout[] // MR-6: what it was paid out (kept on the tombstone: accounting)
+  payoutMethod               PayoutMethod? // MR-6: its bank account at the provider (deleted on erasure)
+  payments                   Payment[] // MR-7: every charge it paid (kept on the tombstone: accounting)
+  refundRequests             RefundRequest[] @relation("RefundRequester") // MR-7: its own requests
+  refundDecisions            RefundRequest[] @relation("RefundDecider") // AD-12: staff decisions (nulled on erasure)
+  refundsIssued              Refund[] // AD-12: refunds a staff member started (nulled on erasure)
+  balanceAdjustments         BalanceAdjustment[] @relation("BalanceAdjusted") // AD-12: corrections of its creator balance
+  balanceAdjustmentsMade     BalanceAdjustment[] @relation("BalanceAdjuster") // AD-12: the admin's
+  payoutFreeze               PayoutFreeze?       @relation("PayoutFrozen") // AD-12: its payouts are frozen while it exists
+  payoutFreezesMade          PayoutFreeze[]      @relation("PayoutFreezer")
+  financeActions             FinanceAudit[] // AD-12: the admin's financial actions (mirrored into UserActionLog)
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
+  @@index([bannedAt]) // AD-6: status filter of the admin user list
+  projectJobs ProjectJob[] // CS-9 / CS-12: the exports and duplicates this account asked for
 }
 
 // ── F-10 Media model ──────────────────────────────────────────────────────────
@@ -193,6 +279,7 @@ model Media {
   visibility  MediaVisibility @default(public)
   createdAt   DateTime        @default(now())
   dataExport  DataExport? // F-14: back-relation (one archive per export)
+  projectJob  ProjectJob? // CS-9 5F: the export file this media holds
 
   @@index([ownerId])
   @@index([status, createdAt])
@@ -305,6 +392,7 @@ model Notification {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([sourceUserId])
   @@index([createdAt]) // F-25: nightly read-notification retention sweep
+  // PUB-1: partial index ("refId") WHERE type = 'release' lives in the migration (Prisma cannot express it)
 }
 
 // ── MC-3: Collaboration invitations + CS-1 project seam ───────────────────────
@@ -313,6 +401,7 @@ enum InvitationStatus {
   pending
   accepted
   declined
+  expired // MC-3 Mode B: a join request past its `expiresAt`
 }
 
 // CS-1 seam: minimal project shell so MC-3's picker + ownership validation work.
@@ -356,22 +445,43 @@ model Project {
   warnings            String[]       @default([]) // « Avertissements de contenu » (CONTENT_WARNINGS subset)
   relayEvents         RelayEvent[]
   groupEvents         GroupEvent[]
+  groupProposals      GroupProposal[] // CS-10
+  // CS-16 « Supprimer le projet »: soft delete. A project with `deletedAt` set is gone from every
+  // active list and every lookup; restorable by a leader until the grace window ends, then the
+  // maintenance sweep hard-deletes the project's OWN data. The Work (credits, earnings) is never purged.
+  deletedAt           DateTime?
+  deletedById         String?        @db.Uuid
+  deletedBy           Account?       @relation("ProjectDeletedBy", fields: [deletedById], references: [id], onDelete: SetNull)
+  jobs                ProjectJob[]   @relation("ProjectJobs") // CS-9 exports / CS-12 duplicates of this project
+  jobResults          ProjectJob[]   @relation("ProjectJobResults") // CS-12: the duplicate job that made this project
 
   @@index([ownerId])
+  @@index([deletedById])
+  @@index([deletedAt]) // the purge sweep's « past the window » scan
+}
+
+// MC-3 Mode B: a `join` request asks to join a project's team. It has no single recipient (`toUserId` null, CHECK in
+// SQL): the whole team is told, and every leader decides (InvitationDecision). Direct rows always name `toUserId`.
+enum InvitationKind {
+  direct
+  join
 }
 
 model Invitation {
-  id          String           @id @default(uuid(7)) @db.Uuid
-  fromUserId  String           @db.Uuid
-  fromUser    Account          @relation("InvitationsSent", fields: [fromUserId], references: [id])
-  toUserId    String           @db.Uuid
-  toUser      Account          @relation("InvitationsReceived", fields: [toUserId], references: [id])
-  projectId   String?          @db.Uuid
-  project     Project?         @relation(fields: [projectId], references: [id])
-  message     String           @default("")
-  status      InvitationStatus @default(pending)
-  createdAt   DateTime         @default(now())
+  id          String               @id @default(uuid(7)) @db.Uuid
+  kind        InvitationKind       @default(direct)
+  fromUserId  String               @db.Uuid
+  fromUser    Account              @relation("InvitationsSent", fields: [fromUserId], references: [id])
+  toUserId    String?              @db.Uuid // null for a `join` request (the team decides, not one person)
+  toUser      Account?             @relation("InvitationsReceived", fields: [toUserId], references: [id], onDelete: Restrict) // as its migration says
+  projectId   String?              @db.Uuid // always set for a `join` request
+  project     Project?             @relation(fields: [projectId], references: [id])
+  message     String               @default("")
+  status      InvitationStatus     @default(pending)
+  createdAt   DateTime             @default(now())
   respondedAt DateTime?
+  expiresAt   DateTime? // `join` only: a pending request past it is closed as expired (10 days, like a proposal)
+  decisions   InvitationDecision[] // `join`: one row per leader who answered
 
   @@index([fromUserId, status])
   @@index([toUserId, status])
@@ -379,6 +489,22 @@ model Invitation {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([projectId])
+  // + partial unique index (migration SQL): one PENDING join request per (fromUserId, projectId).
+}
+
+// MC-3 × CS-10: a leader's answer to a join request. The request is accepted once EVERY current leader (owner,
+// leaders, co-leaders) accepted; any one declining closes it. Append-only.
+model InvitationDecision {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  invitationId String           @db.Uuid
+  invitation   Invitation       @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  accountId    String           @db.Uuid
+  account      Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision     InvitationStatus // accepted | declined (CHECK in SQL)
+  createdAt    DateTime         @default(now())
+
+  @@unique([invitationId, accountId])
+  @@index([accountId])
 }
 
 // ── MC-8: Contacts & connexions ───────────────────────────────────────────────
@@ -405,6 +531,20 @@ model Connection {
   @@unique([requesterId, addresseeId]) // backstop; service enforces one row per unordered pair
   @@index([addresseeId, status])
   @@index([requesterId, status])
+}
+
+// ── PUB-4: Follow a creator ───────────────────────────────────────────────────
+// One-way, unlike Connection (MC-8). The follow graph is the audience for publish notifications.
+model Follow {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  followerId String   @db.Uuid
+  follower   Account  @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  creatorId  String   @db.Uuid
+  creator    Account  @relation("Followers", fields: [creatorId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+
+  @@unique([followerId, creatorId]) // also indexes followerId (prefix)
+  @@index([creatorId, id]) // followers list, newest first (UUIDv7 = time order)
 }
 
 // ── MC-9: Messaging (floating widget) ─────────────────────────────────────────
@@ -473,6 +613,12 @@ model Message {
   replyToDeleted Boolean       @default(false)
   editedAt       DateTime? // MC-15: non-null ⇒ the bubble shows « modifié »
   likes          MessageLike[]
+  shareRef       Json? // PUB-5: { targetType, targetId } of a DM-shared work/illustration/chapter
+  // MC-10 × AD-5: removed by the editorial staff from a report. Never a hard delete: participants read the
+  // tombstone (no body, no file), staff still read the original through AD-11; a restore clears both.
+  removedAt       DateTime?
+  removalReportId String?   @db.Uuid
+  removalReport   Report?   @relation("MessageRemovals", fields: [removalReportId], references: [id], onDelete: SetNull)
 
   @@index([conversationId, createdAt])
   @@index([replyToId])
@@ -480,6 +626,7 @@ model Message {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([senderId])
+  @@index([removalReportId]) // FK
 }
 
 /// MC-15 — one like per person per message: the composite PK makes a double like unrepresentable
@@ -568,8 +715,8 @@ model EmailChangeToken {
 // existing Account+Profile (role via Profile.creatorRoles, see trendingScore above).
 
 model Work {
-  id                 String    @id @default(uuid(7)) @db.Uuid
-  slug               String    @unique
+  id                 String         @id @default(uuid(7)) @db.Uuid
+  slug               String         @unique
   title              String
   coverImage         String? // media URL; null → CSS halftone placeholder on FE
   genre              String // display fr label — "Shōnen" | "Seinen" | "Fantastique" | "Josei" | …
@@ -579,26 +726,34 @@ model Work {
   // from DR-1: kept as the fr display label, reused verbatim by cards.)
   // (the `meta` String column was DROPPED 2026-08-02 — the hero/ranking line is derived from
   //  `creators` + `chapterCount` by shared `workMetaLine()`; see api/src/works/work-meta.ts)
-  likeCount          Int       @default(0) // ponytail: denormalized total; DR-9 owns the increment
-  weeklyLikeDelta    Int       @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
-  priorWeekLikeDelta Int       @default(0) // ponytail: prior-period delta for growth %; same note
+  likeCount          Int            @default(0) // ponytail: denormalized total; DR-9 owns the increment
+  weeklyLikeDelta    Int            @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
+  priorWeekLikeDelta Int            @default(0) // ponytail: prior-period delta for growth %; same note
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
-  createdAt          DateTime  @default(now())
+  // CS-11: licence clauses the group withdrew (RIGHTS_CLAUSES keys), kept in step with RightsAgreement by RightsService.
+  // An opt-out applies as soon as it is written; lifting one waits until every current member accepted. Read through
+  // `rightsAllowWhere` / `rightsAllowSql` (projects/rights.ts), never by hand.
+  rightsOptOuts      String[]       @default([])
+  createdAt          DateTime       @default(now())
   chapters           Chapter[]
+  contestEntries     ContestEntry[] // PUB-7
 
   // ── DR-2: catalog facet columns ──────────────────────────────────────────
-  themes         String[]     @default([]) // CATALOG_THEMES subset (OR-in filter)
-  format         String       @default("Manga") // one of CATALOG_FORMATS
-  language       String       @default("Français") // one of CATALOG_LANGUAGES
-  audienceRating String       @default("Tous publics") // CATALOG_AUDIENCE_RATINGS — DR-10 reads this for 18+ gating
-  complete       Boolean      @default(false) // STATUT: true = "Œuvres complètes"
-  chapterCount   Int          @default(0) // published-chapter counter — kept denormalized ON PURPOSE: Prisma cannot
+  themes           String[]          @default([]) // CATALOG_THEMES subset (OR-in filter)
+  format           String            @default("Manga") // one of CATALOG_FORMATS
+  language         String            @default("Français") // one of CATALOG_LANGUAGES
+  audienceRating   String            @default("Tous publics") // CATALOG_AUDIENCE_RATINGS — DR-10 reads this for 18+ gating
+  complete         Boolean           @default(false) // STATUT: true = "Œuvres complètes"
+  chapterCount     Int               @default(0) // published-chapter counter — kept denormalized ON PURPOSE: Prisma cannot
   // filter or sort on a relation count and DR-2's LONGUEUR facet does exactly
   // that. It has ONE writer, `syncWorkChapterCount()` (works/chapter-count.ts),
   // called from every chapter create/delete; never hand-set it.
-  ratingAvg      Float        @default(0) // ponytail: denormalized; PUB-3 reviews own it
-  publishedAt    DateTime? // null = not in catalog; non-null = published + recency sort key
-  editorPicks    EditorPick[]
+  ratingAvg        Float             @default(0) // ponytail: denormalized; PUB-3 reviews own it
+  publishedAt      DateTime? // null = not in catalog; non-null = published + recency sort key
+  // AD-4: hidden = revoked by the editorial staff, out of every public read (moderation/visibility.ts);
+  // reversible, the row, its credits and its earnings stay. Who, when and the motif live in ModerationAction.
+  moderationStatus ContentVisibility @default(visible)
+  editorPicks      EditorPick[]
 
   // ── DR-3: work page "Œuvre" columns ──────────────────────────────────────
   synopsis       String? // "Synopsis" block body
@@ -615,10 +770,16 @@ model Work {
   // the two may differ until PUB-3 reconciles them).
   creators       WorkCreator[]
   planches       Planche[]
+  groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
+  groupProposals GroupProposal[] // CS-10: split / leadership proposals, keyed on the work like the history
+  rightsAgreements RightsAgreement[] // CS-11: the group's rights base, keyed on the work like the group history
+  contracts      ContractProposal[] // CS-11: publisher contracts that bind this title
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
   // ── DR-4: reader "Lecteur" ────────────────────────────────────────────────
+  releaseFollows  ReleaseFollow[] // DR-15
+  preferences     WorkPreference[] // DR-3 / DR-4
   favoritedBy     Favorite[] // DR-4 reads this list; DR-9 owns the toggle write + favoriteCount increment
   readingProgress ReadingProgress[]
 
@@ -658,6 +819,8 @@ model Chapter {
   // Consequence in the reader: a cover never pairs into a 2-page spread, it stands alone.
   hasCover    Boolean       @default(true)
   publishAt   DateTime      @default(now()) // future + status=scheduled → "Sorties programmées"
+  firstPublishedAt DateTime? // PUB-1: the first go-live, NEVER cleared: a chapter once online is a record (never hard-deleted)
+  onlineAt    DateTime? // PUB-1: the real go-live of the current publication (a rights-held release: when it went out); the 24 h unpublish lock
   createdAt   DateTime      @default(now())
   // DB pass 2026-08-02: `plancheCount` was DROPPED. It had no writer anywhere in apps/api, so it kept
   // whatever the seed put there while planches were added/removed underneath. Both readers now derive
@@ -675,6 +838,10 @@ model Chapter {
   warnings        String[]          @default([]) // chapter-only warnings, ADDED to the work's (never removed)
   tags            String[]          @default([]) // « Étiquettes du chapitre »
   endNote         String? // « Mot de fin », shown after the last planche
+  announcedAt     DateTime? // CS-9: announce CLAIM time (guarded updateMany); a claim older than 10 min without announceDoneAt is stale and retaken
+  announceDoneAt  DateTime? // CS-9: set once the follower fan-out finished
+  rightsHeldAt    DateTime? // CS-11: a due scheduled release held for pending rights consents (group told once); cleared when the agreement completes
+  notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)
   readingVersion  Boolean           @default(false) // « version de lecture »: published with non-validated planches
@@ -687,6 +854,8 @@ model Chapter {
   targetChars     Int               @default(5000)
   assets          Asset[]           @relation("ChapterAssets") // 5A chapter-scoped files
   boardCards      Page[]            @relation("ChapterBoardCards") // CS-2 kanban cards attached to this chapter (distinct from `pages` above)
+  projectJobs     ProjectJob[] // CS-9 5F: the chapter exports
+  decoupages      ChapterDecoupage[] // Studio 1B « Découper »: the cuts applied, by idempotency key
   readingProgress ReadingProgress[]
 
   // CS-7 B5: chapter numbers are unique per project. `Project.workId` is 1:1, so work-scoped
@@ -761,6 +930,43 @@ model Favorite {
   @@index([workId])
 }
 
+// DR-15: « Suivre les sorties », an explicit follow of a work's releases (the calendar's « Mes séries »
+// and the release notification audience). Distinct from Favorite (DR-9) on purpose: no « Ma liste » coupling.
+model ReleaseFollow {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([accountId, workId])
+  @@index([workId])
+}
+
+enum ReadingDirection {
+  ltr
+  rtl
+}
+
+// DR-3: one reader's own settings for one work. `hidden` = « Masquer cette série » (dropped from that person's
+// discovery lists, never from the work page, search, Ma liste or history). DR-4: `readingDirection` = the reader's
+// « Sens de lecture » for this work (null = the format default).
+model WorkPreference {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  workId    String   @db.Uuid
+  work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
+  hidden    Boolean  @default(false)
+  readingDirection ReadingDirection?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([accountId, workId]) // also serves the per-account lookup (accountId first)
+  @@index([workId]) // FK
+}
+
 model ReadingProgress {
   id        String   @id @default(uuid(7)) @db.Uuid
   accountId String   @db.Uuid
@@ -815,31 +1021,57 @@ model Reaction {
   @@index([targetType, targetId, kind])
 }
 
+// MR-2: a goal belongs to EITHER a work (project scope) OR an account (profile scope); the CHECK in the
+// migration enforces exactly one. currentCents is legacy and unused: the current amount is the sum of
+// the scope's ACTIVE subscriptions' monthly prices, computed on read.
 model FundingGoal {
-  id           String @id @default(uuid(7)) @db.Uuid
-  workId       String @db.Uuid
-  work         Work   @relation(fields: [workId], references: [id])
+  id           String   @id @default(uuid(7)) @db.Uuid
+  workId       String?  @db.Uuid
+  work         Work?    @relation(fields: [workId], references: [id], onDelete: Restrict)
+  accountId    String?  @db.Uuid
+  account      Account? @relation(fields: [accountId], references: [id], onDelete: Cascade)
   title        String
-  currentCents Int    @default(0)
-  targetCents  Int
-  order        Int    @default(0)
+  description  String   @default("")
+  currentCents Int      @default(0)
+  targetCents  Int // monthly target, EUR cents
+  order        Int      @default(0)
+  reachedAt    DateTime? // MR-2: set once when the goal crossed 100 % (the announcement's claim); a new target clears it
 
   @@index([workId, order])
+  @@index([accountId, order])
+}
+
+enum ReviewStatus {
+  visible
+  hidden
+  deleted
 }
 
 model Review {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  workId      String   @db.Uuid
-  work        Work     @relation(fields: [workId], references: [id])
-  authorId    String?  @db.Uuid // nullable: seed fixtures have no real Account
-  authorName  String
-  storyRating Int
-  artRating   Int
-  text        String
-  hidden      Boolean  @default(false) // AD-4/PUB-3 moderation flag; text blanked on the FE when true
-  createdAt   DateTime @default(now())
+  id            String       @id @default(uuid(7)) @db.Uuid
+  workId        String       @db.Uuid
+  work          Work         @relation(fields: [workId], references: [id])
+  authorId      String?      @db.Uuid // nullable: seed fixtures have no real Account
+  author        Account?     @relation("ReviewAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  authorName    String
+  storyRating   Int
+  artRating     Int
+  text          String
+  hidden        Boolean      @default(false) // legacy (pre-PUB-3), superseded by `status`; kept, schema changes are additive
+  status        ReviewStatus @default(visible) // PUB-3 / AD-5: a hidden review keeps its slot, a deleted one is never read back
+  moderatedById String?      @db.Uuid // AD-5: who moderated it and when (never a hard delete)
+  moderatedBy   Account?     @relation("ReviewModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @default(now()) @updatedAt
 
+  // One review per person per work (nulls never collide). No dedupe step in the migration on purpose: before
+  // PUB-3 the only writer was prisma/seed.js (deleteMany then one row per distinct author), so no duplicate pair existed.
+  @@unique([workId, authorId])
   @@index([workId, createdAt])
+  @@index([workId, id]) // paged read, newest first (UUIDv7)
+  @@index([authorId])
+  @@index([moderatedById])
 }
 
 // ── MC-10: block & mute ─────────────────────────────────────────────────────
@@ -972,9 +1204,212 @@ model Contest {
   href      String // PUB-7 route target (link/banner only for now)
   active    Boolean   @default(true)
   endsAt    DateTime?
+  theme     String? // PUB-8: shown in the article's « Concours lié » sidebar
+  prizes    String[]  @default([]) // PUB-8: one line per reward
   createdAt DateTime  @default(now())
+  articles  Article[]
+
+  // ── PUB-7: participation. PE-6 (editors launch contests) fills organizerId/rules/publicVoting,
+  // AD-9 (administration) fills ContestEntry.rank/scores, comments and resultsPublishedAt. ──
+  description        String?
+  rules              String?
+  organizerId        String?             @db.Uuid
+  organizer          Account?            @relation("ContestOrganizer", fields: [organizerId], references: [id], onDelete: SetNull)
+  publicVoting       Boolean             @default(false)
+  publishedAt        DateTime? // null = draft (PE-6 creates drafts): 404 to the public. Closed = ended, not unpublished.
+  resultsPublishedAt DateTime? // non-null = ranking, scores and winners are public
+  closedAnnouncedAt  DateTime? // AD-9: set once the entrants were told the contest closed; the */10 sweep re-queues a closure never announced
+  resultsAnnouncedAt DateTime? // PE-6: set once the entrants were notified; the nightly sweep re-enqueues published-but-unannounced results
+  submittedAt        DateTime? // AD-9: an editor asked the staff to approve it (pending while publishedAt is null)
+  rejectionReason    String? // AD-9: the staff's reason when they refused it (back to draft)
+  branding           String? // PE-6: « présenté par » the editor's verified house (snapshot); null = none (platform: Encre & Plume)
+  entries            ContestEntry[]
+  // ── PE-6: the organizer's brief ──
+  contentTypes       String[]            @default([])
+  lengthTypes        String[]            @default([])
+  genres             String[]            @default([])
+  level              String              @default("ouvert")
+  participation      String              @default("solo")
+  maxTeamSize        Int?
+  startAt            DateTime?
+  resultsAt          DateTime?
+  winnerCount        Int                 @default(1)
+  judgingCriteria    String[]            @default([])
+  scoreScale         Int                 @default(10)
+  audit              ContestEntryAudit[]
+  // ── AD-9: jury and public-vote weighting ──
+  publicWeight       Int                 @default(0) // percent of the ranking given to the public vote (0 = jury only); used when publicVoting
+  reviewers          ContestReviewer[]
 
   @@index([active])
+  @@index([organizerId])
+  @@index([submittedAt]) // AD-9: the staff's approval queue
+}
+
+// PE-6: append-only record of who decided what on an entry (accept/reject, scores, comments, ranking, results).
+model ContestEntryAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id        String   @id @default(uuid(7)) @db.Uuid
+  contestId String   @db.Uuid
+  contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  entryId   String?  @db.Uuid // null = a decision on the whole contest (results published)
+  actorId   String   @db.Uuid
+  actor     Account  @relation("ContestAuditActor", fields: [actorId], references: [id])
+  action    String
+  detail    Json?
+  createdAt DateTime @default(now())
+
+  @@index([contestId, createdAt])
+  @@index([entryId])
+  @@index([actorId])
+}
+
+// AD-9: a person appointed to judge ONE contest (any role). Contest-scoped rights, never a global role.
+model ContestReviewer {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  contestId String   @db.Uuid
+  contest   Contest  @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation("ContestReviewerAccount", fields: [accountId], references: [id], onDelete: Cascade)
+  addedById String   @db.Uuid
+  addedBy   Account  @relation("ContestReviewerAddedBy", fields: [addedById], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([contestId, accountId])
+  @@index([accountId])
+  @@index([addedById])
+}
+
+// AD-9: one reviewer's score for one criterion of one entry. The jury mean is derived, never stored here.
+model ContestEntryScore {
+  id         String       @id @default(uuid(7)) @db.Uuid
+  entryId    String       @db.Uuid
+  entry      ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  reviewerId String       @db.Uuid
+  reviewer   Account      @relation("ContestScoreReviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  criterion  String
+  value      Int
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([entryId, reviewerId, criterion])
+  @@index([reviewerId])
+}
+
+// One entry per participant per contest; the submission is a published work OR illustration.
+model ContestEntry {
+  id             String                @id @default(uuid(7)) @db.Uuid
+  contestId      String                @db.Uuid
+  contest        Contest               @relation(fields: [contestId], references: [id], onDelete: Cascade)
+  participantId  String                @db.Uuid
+  participant    Account               @relation("ContestParticipant", fields: [participantId], references: [id])
+  workId         String?               @db.Uuid
+  work           Work?                 @relation(fields: [workId], references: [id], onDelete: Cascade)
+  illustrationId String?               @db.Uuid
+  illustration   Illustration?         @relation(fields: [illustrationId], references: [id], onDelete: Cascade)
+  accepted       Boolean               @default(true) // AD-9 can reject an entry
+  rank           Int? // AD-9: final rank, only served once Contest.resultsPublishedAt is set. PE-6 migration: partial UNIQUE (contestId, rank) WHERE rank IS NOT NULL (not expressible here)
+  scores         Json? // AD-9: { criterion: score }, same rule
+  createdAt      DateTime              @default(now())
+  votes          ContestVote[]
+  comments       ContestEntryComment[]
+  juryScores     ContestEntryScore[]
+
+  @@unique([contestId, participantId]) // also indexes contestId (prefix)
+  @@unique([contestId, workId]) // co-creators cannot enter the same work twice
+  @@unique([contestId, illustrationId])
+  @@index([participantId])
+  @@index([workId])
+  @@index([illustrationId])
+}
+
+model ContestVote {
+  id        String       @id @default(uuid(7)) @db.Uuid
+  entryId   String       @db.Uuid
+  entry     ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  voterId   String       @db.Uuid
+  voter     Account      @relation("ContestVoter", fields: [voterId], references: [id], onDelete: Cascade)
+  createdAt DateTime     @default(now())
+
+  @@unique([entryId, voterId])
+  @@index([voterId])
+}
+
+// AD-9 writes these; PUB-7 serves only the ones flagged for the applicant.
+model ContestEntryComment {
+  id                 String       @id @default(uuid(7)) @db.Uuid
+  entryId            String       @db.Uuid
+  entry              ContestEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  body               String
+  visibleToApplicant Boolean      @default(false)
+  createdAt          DateTime     @default(now())
+
+  @@index([entryId])
+}
+
+// ── PUB-8: news articles ("Actualités") ───────────────────────────────────────
+// Its own model, not Announcement: an Announcement is a one-line ribbon tag (label + href), an
+// Article carries a markdown body, author, status and an optional contest. AD-8 writes them.
+enum ArticleCategory {
+  concours
+  a_chaud
+  evenement
+}
+
+enum ArticleStatus {
+  draft
+  pending_review // AD-8: a verified editor's article awaiting admin approval
+  published
+  unpublished // AD-8: taken down by staff; reads stop, can be republished
+}
+
+model Article {
+  id              String          @id @default(uuid(7)) @db.Uuid
+  title           String
+  category        ArticleCategory
+  body            String // markdown
+  excerpt         String
+  coverImage      String?
+  readMinutes     Int             @default(1)
+  status          ArticleStatus   @default(draft)
+  authorId        String?         @db.Uuid
+  author          Account?        @relation("ArticleAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  contestId       String?         @db.Uuid
+  contest         Contest?        @relation(fields: [contestId], references: [id], onDelete: SetNull)
+  publishedAt     DateTime?
+  scheduledAt     DateTime? // AD-8: a `draft` with a scheduledAt is « Programmé »; the */10 sweep publishes it when due
+  reviewedById    String?         @db.Uuid // AD-8: the admin who approved or rejected an editor's article
+  reviewedBy      Account?        @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  rejectionReason String?
+  authorKind      ArticleAuthorKind @default(staff) // fixed at creation: a later role change never moves an article in or out of the editor lane
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status, publishedAt, id]) // public feed, newest first
+  @@index([status, category, publishedAt, id]) // filtered feed
+  @@index([authorId])
+  @@index([contestId])
+  @@index([reviewedById])
+  @@index([status, scheduledAt]) // AD-8: the scheduled-publication sweep
+}
+
+enum ArticleAuthorKind {
+  staff
+  editor
+}
+
+// AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
+// outlives a deleted article (the title is snapshotted).
+model ArticleEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id           String   @id @default(uuid(7)) @db.Uuid
+  articleId    String   @db.Uuid
+  articleTitle String
+  actorId      String?  @db.Uuid // null = the scheduler
+  actor        Account? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete | unschedule (sweep, unapproved)
+  detail       Json?
+  createdAt    DateTime @default(now())
+
+  @@index([articleId, createdAt])
+  @@index([actorId])
 }
 
 model EditorPick {
@@ -984,8 +1419,11 @@ model EditorPick {
   blurb     String // "« Encre Blanche » repéré par une maison partenaire"
   order     Int      @default(0)
   createdAt DateTime @default(now())
+  editorId  String?  @db.Uuid // PE-1: the editor whose vitrine this slot is (order 0..2); null = a platform pick
+  editor    Account? @relation("EditorVitrine", fields: [editorId], references: [id], onDelete: Cascade)
 
   @@index([order])
+  @@index([editorId, order])
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
@@ -995,29 +1433,31 @@ model EditorPick {
 // ── DR-5: illustration gallery "Galerie" ──────────────────────────────────────
 
 model Illustration {
-  id              String    @id @default(uuid(7)) @db.Uuid
-  title           String
-  artistId        String?   @db.Uuid // nullable like Review.authorId (seed fixtures may lack a real Account)
-  artist          Account?  @relation(fields: [artistId], references: [id])
-  artistName      String // denormalized display name (always present)
-  category        String // GALLERY_CATEGORY_KEYS: personnages|couvertures|decors|fanart|process
-  genres          String[]  @default([]) // Round 2: F-20 vocabulary fr labels (like Work.genre/themes) — genre[] facet
-  image           String? // media URL; null -> CSS halftone placeholder (coverStyle)
-  width           Int? // dimensions (DR-6/preview meta)
-  height          Int?
-  description     String? // DR-6: meta-block paragraph
-  hashtags        String[]  @default([]) // DR-6: free descriptive chips ("#encre") — NOT F-20 genres
-  tools           String? // DR-6: "Détails" -> Outils, e.g. "Encre · CSP"
-  license         String? // DR-6: "Détails" -> Licence; null -> "© Tous droits réservés" (BE default)
-  likeCount       Int       @default(0) // ponytail: denormalized; DR-9 owns the increment
-  weeklyLikeDelta Int       @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
-  publishedAt     DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
-  createdAt       DateTime  @default(now())
+  id               String            @id @default(uuid(7)) @db.Uuid
+  title            String
+  artistId         String?           @db.Uuid // nullable like Review.authorId (seed fixtures may lack a real Account)
+  artist           Account?          @relation(fields: [artistId], references: [id])
+  artistName       String // denormalized display name (always present)
+  category         String // GALLERY_CATEGORY_KEYS: personnages|couvertures|decors|fanart|process
+  genres           String[]          @default([]) // Round 2: F-20 vocabulary fr labels (like Work.genre/themes) — genre[] facet
+  image            String? // media URL; null -> CSS halftone placeholder (coverStyle)
+  width            Int? // dimensions (DR-6/preview meta)
+  height           Int?
+  description      String? // DR-6: meta-block paragraph
+  hashtags         String[]          @default([]) // DR-6: free descriptive chips ("#encre") — NOT F-20 genres
+  tools            String? // DR-6: "Détails" -> Outils, e.g. "Encre · CSP"
+  license          String? // DR-6: "Détails" -> Licence; null -> "© Tous droits réservés" (BE default)
+  likeCount        Int               @default(0) // ponytail: denormalized; DR-9 owns the increment
+  weeklyLikeDelta  Int               @default(0) // rolling-7d delta -> "tendance" sort + trending endpoint
+  publishedAt      DateTime? // null = not public; non-null = in gallery + "nouveautes" sort key
+  moderationStatus ContentVisibility @default(visible) // AD-4: same rule as Work.moderationStatus
+  createdAt        DateTime          @default(now())
   // CS-1 (induced): a standalone illustration is also contest-linkable + supportable.
-  contestId       String?   @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
-  soutien         Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
+  contestId        String?           @db.Uuid // FK-by-convention link to Contest (validated in service; no Prisma relation)
+  soutien          Json? // ponytail: raw {tiers,allowDonations,goals}; goals folded in here (no workId) — MR-1/MR-2 normalize later
 
-  collections IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
+  contestEntries ContestEntry[] // PUB-7
+  collections    IllustrationCollection[] // DR-12: collections (Illustration(s) Works) this piece belongs to
 
   @@index([publishedAt])
   @@index([weeklyLikeDelta])
@@ -1058,10 +1498,32 @@ model SupportTicket {
   message   String
   context   Json? // { url?, userAgent?, requestId? } for bug reports
   status    String   @default("new") // new | open | resolved (AD-14 owns transitions)
+  assigneeId String? @db.Uuid // AD-14: the staff member in charge
+  assignee  Account? @relation("TicketAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   createdAt DateTime @default(now())
+  events    SupportTicketEvent[]
 
   @@index([accountId])
+  @@index([assigneeId])
   @@index([status, createdAt]) // AD-14 staff triage listing
+}
+
+// AD-14: append-only thread and audit of a ticket (status changes, assignments, replies sent, internal notes).
+// Never updated or deleted by the API; it goes with the ticket on an F-14 erasure (replies and notes are about
+// the person). AD-10's action log mirrors it through a trigger on this table.
+model SupportTicketEvent {
+  id        String        @id @default(uuid(7)) @db.Uuid
+  ticketId  String        @db.Uuid
+  ticket    SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actorId   String?       @db.Uuid
+  actor     Account?      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  kind      String // status | assign | reply | note
+  body      String? // reply or note text
+  detail    Json? // { from, to } for status, { assigneeId } for assign
+  createdAt DateTime      @default(now())
+
+  @@index([ticketId, createdAt])
+  @@index([actorId])
 }
 
 // ── CS-2: project workspace kanban (Espace projet) ───────────────────────────
@@ -1213,6 +1675,7 @@ model Asset {
   type               AssetType
   filename           String
   currentVersion     Int               @default(1)
+  lastVersion        Int               @default(1) // CS-18: high-water mark, only ever incremented (a deleted version's number is never reused)
   size               Int // denormalized current-version size → sort=size is one indexed orderBy
   mediaId            String            @db.Uuid // current version's Media id (denormalized head of the chain)
   createdAt          DateTime          @default(now())
@@ -1253,17 +1716,25 @@ model AssetPageLink {
   @@index([pageId])
 }
 
+enum AssetVersionStatus {
+  proposee
+  integree
+}
+
 model AssetVersion {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  assetId   String   @db.Uuid
-  asset     Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  id        String             @id @default(uuid(7)) @db.Uuid
+  assetId   String             @db.Uuid
+  asset     Asset              @relation(fields: [assetId], references: [id], onDelete: Cascade)
   version   Int
-  mediaId   String   @db.Uuid
+  mediaId   String             @db.Uuid
   size      Int
   note      String?
-  authorId  String   @db.Uuid
-  author    Account  @relation("AssetVersionAuthor", fields: [authorId], references: [id])
-  createdAt DateTime @default(now())
+  authorId  String             @db.Uuid
+  author    Account            @relation("AssetVersionAuthor", fields: [authorId], references: [id])
+  createdAt DateTime           @default(now())
+  // CS-19 « Fusion des versions »: a member without « Fusion » PROPOSES a version (the head does not
+  // move) until a Fusion holder integrates or rejects it. The head (Asset.currentVersion) is always integree.
+  status    AssetVersionStatus @default(integree)
 
   @@unique([assetId, version]) // linear chain, no branching
   // DB pass 2026-08-02: every FK needs its own index. RESTRICT, SET NULL and CASCADE
@@ -1292,6 +1763,9 @@ model ScenarioDocument {
   // "draft has unsaved edits" test. NULL on rows written before the column existed: those keep the
   // old updatedAt-vs-version-createdAt comparison (grace window included) — see hasUnsavedScenario.
   versionedAt DateTime?
+  // CS-12 « Dupliquer »: who wrote in this draft (every write path appends its author once). Empty on documents
+  // written before it existed: unknown, so never taken for one person's alone.
+  contributorIds String[] @default([]) @db.Uuid
   updates     ScenarioUpdate[]
   comments    ScenarioComment[]
 }
@@ -1382,6 +1856,7 @@ model Correction {
   // path) cascades this correction. Legacy scenario corrections keep commentId = null (no comment).
   commentId           String?          @unique @db.Uuid
   comment             ScenarioComment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  replies             CorrectionReply[] // Studio 1D « Répondre »: the thread under the correction
   createdAt           DateTime         @default(now())
 
   @@index([pageId, type, status, createdAt])
@@ -1391,6 +1866,37 @@ model Correction {
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([authorId])
   @@index([resolvedById])
+}
+
+/// Studio 1D « Répondre » (owner 2026-12-15): a reply in the thread under a correction. Member-written,
+/// kept with the project (deleted with its correction, cascaded from the page or the project).
+model CorrectionReply {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  correctionId String     @db.Uuid
+  correction   Correction @relation(fields: [correctionId], references: [id], onDelete: Cascade)
+  authorId     String     @db.Uuid
+  author       Account    @relation("CorrectionReplyAuthor", fields: [authorId], references: [id])
+  text         String
+  createdAt    DateTime   @default(now())
+
+  @@index([correctionId, createdAt]) // the thread, oldest first; also the FK's index
+  @@index([authorId])
+}
+
+/// Studio 1B « Découper depuis le scénario du chapitre »: one applied cut, keyed by the client's
+/// idempotency key, so a repeated POST returns the first result instead of cutting the chapter twice.
+model ChapterDecoupage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  chapterId String   @db.Uuid
+  chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  key       String   @db.Uuid
+  authorId  String   @db.Uuid
+  author    Account  @relation("ChapterDecoupageAuthor", fields: [authorId], references: [id])
+  created   Int // planches the cut added
+  createdAt DateTime @default(now())
+
+  @@unique([chapterId, key]) // the replay lookup; also the chapterId FK's index
+  @@index([authorId])
 }
 
 // ── F-23 Audience measurement (cookieless, consent-exempt) ────────────────────
@@ -1461,12 +1967,17 @@ model RelayEvent {
 // ── Group history — the append-only record of every consequential membership change ──
 // CLAUDE.md « nothing consequential is unilateral or silent »: a removal, a departure, a role /
 // leadership / revenue-share change lands here IN THE SAME TRANSACTION as the change, and the whole
-// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. Joins are not copied
-// here: the accepted Invitation (status + respondedAt) already records them.
-model GroupEvent {
+// group reads it (Studio 5B « Activité du groupe »). Never updated or deleted. A join (`joined`, since
+// MC-3 Mode B) too; older joins are read from the accepted Invitation (status + respondedAt).
+model GroupEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
   id        String   @id @default(uuid(7)) @db.Uuid
-  projectId String   @db.Uuid
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // CS-16: the history survives a project purge. `projectId` goes null with the project; `workId` is
+  // the durable key (the Work, its credits and earnings are never purged), so the history stays
+  // readable from the work. Backfilled from Project.workId for every pre-CS-16 row.
+  projectId String?  @db.Uuid
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId    String?  @db.Uuid
+  work      Work?    @relation(fields: [workId], references: [id], onDelete: SetNull)
   actorId   String?  @db.Uuid // who made the change; SetNull if the account is deleted
   actor     Account? @relation("GroupEventActor", fields: [actorId], references: [id], onDelete: SetNull)
   subjectId String?  @db.Uuid // whose membership changed; SetNull if the account is deleted
@@ -1477,6 +1988,863 @@ model GroupEvent {
   createdAt DateTime @default(now())
 
   @@index([projectId, createdAt])
+  @@index([workId, createdAt])
   @@index([actorId])
   @@index([subjectId])
+}
+
+// CS-10 « nothing consequential is unilateral »: a change that takes from someone waits for their consent.
+//  - split: a new revenue split; applies once every member whose share it REDUCES accepted (at once when it reduces
+//    nobody but the proposer), any refusal closes it; applying appends a RevenueSplit version (`appliedVersion`).
+//  - demote / revoke: a leader or co-leader, with their own consent OR every other leader's.
+// `expiresAt` is set only when it waited for consent; a pending row past it reads as expired. Never deleted.
+// + partial unique indexes (migration SQL): one pending split per work, one pending leadership proposal per subject.
+model GroupProposal {
+  id             String                 @id @default(uuid(7)) @db.Uuid
+  projectId      String?                @db.Uuid
+  project        Project?               @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  workId         String                 @db.Uuid // the durable key, like GroupEvent (CS-16: outlives a project purge)
+  work           Work                   @relation(fields: [workId], references: [id], onDelete: Cascade)
+  kind           String // 'split' | 'demote' | 'revoke' (CHECK in SQL)
+  proposerId     String?                @db.Uuid
+  proposer       Account?               @relation("GroupProposalProposer", fields: [proposerId], references: [id], onDelete: SetNull)
+  subjectId      String?                @db.Uuid // demote / revoke: the leader concerned
+  subject        Account?               @relation("GroupProposalSubject", fields: [subjectId], references: [id], onDelete: SetNull)
+  toGroupRole    String? // demote: 'coleader' | 'member'
+  before         Json? // split: the split in force when proposed, [{ accountId, pct }] over the current members
+  shares         Json? // split: the proposed split, same shape
+  baseVersion    Int? // split: the RevenueSplit version in force when proposed
+  appliedVersion Int? // split: the version it became
+  status         String                 @default("pending") // pending | applied | refused | expired | cancelled | withdrawn
+  createdAt      DateTime               @default(now())
+  expiresAt      DateTime? // null = applied at once (it needed nobody's consent)
+  decidedAt      DateTime?
+  consents       GroupProposalConsent[]
+
+  @@index([workId, createdAt])
+  @@index([projectId])
+  @@index([proposerId])
+  @@index([subjectId])
+}
+
+model GroupProposalConsent {
+  id         String        @id @default(uuid(7)) @db.Uuid
+  proposalId String        @db.Uuid
+  proposal   GroupProposal @relation(fields: [proposalId], references: [id], onDelete: Cascade)
+  accountId  String        @db.Uuid
+  account    Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision   String // 'accept' | 'refuse' (CHECK in SQL)
+  createdAt  DateTime      @default(now())
+
+  @@unique([proposalId, accountId])
+  @@index([accountId])
+}
+
+// ── MR-1: support tiers, subscriptions, the payments seam, the earnings ledger ──
+// Scopes are polymorphic (no FK on scopeId): 'project' → Work.id (the œuvre a project publishes),
+// 'profile' → Account.id (support a creator directly).
+
+model SupportTier {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  scope         String // 'project' | 'profile'
+  scopeId       String         @db.Uuid
+  name          String
+  priceCents    Int // monthly, EUR, > 0
+  perks         String[]       @default([]) // « récompenses », in order
+  popular       Boolean        @default(false) // « POPULAIRE » (at most one per scope, service-enforced)
+  order         Int            @default(0)
+  // Soft delete: subscriptions (and the earnings behind them) keep pointing at the tier they paid for.
+  deletedAt         DateTime?
+  createdAt         DateTime       @default(now())
+  subscriptions     Subscription[] @relation("SubscriptionTier")
+  nextSubscriptions Subscription[] @relation("SubscriptionNextTier") // MR-4: downgrades scheduled to it
+  earnings          Earning[] // MR-5: the charges that paid for it
+
+  @@index([scope, scopeId, order])
+}
+
+model Subscription {
+  id               String      @id @default(uuid(7)) @db.Uuid
+  supporterId      String      @db.Uuid
+  supporter        Account     @relation(fields: [supporterId], references: [id])
+  scope            String // 'project' | 'profile'
+  scopeId          String      @db.Uuid
+  tierId           String       @db.Uuid
+  tier             SupportTier  @relation("SubscriptionTier", fields: [tierId], references: [id])
+  nextTierId       String?      @db.Uuid // MR-4: a downgrade, applied by the next renewal
+  nextTier         SupportTier? @relation("SubscriptionNextTier", fields: [nextTierId], references: [id], onDelete: Restrict) // tiers are soft-deleted
+  status           String      @default("pending") // pending (checkout open) | active | past_due (renewal failed) | cancelled (MR-4)
+  providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
+  checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
+  startedAt        DateTime?
+  currentPeriodEnd DateTime? // paid until: access runs to here, a cancelled subscription included
+  cancelledAt      DateTime? // MR-4: stopped renewing (the supporter's cancel, or the provider ended it)
+  cancelledByErasure String?  @db.Uuid // F-14: the erased account whose erasure stopped it (its provider cancel is queued from this mark)
+  withdrawalWaivedAt DateTime? // MR-7: the supporter asked for immediate access and waived withdrawal, with this checkout (L221-28 13°)
+  createdAt        DateTime    @default(now())
+  earnings         Earning[]
+
+  // + partial unique indexes (migration SQL): one ACTIVE and one PENDING subscription per supporter and scope.
+  @@index([supporterId, scope, scopeId])
+  @@index([tierId, status])
+  @@index([scope, scopeId, status])
+  @@index([nextTierId])
+  @@index([scope, scopeId, startedAt]) // MR-5: the overview's « started » count over the window
+  @@index([scope, scopeId, cancelledAt]) // MR-5: the overview's « cancelled » count, the activity's cancellations
+  @@index([cancelledByErasure])
+}
+
+// Raw provider events, deduped on the provider's event id (CLAUDE.md « Payments are queue + DB-transaction
+// + idempotent »). The webhook stores the row and enqueues; the worker sets processedAt inside the same
+// transaction as the money write, so an event is applied exactly once.
+model PaymentEvent {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  eventId     String    @unique // provider event.id
+  type        String
+  payload     Json // the verified event as received
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime? // null = stored + enqueued, not applied yet
+  redriveCount Int      @default(0) // MR-6: how many times the re-drive sweep queued it again (after 7 days, a human's)
+  redrivenAt   DateTime? // …and when last
+
+  // + partial index (migration SQL): (redrivenAt NULLS FIRST, receivedAt) WHERE processedAt IS NULL, for the re-drive.
+}
+
+// CS-10 « Revenue is attributed when EARNED »: append-only versions of who shares a scope's revenue.
+// Never updated or deleted; every Earning points at the version in force when it was earned.
+model RevenueSplit {
+  id        String    @id @default(uuid(7)) @db.Uuid
+  scope     String // 'project' | 'profile'
+  scopeId   String    @db.Uuid
+  version   Int
+  shares    Json // [{ accountId, pct }], Σ pct = 100
+  reason    String? // why this version: null = a CS-10 change; 'account_erased' = F-14 redistributed an erased member's share
+  createdAt DateTime  @default(now())
+  earnings  Earning[]
+
+  @@unique([scope, scopeId, version])
+}
+
+// The earnings ledger: one row per amount actually received. MR-5 reads it, MR-6 settles it against
+// `split` (the version recorded here), never against the live split.
+model Earning {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  kind           String // 'subscription' | 'donation'
+  scope          String
+  scopeId        String        @db.Uuid
+  amountCents    Int // gross
+  currency       String        @default("eur")
+  earnedAt       DateTime // when the provider took the payment
+  providerRef    String        @unique // provider invoice / payment id: one earning per charge
+  subscriptionId String?       @db.Uuid
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict) // a ledger row never loses its source
+  donationId     String?       @db.Uuid // MR-3
+  donation       Donation?     @relation(fields: [donationId], references: [id], onDelete: Restrict)
+  // MR-5: recorded when earned (a subscription charge; null for a donation): the tier it paid for, and
+  // 'first' | 'renewal' | 'upgrade' (an upgrade's proration). CHECK in SQL.
+  tierId         String?       @db.Uuid
+  tier           SupportTier?  @relation(fields: [tierId], references: [id], onDelete: Restrict)
+  reason         String?
+  splitId        String        @db.Uuid
+  split          RevenueSplit  @relation(fields: [splitId], references: [id])
+  payoutItems    PayoutItem[] // MR-6: the shares of it already paid out
+  // MR-7: a refund, a dispute hold or its release is an entry of its own (negative, or positive for a release) that
+  // REVERSES this earning against its split version: same scope, kind, tier and splitId. Never an edit of the original.
+  reversesId     String?       @db.Uuid
+  reverses       Earning?      @relation("EarningReversal", fields: [reversesId], references: [id], onDelete: NoAction)
+  reversals      Earning[]     @relation("EarningReversal")
+  payment        Payment? // MR-7: the payer's side of this charge (receipt, refunds)
+  createdAt      DateTime      @default(now())
+
+  @@index([scope, scopeId, earnedAt])
+  @@index([subscriptionId])
+  @@index([donationId])
+  @@index([splitId])
+  @@index([tierId])
+  @@index([reversesId])
+}
+
+// MR-3 « Soutien libre »: a one-off payment through the same seam as MR-1. The row is written pending
+// before the checkout opens; the worker marks it paid (and records its Earning) in the money transaction.
+model Donation {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  donorId     String    @db.Uuid
+  donor       Account   @relation(fields: [donorId], references: [id])
+  scope       String // 'project' | 'profile'
+  scopeId     String    @db.Uuid
+  amountCents Int // whole euros, > 0 (CHECK in SQL)
+  message     String? // the donor's optional word to the creator
+  status      String    @default("pending") // pending | paid | failed
+  checkoutRef String?   @unique // the provider's checkout session
+  providerRef String? // the provider's payment id (refunds, MR-7)
+  paidAt      DateTime?
+  thankedAt   DateTime? // « Remercier » sent (once)
+  createdAt   DateTime  @default(now())
+  earnings    Earning[]
+
+  @@index([scope, scopeId, status, paidAt])
+  @@index([donorId])
+}
+
+// ── MR-6 « Versements » ──────────────────────────────────────────────────────────────────────────
+// A creator is paid its share of each Earning under the split version RECORDED on that earning (never the
+// live split). A Payout settles a set of those shares (PayoutItem, one per earning and payee: an earning's
+// share is paid once); a failed one releases them (its items go, its row stays). Kept on erasure (accounting,
+// C. com. L123-22): the rows name the tombstone id only.
+model Payout {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  creatorId       String       @db.Uuid
+  creator         Account      @relation(fields: [creatorId], references: [id])
+  periodStart     DateTime // the earliest earning it settles
+  periodEnd       DateTime // the latest
+  grossCents      Int // Σ items
+  commissionCents Int // 8 % of gross
+  vatCents        Int // VAT on the commission
+  adjustmentCents Int          @default(0) // AD-12: Σ balance adjustments it carries (no commission nor VAT on them)
+  netCents        Int // gross − commission − VAT + adjustments: what is transferred
+  status          String       @default("processing") // processing (« À venir ») | held (AD-12: frozen before its transfer) | paid (« Versé ») | failed
+  destinationRef  String? // the provider payout account, snapshot at creation (a method change or an erasure never redirects it)
+  providerRef     String?      @unique // the provider transfer
+  requestedAt     DateTime     @default(now())
+  paidAt          DateTime?
+  redriveCount    Int          @default(0) // the re-drive sweep's count (after 7 days, a human's)
+  redrivenAt      DateTime?
+  bankFailedAt    DateTime? // the bank refused the provider's payout of it (the money waits on the payout account)
+  bankFailureCode String? // the provider's failure code (e.g. account_closed)
+  items           PayoutItem[]
+
+  // + partial unique index (migration SQL): one payout in flight per creator; + partial index for the re-drive.
+  @@index([creatorId, requestedAt])
+  @@index([status, requestedAt])
+  @@index([status, paidAt]) // the reconciliation's « paid yesterday »
+  @@index([requestedAt]) // AD-12: the « Transactions » window
+}
+
+model PayoutItem {
+  id          String  @id @default(uuid(7)) @db.Uuid
+  payoutId    String  @db.Uuid
+  payout      Payout  @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  earningId   String? @db.Uuid // an earning's share, or (AD-12) a balance adjustment: exactly one (CHECK in SQL)
+  earning     Earning? @relation(fields: [earningId], references: [id], onDelete: Restrict)
+  adjustmentId String? @unique @db.Uuid // AD-12: an adjustment is its creator's alone, paid once
+  adjustment  BalanceAdjustment? @relation(fields: [adjustmentId], references: [id], onDelete: Restrict)
+  accountId   String  @db.Uuid // the payee (= the payout's creator): one share of an earning per payee, paid once
+  amountCents Int
+
+  @@unique([earningId, accountId])
+  @@index([payoutId])
+}
+
+// Where a creator is paid: a provider payout account holding the bank account. Only the IBAN's last 4
+// digits are kept here; the full IBAN goes to the provider and nowhere else.
+model PayoutMethod {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  accountId   String   @unique @db.Uuid
+  account     Account  @relation(fields: [accountId], references: [id])
+  ibanLast4   String
+  providerRef String?  @unique // the provider payout account
+  verified    Boolean  @default(false) // the provider can pay it (identity + bank checked)
+  providerEventAt DateTime? // the provider's time of the last account event applied (an older one never wins)
+  updatedAt   DateTime @updatedAt
+}
+
+// ── MR-7: « Mes paiements » — the payer's side of each charge, its receipt, refund requests and refunds ──
+// One row per provider charge (a subscription invoice, a donation's payment), written by the stripe-events worker in
+// the transaction that records its Earning (or a failed attempt). Receipt numbers are sequential and gap-free: taken
+// from ReceiptCounter in that same transaction (a rollback gives the number back).
+model Payment {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  payerId          String          @db.Uuid
+  payer            Account         @relation(fields: [payerId], references: [id])
+  kind             String // 'subscription' | 'donation'
+  refId            String          @db.Uuid // the Subscription or the Donation
+  scope            String // 'project' | 'profile': who it went to
+  scopeId          String          @db.Uuid
+  tierId           String?         @db.Uuid // what a subscription charge paid for (the receipt's description)
+  amountCents      Int // TTC, what the payer was charged
+  currency         String          @default("eur")
+  vatCents         Int? // null: no VAT line on the receipt (finance-confirm)
+  refundedCents    Int             @default(0) // Σ settled refunds (a lost dispute included)
+  status           String // paid | failed | partially_refunded | refunded (CHECK in SQL); « refund requested » is read from RefundRequest
+  receiptNumber    Int?            @unique // null for a failed attempt
+  providerRef      String          @unique // the invoice / payment id (= Earning.providerRef)
+  paymentIntentRef String? // the provider payment behind it, once known (refunds, disputes)
+  earningId        String?         @unique @db.Uuid
+  earning          Earning?        @relation(fields: [earningId], references: [id], onDelete: NoAction)
+  // Fix round 1: the receipt, FROZEN when issued (never re-read from the live names): what it paid for, the issuer, the
+  // legal notice's URL (null for a payment issued before it was recorded).
+  description      String
+  issuer           String
+  legalUrl         String?
+  withdrawalWaivedAt DateTime? // a subscription charge: when its supporter waived withdrawal (copied from the subscription)
+  paidAt           DateTime?
+  createdAt        DateTime        @default(now())
+  refundRequests   RefundRequest[]
+  refunds          Refund[]
+  disputes         Dispute[] // AD-12
+
+  @@index([payerId, createdAt])
+  @@index([paymentIntentRef])
+  @@index([createdAt]) // AD-12: the « Transactions » window
+}
+
+// The rows numbering receipts (id = 1) and credit notes (id = 2). Locked by the UPDATE that takes the next number.
+model ReceiptCounter {
+  id    Int @id
+  value Int
+}
+
+// A payer's request (MR-7); the decision is the staff's (AD-12). One open (pending) per payment: partial unique index in SQL.
+model RefundRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  paymentId    String    @db.Uuid
+  payment      Payment   @relation(fields: [paymentId], references: [id])
+  requesterId  String    @db.Uuid
+  requester    Account   @relation("RefundRequester", fields: [requesterId], references: [id])
+  reason       String // paid_by_mistake | wrong_amount | content_unavailable | other (CHECK in SQL)
+  details      String? // the payer's free text (erased on erasure)
+  status       String    @default("pending") // pending | approved | denied
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("RefundDecider", fields: [decidedById], references: [id])
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime  @default(now())
+  refunds      Refund[]
+
+  @@index([paymentId])
+  @@index([requesterId, createdAt])
+  @@index([status, createdAt])
+  @@index([decidedById])
+}
+
+// Money going back to a payer. Opened (pending) in the transaction that decides it; the `payouts` worker asks the
+// provider (idempotent on this id), then ONE transaction settles it: Payment.refundedCents and the earning's reversal.
+model Refund {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  paymentId     String         @db.Uuid
+  payment       Payment        @relation(fields: [paymentId], references: [id])
+  amountCents   Int
+  // request (an approved RefundRequest) | admin (AD-12) | closed (the page or work it paid for is gone) |
+  // provider (made at the provider's dashboard) | dispute_lost (a chargeback the payer won)
+  reason        String
+  requestId     String?        @db.Uuid
+  request       RefundRequest? @relation(fields: [requestId], references: [id])
+  actorId       String?        @db.Uuid // the staff member who started it (AD-12)
+  actor         Account?       @relation(fields: [actorId], references: [id])
+  status        String         @default("pending") // pending | succeeded | failed
+  providerRef   String?        @unique // the provider refund (or dispute) id
+  creditNoteNumber Int?        @unique // fix round 1: its credit note (« avoir »), numbered when it settles (ReceiptCounter row 2)
+  failureCode   String?
+  createdAt     DateTime       @default(now())
+  settledAt     DateTime?
+  redriveCount  Int            @default(0) // the re-drive sweep's count (after 7 days, a human's)
+  redrivenAt    DateTime?
+
+  @@index([paymentId])
+  @@index([requestId])
+  @@index([actorId])
+  @@index([status, createdAt])
+  @@index([createdAt]) // AD-12: the « Transactions » window
+}
+
+// ── AD-12 « Finances »: the admin's financial administration ─────────────────────────────────────────
+// A chargeback on one of our payments, the staff's worklist (« Litiges »). Created and moved by the `charge.dispute.*`
+// events (ledger.ts); its money is the hold, release or lost refund the ledger already writes (never this row).
+model Dispute {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  paymentId    String    @db.Uuid
+  payment      Payment   @relation(fields: [paymentId], references: [id])
+  pspDisputeId String    @unique // the provider's dispute id (= the hold Earning's providerRef)
+  status       String // received | evidence_required | won | lost (CHECK in SQL)
+  amountCents  Int // disputed
+  reason       String? // the provider's reason code (fraudulent, duplicate...)
+  dueBy        DateTime? // evidence due by
+  resolvedAt   DateTime?
+  evidenceSubmittedAt DateTime? // the staff's « Preuves envoyées » (its own flag: the status stays the provider's)
+  providerEventAt DateTime? // the provider time of the last status applied (an older non-final event never moves it back)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+}
+
+// A manual correction of a creator's balance (± cents, never 0), append-only: a correction is a new entry. Counted by
+// MR-6 unpaidShares at once, paid out once (PayoutItem.adjustmentId).
+model BalanceAdjustment {
+  id          String       @id @default(uuid(7)) @db.Uuid
+  creatorId   String       @db.Uuid
+  creator     Account      @relation("BalanceAdjusted", fields: [creatorId], references: [id])
+  amountCents Int
+  reason      String
+  adminId     String?      @db.Uuid // null once the admin's account was erased (F-14)
+  admin       Account?     @relation("BalanceAdjuster", fields: [adminId], references: [id], onDelete: Restrict)
+  createdAt   DateTime     @default(now())
+  payoutItems PayoutItem[]
+
+  @@index([creatorId, createdAt])
+  @@index([adminId])
+  @@index([createdAt])
+}
+
+// A creator's payouts frozen by an admin: while the row exists no payout is made (withdraw, the monthly run); earnings
+// keep accruing. Lifting it deletes the row; the history is FinanceAudit's (payout_frozen / payout_unfrozen).
+model PayoutFreeze {
+  accountId  String   @id @db.Uuid
+  account    Account  @relation("PayoutFrozen", fields: [accountId], references: [id])
+  reason     String
+  frozenById String?  @db.Uuid // null once the admin's account was erased (F-14)
+  frozenBy   Account? @relation("PayoutFreezer", fields: [frozenById], references: [id], onDelete: Restrict)
+  frozenAt   DateTime @default(now())
+
+  @@index([frozenById])
+}
+
+// Every admin financial action, append-only, written in the same transaction as the change it records (its
+// idempotency key: a replay finds it), and mirrored into UserActionLog by a trigger (AD-10, keep its column names).
+model FinanceAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id             String   @id @default(uuid(7)) @db.Uuid
+  actorId        String?  @db.Uuid // the admin; null once their account was erased (F-14)
+  actor          Account? @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  action         String // AdminFinanceAction (packages/shared admin-finance.ts)
+  targetType     String // payment | account | dispute | subscription
+  targetId       String   @db.Uuid
+  amountCents    Int?
+  reason         String
+  idempotencyKey String   @unique
+  createdAt      DateTime @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId])
+}
+
+// ── AD-1: append-only history of role changes (never edited, never deleted) ───
+model RoleChangeAudit { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String?  @db.Uuid // SetNull: the history survives a hard account delete
+  user      Account? @relation("RoleAuditUser", fields: [userId], references: [id], onDelete: SetNull)
+  oldRole   Role
+  newRole   Role
+  changedBy String?  @db.Uuid
+  actor     Account? @relation("RoleAuditActor", fields: [changedBy], references: [id], onDelete: SetNull)
+  reason    String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([changedBy])
+}
+
+// ── PUB-6: reader reports (« Signaler »). AD-2 builds the moderation queue on this. ───
+enum ReportTargetType {
+  work
+  illustration
+  comment
+  profile
+  review
+  message // MC-10: a private message (staff read it through AD-11 oversight)
+}
+
+enum ReportReason {
+  spam
+  contenu_sensible
+  usurpation
+  autre
+}
+
+enum ReportStatus {
+  queued
+  reviewing
+  resolved
+  dismissed
+}
+
+model Report {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  targetType ReportTargetType
+  targetId   String           @db.Uuid // polymorphic: no FK, the target may be deleted later
+  reporterId String?          @db.Uuid // SetNull: the report outlives the reporter account
+  reporter   Account?         @relation("ReportsMade", fields: [reporterId], references: [id], onDelete: SetNull)
+  reason     ReportReason
+  details    String?
+  status     ReportStatus     @default(queued)
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  // AD-2: target snapshot (the queue keeps its context after the target is deleted) + the decision.
+  targetTitle       String?
+  targetOwnerName   String?
+  targetPath        String? // web path of the target at report time, e.g. /oeuvre/<slug>
+  resolvedById      String?            @db.Uuid
+  resolvedBy        Account?           @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  resolvedAt        DateTime?
+  resolutionAction  String? // dismiss | resolve
+  resolutionNote    String?
+  actions           ReportAction[]
+  moderationActions ModerationAction[]
+  sanctions         Sanction[] // AD-6
+  removedMessages   Message[]          @relation("MessageRemovals") // MC-10
+  // + partial unique index "Report_open_unique" (open statuses), raw SQL in migration 20261216101000
+
+  @@index([status, createdAt]) // AD-2: open reports, newest first
+  @@index([targetType, targetId]) // all reports about one target
+  @@index([reporterId, targetType, targetId]) // de-dup lookup + FK index
+  @@index([resolvedById]) // FK
+}
+
+// ── AD-2: append-only record of who did what to a report (never edited, never deleted) ───
+model ReportAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id        String   @id @default(uuid(7)) @db.Uuid
+  reportId  String   @db.Uuid
+  report    Report   @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  actorId   String?  @db.Uuid
+  actor     Account? @relation("ReportActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action    String // claim | dismiss | resolve
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([reportId, createdAt])
+  @@index([actorId])
+}
+
+// ── AD-5: append-only audit of every comment/review moderation (who, what, when; never edited or deleted) ───
+// AD-4 adds works and illustrations (hide = revoke, unhide = restore; never delete).
+model ModerationAction { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id            String    @id @default(uuid(7)) @db.Uuid
+  targetType    String // comment | review | work | illustration | message
+  targetId      String    @db.Uuid // polymorphic: no FK, the row is soft-deleted but may be purged with its author
+  action        String // hide | unhide | delete
+  note          String? // AD-4: the motif of a work or illustration revoke, sent to its creators
+  actorWasStaff Boolean   @default(false) // role at action time: the staff lock must not depend on today's role or on the account still existing
+  actorId       String?   @db.Uuid
+  actor         Account?  @relation("ModerationActionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId      String?   @db.Uuid // set when a report decision triggered it (AD-2)
+  report        Report?   @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  sanctionId    String?   @db.Uuid // AD-6: set when a ban hid this content (the unban restores exactly these)
+  sanction      Sanction? @relation(fields: [sanctionId], references: [id], onDelete: SetNull)
+  createdAt     DateTime  @default(now())
+
+  @@index([targetType, targetId, createdAt])
+  @@index([actorId])
+  @@index([reportId])
+  @@index([sanctionId])
+}
+
+// ── AD-6: a sanction on an account (type 'ban' today; AD-13 adds warning / suspension on the same row) ───
+// Append-only history: a row is never deleted, lifting only fills liftedBy/liftedAt/liftReason. endsAt null = until lifted.
+// Partial unique index "Sanction_active_ban" (one active ban per account), raw SQL in migration 20261216200000.
+model Sanction { // AD-10: issue, lift and acknowledgement mirrored into UserActionLog by triggers
+  id            String             @id @default(uuid(7)) @db.Uuid
+  userId        String?            @db.Uuid // SetNull: the history survives a hard account delete
+  user          Account?           @relation("SanctionUser", fields: [userId], references: [id], onDelete: SetNull)
+  type          String             @default("ban")
+  reason        String
+  sourceContext String? // profil | oeuvre | illustration: where the ban was triggered
+  sourceId      String?  @db.Uuid
+  startsAt      DateTime           @default(now())
+  endsAt        DateTime?
+  actorId       String?            @db.Uuid
+  actor         Account?           @relation("SanctionActor", fields: [actorId], references: [id], onDelete: SetNull)
+  reportId      String?            @db.Uuid // set when a report decision triggered it (AD-2)
+  report        Report?            @relation(fields: [reportId], references: [id], onDelete: SetNull)
+  liftedById    String?            @db.Uuid
+  liftedBy      Account?           @relation("SanctionLifter", fields: [liftedById], references: [id], onDelete: SetNull)
+  liftedAt      DateTime?
+  liftReason    String?
+  acknowledgedAt DateTime? // AD-13: a warning acknowledged by its owner (« J'ai compris »)
+  createdAt     DateTime           @default(now())
+  moderationActions ModerationAction[]
+  appeal        Appeal? // AD-13: one appeal per sanction
+
+  @@index([userId, startsAt])
+  @@index([userId, endsAt]) // AD-13: the active-suspension lookup
+  @@index([actorId])
+  @@index([liftedById])
+  @@index([reportId])
+}
+
+// ── AD-13: one appeal per sanction, decided once (final: no re-appeal). Never deleted. ───
+model Appeal { // AD-10: filing and decision mirrored into UserActionLog by triggers
+  id             String   @id @default(uuid(7)) @db.Uuid
+  sanctionId     String   @unique @db.Uuid
+  sanction       Sanction @relation(fields: [sanctionId], references: [id], onDelete: Cascade)
+  userId         String?  @db.Uuid // SetNull: the record survives a hard account delete
+  user           Account? @relation("AppealUser", fields: [userId], references: [id], onDelete: SetNull)
+  message        String
+  status         String   @default("pending") // pending | upheld | reduced | lifted | closed (the sanction had already ended)
+  decidedById    String?  @db.Uuid
+  decidedBy      Account? @relation("AppealDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote   String?
+  decidedAt      DateTime?
+  previousEndsAt DateTime? // `reduced`: the suspension end before the decision (the sanction row now holds the new one)
+  createdAt      DateTime @default(now())
+
+  @@index([status, createdAt])
+  @@index([userId])
+  @@index([decidedById])
+}
+
+// ── AD-4: moderation visibility of a work or an illustration ─────────────────────────────
+enum ContentVisibility {
+  visible
+  hidden
+}
+
+// ── PUB-2: comments on works / chapters / illustrations ──────────────────────────────────
+enum CommentTargetType {
+  work
+  chapter
+  illustration
+}
+
+// visible | hidden (AD-5: placeholder, restorable) | deleted (AD-5: soft delete, never a hard delete)
+enum CommentStatus {
+  visible
+  hidden
+  deleted
+}
+
+model Comment {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  targetType    CommentTargetType
+  targetId      String            @db.Uuid // polymorphic (Work | Chapter | Illustration id): no FK
+  authorId      String            @db.Uuid
+  author        Account           @relation("CommentAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  body          String
+  parentId      String?           @db.Uuid // replies are one level deep
+  parent        Comment?          @relation("CommentReplies", fields: [parentId], references: [id], onDelete: Cascade)
+  replies       Comment[]         @relation("CommentReplies")
+  heartCount    Int               @default(0) // denormalized, written with the CommentHeart row in one transaction
+  status        CommentStatus     @default(visible)
+  // AD-5 reads these: who moderated and when (null while the comment was never moderated).
+  moderatedById String?           @db.Uuid
+  moderatedBy   Account?          @relation("CommentModerator", fields: [moderatedById], references: [id], onDelete: SetNull)
+  moderatedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  hearts        CommentHeart[]
+
+  @@index([targetType, targetId, parentId, id]) // paged thread read (id is time-ordered, UUIDv7)
+  @@index([parentId])
+  @@index([authorId])
+  @@index([moderatedById])
+}
+
+model CommentHeart {
+  commentId String   @db.Uuid
+  comment   Comment  @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  accountId String   @db.Uuid
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@id([commentId, accountId])
+  @@index([accountId])
+}
+
+// ── PE-1: editor verification requests ───────────────────────────────────────
+// An editor asks to be verified; AD-3's admin queue lists `pending` rows and decides (approved flips
+// Account.verified, in the same transaction). Append-only history: a rejected editor files a new row.
+// At most one pending row per account (partial unique index in the migration).
+model EditorVerificationRequest { // AD-10: request and decision mirrored into UserActionLog by triggers
+  id           String    @id @default(uuid(7)) @db.Uuid
+  accountId    String    @db.Uuid
+  account      Account   @relation("EditorVerifRequester", fields: [accountId], references: [id], onDelete: Cascade)
+  houseName    String // the maison
+  website      String?
+  message      String?
+  status       String    @default("pending") // pending | approved | rejected
+  createdAt    DateTime  @default(now())
+  decidedAt    DateTime?
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("EditorVerifDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  decisionNote String?
+
+  @@index([accountId, createdAt])
+  @@index([status, createdAt]) // AD-3 queue listing
+  @@index([decidedById])
+}
+
+// ── PE-3: an editor's private talent shortlist ───────────────────────────────
+// There is no editor-house entity yet (PE-1 verifies the account, not an org), so the shortlist belongs to
+// the editor account. Never exposed to the talent. Add is idempotent (unique pair); remove deletes the row.
+model ShortlistEntry {
+  id       String   @id @default(uuid(7)) @db.Uuid
+  editorId String   @db.Uuid
+  editor   Account  @relation("ShortlistEditor", fields: [editorId], references: [id], onDelete: Cascade)
+  talentId String   @db.Uuid
+  talent   Account  @relation("ShortlistTalent", fields: [talentId], references: [id], onDelete: Cascade)
+  addedAt  DateTime @default(now())
+
+  @@unique([editorId, talentId])
+  @@index([talentId])
+}
+
+// ── PE-4: contract proposals, editor to talent, answered in-app ───────────────
+// No editor-house entity yet (PE-1 verifies the account), so the proposal belongs to the editor account and
+// snapshots the house name it was sent under. The terms are fixed once proposed (a changed offer is a new
+// proposal). The status only moves along CONTRACT_TRANSITIONS (shared), each move appends a ContractEvent
+// (who, when) in the same transaction; events are never updated or deleted. Accounts are tombstoned, never
+// deleted, so both relations keep the default RESTRICT. `signedAt` + the terms are the billing record the
+// platform percentage reads (MR-5); no money moves here.
+model ContractProposal {
+  id           String          @id @default(uuid(7)) @db.Uuid
+  editorId     String          @db.Uuid
+  editor       Account         @relation("ContractEditor", fields: [editorId], references: [id])
+  talentId     String          @db.Uuid
+  talent       Account         @relation("ContractTalent", fields: [talentId], references: [id])
+  houseName    String
+  scope        String
+  contractType String // edition | commande | licence
+  amountCents  Int? // guaranteed amount (à-valoir or fee), euro cents
+  royaltyBps   Int? // royalty rate in hundredths of a percent (850 = 8,5 %)
+  currency     String          @default("eur")
+  message      String?
+  status       String          @default("proposed") // proposed | negotiation | signed | declined | void (CS-11: closed by the platform)
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  signedAt     DateTime?
+  events       ContractEvent[]
+  // CS-11: the title the contract binds (null = the talent personally, e.g. a commande). On a co-authored work
+  // the contract is signed only once EVERY current co-author has signed it (ContractSignature).
+  workId       String?             @db.Uuid
+  work         Work?               @relation(fields: [workId], references: [id])
+  signatures   ContractSignature[]
+
+  // + partial unique index (migration SQL): one OPEN (proposed | negotiation) proposal per editor and talent.
+  @@index([editorId, createdAt])
+  @@index([talentId, createdAt])
+  @@index([workId])
+}
+
+// CS-11: one co-author's in-app signature of a contract on a shared title (who, when). Append-only: the contract
+// moves to `signed` only when every current co-author has a row; a co-author's refusal declines it.
+model ContractSignature {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  accountId  String           @db.Uuid
+  account    Account          @relation("ContractSigner", fields: [accountId], references: [id])
+  signedAt   DateTime         @default(now())
+
+  @@unique([contractId, accountId])
+  @@index([accountId])
+}
+
+// ── CS-11: collaboration rights & licensing agreement ──
+// The group's rights base for a work: who owns the IP and what the platform may do with it. Append-only: a change
+// of terms is a NEW version row (never an edit), so every consent stays tied to the exact terms it accepted, and
+// the latest version is the agreement in force. Keyed on the Work (durable through a CS-16 project purge, like
+// GroupEvent). It governs EXPLOITATION only: attribution is the droit de paternité, never part of it.
+model RightsAgreement {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  workId         String          @db.Uuid
+  work           Work            @relation(fields: [workId], references: [id])
+  version        Int
+  ownershipModel RightsOwnership
+  soleOwnerId    String?         @db.Uuid
+  soleOwner      Account?        @relation("RightsSoleOwner", fields: [soleOwnerId], references: [id])
+  clauses        Json // RightsClauses (packages/shared rights.ts); `publication` is always true
+  notes          String? // « Précisions »
+  createdById    String          @db.Uuid
+  createdBy      Account         @relation("RightsAuthor", fields: [createdById], references: [id])
+  createdAt      DateTime        @default(now())
+  consents       RightsConsent[]
+
+  @@unique([workId, version])
+  @@index([soleOwnerId])
+  @@index([createdById])
+}
+
+enum RightsOwnership {
+  equal
+  by_revenue_share
+  sole
+}
+
+// A member's explicit acceptance of ONE version (« J'accepte les termes ci-dessus »). Never updated or deleted: a
+// new version simply has no consents yet, which is what « changing terms resets consents » means.
+model RightsConsent {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  agreementId      String          @db.Uuid
+  agreement        RightsAgreement @relation(fields: [agreementId], references: [id])
+  accountId        String          @db.Uuid
+  account          Account         @relation(fields: [accountId], references: [id])
+  agreementVersion Int
+  acceptedAt       DateTime        @default(now())
+
+  @@unique([agreementId, accountId])
+  @@index([accountId])
+}
+
+model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  status     String // the status entered
+  actorId    String?          @db.Uuid // CS-11: null = the platform (a proposal closed as void), never a person
+  actor      Account?         @relation("ContractEventActor", fields: [actorId], references: [id], onDelete: Restrict) // accounts are tombstoned, never deleted
+  reason     String? // CS-11: why the platform moved it (`account_erased` for a void)
+  at         DateTime         @default(now())
+
+  @@index([contractId, at])
+  @@index([actorId])
+}
+
+// ── AD-10: the user action log (actor-based, append-only: no update or delete path in the API) ───
+// Two writers: ActionLogService.record() for session events (signup, login, logout, profile and
+// preference edits) and MR-4 subscription changes (best-effort), and Postgres triggers that mirror
+// every audit record (RoleChangeAudit, ReportAction, ModerationAction except a ban's hides, Sanction,
+// Appeal, ContestEntryAudit, GroupEvent, ContractEvent, EditorVerificationRequest, ArticleEvent) in
+// the SAME transaction: no code path can skip it. Triggers: migrations 20261216400000 (tables that
+// exist by then) and 20261219000000 (later tables; a trigger migration must sort after its table).
+// `metadata` never copies free text (notes, motifs): the source record keeps it. F-14 erasure nulls
+// actorId, ip and userAgent; the nightly sweep nulls ip and userAgent after 12 months (partial index
+// on createdAt, in the migration: schema.prisma cannot express it).
+model UserActionLog {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  actorId    String?  @db.Uuid
+  actor      Account? @relation("ActionLogActor", fields: [actorId], references: [id], onDelete: SetNull)
+  action     String // ActionType (packages/shared actionlog.ts)
+  targetType String? // account | work | illustration | comment | review | report | sanction | contest | contract | article | support_ticket | conversation
+  targetId   String?  @db.Uuid
+  metadata   Json?
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
+}
+
+// CS-9 / 5F « Exporter », CS-12 « Dupliquer » and « Importer »: a background job on a project (one export file,
+// a duplicate, the cards of an import), run by the `project-jobs` queue and polled by the person who asked (GET /project-jobs/:id).
+// `format`: PROJECT_EXPORT_FORMATS, 'duplicate' or 'import'. `status`: pending | ready | failed. An export's file is
+// a private Media owned by the requester (signed download); exports expire after PROJECT_EXPORT_TTL_DAYS.
+model ProjectJob {
+  id              String    @id @default(uuid(7)) @db.Uuid
+  projectId       String    @db.Uuid
+  project         Project   @relation("ProjectJobs", fields: [projectId], references: [id], onDelete: Cascade)
+  chapterId       String?   @db.Uuid
+  chapter         Chapter?  @relation(fields: [chapterId], references: [id], onDelete: SetNull)
+  requestedById   String    @db.Uuid
+  requestedBy     Account   @relation(fields: [requestedById], references: [id])
+  format          String
+  status          String    @default("pending")
+  mediaId         String?   @unique @db.Uuid
+  media           Media?    @relation(fields: [mediaId], references: [id], onDelete: SetNull)
+  resultProjectId String?   @db.Uuid
+  resultProject   Project?  @relation("ProjectJobResults", fields: [resultProjectId], references: [id], onDelete: SetNull)
+  error           String?
+  note            String? // a finished job's caveat for its person (e.g. the shared scenario not copied)
+  // CS-12 « Importer »: the uploaded planches, in order ({ files: [{ mediaId, filename }] }), and the client's key.
+  input           Json?
+  idempotencyKey  String?
+  createdAt       DateTime  @default(now())
+  heartbeatAt     DateTime? // set by the worker when it starts the job, then every few minutes (staleness)
+  readyAt         DateTime?
+
+  @@unique([requestedById, idempotencyKey]) // a retried import returns its job (NULL keys never collide)
+  @@index([projectId])
+  @@index([chapterId])
+  @@index([requestedById, status]) // the per-person « jobs in flight » cap
+  // + partial unique index (migration SQL): one PENDING job per (requestedById, projectId, chapterId, format).
+  @@index([resultProjectId])
+  @@index([createdAt]) // the expiry sweep
 }

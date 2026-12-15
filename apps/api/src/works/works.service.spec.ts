@@ -2,6 +2,7 @@ import { WORK_CHAPTER_PAGE_SIZE } from '@encre-et-plume/shared';
 import { WorksService } from './works.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 const WORK_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   id: 'w1',
@@ -46,7 +47,7 @@ const REVIEW_ROW = (overrides: Partial<Record<string, unknown>> = {}) => ({
   storyRating: 4,
   artRating: 5,
   text: 'Superbe.',
-  hidden: false,
+  status: 'visible',
   createdAt: new Date('2026-06-10'),
   ...overrides,
 });
@@ -57,6 +58,9 @@ describe('WorksService', () => {
     work: { findFirst: jest.Mock; update: jest.Mock };
     chapter: { findMany: jest.Mock; count: jest.Mock };
     planche: { findMany: jest.Mock; count: jest.Mock };
+    subscription?: { count: jest.Mock; groupBy?: jest.Mock };
+    review: { aggregate: jest.Mock };
+    moderationAction: { findMany: jest.Mock };
   };
   let redis: { get: jest.Mock; set: jest.Mock };
 
@@ -65,6 +69,8 @@ describe('WorksService', () => {
       work: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
       chapter: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
       planche: { findMany: jest.fn().mockResolvedValue([]), count: jest.fn().mockResolvedValue(0) },
+      review: { aggregate: jest.fn().mockResolvedValue({ _avg: { storyRating: null, artRating: null }, _count: { _all: 0 } }) },
+      moderationAction: { findMany: jest.fn().mockResolvedValue([]) },
     };
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn().mockResolvedValue(undefined) };
     service = new WorksService(prisma as unknown as PrismaService, redis as unknown as RedisService);
@@ -77,7 +83,32 @@ describe('WorksService', () => {
       const result = await service.getWork('inconnu');
 
       expect(result).toBeNull();
+      // AD-4: the page read keeps revoked works (their creators and the staff still open it); the controller gates.
       expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ slug: 'inconnu', publishedAt: { not: null } });
+    });
+
+    it('AD-4: a visible work carries no notice; a revoked one carries its latest revoke from the history', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      expect((await service.getWork('lames-de-brume'))?.moderation).toBeNull();
+      expect(prisma.moderationAction.findMany).not.toHaveBeenCalled();
+
+      const at = new Date('2026-12-10T10:00:00Z');
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      prisma.moderationAction.findMany.mockResolvedValue([{ targetId: WORK_ROW().id, note: 'Plagiat', createdAt: at }]);
+      expect((await service.getWork('lames-de-brume'))?.moderation).toEqual({ motif: 'Plagiat', at: at.toISOString() });
+    });
+
+    it('AD-4: hidden without any revoke row is still hidden (the stored status decides, never the audit)', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      prisma.moderationAction.findMany.mockResolvedValue([]);
+      expect((await service.getWork('lames-de-brume'))?.moderation).toEqual({ motif: null, at: null });
+    });
+
+    it('AD-4: the chapter and planche lists of a revoked work are public reads (PUBLIC_CONTENT)', async () => {
+      await service.getChapters('lames-de-brume', 1);
+      await service.getPlanches('lames-de-brume');
+      expect(prisma.work.findFirst.mock.calls[0][0].where).toEqual({ slug: 'lames-de-brume', ...PUBLIC_CONTENT });
+      expect(prisma.work.findFirst.mock.calls[1][0].where).toEqual({ slug: 'lames-de-brume', ...PUBLIC_CONTENT });
     });
 
     it('maps a published work: stats, synopsis, hashtags, no team/funding/reviews', async () => {
@@ -119,6 +150,20 @@ describe('WorksService', () => {
       expect(result?.hashtags).toEqual(['#seinen']);
     });
 
+    it('MC-3 Mode B: collabOpen follows the live project\'s « Demandes de collaboration » toggle', async () => {
+      const open = { collabOpen: true, deletedAt: null, archivedAt: null };
+      for (const [project, expected] of [
+        [open, true],
+        [{ ...open, collabOpen: false }, false],
+        [{ ...open, deletedAt: new Date() }, false],
+        [{ ...open, archivedAt: new Date() }, false],
+        [null, false],
+      ] as const) {
+        prisma.work.findFirst.mockResolvedValue(WORK_ROW({ project }));
+        expect((await service.getWork('lames-de-brume'))?.collabOpen).toBe(expected);
+      }
+    });
+
     it('maps team from WorkCreator rows (name/slug/role/city/avatar)', async () => {
       prisma.work.findFirst.mockResolvedValue(WORK_ROW({ creators: [CREATOR_ROW()] }));
 
@@ -127,6 +172,19 @@ describe('WorksService', () => {
       expect(result?.team).toEqual([
         { id: 'acc1', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'dessinateur', city: 'Lyon', avatar: null },
       ]);
+    });
+
+    it('CS-11: a former co-author stays credited, marked and listed after the current team (droit de paternité)', async () => {
+      prisma.work.findFirst.mockResolvedValue(
+        WORK_ROW({
+          creators: [
+            CREATOR_ROW({ order: 0, retiredAt: new Date(), account: { id: 'old', displayName: 'Léa Martin', profileSlug: 'l', avatar: null, profile: null } }),
+            CREATOR_ROW({ order: 1 }),
+          ],
+        }),
+      );
+      const result = await service.getWork('lames-de-brume');
+      expect(result?.team.map((m) => [m.id, m.former ?? false])).toEqual([['acc1', false], ['old', true]]);
     });
 
     it('derives meta from the real creators and the real published-chapter count', async () => {
@@ -159,19 +217,22 @@ describe('WorksService', () => {
       prisma.work.findFirst.mockResolvedValue(
         WORK_ROW({
           fundingGoals: [
-            { id: 'fg1', title: 'Impression', currentCents: 5000, targetCents: 10000, order: 0 },
-            { id: 'fg2', title: 'Surprogress', currentCents: 20000, targetCents: 10000, order: 1 },
-            { id: 'fg3', title: 'Zero target', currentCents: 100, targetCents: 0, order: 2 },
+            { id: 'fg1', title: 'Impression', description: 'Papier', targetCents: 10000, order: 0 },
+            { id: 'fg2', title: 'Surprogress', description: '', targetCents: 2500, order: 1 },
+            { id: 'fg3', title: 'Zero target', description: '', targetCents: 0, order: 2 },
           ],
         }),
       );
+      // MR-2: current = 2 active subscribers on a 25 € tier, from the subscriptions, not a stored figure.
+      prisma.subscription = { count: jest.fn(), groupBy: jest.fn().mockResolvedValue([{ tierId: "t1", _count: { _all: 2 } }]) };
+      (prisma as never as { supportTier: unknown }).supportTier = { findMany: jest.fn().mockResolvedValue([{ id: 't1', priceCents: 2500 }]) };
 
       const result = await service.getWork('lames-de-brume');
 
       expect(result?.fundingGoals).toEqual([
-        { id: 'fg1', title: 'Impression', currentCents: 5000, targetCents: 10000, pct: 50 },
-        { id: 'fg2', title: 'Surprogress', currentCents: 20000, targetCents: 10000, pct: 100 },
-        { id: 'fg3', title: 'Zero target', currentCents: 100, targetCents: 0, pct: 0 },
+        { id: 'fg1', title: 'Impression', description: 'Papier', currentCents: 5000, targetCents: 10000, pct: 50 },
+        { id: 'fg2', title: 'Surprogress', description: '', currentCents: 5000, targetCents: 2500, pct: 100 },
+        { id: 'fg3', title: 'Zero target', description: '', currentCents: 5000, targetCents: 0, pct: 0 },
       ]);
     });
 
@@ -185,19 +246,13 @@ describe('WorksService', () => {
       expect(roman?.proseExcerpt).toBe('La pluie...');
     });
 
-    it('aggregates ratingAvg/ratingStoryAvg/ratingArtAvg/reviewCount from Review rows (overall = mean of per-review (story+art)/2)', async () => {
-      prisma.work.findFirst.mockResolvedValue(
-        WORK_ROW({
-          reviews: [
-            REVIEW_ROW({ id: 'r1', storyRating: 4, artRating: 4 }),
-            REVIEW_ROW({ id: 'r2', storyRating: 5, artRating: 3 }),
-          ],
-        }),
-      );
+    it('aggregates ratingAvg/ratingStoryAvg/ratingArtAvg/reviewCount from the visible reviews only (overall = mean of both dimensions)', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      prisma.review.aggregate.mockResolvedValue({ _avg: { storyRating: 4.5, artRating: 3.5 }, _count: { _all: 2 } });
 
       const result = await service.getWork('lames-de-brume');
 
-      // overall per review: (4+4)/2=4, (5+3)/2=4 -> mean 4
+      expect(prisma.review.aggregate.mock.calls[0][0].where).toMatchObject({ workId: 'w1', status: 'visible' });
       expect(result?.ratingAvg).toBe(4);
       expect(result?.ratingStoryAvg).toBe(4.5);
       expect(result?.ratingArtAvg).toBe(3.5);
@@ -216,13 +271,22 @@ describe('WorksService', () => {
     });
 
     it('a hidden review is still returned with hidden:true and text blanked', async () => {
-      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ reviews: [REVIEW_ROW({ hidden: true, text: 'contenu modéré' })] }));
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ reviews: [REVIEW_ROW({ status: 'hidden', text: 'contenu modéré' })] }));
 
       const result = await service.getWork('lames-de-brume');
 
       expect(result?.reviews).toEqual([
         { id: 'r1', authorName: 'Lea', storyRating: 4, artRating: 5, text: '', hidden: true },
       ]);
+    });
+
+    it('serves only the first page of non-deleted reviews from non-erased authors', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW());
+      await service.getWork('lames-de-brume');
+      const reviews = prisma.work.findFirst.mock.calls[0][0].include.reviews;
+      expect(reviews.where.status).toEqual({ in: ['visible', 'hidden'] });
+      expect(reviews.where.OR).toEqual([{ authorId: null }, { author: { deletedAt: null } }]);
+      expect(reviews.take).toBe(10);
     });
 
     it('chapterCount counts published chapters only (publishAt <= now)', async () => {
@@ -268,7 +332,7 @@ describe('WorksService', () => {
       await service.getWork('carnet-d-encre');
 
       const include = prisma.work.findFirst.mock.calls[0][0].include;
-      expect(include.collectionItems.where).toEqual({ illustration: { publishedAt: { not: null } } });
+      expect(include.collectionItems.where).toEqual({ illustration: { ...PUBLIC_CONTENT } });
     });
 
     it('DR-12: a non-collection (Manga) work has collectionItems null', async () => {
@@ -426,10 +490,29 @@ describe('WorksService', () => {
       const result = await service.getAudienceRating('le-dernier-ronin');
 
       expect(prisma.work.findFirst.mock.calls[0][0]).toEqual({
-        where: { slug: 'le-dernier-ronin', publishedAt: { not: null } },
+        where: { slug: 'le-dernier-ronin', ...PUBLIC_CONTENT },
         select: { audienceRating: true },
       });
       expect(result).toBe('18+');
+    });
+  });
+
+  describe('isSupporter (MR-1)', () => {
+    it('true only for an ACTIVE project-scope subscription on this work', async () => {
+      prisma.subscription = { count: jest.fn().mockResolvedValue(1) };
+      prisma.work.findFirst.mockResolvedValue({ id: 'w1' });
+
+      await expect(service.isSupporter('acc-fan', 'lames-de-brume')).resolves.toBe(true);
+      expect(prisma.subscription.count).toHaveBeenCalledWith({
+        where: { supporterId: 'acc-fan', scope: 'project', scopeId: 'w1', OR: [{ status: { in: ['active', 'past_due', 'cancelled'] }, currentPeriodEnd: { gt: expect.any(Date) } }, { status: 'active', currentPeriodEnd: { gt: expect.any(Date) } }] },
+      });
+
+      prisma.subscription.count.mockResolvedValue(0);
+      await expect(service.isSupporter('acc-x', 'lames-de-brume')).resolves.toBe(false);
+
+      prisma.work.findFirst.mockResolvedValue(null);
+      await expect(service.isSupporter('acc-fan', 'inconnu')).resolves.toBe(false);
+      expect(prisma.work.findFirst.mock.calls.at(-1)[0].where).toEqual({ slug: 'inconnu', ...PUBLIC_CONTENT }); // AD-4
     });
   });
 });

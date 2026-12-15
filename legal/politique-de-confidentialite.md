@@ -27,12 +27,14 @@ Règlement (UE) 2016/679 (RGPD) et loi n° 78-17 du 6 janvier 1978 modifiée.
 | 6 | **Vérification de l'âge et accès aux contenus réservés aux majeurs** | Obligation légale (art. 6.1.c) | Date de naissance, statut de majorité, journal des accès aux contenus restreints | Durée du compte |
 | 7 | **Modération, signalements et sanctions** | Obligation légale (art. 6.1.c ; règlement (UE) 2022/2065) et intérêt légitime (art. 6.1.f) : assurer un environnement sûr et traiter les abus | Contenus signalés, motifs, décisions, exposés des motifs, réclamations, historique des mesures | [DUREE_CONSERVATION_MODERATION] à compter de la décision |
 | 8 | **Blocages et masquages entre utilisateurs** | Exécution du contrat (art. 6.1.b) | Identifiants des utilisateurs concernés, type et date de la mesure | Jusqu'à levée par l'utilisateur |
-| 9 | **Sécurité, prévention de la fraude, journaux techniques** | Intérêt légitime (art. 6.1.f) : préserver l'intégrité du service et des comptes | Adresse IP, agent utilisateur, horodatages de connexion, identifiants de session, événements d'erreur | [DUREE_CONSERVATION_LOGS] |
+| 9 | **Sécurité, prévention de la fraude, journaux techniques** | Intérêt légitime (art. 6.1.f) : préserver l'intégrité du service et des comptes | Adresse IP, agent utilisateur, horodatages de connexion, identifiants de session, événements d'erreur, journal d'activité du compte (connexions, modifications, décisions) | Adresse IP et agent utilisateur des connexions : 12 mois, puis effacés (le journal d'activité garde l'action, sans eux) ; autres journaux techniques : [DUREE_CONSERVATION_LOGS] |
 | 10 | **Authentification à deux facteurs** | Exécution du contrat (art. 6.1.b) | Secret TOTP, codes de secours (hachés), dates d'activation | Jusqu'à désactivation |
 | 11 | **Assistance et réclamations** | Exécution du contrat et intérêt légitime (art. 6.1.f) : traiter les demandes | Objet, contenu du message, coordonnées, échanges | [DUREE_CONSERVATION_SUPPORT] |
 | 12 | **Preuve de l'acceptation des conditions** | Obligation légale (art. 6.1.c) et intérêt légitime | Version acceptée, date, identifiant du compte | [DUREE_PREUVE_ACCEPTATION] |
 | 13 | **Export et suppression des données à la demande** | Obligation légale (art. 6.1.c ; art. 15, 17 et 20 RGPD) | Archive générée, date, statut, lien de téléchargement | Archive supprimée après [DUREE_ARCHIVE_EXPORT] |
 | 14 | **Mesure d'audience** | Intérêt légitime (art. 6.1.f) : mesure d'audience strictement limitée au sens de la recommandation CNIL (voir l'article 9 bis) | Pages consultées (chemin seul, jamais les paramètres d'URL), domaine du site référent, identifiant technique quotidien non persistant, données agrégées | Évènements bruts : 90 jours ; statistiques agrégées : 25 mois |
+| 15 | **Accès de la modération aux conversations** | Intérêt légitime (art. 6.1.f) : traiter les signalements et protéger la sécurité des personnes ; obligation légale (art. 6.1.c) le cas échéant | Messages, pièces jointes et participants de la conversation consultée ; journal de chaque consultation (membre de l'équipe, conversation, date), sans le contenu des messages | Messages : durée du traitement n° 4 ; journal des consultations : 12 mois, puis effacé |
+| 16 | **Paiements, reçus et avoirs** | Obligation légale (art. 6.1.c ; article L. 123-22 du Code de commerce) et exécution du contrat (art. 6.1.b) | Montant, date et objet de chaque paiement (palier, œuvre ou page de soutien), numéro de reçu, remboursements et avoirs, demandes de remboursement et leur motif, date de la demande d'accès immédiat et de la renonciation au droit de rétractation ; aucune donnée de carte (traitée par le prestataire de paiement) | 10 ans (pièces justificatives comptables), y compris après la suppression du compte ; un reçu ou un avoir émis n'est jamais modifié |
 
 > **À vérifier avant publication.** Chaque durée ci-dessus est une décision de l'exploitant, pas une valeur légale. Une politique qui indique « durée nécessaire » sans chiffre est le manquement le plus fréquemment relevé par la CNIL.
 
@@ -57,6 +59,8 @@ Les données sont accessibles aux personnels habilités de l'Éditeur et aux sou
 | [NOM_STOCKAGE_OBJET] | Stockage des images et fichiers | [PAYS] | [ADEQUATION / CLAUSES_CONTRACTUELLES_TYPES] |
 | [NOM_SERVICE_EMAIL] | Envoi des courriels de service | [PAYS] | [ADEQUATION / CLAUSES_CONTRACTUELLES_TYPES] |
 | [NOM_SUPERVISION_ERREURS] | Détection et diagnostic des incidents techniques | [PAYS] | [ADEQUATION / CLAUSES_CONTRACTUELLES_TYPES] |
+
+**Accès aux conversations.** Les membres habilités de l'équipe d'administration et de modération peuvent lire une conversation, y compris une conversation privée, uniquement pour traiter un signalement ou une question de sécurité des personnes ou d'obligation légale. Cet accès est en lecture seule et chaque consultation est journalisée (traitement n° 15).
 
 Aucune donnée n'est vendue ni cédée à des tiers à des fins commerciales.
 
@@ -96,7 +100,10 @@ L'effacement peut être refusé ou différé lorsque la conservation est nécess
 - pour le respect d'une obligation légale ;
 - pour la constatation, l'exercice ou la défense de droits en justice ;
 - pour la conservation des décisions de modération et de leurs motifs, aux fins de traitement des recours ;
+- pour la conservation des pièces justificatives comptables, dont les reçus et avoirs émis, pendant dix ans (article L. 123-22 du Code de commerce) : un reçu ou un avoir émis n'est jamais modifié ni effacé, la personne en conserve en outre la copie reçue par courriel (traitement n° 16) ;
 - pour le maintien des **crédits d'auteur** prévus à l'article 8.3 des CGU, le droit à la paternité étant perpétuel et inaliénable (article L. 121-1 du Code de la propriété intellectuelle). Le nom d'auteur peut, à la demande de l'intéressé, être remplacé par un pseudonyme ou une mention neutre lorsque cela reste compatible avec les droits des coauteurs.
+
+> **À faire valider par un avocat avant publication.** La durée de conservation des pièces de paiement (traitement n° 16) et la limite qu'elle pose au droit à l'effacement (article 17.3.b du RGPD) sont la décision de l'exploitant (MR-7), à confirmer.
 
 ## Article 9 : Cookies et traceurs
 

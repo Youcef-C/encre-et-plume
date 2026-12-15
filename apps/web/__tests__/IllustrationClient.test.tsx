@@ -10,6 +10,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     getIllustration: vi.fn(),
     getIllustrationMore: vi.fn(),
     updateIllustration: vi.fn(),
+    getComments: vi.fn().mockResolvedValue({ items: [], total: 0, nextCursor: null, allowComments: true }),
   };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -185,5 +186,13 @@ describe('IllustrationClient (DR-6 FE-T1)', () => {
 
     await waitFor(() => expect(screen.getByRole('heading', { level: 1, name: 'Aube Nouvelle' })).toBeInTheDocument());
     expect(screen.getByText('#nuit')).toBeInTheDocument();
+  });
+
+  // AD-4: a revoked illustration reaches its artist and the staff only, read-only, with the notice.
+  it('a revoked illustration shows the notice, without comments', async () => {
+    vi.mocked(api.getIllustration).mockResolvedValue({ ...detail, moderation: { motif: 'Planches copiées', at: '2026-12-10T10:00:00.000Z' } });
+    render(<IllustrationClient id="dr5-illus-1" />);
+    expect(await screen.findByRole('status', { name: 'Illustration révoquée' })).toBeInTheDocument();
+    expect(api.getComments).not.toHaveBeenCalled();
   });
 });

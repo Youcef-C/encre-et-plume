@@ -5,6 +5,7 @@ import { resolveGenre, normalizeGenres } from '@encre-et-plume/shared';
 import { ProfilesService } from './profiles.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -74,6 +75,19 @@ describe('genre vocabulary (@encre-et-plume/shared)', () => {
 
 // ─── ProfilesService tests ─────────────────────────────────────────────────────
 
+describe('ProfilesService (AD-6)', () => {
+  const make = () => {
+    const prisma = { account: { findUnique: jest.fn() } };
+    return { prisma, svc: new ProfilesService(prisma as never, {} as never, {} as never, {} as never) };
+  };
+  it('a banned profile and its collections answer the same 404 as an unknown one', async () => {
+    const { prisma, svc } = make();
+    prisma.account.findUnique.mockResolvedValue({ id: 'u2', bannedAt: new Date(), profile: null });
+    await expect(svc.getBySlug('aya')).rejects.toThrow('Not Found');
+    await expect(svc.getCollections('aya')).rejects.toThrow('Not Found');
+  });
+});
+
 describe('ProfilesService', () => {
   let service: ProfilesService;
   let prisma: {
@@ -84,6 +98,7 @@ describe('ProfilesService', () => {
   };
   let blocks: { pairFlags: jest.Mock; isBlockedPair: jest.Mock };
   let connections: { stateBetween: jest.Mock };
+  let follows: { countFollowers: jest.Mock; isFollowing: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -97,10 +112,12 @@ describe('ProfilesService', () => {
       isBlockedPair: jest.fn().mockResolvedValue(false),
     };
     connections = { stateBetween: jest.fn().mockResolvedValue('none') };
+    follows = { countFollowers: jest.fn().mockResolvedValue(3), isFollowing: jest.fn().mockResolvedValue(true) };
     service = new ProfilesService(
       prisma as unknown as PrismaService,
       blocks as unknown as never,
       connections as unknown as never,
+      follows as unknown as never,
     );
   });
 
@@ -119,7 +136,15 @@ describe('ProfilesService', () => {
       expect(res.city).toBe('Lyon, FR');
       // roleLine no longer includes the city (location shows as "Région, Pays" instead).
       expect(res.roleLine).toBe('encre & screentone');
-      expect(res.counters).toEqual({ followers: 0, likes: 0, works: 0, supporters: 0 });
+      expect(res.counters).toEqual({ followers: 3, likes: 0, works: 0, supporters: 0 });
+      expect(res.viewerIsFollowing).toBe(false); // visitor
+    });
+
+    it('flags viewerIsFollowing for a signed-in non-owner viewer', async () => {
+      prisma.account.findUnique.mockResolvedValue({ ...BASE_ACCOUNT, profile: BASE_PROFILE });
+      const res = await service.getBySlug('yuki-moreau', 'viewer-1');
+      expect(follows.isFollowing).toHaveBeenCalledWith('viewer-1', BASE_ACCOUNT.id);
+      expect(res.viewerIsFollowing).toBe(true);
     });
 
     it('returns default nulls/empty arrays when no Profile row exists (D6)', async () => {
@@ -161,11 +186,12 @@ describe('ProfilesService', () => {
       const workWhere = prisma.work.findMany.mock.calls[0][0].where;
       expect(workWhere.format).toBe('Illustration(s)');
       expect(workWhere.creators).toEqual({ some: { accountId: 'acc-1' } });
+      expect(workWhere).toMatchObject(PUBLIC_CONTENT); // AD-4: a revoked collection leaves the public profile
       expect(res.collections).toEqual([{ id: 'w1', slug: 'carnet-d-encre', title: "Carnet d'Encre", cover: null, count: 3 }]);
 
       // standalone = published illustrations with no collection membership
       const illuWhere = prisma.illustration.findMany.mock.calls[0][0].where;
-      expect(illuWhere).toEqual({ artistId: 'acc-1', publishedAt: { not: null }, collections: { none: {} } });
+      expect(illuWhere).toEqual({ artistId: 'acc-1', ...PUBLIC_CONTENT, collections: { none: {} } });
       expect(res.illustrations.map((c) => c.id)).toEqual(['i9']);
     });
 

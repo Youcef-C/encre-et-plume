@@ -242,6 +242,50 @@ describe('EditorClient (Éditeur shell)', () => {
     expect(screen.getByRole('menuitem', { name: 'Copier le lien' })).toBeInTheDocument();
   });
 
+  // CS-17 — zoom scales only the writing sheet; shortcuts + persistence per user.
+  it('zooms the sheet with the buttons and Cmd/Ctrl shortcuts, and remembers the level', async () => {
+    localStorage.clear();
+    await renderEditor(makeDoc());
+    const sheet = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!;
+    const zoomOf = () => sheet().dataset.zoom;
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Zoom avant' }));
+    expect(zoomOf()).toBe('125');
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('125');
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    fireEvent.keyDown(window, { key: '-', ctrlKey: true });
+    expect(zoomOf()).toBe('75');
+    fireEvent.keyDown(window, { key: '=', metaKey: true });
+    expect(zoomOf()).toBe('100');
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(screen.getByRole('status', { name: 'Zoom 100 %' })).toBeInTheDocument();
+    expect(localStorage.getItem('ep:editorZoom:me')).toBe('100');
+    // The toolbar is outside the scaled sheet.
+    expect(sheet().contains(screen.getByRole('group', { name: 'Zoom' }))).toBe(false);
+    localStorage.clear();
+  });
+
+  it('CS-17: Cmd/Ctrl+wheel steps once per meaningful delta; shortcuts yield to dialogs and inputs', async () => {
+    localStorage.clear();
+    window.scrollBy = vi.fn();
+    await renderEditor(makeDoc());
+    const zoomOf = () => document.querySelector<HTMLElement>('.ep-ed-sheet[data-zoom]')!.dataset.zoom;
+    const canvas = document.querySelector('.ep-ed-canvas')!;
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -20 });
+    expect(zoomOf()).toBe('100'); // 40 accumulated, below a step
+    fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -30 });
+    expect(zoomOf()).toBe('125');
+    const input = document.createElement('input');
+    document.body.appendChild(input);
+    fireEvent.keyDown(input, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('125'); // an input keeps Ctrl+0
+    input.remove();
+    fireEvent.keyDown(window, { key: '0', ctrlKey: true });
+    expect(zoomOf()).toBe('100');
+    localStorage.clear();
+  });
+
   it('counts « N cases » + « N mots » live from the document', async () => {
     await renderEditor(makeDoc());
     // fakeEditor: one case, text « sous la pluie ».
@@ -351,6 +395,30 @@ describe('EditorClient (Éditeur shell)', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Enregistrer' }));
     await waitFor(() => expect(screen.getByText('v2')).toBeInTheDocument());
     expect(screen.getByText('Nouvelle version enregistrée')).toBeInTheDocument();
+  });
+
+  // CS-19 — without « Fusion » the version is a PROPOSAL: the button and the modal say so, the toast
+  // says it waits, and the head chip stays on the last integrated version.
+  it('CS-19: without « Fusion » the version is proposed and the head chip stays put', async () => {
+    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, canMerge: false }));
+    (api.snapshotEditorVersion as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'a1', filename: 'scenario.html', currentVersion: 1, proposedVersion: 2 });
+    expect(screen.queryByRole('button', { name: 'Enregistrer une nouvelle version' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Proposer une nouvelle version' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Proposer une nouvelle version' });
+    // Plain terms: no screen names a « Fusion » right.
+    expect(dialog).toHaveTextContent('une personne responsable du projet');
+    expect(dialog).not.toHaveTextContent('Fusion');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Proposer' }));
+    expect(await screen.findByText('Version proposée : en attente de validation')).toBeInTheDocument();
+    expect(screen.getByText('v1')).toBeInTheDocument();
+    expect(screen.queryByText(/Aucune modification/)).not.toBeInTheDocument();
+  });
+
+  it('CS-19: a read-only member keeps the plain wording (nothing to propose)', async () => {
+    await renderEditor(makeDoc({ asset: { id: 'a1', filename: 'scenario.html', currentVersion: 1 }, canMerge: false }));
+    act(() => getProvider().handlers.onStatus!('connected'));
+    act(() => getProvider().handlers.onSync!({ canWrite: false } as never));
+    expect(await screen.findByRole('button', { name: 'Enregistrer une nouvelle version' })).toBeDisabled();
   });
 
   // User feedback 2026-09-01 — creating a version is a confirm modal showing the base content

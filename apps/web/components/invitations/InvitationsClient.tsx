@@ -43,8 +43,10 @@ const tagStyle: React.CSSProperties = {
 
 function StatusTag({ status }: { status: InvitationStatus }) {
   if (status === 'accepted') return <span style={{ ...tagStyle, color: '#fff', background: 'var(--green)' }}>Acceptée</span>;
-  if (status === 'declined') {
-    return <span style={{ ...tagStyle, color: 'var(--muted2)', border: '1px solid var(--muted2)' }}>Refusée</span>;
+  if (status === 'declined' || status === 'expired') {
+    return (
+      <span style={{ ...tagStyle, color: 'var(--muted2)', border: '1px solid var(--muted2)' }}>{status === 'expired' ? 'Expirée' : 'Refusée'}</span>
+    );
   }
   return <span style={{ ...tagStyle, color: 'var(--red-text)', border: '1px solid var(--red)' }}>En attente</span>;
 }
@@ -64,15 +66,23 @@ function InvitationRow({
   const [dmError, setDmError] = useState<string | null>(null);
 
   const sent = direction === 'sent';
+  // MC-3 Mode B: a join request has no recipient. Received (I lead the project) → the person is the one asking;
+  // sent → my own request, told by the project it is for.
+  const join = item.kind === 'join';
   // Received → the person is the sender; sent → the recipient we invited. The complementary craft is
   // always derived from the sender's role (item.from is the sender in both directions).
-  const person = sent ? item.to : item.from;
+  const person = sent ? (item.to ?? item.from) : item.from;
   const verb = item.from.role ? CRAFT_VERB[item.from.role] : 'collaborer';
   const firstName = person.name.split(' ')[0];
+  const projectTitle = item.project?.title ?? 'un projet';
+  // Every leader must accept (CS-10): « 1 accord sur 2 ».
+  const d = join && item.status === 'pending' ? item.decision : undefined;
+  const tally = d && `${d.accepted} accord${d.accepted > 1 ? 's' : ''} sur ${d.needed} : chaque responsable doit accepter`;
+  const answered = !sent && !!d?.viewerAnswer;
 
   const metaBits = [
     person.role ? ROLE_LABEL[person.role] : null,
-    item.project ? item.project.title : null,
+    item.project && !join ? item.project.title : null,
     `${sent ? 'envoyée' : 'reçue'} ${relativeTime(item.createdAt)}`,
   ].filter(Boolean);
 
@@ -90,20 +100,29 @@ function InvitationRow({
   }
 
   return (
-    <li className="ep-inv-card" style={item.status === 'declined' ? { background: 'var(--surface2)' } : undefined}>
+    <li className="ep-inv-card" style={item.status === 'declined' || item.status === 'expired' ? { background: 'var(--surface2)' } : undefined}>
       <Link href={`/${person.slug}`} aria-label={`Voir le profil de ${person.name}`} style={{ flexShrink: 0, display: 'block' }}>
         <span aria-hidden="true" style={{ display: 'block', ...dotAvatar(52, person.avatarUrl) }} />
       </Link>
       <div style={{ minWidth: 0, flex: 1, display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap', fontSize: 15 }}>
-          <Link href={`/${person.slug}`} className="ep-invite-sender" style={{ color: 'inherit', textDecoration: 'none' }}>
-            <b>{person.name}</b>
-          </Link>
-          <span style={{ color: 'var(--muted2)', fontSize: 12 }}>
-            {sent ? `a reçu votre invitation à ${verb}` : `vous invite à ${verb}`}
-          </span>
+          {join && sent ? (
+            <b>Votre demande pour rejoindre « {projectTitle} »</b>
+          ) : (
+            <>
+              <Link href={`/${person.slug}`} className="ep-invite-sender" style={{ color: 'inherit', textDecoration: 'none' }}>
+                <b>{person.name}</b>
+              </Link>
+              <span style={{ color: 'var(--muted2)', fontSize: 12 }}>
+                {join ? `demande à rejoindre « ${projectTitle} »` : sent ? `a reçu votre invitation à ${verb}` : `vous invite à ${verb}`}
+              </span>
+            </>
+          )}
         </div>
         <Parts items={metaBits} style={{ fontSize: 13, color: 'var(--muted2)' }} />
+        {tally && (
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>{answered ? `Vous avez accepté. ${tally}` : tally}</div>
+        )}
         {item.message && (
           <>
             <div className={expanded ? 'ep-inv-message' : 'ep-inv-message ep-inv-message--clamped'}>{item.message}</div>
@@ -136,7 +155,7 @@ function InvitationRow({
       </div>
 
       <div className="ep-inv-actions">
-        {item.status === 'pending' && !sent ? (
+        {item.status === 'pending' && !sent && !answered ? (
           <>
             <button
               type="button"

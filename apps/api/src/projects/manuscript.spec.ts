@@ -104,7 +104,6 @@ describe('getWorkspace · novel', () => {
       hashtags: [],
       creators: [{ accountId: 'acc-me', role: 'scenariste', groupRole: 'leader', permissions: [], account: { id: 'acc-me', displayName: 'Moi', avatar: null, profile: null } }],
       chapters: [{ id: 'ch-1', number: 1, title: 'Le quai', status: 'draft', targetPages: 20, stage: 'brouillon', holderId: 'acc-me', targetChars: 6000 }],
-      reviews: [],
     },
     pages: [],
     labels: [],
@@ -115,6 +114,8 @@ describe('getWorkspace · novel', () => {
       project: { findUnique: jest.fn().mockResolvedValue(row) },
       asset: { findMany: jest.fn().mockResolvedValue([]) },
       relayEvent: { groupBy: jest.fn().mockResolvedValue([]) },
+      workCreator: { findMany: jest.fn().mockResolvedValue([]) }, // CS-11 rights (solo)
+      rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const stub = {} as never;
     return { prisma, service: new ProjectsService(prisma as never, stub, stub, stub, stub, stub) };

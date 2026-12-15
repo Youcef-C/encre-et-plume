@@ -26,6 +26,7 @@ import Parts from '../Parts';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import AssetPreviewOverlay from '../projet/AssetPreviewOverlay';
 import AssetVersionsModal from '../projet/AssetVersionsModal';
+import { PROPOSED_NOTICE } from '../../lib/assetUpload';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import FichiersImport from './FichiersImport';
 import { Splitter, usePanelSize } from './Resizable';
@@ -43,6 +44,7 @@ export default function FichiersTab() {
   const { slug, workspace, chapter, chapterPages } = useStudioProject();
   const { account } = useSession();
   const canWrite = workspace.viewer.canWrite;
+  const canMerge = workspace.viewer.canMerge ?? false; // CS-19 « Fusion »: restore = repoint the head
 
   const [kind, setKind] = useState<AssetKind | ''>('');
   const [sort, setSort] = useState<AssetSort>('recent');
@@ -58,6 +60,7 @@ export default function FichiersTab() {
   const [versionsTarget, setVersionsTarget] = useState<AssetItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AssetItem | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
   const chapterId = chapter?.id;
@@ -160,7 +163,15 @@ export default function FichiersTab() {
             <option value="size">Trier : poids</option>
           </OnBrandSelect>
           {canWrite && (
-            <button type="button" className="ep-btn-dark ep-fichiers-import-btn" onClick={() => setImportOpen(true)} style={{ fontSize: 12, padding: '9px 15px' }}>
+            <button
+              type="button"
+              className="ep-btn-dark ep-fichiers-import-btn"
+              onClick={() => {
+                setNotice(null); // a new import says only what IT did
+                setImportOpen(true);
+              }}
+              style={{ fontSize: 12, padding: '9px 15px' }}
+            >
               ＋ Importer
             </button>
           )}
@@ -186,6 +197,11 @@ export default function FichiersTab() {
               {actionError}
             </div>
           )}
+          {notice && (
+            <div role="status" style={{ padding: '9px 18px', fontSize: 12, fontWeight: 700, color: 'var(--muted)' }}>
+              {notice}
+            </div>
+          )}
 
           {fetchError ? (
             <div style={emptyCell}>
@@ -206,11 +222,13 @@ export default function FichiersTab() {
                   role="row"
                   data-asset-card
                   className="ep-fichiers-row"
-                  data-hl={!!a.openNoteCount || !!a.frozen}
+                  data-hl={!!a.openNoteCount || !!a.frozen || !!a.pendingCount}
                 >
                   <Name thumb={a.thumbnailUrl} filename={a.filename} version={a.currentVersion}>
                     {!!a.openNoteCount && <Tag>{a.openNoteCount} {a.openNoteCount > 1 ? 'NOTES' : 'NOTE'}</Tag>}
                     {a.frozen && <Tag>FIGÉ</Tag>}
+                    {/* CS-19 — versions proposed without « Fusion », waiting to be integrated. */}
+                    {!!a.pendingCount && <Tag>{a.pendingCount} {a.pendingCount > 1 ? 'PROPOSITIONS' : 'PROPOSITION'}</Tag>}
                   </Name>
                   <Meta
                     type={kindLabel(a.kind, a.type)}
@@ -272,7 +290,7 @@ export default function FichiersTab() {
                     >
                       Ouvrir
                     </button>
-                    {canWrite && (
+                    {canMerge && (
                       <OverflowMenu label={`Actions pour ${v.filename} v${v.version}`} triggerStyle={moreBtn} width={210}>
                         {(close) => (
                           <MenuItem
@@ -319,7 +337,10 @@ export default function FichiersTab() {
           chapter={chapter}
           chapterPages={chapterPages}
           meId={account?.id ?? null}
-          onImported={refresh}
+          onImported={(proposed) => {
+            if (proposed) setNotice(PROPOSED_NOTICE); // one proposed file in the batch is enough
+            refresh();
+          }}
           onClose={() => setImportOpen(false)}
         />
       )}
@@ -339,6 +360,8 @@ export default function FichiersTab() {
       {versionsTarget && (
         <AssetVersionsModal
           slug={slug}
+          canManage={workspace.viewer.canManage}
+          canMerge={canMerge}
           asset={versionsTarget}
           readOnly={!canWrite}
           onClose={() => setVersionsTarget(null)}

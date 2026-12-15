@@ -16,6 +16,10 @@ import { SITE_URL } from '../lib/site';
  * URLs; BE-1 is already paginated, so the split is a one-function change the day it is needed.
  */
 export const revalidate = 3600;
+// Rendered per request, never prerendered: a build runs without the API (CI builds before starting it),
+// and a prerendered copy would then list the static routes only until its first revalidation. The
+// fetch below carries an explicit `revalidate`, so the Data Cache still reads the API at most hourly.
+export const dynamic = 'force-dynamic';
 
 const API = (process.env.NEXT_PUBLIC_API_URL as string | undefined) ?? 'http://localhost:3001';
 

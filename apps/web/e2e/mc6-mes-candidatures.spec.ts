@@ -53,6 +53,20 @@ const rowByTitle = (page: Page, title: string) => rows(page).filter({ hasText: t
 const figure = (page: Page, label: string) =>
   page.getByRole('complementary', { name: 'Vos chiffres' }).locator('div', { hasText: new RegExp(`^${label}`) });
 
+/**
+ * A seeded call's /appels card. The board lists newest first and pages: calls other suites leave on the
+ * shared dev database (scratch calls, API integration fixtures) can push the older seeded ones past the
+ * first page, so load more until it shows.
+ */
+async function boardCard(page: Page, title: string) {
+  const card = page.locator('.ep-call-board-card').filter({ hasText: title });
+  await expect(async () => {
+    if ((await card.count()) === 0) await page.getByRole('button', { name: 'Charger plus' }).click({ timeout: 2_000 });
+    expect(await card.count()).toBeGreaterThan(0);
+  }).toPass({ timeout: 20_000 });
+  return card;
+}
+
 test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures-fixture account)', () => {
   test.beforeEach(async ({ page }) => {
     await login(page, MC6_EMAIL);
@@ -82,8 +96,8 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await expect(rowByTitle(page, 'Aventure onirique').getByText('Refusée', { exact: true })).toBeVisible();
 
     // Meta line: « owner · cherche … » (what the call sought), then the sent date + sample count.
-    await expect(rowByTitle(page, 'Récit fantastique').getByText('Théo M. · cherche scénario')).toBeVisible();
-    await expect(rowByTitle(page, 'Récit fantastique').getByText(/^Envoyée le .+ · 1 échantillon$/)).toBeVisible();
+    await expect(rowByTitle(page, 'Récit fantastique').getByText('Théo M. cherche scénario')).toBeVisible();
+    await expect(rowByTitle(page, 'Récit fantastique').getByText(/^Envoyée le .+ 1 échantillon$/)).toBeVisible();
     await expect(page.getByText('3 candidatures sur 3')).toBeVisible();
 
     // « Vos chiffres »: per-status totals, independent of the active chip.
@@ -114,7 +128,7 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
 
     await expect(page).toHaveURL(/\/appels\?call=/);
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('.ep-call-board-card').filter({ hasText: 'Récit fantastique' })).toBeVisible();
+    await expect(await boardCard(page, 'Récit fantastique')).toBeVisible();
   });
 
   test('MC6-E4: withdraw a pending row via the « Retirer ma candidature » dialog — row gone, counts update, board flips to Candidater, re-apply possible', async ({
@@ -144,7 +158,7 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     // applicant re-apply path works (hasApplied is false again server-side).
     await page.goto('/appels');
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
-    const card = page.locator('.ep-call-board-card').filter({ hasText: 'Récit fantastique' });
+    const card = await boardCard(page, 'Récit fantastique');
     await expect(card.getByRole('button', { name: 'Candidater' })).toBeVisible();
     await expect(card.getByRole('button', { name: 'Candidature envoyée' })).toHaveCount(0);
 
@@ -158,7 +172,7 @@ test.describe('MC-6 "Mes candidatures" — signed in (dedicated mc6-candidatures
     await dialog.getByText('Fermer', { exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
-    const reappliedCard = page.locator('.ep-call-board-card').filter({ hasText: 'Récit fantastique' });
+    const reappliedCard = await boardCard(page, 'Récit fantastique');
     await expect(reappliedCard.getByText('Candidature envoyée')).toBeVisible();
 
     // Reseed cleanup happens outside this test (fresh seed before the next full e2e run); within
@@ -239,7 +253,7 @@ test.describe('MC-6 owner extension — withdraw from the /appels board card', (
     await page.goto('/appels');
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
 
-    const card = page.locator('.ep-call-board-card').filter({ hasText: 'Seinen urbain' });
+    const card = await boardCard(page, 'Seinen urbain');
     await card.getByRole('button', { name: 'Candidater' }).click();
     const dialog = page.getByRole('dialog', { name: 'Candidater' });
     await dialog.getByAltText('Échantillon 1').click();
@@ -248,7 +262,7 @@ test.describe('MC-6 owner extension — withdraw from the /appels board card', (
     await dialog.getByText('Fermer', { exact: true }).click();
     await expect(dialog).toHaveCount(0);
 
-    const appliedCard = page.locator('.ep-call-board-card').filter({ hasText: 'Seinen urbain' });
+    const appliedCard = await boardCard(page, 'Seinen urbain');
     await expect(appliedCard.getByText('Candidature envoyée')).toBeVisible();
 
     // Withdraw right here on the board — never visits /mes-candidatures for this part.
@@ -301,7 +315,7 @@ test.describe('MC-6 owner extension — appliedAs derivation (dual-role applican
 
     // Aventure onirique (mc6-call-aventure) seeks scénariste only — NOE holds it (and dessinateur
     // too), but the intersection with the call's single sought role is exactly 1 → no chooser.
-    const card = page.locator('.ep-call-board-card').filter({ hasText: 'Aventure onirique' });
+    const card = await boardCard(page, 'Aventure onirique');
     await expect(card.getByRole('button', { name: 'Candidater' })).toBeEnabled();
     await card.getByRole('button', { name: 'Candidater' }).click();
     const dialog = page.getByRole('dialog', { name: 'Candidater' });
@@ -318,7 +332,7 @@ test.describe('MC-6 owner extension — appliedAs derivation (dual-role applican
     // Redesign P11 drops the « En tant que … » line: the meta names what the call sought from this
     // applicant (the applied-as role when set), « Sora K. · cherche scénario ».
     const row = page.locator('.ep-candidature-row').filter({ hasText: 'Aventure onirique' });
-    await expect(row.getByText('Sora K. · cherche scénario')).toBeVisible();
+    await expect(row.getByText('Sora K. cherche scénario')).toBeVisible();
   });
 
   test('MC6-E12: single-role applicant sees no apply-as chooser (no regression)', async ({ page }) => {
@@ -326,7 +340,7 @@ test.describe('MC-6 owner extension — appliedAs derivation (dual-role applican
     await page.goto('/appels');
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
 
-    const card = page.locator('.ep-call-board-card').filter({ hasText: 'Récit fantastique' });
+    const card = await boardCard(page, 'Récit fantastique');
     await card.getByRole('button', { name: 'Candidater' }).click();
     const dialog = page.getByRole('dialog', { name: 'Candidater' });
     await expect(dialog.getByRole('group', { name: 'Je candidate en tant que :' })).toHaveCount(0);
@@ -343,7 +357,7 @@ test.describe('MC-6 owner extension — sample preview is never a circle', () =>
     await expect(page.getByRole('heading', { name: 'Appels à projets', level: 1 })).toBeVisible({ timeout: 10_000 });
 
     // Hugo (dessinateur) applies to "« Lames de Brume »" (seeks dessinateur) — role-eligible.
-    const card = page.locator('.ep-call-board-card').filter({ hasText: '« Lames de Brume »' });
+    const card = await boardCard(page, '« Lames de Brume »');
     await expect(card.getByRole('button', { name: 'Candidater' })).toBeEnabled();
     await card.getByRole('button', { name: 'Candidater' }).click();
     const dialog = page.getByRole('dialog', { name: 'Candidater' });

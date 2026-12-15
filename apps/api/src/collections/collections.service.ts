@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
   CollectionCoverInput,
@@ -25,8 +25,14 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT, contentOwnerIds, isPublicContent } from '../moderation/visibility';
+import { QueueService } from '../queue/queue.service';
+import { EmailService } from '../email/email.service';
+import { SUBSCRIPTION_CANCEL_JOB } from '../queue/processors/account-erasure.processor';
 
 const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genres
+/** MR-4: a subscription still charging (the same set the erasure stops). */
+const LIVE_SUBSCRIPTION = ['active', 'past_due'];
 
 /**
  * DR-12 illustration collections "Collection". A collection is a `Work` with format
@@ -36,11 +42,15 @@ const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genre
  */
 @Injectable()
 export class CollectionsService {
+  private readonly logger = new Logger(CollectionsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly slug: SlugService,
     private readonly media: MediaService,
+    private readonly queue: QueueService,
+    private readonly email: EmailService,
   ) {}
 
   /** F-2/D7: the "Illustrator/Creator role" maps to a non-empty `Profile.creatorRoles`. */
@@ -101,9 +111,9 @@ export class CollectionsService {
 
   /** GET /collections/mine — the caller's collections (newest first) for the multiselect + edit panel. */
   // `createdAt` rides along for the Studio 3A dashboard sort (not part of the public contract).
-  async getMine(accountId: string): Promise<Array<CollectionSummary & { createdAt?: Date }>> {
+  async getMine(accountId: string, q?: string): Promise<Array<CollectionSummary & { createdAt?: Date }>> {
     const works = await this.prisma.work.findMany({
-      where: { format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } } },
+      where: { format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } }, ...(q ? { title: { contains: q, mode: 'insensitive' as const } } : {}) },
       orderBy: { createdAt: 'desc' },
       include: { _count: { select: { collectionItems: true } } },
     });
@@ -166,7 +176,7 @@ export class CollectionsService {
   /** GET /collections/:id — public. Accepts a Work id OR slug. Owner-only fields when the caller owns it. */
   async getById(idOrSlug: string, viewerId?: string): Promise<CollectionDetail | null> {
     const work = await this.prisma.work.findFirst({
-      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } },
+      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }], format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } }, // revoked: owner only, below
       include: {
         creators: { orderBy: { order: 'asc' }, include: { account: { select: { id: true, displayName: true, profileSlug: true } } } },
         collectionItems: { orderBy: { order: 'asc' }, include: { illustration: true } },
@@ -174,6 +184,8 @@ export class CollectionsService {
       },
     });
     if (!work) return null;
+    // AD-4: a revoked collection keeps reaching its current creators' manage view, never the public.
+    if (!isPublicContent(work) && !(viewerId && (await contentOwnerIds(this.prisma, 'work', work.id)).includes(viewerId))) return null;
     return this.mapDetail(work, viewerId);
   }
 
@@ -227,6 +239,34 @@ export class CollectionsService {
 
   async remove(accountId: string, id: string): Promise<void> {
     const work = await this.loadOwned(accountId, id);
+    // MR-6: a collection that EARNED money is a record (CLAUDE.md « never rewrites the past »): its earnings keep
+    // their split versions and each payee its unpaid share, which is found through the credits. It is unpublished
+    // and its credits RETIRED, never deleted.
+    if (await this.prisma.earning.count({ where: { scope: 'project', scopeId: work.id } })) {
+      // MR-7 carry: nobody is left to receive its supporters' money: their live subscriptions stop. Every provider
+      // cancel is queued FIRST, in ONE bulk call (all or none: a queue outage fails the removal before anything changed;
+      // idempotent, retried, now rather than at the period end). If the transaction then fails, the provider's end
+      // events cancel the rows anyway. Any charge that still comes (a checkout paid later, one activating in between, a
+      // lost cancel) is refunded by the ledger and its subscription stopped there: the work has no live member.
+      const live = await this.prisma.subscription.findMany({
+        where: { scope: 'project', scopeId: work.id, status: { in: LIVE_SUBSCRIPTION } },
+        select: { id: true, providerRef: true, supporterId: true, tier: { select: { priceCents: true } }, supporter: { select: { email: true, displayName: true, deletedAt: true } } },
+      });
+      await this.queue.enqueueBulk(
+        'account-erasure',
+        live
+          .filter((sub) => sub.providerRef)
+          .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `collection-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 } })),
+      );
+      await this.prisma.$transaction([
+        this.prisma.workCreator.updateMany({ where: { workId: work.id, retiredAt: null }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } }),
+        this.prisma.work.update({ where: { id: work.id }, data: { publishedAt: null } }),
+        this.prisma.subscription.updateMany({ where: { id: { in: live.map((s) => s.id) }, status: { in: LIVE_SUBSCRIPTION } }, data: { status: 'cancelled', cancelledAt: new Date() } }),
+      ]);
+      await this.invalidate(work.slug);
+      await this.tellSupporters(work.title, live);
+      return;
+    }
     await this.prisma.$transaction(async (tx) => {
       // illustrationCollection cascades on work delete; the rest are FK-Restrict dependents a Work can carry.
       await tx.workCreator.deleteMany({ where: { workId: work.id } });
@@ -239,6 +279,26 @@ export class CollectionsService {
       await tx.work.delete({ where: { id: work.id } });
     });
     await this.invalidate(work.slug);
+  }
+
+  /**
+   * MR-7 carry: each supporter of a removed collection is told, in-app and by the mandatory e-mail (the erasure's
+   * « page closed » notice), once (keyed by the subscription), best-effort: the removal is done. An erased one is not.
+   */
+  private async tellSupporters(
+    title: string,
+    subs: { id: string; supporterId: string; tier: { priceCents: number }; supporter: { email: string; displayName: string; deletedAt: Date | null } }[],
+  ): Promise<void> {
+    for (const sub of subs.filter((s) => !s.supporter.deletedAt)) {
+      const euros = (sub.tier.priceCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: sub.tier.priceCents % 100 ? 2 : 0 });
+      const notice = `La page de soutien de « ${title} » a fermé : votre abonnement de ${euros} € par mois est arrêté, aucun autre prélèvement ne sera effectué.`;
+      try {
+        await this.queue.enqueue('notifications-fanout', 'support', { recipientId: sub.supporterId, type: 'support', refId: sub.id, message: notice }, { idempotencyKey: `collection-notice-${sub.id}` });
+        await this.email.send('support_page_closed', sub.supporter.email, { displayName: sub.supporter.displayName, notice }, { idempotencyKey: `collection-notice-mail-${sub.id}` });
+      } catch {
+        this.logger.warn(`subscription ${sub.id}: the « page closed » notice was not queued`);
+      }
+    }
   }
 
   // ── membership + reorder (BE-3) ───────────────────────────────────────────────
@@ -330,17 +390,20 @@ export class CollectionsService {
   /** Loads the collection Work owned by `accountId`, or throws a uniform 404 (no ownership leak). */
   private async loadOwned(accountId: string, id: string) {
     const work = await this.prisma.work.findFirst({
-      where: { id, format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId } } },
+      where: { id, format: WORK_FORMAT_ILLUSTRATIONS, creators: { some: { accountId, retiredAt: null } } }, // a retired credit owns nothing
     });
     if (!work) throw new NotFoundException('Collection introuvable');
     return work;
   }
 
-  /** Public so CS-1 ProjectsService + GalleryService reuse the one open-contest gate (400 if closed/unknown). */
+  /**
+   * Public so CS-1 ProjectsService + GalleryService reuse the one open-contest gate (400 if closed/unknown). Only an
+   * approved, live contest: a draft or one waiting for the staff's approval (AD-9) is unknown to the public, an ended one closed.
+   */
   async resolveContestId(contestId?: string): Promise<string | null> {
     if (!contestId) return null;
-    const contest = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { active: true } });
-    if (!contest?.active) throw new BadRequestException('Concours introuvable ou clos');
+    const contest = await this.prisma.contest.findUnique({ where: { id: contestId }, select: { active: true, publishedAt: true, endsAt: true } });
+    if (!contest?.active || !contest.publishedAt || (contest.endsAt && contest.endsAt <= new Date())) throw new BadRequestException('Concours introuvable ou clos');
     return contestId;
   }
 
@@ -427,9 +490,10 @@ export class CollectionsService {
     const isOwner = !!viewerId && work.creators.some((c: { accountId: string }) => c.accountId === viewerId);
     // BE-9: a private (unpublished) member is hidden from public/non-owner reads; the owner's manage
     // view keeps the full list. The count stays derived from ALL membership rows (D22 — not per-viewer).
+    // AD-4: a revoked member is hidden the same way (the shared public rule).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const allRows = work.collectionItems as any[];
-    const visibleRows = isOwner ? allRows : allRows.filter((ci) => ci.illustration.publishedAt !== null);
+    const visibleRows = isOwner ? allRows : allRows.filter((ci) => isPublicContent(ci.illustration));
     const items: CollectionItemDto[] = visibleRows.map((ci) => mapItem(ci.illustration, ci.order));
     const base: CollectionDetail = {
       id: work.id,
@@ -459,7 +523,7 @@ export class CollectionsService {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildCollectionsWhere(query: CollectionsListQuery): Record<string, any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: Record<string, any> = { format: WORK_FORMAT_ILLUSTRATIONS, publishedAt: { not: null } };
+  const where: Record<string, any> = { format: WORK_FORMAT_ILLUSTRATIONS, ...PUBLIC_CONTENT };
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const and: Record<string, any>[] = [];
   if (query.q) {

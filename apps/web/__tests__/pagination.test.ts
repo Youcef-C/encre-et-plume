@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { paginateBlocks, type BlockMetrics, type PageGeometry } from '../components/editor/richtext/pagination';
+import { layoutScale, paginateBlocks, type BlockMetrics, type PageGeometry } from '../components/editor/richtext/pagination';
 
 // Geometry with round numbers so the arithmetic is easy to eyeball.
 //   pageH 1000, gap 20 → slot 1020 ; padY 50 → usable content 900, page-k content region
@@ -68,5 +68,21 @@ describe('paginateBlocks', () => {
     const res = paginateBlocks(blocks, geo);
     expect(res.spacers).toEqual([{ pos: 11, height: 170 }]); // page-1 top 1070 − 900
     expect(res.pageCount).toBe(2);
+  });
+});
+
+describe('layoutScale (CSS zoom awareness)', () => {
+  it('is exactly 1 with zoom off, even for fractional widths', () => {
+    expect(layoutScale(351.5, 351.5)).toBe(1);
+    expect(layoutScale(460, 460)).toBe(1);
+  });
+  it('is rect ÷ layout when zoomed', () => {
+    expect(layoutScale(690, 460)).toBe(1.5);
+    expect(layoutScale(230, 460)).toBe(0.5);
+  });
+  it('falls back to 1 when nothing is laid out', () => {
+    expect(layoutScale(0, 460)).toBe(1);
+    expect(layoutScale(460, 0)).toBe(1);
+    expect(layoutScale(Number.NaN, 460)).toBe(1);
   });
 });

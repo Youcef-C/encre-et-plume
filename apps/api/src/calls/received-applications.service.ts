@@ -1,9 +1,13 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ApplicationDto, CreatorRole, ReceivedApplicationsResponse, ReceivedCallGroup, SeatCounts } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ConnectionsService } from '../connections/connections.service';
 import { ACCOUNT_REF_SELECT, CallsService, toApplicationDto } from './calls.service';
+import { EmailService } from '../email/email.service';
+import { webOrigin } from '../payments/payment-provider';
+
+const logger = new Logger('ReceivedApplicationsService');
 
 // application.findMany({ include }) row for list() — the ApplicationDto source plus the minimal call.
 interface ReceivedRow {
@@ -31,6 +35,8 @@ export class ReceivedApplicationsService {
     private readonly notifications: NotificationsService,
     private readonly connections: ConnectionsService,
     private readonly calls: CallsService,
+    // F-16: the applicant's e-mail. Typed optional for the older specs; Nest still injects it (no @Optional).
+    private readonly email?: EmailService,
   ) {}
 
   async list(ownerId: string): Promise<ReceivedApplicationsResponse> {
@@ -68,16 +74,19 @@ export class ReceivedApplicationsService {
     const app = (await this.prisma.application.findUnique({
       where: { id: applicationId },
       include: {
-        applicant: { select: ACCOUNT_REF_SELECT },
+        applicant: { select: { ...ACCOUNT_REF_SELECT, deletedAt: true } },
         assets: { orderBy: { position: 'asc' } },
         call: { select: { authorId: true, title: true, seats: true } },
       },
-    })) as (ReceivedRow & { applicantId: string; call: { authorId: string | null; title: string; seats: SeatCounts } }) | null;
+    })) as (ReceivedRow & { applicantId: string; applicant: { deletedAt: Date | null }; call: { authorId: string | null; title: string; seats: SeatCounts } }) | null;
 
     // 404 on unknown OR not-owner — no existence leak (same pattern as MC-6 withdraw).
     if (!app || app.call.authorId !== ownerId) throw new NotFoundException('Candidature introuvable.');
     // Transitions limited to pending → accepted/rejected; a decision is final (no re-open).
     if (app.status !== 'pending') throw new ConflictException('Cette candidature a déjà été traitée.');
+    // F-14: an erased account (deletedAt is set at the request, the erasure job follows) is never connected,
+    // notified or given a seat; the job deletes its pending applications.
+    if (app.applicant.deletedAt) throw new ConflictException('Ce compte a été supprimé.');
 
     // MC-14 defensive per-role capacity check (accept only): never accept past a role's seat count,
     // even if the call somehow stayed open. Skipped for historical rows with no appliedAs (unattributable).
@@ -110,6 +119,15 @@ export class ReceivedApplicationsService {
       refId: applicationId,
       sourceUserId: ownerId,
     });
+    // F-16 (opt-out « Demandes & candidatures »). Best-effort: the decision is committed.
+    await this.email
+      ?.sendToAccount(
+        'application_answered',
+        app.applicantId,
+        { callTitle: app.call.title, decision: status, url: `${webOrigin()}/mes-candidatures` },
+        { idempotencyKey: `application-answered-${applicationId}` },
+      )
+      .catch((e: Error) => logger.error(`application ${applicationId} answer e-mail failed: ${e.message}`));
 
     return toApplicationDto({ ...app, status });
   }

@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { RedisService } from '../../redis/redis.service';
 import { BUFFER_KEY } from '../../analytics/analytics.service';
 import type { BufferedEvent } from '../../analytics/analytics.service';
+import { PUBLIC_LIST_CACHES } from '../../moderation/visibility';
 
 const DAY_MS = 864e5;
 /** B5 starting formula: `reads7d + 3 × likes7d`. */
@@ -14,13 +15,7 @@ const LIKE_WEIGHT = 3;
 /** F-23 B8: one round-trip per minute. Ceiling: raise the cron rate before raising this. */
 const FLUSH_BATCH = 1000;
 /** The 60s read caches whose payloads are ordered by the columns this job rewrites (D-2). */
-const CACHE_PREFIXES = [
-  'home:*',
-  'catalog:list:*',
-  'gallery:list:*',
-  'collections:list:*',
-  'ranking:*',
-] as const;
+const CACHE_PREFIXES = PUBLIC_LIST_CACHES;
 
 /**
  * DR-13: nightly recompute of the denormalized trending columns
@@ -165,6 +160,14 @@ export class TrendingProcessor implements JobProcessor<Record<string, never>> {
 
     const data = raw.map(parseBufferedEvent).filter((e): e is EventRow => e !== null);
     if (data.length === 0) return;
+
+    // An account erased between the buffering and this flush would fail Event_accountId_fkey and dead-letter
+    // the WHOLE batch. Unlink those events (F-14: the aggregate stays, the personal link goes): one query.
+    const ids = [...new Set(data.flatMap((e) => (e.accountId ? [e.accountId] : [])))];
+    if (ids.length > 0) {
+      const live = new Set((await this.prisma.account.findMany({ where: { id: { in: ids } }, select: { id: true } })).map((a) => a.id));
+      for (const e of data) if (e.accountId && !live.has(e.accountId)) e.accountId = null;
+    }
 
     await this.prisma.event.createMany({ data });
     this.logger.log(`event flush: buffered=${raw.length} written=${data.length}`);

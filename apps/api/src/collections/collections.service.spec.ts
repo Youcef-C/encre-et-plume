@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 // A collection Work owned by acc1, format Illustration(s).
 const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
@@ -16,6 +17,7 @@ const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
   format: 'Illustration(s)',
   meta: '2 illustrations · collection',
   publishedAt: new Date('2026-06-01'),
+  moderationStatus: 'visible',
   synopsis: 'Un carnet.',
   contestId: null,
   soutien: null,
@@ -25,9 +27,9 @@ const WORK_ROW = (o: Partial<Record<string, unknown>> = {}) => ({
   ...o,
 });
 
-const ITEM = (id: string, order: number, publishedAt: Date | null = new Date('2026-06-01')) => ({
+const ITEM = (id: string, order: number, publishedAt: Date | null = new Date('2026-06-01'), moderationStatus = 'visible') => ({
   order,
-  illustration: { id, title: `Illu ${id}`, image: null, likeCount: 10, category: 'personnages', genres: [], publishedAt },
+  illustration: { id, title: `Illu ${id}`, image: null, likeCount: 10, category: 'personnages', genres: [], publishedAt, moderationStatus },
 });
 
 describe('CollectionsService', () => {
@@ -36,6 +38,8 @@ describe('CollectionsService', () => {
   let redis: { get: jest.Mock; set: jest.Mock; del: jest.Mock };
   let slug: { slugify: jest.Mock };
   let media: { getForOwner: jest.Mock };
+  let queue: { enqueue: jest.Mock; enqueueBulk: jest.Mock };
+  let email: { send: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -49,7 +53,10 @@ describe('CollectionsService', () => {
         update: jest.fn().mockResolvedValue(WORK_ROW()),
         delete: jest.fn().mockResolvedValue(WORK_ROW()),
       },
-      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn() },
+      workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
+      earning: { count: jest.fn().mockResolvedValue(0) }, // MR-6: a collection that earned is a record
+      // MR-7 carry: the live subscriptions of a removed collection that earned stop.
+      subscription: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       fundingGoal: { create: jest.fn(), deleteMany: jest.fn() },
       illustration: {
         findUnique: jest.fn().mockResolvedValue({ id: 'illuX', artistId: 'acc1', image: 'http://img/x.webp' }),
@@ -68,7 +75,7 @@ describe('CollectionsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
       },
-      contest: { findUnique: jest.fn().mockResolvedValue({ id: 'c1', active: true }) },
+      contest: { findUnique: jest.fn().mockResolvedValue({ id: 'c1', active: true, publishedAt: new Date('2026-12-01'), endsAt: null }) },
       review: { deleteMany: jest.fn() },
       favorite: { deleteMany: jest.fn() },
       watchlistItem: { deleteMany: jest.fn() },
@@ -81,11 +88,15 @@ describe('CollectionsService', () => {
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn(), del: jest.fn().mockResolvedValue(1) };
     slug = { slugify: jest.fn((s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) };
     media = { getForOwner: jest.fn() };
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined), enqueueBulk: jest.fn().mockResolvedValue(undefined) };
+    email = { send: jest.fn().mockResolvedValue(undefined) };
     service = new CollectionsService(
       prisma as unknown as PrismaService,
       redis as unknown as RedisService,
       slug as unknown as SlugService,
       media as unknown as MediaService,
+      queue as never,
+      email as never,
     );
   });
 
@@ -141,6 +152,18 @@ describe('CollectionsService', () => {
     it('rejects an inactive/unknown contestId with 400', async () => {
       prisma.contest.findUnique.mockResolvedValue({ id: 'c1', active: false });
       await expect(service.create('acc1', { title: 'X', contestId: 'c1' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('AD-9: only an approved, live contest takes a link (a draft, a pending one or a closed one is a 400)', async () => {
+      for (const c of [
+        { active: true, publishedAt: null, endsAt: null }, // draft or waiting for approval
+        { active: true, publishedAt: new Date('2026-12-01'), endsAt: new Date(Date.now() - 86_400_000) }, // ended
+      ]) {
+        prisma.contest.findUnique.mockResolvedValue({ id: 'c1', ...c });
+        await expect(service.resolveContestId('c1')).rejects.toBeInstanceOf(BadRequestException);
+      }
+      prisma.contest.findUnique.mockResolvedValue({ id: 'c1', active: true, publishedAt: new Date('2026-12-01'), endsAt: new Date(Date.now() + 86_400_000) });
+      await expect(service.resolveContestId('c1')).resolves.toBe('c1');
     });
 
     it('rejects a non-creator (empty creatorRoles) with 403', async () => {
@@ -202,6 +225,20 @@ describe('CollectionsService', () => {
       expect(owner?.count).toBe(2);
     });
 
+    it('AD-4: a revoked member is hidden like a private one; a revoked collection only reaches its owner', async () => {
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ collectionItems: [ITEM('a', 0), ITEM('r', 1, new Date(), 'hidden')] }));
+      expect((await service.getById('w1', undefined))?.items.map((i: { id: string }) => i.id)).toEqual(['a']);
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'someone')).toBeNull();
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'acc1')).not.toBeNull();
+      // A retired creator keeps the credit, not the access (current creators only).
+      prisma.workCreator.findMany.mockResolvedValue([]);
+      prisma.work.findFirst.mockResolvedValue(WORK_ROW({ moderationStatus: 'hidden' }));
+      expect(await service.getById('w1', 'acc1')).toBeNull();
+      expect(prisma.workCreator.findMany).toHaveBeenCalledWith({ where: { workId: 'w1', retiredAt: null }, select: { accountId: true } });
+    });
+
     it('returns null for a non-collection format (controller 404s)', async () => {
       prisma.work.findFirst.mockResolvedValue(null);
       expect(await service.getById('w1', undefined)).toBeNull();
@@ -246,6 +283,60 @@ describe('CollectionsService', () => {
     it('throws 404 for a non-owner', async () => {
       prisma.work.findFirst.mockResolvedValue(null);
       await expect(service.remove('acc2', 'w1')).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('MR-6 fix round 1: a collection that EARNED is a record: unpublished, its credits retired, never deleted', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      await service.remove('acc1', 'w1');
+      expect(prisma.earning.count).toHaveBeenCalledWith({ where: { scope: 'project', scopeId: 'w1' } });
+      expect(prisma.workCreator.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.work.delete).not.toHaveBeenCalled();
+      expect(prisma.workCreator.updateMany).toHaveBeenCalledWith({
+        where: { workId: 'w1', retiredAt: null },
+        data: { retiredAt: expect.any(Date), groupRole: 'member', permissions: [], sharePct: 0 },
+      });
+      expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'w1' }, data: { publishedAt: null } });
+      expect(redis.del).toHaveBeenCalledWith('work:carnet-d-encre');
+    });
+
+    it('MR-7 carry: its live subscriptions stop: cancelled at the provider (queued BEFORE the change, idempotent), status in the transaction, supporters told', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      prisma.subscription.findMany.mockResolvedValue([
+        { id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } },
+        { id: 'sub-2', providerRef: null, supporterId: 'fan-2', tier: { priceCents: 300 }, supporter: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() } },
+      ]);
+      await service.remove('acc1', 'w1');
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: 'project', scopeId: 'w1', status: { in: ['active', 'past_due'] } } }));
+      // Every provider cancel in ONE bulk call (all or none queued), before the change.
+      expect(queue.enqueueBulk).toHaveBeenCalledTimes(1);
+      expect(queue.enqueueBulk).toHaveBeenCalledWith('account-erasure', [
+        { name: 'subscription-cancel', data: { providerRef: 'sub_stripe_1' }, opts: expect.objectContaining({ idempotencyKey: 'collection-cancel-sub-1' }) },
+      ]);
+      expect(queue.enqueueBulk.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['sub-1', 'sub-2'] }, status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+      });
+      const notice = 'La page de soutien de « Carnet d\'Encre » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', { recipientId: 'fan-1', type: 'support', refId: 'sub-1', message: notice }, { idempotencyKey: 'collection-notice-sub-1' });
+      expect(email.send).toHaveBeenCalledWith('support_page_closed', 'lea@example.test', { displayName: 'Léa', notice }, { idempotencyKey: 'collection-notice-mail-sub-1' });
+      // An erased supporter is told nothing; a subscription with no provider one has nothing to cancel there.
+      expect(queue.enqueue).not.toHaveBeenCalledWith('notifications-fanout', 'support', expect.objectContaining({ recipientId: 'fan-2' }), expect.anything());
+      expect(queue.enqueue).toHaveBeenCalledTimes(1); // the one notice; the cancels went in the bulk call
+    });
+
+    it('MR-7 carry: a provider cancel that cannot be queued changes nothing (the person can retry)', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } }]);
+      queue.enqueueBulk.mockRejectedValue(new Error('redis down'));
+      await expect(service.remove('acc1', 'w1')).rejects.toThrow('redis down');
+      expect(prisma.workCreator.updateMany).not.toHaveBeenCalled();
+      expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a former member (retired credit) does not own it any more', async () => {
+      await service.remove('acc1', 'w1');
+      expect(prisma.work.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ creators: { some: { accountId: 'acc1', retiredAt: null } } }) }));
     });
   });
 
@@ -331,7 +422,7 @@ describe('CollectionsService', () => {
 
       const args = prisma.work.findMany.mock.calls[0][0];
       expect(args.where.format).toBe('Illustration(s)');
-      expect(args.where.publishedAt).toEqual({ not: null });
+      expect(args.where).toMatchObject(PUBLIC_CONTENT);
       expect(args.orderBy).toEqual({ publishedAt: 'desc' });
       expect(args.take).toBe(12); // GALLERY_PAGE_SIZE
       expect(args.skip).toBe(0);

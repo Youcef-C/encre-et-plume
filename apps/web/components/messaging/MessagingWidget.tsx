@@ -38,8 +38,8 @@ import {
   editMessage,
   deleteMessage,
 } from '../../lib/api';
-import { isPlainBubbleTarget, jumpToMessage, useLikeToggle } from '../../lib/messageActions';
-import { usePersonalAction } from '../../lib/usePersonalAction';
+import { isPlainBubbleTarget, jumpToMessage, useLikeToggle, REMOVED_BUBBLE_STYLE } from '../../lib/messageActions';
+import { useReport } from '../../lib/useReport';
 import { isCreatePath, isStudioPath } from '../../lib/studio';
 import { MailIcon, XIcon, ChevronLeftIcon, PlusIcon, GearIcon } from '../icons';
 import { dotAvatar } from '../oeuvre/Sidebar';
@@ -49,6 +49,7 @@ import MessageActions from './MessageActions';
 import MessageEditor from './MessageEditor';
 import MessageLikeToggle from './MessageLikeToggle';
 import MessageQuote from './MessageQuote';
+import ShareCardLink from './ShareCardLink';
 import OverflowMenu, { MenuItem } from '../OverflowMenu';
 import ConfirmDialog from '../projet/ConfirmDialog';
 import BlockConfirmModal from '../blocks/BlockConfirmModal';
@@ -290,8 +291,8 @@ function ChatThread({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [jumpMiss, setJumpMiss] = useState(false);
   const toggleLike = useLikeToggle(patchMessage);
-  // PUB-6 « Signaler ce message » is not built yet: the app-wide personal-action stub.
-  const report = usePersonalAction(account);
+  // MC-10 « Signaler ce message »: the PUB-6 report modal on that message (staff read it through AD-11).
+  const report = useReport(account);
 
   // MC-9 delta: DM request lifecycle. A `requested` DM shows the sender its "Demande envoyée" pill
   // (composer stays open — opening messages allowed) and the recipient an Accepter/Refuser bar
@@ -536,7 +537,7 @@ function ChatThread({
                     onDelete={() => setConfirmDeleteId(m.id)}
                     onLike={(next) => void toggleLike(m, next)}
                     onJump={() => m.replyTo && setJumpMiss(!jumpToMessage(scrollRef.current, m.replyTo.id))}
-                    onReport={mine ? undefined : report.trigger}
+                    onReport={mine ? undefined : () => report.open({ type: 'message', id: m.id })}
                     onBlock={dmOther && !mine && !isBlocked ? () => setBlockOpen(true) : undefined}
                   />
                 </MessageBubbleGroup>
@@ -570,11 +571,12 @@ function ChatThread({
         </>
       )}
 
-      {(jumpMiss || report.notice) && (
+      {jumpMiss && (
         <p role="status" style={{ margin: 0, padding: '6px 13px', fontSize: 11, fontWeight: 700, color: 'var(--muted)' }}>
-          {report.notice ? 'Bientôt disponible' : 'Le message d’origine n’est pas chargé.'}
+          Le message d’origine n’est pas chargé.
         </p>
       )}
+      {report.element}
 
       {/* A destroy is never one click: the confirmation is the step between the menu and the loss. */}
       {confirmDeleteId && (
@@ -692,6 +694,8 @@ function MessageBubble({
   // MC-15: the actions name their bubble's author — « moi » for my own, so the label is never blank.
   const authorName = mine ? 'moi' : participantName;
   const settled = !message.pending && !message.failed;
+  // MC-10 × AD-5: removed by the editorial staff: the tombstone only, nothing to act on.
+  const removed = !!message.removed;
 
   return (
     <div
@@ -699,7 +703,7 @@ function MessageBubble({
       data-message-id={message.id}
       // F5: a double-click likes the bubble — unless it lands on a control or a link inside it.
       onDoubleClick={(e) => {
-        if (settled && isPlainBubbleTarget(e.target)) onLike();
+        if (settled && !removed && isPlainBubbleTarget(e.target)) onLike();
       }}
       style={{
         alignSelf: mine ? 'flex-end' : 'flex-start',
@@ -712,7 +716,7 @@ function MessageBubble({
         gap: 2,
       }}
     >
-      {settled && (
+      {settled && !removed && (
         <MessageActions
           authorName={authorName}
           canEdit={mine}
@@ -737,6 +741,7 @@ function MessageBubble({
             <AttachmentTile mediaId={a.mediaId} name={a.name} kind={a.kind} />
           </div>
         ))}
+        {message.share && <ShareCardLink share={message.share} />}
         {editing ? (
           <MessageEditor
             initialValue={message.body}
@@ -752,9 +757,11 @@ function MessageBubble({
                 lineHeight: 1.45,
                 padding: '9px 11px',
                 overflowWrap: 'anywhere',
-                ...(mine
-                  ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
-                  : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
+                ...(removed
+                  ? REMOVED_BUBBLE_STYLE
+                  : mine
+                    ? { background: 'var(--ink)', color: 'var(--paper)', borderRadius: '11px 11px 3px 11px' }
+                    : { background: 'var(--surface)', color: 'var(--ink)', border: '1px solid var(--line)', borderRadius: '11px 11px 11px 3px' }),
               }}
             >
               {message.body}
@@ -762,10 +769,10 @@ function MessageBubble({
           )
         )}
         {/* MC-15: « modifié » is text, read out — never a colour or a tooltip. */}
-        {message.editedAt && <div style={{ fontSize: 10, color: 'var(--muted2)' }}>modifié</div>}
+        {message.editedAt && !removed && <div style={{ fontSize: 10, color: 'var(--muted2)' }}>modifié</div>}
         {settled && (
           <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <MessageLikeToggle
+            {!removed && <MessageLikeToggle
               messageId={message.id}
               liked={message.likedByMe}
               count={message.likeCount}
@@ -773,7 +780,7 @@ function MessageBubble({
               onToggle={(next) => onLike(next)}
               likersOpen={likersOpen}
               onLikersOpenChange={setLikersOpen}
-            />
+            />}
             <span style={{ fontSize: 10, color: 'var(--muted2)' }}>{read ? 'Lu' : when(message.createdAt)}</span>
           </span>
         )}

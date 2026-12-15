@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ASSET_ALLOWED_CONTENT_TYPES } from '@encre-et-plume/shared';
 import { ScenarioDocumentsService } from './scenario-documents.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -89,7 +89,7 @@ function buildPrisma(over: Record<string, any> = {}) {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     scenarioUpdate: { findMany: jest.fn().mockResolvedValue([]), deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-    assetVersion: { findUnique: jest.fn().mockResolvedValue(null) },
+    assetVersion: { findUnique: jest.fn().mockResolvedValue(null), findFirst: jest.fn().mockResolvedValue(null) },
     media: { findUnique: jest.fn().mockResolvedValue(null) },
     scenarioComment: {
       create: jest.fn().mockImplementation(({ data }: any) =>
@@ -99,6 +99,7 @@ function buildPrisma(over: Record<string, any> = {}) {
       delete: jest.fn().mockResolvedValue({ id: 'cmt-1' }),
     },
     $transaction: jest.fn((fn: any) => (typeof fn === 'function' ? fn(prisma) : Promise.all(fn))),
+    $executeRaw: jest.fn().mockResolvedValue(1), // CS-12: the contributor record
     ...over,
   };
   return prisma;
@@ -143,6 +144,14 @@ describe('ScenarioDocumentsService.getDocument', () => {
   });
 
   // Feedback round 2 (2026-09-01) — members ride along for the comment-card « Assignée à » picker.
+  // CS-19 — the editor words its version button on this: « Proposer » without « Fusion ».
+  it('canMerge says whether the viewer holds « Fusion »', async () => {
+    const prisma = buildPrisma();
+    const { service } = makeService(prisma);
+    expect((await service.getDocument('acc-me', 'page-1')).canMerge).toBe(true);
+    expect((await service.getDocument('acc-yuki', 'page-1')).canMerge).toBe(false);
+  });
+
   it('ships the project members (owner included, deduped)', async () => {
     const prisma = buildPrisma();
     const { service } = makeService(prisma);
@@ -272,6 +281,21 @@ describe('ScenarioDocumentsService — ?asset override', () => {
     expect(assets.createAsset).not.toHaveBeenCalled();
     expect(gateway.emitMaterialized).not.toHaveBeenCalled();
     expect(res.materialized).toBeNull();
+  });
+
+  it('CS-12 ruling: a document is born with its author as contributor; a later autosave records the writer (set semantics)', async () => {
+    const prisma = buildPrisma();
+    prisma.asset.findFirst.mockResolvedValue({ id: 'asset-chosen', filename: 'scenario-ch6.txt', currentVersion: 2 });
+    prisma.scenarioDocument.findUnique.mockResolvedValue(null);
+    const { service } = makeService(prisma);
+    await service.autosave('acc-me', 'page-1', { ydocState: 'AA==', contentJson: CONTENT, html: '<p>x</p>' }, 'asset-chosen');
+    expect(prisma.scenarioDocument.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ contributorIds: ['acc-me'] }) }));
+
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-1', contentJson: {} });
+    await service.autosave('acc-me', 'page-1', { ydocState: Buffer.from(yUpdate('base')).toString('base64'), contentJson: CONTENT, html: '<p>y</p>' }, 'asset-chosen');
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    // Set semantics in one statement: appended only when not already there.
+    expect(raw.mock.calls.some((c) => (c[0] as string[]).join('?').includes('array_append("contributorIds"') && c.slice(1).join() === 'acc-me,doc-1,acc-me')).toBe(true);
   });
 
   it('snapshotVersion with ?asset targets the chosen asset', async () => {
@@ -469,7 +493,7 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
   // advanced the head; a re-click without edits must be a no-op).
   function withHtmlHead(prisma: any, headHtml: string) {
     prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.html', currentVersion: 3 } });
-    prisma.assetVersion.findUnique.mockResolvedValue({ mediaId: 'media-head' });
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 3, status: 'integree', mediaId: 'media-head' });
     prisma.media.findUnique.mockResolvedValue({ bucketKey: 'k-head', contentType: 'text/html' });
     return { getObjectBuffer: jest.fn().mockResolvedValue(Buffer.from(headHtml, 'utf8')) };
   }
@@ -496,7 +520,7 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
   it('skips the dedupe guard when the head version media is not text/html (imported .docx head)', async () => {
     const prisma = buildPrisma();
     prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.docx', currentVersion: 3 } });
-    prisma.assetVersion.findUnique.mockResolvedValue({ mediaId: 'media-head' });
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 3, status: 'integree', mediaId: 'media-head' });
     prisma.media.findUnique.mockResolvedValue({ bucketKey: 'k-head', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
     const s3 = { getObjectBuffer: jest.fn() };
     const { service, assets } = makeService(prisma, { s3 });
@@ -541,6 +565,40 @@ describe('ScenarioDocumentsService.snapshotVersion', () => {
     const { service } = makeService(prisma, { s3, assets });
     await service.snapshotVersion('acc-me', 'page-1', { html: '<p>same</p>' });
     expect(prisma.scenarioDocument.updateMany).not.toHaveBeenCalled();
+  });
+
+  // CS-19 — a member without « Fusion » versions as a proposal; the head stays put, so the dedupe guard
+  // must also compare against their own pending proposal, or every re-click stacks an identical one.
+  it('compares against the caller’s own newer pending proposal, and says it is still proposed', async () => {
+    const prisma = buildPrisma();
+    const s3 = withHtmlHead(prisma, '<p>proposed</p>');
+    prisma.assetVersion.findFirst.mockResolvedValue({ version: 5, status: 'proposee', mediaId: 'media-prop' });
+    const assets = { getAssetItem: jest.fn().mockResolvedValue({ id: 'asset-1', currentVersion: 3 }), addVersion: jest.fn() };
+    const { service } = makeService(prisma, { s3, assets });
+    const res = await service.snapshotVersion('acc-yuki', 'page-1', { html: '<p>proposed</p>' });
+    expect(prisma.assetVersion.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { assetId: 'asset-1', OR: [{ version: 3 }, { status: 'proposee', authorId: 'acc-yuki', version: { gt: 3 } }] },
+      orderBy: { version: 'desc' },
+    }));
+    expect(assets.addVersion).not.toHaveBeenCalled();
+    expect(res).toMatchObject({ currentVersion: 3, proposedVersion: 5 });
+  });
+
+  // CS-19 review: a « Fusion » holder's snapshot integrates, so an old pending proposal of theirs (from
+  // before they held the right) is no duplicate of it, and they are never told « en attente ».
+  it('a « Fusion » holder dedupes against the head only, never their own old proposal', async () => {
+    const prisma = buildPrisma();
+    prisma.assetPageLink.findFirst.mockResolvedValue({ asset: { id: 'asset-1', filename: 'scenario-ch5.html', currentVersion: 3 } });
+    prisma.assetVersion.findFirst.mockImplementation(({ where }: any) =>
+      Promise.resolve(where.OR ? { version: 5, status: 'proposee', mediaId: 'media-prop' } : { version: 3, status: 'integree', mediaId: 'media-head' }),
+    );
+    prisma.media.findUnique.mockImplementation(({ where }: any) => Promise.resolve({ bucketKey: where.id, contentType: 'text/html' }));
+    const s3 = { getObjectBuffer: jest.fn((key: string) => Promise.resolve(Buffer.from(key === 'media-prop' ? '<p>proposed</p>' : '<p>old</p>'))) };
+    const { service, assets } = makeService(prisma, { s3 });
+    const res = await service.snapshotVersion('acc-me', 'page-1', { html: '<p>proposed</p>' });
+    expect(prisma.assetVersion.findFirst.mock.calls[0][0].where).toEqual({ assetId: 'asset-1', version: 3 });
+    expect(assets.addVersion).toHaveBeenCalled();
+    expect(res).not.toHaveProperty('proposedVersion');
   });
 
   it('omits the note key when none is given (no empty note)', async () => {
@@ -880,6 +938,23 @@ describe('ScenarioDocumentsService — « Écriture » permission on the REST wr
 });
 
 // ── CS-22 — durable relative anchors persisted alongside the absolute pair ────────────────────────
+describe('ScenarioDocumentsService — CS-16 soft-deleted project', () => {
+  it('the card resolver filters on the project not being deleted and 404s a deleted one', async () => {
+    const prisma = buildPrisma();
+    prisma.page.findUnique.mockResolvedValue(null);
+    const { service } = makeService(prisma);
+    await expect(service.getDocument('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.page.findUnique.mock.calls[0][0].where).toEqual({ id: 'page-1', project: { deletedAt: null } });
+  });
+
+  it('a row that still carries deletedAt grants no membership', async () => {
+    const prisma = buildPrisma();
+    prisma.page.findUnique.mockResolvedValue(PAGE({ project: PROJECT({ deletedAt: new Date() }) }));
+    const { service } = makeService(prisma);
+    await expect(service.getDocument('acc-me', 'page-1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
 describe('ScenarioDocumentsService.addComment — CS-22 relative anchors', () => {
   const withDoc = () => {
     const prisma = buildPrisma();
@@ -1005,6 +1080,7 @@ describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
     const { service, assets } = makeService(prisma);
     const res = await service.getChapterScenario('acc-reader', 'chap-2');
     expect(res.asset).toBeNull();
+    expect(res.canMerge).toBe(false); // CS-19: no « Fusion » either
     expect(assets.createAsset).not.toHaveBeenCalled();
     expect(prisma.scenarioDocument.create).not.toHaveBeenCalled();
   });
@@ -1065,5 +1141,162 @@ describe('ScenarioDocumentsService — chapter scenario (Studio 2B)', () => {
     expect(prisma.assetVersion.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { assetId_version: { assetId: 'asset-ch', version: 1 } } }));
     expect(res.html).toContain('Quai');
     expect(res.html).not.toContain('script');
+  });
+});
+
+// Studio 1B « Découper depuis le scénario du chapitre » (owner 2026-12-15): « lit la prose du chapitre et
+// propose une planche par bloc ». A block is one caseBlock of the chapter's continuous scenario.
+describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
+  const CHAPTER = { id: 'chap-2', number: 2, title: 'La rencontre', workId: 'work-1' };
+  const PROJ = () =>
+    PROJECT({
+      work: {
+        creators: [
+          { accountId: 'acc-me', groupRole: 'leader', permissions: [] },
+          { accountId: 'acc-reader', groupRole: 'member', permissions: ['corrections'] }, // Écriture OFF
+        ],
+      },
+    });
+  const block = (no: number, description: string, dialogue = '') => ({
+    type: 'caseBlock',
+    attrs: { no },
+    content: [
+      { type: 'caseDescription', content: [{ type: 'paragraph', content: description ? [{ type: 'text', text: description }] : [] }] },
+      { type: 'caseDialogue', content: [{ type: 'paragraph', content: dialogue ? [{ type: 'text', text: dialogue }] : [] }] },
+    ],
+  });
+  const PROSE = {
+    type: 'doc',
+    content: [
+      block(1, 'Le quai, au matin.   La pluie a cessé et le cargo attend au fond du port, immobile comme une promesse tenue trop tard.'),
+      block(2, ''), // an empty block proposes nothing
+      block(3, '', 'AYA : « Il ne viendra pas. »'),
+    ],
+  };
+
+  function build(contentJson: unknown = PROSE, asset: { id: string } | null = { id: 'asset-ch' }) {
+    const prisma = buildPrisma({
+      chapter: { findUnique: jest.fn().mockResolvedValue(CHAPTER) },
+      project: { findFirst: jest.fn().mockResolvedValue(PROJ()) },
+    });
+    prisma.asset.findFirst.mockResolvedValue(asset);
+    prisma.scenarioDocument.findUnique.mockResolvedValue(contentJson ? { contentJson } : null);
+    prisma.page.count = jest.fn().mockResolvedValue(5);
+    prisma.page.createMany = jest.fn().mockResolvedValue({ count: 2 });
+    prisma.$queryRaw = jest.fn().mockResolvedValue([{ id: 'chap-2' }]);
+    prisma.chapterDecoupage = { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({}) };
+    return prisma;
+  }
+  const KEY = '0193c7a0-0000-7000-8000-000000000001';
+  /** What the dialog was shown: GET's revision. */
+  const shown = async (service: ScenarioDocumentsService) => (await service.proposeDecoupage('acc-me', 'chap-2')).revision;
+
+  it('proposes one planche per non-empty block, in order, as a one-line excerpt', async () => {
+    const prisma = build();
+    const { service, assets } = makeService(prisma);
+    const res = await service.proposeDecoupage('acc-reader', 'chap-2');
+    expect(res.blocks).toEqual([
+      'Le quai, au matin. La pluie a cessé et le cargo attend au fond du port, immobile comme…',
+      'AYA : « Il ne viendra pas. »',
+    ]);
+    // Read-only: proposing never creates the chapter scenario (a GET of the editor would).
+    expect(assets.createAsset).not.toHaveBeenCalled();
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
+  it('proposes nothing for a chapter nobody has written, and 404s a non-member', async () => {
+    const { service } = makeService(build(null, null));
+    expect((await service.proposeDecoupage('acc-me', 'chap-2')).blocks).toEqual([]);
+    await expect(service.proposeDecoupage('stranger', 'chap-2')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('appends the planches after the chapter’s last one, under the chapter lock, stamped with their author, and records the key', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    const revision = await shown(service);
+    prisma.page.count.mockClear();
+    const res = await service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY });
+    expect(res).toEqual({ created: 2 });
+    expect(prisma.$transaction).toHaveBeenCalled();
+    // SELECT … FOR UPDATE on the chapter row comes first; positions are counted after it, inside the tx.
+    expect(String(prisma.$queryRaw.mock.calls[0][0].join('?'))).toMatch(/FROM "Chapter" WHERE id = \?::uuid FOR UPDATE/);
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.page.count.mock.invocationCallOrder[0]);
+    expect(prisma.page.count).toHaveBeenCalledWith({ where: { chapterId: 'chap-2' } });
+    expect(prisma.chapterDecoupage.create).toHaveBeenCalledWith({ data: { chapterId: 'chap-2', key: KEY, authorId: 'acc-me', created: 2 } });
+    const data = prisma.page.createMany.mock.calls[0][0].data;
+    expect(data.map((d: any) => [d.position, d.title, d.stage, d.chapterId, d.projectId, d.createdById])).toEqual([
+      [5, 'Le quai, au matin. La pluie a cessé et le cargo attend au fond du port, immobile comme…', 'scenario', 'chap-2', 'proj-1', 'acc-me'],
+      [6, 'AYA : « Il ne viendra pas. »', 'scenario', 'chap-2', 'proj-1', 'acc-me'],
+    ]);
+  });
+
+  // Freshness: every open editor's edits land as ScenarioUpdate rows the moment they are relayed, while the
+  // contentJson projection follows the ~5 s autosave. The cut reads the merged CRDT state.
+  it('reads the live CRDT state (stored state + pending updates), not the autosave projection', async () => {
+    const yBlock = (text: string) => {
+      const t = new Y.XmlText();
+      t.insert(0, text);
+      const para = new Y.XmlElement('paragraph');
+      para.insert(0, [t]);
+      const desc = new Y.XmlElement('caseDescription');
+      desc.insert(0, [para]);
+      const b = new Y.XmlElement('caseBlock');
+      b.insert(0, [desc]);
+      return b;
+    };
+    const ydoc = new Y.Doc();
+    const frag = ydoc.getXmlFragment('default');
+    frag.insert(0, [yBlock('Le quai, au matin.')]);
+    const stored = Y.encodeStateAsUpdate(ydoc);
+    const before = Y.encodeStateVector(ydoc);
+    frag.insert(1, [yBlock('Kenji arrive.')]); // typed a second ago: relayed, not autosaved yet
+    const pending = Y.encodeStateAsUpdate(ydoc, before);
+
+    const prisma = build({ type: 'doc', content: [block(1, 'Le quai, au matin.')] }); // the stale projection
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ id: 'doc-ch', contentJson: { type: 'doc', content: [block(1, 'Le quai, au matin.')] }, ydocState: Buffer.from(stored) });
+    prisma.scenarioUpdate.findMany.mockResolvedValue([{ update: Buffer.from(pending) }]);
+    const { service } = makeService(prisma);
+    expect((await service.proposeDecoupage('acc-me', 'chap-2')).blocks).toEqual(['Le quai, au matin.', 'Kenji arrive.']);
+    expect(prisma.scenarioUpdate.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { documentId: 'doc-ch' } }));
+    expect(prisma.scenarioUpdate.deleteMany).not.toHaveBeenCalled(); // read-only: compaction stays the editors' job
+  });
+
+  it('a repeated POST (same key) returns the first result and cuts nothing again', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    prisma.chapterDecoupage.findUnique.mockResolvedValue({ created: 2 });
+    expect(await service.applyDecoupage('acc-me', 'chap-2', { revision: 'whatever', key: KEY })).toEqual({ created: 2 });
+    expect(prisma.chapterDecoupage.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { chapterId_key: { chapterId: 'chap-2', key: KEY } } }));
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+    expect(prisma.chapterDecoupage.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a proposal that is no longer true (409): the scenario changed, or the chapter did', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    const revision = await shown(service);
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ contentJson: { type: 'doc', content: [block(1, 'Tout autre chose.')] } });
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Le scénario a changé') });
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ contentJson: PROSE });
+    prisma.page.count.mockResolvedValue(7); // someone else cut or added planches meanwhile
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY })).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
+  it('is an « Écriture » write (403), and an empty scenario is refused (400)', async () => {
+    const forbidden = build();
+    await expect(makeService(forbidden).service.applyDecoupage('acc-reader', 'chap-2', { revision: 'x', key: KEY })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(forbidden.$transaction).not.toHaveBeenCalled();
+    const prisma = build({ type: 'doc', content: [block(1, '')] });
+    const { service } = makeService(prisma);
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision: await shown(service), key: KEY })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses more than 200 blocks (400) before writing anything', async () => {
+    const prisma = build({ type: 'doc', content: Array.from({ length: 201 }, (_, i) => block(i + 1, `Bloc ${i + 1}`)) });
+    const { service } = makeService(prisma);
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision: await shown(service), key: KEY })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('200 blocs') });
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
   });
 });

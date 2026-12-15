@@ -13,7 +13,8 @@ import type { AuthRequest } from '../auth/guards/session.guard';
  *
  * MC-10 round 2 (B12): every list route carries OptionalSessionGuard and post-cache filters the
  * blocked pair's works out for a signed-in member of a blocked pair (never mutating the cached
- * array — `.filter()` returns a new one). `total`/`totalPages` stay GLOBAL (D10).
+ * array — `.filter()` returns a new one). `total`/`totalPages` stay GLOBAL (D10). DR-3: the same filter drops the
+ * series the viewer hid (« Masquer cette série »), through BlocksService.discoveryHidden.
  */
 @Controller()
 export class CatalogController {
@@ -26,7 +27,7 @@ export class CatalogController {
   @UseGuards(OptionalSessionGuard)
   async catalog(@Query() query: Record<string, unknown>, @Req() req: AuthRequest): Promise<CatalogResponse> {
     const res = await this.catalogService.findWorks(parseCatalogQuery(query));
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     if (!hc) return res;
     // total stays global (D10) — a filtered page may render fewer cards.
     return { ...res, items: res.items.filter((w) => !hc.workIds.has(w.id)) };
@@ -36,7 +37,7 @@ export class CatalogController {
   @UseGuards(OptionalSessionGuard)
   async trending(@Req() req: AuthRequest): Promise<TrendingWork[]> {
     const items = await this.catalogService.getTrending();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((w) => !hc.workIds.has(w.id)) : items;
   }
 
@@ -44,7 +45,7 @@ export class CatalogController {
   @UseGuards(OptionalSessionGuard)
   async editorPick(@Req() req: AuthRequest): Promise<EditorPickItem[]> {
     const items = await this.catalogService.getEditorPicks();
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     // EditorPickItem has no work id — filter by slug.
     return hc ? items.filter((p) => !hc.workSlugs.has(p.workSlug)) : items;
   }

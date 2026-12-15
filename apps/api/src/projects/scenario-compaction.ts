@@ -128,3 +128,16 @@ export async function compactDocument(
     return { compacted: pending.length };
   });
 }
+
+/**
+ * CS-12 « Dupliquer » ruling: records `accountId` as having written in the document. Set semantics in one
+ * statement (appended only when absent), so every write path can call it without reading first.
+ */
+export async function addScenarioContributor(
+  prisma: { $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number> },
+  documentId: string,
+  accountId: string,
+): Promise<void> {
+  await prisma.$executeRaw`UPDATE "ScenarioDocument" SET "contributorIds" = array_append("contributorIds", ${accountId}::uuid)
+    WHERE "id" = ${documentId}::uuid AND NOT (${accountId}::uuid = ANY("contributorIds"))`;
+}

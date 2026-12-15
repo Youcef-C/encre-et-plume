@@ -11,10 +11,13 @@ import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '@prisma/client';
 import * as Y from 'yjs';
 import { COMPACTION_IDLE_MS, compactDocument } from './scenario-compaction';
+import { dbUnreachable } from '../prisma/db-gate';
 
 // Direct connection: the pooled pgbouncer URL is transaction-mode and this suite creates/destroys rows.
-process.env['DATABASE_URL'] =
-  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5433/encre_et_plume?schema=public';
+// The E&P database is on :5436; :5433 is another project's Postgres, never written to from here.
+process.env['DATABASE_URL'] = (
+  process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
+).replace('localhost:5433', 'localhost:5436');
 
 const prisma = new PrismaClient();
 let dbAvailable = false;
@@ -41,7 +44,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('scenario-compaction.integration: database unreachable — skipping');
+    dbUnreachable('scenario-compaction.integration');
     return;
   }
 

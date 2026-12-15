@@ -9,6 +9,7 @@ import SalonDock from '../components/salon/SalonDock';
 import HideInStudio from '../components/HideInStudio';
 import { NavHistory } from '../lib/nav-history';
 import RoleBanner from '../components/RoleBanner';
+import SanctionBanner from '../components/SanctionBanner';
 import LegalFooter from '../components/LegalFooter';
 import CookieBanner from '../components/CookieBanner';
 import Pageview from '../components/Pageview';
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <NavHistory />
                     <Header />
                     <RoleBanner />
+                    <SanctionBanner />
                     <main>{children}</main>
                     <LegalFooter />
                     <CookieBanner />

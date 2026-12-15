@@ -4,6 +4,7 @@ import { renderHook, waitFor, act } from '@testing-library/react';
 import type { AccountSummary } from '@encre-et-plume/shared';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 
 vi.mock('../lib/api', async (importOriginal) => {
@@ -42,7 +43,7 @@ describe('useReaction (DR-9 FE1)', () => {
   it('anonymous toggle redirects to /connexion and never calls the API', () => {
     const { result } = setup({ account: null });
     act(() => result.current.toggle());
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
     expect(api.likeReaction).not.toHaveBeenCalled();
     expect(result.current.active).toBe(false);
     expect(result.current.count).toBe(10);

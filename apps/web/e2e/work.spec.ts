@@ -38,7 +38,7 @@ const work = {
     { id: 'c1', name: 'Camille Roux', slug: 'dr1-camille-roux', role: 'scenariste', city: 'Lyon', avatar: null },
     { id: 'c2', name: 'Yuki Moreau', slug: 'dr1-yuki-moreau', role: 'dessinateur', city: 'Lyon', avatar: null },
   ],
-  fundingGoals: [{ id: 'g1', title: 'Impression papier', currentCents: 45000, targetCents: 60000, pct: 75 }],
+  fundingGoals: [{ id: 'g1', title: 'Impression papier', description: '', currentCents: 45000, targetCents: 60000, pct: 75 }],
   reviews: [{ id: 'r1', authorName: 'Léa B.', storyRating: 5, artRating: 4, text: 'Superbe.', hidden: false }],
 };
 
@@ -106,14 +106,14 @@ test.describe('Œuvre work page', () => {
 
     await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeVisible();
     await expect(page.getByText("L'histoire d'un duo de mangakas.")).toBeVisible();
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).toBeVisible();
     // Redesign P2: the team is credited in the hero (profile links), no ÉQUIPE CRÉATIVE card.
     await expect(page.getByRole('link', { name: /Camille Roux/ })).toHaveAttribute('href', '/dr1-camille-roux');
   });
 
   test('expanding "Voir les 12 chapitres" reveals more rows', async ({ page }) => {
     await page.goto('/oeuvre/lames-de-brume');
-    await expect(page.getByText('Ch. 1 · Sous la pluie')).toBeVisible();
+    await expect(page.getByText('Ch. 1 Sous la pluie')).toBeVisible();
     await expect(page.getByText('Ch. 4', { exact: true })).not.toBeVisible();
 
     await page.getByRole('button', { name: 'Voir les 12 chapitres' }).click();
@@ -140,7 +140,9 @@ test.describe('Œuvre work page', () => {
     }
   });
 
+  // PUB-3: writing a review needs an account (a visitor is sent to /connexion), so this one is signed in.
   test('« Laisser un avis » opens the « Votre avis » modal; Annuler closes it', async ({ page }) => {
+    await page.route(`${API}/auth/me`, (route) => route.fulfill({ json: signedInAccount }));
     await page.goto('/oeuvre/lames-de-brume');
     await page.getByRole('button', { name: 'Laisser un avis' }).click();
     const dialog = page.getByRole('dialog', { name: 'Votre avis' });
@@ -323,7 +325,7 @@ test.describe('Œuvre work page — resume (DR-11)', () => {
     // Scoped by aria-label: the page also renders an unrelated "Impression papier" funding-goal
     // progressbar (Sidebar) — a bare getByRole('progressbar') is ambiguous (strict-mode violation).
     await expect(page.getByRole('progressbar', { name: /^Progression/ })).toBeVisible();
-    await expect(page.getByText('Ch. 4 · planche 12 / 28')).toBeVisible();
+    await expect(page.getByText('Ch. 4 planche 12 / 28')).toBeVisible();
   });
 
   test('signed-in reader with no history (404): unchanged "Lire" CTA, no progress bar', async ({ page }) => {

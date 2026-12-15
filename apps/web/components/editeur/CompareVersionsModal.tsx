@@ -15,6 +15,7 @@ import OnBrandSelect from '../form/OnBrandSelect';
 import VersionSheet from './VersionSheet';
 import { annotateCompare } from './version-compare';
 import { XIcon } from '../icons';
+import Parts from '../Parts';
 
 export interface CompareVersionsModalProps {
   /** The planche whose review payload serves both HTMLs. Omit when `loadVersion` is given. */
@@ -23,7 +24,7 @@ export interface CompareVersionsModalProps {
   loadVersion?: (version: number) => Promise<string | null>;
   assetId: string;
   /** Available versions (head-first not required — we sort). Only `version`/`note` are read. */
-  versions: Pick<AssetVersionItem, 'version' | 'note'>[];
+  versions: (Pick<AssetVersionItem, 'version' | 'note'> & Partial<Pick<AssetVersionItem, 'authorName' | 'createdAt'>>)[];
   headVersion: number;
   onClose: () => void;
   /** CS-20 — seed the left pane with a specific version (the card's handoff pin). Default: head-1. */
@@ -110,6 +111,18 @@ export default function CompareVersionsModal({
 
   if (typeof document === 'undefined') return null;
 
+  // « v2, Camille, 13 juil. 2026 » + the note, so each side says what it is.
+  const caption = (v: number) => {
+    const row = versions.find((x) => x.version === v);
+    if (!row) return null;
+    const date = row.createdAt ? new Date(row.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
+    return (
+      <div style={{ fontSize: 11, color: 'var(--ink2)', marginTop: 4, minWidth: 0 }}>
+        <Parts items={[row.authorName, date, row.note].filter((x): x is string => !!x)} />
+      </div>
+    );
+  };
+
   return createPortal(
     <div onMouseDown={(e) => e.target === e.currentTarget && onClose()} style={overlay}>
       <div
@@ -140,6 +153,7 @@ export default function CompareVersionsModal({
                 <option key={v} value={String(v)}>{`v${v}`}</option>
               ))}
             </OnBrandSelect>
+            {caption(from)}
           </div>
           <span aria-hidden="true" style={{ fontSize: 18, color: 'var(--ink2)', fontWeight: 700 }}>
             ↔
@@ -150,8 +164,14 @@ export default function CompareVersionsModal({
                 <option key={v} value={String(v)}>{`v${v}`}</option>
               ))}
             </OnBrandSelect>
+            {caption(to)}
           </div>
         </div>
+        {state === 'ready' && annotated && !annotated.changed && (
+          <div role="status" style={{ padding: '8px 18px', fontSize: 13, fontWeight: 700, borderBottom: '1px solid var(--line)' }}>
+            Aucune différence
+          </div>
+        )}
 
         <div className="ep-compare-panes" style={body}>
           {state === 'error' ? (

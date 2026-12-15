@@ -28,6 +28,9 @@ import { updateProjectInfo } from '../../lib/api';
 import { Splitter, usePanelSize } from './Resizable';
 import { useStudioProject } from './StudioProject';
 import ChapterSheet from './ChapterSheet';
+import DeleteProject from './DeleteProject';
+import ReviewsSection from '../oeuvre/ReviewsSection';
+import { useSession } from '../../lib/session';
 import {
   CHAPTER_RESUME_MIN,
   CoverColumn,
@@ -91,6 +94,7 @@ function toComplete(ws: ProjectWorkspaceResponse, chapter: WorkspaceChapter | nu
 function WorkSheet() {
   const aside = usePanelSize('infos-aside', 274, 200, 460); // the right column, resizable from 1100px
   const { slug, workspace: ws, setWorkspace, chapter } = useStudioProject();
+  const { account } = useSession();
   const readOnly = !ws.viewer.canWrite;
   const wsRef = useRef(ws);
   useEffect(() => {
@@ -104,6 +108,7 @@ function WorkSheet() {
   const [audience, setAudience] = useState(ws.audienceRating ?? CATALOG_AUDIENCE_RATINGS[0]);
   const [rhythm, setRhythm] = useState(ws.rhythm ?? '');
   const [language, setLanguage] = useState(ws.language ?? CATALOG_LANGUAGES[0]);
+  const [complete, setComplete] = useState(ws.complete ?? false);
   const [synopsis, setSynopsis] = useState(ws.synopsis);
   const [tags, setTags] = useState(ws.hashtags);
   const [warnings, setWarnings] = useState<string[]>(ws.warnings ?? []);
@@ -116,6 +121,14 @@ function WorkSheet() {
   const genreId = resolveGenreId(genre) ?? '';
   const published = ws.chapters.filter((c) => c.status === 'published').map((c) => c.number);
   const lastOnline = published.length ? Math.max(...published) : null;
+  // CS-14: no completion axis for illustrations; a one-shot that is online is always Terminé.
+  const hasStatut = ws.format !== 'Illustration(s)';
+  // Same rule as the server (Work.publishedAt is set when a chapter is published OR scheduled).
+  const oneShotOnline = ws.format === 'One-shot' && ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled');
+  // Failed save: revert to the value the server holds (ws only changes on success).
+  useEffect(() => {
+    if (state === 'error') setComplete(ws.complete ?? false);
+  }, [state, ws.complete]);
   const todo = toComplete(ws, chapter);
   const nf = new Intl.NumberFormat('fr-FR');
 
@@ -279,6 +292,24 @@ function WorkSheet() {
                   ))}
                 </OnBrandSelect>
               </Field>
+              {hasStatut && (
+                <Field label="Statut">
+                  <OnBrandSelect
+                    aria-label="Statut"
+                    value={oneShotOnline || complete ? 'termine' : 'en-cours'}
+                    disabled={readOnly || oneShotOnline}
+                    style={selectStyle}
+                    onChange={(e) => {
+                      const v = e.target.value === 'termine';
+                      setComplete(v);
+                      schedule({ complete: v });
+                    }}
+                  >
+                    <option value="en-cours">En cours</option>
+                    <option value="termine">Terminé</option>
+                  </OnBrandSelect>
+                </Field>
+              )}
             </div>
           </div>
 
@@ -372,6 +403,18 @@ function WorkSheet() {
             </ul>
             <div style={hintText}>L&apos;ordre vient de la page Groupe. Les invitées en attente n&apos;apparaissent pas.</div>
           </div>
+
+          {/* CS-2 « Retours du lectorat » (owner 2026-12-15; induced deviation, 5C draws none): the Œuvre
+              page's « Avis du lectorat », with the AD-5 moderation the work's creators hold. Reviews only
+              exist on an online work (Work.publishedAt: a chapter published or scheduled). */}
+          {ws.workId && ws.chapters.some((c) => c.status === 'published' || c.status === 'scheduled') && (
+            <div className="ep-infos-section" style={{ borderTop: '1px solid var(--line)', paddingTop: 18 }}>
+              <ReviewsSection
+                work={{ id: ws.workId, reviews: [], ratingAvg: 0, ratingStoryAvg: 0, ratingArtAvg: 0, reviewCount: 0, team: ws.members.map((m) => ({ id: m.accountId })) }}
+                account={account}
+              />
+            </div>
+          )}
         </div>
 
         <aside className="ep-infos-aside" aria-label="Publication de l'œuvre" style={{ '--infos-aside': `${aside.size}px` } as React.CSSProperties}>
@@ -414,6 +457,22 @@ function WorkSheet() {
             )}
           </div>
 
+          {/* CS-2 « Demandes de collaboration » (MC-3 Mode B): not drawn in 5C, it has no other home (induced). Who may ask
+              to join is a leadership call, like the visibility above (server-enforced). */}
+          <div style={asideCard}>
+            <div style={asideHead}>Demandes de collaboration</div>
+            <OnBrandCheckbox
+              label="Accepter les demandes pour rejoindre le projet"
+              checked={ws.collabOpen}
+              disabled={!ws.viewer.canManage}
+              onChange={(e) => void saveNow({ collabOpen: e.target.checked })}
+            />
+            <div style={hintText}>
+              Depuis la page de l&apos;œuvre, une personne peut demander à rejoindre le groupe. Toute l&apos;équipe est prévenue et
+              chaque responsable doit accepter.
+            </div>
+          </div>
+
           <div style={asideCard}>
             <div style={asideHead}>Fiche publique</div>
             {/* ponytail: « Classement » omitted — the API exposes no per-work rank. */}
@@ -443,6 +502,8 @@ function WorkSheet() {
               </ul>
             )}
           </div>
+
+          <DeleteProject />
         </aside>
       </div>
     </div>

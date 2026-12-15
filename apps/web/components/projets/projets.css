@@ -22,6 +22,18 @@
   min-height: var(--ep-tap);
   white-space: nowrap;
 }
+/* CS-12 title search (induced): full width on phones, a fixed field beside the filters from 640px. */
+.ep-projets-search {
+  flex: 1 1 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  font-size: 12px;
+  padding: 9px 12px;
+  min-height: var(--ep-tap);
+}
+@media (min-width: 640px) {
+  .ep-projets-search { flex: 0 1 220px; }
+}
 .ep-projets-body {
   padding: 0 16px 28px;
 }

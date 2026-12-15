@@ -46,7 +46,7 @@ function makeMedia() {
   return {
     signedUrl: jest.fn().mockResolvedValue({ url: 'https://s3.example/archive.zip', expiresIn: 300 }),
     deleteMediaById: jest.fn().mockResolvedValue(undefined),
-    deleteAllOwnerMedia: jest.fn().mockResolvedValue(undefined),
+    deletePersonalMedia: jest.fn().mockResolvedValue(undefined),
   };
 }
 

@@ -100,6 +100,33 @@ const SPECS = [
   // Round 2 (B8-R2): a third contact, connected to B, so the CS10-E15 probe can watch a promoted
   // CO-LEADER send a project invitation (the gate that used to 403 every non-owner).
   { key: 'CS10_C', email: 'qa_e2e_cs10_c@test.com', slug: 'e2e-cs10-c' }, // scenariste (B's contact)
+  // MC-3 Mode B « Rejoindre ce projet » — a published work whose project takes join requests, led by LEAD (owner)
+  // and CO (co-leader): ASKER asks to join, both leaders must accept. Dedicated: no other spec touches them.
+  { key: 'MC3J_LEAD', email: 'qa_e2e_mc3j_lead@test.com', slug: 'e2e-mc3j-lead' },
+  { key: 'MC3J_CO', email: 'qa_e2e_mc3j_co@test.com', slug: 'e2e-mc3j-co' },
+  { key: 'MC3J_ASKER', email: 'qa_e2e_mc3j_asker@test.com', slug: 'e2e-mc3j-asker' },
+  // MR-1 « Paliers & récompenses » — a supporter of « Lames de Brume » (seed.js tiers, owner Camille
+  // Roux) and a creator editing their own profile tiers. The teardown sweeps their subscriptions and
+  // tiers with the accounts, so every run starts unsubscribed with no profile tier.
+  { key: 'MR1_FAN', email: 'qa_e2e_mr1_fan@test.com', slug: 'e2e-mr1-fan' },
+  { key: 'MR1_OWNER', email: 'qa_e2e_mr1_owner@test.com', slug: 'e2e-mr1-owner' },
+  // MR-3 « Soutien libre » — a donor and a creator receiving (and thanking) donations on their profile.
+  // The teardown sweeps the donations, their test earnings and the profile's split with the accounts.
+  { key: 'MR3_FAN', email: 'qa_e2e_mr3_fan@test.com', slug: 'e2e-mr3-fan' },
+  { key: 'MR3_OWNER', email: 'qa_e2e_mr3_owner@test.com', slug: 'e2e-mr3-owner' },
+  // MR-4 subscriptions management — a supporter of the owner's profile tiers (subscribes, changes tier,
+  // cancels, resumes in « Mes abonnements ») and the creator reading the roster. Swept by the teardown
+  // with their subscriptions, test earnings and profile tiers.
+  { key: 'MR4_FAN', email: 'qa_e2e_mr4_fan@test.com', slug: 'e2e-mr4-fan' },
+  { key: 'MR4_OWNER', email: 'qa_e2e_mr4_owner@test.com', slug: 'e2e-mr4-owner' },
+  // MR-6 « Versements » — a donor and a creator who adds an IBAN, receives the donation and withdraws it.
+  // Swept by the teardown with their payouts, payout method, donations and test earnings.
+  { key: 'MR6_FAN', email: 'qa_e2e_mr6_fan@test.com', slug: 'e2e-mr6-fan' },
+  { key: 'MR6_OWNER', email: 'qa_e2e_mr6_owner@test.com', slug: 'e2e-mr6-owner' },
+  // MR-7 « Mes paiements » — a donor with a recent gift (refundable), an old one (past the 14 days) and a refused
+  // payment, to MR7_OWNER's page. Swept by the teardown with their payments, requests, donations and test earnings.
+  { key: 'MR7_FAN', email: 'qa_e2e_mr7_fan@test.com', slug: 'e2e-mr7-fan' },
+  { key: 'MR7_OWNER', email: 'qa_e2e_mr7_owner@test.com', slug: 'e2e-mr7-owner' },
 ];
 
 async function main() {
@@ -550,6 +577,42 @@ async function main() {
     });
   }
 
+  // ── CS-19 « Fusion des versions » fixture: OWN 2-member workspace ─────────────────────────────────
+  // Owner = CS12 scénariste (leader ⇒ « Fusion »); member = CS12 dessinateur with the default toggles
+  // (écriture + corrections, NO fusion), so every version they save is a proposal. cs19-version-merge
+  // .spec.ts drives the propose → integrate / reject flows and the forged-call probes. Hermetic: its
+  // files and pages are wiped first, and the member's permissions reset to the defaults.
+  {
+    const owner = accounts.CS12_OWNER.id;
+    const collab = accounts.CS12_COLLAB.id;
+    const workData = {
+      slug: 'e2e-cs19-fusion', title: 'E2E CS19 · Fusion', format: 'Manga', genre: 'Seinen',
+      themes: [], audienceRating: 'Tous publics', publishedAt: null,
+    };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: workData, update: workData });
+    const projectData = {
+      ownerId: owner, title: 'E2E CS19 · Fusion', kind: 'Manga', genre: 'Seinen', status: 'en cours',
+      slug: 'e2e-cs19-fusion', workId: work.id, visibility: 'prive',
+    };
+    const project = await prisma.project.upsert({ where: { slug: 'e2e-cs19-fusion' }, create: projectData, update: projectData });
+    await prisma.asset.deleteMany({ where: { projectId: project.id } }); // versions + links cascade
+    await prisma.page.deleteMany({ where: { projectId: project.id } });
+    await prisma.chapter.deleteMany({ where: { workId: work.id } });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: owner } },
+      create: { workId: work.id, accountId: owner, role: 'scenariste', order: 0, groupRole: 'leader', sharePct: 100 },
+      update: { groupRole: 'leader', sharePct: 100, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.workCreator.upsert({
+      where: { workId_accountId: { workId: work.id, accountId: collab } },
+      create: { workId: work.id, accountId: collab, role: 'dessinateur', order: 1, groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'] },
+      update: { groupRole: 'member', sharePct: 0, permissions: ['ecriture', 'corrections'], retiredAt: null },
+    });
+    await prisma.notification.deleteMany({
+      where: { recipientId: { in: [owner, collab] }, type: 'project_activity', refId: project.id },
+    });
+  }
+
   // ── CS-4 realtime fixture: OWN dedicated 2-member workspace (QA, 2026-07-15) ────────────────────
   // cs4-editeur.spec.ts's two-context (editor realtime collaboration + CS-15) tests used to reuse
   // `e2e-cs2-multi`, ALSO used by cs2-card-modal.spec.ts — under CI's file-level parallelism they still
@@ -630,12 +693,47 @@ async function main() {
     });
     // B/C may have joined/been revoked in a previous local run — start each run with both absent.
     await prisma.workCreator.deleteMany({ where: { workId: work.id, accountId: { in: [b, c] } } });
+    // CS-10 proposals: every run starts with none (they count toward the per-person rate limit).
+    await prisma.groupProposal.deleteMany({ where: { workId: work.id } });
     await prisma.invitation.deleteMany({ where: { fromUserId: { in: [a, b] }, toUserId: { in: [b, c] } } });
     // Dedicated fixture accounts (no other spec references them) — safe to clear ALL their
     // project-activity / invitation notifications between runs.
     await prisma.notification.deleteMany({
       where: { recipientId: { in: [a, b, c] }, type: { in: ['project_activity', 'invitation'] } },
     });
+  }
+
+  // ── MC-3 Mode B: a published work whose project takes join requests (CS-2 « Demandes de collaboration ») ──
+  // mc3-join-request.spec.ts drives request → both leaders accept → membership, then closes the toggle. Hermetic:
+  // the asker is not a member and has no request at the start of every run.
+  {
+    const lead = accounts.MC3J_LEAD.id;
+    const co = accounts.MC3J_CO.id;
+    const asker = accounts.MC3J_ASKER.id;
+    for (const [id, role] of [[lead, 'scenariste'], [co, 'dessinateur'], [asker, 'dessinateur']]) {
+      await prisma.profile.upsert({ where: { accountId: id }, update: { creatorRoles: [role] }, create: { accountId: id, creatorRoles: [role] } });
+    }
+    const workData = {
+      slug: 'e2e-mc3-rejoindre', title: 'E2E MC3 Rejoindre', format: 'Manga', genre: 'Seinen', themes: [],
+      audienceRating: 'Tous publics', publishedAt: new Date('2026-06-01T09:00:00.000Z'), moderationStatus: 'visible',
+      synopsis: 'Une équipe ouverte aux demandes de collaboration.',
+    };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-mc3-rejoindre' }, create: workData, update: workData });
+    const projectData = {
+      ownerId: lead, title: 'E2E MC3 Rejoindre', kind: 'Manga', genre: 'Seinen', status: 'en cours',
+      slug: 'e2e-mc3-rejoindre', workId: work.id, visibility: 'public', collabOpen: true, deletedAt: null, archivedAt: null,
+    };
+    const project = await prisma.project.upsert({ where: { slug: 'e2e-mc3-rejoindre' }, create: projectData, update: projectData });
+    for (const [accountId, role, order, groupRole, sharePct] of [[lead, 'scenariste', 0, 'leader', 100], [co, 'dessinateur', 1, 'coleader', 0]]) {
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId } },
+        create: { workId: work.id, accountId, role, order, groupRole, sharePct },
+        update: { groupRole, sharePct, retiredAt: null },
+      });
+    }
+    await prisma.workCreator.deleteMany({ where: { workId: work.id, accountId: asker } });
+    await prisma.invitation.deleteMany({ where: { projectId: project.id } }); // decisions cascade
+    await prisma.notification.deleteMany({ where: { recipientId: { in: [lead, co, asker] }, type: { in: ['project_activity', 'invitation'] } } });
   }
 
   // ── CS-8: project Discussion fixture — a project with TWO members ──────────────────────────────
@@ -664,6 +762,32 @@ async function main() {
     }
     // Hermetic: every run starts on an empty thread (the conversation cascades its messages).
     await prisma.conversation.deleteMany({ where: { projectId: project.id } });
+  }
+
+  // ── CS-11: « Droits & licence » fixture — the CS-10 pair (A leader, B member) on their own project ──
+  // cs11-droits-licence.spec.ts drives propose → accept (A, then B) → change terms (both reset) through the
+  // real API. Hermetic: the agreement and its consents start empty every run (append-only in the app; only
+  // this fixture reset removes them). One chapter so the Publier checklist has something to show.
+  {
+    const a = accounts.CS10_A.id;
+    const b = accounts.CS10_B.id;
+    const workData = { slug: 'e2e-cs11-droits', title: 'E2E CS11 Droits', format: 'Manga', genre: 'Seinen', themes: [], audienceRating: 'Tous publics', publishedAt: null, rightsOptOuts: [] };
+    const work = await prisma.work.upsert({ where: { slug: 'e2e-cs11-droits' }, create: workData, update: workData });
+    const projectData = { ownerId: a, title: 'E2E CS11 Droits', kind: 'Manga', genre: 'Seinen', status: 'en cours', slug: 'e2e-cs11-droits', workId: work.id, visibility: 'prive' };
+    await prisma.project.upsert({ where: { slug: 'e2e-cs11-droits' }, create: projectData, update: projectData });
+    for (const [accountId, role, order, groupRole] of [[a, 'scenariste', 0, 'leader'], [b, 'dessinateur', 1, 'member']]) {
+      await prisma.workCreator.upsert({
+        where: { workId_accountId: { workId: work.id, accountId } },
+        create: { workId: work.id, accountId, role, order, groupRole, sharePct: order === 0 ? 100 : 0, permissions: ['ecriture'] },
+        update: { groupRole, permissions: ['ecriture'], retiredAt: null },
+      });
+    }
+    await prisma.rightsConsent.deleteMany({ where: { agreement: { workId: work.id } } });
+    await prisma.rightsAgreement.deleteMany({ where: { workId: work.id } });
+    await prisma.groupEvent.deleteMany({ where: { workId: work.id } });
+    if (!(await prisma.chapter.findFirst({ where: { workId: work.id }, select: { id: true } }))) {
+      await prisma.chapter.create({ data: { workId: work.id, number: 1, title: 'Le serment', status: 'draft', publishAt: new Date() } });
+    }
   }
 
   // ── CS-13: "Modifier une illustration" fixtures for the dedicated CS13_OWNER account ───────────
@@ -822,6 +946,65 @@ async function main() {
         { profileId: scenaristeProfile.id, image: 'https://example.com/e2e-mc-batch-portfolio-2.jpg', caption: 'Échantillon 2', order: 1 },
       ],
     });
+  }
+
+  // MR-6 « Versements »: MR6_OWNER was given 25 € ten days ago (MR6_FAN's paid donation and its Earning, her
+  // page's split at 100 %): withdrawable now, its 7 days « en attente » over. Fresh each run: the teardown sweeps
+  // the e2e accounts' donations, earnings and payouts.
+  {
+    const owner = accounts.MR6_OWNER.id;
+    const paidAt = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    const split = await prisma.revenueSplit.upsert({
+      where: { scope_scopeId_version: { scope: 'profile', scopeId: owner, version: 1 } },
+      create: { scope: 'profile', scopeId: owner, version: 1, shares: [{ accountId: owner, pct: 100 }], createdAt: new Date(paidAt.getTime() - 3600 * 1000) },
+      update: {},
+    });
+    const providerRef = `pi_e2e_mr6_${owner.slice(-12)}`;
+    if (!(await prisma.earning.findUnique({ where: { providerRef } }))) {
+      const don = await prisma.donation.create({
+        data: { donorId: accounts.MR6_FAN.id, scope: 'profile', scopeId: owner, amountCents: 2500, status: 'paid', paidAt, providerRef, createdAt: paidAt },
+      });
+      await prisma.earning.create({
+        data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: 2500, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
+      });
+    }
+  }
+
+  // MR-7 « Mes paiements »: MR7_FAN gave MR7_OWNER's page 15 € two days ago (refundable) and 8 € forty days ago (past the
+  // 14 days), each with its Earning and its Payment (receipt numbers from the same function the migration ran); a 12 €
+  // payment refused yesterday has no receipt. Fresh each run: the teardown sweeps them with the accounts.
+  {
+    const owner = accounts.MR7_OWNER.id;
+    const fan = accounts.MR7_FAN.id;
+    const day = 24 * 3600 * 1000;
+    const split = await prisma.revenueSplit.upsert({
+      where: { scope_scopeId_version: { scope: 'profile', scopeId: owner, version: 1 } },
+      create: { scope: 'profile', scopeId: owner, version: 1, shares: [{ accountId: owner, pct: 100 }], createdAt: new Date(Date.now() - 60 * day) },
+      update: {},
+    });
+    for (const g of [{ key: 'recent', cents: 1500, days: 2 }, { key: 'old', cents: 800, days: 40 }]) {
+      const providerRef = `pi_e2e_mr7_${g.key}_${owner.slice(-12)}`;
+      if (await prisma.earning.findUnique({ where: { providerRef } })) continue;
+      const paidAt = new Date(Date.now() - g.days * day);
+      const don = await prisma.donation.create({ data: { donorId: fan, scope: 'profile', scopeId: owner, amountCents: g.cents, status: 'paid', paidAt, providerRef, createdAt: paidAt } });
+      await prisma.earning.create({
+        data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: g.cents, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
+      });
+    }
+    const { RECEIPT_ISSUER } = require('@encre-et-plume/shared');
+    const legalUrl = `${(process.env.WEB_ORIGIN ?? 'http://localhost:3000').split(',')[0].trim()}/mentions-legales`;
+    await prisma.$queryRaw`SELECT ep_payments_from_earnings(${RECEIPT_ISSUER}, ${legalUrl})`;
+    const refused = `pi_e2e_mr7_failed_${owner.slice(-12)}`;
+    if (!(await prisma.payment.findUnique({ where: { providerRef: refused } }))) {
+      const at = new Date(Date.now() - day);
+      const don = await prisma.donation.create({ data: { donorId: fan, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', createdAt: at } });
+      await prisma.payment.create({
+        data: {
+          payerId: fan, kind: 'donation', refId: don.id, scope: 'profile', scopeId: owner, amountCents: 1200, status: 'failed', providerRef: refused, createdAt: at,
+          description: 'Don : E2E MR7_OWNER', issuer: RECEIPT_ISSUER, legalUrl,
+        },
+      });
+    }
   }
 
   await prisma.$disconnect();

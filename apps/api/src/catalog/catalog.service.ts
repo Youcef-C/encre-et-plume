@@ -4,10 +4,13 @@ import { CATALOG_PAGE_SIZE, catalogGenreLabel, GENRES, isWork18Plus } from '@enc
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { growthPercent } from '../home/home.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllowWhere } from '../projects/rights';
 
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
 
+const EDITOR_PICKS_RAIL = 12; // ponytail: the rail's cap; paginate if the vitrines ever outgrow one column
 const CACHE_TTL_S = 60; // ponytail: 60s TTL; DR-9 like events will invalidate instead of waiting out the TTL.
 
 /**
@@ -46,6 +49,7 @@ export class CatalogService {
   /** GET /catalog/trending — top-3 "En vogue cette semaine" (same ordering as HomeService, take 3). */
   async getTrending(): Promise<TrendingWork[]> {
     const works = await this.prisma.work.findMany({
+      where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, // CS-11: « En vogue » promotes
       orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
       take: 3,
     });
@@ -65,7 +69,7 @@ export class CatalogService {
   /** GET /contests/active — the current active contest banner, or null if none. */
   async getActiveContest(): Promise<ActiveContest | null> {
     const [contest] = await this.prisma.contest.findMany({
-      where: { active: true },
+      where: { active: true, publishedAt: { not: null } },
       orderBy: { createdAt: 'desc' },
       take: 1,
     });
@@ -80,13 +84,22 @@ export class CatalogService {
     };
   }
 
-  /** GET /catalog/editor-pick — "SÉLECTION ÉDITEUR" items, curated (read-only in DR-2). */
+  /**
+   * GET /catalog/editor-pick — "SÉLECTION ÉDITEUR": the platform's picks and every verified editor's vitrine (PE-1),
+   * each slot rank first (so every editor's first pick comes before anyone's second), newest first, one entry per work.
+   */
   async getEditorPicks(): Promise<EditorPickItem[]> {
     const picks = await this.prisma.editorPick.findMany({
-      orderBy: { order: 'asc' },
-      include: { work: true },
+      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, OR: [{ editorId: null }, { editor: { deletedAt: null, role: 'editor', verified: true } }] }, // CS-11: a pick is promotion; PE-1: a verified editor's vitrine
+      orderBy: [{ order: 'asc' }, { id: 'desc' }],
+      take: EDITOR_PICKS_RAIL * 2, // slack for the duplicates dropped below
+      select: { id: true, blurb: true, work: { select: { slug: true } } },
     });
-    return picks.map((p) => ({ id: p.id, workSlug: p.work.slug, blurb: p.blurb }));
+    const seen = new Set<string>();
+    return picks
+      .filter((p) => !seen.has(p.work.slug) && !!seen.add(p.work.slug))
+      .slice(0, EDITOR_PICKS_RAIL)
+      .map((p) => ({ id: p.id, workSlug: p.work.slug, blurb: p.blurb }));
   }
 
   /** Fail-open Redis cache: any read/write error falls through to `fn` — never errors the request. */
@@ -102,7 +115,7 @@ export class CatalogService {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function buildWhere(query: CatalogQuery): Record<string, any> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const where: Record<string, any> = { publishedAt: { not: null } };
+  const where: Record<string, any> = { ...PUBLIC_CONTENT };
   // Prisma allows only one top-level `OR` — genre-OR-themes, public=mature, and `q` each need their
   // OWN OR-group, so they're collected here and combined via a top-level `AND` (OR-within/AND-across
   // still holds: each entry is itself an OR, and the array as a whole is AND-ed by Prisma).

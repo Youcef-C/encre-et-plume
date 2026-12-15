@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { SearchResultItem, SearchResultType } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
 
 /** Injection token for the list of registered search providers. */
 export const SEARCH_PROVIDERS = 'SEARCH_PROVIDERS';
@@ -37,7 +38,7 @@ export class WorksSearchProvider implements SearchProvider {
   async search(q: string, ctx: SearchContext): Promise<SearchResultItem[]> {
     const works = await this.prisma.work.findMany({
       where: {
-        publishedAt: { not: null }, // public corpus only — a draft/unpublished project never surfaces
+        ...PUBLIC_CONTENT, // public corpus only: a draft, unpublished or revoked work never surfaces
         OR: [{ title: like(q) }, { creators: { some: { account: { displayName: like(q) } } } }],
       },
       orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
@@ -63,7 +64,7 @@ export class IllustrationsSearchProvider implements SearchProvider {
   async search(q: string, ctx: SearchContext): Promise<SearchResultItem[]> {
     const illustrations = await this.prisma.illustration.findMany({
       where: {
-        publishedAt: { not: null },
+        ...PUBLIC_CONTENT,
         OR: [{ title: like(q) }, { artistName: like(q) }],
       },
       orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],

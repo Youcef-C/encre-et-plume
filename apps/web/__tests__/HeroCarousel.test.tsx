@@ -179,7 +179,7 @@ describe('HeroCarousel', () => {
     const user = userEvent.setup();
     renderCarousel(null);
     await user.click(screen.getByRole('button', { name: /ma liste/i }));
-    expect(mockPush).toHaveBeenCalledWith('/connexion');
+    expect(mockPush).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 
   it('DR-9: authenticated "＋ Ma liste" click toggles aria-pressed and calls saveReaction, no redirect', async () => {

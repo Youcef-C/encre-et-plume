@@ -19,6 +19,7 @@ import { CheckIcon, HeartIcon, PlusIcon } from '../icons';
 import { isMatureContent } from '../../lib/mature';
 import { FundingGoals, asideCard, asideEyebrow } from './Sidebar';
 import ShareReportBox from './ShareReportBox';
+import { RevokedBanner } from '../moderation/ContentModeration';
 import CollectionGrid from './CollectionGrid';
 import { CreditsRow, heroBadge } from './WorkHero';
 import { sectionTitle } from './SynopsisBlock';
@@ -68,6 +69,8 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
           </div>
 
           <div className="ep-oeuvre-hero-info" style={{ display: 'flex', flexDirection: 'column', gap: 13 }}>
+            {/* AD-4: a revoked collection reaches its owner and the staff only; the console restores it. */}
+            {work.moderation && <RevokedBanner type="work" moderation={work.moderation} />}
             <div style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap' }}>
               <span style={{ ...heroBadge, border: '1px solid var(--red)', background: 'var(--red)', color: '#fff' }}>Collection</span>
               {genreId ? (
@@ -100,6 +103,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               <button
                 type="button"
                 onClick={like.toggle}
+                disabled={!!work.moderation} // AD-4: read-only while revoked
                 aria-pressed={like.active}
                 aria-label={like.active ? "Retirer le j'aime" : "J'aime"}
                 className="ep-like-btn ep-oeuvre-ghost"
@@ -111,6 +115,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               <button
                 type="button"
                 onClick={save.toggle}
+                disabled={!!work.moderation}
                 aria-pressed={save.active}
                 aria-label={save.active ? 'Retirer de ma liste' : 'Ajouter à ma liste'}
                 className="ep-oeuvre-ghost"
@@ -167,7 +172,7 @@ export default function CollectionOeuvre({ work, account }: { work: WorkDetail; 
               )}
             </div>
           </div>
-          <ShareReportBox account={account} mature={isMatureContent(work.genre, work.hashtags)} />
+          {!work.moderation && <ShareReportBox account={account} workId={work.id} mature={isMatureContent(work.genre, work.hashtags)} />}
           <FundingGoals goals={work.fundingGoals} />
         </aside>
       </div>

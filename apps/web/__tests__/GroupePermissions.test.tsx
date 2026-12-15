@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { AccountSummary, GroupMemberDto, GroupMembersResponse } from '@encre-et-plume/shared';
+import type { AccountSummary, GroupMemberDto, GroupMembersResponse, GroupProposalDto, SplitHistoryResponse } from '@encre-et-plume/shared';
 import { SessionContext } from '../lib/session';
 
 // Studio 5D « Ce que chacun peut » (/projet/[slug]/groupe) — the rights matrix + the members × part table.
@@ -18,6 +18,10 @@ vi.mock('../components/studio/StudioProject', () => ({ useStudioProject: () => (
 vi.mock('../lib/api', () => ({
   getGroupMembers: vi.fn(),
   updateRevenueSplit: vi.fn(),
+  answerGroupProposal: vi.fn(),
+  withdrawGroupProposal: vi.fn(),
+  getSplitHistory: vi.fn(),
+  getRights: vi.fn(() => new Promise(() => {})), // CS-11 section: its own spec (DroitsLicence.test.tsx)
 }));
 
 import * as api from '../lib/api';
@@ -57,6 +61,7 @@ const group = (over: Partial<GroupMembersResponse> = {}): GroupMembersResponse =
   members: [owner, yuki],
   pending: [],
   activity: [],
+  proposals: [],
   viewer: { memberId: 'wc-owner', groupRole: 'leader', canManage: true, isLeader: true },
   splitTotal: 100,
   ...over,
@@ -70,9 +75,34 @@ function renderPage(acc: AccountSummary = account) {
   );
 }
 
+const emptyHistory: SplitHistoryResponse = { items: [], nextBefore: null };
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getGroupMembers).mockResolvedValue(group());
+  vi.mocked(api.getSplitHistory).mockResolvedValue(emptyHistory);
+});
+
+const inFiveDays = new Date(Date.now() + 5 * 86_400_000 + 3_600_000).toISOString();
+const pendingSplit = (o: Partial<GroupProposalDto> = {}): GroupProposalDto => ({
+  id: 'prop-1',
+  kind: 'split',
+  proposerName: 'Moi',
+  createdAt: new Date().toISOString(),
+  expiresAt: inFiveDays,
+  subjectName: null,
+  toGroupRole: null,
+  changes: [
+    { name: 'Moi', from: 60, to: 70 },
+    { name: 'Yuki Moreau', from: 40, to: 30 },
+  ],
+  needed: 1,
+  accepted: 0,
+  awaiting: ['Yuki Moreau'],
+  viewerAnswer: null,
+  viewerCanAnswer: false,
+  viewerIsProposer: false,
+  ...o,
 });
 
 describe('5D — rights matrix', () => {
@@ -101,6 +131,8 @@ describe('5D — rights matrix', () => {
     ]);
     expect(cells('Valider une planche')[0]).toBe('Fondation : Sous condition');
     expect(cells('Inviter ou retirer un membre').slice(1).every((c) => c?.endsWith('Interdit'))).toBe(true);
+    // The fiche's leadership-only parts: visibility and the « Demandes de collaboration » toggle (MC-3).
+    expect(screen.getByText('Visibilité et demandes de collaboration : direction du groupe seulement')).toBeInTheDocument();
     // No row for a right the server does not gate.
     expect(screen.queryByText('Poser les bulles')).toBeNull();
     expect(screen.queryByText('Publier un chapitre')).toBeNull();
@@ -113,12 +145,12 @@ describe('5D — rights matrix', () => {
     expect(container.querySelectorAll('[data-cell="A"]').length).toBeGreaterThan(0);
   });
 
-  it('omits the cards that have no data source (revenue, pending proposal, share history)', async () => {
+  it('omits the revenue card (no data source here) and the pending card when nothing waits', async () => {
     renderPage();
     await screen.findByRole('table');
     expect(screen.queryByText('Revenus du projet')).toBeNull();
     expect(screen.queryByText('Modification en attente')).toBeNull();
-    expect(screen.queryByText('Historique des parts')).toBeNull();
+    expect(await screen.findByText('Historique des parts')).toBeInTheDocument();
   });
 });
 
@@ -161,13 +193,19 @@ describe('5D — members × part', () => {
     expect(await screen.findByText('Réparti')).toBeInTheDocument(); // back to read mode
   });
 
-  it('refuses (client-side mirror of the server rule) to take from another member’s share', async () => {
+  it('taking from another member’s share sends a proposal: the split in force stays, it waits in « Modification en attente »', async () => {
+    vi.mocked(api.updateRevenueSplit).mockResolvedValue(group({ proposals: [pendingSplit()] }));
     renderPage();
     await userEvent.click(await screen.findByRole('button', { name: 'Modifier la part de Yuki Moreau' }));
     fireEvent.change(screen.getByLabelText('Votre part exacte'), { target: { value: '70' } });
     fireEvent.change(screen.getByLabelText('Part exacte de Yuki Moreau'), { target: { value: '30' } });
-    expect(screen.getByRole('alert')).toHaveTextContent('Seule la personne concernée peut réduire sa part.');
-    expect(screen.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    expect(screen.getByText('Réduire la part de Yuki Moreau demande son accord : la modification attendra sa réponse.')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Enregistrer' }));
+    expect(api.updateRevenueSplit).toHaveBeenCalled();
+    expect(await screen.findByText('Proposition envoyée : elle s’appliquera quand les personnes concernées l’auront acceptée.')).toBeInTheDocument();
+    const pending = screen.getByRole('region', { name: 'Modification en attente' });
+    expect(within(pending).getByText('Yuki Moreau')).toBeInTheDocument();
+    expect(within(pending).queryByRole('button', { name: 'Approuver' })).toBeNull(); // the proposer is not asked
   });
 
   it('surfaces the server’s French message when the save is rejected', async () => {
@@ -207,3 +245,75 @@ describe('5D — states', () => {
     expect(await screen.findByRole('table')).toBeInTheDocument();
   });
 });
+
+describe('5D — « Modification en attente » and « Historique des parts » (CS-10)', () => {
+  it('asks the member it reduces: Approuver sends their consent and swaps in the refreshed group', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [pendingSplit({ viewerCanAnswer: true })] }));
+    vi.mocked(api.answerGroupProposal).mockResolvedValue(group({ members: [{ ...owner, sharePct: 70 }, { ...yuki, sharePct: 30 }] }));
+    renderPage();
+    const pending = await screen.findByRole('region', { name: 'Modification en attente' });
+    expect(within(pending).getByText('Moi propose un nouveau partage :')).toBeInTheDocument();
+    expect(within(pending).getByText('60 % → 70 %')).toBeInTheDocument();
+    expect(within(pending).getByText('0 accord sur 1')).toBeInTheDocument();
+    expect(within(pending).getByText('expire dans 5 j')).toBeInTheDocument();
+    expect(within(pending).getByText('En attente de : Yuki Moreau')).toBeInTheDocument();
+    await userEvent.click(within(pending).getByRole('button', { name: 'Approuver' }));
+    expect(api.answerGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-1', 'accept');
+    expect(await screen.findByText('70 %')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull();
+  });
+
+  it('the proposer withdraws their own proposal', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [pendingSplit({ viewerIsProposer: true })] }));
+    vi.mocked(api.withdrawGroupProposal).mockResolvedValue(group());
+    renderPage();
+    const pending = await screen.findByRole('region', { name: 'Modification en attente' });
+    await userEvent.click(within(pending).getByRole('button', { name: 'Retirer la proposition' }));
+    expect(api.withdrawGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-1');
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Modification en attente' })).toBeNull());
+  });
+
+  it('Refuser sends the refusal', async () => {
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ proposals: [pendingSplit({ viewerCanAnswer: true })] }));
+    vi.mocked(api.answerGroupProposal).mockResolvedValue(group());
+    renderPage();
+    await userEvent.click(within(await screen.findByRole('region', { name: 'Modification en attente' })).getByRole('button', { name: 'Refuser' }));
+    expect(api.answerGroupProposal).toHaveBeenCalledWith('lames-de-brume', 'prop-1', 'refuse');
+  });
+
+  it('reads the append-only history: changes, who proposed and accepted, refusals, the creation, and older pages', async () => {
+    vi.mocked(api.getSplitHistory)
+      .mockResolvedValueOnce({
+        items: [
+          {
+            version: 3,
+            at: '2026-08-28T10:00:00.000Z',
+            reason: null,
+            shares: [],
+            changes: [{ name: 'Sofiane Ait', from: 12, to: 18 }],
+            proposal: { proposerName: 'Théo Lambert', acceptedBy: ['Maya Chen'] },
+            closed: [{ proposerName: 'Théo Lambert', status: 'refused', at: '2026-08-20T10:00:00.000Z', refusedBy: ['Nadia Berrada'] }],
+          },
+          { version: 2, at: '2026-07-02T10:00:00.000Z', reason: null, shares: [], changes: [{ name: 'Nadia Berrada', from: null, to: 22 }, { name: 'Théo Lambert', from: 40, to: 30 }], proposal: null, closed: [] },
+        ],
+        nextBefore: 2,
+      })
+      .mockResolvedValueOnce({
+        items: [{ version: 1, at: '2026-03-14T10:00:00.000Z', reason: null, shares: [{ name: 'Théo Lambert', pct: 60 }, { name: 'Maya Chen', pct: 40 }], changes: [], proposal: null, closed: [] }],
+        nextBefore: null,
+      });
+    renderPage();
+    const history = await screen.findByRole('region', { name: 'Historique des parts' });
+    const lines = await within(history).findAllByRole('listitem');
+    expect(lines.map((l) => l.textContent)).toEqual([
+      '28 août Sofiane 12 % → 18 %proposé par Théo, approuvé par Maya',
+      '20 août proposition de Théo refusée par Nadia',
+      '2 juil. Nadia entre à 22 %, Théo 40 % → 30 %',
+    ]);
+    await userEvent.click(within(history).getByRole('button', { name: 'Voir plus' }));
+    expect(api.getSplitHistory).toHaveBeenLastCalledWith('lames-de-brume', 2);
+    expect(await within(history).findByText('création : Théo 60 %, Maya 40 %')).toBeInTheDocument();
+    expect(within(history).queryByRole('button', { name: 'Voir plus' })).toBeNull();
+  });
+});
+

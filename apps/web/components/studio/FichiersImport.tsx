@@ -4,6 +4,9 @@
 // the destination: a « planche » type names a planche, a « chapitre » type the current chapter, a
 // « projet » type the whole project — never « the open planche ». Uploads stay direct-to-storage
 // through the F-10 presigned flow (lib/assetUpload); the API only registers / versions / links.
+// CS-3 « Lien · URL » (induced: the story's source, not drawn in 5A): « Depuis un lien » imports a URL
+// into the same destination through POST /assets/from-url (SSRF-guarded server fetch). The story's
+// « Tablette » / « Cloud » sources are not drawn in the redesign and have no integration: not rendered.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -19,8 +22,9 @@ import {
   type WorkspaceChapter,
   type WorkspacePage,
 } from '@encre-et-plume/shared';
-import { addAssetVersion, createProjectAsset, listProjectAssets } from '../../lib/api';
+import { addAssetVersion, createProjectAsset, createProjectAssetFromUrl, listProjectAssets } from '../../lib/api';
 import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
+import { apiErrorMessage } from '../../lib/apiError';
 import { formatBytes } from '../../lib/format';
 import { useScrollLock } from '../../lib/useScrollLock';
 import OnBrandCheckbox from '../form/OnBrandCheckbox';
@@ -58,8 +62,8 @@ export default function FichiersImport({
   chapter: WorkspaceChapter | null;
   chapterPages: WorkspacePage[];
   meId: string | null;
-  /** A file landed — the parent refreshes its lists. */
-  onImported: () => void;
+  /** A file landed — the parent refreshes its lists (CS-19: `proposed` when the head did not move). */
+  onImported: (proposed: boolean) => void;
   onClose: () => void;
 }) {
   useScrollLock();
@@ -83,6 +87,8 @@ export default function FichiersImport({
   const [current, setCurrent] = useState<AssetItem | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [link, setLink] = useState('');
+  const [linkError, setLinkError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const browseRef = useRef<HTMLButtonElement>(null);
   const titleId = 'ep-fichiers-import-title';
@@ -115,8 +121,9 @@ export default function FichiersImport({
   const patch = (file: File, p: Partial<Row>) => setRows((r) => r.map((x) => (x.file === file ? { ...x, ...p } : x)));
 
   const pending = rows.filter((r) => r.status !== 'uploading' && r.status !== 'processing');
-  const canReplace = !!current && rows.length === 1;
-  const ready = pending.length > 0 && !busy && available(kind) && (scope !== 'planche' || !!pageId);
+  const url = link.trim();
+  const canReplace = !!current && rows.length === 1 && !url;
+  const ready = (pending.length > 0 || !!url) && !busy && available(kind) && (scope !== 'planche' || !!pageId);
 
   async function submit() {
     setBusy(true);
@@ -132,16 +139,26 @@ export default function FichiersImport({
         patch(row.file, { status: 'uploading', progress: 0, message: undefined });
         const mediaId = await uploadAssetFile(row.file, (progress) => patch(row.file, { progress }));
         patch(row.file, { status: 'processing' });
-        if (canReplace && replace && current) {
-          await addAssetVersion(slug, current.id, { mediaId, ...(notify ? { notifyGroup: true } : {}) });
-        } else {
-          await createProjectAsset(slug, { mediaId, filename: row.file.name, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
-        }
+        const item =
+          canReplace && replace && current
+            ? await addAssetVersion(slug, current.id, { mediaId, ...(notify ? { notifyGroup: true } : {}) })
+            : await createProjectAsset(slug, { mediaId, filename: row.file.name, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
         setRows((r) => r.filter((x) => x.file !== row.file));
-        onImported();
+        onImported(item?.proposedVersion != null);
       } catch (e) {
         const message = e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : null;
         patch(row.file, { status: 'error', message: message || 'Échec de l’import. Réessayez.' });
+        left++;
+      }
+    }
+    if (url) {
+      setLinkError(null);
+      try {
+        const item = await createProjectAssetFromUrl(slug, { url, kind, ...destination, ...(notify ? { notifyGroup: true } : {}) });
+        setLink('');
+        onImported(item?.proposedVersion != null);
+      } catch (e) {
+        setLinkError(apiErrorMessage(e, 'Ce lien n’a pas pu être importé.'));
         left++;
       }
     }
@@ -149,7 +166,7 @@ export default function FichiersImport({
     if (left === 0) onClose();
   }
 
-  const count = pending.length || rows.length || 1;
+  const count = pending.length + (url ? 1 : 0) || rows.length || 1;
 
   if (typeof document === 'undefined') return null;
   return createPortal(
@@ -272,6 +289,31 @@ export default function FichiersImport({
               ))}
             </ul>
           )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+            <label htmlFor="ep-fichiers-link" style={sectionLabel}>
+              Depuis un lien
+            </label>
+            <input
+              id="ep-fichiers-link"
+              type="url"
+              inputMode="url"
+              className="ep-input"
+              placeholder="https://"
+              value={link}
+              disabled={busy}
+              onChange={(e) => {
+                setLink(e.target.value);
+                setLinkError(null);
+              }}
+              style={{ fontSize: 13, padding: '9px 11px', minHeight: 44 }}
+            />
+            {linkError && (
+              <span role="alert" style={{ fontSize: 12, color: 'var(--red-text)', fontWeight: 700 }}>
+                {linkError}
+              </span>
+            )}
+          </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
             <div id="ep-fichiers-kind-label" style={sectionLabel}>

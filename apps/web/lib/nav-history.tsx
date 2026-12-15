@@ -62,6 +62,7 @@ const NAMED: Record<string, string> = {
   '/': 'Retour à l’accueil',
   '/decouvrir': 'Retour au catalogue',
   '/classement': 'Retour au classement',
+  '/actualites': 'Retour aux actualités',
   '/galerie': 'Retour à la galerie',
   '/ma-liste': 'Retour à ma liste',
   '/reprendre': 'Retour à mes lectures',
@@ -78,6 +79,7 @@ const NAMED: Record<string, string> = {
 };
 const PREFIXED: [string, string][] = [
   ['/oeuvre/', 'Retour à l’œuvre'],
+  ['/actualites/', 'Retour à l’article'],
   ['/illustration/', 'Retour à l’illustration'],
   ['/lecteur/', 'Retour à la lecture'],
   ['/collection/', 'Retour à la collection'],

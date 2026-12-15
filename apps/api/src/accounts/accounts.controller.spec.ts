@@ -2,10 +2,12 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Reflector } from '@nestjs/core';
-import { AccountsController } from './accounts.controller';
+import { AccountsController, AdminUsersController } from './accounts.controller';
 import { AccountsService } from './accounts.service';
+import { BansService } from './bans.service';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const SUMMARY = {
   id: 'cuid-1',
@@ -19,8 +21,11 @@ const SUMMARY = {
   preferences: { theme: 'system' as const },
 };
 
+const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
+
 describe('AccountsController', () => {
   let controller: AccountsController;
+  let adminUsers: AdminUsersController;
   let service: {
     updateRole: jest.Mock;
     updatePreferences: jest.Mock;
@@ -29,9 +34,13 @@ describe('AccountsController', () => {
     setBirthdate: jest.Mock;
     getBirthdate: jest.Mock;
     search: jest.Mock;
+    listUsers: jest.Mock;
   };
 
+  let bans: { ban: jest.Mock; unban: jest.Mock };
+
   beforeEach(async () => {
+    bans = { ban: jest.fn().mockResolvedValue(undefined), unban: jest.fn().mockResolvedValue(undefined) };
     service = {
       updateRole: jest.fn(),
       updatePreferences: jest.fn(),
@@ -40,12 +49,15 @@ describe('AccountsController', () => {
       setBirthdate: jest.fn(),
       getBirthdate: jest.fn(),
       search: jest.fn(),
+      listUsers: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
-      controllers: [AccountsController],
+      controllers: [AccountsController, AdminUsersController],
       providers: [
         { provide: AccountsService, useValue: service },
+        { provide: BansService, useValue: bans },
+        { provide: ActionLogService, useValue: actionLog },
         // Guards are unit-tested separately; override so they pass here
         { provide: SessionGuard, useValue: { canActivate: () => true } },
         { provide: RolesGuard, useValue: { canActivate: () => true } },
@@ -59,23 +71,50 @@ describe('AccountsController', () => {
       .compile();
 
     controller = module.get<AccountsController>(AccountsController);
+    adminUsers = module.get<AdminUsersController>(AdminUsersController);
+  });
+
+  it('AD-6: ban and unban act as the session account, never a body field', async () => {
+    await adminUsers.ban({ accountId: 'admin-1' } as AuthRequest, 'u2', { reason: 'Harcèlement' });
+    expect(bans.ban).toHaveBeenCalledWith('admin-1', 'u2', { reason: 'Harcèlement' });
+    await adminUsers.unban({ accountId: 'admin-1' } as AuthRequest, 'u2', { reason: 'Erreur' });
+    expect(bans.unban).toHaveBeenCalledWith('admin-1', 'u2', { reason: 'Erreur' });
   });
 
   it('PATCH /accounts/:id/role returns updated AccountSummary (BE-AC4)', async () => {
     service.updateRole.mockResolvedValue(SUMMARY);
-    const result = await controller.updateRole('cuid-1', { role: 'editor' });
+    const result = await controller.updateRole({ accountId: 'admin-1' } as AuthRequest, 'cuid-1', { role: 'editor' });
     expect(result).toEqual(SUMMARY);
-    expect(service.updateRole).toHaveBeenCalledWith('cuid-1', 'editor');
+    expect(service.updateRole).toHaveBeenCalledWith('cuid-1', 'editor', 'admin-1', undefined);
   });
 
   it('propagates NotFoundException from service (unknown id → 404)', async () => {
     service.updateRole.mockRejectedValue(new NotFoundException());
-    await expect(controller.updateRole('bad-id', { role: 'admin' })).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.updateRole({ accountId: 'admin-1' } as AuthRequest, 'bad-id', { role: 'admin' })).rejects.toBeInstanceOf(NotFoundException);
   });
 
   it('propagates ForbiddenException (guard layer, non-admin → 403)', async () => {
     service.updateRole.mockRejectedValue(new ForbiddenException());
-    await expect(controller.updateRole('cuid-1', { role: 'admin' })).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(controller.updateRole({ accountId: 'admin-1' } as AuthRequest, 'cuid-1', { role: 'admin' })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  describe('AD-1: /admin/users', () => {
+    it('is admin-only at the class level (maintainers never manage roles)', () => {
+      const roles = new Reflector().get<string[]>('roles', AdminUsersController);
+      expect(roles).toEqual(['admin']);
+    });
+
+    it('GET lists with the parsed page number', async () => {
+      service.listUsers.mockResolvedValue({ items: [], page: 2, pageSize: 20, total: 0 });
+      await adminUsers.list({ role: 'editor', search: 'yu', page: '2' });
+      expect(service.listUsers).toHaveBeenCalledWith({ role: 'editor', search: 'yu', page: 2 });
+    });
+
+    it('PATCH changes the role as the session account, with the reason', async () => {
+      service.updateRole.mockResolvedValue(SUMMARY);
+      await adminUsers.changeRole({ accountId: 'admin-1' } as AuthRequest, 'cuid-1', { role: 'maintainer', reason: 'Équipe' });
+      expect(service.updateRole).toHaveBeenCalledWith('cuid-1', 'maintainer', 'admin-1', 'Équipe');
+    });
   });
 
   describe('F-6: PATCH me/preferences', () => {
@@ -88,6 +127,7 @@ describe('AccountsController', () => {
 
       expect(service.updatePreferences).toHaveBeenCalledWith('cuid-1', { theme: 'dark' });
       expect(result).toEqual(updated);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'preferences_update' }); // AD-10
     });
 
     it('passes through service errors', async () => {

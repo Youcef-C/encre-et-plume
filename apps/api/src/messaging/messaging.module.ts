@@ -15,6 +15,10 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BlocksModule } from '../blocks/blocks.module';
 import { ConnectionsModule } from '../connections/connections.module';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { S3StorageService } from '../media/s3-storage.service';
+import { OversightController } from './oversight.controller';
+import { OversightService } from './oversight.service';
 
 /**
  * MC-9 "Messaging (floating widget)": REST history/send/create/read + the socket.io gateway (Redis
@@ -33,7 +37,7 @@ import { ConnectionsModule } from '../connections/connections.module';
     BlocksModule, // MC-10: blocked-pair check on DM send / getOrCreateDm
     ConnectionsModule, // MC-9 delta / F-19: stateBetween('connected') for DM policy routing
   ],
-  controllers: [ConversationsController, MessagesController],
+  controllers: [ConversationsController, MessagesController, OversightController], // AD-11: /admin/conversations
   providers: [
     MessagesService,
     MessagingGateway,
@@ -42,6 +46,9 @@ import { ConnectionsModule } from '../connections/connections.module';
     SessionGuard,
     QueueService,
     PresenceService,
+    OversightService,
+    RolesGuard,
+    S3StorageService,
   ],
   exports: [MessagesService, MessagingGateway],
 })

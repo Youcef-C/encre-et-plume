@@ -124,7 +124,7 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
 
       <div className="ep-illustration-columns ep-illus-cols" style={{ marginTop: 14 }}>
         <div className="ep-illus-main" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 14 }}>
-          <IllustrationViewer detail={detail} account={account} />
+          <IllustrationViewer detail={detail} account={account} onModerationChange={(moderation) => setDetail({ ...detail, moderation })} />
           <IllustrationMeta detail={detail} likeCount={likeCount} />
           {isOwner && editOpen && (
             <EditIllustrationForm
@@ -136,7 +136,8 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
               }}
             />
           )}
-          <IllustrationComments account={account} />
+          {/* AD-4: a revoked illustration reaches its artist and the staff read-only: no comments, no reactions. */}
+          {!detail.moderation && <IllustrationComments illustrationId={detail.id} account={account} />}
         </div>
 
         <ArtistSidebar
@@ -149,13 +150,15 @@ export default function IllustrationClient({ id, initialIllustration = null }: {
           more={more}
           account={account}
           actions={
-            <IllustrationActions
-              detail={detail}
-              account={account}
-              onLikeCount={setLikeCount}
-              onEdit={isOwner ? () => setEditOpen(true) : undefined}
-              onManageCollections={isOwner ? () => setManageOpen(true) : undefined}
-            />
+            detail.moderation ? undefined : (
+              <IllustrationActions
+                detail={detail}
+                account={account}
+                onLikeCount={setLikeCount}
+                onEdit={isOwner ? () => setEditOpen(true) : undefined}
+                onManageCollections={isOwner ? () => setManageOpen(true) : undefined}
+              />
+            )
           }
           editAction={
             isOwner ? (

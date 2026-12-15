@@ -207,8 +207,9 @@ test("F17 creator flow: Scénariste → genre chips → looking-for → C'est pa
   await page.goto(`/${account.slug}`);
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText('Genres & affinités')).toBeVisible();
-  await expect(page.getByText('Seinen')).toBeVisible();
-  await expect(page.getByText('Thriller')).toBeVisible();
+  // The tags show twice (hero chips + the aside's « Genres & affinités »): read the hero row.
+  await expect(page.locator('.pp-chips').getByText('Seinen', { exact: true })).toBeVisible();
+  await expect(page.locator('.pp-chips').getByText('Thriller', { exact: true })).toBeVisible();
   await expect(page.getByText(/Cherche actuellement une personne au scénario/i)).toBeVisible();
 });
 

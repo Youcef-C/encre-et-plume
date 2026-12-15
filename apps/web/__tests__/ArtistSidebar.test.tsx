@@ -6,6 +6,7 @@ import type { IllustrationArtist, GalleryIllustrationCard } from '@encre-et-plum
 import ArtistSidebar from '../components/illustration/ArtistSidebar';
 
 const push = vi.fn();
+vi.mock('../lib/session', () => ({ useSession: () => ({ account: null, loading: false }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
@@ -235,6 +236,6 @@ describe('ArtistSidebar (DR-6)', () => {
       />,
     );
     await user.click(screen.getByRole('button', { name: /Suivre/ }));
-    expect(push).toHaveBeenCalledWith('/connexion');
+    expect(push).toHaveBeenCalledWith('/connexion?redirect=%2F');
   });
 });
