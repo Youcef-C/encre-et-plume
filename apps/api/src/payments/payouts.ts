@@ -3,6 +3,7 @@ import { Prisma, type Payout, type PrismaClient } from '@prisma/client';
 import { PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
 import type { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
+import { enqueueRefund } from './refunds';
 
 type Db = Pick<PrismaClient, '$queryRaw'>;
 type Tx = Prisma.TransactionClient;
@@ -25,27 +26,33 @@ export interface UnpaidShare {
  * names by largest remainder (ties to the smaller account id), so its shares add up to it exactly, whoever
  * is paid first. Earnings of my page, and of every work I hold or held a credit on (a credit is retired,
  * never deleted, so this finds every version that can name me). `before`: earned strictly before it.
+ * MR-7: a refund or a dispute hold is an entry that reverses an earning (negative, its own split version): split the
+ * same way on its absolute amount, so a full refund cancels each payee's share to the cent. It counts as of its
+ * ORIGINAL earning's date: a refund of a share still « en attente » cancels it there, and one of a share already
+ * available or paid out is due at once (deducted from my next payout, never outrun by a withdrawal).
  * ponytail: re-reads every earning of mine each time (anti-join on PayoutItem); a settled-through watermark
  * per account if a creator ever holds hundreds of thousands.
  */
 export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<UnpaidShare[]> {
   return db.$queryRaw<UnpaidShare[]>`
     WITH part AS (
-      SELECT e.id, e."amountCents" AS amt, e."earnedAt", x->>'accountId' AS acc,
-        (e."amountCents" * (x->>'pct')::int) / 100 AS base,
-        (e."amountCents" * (x->>'pct')::int) % 100 AS rem
+      SELECT e.id, abs(e."amountCents") AS amt, sign(e."amountCents")::int AS sgn, COALESCE(o."earnedAt", e."earnedAt") AS "earnedAt",
+        x->>'accountId' AS acc,
+        (abs(e."amountCents") * (x->>'pct')::int) / 100 AS base,
+        (abs(e."amountCents") * (x->>'pct')::int) % 100 AS rem
       FROM "Earning" e
+      LEFT JOIN "Earning" o ON o.id = e."reversesId"
       JOIN "RevenueSplit" rs ON rs.id = e."splitId"
       CROSS JOIN LATERAL jsonb_array_elements(rs.shares) x
       WHERE ((e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)
           OR (e.scope = 'project' AND e."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid)))
-        AND e."earnedAt" < ${before ?? new Date('9999-01-01')}
+        AND COALESCE(o."earnedAt", e."earnedAt") < ${before ?? new Date('9999-01-01')}
         AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."earningId" = e.id AND pi."accountId" = ${accountId}::uuid)
     ), ranked AS (
       SELECT *, amt - SUM(base) OVER (PARTITION BY id) AS leftover, ROW_NUMBER() OVER (PARTITION BY id ORDER BY rem DESC, acc COLLATE "C") AS rk
       FROM part
     )
-    SELECT id AS "earningId", "earnedAt", (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)::int AS cents
+    SELECT id AS "earningId", "earnedAt", (sgn * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
     FROM ranked
     WHERE acc = ${accountId} AND base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END > 0
     ORDER BY "earnedAt", id`;
@@ -120,17 +127,18 @@ const REDRIVE_MAX_AGE_MS = 7 * 24 * 60 * MIN_MS;
  * sweeps never double one). Bounded: each waits out its own job's retries first, the least recently re-driven
  * go first (poison rows cannot starve newer ones), and nothing older than 7 days. The money writes stay
  * idempotent through the database (the event claim on processedAt; the payout's status guard, the provider key).
- * `eventIds` / `payoutIds` narrow it (tests on the shared database).
+ * MR-7: refunds still pending, like payouts (the refund's status guard and the provider's key per refund id).
+ * `eventIds` / `payoutIds` / `refundIds` narrow it (tests on the shared database).
  */
 export async function redriveMoney(
-  prisma: Pick<PrismaClient, 'paymentEvent' | 'payout'>,
+  prisma: Pick<PrismaClient, 'paymentEvent' | 'payout' | 'refund'>,
   queue: Pick<QueueService, 'enqueue'>,
-  opts: { now?: Date; take?: number; eventIds?: string[]; payoutIds?: string[] } = {},
-): Promise<{ events: number; payouts: number }> {
+  opts: { now?: Date; take?: number; eventIds?: string[]; payoutIds?: string[]; refundIds?: string[] } = {},
+): Promise<{ events: number; payouts: number; refunds: number }> {
   const now = (opts.now ?? new Date()).getTime();
   const take = opts.take ?? SWEEP_PAGE;
   const waited = (ms: number) => [{ redrivenAt: null }, { redrivenAt: { lt: new Date(now - ms) } }];
-  const [events, payouts] = await Promise.all([
+  const [events, payouts, refunds] = await Promise.all([
     prisma.paymentEvent.findMany({
       where: {
         processedAt: null,
@@ -153,6 +161,17 @@ export async function redriveMoney(
       orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { requestedAt: 'asc' }],
       take,
     }),
+    prisma.refund.findMany({
+      where: {
+        status: 'pending',
+        createdAt: { lt: new Date(now - PAYOUT_WAIT_MS), gte: new Date(now - REDRIVE_MAX_AGE_MS) },
+        OR: waited(PAYOUT_WAIT_MS),
+        ...(opts.refundIds && { id: { in: opts.refundIds } }),
+      },
+      select: { id: true, redriveCount: true },
+      orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
+      take,
+    }),
   ]);
   const at = new Date(now);
   let e = 0;
@@ -171,7 +190,15 @@ export async function redriveMoney(
     await enqueuePayout(queue, po.id, n);
     p++;
   }
-  return { events: e, payouts: p };
+  let r = 0;
+  for (const rf of refunds) {
+    const n = rf.redriveCount + 1;
+    const { count } = await prisma.refund.updateMany({ where: { id: rf.id, redriveCount: rf.redriveCount, status: 'pending' }, data: { redriveCount: n, redrivenAt: at } });
+    if (!count) continue;
+    await enqueueRefund(queue, rf.id, n);
+    r++;
+  }
+  return { events: e, payouts: p, refunds: r };
 }
 
 /**

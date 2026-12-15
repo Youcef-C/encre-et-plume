@@ -332,6 +332,7 @@ const DISC: Record<RevenueActivityItem['type'], { glyph: string; tone: string }>
   donation: { glyph: '€', tone: 'ep-rev-disc--ink' },
   tier_upgrade: { glyph: '↑', tone: 'ep-rev-disc--red' },
   cancellation: { glyph: '−', tone: '' },
+  refund: { glyph: '←', tone: '' }, // MR-7: money given back
 };
 
 function ActivityCard() {
@@ -380,6 +381,10 @@ function ActivityRow({ a }: { a: RevenueActivityItem }) {
       <>
         {who} a laissé un don de <b>{euros(a.amountCents)}</b>
       </>
+    ) : a.type === 'refund' ? (
+      <span style={{ color: 'var(--muted)' }}>
+        Remboursement de <b>{euros(a.amountCents)}</b> à {who}
+      </span>
     ) : (
       <span style={{ color: 'var(--muted)' }}>
         {who} a résilié son abonnement {a.tierName}

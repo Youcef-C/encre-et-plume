@@ -12,6 +12,11 @@ import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service
 import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
+import { EmailService } from '../../email/email.service';
+import { eurosLabel } from '../../payments/refunds';
+import { frenchDate, paymentDescription, recipientsOf } from '../../payments/receipts';
+import { receiptNumberLabel } from '@encre-et-plume/shared';
+import { webOrigin } from '../../payments/payment-provider';
 
 /**
  * MR-4: the fake provider's renewals, a repeatable job on this queue (registered by PaymentsModule while
@@ -42,6 +47,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     private readonly queues?: QueueService,
     @Inject(PAYMENT_PROVIDER) private readonly provider?: PaymentProvider,
     private readonly redis?: RedisService,
+    private readonly email?: EmailService,
   ) {}
 
   async process(data: StripeEventJob | RetagJob, job: Job): Promise<void> {
@@ -55,18 +61,53 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
       return;
     }
     const { eventId } = data as StripeEventJob;
-    const notice = await this.prisma.$transaction(async (tx) => {
+    const notices = await this.prisma.$transaction(async (tx) => {
       const claimed = await tx.paymentEvent.updateMany({ where: { eventId, processedAt: null }, data: { processedAt: new Date() } });
-      if (claimed.count === 0) return null; // already applied
+      if (claimed.count === 0) return []; // already applied
       const row = await tx.paymentEvent.findUniqueOrThrow({ where: { eventId }, select: { payload: true } });
       return applyPaymentEvent(tx, row.payload as unknown as ProviderEvent);
     });
-    if (notice?.kind === 'retag') {
-      const { kind: _, ...retag } = notice;
-      await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
-    } else if (notice?.kind === 'payout_failed') {
-      await this.notifyBankFailure(notice);
-    } else if (notice) await this.notifyOwner(notice);
+    for (const notice of notices) {
+      if (notice.kind === 'retag') {
+        const { kind: _, ...retag } = notice;
+        await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
+      } else if (notice.kind === 'payout_failed') await this.notifyBankFailure(notice);
+      else if (notice.kind === 'receipt') await this.sendReceipt(notice.paymentId);
+      else await this.notifyOwner(notice);
+    }
+  }
+
+  /**
+   * MR-7: the receipt, e-mailed once (keyed by the payment), best-effort: the PDF stays in « Mes paiements ».
+   * Ids only in the logs.
+   */
+  private async sendReceipt(paymentId: string): Promise<void> {
+    try {
+      const p = await this.prisma.payment.findUnique({
+        where: { id: paymentId },
+        select: { kind: true, scope: true, scopeId: true, amountCents: true, receiptNumber: true, paidAt: true, tierId: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
+      });
+      if (!p?.receiptNumber || !p.paidAt || p.payer.deletedAt) return;
+      const [recipients, tier] = await Promise.all([
+        recipientsOf(this.prisma, [p]),
+        p.tierId ? this.prisma.supportTier.findUnique({ where: { id: p.tierId }, select: { name: true } }) : null,
+      ]);
+      await this.email!.send(
+        'payment_receipt',
+        p.payer.email,
+        {
+          displayName: p.payer.displayName,
+          receiptNumber: receiptNumberLabel(p.receiptNumber),
+          date: frenchDate(p.paidAt),
+          description: paymentDescription({ kind: p.kind as 'subscription' | 'donation', tierName: tier?.name ?? null, recipient: recipients.get(p.scopeId) ?? null }),
+          amount: eurosLabel(p.amountCents),
+          paymentsUrl: `${webOrigin()}/mes-paiements`,
+        },
+        { idempotencyKey: `receipt-${paymentId}` },
+      );
+    } catch (e) {
+      this.logger.error(`receipt of payment ${paymentId} not sent: ${(e as Error).message}`);
+    }
   }
 
   /**
@@ -102,7 +143,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     }
   }
 
-  private async notifyOwner(a: Exclude<Notice, { kind: 'retag' | 'payout_failed' }>): Promise<void> {
+  private async notifyOwner(a: Extract<Notice, { kind: 'subscription' | 'donation' }>): Promise<void> {
     try {
       const target = await resolveSupportScope(this.prisma, a.scope, a.scopeId);
       if (!target?.ownerId) return;

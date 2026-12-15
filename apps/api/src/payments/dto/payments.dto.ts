@@ -21,9 +21,12 @@ import {
   DONATION_MESSAGE_MAX,
   DONATION_MIN_CENTS,
   MESSAGE_MAX_LENGTH,
+  REFUND_DETAILS_MAX,
+  REFUND_REASONS,
   SUBSCRIBER_FILTERS,
   SUPPORT_SCOPES,
   isValidIban,
+  type RefundReason,
   type SubscriberFilter,
   type SupportScope,
 } from '@encre-et-plume/shared';
@@ -335,4 +338,22 @@ export class PayoutsQueryDto {
   @IsOptional()
   @Matches(KEYSET, CURSOR)
   cursor?: string;
+}
+
+/** MR-7: GET /me/payments (newest first, keyset `<ISO>~<uuid>`). */
+export class PaymentsQueryDto {
+  @IsOptional()
+  @Matches(KEYSET, CURSOR)
+  cursor?: string;
+}
+
+/** MR-7: POST /me/payments/:id/refund-request. The amount is never the payer's to say: the staff decides (AD-12). */
+export class RefundRequestBodyDto {
+  @IsIn([...REFUND_REASONS], { message: 'Choisissez un motif de remboursement.' })
+  reason!: RefundReason;
+
+  @IsOptional()
+  @IsString({ message: 'Les détails doivent être un texte.' })
+  @MaxLength(REFUND_DETAILS_MAX, { message: `Les détails ne peuvent pas dépasser ${REFUND_DETAILS_MAX} caractères.` })
+  details?: string;
 }

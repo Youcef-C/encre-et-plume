@@ -102,6 +102,31 @@ export interface ProviderMoney {
 /** MR-6: the provider will never pay this payout (no payout account, or one it refuses): final, not retried. */
 export class PayoutRejectedError extends Error {}
 
+/** MR-7: one refund, once per `refundId` whatever the retries. */
+export interface RefundInput {
+  refundId: string;
+  /** The ledger's key of the charge: a subscription invoice, or a donation's payment. */
+  paymentRef: string;
+  /** The provider payment behind it, when already known. */
+  paymentIntentRef: string | null;
+  amountCents: number;
+}
+export interface ProviderRefund {
+  ref: string;
+  /** pending: some payment methods refund later (the provider's `refund.updated` event settles it). */
+  status: 'succeeded' | 'pending' | 'failed';
+  paymentIntentRef: string | null;
+}
+/** MR-7: the provider will not refund it (already refunded, a disputed charge, nothing to refund): final, not retried. */
+export class RefundRejectedError extends Error {
+  constructor(
+    message: string,
+    readonly code: string,
+  ) {
+    super(message);
+  }
+}
+
 export interface PaymentProvider {
   /** The local fake: no money moves. */
   readonly simulated: boolean;
@@ -136,14 +161,23 @@ export interface PaymentProvider {
    * PayoutRejectedError when the provider will never pay it; any other error is worth retrying.
    */
   payOut(input: { payoutId: string; accountRef: string | null; amountCents: number }): Promise<{ ref: string }>;
+  /**
+   * MR-7: refunds `amountCents` of a charge, ONCE per refund id (its idempotency key, and the refund found again by its
+   * metadata after the provider's 24 h window). Throws RefundRejectedError when the provider never will.
+   */
+  refund(input: RefundInput): Promise<ProviderRefund>;
   /** MR-6 reconciliation: the tier a provider subscription is tagged with (metadata.tierId); null with the fake. */
   subscriptionTierTag(providerRef: string): Promise<string | null>;
   /**
    * MR-6 reconciliation: the money that reached (or left) our balance in [from, to), by balance transaction: our
-   * charges keyed as the ledger keys them (a subscription invoice, a donation's payment), our payout transfers.
+   * charges keyed as the ledger keys them (a subscription invoice, a donation's payment), our payout transfers, and
+   * (MR-7) the refunds, by their own id, whoever made them (ours, or one at the provider's dashboard).
    * Null: the fake keeps no ledger of its own.
    */
-  moneyBetween(from: Date, to: Date): Promise<{ charges: ProviderMoney[]; transfers: (ProviderMoney & { payoutId: string | null })[] } | null>;
+  moneyBetween(
+    from: Date,
+    to: Date,
+  ): Promise<{ charges: ProviderMoney[]; transfers: (ProviderMoney & { payoutId: string | null })[]; refunds: ProviderMoney[] } | null>;
   /** Verifies the provider signature over the raw body; throws when it does not match. */
   verifyEvent(rawBody: Buffer, signature: string | undefined): ProviderEvent;
   /** Fake only: signs a payload the way the provider does, so it can enter the real webhook path. */
@@ -346,6 +380,30 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
         throw e;
       }
     },
+    async refund(i) {
+      const idOf = (x: string | { id: string } | null | undefined) => (typeof x === 'string' ? x : (x?.id ?? null));
+      let pi = i.paymentIntentRef ?? (i.paymentRef.startsWith('pi_') ? i.paymentRef : null);
+      if (!pi && i.paymentRef.startsWith('in_')) {
+        pi = idOf((await stripe.invoicePayments.list({ invoice: i.paymentRef, status: 'paid', limit: 1 })).data[0]?.payment?.payment_intent);
+      } else if (!pi && i.paymentRef.startsWith('cs_')) {
+        pi = idOf((await stripe.checkout.sessions.retrieve(i.paymentRef)).payment_intent);
+      }
+      if (!pi) throw new RefundRejectedError(`charge ${i.paymentRef} has no provider payment to refund`, 'no_payment');
+      const state = (r: Stripe.Refund): ProviderRefund['status'] =>
+        r.status === 'succeeded' ? 'succeeded' : r.status === 'failed' || r.status === 'canceled' ? 'failed' : 'pending';
+      // Past the provider's 24 h idempotency window, a retry still finds the refund it made.
+      const existing = (await stripe.refunds.list({ payment_intent: pi, limit: 100 })).data.find((r) => r.metadata?.['refundId'] === i.refundId);
+      if (existing) return { ref: existing.id, status: state(existing), paymentIntentRef: pi };
+      try {
+        const r = await stripe.refunds.create({ payment_intent: pi, amount: i.amountCents, metadata: { refundId: i.refundId } }, { idempotencyKey: `refund-${i.refundId}` });
+        return { ref: r.id, status: state(r), paymentIntentRef: pi };
+      } catch (e) {
+        // Refused for good (already refunded, more than is left, a disputed charge). A lock or a rate limit is retried.
+        const retryable = ['lock_timeout', 'rate_limit', 'idempotency_key_in_use'].includes((e as { code?: string }).code ?? '');
+        if (!retryable && e instanceof Stripe.errors.StripeInvalidRequestError) throw new RefundRejectedError(`refund ${i.refundId} refused by the provider`, e.code ?? 'invalid_request');
+        throw e;
+      }
+    },
     async moneyBetween(from, to) {
       const created = { gte: Math.floor(from.getTime() / 1000), lt: Math.floor(to.getTime() / 1000) };
       // An invoice or a checkout precedes its money: which payment intents are ours is looked up two days back.
@@ -364,6 +422,7 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
       }
       const charges: ProviderMoney[] = [];
       const transfers: (ProviderMoney & { payoutId: string | null })[] = [];
+      const refunds: ProviderMoney[] = [];
       for await (const bt of stripe.balanceTransactions.list({ created, limit: 100, expand: ['data.source'] })) {
         if (bt.type === 'charge' || bt.type === 'payment') {
           const ref = ours.get(idOf((bt.source as Stripe.Charge | null)?.payment_intent) ?? '');
@@ -371,9 +430,12 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
         } else if (bt.type === 'transfer') {
           const t = bt.source as Stripe.Transfer;
           transfers.push({ ref: t.id, amountCents: t.amount, at: at(bt.created), payoutId: t.metadata?.['payoutId'] ?? null });
+        } else if (bt.type === 'refund' || bt.type === 'payment_refund') {
+          const r = bt.source as Stripe.Refund;
+          refunds.push({ ref: r.id, amountCents: r.amount, at: at(bt.created) });
         }
       }
-      return { charges, transfers };
+      return { charges, transfers, refunds };
     },
     async subscriptionTierTag(ref) {
       return (await stripe.subscriptions.retrieve(ref)).metadata?.['tierId'] ?? null;
@@ -443,6 +505,8 @@ function simulatedProvider(env: Env): PaymentProvider {
     savePayoutAccount: async (i) => ({ accountRef: i.accountRef ?? `acct_sim_${randomUUID()}`, verified: true }),
     payoutAccountLink: async () => null,
     payOut: async ({ payoutId }) => ({ ref: `tr_sim_${payoutId}` }),
+    // MR-7: no card to credit: refunded at once.
+    refund: async (i) => ({ ref: `re_sim_${i.refundId}`, status: 'succeeded', paymentIntentRef: i.paymentIntentRef }),
     moneyBetween: async () => null,
     subscriptionTierTag: async () => null,
     verifyEvent: (raw, sig) => stripe.webhooks.constructEvent(raw, sig ?? '', secret) as unknown as ProviderEvent,
@@ -467,6 +531,7 @@ function unavailableProvider(): PaymentProvider {
     savePayoutAccount: async () => off(),
     payoutAccountLink: async () => off(),
     payOut: async () => off(),
+    refund: async () => off(),
     moneyBetween: async () => off(),
     subscriptionTierTag: async () => off(),
     verifyEvent: off,

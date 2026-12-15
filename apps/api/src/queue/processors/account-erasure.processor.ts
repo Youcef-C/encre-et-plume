@@ -136,6 +136,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ArticleEvent (AD-8, actorId) — KEPT, actorId nulled (step 8)
     // ✓ Payout (MR-6, creatorId) — KEPT (accounting), a final one made for the balance (step 8)
     // ✓ PayoutMethod (MR-6, accountId) — DELETED (bank details) (step 8)
+    // ✓ Payment / Refund (MR-7, payerId / actorId) — KEPT (accounting); a staff refund's actor nulled (step 8)
+    // ✓ RefundRequest (MR-7, requesterId / decidedById) — KEPT, its free text erased; a staff decision's actor nulled (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
@@ -274,6 +276,13 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
       await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
+      // Payment, Refund (MR-7) → KEEP whole (accounting, same retention: receipts, what went back to whom), naming the
+      //   tombstone id. RefundRequest → KEEP (the reason and the staff's decision are the refund's record), its own
+      //   free text erased like an appeal's. Where it ACTED as staff (AD-12: decided a request, started a refund) →
+      //   actor nulled, like every other audit row.
+      await p.refundRequest.updateMany({ where: { requesterId: accountId }, data: { details: null } });
+      await p.refundRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
+      await p.refund.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       // Subscription (MR-1) → KEEP (accounting); the live ones that would keep charging stop renewing now:
       //   those it pays, those others pay to its own page, and those on the works it was the LAST live member
       //   of (live: not retired, not itself erased; nobody is left there to earn, the money would accrue to a

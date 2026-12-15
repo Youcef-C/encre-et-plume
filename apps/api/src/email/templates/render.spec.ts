@@ -180,3 +180,32 @@ describe('renderEmail — MR-6 × F-14 support page closed', () => {
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
   });
 });
+
+describe('renderEmail — MR-7 receipts and refunds', () => {
+  it('payment_receipt: the receipt number, date, what it paid for and the amount TTC, and where to download it', () => {
+    const { subject, text } = renderEmail('payment_receipt', {
+      displayName: 'Léa',
+      receiptNumber: 'EP-000042',
+      date: '3 décembre 2026',
+      description: 'Abonnement, palier Mécène : Lames de Brume',
+      amount: '5,00 €',
+      paymentsUrl: 'https://encre.test/mes-paiements',
+    });
+    expect(subject).toBe('Votre reçu EP-000042 | Encre & Plume');
+    expect(text).toContain('Bonjour Léa,');
+    expect(text).toContain('Reçu n° EP-000042');
+    expect(text).toContain('3 décembre 2026');
+    expect(text).toContain('Abonnement, palier Mécène : Lames de Brume');
+    expect(text).toContain('Montant TTC : 5,00 €');
+    expect(text).toContain('https://encre.test/mes-paiements');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+
+  it('refund_update: the notice, mandatory, without em dash or point médian', () => {
+    const notice = 'Votre demande de remboursement de 5,00 € est acceptée : le remboursement est en cours.';
+    const { subject, text } = renderEmail('refund_update', { displayName: 'Léa', notice });
+    expect(subject).toBe('Votre remboursement | Encre & Plume');
+    expect(text).toContain(notice);
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+});

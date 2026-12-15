@@ -83,7 +83,8 @@ export interface RevenueByTier {
   churnRate: number | null;
 }
 
-export const REVENUE_ACTIVITY_TYPES = ['new_sub', 'donation', 'tier_upgrade', 'cancellation'] as const;
+/** MR-7 `refund`: money given back to a supporter (its amount, positive), netted from every figure. */
+export const REVENUE_ACTIVITY_TYPES = ['new_sub', 'donation', 'tier_upgrade', 'cancellation', 'refund'] as const;
 export type RevenueActivityType = (typeof REVENUE_ACTIVITY_TYPES)[number];
 
 /** One entry of « Activité récente ». */
@@ -95,7 +96,7 @@ export interface RevenueActivityItem {
    * identities are the owner's, like « Dons » (MR-3) and the roster (MR-4).
    */
   actor: { id: string; displayName: string; slug: string; avatar: string | null } | null;
-  /** What was paid (a first month, a donation, an upgrade's proration); for a cancellation, the monthly price stopped. */
+  /** What was paid (a first month, a donation, an upgrade's proration); for a cancellation, the monthly price stopped; for a refund, what was given back. */
   amountCents: number;
   /** The tier (subscriptions); null for a donation. */
   tierName: string | null;

@@ -9,6 +9,7 @@ import { MetricsService } from '../../observability/metrics.service';
 import { PAYMENT_PROVIDER, PayoutRejectedError, type PaymentProvider } from '../../payments/payment-provider';
 import { MONEY_REDRIVE_JOB, PAYOUT_JOB, PAYOUT_RUN_JOB, RECONCILE_JOB, failPayout, redriveMoney, runScheduledPayouts } from '../../payments/payouts';
 import { reconcile } from '../../payments/reconciliation';
+import { REFUND_JOB, executeRefund } from '../../payments/refunds';
 
 /** One payout's provider calls (list + create transfer: 2 x 2 attempts x 15 s) and the database, with room. */
 const PAYOUT_MUTEX_S = 120;
@@ -24,9 +25,11 @@ const PAYOUT_MUTEX_S = 120;
  * - `money-redrive` (every 10 minutes): payouts.ts redriveMoney (fresh keys, bounded, least recently re-driven first).
  * - `reconcile` (daily): the ledger against the provider's own record (payments/reconciliation.ts); it
  *   alerts, it never corrects money.
+ * - `refund` (MR-7): one refund asked of the provider under a Redis mutex, then settled in one transaction
+ *   (payments/refunds.ts executeRefund).
  */
 @Injectable()
-export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
+export class PayoutsProcessor implements JobProcessor<{ payoutId?: string; refundId?: string }> {
   readonly queue = 'payouts' as const;
   private readonly logger = new Logger(PayoutsProcessor.name);
 
@@ -38,7 +41,7 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
     @Optional() private readonly metrics?: MetricsService,
   ) {}
 
-  async process(data: { payoutId?: string }, job: Job): Promise<void> {
+  async process(data: { payoutId?: string; refundId?: string }, job: Job): Promise<void> {
     if (job?.name === PAYOUT_RUN_JOB) return this.runScheduled();
     if (job?.name === MONEY_REDRIVE_JOB) return this.redrive();
     if (job?.name === RECONCILE_JOB) {
@@ -46,6 +49,10 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
       return;
     }
     if (job?.name === PAYOUT_JOB && data.payoutId) return this.pay(data.payoutId);
+    if (job?.name === REFUND_JOB && data.refundId) {
+      const outcome = await executeRefund({ prisma: this.prisma, provider: this.provider, redis: this.redis }, data.refundId);
+      if (outcome === 'succeeded' || outcome === 'failed') this.metrics?.incPayment(`refund_${outcome}`);
+    }
   }
 
   private async pay(payoutId: string): Promise<void> {
@@ -80,9 +87,9 @@ export class PayoutsProcessor implements JobProcessor<{ payoutId?: string }> {
 
 
   private async redrive(): Promise<void> {
-    const { events, payouts } = await redriveMoney(this.prisma, this.queues);
+    const { events, payouts, refunds } = await redriveMoney(this.prisma, this.queues);
     // Ids only (RGPD). Anything here means a job was lost or dead-lettered: worth a look.
-    if (events || payouts) this.logger.warn(`money-redrive: events=${events} payouts=${payouts}`);
+    if (events || payouts || refunds) this.logger.warn(`money-redrive: events=${events} payouts=${payouts} refunds=${refunds}`);
   }
 
 }

@@ -58,6 +58,7 @@ enum NotifType {
   article_review // AD-8: an admin approved or refused your contest article
   sanction // AD-13: a sanction or an appeal decision on your account
   payout // MR-6: the bank refused one of your payouts
+  payment // MR-7: a refund of one of your payments (decision, or refunded)
 }
 
 // ── DR-1 Work/Chapter/Announcement enums ───────────────────────────────────────
@@ -233,6 +234,10 @@ model Account {
   donations                  Donation[] // MR-3: one-off donations this account sent
   payouts                    Payout[] // MR-6: what it was paid out (kept on the tombstone: accounting)
   payoutMethod               PayoutMethod? // MR-6: its bank account at the provider (deleted on erasure)
+  payments                   Payment[] // MR-7: every charge it paid (kept on the tombstone: accounting)
+  refundRequests             RefundRequest[] @relation("RefundRequester") // MR-7: its own requests
+  refundDecisions            RefundRequest[] @relation("RefundDecider") // AD-12: staff decisions (nulled on erasure)
+  refundsIssued              Refund[] // AD-12: refunds a staff member started (nulled on erasure)
 
   // Seed-coherence pass: catalog search-by-author-name matches WorkCreator -> Account.displayName.
   @@index([displayName])
@@ -1967,6 +1972,12 @@ model Earning {
   splitId        String        @db.Uuid
   split          RevenueSplit  @relation(fields: [splitId], references: [id])
   payoutItems    PayoutItem[] // MR-6: the shares of it already paid out
+  // MR-7: a refund, a dispute hold or its release is an entry of its own (negative, or positive for a release) that
+  // REVERSES this earning against its split version: same scope, kind, tier and splitId. Never an edit of the original.
+  reversesId     String?       @db.Uuid
+  reverses       Earning?      @relation("EarningReversal", fields: [reversesId], references: [id], onDelete: NoAction)
+  reversals      Earning[]     @relation("EarningReversal")
+  payment        Payment? // MR-7: the payer's side of this charge (receipt, refunds)
   createdAt      DateTime      @default(now())
 
   @@index([scope, scopeId, earnedAt])
@@ -1974,6 +1985,7 @@ model Earning {
   @@index([donationId])
   @@index([splitId])
   @@index([tierId])
+  @@index([reversesId])
 }
 
 // MR-3 « Soutien libre »: a one-off payment through the same seam as MR-1. The row is written pending
@@ -2054,6 +2066,95 @@ model PayoutMethod {
   verified    Boolean  @default(false) // the provider can pay it (identity + bank checked)
   providerEventAt DateTime? // the provider's time of the last account event applied (an older one never wins)
   updatedAt   DateTime @updatedAt
+}
+
+// ── MR-7: « Mes paiements » — the payer's side of each charge, its receipt, refund requests and refunds ──
+// One row per provider charge (a subscription invoice, a donation's payment), written by the stripe-events worker in
+// the transaction that records its Earning (or a failed attempt). Receipt numbers are sequential and gap-free: taken
+// from ReceiptCounter in that same transaction (a rollback gives the number back).
+model Payment {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  payerId          String          @db.Uuid
+  payer            Account         @relation(fields: [payerId], references: [id])
+  kind             String // 'subscription' | 'donation'
+  refId            String          @db.Uuid // the Subscription or the Donation
+  scope            String // 'project' | 'profile': who it went to
+  scopeId          String          @db.Uuid
+  tierId           String?         @db.Uuid // what a subscription charge paid for (the receipt's description)
+  amountCents      Int // TTC, what the payer was charged
+  currency         String          @default("eur")
+  vatCents         Int? // null: no VAT line on the receipt (finance-confirm)
+  refundedCents    Int             @default(0) // Σ settled refunds (a lost dispute included)
+  status           String // paid | failed | partially_refunded | refunded (CHECK in SQL); « refund requested » is read from RefundRequest
+  receiptNumber    Int?            @unique // null for a failed attempt
+  providerRef      String          @unique // the invoice / payment id (= Earning.providerRef)
+  paymentIntentRef String? // the provider payment behind it, once known (refunds, disputes)
+  earningId        String?         @unique @db.Uuid
+  earning          Earning?        @relation(fields: [earningId], references: [id], onDelete: NoAction)
+  paidAt           DateTime?
+  createdAt        DateTime        @default(now())
+  refundRequests   RefundRequest[]
+  refunds          Refund[]
+
+  @@index([payerId, createdAt])
+  @@index([paymentIntentRef])
+}
+
+// The single row numbering receipts (id = 1). Locked by the UPDATE that takes the next number.
+model ReceiptCounter {
+  id    Int @id
+  value Int
+}
+
+// A payer's request (MR-7); the decision is the staff's (AD-12). One open (pending) per payment: partial unique index in SQL.
+model RefundRequest {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  paymentId    String    @db.Uuid
+  payment      Payment   @relation(fields: [paymentId], references: [id])
+  requesterId  String    @db.Uuid
+  requester    Account   @relation("RefundRequester", fields: [requesterId], references: [id])
+  reason       String // paid_by_mistake | wrong_amount | content_unavailable | other (CHECK in SQL)
+  details      String? // the payer's free text (erased on erasure)
+  status       String    @default("pending") // pending | approved | denied
+  decidedById  String?   @db.Uuid
+  decidedBy    Account?  @relation("RefundDecider", fields: [decidedById], references: [id])
+  decidedAt    DateTime?
+  decisionNote String?
+  createdAt    DateTime  @default(now())
+  refunds      Refund[]
+
+  @@index([paymentId])
+  @@index([requesterId, createdAt])
+  @@index([status, createdAt])
+  @@index([decidedById])
+}
+
+// Money going back to a payer. Opened (pending) in the transaction that decides it; the `payouts` worker asks the
+// provider (idempotent on this id), then ONE transaction settles it: Payment.refundedCents and the earning's reversal.
+model Refund {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  paymentId     String         @db.Uuid
+  payment       Payment        @relation(fields: [paymentId], references: [id])
+  amountCents   Int
+  // request (an approved RefundRequest) | admin (AD-12) | closed (the page or work it paid for is gone) |
+  // provider (made at the provider's dashboard) | dispute_lost (a chargeback the payer won)
+  reason        String
+  requestId     String?        @db.Uuid
+  request       RefundRequest? @relation(fields: [requestId], references: [id])
+  actorId       String?        @db.Uuid // the staff member who started it (AD-12)
+  actor         Account?       @relation(fields: [actorId], references: [id])
+  status        String         @default("pending") // pending | succeeded | failed
+  providerRef   String?        @unique // the provider refund (or dispute) id
+  failureCode   String?
+  createdAt     DateTime       @default(now())
+  settledAt     DateTime?
+  redriveCount  Int            @default(0) // the re-drive sweep's count (after 7 days, a human's)
+  redrivenAt    DateTime?
+
+  @@index([paymentId])
+  @@index([requestId])
+  @@index([actorId])
+  @@index([status, createdAt])
 }
 
 // ── AD-1: append-only history of role changes (never edited, never deleted) ───

@@ -60,7 +60,7 @@ const SUB = {
   status: 'pending',
   startedAt: null,
   providerRef: null,
-  supporter: { displayName: 'Théo Lambert' },
+  supporter: { displayName: 'Théo Lambert', deletedAt: null },
 };
 
 /** MR-3: the provider's paid one-off checkout for our donation `don-1` (Stripe and the fake send the same). */
@@ -92,12 +92,14 @@ const DONATION = {
   scopeId: 'work-1',
   amountCents: 2000,
   status: 'pending',
-  donor: { displayName: 'Théo Lambert' },
+  donor: { displayName: 'Théo Lambert', deletedAt: null },
 };
 
 function makeDb(payload: unknown) {
   const tx = {
-    $queryRaw: jest.fn().mockResolvedValue([]),
+    // The receipt counter's UPDATE … RETURNING (MR-7); every other raw read here is a row lock.
+    $queryRaw: jest.fn().mockImplementation((sql: TemplateStringsArray) => Promise.resolve(sql.join('').includes('ReceiptCounter') ? [{ value: 42 }] : [])),
+    $executeRaw: jest.fn().mockResolvedValue(1),
     paymentEvent: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       findUniqueOrThrow: jest.fn().mockResolvedValue({ payload }),
@@ -109,6 +111,7 @@ function makeDb(payload: unknown) {
     },
     earning: {
       findUnique: jest.fn().mockResolvedValue(null),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'earn-1' }),
       create: jest.fn().mockResolvedValue({ id: 'earn-1' }),
     },
     workCreator: {
@@ -117,6 +120,24 @@ function makeDb(payload: unknown) {
         { accountId: 'acc-a', sharePct: 60 },
         { accountId: 'acc-b', sharePct: 40 },
       ]),
+      // MR-7: live members left on the work (0 = nobody to receive a payment).
+      count: jest.fn().mockResolvedValue(2),
+    },
+    account: { findUnique: jest.fn().mockResolvedValue({ deletedAt: null }) },
+    // MR-7: the payer's side of each charge, and the refunds.
+    payment: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findFirst: jest.fn().mockResolvedValue(null),
+      create: jest.fn().mockResolvedValue({ id: 'pay-1' }),
+      createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      update: jest.fn().mockResolvedValue({ id: 'pay-1' }),
+    },
+    refund: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ amountCents: 1200, reason: 'request', paymentId: 'pay-1', payment: { earningId: 'earn-1' } }),
+      aggregate: jest.fn().mockResolvedValue({ _sum: { amountCents: null } }),
+      create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     revenueSplit: {
       findFirst: jest.fn().mockResolvedValue(null),
@@ -732,7 +753,7 @@ describe('StripeEventsProcessor', () => {
       e.data.object.parent.subscription_details.metadata = { subscriptionId: ID, tierId: 'tier-3' };
       const { tx, prisma } = makeDb(e);
       const order: string[] = [];
-      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => (order.push(sql.join('?')), []));
+      tx.$queryRaw.mockImplementation(async (sql: TemplateStringsArray) => (order.push(sql.join('?')), sql.join('').includes('ReceiptCounter') ? [{ value: 1 }] : []));
       tx.subscription.findUnique.mockImplementation(async () => (order.push('read'), { ...SUB, id: ID }));
       await run(prisma, 'evt_l');
       expect(order[0]).toMatch(/SELECT id FROM "Subscription" WHERE id = \?::uuid FOR UPDATE/);
@@ -799,6 +820,170 @@ describe('StripeEventsProcessor', () => {
           else process.env['STRIPE_SECRET_KEY'] = key;
         }
       });
+    });
+  });
+
+  describe('MR-7: the payer\'s side of each charge (receipts), refunds and disputes', () => {
+    let queue: { enqueue: jest.Mock };
+    let email: { send: jest.Mock };
+
+    function mr7Db(payload: unknown) {
+      const db = makeDb(payload);
+      Object.assign(db.prisma, {
+        payment: {
+          findUnique: jest.fn().mockResolvedValue({
+            kind: 'subscription', scope: 'project', scopeId: 'work-1', amountCents: 1200, receiptNumber: 42, paidAt: new Date('2026-12-03T10:00:00Z'), tierId: 'tier-3', payerId: 'acc-fan',
+            payer: { email: 'theo@example.test', displayName: 'Théo Lambert', deletedAt: null },
+          }),
+        },
+        supportTier: { findUnique: jest.fn().mockResolvedValue({ name: 'Mécène' }) },
+        work: { ...db.prisma.work, findMany: jest.fn().mockResolvedValue([{ id: 'work-1', title: 'Lames de Brume' }]), findUnique: jest.fn().mockResolvedValue({ title: 'Lames de Brume' }) },
+        account: { ...db.prisma.account, findMany: jest.fn().mockResolvedValue([]) },
+      });
+      return db;
+    }
+    const runMr7 = (prisma: unknown, eventId = 'evt_1') =>
+      new StripeEventsProcessor(prisma as PrismaService, notifications as unknown as NotificationsService, queue as never, undefined, undefined, email as never).process({ eventId }, {} as Job);
+
+    beforeEach(() => {
+      queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+      email = { send: jest.fn().mockResolvedValue(undefined) };
+    });
+
+    it('a paid invoice gets its Payment, numbered on the gap-free receipt counter IN the money transaction, linked to its earning', async () => {
+      const { tx, prisma } = mr7Db(invoicePaid());
+      await runMr7(prisma);
+      const counter = tx.$queryRaw.mock.calls.find(([sql]: [TemplateStringsArray]) => sql.join('').includes('ReceiptCounter'));
+      expect(counter![0].join('')).toMatch(/UPDATE "ReceiptCounter" SET value = value \+ 1 WHERE id = 1 RETURNING value/);
+      expect(tx.payment.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          payerId: 'acc-fan', kind: 'subscription', refId: 'sub-1', scope: 'project', scopeId: 'work-1', tierId: 'tier-3',
+          amountCents: 1200, currency: 'eur', providerRef: 'in_1', earningId: 'earn-1', status: 'paid', receiptNumber: 42,
+          paidAt: new Date(1_765_000_000 * 1000), createdAt: new Date(1_765_000_000 * 1000),
+        }),
+        select: { id: true },
+      });
+    });
+
+    it('…and the payer gets the receipt by e-mail after commit, once (keyed by the payment)', async () => {
+      const { prisma } = mr7Db(invoicePaid());
+      await runMr7(prisma);
+      expect(email.send).toHaveBeenCalledWith(
+        'payment_receipt',
+        'theo@example.test',
+        expect.objectContaining({ receiptNumber: 'EP-000042', description: 'Abonnement, palier Mécène : Lames de Brume', amount: '12,00 €', date: '3 décembre 2026' }),
+        { idempotencyKey: 'receipt-pay-1' },
+      );
+    });
+
+    it('a redelivered charge (its earning is there) makes no second payment and sends no second receipt', async () => {
+      const { tx, prisma } = mr7Db(invoicePaid());
+      tx.earning.findUnique.mockResolvedValue({ id: 'earn-1' });
+      await runMr7(prisma);
+      expect(tx.payment.create).not.toHaveBeenCalled();
+      expect(email.send).not.toHaveBeenCalled();
+    });
+
+    it('an attempt that failed first, then paid (the provider retried the same invoice), becomes the paid payment with its number', async () => {
+      const { tx, prisma } = mr7Db(invoicePaid());
+      tx.payment.findUnique.mockResolvedValue({ id: 'pay-0', status: 'failed' });
+      await runMr7(prisma);
+      expect(tx.payment.update).toHaveBeenCalledWith({ where: { id: 'pay-0' }, data: expect.objectContaining({ status: 'paid', receiptNumber: 42 }), select: { id: true } });
+      expect(tx.payment.create).not.toHaveBeenCalled();
+    });
+
+    it('a refused charge is in the payer\'s history as failed (no receipt number), never over a paid one', async () => {
+      const failed = invoiceFailed(1_770_200_000);
+      (failed.data.object as Record<string, unknown>)['amount_due'] = 1200;
+      const { tx, prisma } = mr7Db(failed);
+      tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', providerRef: 'sub_stripe_1' });
+      await runMr7(prisma, 'evt_f1');
+      expect(tx.payment.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({ payerId: 'acc-fan', providerRef: 'in_f1', amountCents: 1200, status: 'failed' })],
+        skipDuplicates: true,
+      });
+      expect(tx.payment.createMany.mock.calls[0][0].data[0]).not.toHaveProperty('receiptNumber');
+    });
+
+    const refundEvent = (o: Record<string, unknown>) => ({ id: 'evt_r1', type: 'refund.updated', created: 1_766_000_000, data: { object: { id: 're_1', amount: 1200, payment_intent: 'pi_1', ...o } } });
+    const OURS = '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c';
+
+    it('a refund of ours the provider made settles once: claimed, added to the payment, and the earning REVERSED against its own split version', async () => {
+      const { tx, prisma } = mr7Db(refundEvent({ status: 'succeeded', metadata: { refundId: OURS } }));
+      tx.refund.findUnique.mockResolvedValue({ id: OURS });
+      tx.earning.findUniqueOrThrow.mockResolvedValue({
+        id: 'earn-1', kind: 'subscription', scope: 'project', scopeId: 'work-1', currency: 'eur', subscriptionId: 'sub-1', donationId: null, tierId: 'tier-3', splitId: 'split-v1',
+      });
+      await runMr7(prisma, 'evt_r1');
+      expect(tx.refund.updateMany).toHaveBeenCalledWith({ where: { id: OURS, status: 'pending' }, data: { status: 'succeeded', providerRef: 're_1', settledAt: new Date(1_766_000_000 * 1000) } });
+      expect(tx.$executeRaw.mock.calls[0][0].join('')).toMatch(/UPDATE "Payment" SET[\s\S]*"refundedCents"[\s\S]*'refunded' ELSE 'partially_refunded'/);
+      expect(tx.earning.create).toHaveBeenCalledWith({
+        data: {
+          kind: 'subscription', scope: 'project', scopeId: 'work-1', amountCents: -1200, currency: 'eur', earnedAt: new Date(1_766_000_000 * 1000),
+          providerRef: 're_1', subscriptionId: 'sub-1', donationId: null, tierId: 'tier-3', reason: 'refund', splitId: 'split-v1', reversesId: 'earn-1',
+        },
+      });
+    });
+
+    it('…already settled (the job did it): nothing is written twice', async () => {
+      const { tx, prisma } = mr7Db(refundEvent({ status: 'succeeded', metadata: { refundId: OURS } }));
+      tx.refund.findUnique.mockResolvedValue({ id: OURS });
+      tx.refund.updateMany.mockResolvedValue({ count: 0 });
+      await runMr7(prisma, 'evt_r1');
+      expect(tx.$executeRaw).not.toHaveBeenCalled();
+      expect(tx.earning.create).not.toHaveBeenCalled();
+    });
+
+    it('a refund made at the provider\'s dashboard is recorded against its payment (found by the provider payment) and settled the same way', async () => {
+      const { tx, prisma } = mr7Db(refundEvent({ status: 'succeeded' }));
+      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1' });
+      tx.earning.findUniqueOrThrow.mockResolvedValue({ id: 'earn-1', kind: 'donation', scope: 'project', scopeId: 'work-1', currency: 'eur', subscriptionId: null, donationId: 'don-1', tierId: null, splitId: 'split-v1' });
+      await runMr7(prisma, 'evt_r1');
+      expect(tx.payment.findFirst).toHaveBeenCalledWith({ where: { paymentIntentRef: 'pi_1' }, select: { id: true } });
+      expect(tx.refund.create).toHaveBeenCalledWith({ data: { paymentId: 'pay-1', amountCents: 1200, reason: 'provider' }, select: { id: true } });
+      expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, reversesId: 'earn-1', reason: 'refund' }) });
+    });
+
+    it('a refund of ours the provider could not make is failed (for the staff); a pending one waits', async () => {
+      const failed = mr7Db(refundEvent({ status: 'failed', metadata: { refundId: OURS } }));
+      failed.tx.refund.findUnique.mockResolvedValue({ id: OURS });
+      await runMr7(failed.prisma, 'evt_r1');
+      expect(failed.tx.refund.updateMany).toHaveBeenCalledWith({ where: { id: OURS, status: 'pending' }, data: { status: 'failed', failureCode: 'failed' } });
+
+      const pending = mr7Db(refundEvent({ status: 'pending', metadata: { refundId: OURS } }));
+      pending.tx.refund.findUnique.mockResolvedValue({ id: OURS });
+      await runMr7(pending.prisma, 'evt_r1');
+      expect(pending.tx.refund.updateMany).not.toHaveBeenCalled();
+    });
+
+    const dispute = (type: string, status: string) => ({ id: 'evt_dp', type, created: 1_766_100_000, data: { object: { id: 'dp_1', amount: 1200, payment_intent: 'pi_1', status } } });
+    const ORIGINAL = { id: 'earn-1', kind: 'subscription', scope: 'project', scopeId: 'work-1', currency: 'eur', subscriptionId: 'sub-1', donationId: null, tierId: 'tier-3', splitId: 'split-v1' };
+
+    it('a dispute opened HOLDS the disputed amount from the payees: a reversal against the earning\'s split version', async () => {
+      const { tx, prisma } = mr7Db(dispute('charge.dispute.created', 'needs_response'));
+      tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      tx.earning.findUniqueOrThrow.mockResolvedValue(ORIGINAL);
+      await runMr7(prisma, 'evt_dp');
+      expect(tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: -1200, providerRef: 'dp_1', reason: 'dispute', splitId: 'split-v1', reversesId: 'earn-1' }) });
+      expect(tx.refund.create).not.toHaveBeenCalled();
+    });
+
+    it('…won: the hold is released (the reverse entry); lost: the payer\'s refund is recorded, the hold staying its reversal', async () => {
+      const won = mr7Db(dispute('charge.dispute.closed', 'won'));
+      won.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      won.tx.earning.findUnique.mockImplementation(async ({ where }: { where: { providerRef: string } }) => (where.providerRef === 'dp_1' ? { id: 'hold', amountCents: -1200 } : null));
+      won.tx.earning.findUniqueOrThrow.mockResolvedValue(ORIGINAL);
+      await runMr7(won.prisma, 'evt_dp');
+      expect(won.tx.earning.create).toHaveBeenCalledWith({ data: expect.objectContaining({ amountCents: 1200, providerRef: 'dp_1_released', reason: 'dispute_release', reversesId: 'earn-1' }) });
+
+      const lost = mr7Db(dispute('charge.dispute.closed', 'lost'));
+      lost.tx.payment.findFirst.mockResolvedValue({ id: 'pay-1', earningId: 'earn-1' });
+      lost.tx.earning.findUnique.mockResolvedValue({ id: 'hold', amountCents: -1200 });
+      lost.tx.refund.findUniqueOrThrow.mockResolvedValue({ amountCents: 1200, reason: 'dispute_lost', paymentId: 'pay-1', payment: { earningId: 'earn-1' } });
+      await runMr7(lost.prisma, 'evt_dp');
+      expect(lost.tx.refund.create).toHaveBeenCalledWith({ data: { paymentId: 'pay-1', amountCents: 1200, reason: 'dispute_lost' }, select: { id: true } });
+      expect(lost.tx.$executeRaw).toHaveBeenCalled(); // the payment counts it as refunded
+      expect(lost.tx.earning.create).not.toHaveBeenCalled(); // the hold is the clawback: nothing reversed twice
     });
   });
 });

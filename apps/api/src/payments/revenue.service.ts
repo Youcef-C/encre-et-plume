@@ -245,7 +245,7 @@ export class RevenueService {
   }
 
   /**
-   * GET /revenue/activity — new subscriptions, upgrades, donations and cancellations on my CURRENT projects
+   * GET /revenue/activity — new subscriptions, upgrades, donations, cancellations and (MR-7) refunds on my CURRENT projects
    * and page, newest first (keyset on time + id). The supporters' identities are the owner's (like « Dons »
    * and the roster): a project I do not own shows the events without them.
    */
@@ -261,13 +261,15 @@ export class RevenueService {
     const rows = await this.prisma.$queryRaw<ActivityRow[]>`
       SELECT * FROM (
         (SELECT e.id, e."earnedAt" AS at,
-           CASE WHEN e.kind = 'donation' THEN 'donation' WHEN e.reason = 'upgrade' THEN 'tier_upgrade' ELSE 'new_sub' END AS type,
-           e."amountCents" AS amount, e.scope, e."scopeId", COALESCE(d."donorId", s."supporterId") AS "actorId", t.name AS "tierName"
+           CASE WHEN e.reason = 'refund' THEN 'refund' WHEN e.kind = 'donation' THEN 'donation' WHEN e.reason = 'upgrade' THEN 'tier_upgrade' ELSE 'new_sub' END AS type,
+           abs(e."amountCents") AS amount, e.scope, e."scopeId", COALESCE(d."donorId", s."supporterId") AS "actorId", t.name AS "tierName"
          FROM "Earning" e
          LEFT JOIN "Donation" d ON d.id = e."donationId"
          LEFT JOIN "Subscription" s ON s.id = e."subscriptionId"
          LEFT JOIN "SupportTier" t ON t.id = e."tierId"
-         WHERE ${ofScopes('e', me, m.current)} AND e."earnedAt" >= ${since} AND (e.kind = 'donation' OR e.reason IN ('first', 'upgrade')) ${before('e."earnedAt"', 'e.id')}
+         -- MR-7: a reversal entry (refund, dispute) is never a new gift; a refund is an activity of its own.
+         WHERE ${ofScopes('e', me, m.current)} AND e."earnedAt" >= ${since}
+           AND ((e."reversesId" IS NULL AND (e.kind = 'donation' OR e.reason IN ('first', 'upgrade'))) OR e.reason = 'refund') ${before('e."earnedAt"', 'e.id')}
          ORDER BY e."earnedAt" DESC, e.id DESC LIMIT ${n})
         UNION ALL
         -- A cancellation names the row's tier: the one in force when it stopped renewing (no renewal follows a

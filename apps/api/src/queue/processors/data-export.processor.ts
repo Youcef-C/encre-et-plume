@@ -3,7 +3,7 @@ import type { Job } from 'bullmq';
 import JSZip from 'jszip';
 import type { JobProcessor } from '../job-processor';
 import type { DataExportJob } from '@encre-et-plume/shared';
-import { DATA_EXPORT_ARCHIVE_TTL_DAYS, maskIban } from '@encre-et-plume/shared';
+import { DATA_EXPORT_ARCHIVE_TTL_DAYS, maskIban, receiptNumberLabel } from '@encre-et-plume/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MediaService } from '../../media/media.service';
 import { NotificationsService } from '../../notifications/notifications.service';
@@ -111,6 +111,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
         '  earnings.json : les revenus reçus, avec votre part en vigueur à la date du gain',
         '  payouts.json : vos versements (période, brut, commission, TVA, net, statut, dates)',
         '  payout-method.json : votre méthode de versement, telle qu\'affichée (4 derniers chiffres de l\'IBAN)',
+        '  payments.json : vos paiements (reçus, montants, remboursements) et vos demandes de remboursement',
         '  contest-entries.json : vos participations aux concours',
         '  contest-votes.json : vos votes aux concours',
         '  moderation.json : les décisions de modération sur vos contenus',
@@ -180,7 +181,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
    */
   private async gatherSinceF14(accountId: string): Promise<Record<string, unknown[]>> {
     const p = this.prisma;
-    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals, actionLog, payouts, payoutMethod] =
+    const [comments, reviews, reports, follows, releaseFollows, shortlist, contracts, subscriptions, donations, earnings, entries, votes, moderation, sanctions, appeals, actionLog, payouts, payoutMethod, payments] =
       await Promise.all([
         p.comment.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, targetType: true, targetId: true, parentId: true, body: true, status: true, createdAt: true } }),
         p.review.findMany({ where: { authorId: accountId }, orderBy: { createdAt: 'desc' }, select: { id: true, workId: true, storyRating: true, artRating: true, text: true, status: true, createdAt: true, updatedAt: true } }),
@@ -230,6 +231,16 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
           select: { id: true, periodStart: true, periodEnd: true, grossCents: true, commissionCents: true, vatCents: true, netCents: true, status: true, requestedAt: true, paidAt: true },
         }),
         p.payoutMethod.findUnique({ where: { accountId }, select: { ibanLast4: true, verified: true } }),
+        // MR-7: what it paid, the receipts' numbers, what came back, its own requests; no provider reference, no staff id.
+        p.payment.findMany({
+          where: { payerId: accountId },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true, kind: true, scope: true, scopeId: true, amountCents: true, currency: true, vatCents: true, refundedCents: true, status: true,
+            receiptNumber: true, paidAt: true, createdAt: true,
+            refundRequests: { orderBy: { createdAt: 'asc' }, select: { reason: true, details: true, status: true, decisionNote: true, decidedAt: true, createdAt: true } },
+          },
+        }),
       ]);
 
     return {
@@ -256,6 +267,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
       'contest-votes.json': votes.map((v) => ({ entryId: v.entryId, contestId: v.entry.contestId, createdAt: v.createdAt })),
       'payouts.json': payouts,
       'payout-method.json': payoutMethod ? [{ ibanMasked: maskIban(payoutMethod.ibanLast4), verified: payoutMethod.verified }] : [],
+      'payments.json': payments.map((x) => ({ ...x, receiptNumber: x.receiptNumber ? receiptNumberLabel(x.receiptNumber) : null })),
       'moderation.json': moderation,
       'sanctions.json': sanctions,
       'appeals.json': appeals,

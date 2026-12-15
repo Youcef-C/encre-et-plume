@@ -5,7 +5,18 @@ import { RECONCILIATION_KEY, type MetricsService } from '../observability/metric
 import type { QueueService } from '../queue/queue.service';
 import type { RedisService } from '../redis/redis.service';
 
-export const DRIFT_KINDS = ['earning_missing', 'earning_amount', 'payout_missing', 'payout_amount', 'payout_unknown', 'event_unapplied', 'payout_unsettled', 'tier_tag'] as const;
+export const DRIFT_KINDS = [
+  'earning_missing',
+  'earning_amount',
+  'payout_missing',
+  'payout_amount',
+  'payout_unknown',
+  'event_unapplied',
+  'payout_unsettled',
+  'tier_tag',
+  'refund_missing',
+  'refund_amount',
+] as const;
 export type DriftKind = (typeof DRIFT_KINDS)[number];
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -23,6 +34,9 @@ const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK)
  * - ledger → provider: every payout paid yesterday has its transfer (an hour of margin each side: the row is
  *   marked paid seconds after the transfer). An Earning is only ever written from a signature-verified
  *   provider event, so the earnings are not checked this way round (refunds are MR-7).
+ * - refunds (MR-7): every refund the provider made has its Refund, settled, for the same amount. A refund made at the
+ *   provider's dashboard on a charge whose provider payment we never learned (a subscription invoice) cannot be matched
+ *   by the ledger: it shows here, for a human (no clawback was written for it).
  * - events: provider events stored over an hour ago and never applied (the re-drive is failing on them), and
  *   payouts still in flight two hours on (after 7 days the re-drive stops: this hands them to a human).
  * - tier tags (fix round 1): a subscription that changed tier in the last 7 days (an upgrade's charge, or a
@@ -34,7 +48,7 @@ const chunks = <T>(xs: T[]) => Array.from({ length: Math.ceil(xs.length / CHUNK)
  * ponytail: one day per run, unpaged reads of a day's rows; per-window paging if a day outgrows memory.
  */
 export async function reconcile(
-  prisma: Pick<PrismaClient, 'earning' | 'payout' | 'paymentEvent' | 'subscription'>,
+  prisma: Pick<PrismaClient, 'earning' | 'payout' | 'paymentEvent' | 'subscription' | 'refund'>,
   provider: Pick<PaymentProvider, 'moneyBetween' | 'subscriptionTierTag'>,
   metrics?: Pick<MetricsService, 'setReconciliationDrift'>,
   now = new Date(),
@@ -45,7 +59,7 @@ export async function reconcile(
   const money = await provider.moneyBetween(new Date(from.getTime() - HOUR_MS), new Date(to.getTime() + HOUR_MS));
   if (!money) return null;
   const inDay = (m: ProviderMoney) => m.at >= from && m.at < to;
-  const found: Record<DriftKind, string[]> = { earning_missing: [], earning_amount: [], payout_missing: [], payout_amount: [], payout_unknown: [], event_unapplied: [], payout_unsettled: [], tier_tag: [] };
+  const found = Object.fromEntries(DRIFT_KINDS.map((k) => [k, [] as string[]])) as Record<DriftKind, string[]>;
 
   const charges = money.charges.filter(inDay);
   for (const part of chunks(charges)) {
@@ -65,6 +79,17 @@ export async function reconcile(
       const p = recorded.get(t.ref);
       if (!p || p.status !== 'paid') found.payout_missing.push(t.ref);
       else if (p.netCents !== t.amountCents) found.payout_amount.push(t.ref);
+    }
+  }
+
+  const refunds = money.refunds.filter(inDay);
+  for (const part of chunks(refunds)) {
+    const rows = await prisma.refund.findMany({ where: { providerRef: { in: part.map((r) => r.ref) } }, select: { providerRef: true, amountCents: true, status: true } });
+    const recorded = new Map(rows.map((r) => [r.providerRef, r]));
+    for (const r of part) {
+      const row = recorded.get(r.ref);
+      if (!row || row.status !== 'succeeded') found.refund_missing.push(r.ref);
+      else if (row.amountCents !== r.amountCents) found.refund_amount.push(r.ref);
     }
   }
 

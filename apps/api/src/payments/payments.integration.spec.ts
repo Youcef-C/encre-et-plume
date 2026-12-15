@@ -94,6 +94,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable && ids.work) {
+    // MR-7: the payer's side of each charge goes first (it points at the earning).
+    await prisma.refund.deleteMany({ where: { payment: { scopeId: ids.work } } });
+    await prisma.payment.deleteMany({ where: { scopeId: ids.work } });
     await prisma.earning.deleteMany({ where: { scopeId: ids.work } });
     await prisma.donation.deleteMany({ where: { scopeId: ids.work } });
     await prisma.revenueSplit.deleteMany({ where: { scopeId: ids.work } });

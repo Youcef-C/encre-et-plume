@@ -322,4 +322,20 @@ describe('MR-5 « Revenus » read-side (real Postgres)', () => {
     if (!dbAvailable) return;
     await expect(service().activity(ids.A, { cursor: `2026-13-45T10:00:00.000Z~${ids.A}` })).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it('MR-7: a refund is « Activité récente » of its own (the amount given back), and every figure nets it', async () => {
+    if (!dbAvailable) return;
+    const before = await service().overview(ids.A);
+    const original = await prisma.earning.findFirstOrThrow({ where: { scopeId: ids.W, kind: 'donation' } });
+    await prisma.earning.create({
+      data: {
+        kind: 'donation', scope: 'project', scopeId: ids.W, amountCents: -500, earnedAt: new Date(), providerRef: `mr5_refund_${tag}`,
+        donationId: original.donationId, splitId: original.splitId, reason: 'refund', reversesId: original.id,
+      },
+    });
+    const a = await service().activity(ids.A, {});
+    expect(a.items.map((x) => [x.type, x.amountCents])[0]).toEqual(['refund', 500]);
+    expect(a.items.filter((x) => x.type === 'donation')).toHaveLength(1); // the refund is never a second gift
+    expect((await service().overview(ids.A)).grossCents).toBe(before.grossCents - 500);
+  });
 });
