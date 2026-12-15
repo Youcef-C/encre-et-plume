@@ -1,6 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import { Prisma, type Payout, type PrismaClient } from '@prisma/client';
-import { PAYOUT_MIN_CENTS, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
+import { PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
 import type { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
 
@@ -186,7 +186,10 @@ export async function runScheduledPayouts(
   where: Prisma.PayoutMethodWhereInput = {},
   now = new Date(),
 ): Promise<number> {
-  const before = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  // Earned before the month began AND at least 7 days ago (« En attente » until then).
+  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const available = payoutAvailableBefore(now);
+  const before = available < monthStart ? available : monthStart;
   return sweepPaged(
     (cursor) =>
       prisma.payoutMethod.findMany({

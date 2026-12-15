@@ -10,7 +10,18 @@
 // prototype draws no target); a failed payout reads « Échec » (its money is back in the balance); with no
 // method the card offers « Ajouter un IBAN »; the first row is this period's balance, « À venir ».
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { PAYOUT_COMMISSION_PCT, PAYOUT_VAT_PCT, isValidIban, payoutPeriodLabel, type PayoutBalance, type PayoutBlock, type PayoutMethodView, type PayoutRow } from '@encre-et-plume/shared';
+import {
+  PAYOUT_COMMISSION_PCT,
+  PAYOUT_PENDING_DAYS,
+  PAYOUT_VAT_PCT,
+  isValidIban,
+  payoutBreakdown,
+  payoutPeriodLabel,
+  type PayoutBalance,
+  type PayoutBlock,
+  type PayoutMethodView,
+  type PayoutRow,
+} from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
 import { useSession } from '../../lib/session';
@@ -27,6 +38,7 @@ const BLOCKED: Record<PayoutBlock, string> = {
   no_method: 'Ajoutez un IBAN pour retirer vos gains.',
   unverified: 'Votre IBAN est en cours de vérification.',
   in_flight: 'Un versement est déjà en cours.',
+  pending: `Vos derniers gains sont en attente : disponibles ${PAYOUT_PENDING_DAYS} jours après chaque paiement.`,
   below_minimum: '', // names the minimum, below
 };
 const blockedReason = (b: PayoutBalance) => (b.blocked === 'below_minimum' ? `Retrait possible à partir de ${eur(b.minimumCents)}.` : b.blocked ? BLOCKED[b.blocked] : null);
@@ -95,9 +107,11 @@ export default function VersementsClient() {
 
   const { balance: b, method } = data;
   const reason = blockedReason(b);
+  // This period's unpaid share, available and « en attente » alike: what the next payouts will carry.
+  const unpaid = b.availableCents + b.pendingCents;
   const upcoming: PayoutRow | null =
-    b.availableCents > 0 && b.since
-      ? { id: 'next', periodLabel: payoutPeriodLabel(b.since, new Date()), periodStart: b.since, periodEnd: new Date().toISOString(), ...b.breakdown, status: 'upcoming', requestedAt: '', paidAt: null }
+    unpaid > 0 && b.since
+      ? { id: 'next', periodLabel: payoutPeriodLabel(b.since, new Date()), periodStart: b.since, periodEnd: new Date().toISOString(), ...payoutBreakdown(unpaid), status: 'upcoming', requestedAt: '', paidAt: null }
       : null;
   const rows = upcoming ? [upcoming, ...data.rows] : data.rows;
 
@@ -114,6 +128,12 @@ export default function VersementsClient() {
             Solde disponible
           </div>
           <div className="ep-pay-amount">{eur(b.availableCents)}</div>
+          {b.pendingCents > 0 && (
+            <div style={{ fontSize: 13, marginTop: 8 }}>
+              <b>En attente : {eur(b.pendingCents)}</b>
+              <span style={{ opacity: 0.85 }}> (disponible {PAYOUT_PENDING_DAYS} jours après chaque paiement)</span>
+            </div>
+          )}
           <div style={{ fontSize: 13, marginTop: 8, opacity: 0.85 }}>
             Prochain versement automatique le <b>{shortDate(b.nextScheduledDate)}</b>
           </div>

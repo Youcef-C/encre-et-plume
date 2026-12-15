@@ -3,9 +3,10 @@
  *
  * Real backend, no payment key: the fake provider verifies a payout account at once and marks a payout paid
  * when the `payouts` worker transfers it, so the e2e worker webServer must be running (as for MR-3). The
- * money path: MR6_FAN gives 25 € once on MR6_OWNER's page (MR-3 « paiement simulé » → PaymentEvent → worker
- * → Earning), MR6_OWNER adds an IBAN and withdraws it (Payout + items settled at the recorded split version →
- * queued transfer → « Versé »). The split-version arithmetic itself is payouts.integration.spec.ts's (real
+ * money path: e2e-seed.js gave MR6_OWNER 25 € ten days ago (withdrawable: past its 7 days « en attente »);
+ * MR6_FAN gives 25 € more now (MR-3 « paiement simulé » → PaymentEvent → worker → Earning: « en attente »);
+ * MR6_OWNER adds an IBAN and withdraws the available 25 € (Payout + items settled at the recorded split version
+ * → queued transfer → « Versé »), the new 25 € still waiting. The split-version arithmetic itself is payouts.integration.spec.ts's (real
  * Postgres); this suite checks the screen, the server-side checks, the authorization boundary and the widths.
  *
  * Fixtures: e2e-seed.js gives MR6_FAN and MR6_OWNER (swept by the teardown with their payouts, method,
@@ -46,7 +47,7 @@ test.describe('MR-6 « Versements »', () => {
     expect((await page.request.patch(`${API}/payouts/method`, { data: { iban: IBAN } })).status()).toBe(401);
   });
 
-  test('MR6-E2 no method yet: « Retirer maintenant » disabled with its reason; a bad IBAN is refused, a good one shows masked', async ({ page }) => {
+  test('MR6-E2 no method yet: « Retirer maintenant » disabled with its reason; a bad IBAN is refused, a good one shows masked and enables it', async ({ page }) => {
     await login(page, OWNER);
     await page.goto('/revenus');
     await page.getByRole('navigation', { name: 'Revenus' }).getByRole('link', { name: 'Versements' }).click();
@@ -73,12 +74,13 @@ test.describe('MR-6 « Versements »', () => {
     await expect(dialog).toBeHidden();
     await expect(method).toContainText('IBAN ····0189');
     await expect(method.getByRole('button', { name: 'Modifier' })).toBeVisible();
-    // Nothing earned yet: still disabled, now for the minimum.
-    await expect(withdraw).toHaveAccessibleDescription('Retrait possible à partir de 10 €.');
+    await expect(balance).toContainText('25 €'); // the seeded donation, ten days old
+    await expect(withdraw).toBeEnabled();
+    // A withdrawal must name the balance it confirmed.
     expect((await page.request.post(`${API}/payouts/withdraw`, { data: { amountCents: 1000 } })).status()).toBe(409);
   });
 
-  test('MR6-E3 a reader gives 25 € once on the creator\'s page (the money the creator will withdraw)', async ({ page }) => {
+  test('MR6-E3 a reader gives 25 € once on the creator\'s page (« en attente » for 7 days)', async ({ page }) => {
     await login(page, FAN);
     await page.goto(`/soutenir/profil/${OWNER_SLUG}`);
     const libre = page.getByRole('region', { name: 'Soutien libre' });
@@ -89,19 +91,20 @@ test.describe('MR-6 « Versements »', () => {
     await expect(page).toHaveURL(`/soutenir/profil/${OWNER_SLUG}?don=ok`);
   });
 
-  test('MR6-E4 the creator withdraws it: the breakdown (8 % + VAT on it), then « À venir » until the transfer, then « Versé »', async ({ page }) => {
+  test('MR6-E4 the creator withdraws what is available: the breakdown (8 % + VAT on it), « À venir » until the transfer, then « Versé »; today\'s gift waits', async ({ page }) => {
     await login(page, OWNER);
     await page.goto('/revenus/versements');
     const balance = page.getByRole('region', { name: 'Solde disponible' });
-    // Paid asynchronously (webhook → queue → worker): reload until it lands.
+    // Today's gift is paid asynchronously (webhook → queue → worker), then « en attente » for 7 days: reload until it lands.
     await expect(async () => {
       await page.reload();
-      await expect(balance).toContainText('25 €', { timeout: 1_000 });
+      await expect(balance).toContainText('En attente : 25 €', { timeout: 1_000 });
     }).toPass({ timeout: 20_000 });
 
     const table = page.getByRole('table', { name: 'Historique des versements' });
     await expect(table.getByRole('columnheader')).toHaveText(['Période', 'Brut', 'Net versé', 'Statut']);
     await expect(table.getByRole('row').nth(1)).toContainText('À venir');
+    await expect(table.getByRole('row').nth(1)).toContainText('50 €'); // available and « en attente » alike
 
     await balance.getByRole('button', { name: 'Retirer maintenant' }).click();
     const dialog = page.getByRole('dialog', { name: 'Retirer maintenant' });
@@ -116,10 +119,10 @@ test.describe('MR-6 « Versements »', () => {
 
     await expect(async () => {
       await page.reload();
-      await expect(table.getByRole('row').nth(1)).toContainText('Versé', { timeout: 1_000 });
+      await expect(table.getByRole('row').filter({ hasText: 'Versé' })).toHaveCount(1, { timeout: 1_000 });
     }).toPass({ timeout: 20_000 });
-    await expect(table.getByRole('row').nth(1)).toContainText('22,60 €');
-    await expect(balance).toContainText('0 €');
+    await expect(table.getByRole('row').filter({ hasText: 'Versé' }).first()).toContainText('22,60 €');
+    await expect(balance).toContainText('En attente : 25 €');
   });
 
   test('MR6-E5 each person reads only their own: Camille\'s paid months, the donor none of hers', async ({ page }) => {

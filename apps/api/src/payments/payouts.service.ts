@@ -6,6 +6,7 @@ import {
   maskIban,
   nextPayoutDate,
   normalizeIban,
+  payoutAvailableBefore,
   payoutBreakdown,
   type PayoutBalance,
   type PayoutMethodResponse,
@@ -48,15 +49,18 @@ export class PayoutsService {
       this.prisma.payoutMethod.findUnique({ where: { accountId: me }, select: { verified: true } }),
       this.prisma.payout.count({ where: { creatorId: me, status: 'processing' } }),
     ]);
-    const cents = shares.reduce((sum, s) => sum + s.cents, 0);
+    const before = payoutAvailableBefore();
+    const cents = shares.filter((s) => s.earnedAt < before).reduce((sum, s) => sum + s.cents, 0);
+    const pending = shares.filter((s) => s.earnedAt >= before).reduce((sum, s) => sum + s.cents, 0);
     return {
       availableCents: cents,
+      pendingCents: pending,
       currency: 'eur',
       nextScheduledDate: nextPayoutDate(),
       since: shares[0]?.earnedAt.toISOString() ?? null,
       breakdown: payoutBreakdown(cents),
       minimumCents: PAYOUT_MIN_CENTS,
-      blocked: !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents < PAYOUT_MIN_CENTS ? 'below_minimum' : null,
+      blocked: !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 ? 'pending' : 'below_minimum',
     };
   }
 
@@ -76,7 +80,7 @@ export class PayoutsService {
   }
 
   /**
-   * POST /payouts/withdraw — the whole available balance, as confirmed (`amountCents`): a verified method, no
+   * POST /payouts/withdraw — the whole available balance (earned at least 7 days ago), as confirmed (`amountCents`): a verified method, no
    * payout in flight, at least the minimum. The shares are settled in one transaction, then the transfer is
    * queued; a lost enqueue is picked up by the re-drive sweep.
    */
@@ -86,7 +90,7 @@ export class PayoutsService {
     if (!method.verified) throw new BadRequestException('Votre méthode de versement est en cours de vérification.');
     // The clear answer; the partial unique index is what actually guards a concurrent second request.
     if (await this.prisma.payout.count({ where: { creatorId: me, status: 'processing' } })) throw inFlight();
-    const payout = await this.prisma.$transaction((tx) => createPayout(tx, me, { expectCents: amountCents, destinationRef: method.providerRef }));
+    const payout = await this.prisma.$transaction((tx) => createPayout(tx, me, { before: payoutAvailableBefore(), expectCents: amountCents, destinationRef: method.providerRef }));
     if (!payout) throw new BadRequestException(`Le solde minimum pour un retrait est de ${PAYOUT_MIN_CENTS / 100} €.`);
     await enqueuePayout(this.queue, payout.id).catch((e: Error) => this.logger.error(`payout ${payout.id} not queued (the re-drive will): ${e.message}`));
     return toPayoutRow(payout);

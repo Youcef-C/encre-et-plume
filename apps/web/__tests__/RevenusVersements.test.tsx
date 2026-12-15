@@ -27,6 +27,7 @@ import RevenusShell from '../components/revenus/RevenusShell';
 
 const balance = (over: Partial<PayoutBalance> = {}): PayoutBalance => ({
   availableCents: 124_000,
+  pendingCents: 0,
   currency: 'eur',
   nextScheduledDate: '2026-07-01T00:00:00.000Z',
   since: '2026-06-02T10:00:00.000Z',
@@ -91,6 +92,17 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(card).toHaveTextContent('Commission plateforme 8 % + TVA');
   });
 
+  it('fix round 1: the last 7 days are « En attente », shown apart, and the « À venir » row counts both', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ pendingCents: 12_000, since: new Date().toISOString() }));
+    render(<VersementsClient />);
+    const card = await screen.findByRole('region', { name: 'Solde disponible' });
+    expect(card).toHaveTextContent(/1\s240\s€/);
+    expect(card).toHaveTextContent('En attente : 120 €');
+    expect(card).toHaveTextContent('7 jours');
+    const rows = within(screen.getByRole('table', { name: 'Historique des versements' })).getAllByRole('row').slice(1);
+    expect(rows[0]).toHaveTextContent(/1\s360\s€/);
+  });
+
   it('the history: Période / Brut / Net versé / Statut, this period first « À venir », then the payouts « Versé », status as text', async () => {
     const since = new Date().toISOString();
     vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ since }));
@@ -133,6 +145,12 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(withdraw).toBeDisabled();
     expect(withdraw).toHaveAccessibleDescription('Ajoutez un IBAN pour retirer vos gains.');
     expect(within(screen.getByRole('region', { name: 'Méthode de versement' })).getByRole('button', { name: 'Ajouter un IBAN' })).toBeInTheDocument();
+  });
+
+  it('only « en attente » money: disabled, saying when it becomes available', async () => {
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 0, pendingCents: 2500, breakdown: payoutBreakdown(0), blocked: 'pending' }));
+    render(<VersementsClient />);
+    expect(await screen.findByRole('button', { name: 'Retirer maintenant' })).toHaveAccessibleDescription('Vos derniers gains sont en attente : disponibles 7 jours après chaque paiement.');
   });
 
   it('a low balance: disabled with the minimum named', async () => {

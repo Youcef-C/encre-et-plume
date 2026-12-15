@@ -45,9 +45,12 @@ const W_EARNINGS = [
 ] as const;
 const PCT: Record<number, Record<string, number>> = { 1: { A: 50, B: 50 }, 2: { A: 70, B: 30 } };
 
-/** The oracle in plain code: each earning split by largest remainder (ties to the smaller account id). */
-function shareOf(who: 'A' | 'B'): number {
-  return W_EARNINGS.reduce((sum, e) => {
+/**
+ * The oracle in plain code: each earning split by largest remainder (ties to the smaller account id). `when`:
+ * withdrawable (earned at least 7 days ago, fix round 1), pending (the last 7 days), or all.
+ */
+function shareOf(who: 'A' | 'B', when: 'available' | 'pending' | 'all' = 'available'): number {
+  return W_EARNINGS.filter((e) => when === 'all' || (when === 'available' ? e.days >= 7 : e.days < 7)).reduce((sum, e) => {
     const parts = Object.entries(PCT[e.v]).map(([k, pct]) => ({ k, id: ids[k], base: Math.floor((e.amount * pct) / 100), rem: (e.amount * pct) % 100 }));
     let left = e.amount - parts.reduce((s, p) => s + p.base, 0);
     parts.sort((x, y) => y.rem - x.rem || (x.id < y.id ? -1 : 1));
@@ -96,7 +99,7 @@ beforeAll(async () => {
   const [vd, ve] = await Promise.all([page('D'), page('E')]);
   const pageEarning = (who: string, split: string, amount: number, at: Date, key: string) =>
     prisma.earning.create({ data: { kind: 'donation', scope: 'profile', scopeId: ids[who], amountCents: amount, earnedAt: at, providerRef: `mr6_${key}_${tag}`, splitId: split } });
-  await pageEarning('D', vd.id, PAYOUT_MIN_CENTS - 1, ago(2), 'd1');
+  await pageEarning('D', vd.id, PAYOUT_MIN_CENTS - 1, ago(10), 'd1');
   await pageEarning('E', ve.id, 1500, ago(40), 'e_old');
   await pageEarning('E', ve.id, 700, new Date(), 'e_new');
   await prisma.payoutMethod.create({ data: { accountId: e.id, ibanLast4: '0189', providerRef: `acct_sim_e_${tag}`, verified: true } });
@@ -127,7 +130,8 @@ describe('MR-6 balance: each earning under the split version recorded on it, nev
       expect((a.find((r) => r.earningId === ids[x.key])?.cents ?? 0) + (b.find((r) => r.earningId === ids[x.key])?.cents ?? 0)).toBe(x.amount);
     }
     const balance = await service().balance(ids.A);
-    expect(balance).toMatchObject({ availableCents: shareOf('A'), currency: 'eur', since: expect.any(String), blocked: 'no_method', minimumCents: PAYOUT_MIN_CENTS });
+    expect(balance).toMatchObject({ availableCents: shareOf('A'), pendingCents: shareOf('A', 'pending'), currency: 'eur', since: expect.any(String), blocked: 'no_method', minimumCents: PAYOUT_MIN_CENTS });
+    expect(shareOf('A', 'pending')).toBeGreaterThan(0); // e3, three days old: « En attente »
     expect(balance.breakdown).toEqual(payoutBreakdown(shareOf('A')));
     expect(new Date(balance.since!).getTime()).toBeCloseTo(ago(15).getTime(), -4);
     expect((await service().balance(ids.B)).availableCents).toBe(shareOf('B'));
@@ -186,10 +190,11 @@ describe('MR-6 « Retirer maintenant »', () => {
     const row = await service().withdraw(ids.A, gross);
     expect(row).toMatchObject({ ...payoutBreakdown(gross), status: 'upcoming', paidAt: null, periodLabel: expect.any(String) });
     const items = await prisma.payoutItem.findMany({ where: { payoutId: row.id } });
-    expect(items.map((i) => i.earningId).sort()).toEqual(W_EARNINGS.map((x) => ids[x.key]).sort());
+    // Only what was earned at least 7 days ago: e3 (3 days) waits.
+    expect(items.map((i) => i.earningId).sort()).toEqual([ids.e1, ids.e2].sort());
     expect(items.reduce((s, i) => s + i.amountCents, 0)).toBe(gross);
     expect(queue.enqueue).toHaveBeenCalledWith('payouts', PAYOUT_JOB, { payoutId: row.id }, expect.objectContaining({ idempotencyKey: `payout-${row.id}` }));
-    expect(await service().balance(ids.A)).toMatchObject({ availableCents: 0, blocked: 'in_flight' });
+    expect(await service().balance(ids.A)).toMatchObject({ availableCents: 0, pendingCents: shareOf('A', 'pending'), blocked: 'in_flight' });
     ids.payoutA = row.id;
   });
 
@@ -257,7 +262,8 @@ describe('MR-6 the automatic payout (the 1st of each month)', () => {
     await worker().process({ payoutId: made[0].id }, job(PAYOUT_JOB));
     await expect(runScheduledPayouts(prisma as never, queue as never, mine)).resolves.toBe(0);
     expect(await prisma.payout.count({ where: { creatorId: ids.E } })).toBe(1);
-    expect((await service().balance(ids.E)).availableCents).toBe(700); // this month's, for the next run
+    // Today's: « en attente », and the reason « Retirer maintenant » waits says so.
+    expect(await service().balance(ids.E)).toMatchObject({ availableCents: 0, pendingCents: 700, blocked: 'pending' });
     // D is under the minimum: nothing.
     expect(await prisma.payout.count({ where: { creatorId: ids.D } })).toBe(0);
   });

@@ -904,6 +904,28 @@ async function main() {
     });
   }
 
+  // MR-6 « Versements »: MR6_OWNER was given 25 € ten days ago (MR6_FAN's paid donation and its Earning, her
+  // page's split at 100 %): withdrawable now, its 7 days « en attente » over. Fresh each run: the teardown sweeps
+  // the e2e accounts' donations, earnings and payouts.
+  {
+    const owner = accounts.MR6_OWNER.id;
+    const paidAt = new Date(Date.now() - 10 * 24 * 3600 * 1000);
+    const split = await prisma.revenueSplit.upsert({
+      where: { scope_scopeId_version: { scope: 'profile', scopeId: owner, version: 1 } },
+      create: { scope: 'profile', scopeId: owner, version: 1, shares: [{ accountId: owner, pct: 100 }], createdAt: new Date(paidAt.getTime() - 3600 * 1000) },
+      update: {},
+    });
+    const providerRef = `pi_e2e_mr6_${owner.slice(-12)}`;
+    if (!(await prisma.earning.findUnique({ where: { providerRef } }))) {
+      const don = await prisma.donation.create({
+        data: { donorId: accounts.MR6_FAN.id, scope: 'profile', scopeId: owner, amountCents: 2500, status: 'paid', paidAt, providerRef, createdAt: paidAt },
+      });
+      await prisma.earning.create({
+        data: { kind: 'donation', scope: 'profile', scopeId: owner, amountCents: 2500, currency: 'eur', earnedAt: paidAt, providerRef, donationId: don.id, splitId: split.id },
+      });
+    }
+  }
+
   await prisma.$disconnect();
 
   const fs = require('fs');

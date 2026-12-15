@@ -7,6 +7,13 @@ export const PAYOUT_COMMISSION_PCT = 8;
 export const PAYOUT_VAT_PCT = 20;
 /** Below this gross balance nothing is paid out (ruling, story « designer-confirm »): it carries over. */
 export const PAYOUT_MIN_CENTS = 1000;
+/**
+ * Ruling (fix round 1): an earning is « En attente » for 7 days after it is earned (the provider's standard
+ * availability delay in France) before it can be paid out.
+ */
+export const PAYOUT_PENDING_DAYS = 7;
+/** The instant before which an earning is available to pay out. */
+export const payoutAvailableBefore = (now = new Date()) => new Date(now.getTime() - PAYOUT_PENDING_DAYS * 24 * 3600 * 1000);
 
 /** `upcoming` (« À venir »: requested, the transfer not done yet), `paid` (« Versé »), `failed` (the money went back to the balance). */
 export type PayoutStatus = 'upcoming' | 'paid' | 'failed';
@@ -25,13 +32,18 @@ export function payoutBreakdown(grossCents: number): PayoutBreakdown {
   return { grossCents, commissionCents, vatCents, netCents: grossCents - commissionCents - vatCents };
 }
 
-/** Why « Retirer maintenant » is disabled: no IBAN, not verified yet, a payout already in flight, or under the minimum. */
-export type PayoutBlock = 'no_method' | 'unverified' | 'in_flight' | 'below_minimum';
+/**
+ * Why « Retirer maintenant » is disabled: no IBAN, not verified yet, a payout already in flight, under the minimum
+ * with money « en attente » (it becomes available), or under the minimum.
+ */
+export type PayoutBlock = 'no_method' | 'unverified' | 'in_flight' | 'pending' | 'below_minimum';
 
 /** GET /payouts/balance */
 export interface PayoutBalance {
-  /** « Solde disponible »: my unpaid share, gross (cents). */
+  /** « Solde disponible »: my unpaid share earned at least 7 days ago, gross (cents): what can be paid out now. */
   availableCents: number;
+  /** « En attente »: my unpaid share of the last 7 days (available once each payment is 7 days old). */
+  pendingCents: number;
   currency: 'eur';
   /** The next automatic payout (ISO): the 1st of next month. */
   nextScheduledDate: string;

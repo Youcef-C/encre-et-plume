@@ -398,6 +398,15 @@ describe('payment provider seam', () => {
       await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.toBeInstanceOf(PayoutRejectedError);
       transfers.create.mockRejectedValueOnce(new Stripe.errors.StripeConnectionError({ message: 'timeout', type: 'api_error' }));
       await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.not.toBeInstanceOf(PayoutRejectedError);
+      // Fix round 1: money not available yet, a rate limit or a lock are worth retrying, never a final « Échec ».
+      for (const err of [
+        new Stripe.errors.StripeInvalidRequestError({ message: 'Insufficient funds', type: 'invalid_request_error', code: 'balance_insufficient' }),
+        new Stripe.errors.StripeInvalidRequestError({ message: 'Lock timeout', type: 'invalid_request_error', code: 'lock_timeout' }),
+        new Stripe.errors.StripeRateLimitError({ message: 'Too many requests', type: 'rate_limit_error', code: 'rate_limit' }),
+      ]) {
+        transfers.create.mockRejectedValueOnce(err);
+        await expect(provider.payOut({ payoutId: 'po-1', accountRef: 'acct_1', amountCents: 905 })).rejects.not.toBeInstanceOf(PayoutRejectedError);
+      }
       await expect(provider.payOut({ payoutId: 'po-1', accountRef: null, amountCents: 905 })).rejects.toBeInstanceOf(PayoutRejectedError);
     });
 

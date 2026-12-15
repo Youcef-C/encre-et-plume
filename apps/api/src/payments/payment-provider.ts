@@ -319,8 +319,10 @@ export function stripeProvider(stripe: Stripe, webhookSecret: string, connectSec
         );
         return { ref: t.id };
       } catch (e) {
-        // Refused for good (no transfers capability, a closed account): nothing moved. Anything else is retried.
-        if (e instanceof Stripe.errors.StripeInvalidRequestError || e instanceof Stripe.errors.StripePermissionError) {
+        // Refused for good (no transfers capability, a closed account): nothing moved. Anything else is retried,
+        // including money not available yet, a rate limit or a lock (fix round 1).
+        const retryable = ['balance_insufficient', 'lock_timeout', 'rate_limit', 'idempotency_key_in_use'].includes((e as { code?: string }).code ?? '');
+        if (!retryable && (e instanceof Stripe.errors.StripeInvalidRequestError || e instanceof Stripe.errors.StripePermissionError)) {
           throw new PayoutRejectedError(`payout ${payoutId} refused by the provider: ${e.message}`);
         }
         throw e;

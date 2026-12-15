@@ -322,8 +322,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
-      // Money owed to it (ruling, MR-6): a final payout of its whole available balance to its payout account,
-      //   when it has a verified one and none in flight (queued after commit, idempotent like any payout).
+      // Money owed to it (ruling, MR-6): a final payout of its whole unpaid balance to its payout account, the
+      //   last 7 days' « en attente » included (it cannot come back for it; a transfer the provider refuses for
+      //   funds not available yet retries, then the re-drive), when it has a verified one and none in flight
+      //   (queued after commit, idempotent like any payout).
       //   A remainder it cannot be paid (under the minimum, or no payout account) stays recorded as owed to
       //   the tombstone: its unpaid shares. PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
       //   account: bank details, no purpose left; the payout keeps its destination). Payout / PayoutItem →
