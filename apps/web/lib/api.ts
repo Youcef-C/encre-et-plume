@@ -1671,6 +1671,34 @@ import type {
   TierChangePreview,
 } from '@encre-et-plume/shared';
 
+// ─── MR-7 « Mes paiements » ──────────────────────────────────────────────────
+import type { CreateRefundRequestBody, PaymentDto, PaymentsResponse } from '@encre-et-plume/shared';
+
+/** My payments (receipts, refund requests), newest first; `cursor` pages on. */
+export const getMyPayments = (cursor?: string): Promise<PaymentsResponse> =>
+  request(`/me/payments${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
+/** A refund request on one of my payments: a reason and optional details, never an amount (the staff decides). */
+export const requestRefund = (id: string, body: CreateRefundRequestBody): Promise<PaymentDto> =>
+  request(`/me/payments/${encodeURIComponent(id)}/refund-request`, { method: 'POST', body: JSON.stringify(body) });
+
+/**
+ * The receipt PDF (the session cookie authenticates it), saved as « recu-EP-000123.pdf ». Fetched rather than linked
+ * so the page can say it is being made and when it failed.
+ */
+export async function downloadReceipt(id: string, receiptNumber: string): Promise<void> {
+  const res = await fetch(`${BASE}/me/payments/${encodeURIComponent(id)}/receipt`, { credentials: 'include' });
+  if (!res.ok) {
+    throw (await res.json().catch(() => ({ statusCode: res.status, message: 'Erreur réseau', error: 'NETWORK_ERROR' }))) as ApiError;
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: `recu-${receiptNumber}.pdf` });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
 /** The signed-in supporter's own subscriptions (current and past), newest first; `cursor` pages on. */
 export const getMySubscriptions = (cursor?: string): Promise<MySubscriptionsResponse> =>
   request(`/me/subscriptions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);

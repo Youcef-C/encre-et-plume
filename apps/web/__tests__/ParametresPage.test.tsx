@@ -117,6 +117,12 @@ describe('ParametresPage', () => {
     expect(within(row).getByRole('link', { name: 'Voir' })).toHaveAttribute('href', '/mon-activite');
   });
 
+  it('MR-7: « Mes données » links to « Mes paiements » (receipts and refund requests)', () => {
+    render(<ParametresPage />);
+    const row = screen.getByRole('heading', { level: 3, name: 'Mes paiements' }).closest('.ep-set-row') as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'Voir' })).toHaveAttribute('href', '/mes-paiements');
+  });
+
   it('omits the redesign header « Enregistrer » button — every setting saves on change', () => {
     render(<ParametresPage />);
     expect(screen.queryByRole('button', { name: 'Enregistrer' })).not.toBeInTheDocument();
