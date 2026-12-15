@@ -195,6 +195,19 @@ describe('5C « La fiche publique »', () => {
     expect(screen.getByRole('radio', { name: 'Privé' })).toBeDisabled();
   });
 
+  it('« Demandes de collaboration » (CS-2 × MC-3): leadership opens the project to join requests; others see it locked', async () => {
+    const { user, unmount } = mount();
+    const toggle = screen.getByRole('checkbox', { name: 'Accepter les demandes pour rejoindre le projet' });
+    expect(toggle).not.toBeChecked();
+    await user.click(toggle);
+    await waitFor(() => expect(api.updateProjectInfo).toHaveBeenCalledWith('lame-de-fond', { collabOpen: true }));
+    unmount();
+    mount(workspace({ collabOpen: true, viewer: { isMember: true, isOwner: false, canWrite: true, canManage: false } }));
+    const locked = screen.getByRole('checkbox', { name: 'Accepter les demandes pour rejoindre le projet' });
+    expect(locked).toBeChecked();
+    expect(locked).toBeDisabled();
+  });
+
   it('is read-only for a viewer without « Écriture »: no Enregistrer, no cover input', () => {
     const { container } = mount(workspace({ viewer: { isMember: false, isOwner: false, canWrite: false, canManage: false } }));
     expect(screen.getByLabelText('Titre')).toHaveAttribute('readonly');

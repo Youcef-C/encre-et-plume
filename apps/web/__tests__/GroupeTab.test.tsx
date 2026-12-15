@@ -91,6 +91,7 @@ const group = (over: Partial<GroupMembersResponse> = {}): GroupMembersResponse =
   activity: [
     { kind: 'invited', at: '2026-12-01T10:00:00.000Z', actorName: 'Camille Roux', targetName: 'Théo M.', creatorRole: 'dessinateur' },
   ],
+  proposals: [],
   viewer: { memberId: 'wc-owner', groupRole: 'leader', canManage: true, isLeader: true },
   splitTotal: 100,
   ...over,
@@ -369,6 +370,22 @@ describe('5B — viewer rights and side cards', () => {
       'Yuki a accepté les droits & licence (version 2)',
       'Camille a modifié les droits & licence (version 2)',
       "Camille a modifié les droits & licence (version 3) : Copropriété à parts égales → Propriétaire unique ; retiré : participation aux concours ; accordé : visibilité dans l'espace éditeurs ; précisions modifiées",
+    ]);
+  });
+
+  it('MC-3 Mode B: the activity shows join requests and the leaders\' outcome', async () => {
+    vi.mocked(api.getRelay).mockResolvedValue({ events: [], nextCursor: null, heldSince: {} });
+    const ev = (kind: GroupActivityItem['kind'], day: number): GroupActivityItem => ({
+      kind, at: `2026-12-${String(day).padStart(2, '0')}T10:00:00.000Z`, actorName: 'Inès Roche', targetName: null, creatorRole: 'dessinateur',
+    });
+    vi.mocked(api.getGroupMembers).mockResolvedValue(group({ activity: [ev('joined', 9), ev('join_declined', 8), ev('join_requested', 7)] }));
+    renderTab();
+    const feed = within((await screen.findByText('Activité du groupe')).closest('.ep-groupe-activity') as HTMLElement);
+    const items = await feed.findAllByRole('listitem');
+    expect(items.map((li) => li.querySelector('.ep-parts > :nth-child(2)')?.textContent)).toEqual([
+      'Inès a rejoint le projet',
+      'La demande d’Inès a été refusée',
+      'Inès demande à rejoindre le projet (dessin)',
     ]);
   });
 });

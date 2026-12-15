@@ -185,6 +185,7 @@ model Account {
   projectsDeleted            Project[]                   @relation("ProjectDeletedBy") // CS-16: projects this account soft-deleted
   invitationsSent            Invitation[]                @relation("InvitationsSent") // MC-3: collab invites sent
   invitationsReceived        Invitation[]                @relation("InvitationsReceived") // MC-3: collab invites received
+  invitationDecisions        InvitationDecision[] // MC-3 Mode B: answers to join requests
   applications               Application[] // MC-5: call applications this account submitted
   connectionsSent            Connection[]                @relation("ConnectionsSent") // MC-8: requests this account initiated
   following                  Follow[]                    @relation("Following") // PUB-4: creators this account follows
@@ -431,18 +432,27 @@ model Project {
   @@index([deletedAt]) // the purge sweep's « past the window » scan
 }
 
+// MC-3 Mode B: a `join` request asks to join a project's team. It has no single recipient (`toUserId` null, CHECK in
+// SQL): the whole team is told, and every leader decides (InvitationDecision). Direct rows always name `toUserId`.
+enum InvitationKind {
+  direct
+  join
+}
+
 model Invitation {
-  id          String           @id @default(uuid(7)) @db.Uuid
-  fromUserId  String           @db.Uuid
-  fromUser    Account          @relation("InvitationsSent", fields: [fromUserId], references: [id])
-  toUserId    String           @db.Uuid
-  toUser      Account          @relation("InvitationsReceived", fields: [toUserId], references: [id])
-  projectId   String?          @db.Uuid
-  project     Project?         @relation(fields: [projectId], references: [id])
-  message     String           @default("")
-  status      InvitationStatus @default(pending)
-  createdAt   DateTime         @default(now())
+  id          String               @id @default(uuid(7)) @db.Uuid
+  kind        InvitationKind       @default(direct)
+  fromUserId  String               @db.Uuid
+  fromUser    Account              @relation("InvitationsSent", fields: [fromUserId], references: [id])
+  toUserId    String?              @db.Uuid // null for a `join` request (the team decides, not one person)
+  toUser      Account?             @relation("InvitationsReceived", fields: [toUserId], references: [id])
+  projectId   String?              @db.Uuid // always set for a `join` request
+  project     Project?             @relation(fields: [projectId], references: [id])
+  message     String               @default("")
+  status      InvitationStatus     @default(pending)
+  createdAt   DateTime             @default(now())
   respondedAt DateTime?
+  decisions   InvitationDecision[] // `join`: one row per leader who answered
 
   @@index([fromUserId, status])
   @@index([toUserId, status])
@@ -450,6 +460,22 @@ model Invitation {
   // all make Postgres look up child rows when a parent is deleted — unindexed that is a
   // sequential scan, and F-14 account erasure / CS-16 project delete hit exactly these.
   @@index([projectId])
+  // + partial unique index (migration SQL): one PENDING join request per (fromUserId, projectId).
+}
+
+// MC-3 × CS-10: a leader's answer to a join request. The request is accepted once EVERY current leader (owner,
+// leaders, co-leaders) accepted; any one declining closes it. Append-only.
+model InvitationDecision {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  invitationId String           @db.Uuid
+  invitation   Invitation       @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  accountId    String           @db.Uuid
+  account      Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  decision     InvitationStatus // accepted | declined (CHECK in SQL)
+  createdAt    DateTime         @default(now())
+
+  @@unique([invitationId, accountId])
+  @@index([accountId])
 }
 
 // ── MC-8: Contacts & connexions ───────────────────────────────────────────────

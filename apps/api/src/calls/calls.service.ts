@@ -795,13 +795,14 @@ export class CallsService {
         ? (this.prisma.invitation.findMany({
             where: { projectId: row.projectId, status: 'accepted' },
             select: { fromUser: { select: ACCOUNT_REF_SELECT }, toUser: { select: ACCOUNT_REF_SELECT } },
-          }) as Promise<{ fromUser: AccountRefRow; toUser: AccountRefRow }[]>)
-        : Promise.resolve([] as { fromUser: AccountRefRow; toUser: AccountRefRow }[]),
+          }) as Promise<{ fromUser: AccountRefRow; toUser: AccountRefRow | null }[]>)
+        : Promise.resolve([] as { fromUser: AccountRefRow; toUser: AccountRefRow | null }[]),
     ]);
 
     const members: AccountRefRow[] = [];
     if (author) members.push(author);
-    for (const inv of invitations) members.push(inv.fromUser, inv.toUser);
+    // MC-3 Mode B: an accepted join request has no recipient, its sender is the one who joined.
+    for (const inv of invitations) members.push(inv.fromUser, ...(inv.toUser ? [inv.toUser] : []));
     for (const a of acceptedApps) members.push(a.applicant);
 
     const seen = new Set<string>();

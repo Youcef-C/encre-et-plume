@@ -123,6 +123,8 @@ export const ACTION_DETAIL_LABEL: Partial<Record<ActionType, Record<string, stri
     share_changed: 'Part modifiée',
     project_deleted: 'Projet supprimé',
     project_restored: 'Projet restauré',
+    proposal_made: 'Proposition de changement',
+    proposal_answered: 'Réponse à une proposition',
   },
   article_action: {
     create: 'Article créé',

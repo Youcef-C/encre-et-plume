@@ -317,10 +317,20 @@ describe('InvitationsService', () => {
       expect(res.items).toHaveLength(1);
     });
 
-    it('received → own incoming', async () => {
+    it('received → own incoming, plus the join requests of the projects I lead (MC-3 Mode B)', async () => {
       await service.list('acc-to', 'received', 2, 10);
+      const leads = { accountId: 'acc-to', retiredAt: null, groupRole: { in: ['leader', 'coleader'] } };
       expect(prisma.invitation.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { toUserId: 'acc-to' }, skip: 10, take: 10 }),
+        expect.objectContaining({
+          where: {
+            OR: [
+              { toUserId: 'acc-to' },
+              { kind: 'join', project: { deletedAt: null, OR: [{ ownerId: 'acc-to' }, { work: { creators: { some: leads } } }] } },
+            ],
+          },
+          skip: 10,
+          take: 10,
+        }),
       );
     });
   });

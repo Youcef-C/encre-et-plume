@@ -323,6 +323,19 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(screen.queryByRole('checkbox', { name: /^admin$/i })).not.toBeInTheDocument();
   });
 
+  it('MC-3 Mode B: « Rejoindre ce projet » is offered to an outsider while the project takes requests, never to a member', async () => {
+    const user = userEvent.setup();
+    const outsiders = { ...multiCreatorWork, collabOpen: true, team: multiCreatorWork.team.filter((c) => c.id !== 'a1') };
+    const { unmount } = render(<WorkHero work={outsiders} account={admin} />);
+    await openProposer(user);
+    expect(await screen.findByRole('radio', { name: /rejoindre ce projet/i })).not.toHaveAttribute('aria-disabled');
+    unmount();
+
+    render(<WorkHero work={{ ...multiCreatorWork, collabOpen: true }} account={admin} />);
+    await openProposer(user);
+    expect(await screen.findByRole('radio', { name: /rejoindre ce projet/i })).toHaveAttribute('aria-disabled', 'true');
+  });
+
   it('MC-3: "Proposer une collab" on a work with no other creators shows the deferred affordance', async () => {
     const user = userEvent.setup();
     render(<WorkHero work={{ ...work, team: [{ id: 'a1', name: 'Admin', slug: 'admin', role: 'scenariste', city: null, avatar: null }] }} account={admin} />);

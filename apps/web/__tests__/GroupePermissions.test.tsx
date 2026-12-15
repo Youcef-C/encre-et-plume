@@ -58,6 +58,7 @@ const group = (over: Partial<GroupMembersResponse> = {}): GroupMembersResponse =
   members: [owner, yuki],
   pending: [],
   activity: [],
+  proposals: [],
   viewer: { memberId: 'wc-owner', groupRole: 'leader', canManage: true, isLeader: true },
   splitTotal: 100,
   ...over,

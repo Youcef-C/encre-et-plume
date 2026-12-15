@@ -968,6 +968,13 @@ export const createInvitation = (
 ): Promise<CreateInvitationsResponse> =>
   request<CreateInvitationsResponse>('/invitations', { method: 'POST', body: JSON.stringify(body) });
 
+// MC-3 Mode B « Rejoindre ce projet »: the whole team is told, every leader decides.
+export const requestToJoin = (workId: string, message?: string): Promise<InvitationDto> =>
+  request<InvitationDto>('/invitations', {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'join', workId, ...(message ? { message } : {}) } satisfies CreateInvitationRequest),
+  });
+
 export const listInvitations = (
   direction: InvitationDirection,
   page?: number,

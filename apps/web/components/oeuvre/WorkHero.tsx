@@ -394,7 +394,10 @@ export default function WorkHero({
       {inviteOpen && (
         <InviteModal
           fromWork={{
+            workId: work.id,
             title: work.title,
+            // MC-3 Mode B: a current member never asks to join their own team (a former co-author may).
+            collabOpen: !!work.collabOpen && !work.team.some((c) => c.id === account?.id && !c.former),
             creators: otherCreators.map((c) => ({
               userId: c.id,
               name: c.name,

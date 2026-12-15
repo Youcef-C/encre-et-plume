@@ -39,8 +39,10 @@ export function parsePageSize(raw: unknown): number {
 export class InvitationsController {
   constructor(private readonly service: InvitationsService) {}
 
+  /** Mode A answers the per-recipient envelope; Mode B (`kind: 'join'`) the one join request it created. */
   @Post()
-  create(@Req() req: AuthRequest, @Body() dto: CreateInvitationDto): Promise<CreateInvitationsResponse> {
+  create(@Req() req: AuthRequest, @Body() dto: CreateInvitationDto): Promise<CreateInvitationsResponse | InvitationDto> {
+    if (dto.kind === 'join') return this.service.requestToJoin(req.accountId, dto.workId, dto.message);
     return this.service.create(req.accountId, dto);
   }
 

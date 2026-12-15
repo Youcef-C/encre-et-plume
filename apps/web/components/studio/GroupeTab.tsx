@@ -59,6 +59,9 @@ type Menu =
   | { kind: 'more'; member: GroupMemberDto; at: MenuPoint }
   | { kind: 'invite'; invite: GroupPendingInviteDto; at: MenuPoint };
 
+/** « de Léa », « d’Inès »: French elision before a vowel. */
+const ofName = (n: string) => (/^[aeiouyàâäéèêëîïôöùûü]/i.test(n) ? `d’${n}` : `de ${n}`);
+
 /** One « Activité du groupe » line: invitations, plus the append-only group history (GroupEvent). */
 function activityText(a: GroupActivityItem): React.ReactNode {
   const actor = firstName(a.actorName);
@@ -73,6 +76,14 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       );
     case 'joined':
       return `${actor} a rejoint le projet`;
+    case 'join_requested':
+      return (
+        <>
+          {actor} demande à rejoindre le projet {muted(craftLabel(a.creatorRole).toLowerCase())}
+        </>
+      );
+    case 'join_declined':
+      return `La demande ${ofName(actor)} a été refusée`;
     case 'declined':
       return `${actor} a décliné l’invitation`;
     case 'removed':

@@ -13,6 +13,7 @@ vi.mock('../lib/api', () => ({
   getContacts: vi.fn(),
   searchAccounts: vi.fn(),
   createInvitation: vi.fn(),
+  requestToJoin: vi.fn(),
 }));
 import * as api from '../lib/api';
 import InviteModal, { type InviteRecipient } from '../components/collab/InviteModal';
@@ -244,8 +245,8 @@ describe('InviteModal — from-work mode (multi-creator work)', () => {
     { userId: 'u-cam', name: 'Camille R.', avatarUrl: null, subtitle: 'Scénariste · Paris' },
     { userId: 'u-yuki', name: 'Yuki M.', avatarUrl: null, subtitle: 'Dessinateur · Lyon' },
   ];
-  function renderFromWork(onClose = vi.fn(), c: InviteRecipient[] = creators) {
-    render(<InviteModal fromWork={{ title: 'Lames de Brume', creators: c }} onClose={onClose} />);
+  function renderFromWork(onClose = vi.fn(), c: InviteRecipient[] = creators, collabOpen = false) {
+    render(<InviteModal fromWork={{ workId: 'work-1', title: 'Lames de Brume', creators: c, collabOpen }} onClose={onClose} />);
     return { onClose };
   }
 
@@ -279,16 +280,42 @@ describe('InviteModal — from-work mode (multi-creator work)', () => {
     expect(row).toHaveAttribute('aria-checked', 'false');
   });
 
-  it('offers the "Rejoindre ce projet" choice disabled with "Bientôt disponible"', async () => {
+  it('offers "Rejoindre ce projet" disabled while the project takes no requests (CS-2 toggle off)', async () => {
     renderFromWork();
     const join = await screen.findByRole('radio', { name: /rejoindre ce projet/i });
     expect(join).toHaveAttribute('aria-disabled', 'true');
     expect(join).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(/bientôt disponible/i)).toBeInTheDocument();
+    expect(screen.getByText("Ce projet n'accepte pas de demandes pour le moment.")).toBeInTheDocument();
     // The active default choice is "Proposer une autre collaboration".
     expect(
       screen.getByRole('radio', { name: /proposer une autre collaboration/i }),
     ).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('Mode B: « Rejoindre ce projet » asks the whole team, no recipient nor project picker', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.requestToJoin).mockResolvedValue({} as never);
+    renderFromWork(vi.fn(), creators, true);
+    await user.click(await screen.findByRole('radio', { name: /rejoindre ce projet/i }));
+    expect(screen.getByRole('radio', { name: /rejoindre ce projet/i })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.queryByText('DESTINATAIRES')).not.toBeInTheDocument();
+    expect(screen.queryByText('CHOISIR UN PROJET')).not.toBeInTheDocument();
+    expect(screen.getByText('Toute l’équipe de « Lames de Brume »')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('MESSAGE'), 'Je fais du lettrage.');
+    await user.click(screen.getByRole('button', { name: 'Envoyer la demande' }));
+    expect(api.requestToJoin).toHaveBeenCalledWith('work-1', 'Je fais du lettrage.');
+    expect(api.createInvitation).not.toHaveBeenCalled();
+    expect(await screen.findByText('Demande envoyée à l’équipe de « Lames de Brume ». La direction du groupe décidera.')).toBeInTheDocument();
+  });
+
+  it('Mode B: a refused request shows the server message', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.requestToJoin).mockRejectedValue({ message: 'Une demande est déjà en attente pour ce projet.' });
+    renderFromWork(vi.fn(), creators, true);
+    await user.click(await screen.findByRole('radio', { name: /rejoindre ce projet/i }));
+    await user.click(screen.getByRole('button', { name: 'Envoyer la demande' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Une demande est déjà en attente pour ce projet.');
   });
 
   it('sends toUsers with the cherry-picked creators and names them in the results', async () => {

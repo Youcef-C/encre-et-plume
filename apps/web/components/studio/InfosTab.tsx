@@ -442,6 +442,22 @@ function WorkSheet() {
             )}
           </div>
 
+          {/* CS-2 « Demandes de collaboration » (MC-3 Mode B): not drawn in 5C, it has no other home (induced). Who may ask
+              to join is a leadership call, like the visibility above (server-enforced). */}
+          <div style={asideCard}>
+            <div style={asideHead}>Demandes de collaboration</div>
+            <OnBrandCheckbox
+              label="Accepter les demandes pour rejoindre le projet"
+              checked={ws.collabOpen}
+              disabled={!ws.viewer.canManage}
+              onChange={(e) => void saveNow({ collabOpen: e.target.checked })}
+            />
+            <div style={hintText}>
+              Depuis la page de l&apos;œuvre, une personne peut demander à rejoindre le groupe. Toute l&apos;équipe est prévenue et
+              chaque responsable doit accepter.
+            </div>
+          </div>
+
           <div style={asideCard}>
             <div style={asideHead}>Fiche publique</div>
             {/* ponytail: « Classement » omitted — the API exposes no per-work rank. */}

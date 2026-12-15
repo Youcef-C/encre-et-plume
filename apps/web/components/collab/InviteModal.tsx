@@ -19,7 +19,7 @@ import {
   type ProjectSummary,
   type ReachableUser,
 } from '@encre-et-plume/shared';
-import { getMyProjects, createInvitation } from '../../lib/api';
+import { getMyProjects, createInvitation, requestToJoin } from '../../lib/api';
 import { useScrollLock } from '../../lib/useScrollLock';
 import ReachableUserSearch from '../messaging/ReachableUserSearch';
 import { CheckIcon, XIcon } from '../icons';
@@ -34,8 +34,11 @@ export interface InviteRecipient {
 // From-work launch (DR-3): the work's title + its creators (viewer excluded), so the proposer can
 // choose the collaboration instead of being forced onto the first creator.
 export interface InviteFromWork {
+  workId: string;
   title: string;
   creators: InviteRecipient[];
+  /** MC-3 Mode B: the project takes join requests (CS-2 « Demandes de collaboration »). */
+  collabOpen?: boolean;
 }
 
 type ProjectsState =
@@ -155,7 +158,10 @@ export default function InviteModal({
   // From-work is its own multi-mode whose pool is the passed work creators. Both share the
   // selection / results plumbing below.
   const picker = !recipient && !isFromWork;
-  const multiMode = picker || isFromWork;
+  // From-work only: « Rejoindre ce projet » (Mode B, the whole team, the leaders decide) or another collaboration.
+  const [mode, setMode] = useState<'join' | 'other'>('other');
+  const joining = isFromWork && mode === 'join';
+  const multiMode = (picker || isFromWork) && !joining;
 
   const [projects, setProjects] = useState<ProjectsState>({ status: 'loading' });
   const [projectId, setProjectId] = useState<string | null>(defaultProjectId ?? null);
@@ -213,10 +219,23 @@ export default function InviteModal({
     focusTrap(e, dialogRef);
   };
 
-  const toUsers = multiMode ? selected : [recipient!.userId];
+  const toUsers = multiMode ? selected : recipient ? [recipient.userId] : [];
 
   async function handleSend() {
     if (sending || locked) return;
+    if (joining) {
+      setSending(true);
+      setError(null);
+      try {
+        await requestToJoin(fromWork.workId, message.trim() || undefined);
+        setSent(true);
+      } catch (err) {
+        setError((err as ApiError)?.message ?? 'Une erreur est survenue. Veuillez réessayer.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     if (multiMode && selected.length === 0) {
       setError('Sélectionnez au moins une personne.');
       return;
@@ -261,7 +280,7 @@ export default function InviteModal({
 
   // Map recipient id → display name for the multi-mode result list.
   const nameById = new Map(pool.map((p) => [p.userId, p.name]));
-  const sendLabel = toUsers.length >= 2 ? 'Envoyer les invitations' : "Envoyer l'invitation";
+  const sendLabel = joining ? 'Envoyer la demande' : toUsers.length >= 2 ? 'Envoyer les invitations' : "Envoyer l'invitation";
 
   return (
     <div
@@ -373,38 +392,79 @@ export default function InviteModal({
           // Prefilled success state — body replaced by confirmation.
           <div style={{ padding: '28px 18px' }}>
             <p role="status" style={{ fontSize: 15, fontWeight: 700, margin: 0, lineHeight: 1.5 }}>
-              Proposition envoyée à {recipient!.name}.
+              {joining
+                ? `Demande envoyée à l’équipe de « ${fromWork.title} ». La direction du groupe décidera.`
+                : `Proposition envoyée à ${recipient?.name ?? ''}.`}
             </p>
           </div>
         ) : (
           <div style={{ padding: '16px 18px' }}>
             {isFromWork && (
-              // From-work: let the proposer choose the collaboration instead of forcing one path.
-              // Mode B ("Rejoindre ce projet") depends on the CS-10 leader-roles model → disabled.
+              // From-work: let the proposer choose the collaboration instead of forcing one path. Mode B
+              // (« Rejoindre ce projet ») is offered while the project takes requests (CS-2 toggle).
               <>
                 <div style={sectionLabel}>TYPE DE COLLABORATION</div>
                 <div role="radiogroup" aria-label="Type de collaboration" style={{ marginBottom: 14 }}>
-                  <div
-                    role="radio"
-                    aria-checked={false}
-                    aria-disabled="true"
-                    style={{ ...choiceRow, opacity: 0.55, cursor: 'not-allowed' }}
-                  >
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <b style={{ fontSize: 14 }}>Rejoindre ce projet «&nbsp;{fromWork.title}&nbsp;»</b>
-                      <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>Bientôt disponible</div>
-                    </div>
-                  </div>
-                  <div
-                    role="radio"
-                    aria-checked
-                    tabIndex={0}
-                    style={{ ...choiceRow, border: '2px solid var(--accent)', background: 'var(--accent-soft)' }}
-                  >
-                    <b style={{ fontSize: 14 }}>Proposer une autre collaboration</b>
-                  </div>
+                  {(
+                    [
+                      ['join', `Rejoindre ce projet « ${fromWork.title} »`],
+                      ['other', 'Proposer une autre collaboration'],
+                    ] as const
+                  ).map(([key, label]) => {
+                    const disabled = key === 'join' && !fromWork.collabOpen;
+                    const on = mode === key;
+                    const pick = () => {
+                      if (disabled) return;
+                      setMode(key);
+                      setError(null);
+                    };
+                    return (
+                      <div
+                        key={key}
+                        role="radio"
+                        aria-checked={on}
+                        aria-disabled={disabled || undefined}
+                        tabIndex={disabled ? -1 : 0}
+                        onClick={pick}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            pick();
+                          }
+                        }}
+                        style={{
+                          ...choiceRow,
+                          cursor: disabled ? 'not-allowed' : 'pointer',
+                          ...(disabled && { opacity: 0.55 }),
+                          ...(on && { border: '2px solid var(--accent)', background: 'var(--accent-soft)' }),
+                        }}
+                      >
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <b style={{ fontSize: 14 }}>{label}</b>
+                          {disabled && (
+                            <div style={{ fontSize: 12, color: 'var(--ink2)', fontWeight: 700 }}>
+                              Ce projet n&apos;accepte pas de demandes pour le moment.
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
+            )}
+
+            {joining && (
+              // Mode B: the recipient is the work's whole team, not individually selectable (story).
+              <div style={{ marginBottom: 16 }}>
+                <div style={sectionLabel}>ÉQUIPE</div>
+                <div style={{ ...choiceRow, marginBottom: 6 }}>
+                  <b style={{ fontSize: 14 }}>Toute l’équipe de « {fromWork.title} »</b>
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--ink2)', margin: 0, lineHeight: 1.5 }}>
+                  Toute l&apos;équipe est prévenue. La direction du groupe décide : chaque responsable doit accepter.
+                </p>
+              </div>
             )}
 
             {multiMode && (
@@ -505,7 +565,9 @@ export default function InviteModal({
               </>
             )}
 
-            {/* Project picker (CHOISIR UN PROJET). ＋ Créer un nouveau projet omitted — CS-1 seam. */}
+            {/* Project picker (CHOISIR UN PROJET), Mode A only. ＋ Créer un nouveau projet omitted — CS-1 seam. */}
+            {!joining && (
+            <>
             <div style={sectionLabel} id="invite-project-label">
               CHOISIR UN PROJET
             </div>
@@ -587,6 +649,8 @@ export default function InviteModal({
                 })}
               </div>
             )}
+            </>
+            )}
 
             {/* Message (inferred, story-required). */}
             <label htmlFor="invite-message" style={{ ...sectionLabel, display: 'block', marginTop: 4 }}>
@@ -597,7 +661,7 @@ export default function InviteModal({
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               maxLength={INVITATION_MESSAGE_MAX}
-              placeholder={multiMode ? 'Écrivez un mot aux destinataires…' : 'Écrivez un mot à ce créateur…'}
+              placeholder={joining ? 'Présentez-vous à l’équipe…' : multiMode ? 'Écrivez un mot aux destinataires…' : 'Écrivez un mot à cette personne…'}
               rows={3}
               style={{
                 width: '100%',

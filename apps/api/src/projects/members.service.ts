@@ -119,6 +119,25 @@ export function canManageProject(project: ProjectWithGroupRoles, accountId: stri
   return row?.groupRole === 'leader' || row?.groupRole === 'coleader';
 }
 
+/**
+ * The group's write lock, taken FIRST by every transaction that changes who is in a group, what they may do or
+ * what they earn (revoke, leave, role / leadership changes, proposals and their consents, a join request's
+ * answers). Lock order Project → Work → WorkCreator, the order the publish path (CS-11), the rights sync and the
+ * erasure use: the concurrent writers queue here instead of deadlocking on the credit rows. NO KEY UPDATE, not
+ * UPDATE: inserting a child row (a page, a GroupEvent) only takes KEY SHARE on these rows and must not wait.
+ * Transaction-scoped (PgBouncer-safe).
+ */
+export async function lockGroup(tx: Prisma.TransactionClient, projectId: string, workId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Project" WHERE "id" = ${projectId}::uuid FOR NO KEY UPDATE`;
+  await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${workId}::uuid FOR NO KEY UPDATE`;
+}
+
+/** Who decides for the group: the owner and every current leader / co-leader (the « gérer le groupe » set). */
+export function groupDeciders(project: ProjectWithGroupRoles): string[] {
+  const ids = [project.ownerId, ...(project.work?.creators ?? []).map((c) => c.accountId)];
+  return [...new Set(ids)].filter((id) => canManageProject(project, id));
+}
+
 type CreatorRow = {
   id: string;
   accountId: string;
@@ -157,7 +176,8 @@ const GROUP_INCLUDE = {
     },
   },
   invitations: {
-    where: { status: 'pending' as never },
+    // « Invitées »: direct invitations only (a join request has no invitee; the leaders answer it in /invitations).
+    where: { status: 'pending' as never, kind: 'direct' as never },
     orderBy: { createdAt: 'asc' as const },
     include: {
       toUser: { select: { displayName: true, avatar: true, profileSlug: true, profile: { select: { creatorRoles: true } } } },
@@ -196,6 +216,16 @@ export class MembersService {
     const [rows, events] = await Promise.all([this.loadInvitationRows(projectId), this.loadGroupEvents(workId)]);
     const items: GroupActivityItem[] = [];
     for (const r of rows) {
+      if (!r.toUser) {
+        // MC-3 Mode B: a join request, then the leaders' outcome; the person asking is the actor throughout.
+        const creatorRole = joiningCraft(r.fromUser.profile?.creatorRoles);
+        items.push({ kind: 'join_requested', at: r.createdAt.toISOString(), actorName: r.fromUser.displayName, targetName: null, creatorRole });
+        if (r.respondedAt && (r.status === 'accepted' || r.status === 'declined')) {
+          const kind = r.status === 'accepted' ? 'joined' : 'join_declined';
+          items.push({ kind, at: r.respondedAt.toISOString(), actorName: r.fromUser.displayName, targetName: null, creatorRole });
+        }
+        continue;
+      }
       const creatorRole = joiningCraft(r.toUser.profile?.creatorRoles);
       items.push({ kind: 'invited', at: r.createdAt.toISOString(), actorName: r.fromUser.displayName, targetName: r.toUser.displayName, creatorRole });
       if (r.respondedAt && (r.status === 'accepted' || r.status === 'declined')) {
@@ -235,15 +265,15 @@ export class MembersService {
         status: true,
         createdAt: true,
         respondedAt: true,
-        fromUser: { select: { displayName: true } },
+        fromUser: { select: { displayName: true, profile: { select: { creatorRoles: true } } } },
         toUser: { select: { displayName: true, profile: { select: { creatorRoles: true } } } },
       },
     })) as {
       status: string;
       createdAt: Date;
       respondedAt: Date | null;
-      fromUser: { displayName: string };
-      toUser: { displayName: string; profile: { creatorRoles: string[] } | null };
+      fromUser: { displayName: string; profile: { creatorRoles: string[] } | null };
+      toUser: { displayName: string; profile: { creatorRoles: string[] } | null } | null; // null: a join request
     }[];
   }
 
@@ -668,6 +698,7 @@ function toResponse(project: GroupProject, accountId: string, activity: GroupAct
       invitedAt: i.createdAt.toISOString(),
     })),
     activity,
+    proposals: [],
     viewer: {
       memberId: self?.id ?? null,
       groupRole: (self?.groupRole as GroupRole | undefined) ?? null,
