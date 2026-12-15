@@ -421,8 +421,11 @@ export function MessagingProvider({ children }: { children: React.ReactNode }) {
       api
         .getMessages(conversationId)
         .then((page) => {
-          // API is newest-first; the thread renders oldest→newest.
-          setActiveMessages([...page.items].reverse());
+          // API is newest-first; the thread renders oldest→newest. Keep what arrived while the page was in
+          // flight (a send, a realtime message): the page may have been read before them.
+          const fetched = [...page.items].reverse();
+          const ids = new Set(fetched.map((m) => m.id));
+          setActiveMessages((cur) => [...fetched, ...cur.filter((m) => !ids.has(m.id))]);
           setNextCursor(page.nextCursor);
           setMessagesState('ready');
         })

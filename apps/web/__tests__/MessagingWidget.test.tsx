@@ -251,6 +251,26 @@ describe('MessagingWidget — thread + states', () => {
     expect(screen.getByRole('button', { name: 'Réessayer' })).toBeInTheDocument();
   });
 
+  it('keeps a message sent while the thread is still loading (the late first page does not wipe it)', async () => {
+    let firstPage!: (p: MessagesPage) => void;
+    (api.getMessages as ReturnType<typeof vi.fn>).mockReturnValueOnce(new Promise<MessagesPage>((r) => { firstPage = r; }));
+    (api.sendMessage as ReturnType<typeof vi.fn>).mockResolvedValue({
+      id: 'm-new', conversationId: 'd1', senderId: 'me-1', body: 'Tout de suite !', attachments: [],
+      createdAt: '2026-07-09T09:00:00.000Z', readBy: [], editedAt: null, replyTo: null, likeCount: 0, likedByMe: false,
+    });
+    renderWidget();
+    await userEvent.click(await screen.findByRole('button', { name: 'Messages, 1 non lus' }));
+    await userEvent.click(await screen.findByText('Léa B.'));
+
+    await userEvent.type(screen.getByLabelText('Écrire un message'), 'Tout de suite !');
+    await userEvent.click(screen.getByRole('button', { name: 'Envoyer' }));
+    await waitFor(() => expect(api.sendMessage).toHaveBeenCalled());
+
+    // The page was read before the send landed: it does not carry the new message.
+    await act(async () => firstPage(emptyPage));
+    expect(await screen.findByText('Tout de suite !')).toBeInTheDocument();
+  }, 15_000);
+
   it('shows the reconnecting banner when the socket drops', async () => {
     renderWidget();
     await userEvent.click(await screen.findByRole('button', { name: 'Messages, 1 non lus' }));
