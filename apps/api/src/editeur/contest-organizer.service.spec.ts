@@ -82,6 +82,61 @@ describe('ContestOrganizerService', () => {
     expect(prisma.contest.update.mock.calls[0][0].data.publishedAt).toBeInstanceOf(Date);
   });
 
+  describe('AD-9 approval: an editor submits, the staff approve or refuse', () => {
+    it('an editor\'s submission waits for the staff (pending, still 404 to the public), audited', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ rejectionReason: 'Dates à revoir' }));
+      prisma.contest.update.mockResolvedValue(row({ submittedAt: new Date() }));
+      const dto = await svc.submit(actor, 'c1');
+      expect(prisma.contest.update.mock.calls[0][0].data).toEqual({ submittedAt: expect.any(Date), rejectionReason: null });
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ contestId: 'c1', actorId: 'ed1', action: 'submit' });
+      expect(dto.state).toBe('pending');
+      expect(dto.publishedAt).toBeNull();
+    });
+
+    it('refuses to submit twice, a published contest, or an incomplete one', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      await expect(svc.submit(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
+      prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+      await expect(svc.submit(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
+      prisma.contest.findFirst.mockResolvedValue(row({ endsAt: new Date(Date.now() - DAY) }));
+      await expect(svc.submit(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('approving publishes it (guarded on still pending), audits and tells the editor', async () => {
+      const { svc, prisma, queue } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      prisma.contestEntryAudit.create.mockResolvedValue({ id: 'au1' });
+      await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve');
+      expect(prisma.contest.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', publishedAt: null, submittedAt: { not: null } }, data: { publishedAt: expect.any(Date) } });
+      expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'a1', action: 'approve' });
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'ed1', type: 'contest_review', refId: 'c1', message: 'Votre concours « T » est approuvé : il est en ligne.' }), { idempotencyKey: 'contest-review-au1' });
+    });
+
+    it('refusing needs a reason; the contest goes back to draft with it, and the editor is told why', async () => {
+      const { svc, prisma, queue } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      prisma.contestEntryAudit.create.mockResolvedValue({ id: 'au2' });
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', '  ')).rejects.toBeInstanceOf(BadRequestException);
+      await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', ' Les dates se chevauchent. ');
+      expect(prisma.contest.updateMany.mock.calls[0][0].data).toEqual({ submittedAt: null, rejectionReason: 'Les dates se chevauchent.' });
+      expect(prisma.contestEntryAudit.create.mock.calls.at(-1)[0].data).toMatchObject({ action: 'refuse', detail: { reason: 'Les dates se chevauchent.' } });
+      expect(queue.enqueue.mock.calls[0][2].message).toBe("Votre concours « T » n'a pas été approuvé : Les dates se chevauchent.");
+    });
+
+    it('only a pending contest is reviewed; a concurrent decision is a 409', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row());
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 0 });
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
+    });
+  });
+
   it('after publication only the description, rules and a later deadline change', async () => {
     const { svc, prisma } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));

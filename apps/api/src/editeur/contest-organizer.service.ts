@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { Prisma } from '@prisma/client';
 import {
   CONTEST_PAGE_SIZE,
+  CONTEST_REJECTION_MAX,
   hasPlus18Genre,
   isWork18Plus,
   resolveGenre,
@@ -46,7 +47,7 @@ export const bad = (m: string) => new BadRequestException(m);
 export type Row = Prisma.ContestGetPayload<object>;
 
 function stateOf(c: Row): OrganizerContestState {
-  if (!c.publishedAt) return 'draft';
+  if (!c.publishedAt) return c.submittedAt ? 'pending' : 'draft';
   if (c.resultsPublishedAt) return 'results';
   return isOpen(c) ? 'live' : 'closed';
 }
@@ -57,8 +58,14 @@ export const toDto = (c: Row, entryCount: number): OrganizerContestDto => ({
   participation: c.participation as ContestBrief['participation'], maxTeamSize: c.maxTeamSize,
   startAt: c.startAt?.toISOString() ?? null, deadline: c.endsAt!.toISOString(), resultsAt: c.resultsAt?.toISOString() ?? null,
   winnerCount: c.winnerCount, prizes: c.prizes, judgingCriteria: c.judgingCriteria, scoreScale: c.scoreScale, publicVoting: c.publicVoting, publicWeight: c.publicWeight,
-  state: stateOf(c), publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
+  state: stateOf(c), submittedAt: c.submittedAt?.toISOString() ?? null, rejectionReason: c.rejectionReason, publishedAt: c.publishedAt?.toISOString() ?? null, resultsPublishedAt: c.resultsPublishedAt?.toISOString() ?? null, entryCount,
 });
+
+/** What going live needs, on submission, approval or a staff publication alike. */
+function assertPublishable(c: Row) {
+  if (!c.endsAt || c.endsAt <= new Date()) throw bad('La date limite doit être dans le futur.');
+  if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
+}
 
 /** Brief to columns, validated. Enum shapes are checked by the DTO; the cross-field rules live here. */
 function columns(b: ContestBrief, requireFutureDeadline: boolean) {
@@ -154,16 +161,53 @@ export class ContestOrganizerService {
     return toDto(row, (await this.counts([id])).get(id) ?? 0);
   }
 
+  /** A platform contest goes live directly (staff); an editor's is `submit`ted and approved by the staff (AD-9). */
   async publish(a: ContestActor, id: string): Promise<OrganizerContestDto> {
     const c = await this.owned(a, id);
     if (c.publishedAt) throw new ConflictException('Ce concours est déjà publié.');
-    if (!c.endsAt || c.endsAt <= new Date()) throw bad('La date limite doit être dans le futur.');
-    if (!c.prizes.length || !c.contentTypes.length) throw bad('Le concours est incomplet.');
+    assertPublishable(c);
     const row = await this.prisma.$transaction(async (tx) => {
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'publish' } });
       return tx.contest.update({ where: { id }, data: { publishedAt: new Date() } });
     });
     return toDto(row, 0);
+  }
+
+  /** AD-9 « Approuver »: an editor asks the staff to put the contest online. It stays a 404 to the public meanwhile. */
+  async submit(a: ContestActor, id: string): Promise<OrganizerContestDto> {
+    const c = await this.owned(a, id);
+    if (c.publishedAt) throw new ConflictException('Ce concours est déjà publié.');
+    if (c.submittedAt) throw new ConflictException("Ce concours attend déjà l'approbation de l'équipe.");
+    assertPublishable(c);
+    const row = await this.prisma.$transaction(async (tx) => {
+      await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'submit' } });
+      return tx.contest.update({ where: { id }, data: { submittedAt: new Date(), rejectionReason: null } });
+    });
+    return toDto(row, 0);
+  }
+
+  /**
+   * AD-9: the staff's decision on a pending editor contest. Approve = it goes live; refuse = back to draft with the
+   * reason. Guarded on « still pending », so two staff deciding at once make one decision. The editor is told either way.
+   */
+  async review(a: ContestActor, id: string, decision: 'approve' | 'refuse', reason?: string): Promise<void> {
+    const c = await this.owned(a, id);
+    if (c.publishedAt || !c.submittedAt) throw new ConflictException("Ce concours n'attend pas d'approbation.");
+    const motif = reason?.trim() ?? '';
+    if (decision === 'refuse' && (!motif || motif.length > CONTEST_REJECTION_MAX)) throw bad(`Indiquez le motif du refus (${CONTEST_REJECTION_MAX} caractères au plus).`);
+    if (decision === 'approve') assertPublishable(c);
+    const audit = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.contest.updateMany({
+        where: { id, publishedAt: null, submittedAt: { not: null } },
+        data: decision === 'approve' ? { publishedAt: new Date() } : { submittedAt: null, rejectionReason: motif },
+      });
+      if (!count) throw new ConflictException('Ce concours vient de changer, rechargez la page.');
+      return tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: decision, ...(decision === 'refuse' ? { detail: { reason: motif } } : {}) } });
+    });
+    if (c.organizerId) {
+      const message = decision === 'approve' ? `Votre concours « ${c.title} » est approuvé : il est en ligne.` : `Votre concours « ${c.title} » n'a pas été approuvé : ${motif}`;
+      await this.notify(c.organizerId, id, message, `review-${audit.id}`, 'contest_review');
+    }
   }
 
   /** AD-9: freeze entries now (the deadline becomes this instant). The owning editor is told when someone else closed it. */
@@ -516,9 +560,9 @@ export class ContestOrganizerService {
     };
   }
 
-  private async notify(recipientId: string, contestId: string, message: string, key: string) {
+  private async notify(recipientId: string, contestId: string, message: string, key: string, type: 'contest' | 'contest_review' = 'contest') {
     try {
-      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type: 'contest', refId: contestId, message }, { idempotencyKey: `contest-${key}` });
+      await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type, refId: contestId, message }, { idempotencyKey: `contest-${key}` });
     } catch {
       this.logger.warn(`Notification enqueue failed for contest ${contestId}`); // best-effort: the decision is already recorded; no recipient data in the log
     }

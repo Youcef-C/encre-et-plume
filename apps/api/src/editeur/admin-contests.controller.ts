@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
-import type { AdminContestDto, AdminContestsResponse, OrganizerContestDto } from '@encre-et-plume/shared';
+import type { AdminContestCounts, AdminContestDto, AdminContestsResponse, OrganizerContestDto } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -13,9 +13,15 @@ import { ContestBriefDto, ContestStatusDto } from './dto/contest-organizer.dto';
 export class AdminContestsController {
   constructor(private readonly service: ContestJudgingService) {}
 
+  /** `status=pending`: the editors' contests waiting for approval (AD-9 « Approuver »). */
   @Get()
-  list(@Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string): Promise<AdminContestsResponse> {
-    return this.service.adminList(cursor);
+  list(@Query('cursor', new ParseUUIDPipe({ optional: true })) cursor?: string, @Query('status') status?: string): Promise<AdminContestsResponse> {
+    return this.service.adminList(cursor, status);
+  }
+
+  @Get('counts')
+  counts(): Promise<AdminContestCounts> {
+    return this.service.adminCounts();
   }
 
   @Post()
@@ -35,6 +41,6 @@ export class AdminContestsController {
 
   @Patch(':id')
   status(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ContestStatusDto): Promise<AdminContestDto> {
-    return this.service.setStatus(req.accountId, id, dto.status);
+    return this.service.setStatus(req.accountId, id, dto.status, dto.reason);
   }
 }

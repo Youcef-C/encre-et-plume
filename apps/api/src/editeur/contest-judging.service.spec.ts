@@ -107,6 +107,32 @@ describe('ContestJudgingService (AD-9)', () => {
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('t1'));
   });
 
+  it('approve and reject are for an editor\'s contest (a platform one is published directly); reject carries the reason', async () => {
+    const { svc, organizer, prisma } = setup(pub, null);
+    (organizer as Record<string, jest.Mock>).review = jest.fn();
+    jest.spyOn(svc, 'adminGet').mockResolvedValue({} as never);
+    prisma.contest.findUnique.mockResolvedValue({ organizerId: 'ed1' });
+    await svc.setStatus('a1', 'c1', 'approve');
+    await svc.setStatus('a1', 'c1', 'reject', 'Trop proche du prix Tsubaki');
+    expect((organizer as Record<string, jest.Mock>).review.mock.calls).toEqual([
+      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined],
+      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', 'Trop proche du prix Tsubaki'],
+    ]);
+    prisma.contest.findUnique.mockResolvedValue({ organizerId: null });
+    await expect(svc.setStatus('a1', 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
+  });
+
+  it('the staff list filters the contests waiting for approval, and counts them', async () => {
+    const { svc, prisma } = setup(pub, null);
+    prisma.contest.findMany = jest.fn().mockResolvedValue([]);
+    prisma.contest.count = jest.fn().mockResolvedValue(2);
+    prisma.contestEntry.groupBy = jest.fn().mockResolvedValue([]);
+    await svc.adminList(undefined, 'pending');
+    expect(prisma.contest.findMany.mock.calls[0][0].where).toEqual({ publishedAt: null, submittedAt: { not: null } });
+    expect(await svc.adminCounts()).toEqual({ pending: 2 });
+    expect(prisma.contest.count).toHaveBeenCalledWith({ where: { publishedAt: null, submittedAt: { not: null } } });
+  });
+
   it('publish is for platform contests only; an editor contest is published by its organization', async () => {
     const { svc, organizer, prisma } = setup(pub, null);
     prisma.contest.findUnique.mockResolvedValue({ organizerId: 'ed1', organizer: null });

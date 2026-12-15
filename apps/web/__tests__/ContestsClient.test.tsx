@@ -20,7 +20,7 @@ const contest = (over: Partial<OrganizerContestDto> = {}): OrganizerContestDto =
   id: 'c1', title: 'Prix du jeune mangaka', theme: 'Premiers pas', description: null, rules: null, contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot'], genres: [], level: 'ouvert',
   participation: 'solo', maxTeamSize: null, startAt: null, deadline: '2027-03-01T22:59:00.000Z', resultsAt: null, winnerCount: 1,
   prizes: ['1re place : une rencontre'], judgingCriteria: ['Narration'], scoreScale: 10, publicVoting: false, publicWeight: 0,
-  state: 'draft', publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
+  state: 'draft', submittedAt: null, rejectionReason: null, publishedAt: null, resultsPublishedAt: null, entryCount: 0, ...over,
 });
 
 beforeEach(() => vi.clearAllMocks());
@@ -66,12 +66,25 @@ describe('ContestsClient (PE-6)', () => {
 });
 
 describe('ContestDetailClient (PE-6)', () => {
-  it('a draft offers publication and shows the empty entries state', async () => {
+  it('a draft is submitted for the staff\'s approval (AD-9) and shows the empty entries state', async () => {
+    const user = userEvent.setup();
     vi.mocked(api.getMyContest).mockResolvedValue(contest());
+    vi.mocked(api.publishContest).mockResolvedValue(contest({ state: 'pending', submittedAt: '2026-12-15T10:00:00Z' }));
     vi.mocked(api.getOrganizerContestEntries).mockResolvedValue({ items: [], nextCursor: null });
     render(<ContestDetailClient id="c1" />);
-    expect(await screen.findByRole('button', { name: 'Publier le concours' })).toBeInTheDocument();
     expect(await screen.findByText("Aucune participation pour l'instant.")).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: "Soumettre à l'approbation" }));
+    expect(api.publishContest).toHaveBeenCalledWith('c1');
+    expect(await screen.findByText("En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé.")).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: "Soumettre à l'approbation" })).toBeNull();
+  });
+
+  it('a refused contest shows the staff\'s reason on the draft, ready to be submitted again', async () => {
+    vi.mocked(api.getMyContest).mockResolvedValue(contest({ rejectionReason: 'Les dates se chevauchent.' }));
+    vi.mocked(api.getOrganizerContestEntries).mockResolvedValue({ items: [], nextCursor: null });
+    render(<ContestDetailClient id="c1" />);
+    expect(await screen.findByText('Les dates se chevauchent.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: "Soumettre à l'approbation" })).toBeInTheDocument();
   });
 
   it('results publication takes a confirmation and is only offered once the contest is closed', async () => {

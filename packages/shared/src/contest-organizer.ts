@@ -38,12 +38,17 @@ export interface ContestBrief {
 }
 export type ContestBriefRequest = ContestBrief;
 
-export type OrganizerContestState = 'draft' | 'live' | 'closed' | 'results';
+/** `pending`: an editor's contest submitted for the staff's approval (AD-9), still invisible to the public. */
+export type OrganizerContestState = 'draft' | 'pending' | 'live' | 'closed' | 'results';
 
 export interface OrganizerContestDto extends ContestBrief {
   id: string;
   publicWeight: number;
   state: OrganizerContestState;
+  /** AD-9: when the editor submitted it for approval (null for a draft or a platform contest). */
+  submittedAt: string | null;
+  /** AD-9: the staff's reason for the last refusal (shown on the draft until it is submitted again). */
+  rejectionReason: string | null;
   publishedAt: string | null;
   resultsPublishedAt: string | null;
   entryCount: number;
@@ -92,11 +97,21 @@ export interface RankingRequest {
 
 // ── AD-9: contest administration and judging ──
 
-/** The contest's lifecycle moves a staff member can make (`publish` = approve a platform draft). */
-export const CONTEST_STATUS_ACTIONS = ['publish', 'close', 'publish_results'] as const;
+/**
+ * The contest's lifecycle moves a staff member can make: `publish` a platform draft, `approve` or `reject` an
+ * editor's pending contest (AD-9 « Approuver »), `close`, `publish_results`.
+ */
+export const CONTEST_STATUS_ACTIONS = ['publish', 'approve', 'reject', 'close', 'publish_results'] as const;
 export type ContestStatusAction = (typeof CONTEST_STATUS_ACTIONS)[number];
+export const CONTEST_REJECTION_MAX = 500;
 export interface ContestStatusRequest {
   status: ContestStatusAction;
+  /** Required with `reject`: told to the editor and kept on the draft. */
+  reason?: string;
+}
+/** GET /admin/contests/counts: the approval queue's size (the console's « Concours » badge). */
+export interface AdminContestCounts {
+  pending: number;
 }
 
 export interface AdminContestDto extends OrganizerContestDto {

@@ -45,6 +45,7 @@ const AREA_BY_TYPE: Record<NotifType, NotifArea> = {
   donation: 'autres', // MR-3: a one-off donation, informational like a new supporter
   contest_jury: 'autres', // AD-9: appointed to a jury
   article_review: 'autres', // AD-8: approval or refusal of a contest article
+  contest_review: 'autres', // AD-9: approval or refusal of an editor's contest
   sanction: 'autres', // AD-13
   payout: 'autres', // MR-6: a refused bank transfer, about the person's own money
 };

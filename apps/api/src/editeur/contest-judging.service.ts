@@ -1,6 +1,7 @@
 import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   CONTEST_PAGE_SIZE,
+  type AdminContestCounts,
   type AdminContestDto,
   type AdminContestsResponse,
   type ContestBrief,
@@ -13,6 +14,8 @@ import { QueueService } from '../queue/queue.service';
 import { ContestOrganizerService, toDto, type ContestActor } from './contest-organizer.service';
 
 const REVIEWERS_MAX = 100;
+/** AD-9: an editor's contest waiting for the staff's approval. */
+const PENDING = { publishedAt: null, submittedAt: { not: null } };
 /** `judge` any juror; `operate` the owning editor or staff; `manage` appoint jurors (owner, admin, maintainer on platform contests); `staff` staff only. */
 export type JudgingMode = 'judge' | 'operate' | 'manage' | 'staff';
 const isStaff = (role: string) => role === 'admin' || role === 'maintainer';
@@ -55,8 +58,9 @@ export class ContestJudgingService {
 
   // ── staff console ──
 
-  async adminList(cursor?: string): Promise<AdminContestsResponse> {
+  async adminList(cursor?: string, status?: string): Promise<AdminContestsResponse> {
     const rows = await this.prisma.contest.findMany({
+      ...(status === 'pending' ? { where: PENDING } : {}),
       orderBy: { id: 'desc' }, take: CONTEST_PAGE_SIZE + 1, ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       include: { organizer: { select: { displayName: true } } },
     });
@@ -65,6 +69,11 @@ export class ContestJudgingService {
       (await this.prisma.contestEntry.groupBy({ by: ['contestId'], where: { contestId: { in: page.map((c) => c.id) } }, _count: { _all: true } })).map((r) => [r.contestId, r._count._all]),
     );
     return { items: page.map((c) => ({ ...toDto(c, counts.get(c.id) ?? 0), owner: c.organizer?.displayName ?? null })), nextCursor: rows.length > CONTEST_PAGE_SIZE ? page[page.length - 1].id : null };
+  }
+
+  /** The approval queue's size, for the console's « Concours » badge. */
+  async adminCounts(): Promise<AdminContestCounts> {
+    return { pending: await this.prisma.contest.count({ where: PENDING }) };
   }
 
   async adminGet(id: string): Promise<AdminContestDto> {
@@ -84,13 +93,16 @@ export class ContestJudgingService {
     return this.organizer.update({ accountId, organizerId: null }, id, brief);
   }
 
-  async setStatus(accountId: string, id: string, action: ContestStatusAction): Promise<AdminContestDto> {
+  async setStatus(accountId: string, id: string, action: ContestStatusAction, reason?: string): Promise<AdminContestDto> {
     const c = await this.prisma.contest.findUnique({ where: { id }, select: { organizerId: true } });
     if (!c) throw new NotFoundException('Ce concours est introuvable.');
     const actor = { accountId, organizerId: c.organizerId };
     if (action === 'publish') {
-      if (c.organizerId) throw new ConflictException('Un concours éditeur est publié par son organisation.');
+      if (c.organizerId) throw new ConflictException('Un concours éditeur est approuvé, pas publié directement.');
       await this.organizer.publish(actor, id);
+    } else if (action === 'approve' || action === 'reject') {
+      if (!c.organizerId) throw new ConflictException("Un concours de la plateforme se publie sans approbation.");
+      await this.organizer.review(actor, id, action === 'approve' ? 'approve' : 'refuse', reason);
     } else if (action === 'close') await this.organizer.close(actor, id);
     else await this.organizer.publishResults(actor, id);
     return this.adminGet(id);

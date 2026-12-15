@@ -1945,11 +1945,17 @@ export const rankContestEntries = (id: string, b: RankingRequest) =>
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
 
 // AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
-export const getAdminContests = (cursor?: string) => request<AdminContestsResponse>(`/admin/contests${cursor ? `?cursor=${cursor}` : ''}`);
+export const getAdminContests = (cursor?: string, status?: 'pending') => {
+  const p = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(status ? { status } : {}) }).toString();
+  return request<AdminContestsResponse>(`/admin/contests${p ? `?${p}` : ''}`);
+};
+/** AD-9: the approval queue's size (the console's « Concours » badge). */
+export const getAdminContestCounts = () => request<import('@encre-et-plume/shared').AdminContestCounts>('/admin/contests/counts');
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
 export const createAdminContest = (b: ContestBrief) => request<OrganizerContestDto>('/admin/contests', { method: 'POST', body: JSON.stringify(b) });
 export const updateAdminContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/admin/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
-export const setAdminContestStatus = (id: string, status: ContestStatusAction) => request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+export const setAdminContestStatus = (id: string, status: ContestStatusAction, reason?: string) =>
+  request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify(reason === undefined ? { status } : { status, reason }) });
 export const getJudgingEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
   const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
   return request<OrganizerEntriesResponse>(`/contests/${id}/judging/entries${p ? `?${p}` : ''}`);

@@ -9,7 +9,7 @@ vi.mock('next/link', () => ({
 }));
 vi.mock('../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/api')>()),
-  getAdminContests: vi.fn(), getAdminContest: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
+  getAdminContests: vi.fn(), getAdminContest: vi.fn(), getAdminContestCounts: vi.fn(), setAdminContestStatus: vi.fn(), getJudgingContest: vi.fn(), getJudgingEntries: vi.fn(), decideJudgingEntry: vi.fn(),
   getContestRanking: vi.fn(), setContestVoting: vi.fn(), getJudgingSubmissionOptions: vi.fn(), addJudgingEntry: vi.fn(), getContestReviewers: vi.fn(), addContestReviewer: vi.fn(), removeContestReviewer: vi.fn(), searchPeople: vi.fn(), rankJudgingEntries: vi.fn(),
 }));
 
@@ -48,6 +48,36 @@ describe('AD-9 admin console', () => {
     expect(screen.getByText('Plateforme')).toBeInTheDocument();
     expect(screen.getByText('Tsubaki')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '＋ Nouveau concours' })).toBeInTheDocument();
+  });
+
+  it('AD-9: the « En attente » filter lists the contests waiting for approval', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getAdminContests).mockResolvedValue({ items: [contest({ state: 'pending', publishedAt: null, owner: 'Tsubaki' })], nextCursor: null });
+    render(<ContestsClient staff />);
+    expect(await screen.findByText('En attente', { selector: 'span' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'En attente' }));
+    await waitFor(() => expect(api.getAdminContests).toHaveBeenLastCalledWith(undefined, 'pending'));
+    expect(screen.getByRole('button', { name: 'En attente' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('AD-9: a pending editor contest is approved, or refused with a reason', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getAdminContest).mockResolvedValue(contest({ owner: 'Tsubaki', state: 'pending', publishedAt: null, submittedAt: '2026-12-14T09:00:00Z' }));
+    vi.mocked(api.setAdminContestStatus).mockResolvedValue(contest({ owner: 'Tsubaki' }));
+    const { unmount } = render(<ContestDetailClient id="c1" scope="admin" />);
+    expect(await screen.findByText("En attente de l'approbation de l'équipe.")).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Approuver' }));
+    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'approve');
+    unmount();
+
+    vi.mocked(api.setAdminContestStatus).mockClear();
+    render(<ContestDetailClient id="c1" scope="admin" />);
+    await user.click(await screen.findByRole('button', { name: 'Refuser' }));
+    const confirm = screen.getByRole('button', { name: 'Confirmer le refus' });
+    expect(confirm).toBeDisabled();
+    await user.type(screen.getByLabelText('Motif du refus'), 'Dates à revoir');
+    await user.click(confirm);
+    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'reject', 'Dates à revoir');
   });
 
   it('closes a live contest through the status action', async () => {

@@ -35,10 +35,11 @@ export class ContestOrganizerController {
     return this.service.update(this.actor(req), id, dto);
   }
 
+  /** AD-9: an editor's « Publier » submits the contest for the staff's approval (pending until approved). */
   @Post(':id/publish')
   @HttpCode(200)
   publish(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<OrganizerContestDto> {
-    return this.service.publish(this.actor(req), id);
+    return this.service.submit(this.actor(req), id);
   }
 
   @Get(':id/entries')

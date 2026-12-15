@@ -5,6 +5,7 @@ import {
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   CONTEST_PARTICIPATIONS,
+  CONTEST_REJECTION_MAX,
   CONTEST_STATUS_ACTIONS,
   type AddReviewerRequest,
   type ContestStatusRequest,
@@ -62,6 +63,7 @@ export class RankingDto implements RankingRequest {
 // ── AD-9 ──
 export class ContestStatusDto implements ContestStatusRequest {
   @IsIn([...CONTEST_STATUS_ACTIONS]) status!: ContestStatusRequest['status'];
+  @IsOptional() @IsString() @MaxLength(CONTEST_REJECTION_MAX) reason?: string;
 }
 
 export class AddReviewerDto implements AddReviewerRequest {

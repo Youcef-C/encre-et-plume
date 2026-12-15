@@ -24,7 +24,7 @@ async function asEditor(page: Page) {
   );
 }
 
-test('launches a contest as a draft, then publishes it', async ({ page }) => {
+test('launches a contest as a draft, then submits it for the staff\'s approval (AD-9)', async ({ page }) => {
   await asEditor(page);
   let created: Record<string, unknown> | null = null;
   await page.route(`${API}/editeur/contests`, (route) => {
@@ -37,7 +37,7 @@ test('launches a contest as a draft, then publishes it', async ({ page }) => {
   await page.route(`${API}/editeur/contests/${CONTEST.id}`, (route) => route.fulfill({ json: CONTEST }));
   await page.route(`${API}/editeur/contests/${CONTEST.id}/entries**`, (route) => route.fulfill({ json: { items: [], nextCursor: null } }));
   await page.route(`${API}/editeur/contests/${CONTEST.id}/publish`, (route) =>
-    route.fulfill({ json: { ...CONTEST, state: 'live', publishedAt: new Date().toISOString() } }),
+    route.fulfill({ json: { ...CONTEST, state: 'pending', submittedAt: new Date().toISOString() } }),
   );
 
   await page.goto('/espace-editeur/concours');
@@ -52,6 +52,6 @@ test('launches a contest as a draft, then publishes it', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Prix du jeune mangaka' })).toBeVisible();
   expect(created).toMatchObject({ title: 'Prix du jeune mangaka', prizes: ['1re place : une rencontre éditoriale'] });
   await expect(page.getByText("Aucune participation pour l'instant.")).toBeVisible();
-  await page.getByRole('button', { name: 'Publier le concours' }).click();
-  await expect(page.getByText('En cours')).toBeVisible();
+  await page.getByRole('button', { name: "Soumettre à l'approbation" }).click();
+  await expect(page.getByText(/En attente d'approbation/)).toBeVisible();
 });

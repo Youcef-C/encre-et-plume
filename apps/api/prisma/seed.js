@@ -1861,11 +1861,12 @@ async function seedEditorAccounts() {
       if (w) await prisma.editorPick.create({ data: { editorId: tsubaki.id, workId: w.id, order, blurb: `« ${title} » repéré par Maison Tsubaki` } });
     }
   }
-  // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one draft in preparation.
+  // PE-6: Maison Tsubaki organizes the seeded prize (so its entries can be managed) and has one contest in preparation,
+  // submitted yesterday for the staff's approval (AD-9 « En attente »).
   if (tsubaki) {
     const brief = { contentTypes: ['manga', 'illustration'], lengthTypes: ['oneshot', 'court'], genres: ['Seinen'], level: 'ouvert', participation: 'solo', winnerCount: 3, judgingCriteria: ['Narration', 'Dessin', 'Originalité'], scoreScale: 10 };
     await prisma.contest.update({ where: { id: FID['dr2-contest-1'] }, data: { organizerId: tsubaki.id, ...brief } });
-    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
+    const draft = { category: 'CONCOURS', title: 'Prix Tsubaki du premier chapitre', subtitle: 'Concours en préparation', ctaLabel: 'Participer', href: '/concours', theme: 'Premier chapitre', description: 'Un premier chapitre de 20 à 40 planches, au regard de notre ligne seinen.', prizes: ["1re place : un contrat d'édition", '2e place : un accompagnement éditorial'], endsAt: inDays(60), organizerId: tsubaki.id, publishedAt: null, submittedAt: inDays(-1), ...brief, genres: ['Seinen', 'Fantastique'], contentTypes: ['manga'] };
     await prisma.contest.upsert({ where: { id: '00000000-0000-7000-8000-000000000102' }, create: { id: '00000000-0000-7000-8000-000000000102', ...draft }, update: draft });
   }
   // AD-9: a platform contest (no organizer account, drafted by staff), and a jury member appointed to the seeded prize.
