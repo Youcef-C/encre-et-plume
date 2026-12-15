@@ -19,7 +19,7 @@ import type {
   RelayEventItem,
   UpdateGroupMemberRequest,
 } from '@encre-et-plume/shared';
-import { GROUP_ROLE_LABELS } from '@encre-et-plume/shared';
+import { GROUP_ROLE_LABELS, RIGHTS_CLAUSE_LABEL, RIGHTS_OWNERSHIP_LABEL } from '@encre-et-plume/shared';
 import { useSession } from '../../lib/session';
 import { getGroupMembers, getPresence, getRelay, revokeGroupMember, updateGroupMember } from '../../lib/api';
 import Parts from '../Parts';
@@ -97,6 +97,21 @@ function activityText(a: GroupActivityItem): React.ReactNode {
       return `${actor} a supprimé le projet`;
     case 'project_restored':
       return `${actor} a restauré le projet`;
+    case 'rights_changed': {
+      // What moved, before → after, from the GroupEvent (the précisions themselves are not copied there).
+      const ch = a.rightsChange;
+      const lc = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+      const parts = [
+        ch?.ownership && (ch.ownership.from ? `${RIGHTS_OWNERSHIP_LABEL[ch.ownership.from]} → ${RIGHTS_OWNERSHIP_LABEL[ch.ownership.to]}` : RIGHTS_OWNERSHIP_LABEL[ch.ownership.to]),
+        ch?.soleOwnerChanged && 'autre propriétaire unique',
+        ch?.withdrawn.length && `retiré : ${ch.withdrawn.map((c) => lc(RIGHTS_CLAUSE_LABEL[c])).join(', ')}`,
+        ch?.granted.length && `accordé : ${ch.granted.map((c) => lc(RIGHTS_CLAUSE_LABEL[c])).join(', ')}`,
+        ch?.notesChanged && 'précisions modifiées',
+      ].filter((p): p is string => typeof p === 'string');
+      return `${actor} a modifié les droits & licence${a.rightsVersion ? ` (version ${a.rightsVersion})` : ''}${parts.length ? ` : ${parts.join(' ; ')}` : ''}`;
+    }
+    case 'rights_consented':
+      return `${actor} a accepté les droits & licence${a.rightsVersion ? ` (version ${a.rightsVersion})` : ''}`;
     case 'share_changed': {
       const delta = a.share ? ` : ${a.share.from} % → ${a.share.to} %` : '';
       return target ? `${actor} a changé la part de ${target}${delta}` : `${actor} a changé sa part${delta}`;

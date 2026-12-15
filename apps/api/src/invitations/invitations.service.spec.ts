@@ -56,11 +56,13 @@ describe('InvitationsService', () => {
     };
     conversation: { findUnique: jest.Mock };
     conversationParticipant: { createMany: jest.Mock };
+    rightsAgreement: { findFirst: jest.Mock };
     $transaction: jest.Mock;
   };
   let notifications: { create: jest.Mock };
   let connections: { ensureConnected: jest.Mock };
   let blocks: { isBlockedPair: jest.Mock };
+  let queue: { enqueue: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -100,16 +102,19 @@ describe('InvitationsService', () => {
       // R2-1b: the accepter also joins the project's Discussion thread (Conversation.projectId).
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       conversationParticipant: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) }, // CS-11: no agreement by default
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
     connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
     blocks = { isBlockedPair: jest.fn().mockResolvedValue(false) };
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
     service = new InvitationsService(
       prisma as unknown as PrismaService,
       notifications as unknown as NotificationsService,
       connections as unknown as ConnectionsService,
       blocks as unknown as BlocksService,
+      queue as never,
     );
   });
 
@@ -401,6 +406,31 @@ describe('InvitationsService', () => {
         skipDuplicates: true,
       });
       expect(prisma.$transaction).toHaveBeenCalled();
+    });
+
+    it('CS-11: joining a project whose group has a rights agreement asks the newcomer for their consent, linked to it', async () => {
+      prisma.invitation.findUnique.mockResolvedValue(INV({ projectId: 'proj-1' }));
+      prisma.rightsAgreement.findFirst.mockResolvedValue({ id: 'ag-2', work: { title: 'Lames de Brume' } });
+      await service.respond('acc-to', 'inv-1', { status: 'accepted' });
+      expect(prisma.rightsAgreement.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { workId: 'work-1' }, orderBy: { version: 'desc' } }));
+      // Through the fan-out queue, like every other rights request.
+      expect(queue.enqueue).toHaveBeenCalledWith(
+        'notifications-fanout',
+        'rights-consent',
+        {
+          recipientId: 'acc-to',
+          type: 'project_activity',
+          refId: 'ag-2',
+          message: 'Le groupe de « Lames de Brume » a un accord de droits & licence : votre accord est demandé avant la prochaine publication.',
+        },
+        { idempotencyKey: 'rights-join-ag-2-acc-to' },
+      );
+      // A former member coming back is asked too (the reactivation path).
+      queue.enqueue.mockClear();
+      prisma.workCreator.findFirst.mockResolvedValue({ id: 'wc-old', retiredAt: new Date() });
+      prisma.invitation.findUnique.mockResolvedValue(INV({ projectId: 'proj-1' }));
+      await service.respond('acc-to', 'inv-1', { status: 'accepted' });
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'rights-consent', expect.objectContaining({ recipientId: 'acc-to', refId: 'ag-2' }), expect.anything());
     });
 
     it('R2-1b: a project that predates R2-1 has no thread yet — the join still succeeds', async () => {

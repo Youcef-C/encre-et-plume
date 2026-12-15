@@ -19,6 +19,10 @@ import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllow } from '../projects/rights';
+
+/** CS-11: the group did not grant « Participation aux concours » (or not every member accepted the terms yet). */
+export const CONTEST_RIGHTS_REFUSED = "Le groupe de cette œuvre n'a pas encore autorisé la participation aux concours : chaque membre doit l'accepter dans Droits & licence.";
 
 const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
@@ -99,10 +103,14 @@ export class ContestsService {
    * The caller's own published works (active creator) and illustrations: what they may enter. `viewer` is set when
    * someone else looks (staff adding an entry for a creator): 18+ items are then dropped unless that viewer passes the DR-10 gate.
    */
-  async submissionOptions(accountId: string, viewer?: { accountId: string; identityDegraded: boolean }): Promise<ContestSubmissionOptions> {
+  async submissionOptions(
+    accountId: string,
+    viewer?: { accountId: string; identityDegraded: boolean },
+    workWhere: Prisma.WorkWhereInput = {}, // CS-11: the editor space narrows to works not withdrawn from it
+  ): Promise<ContestSubmissionOptions> {
     const [works, illustrations] = await Promise.all([
       this.prisma.work.findMany({
-        where: { ...PUBLIC_CONTENT, creators: { some: { accountId, retiredAt: null } } },
+        where: { ...workWhere, ...PUBLIC_CONTENT, creators: { some: { accountId, retiredAt: null } } },
         orderBy: { id: 'desc' }, take: OPTIONS_LIMIT, select: { id: true, title: true, coverImage: true, audienceRating: true },
       }),
       this.prisma.illustration.findMany({
@@ -141,6 +149,8 @@ export class ContestsService {
           select: { id: true },
         });
     if (!owned) throw new NotFoundException('Cette participation est introuvable.');
+    // CS-11: entering a shared work binds the whole group, never one co-author alone.
+    if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
     let row;
     try {
       row = await this.prisma.contestEntry.create({

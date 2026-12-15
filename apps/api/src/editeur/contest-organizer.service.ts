@@ -24,6 +24,8 @@ import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
+import { rightsAllow } from '../projects/rights';
+import { CONTEST_RIGHTS_REFUSED } from '../contests/contests.service';
 
 /**
  * Who is acting, and whose contests they may touch. An editor organizes their own (`organizerId` = their
@@ -375,6 +377,7 @@ export class ContestOrganizerService {
     if (!target) throw notFound;
     const row = { work: dto.workId ? { audienceRating: (target as { audienceRating: string }).audienceRating } : null, illustration: dto.illustrationId ? { genres: (target as { genres: string[] }).genres } : null };
     if (!(await this.filter18(a, [row], identityDegraded)).length) throw notFound;
+    if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
     try {
       await this.prisma.$transaction(async (tx) => {
         const e = await tx.contestEntry.create({ data: { contestId: id, participantId: creator.id, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null }, select: { id: true } });

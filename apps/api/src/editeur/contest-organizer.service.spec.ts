@@ -25,6 +25,8 @@ function setup() {
     account: { findFirst: jest.fn() },
     work: { findFirst: jest.fn() },
     illustration: { findFirst: jest.fn() },
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'w1', accountId: 'cr1', retiredAt: null }]) }, // CS-11: solo by default
+    rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
   };
   Object.assign(tx, prisma);
@@ -368,6 +370,16 @@ describe('ContestOrganizerService', () => {
       expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'cr1' }), expect.anything());
       prisma.work.findFirst.mockResolvedValue(null);
       await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w2' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('CS-11 addEntry: staff cannot enter a shared work its group did not open to contests', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: null }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.work.findFirst.mockResolvedValue({ audienceRating: 'Tout public' });
+      prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1', accountId: 'cr1', retiredAt: null }, { workId: 'w1', accountId: 'cr2', retiredAt: null }]);
+      await expect(svc.addEntry({ accountId: 'staff1', organizerId: null }, 'c1', { creatorId: 'cr1', workId: 'w1' })).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.contestEntry.create).not.toHaveBeenCalled();
     });
 
     it('addEntry: blocks are checked against the contest organizer too, and a banned creator is refused', async () => {

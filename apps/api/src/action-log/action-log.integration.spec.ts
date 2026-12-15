@@ -39,6 +39,7 @@ afterAll(async () => {
     await prisma.userActionLog.deleteMany({ where: { actorId: { in: people } } });
     await prisma.supportTicket.deleteMany({ where: { email: `st-${tag}@example.test` } }); // its events cascade
     await prisma.contractEvent.deleteMany({ where: { actorId: { in: people } } });
+    await prisma.contractSignature.deleteMany({ where: { accountId: { in: people } } });
     await prisma.contractProposal.deleteMany({ where: { editorId: { in: people } } });
     await prisma.contest.deleteMany({ where: { title: `Concours ${tag}` } });
     await prisma.articleEvent.deleteMany({ where: { articleTitle: `Article ${tag}` } });
@@ -114,6 +115,20 @@ describe('UserActionLog triggers (real Postgres)', () => {
       expect.objectContaining({ targetType: 'account', targetId: ids.editor, metadata: { status: 'approved' } }),
     );
     expect((await logOf(ids.member)).find((r) => r.action === 'group_change')).toEqual(expect.objectContaining({ targetType: 'work', targetId: null, metadata: { kind: 'left' } }));
+  });
+
+  maybe('CS-11: a rights change, a consent and a contract co-signature have their own actions', async () => {
+    await prisma.groupEvent.create({ data: { actorId: ids.member, kind: 'rights_changed', after: { version: 2, ownershipModel: 'equal' } } });
+    await prisma.groupEvent.create({ data: { actorId: ids.member, subjectId: ids.member, kind: 'rights_consented', after: { version: 2 } } });
+    const contract = await prisma.contractProposal.create({ data: { editorId: ids.editor, talentId: ids.member, houseName: 'Éditions du Lotus', scope: 'Tome 2', contractType: 'edition', status: 'signed' } }); // closed: the pair already has an open one above
+    await prisma.contractSignature.create({ data: { contractId: contract.id, accountId: ids.member } });
+    const rows = (await logOf(ids.member)).filter((r) => ['rights_agreement_updated', 'rights_consented', 'contract_signature'].includes(r.action));
+    expect(rows.map((r) => [r.action, r.targetType, r.metadata])).toEqual([
+      ['rights_agreement_updated', 'work', { version: 2 }],
+      ['rights_consented', 'work', { version: 2 }],
+      ['contract_signature', 'contract', null],
+    ]);
+    expect(rows[2]!.targetId).toBe(contract.id);
   });
 
   maybe('a ban hide is not mirrored row by row (the ban row records it); a jury change carries the juror', async () => {

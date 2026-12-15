@@ -2,6 +2,7 @@ import { ConflictException } from '@nestjs/common';
 import { canPublishChapter, chapterPublishBlockers, plancheArt, type PublishBlocker, type PublishChapterRequest } from '@encre-et-plume/shared';
 import type { PrismaService } from '../prisma/prisma.service';
 import { OPEN_CORRECTION_STATUS, tallyAgainstCurrent, type OpenCorrectionRow } from './open-corrections';
+import { rightsStatus } from './rights';
 
 /** What the publish gate reads per board page: stage, files (for `plancheArt`) and the open
  *  corrections on the current version, the same against-current rule the board card counts. */
@@ -20,6 +21,9 @@ type PublishPageRow = {
   assetLinks: { asset: { kind: string | null; type: string; filename: string; mediaId: string } }[];
   corrections: OpenCorrectionRow[];
 };
+
+/** CS-11: the refusal when a rights-holder has not accepted the agreement in force. */
+export const RIGHTS_PENDING_MESSAGE = 'Chaque titulaire des droits doit accepter les droits & licence avant la publication.';
 
 export type PublishOptions = Pick<PublishChapterRequest, 'premium' | 'allowComments' | 'allowOffline' | 'readingVersion' | 'notifyFollowers'>;
 
@@ -49,6 +53,8 @@ export async function commitChapterPublish(
     return { page: p, art, stage: p.stage, openCorrectionCount: tallyAgainstCurrent(p.corrections), hasArt: art !== null };
   });
   const blockers = chapterPublishBlockers({ pages: checked, coverImage: chapter.coverImage, resume: chapter.resume });
+  // CS-11: a shared work publishes only once every current member accepted the rights & licence in force.
+  if ((await rightsStatus(prisma, chapter.workId)).pending.length > 0) blockers.push('droits');
   if (!canPublishChapter(blockers, body.readingVersion, pages.length)) return { blockers };
 
   // The reader keeps the media KEY (private asset → signed at read time by DR-4, public → its URL).
@@ -63,6 +69,12 @@ export async function commitChapterPublish(
     // offline check and our commit; once that delete has committed the row no longer matches.
     const lockedProject = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Project" WHERE "workId" = ${chapter.workId}::uuid AND "deletedAt" IS NULL FOR UPDATE`;
     if (lockedProject.length === 0) throw new ConflictException('Ce projet a été supprimé.');
+    // CS-11: the rights gate, read again INSIDE the transaction. The Work row is share-locked, so a terms change or a
+    // consent (which lock it for update in syncRightsOptOuts) cannot slip between this read and the commit.
+    await tx.$queryRaw`SELECT "id" FROM "Work" WHERE "id" = ${chapter.workId}::uuid FOR SHARE`;
+    if ((await rightsStatus(tx, chapter.workId)).pending.length > 0) {
+      throw new ConflictException({ statusCode: 409, message: RIGHTS_PENDING_MESSAGE, blockers: ['droits'] });
+    }
     await tx.planche.deleteMany({ where: { chapterId } });
     await tx.planche.createMany({
       data: checked.map((c, i) => ({
@@ -83,6 +95,7 @@ export async function commitChapterPublish(
         allowOffline: Boolean(body.allowOffline),
         readingVersion: Boolean(body.readingVersion),
         notifyFollowers: Boolean(body.notifyFollowers),
+        rightsHeldAt: null, // CS-11: a re-publish passed the gate above
         announcedAt: null,
         announceDoneAt: null,
       },

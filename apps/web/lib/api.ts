@@ -100,6 +100,7 @@ export const getMe = (): Promise<AccountSummary> =>
 
 // ─── Age verification & 18+ gating (DR-10) ───────────────────────────────────
 import type { UpdateBirthdateRequest } from '@encre-et-plume/shared';
+import type { RightsLocationResponse, RightsResponse, RightsVersionsResponse, TalentWorksResponse, UpdateRightsRequest } from '@encre-et-plume/shared';
 
 export const updateMyBirthdate = (birthdate: string): Promise<AccountSummary> =>
   request<AccountSummary>('/accounts/me/birthdate', {
@@ -1408,6 +1409,17 @@ import type {
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
 
+// CS-11 « Droits & licence » (Gérer le groupe).
+export const getRights = (slug: string): Promise<RightsResponse> => request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights`);
+export const updateRights = (slug: string, body: UpdateRightsRequest): Promise<RightsResponse> =>
+  request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights`, { method: 'PATCH', body: JSON.stringify(body) });
+export const getRightsLocation = (agreementId: string): Promise<RightsLocationResponse> =>
+  request<RightsLocationResponse>(`/rights/${encodeURIComponent(agreementId)}/location`);
+export const getRightsVersions = (slug: string, before?: number): Promise<RightsVersionsResponse> =>
+  request<RightsVersionsResponse>(`/projects/${encodeURIComponent(slug)}/rights/versions${before ? `?before=${before}` : ''}`);
+export const consentRights = (slug: string, version: number): Promise<RightsResponse> =>
+  request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights/consent`, { method: 'POST', body: JSON.stringify({ version }) });
+
 export const getGroupMembers = (slug: string): Promise<GroupMembersResponse> =>
   request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/members`);
 
@@ -1823,6 +1835,9 @@ export const getEditorContracts = (page = 1): Promise<ContractsResponse> => requ
 export const moveEditorContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
   request<ContractDto>(`/editeur/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
 /** The talent's side: the proposals addressed to the signed-in account. */
+// CS-11: the talent's public works a proposal may bind (verified editors only).
+export const getTalentWorks = (talentId: string): Promise<TalentWorksResponse> =>
+  request<TalentWorksResponse>(`/editeur/talents/${encodeURIComponent(talentId)}/works`);
 export const getMyContracts = (page = 1): Promise<ContractsResponse> => request<ContractsResponse>(`/me/contracts?page=${page}`);
 export const moveMyContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
   request<ContractDto>(`/me/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });

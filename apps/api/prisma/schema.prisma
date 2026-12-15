@@ -173,6 +173,10 @@ model Account {
   contractsProposed          ContractProposal[]          @relation("ContractEditor") // PE-4
   contractsReceived          ContractProposal[]          @relation("ContractTalent") // PE-4
   contractEvents             ContractEvent[]             @relation("ContractEventActor") // PE-4
+  contractSignatures         ContractSignature[]         @relation("ContractSigner") // CS-11
+  rightsAgreementsWritten    RightsAgreement[]           @relation("RightsAuthor") // CS-11
+  rightsAgreementsOwned      RightsAgreement[]           @relation("RightsSoleOwner") // CS-11
+  rightsConsents             RightsConsent[] // CS-11
   supportTickets             SupportTicket[] // F-21: help/contact/bug tickets submitted while signed in
   assignedTickets            SupportTicket[] @relation("TicketAssignee") // AD-14
   supportTicketEvents        SupportTicketEvent[] // AD-14: what this staff member did on tickets
@@ -662,6 +666,10 @@ model Work {
   weeklyLikeDelta    Int            @default(0) // ponytail: rolling-7d delta; DR-9/DR-4 recompute from events
   priorWeekLikeDelta Int            @default(0) // ponytail: prior-period delta for growth %; same note
   featuredRank       Int? // null = not in "À LA UNE"; else carousel order asc
+  // CS-11: licence clauses the group withdrew (RIGHTS_CLAUSES keys), kept in step with RightsAgreement by RightsService.
+  // An opt-out applies as soon as it is written; lifting one waits until every current member accepted. Read through
+  // `rightsAllowWhere` / `rightsAllowSql` (projects/rights.ts), never by hand.
+  rightsOptOuts      String[]       @default([])
   createdAt          DateTime       @default(now())
   chapters           Chapter[]
   contestEntries     ContestEntry[] // PUB-7
@@ -699,6 +707,8 @@ model Work {
   creators       WorkCreator[]
   planches       Planche[]
   groupEvents    GroupEvent[] // CS-16: the group history is keyed on the work, so it outlives a project purge
+  rightsAgreements RightsAgreement[] // CS-11: the group's rights base, keyed on the work like the group history
+  contracts      ContractProposal[] // CS-11: publisher contracts that bind this title
   fundingGoals   FundingGoal[]
   reviews        Review[]
 
@@ -762,6 +772,7 @@ model Chapter {
   endNote         String? // « Mot de fin », shown after the last planche
   announcedAt     DateTime? // CS-9: announce CLAIM time (guarded updateMany); a claim older than 10 min without announceDoneAt is stale and retaken
   announceDoneAt  DateTime? // CS-9: set once the follower fan-out finished
+  rightsHeldAt    DateTime? // CS-11: a due scheduled release held for pending rights consents (group told once); cleared when the agreement completes
   notifyFollowers Boolean           @default(false) // CS-9: « Prévenir les abonnés », kept so the sweep can announce a release whose delayed job was lost
   allowComments   Boolean           @default(true) // 5F options
   allowOffline    Boolean           @default(false)
@@ -1270,6 +1281,7 @@ model Article {
   reviewedById    String?         @db.Uuid // AD-8: the admin who approved or rejected an editor's article
   reviewedBy      Account?        @relation("ArticleReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
   rejectionReason String?
+  authorKind      ArticleAuthorKind @default(staff) // fixed at creation: a later role change never moves an article in or out of the editor lane
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
 
@@ -1281,6 +1293,11 @@ model Article {
   @@index([status, scheduledAt]) // AD-8: the scheduled-publication sweep
 }
 
+enum ArticleAuthorKind {
+  staff
+  editor
+}
+
 // AD-8: append-only history of what staff did to an article (who, when, what). No FK on articleId: the trail
 // outlives a deleted article (the title is snapshotted).
 model ArticleEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)
@@ -1289,7 +1306,7 @@ model ArticleEvent { // AD-10: mirrored into UserActionLog by a trigger (keep it
   articleTitle String
   actorId      String?  @db.Uuid // null = the scheduler
   actor        Account? @relation(fields: [actorId], references: [id], onDelete: SetNull)
-  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete
+  action       String // create | update | submit | publish | schedule | approve | reject | unpublish | delete | unschedule (sweep, unapproved)
   detail       Json?
   createdAt    DateTime @default(now())
 
@@ -2243,10 +2260,76 @@ model ContractProposal {
   updatedAt    DateTime        @updatedAt
   signedAt     DateTime?
   events       ContractEvent[]
+  // CS-11: the title the contract binds (null = the talent personally, e.g. a commande). On a co-authored work
+  // the contract is signed only once EVERY current co-author has signed it (ContractSignature).
+  workId       String?             @db.Uuid
+  work         Work?               @relation(fields: [workId], references: [id])
+  signatures   ContractSignature[]
 
   // + partial unique index (migration SQL): one OPEN (proposed | negotiation) proposal per editor and talent.
   @@index([editorId, createdAt])
   @@index([talentId, createdAt])
+  @@index([workId])
+}
+
+// CS-11: one co-author's in-app signature of a contract on a shared title (who, when). Append-only: the contract
+// moves to `signed` only when every current co-author has a row; a co-author's refusal declines it.
+model ContractSignature {
+  id         String           @id @default(uuid(7)) @db.Uuid
+  contractId String           @db.Uuid
+  contract   ContractProposal @relation(fields: [contractId], references: [id])
+  accountId  String           @db.Uuid
+  account    Account          @relation("ContractSigner", fields: [accountId], references: [id])
+  signedAt   DateTime         @default(now())
+
+  @@unique([contractId, accountId])
+  @@index([accountId])
+}
+
+// ── CS-11: collaboration rights & licensing agreement ──
+// The group's rights base for a work: who owns the IP and what the platform may do with it. Append-only: a change
+// of terms is a NEW version row (never an edit), so every consent stays tied to the exact terms it accepted, and
+// the latest version is the agreement in force. Keyed on the Work (durable through a CS-16 project purge, like
+// GroupEvent). It governs EXPLOITATION only: attribution is the droit de paternité, never part of it.
+model RightsAgreement {
+  id             String          @id @default(uuid(7)) @db.Uuid
+  workId         String          @db.Uuid
+  work           Work            @relation(fields: [workId], references: [id])
+  version        Int
+  ownershipModel RightsOwnership
+  soleOwnerId    String?         @db.Uuid
+  soleOwner      Account?        @relation("RightsSoleOwner", fields: [soleOwnerId], references: [id])
+  clauses        Json // RightsClauses (packages/shared rights.ts); `publication` is always true
+  notes          String? // « Précisions »
+  createdById    String          @db.Uuid
+  createdBy      Account         @relation("RightsAuthor", fields: [createdById], references: [id])
+  createdAt      DateTime        @default(now())
+  consents       RightsConsent[]
+
+  @@unique([workId, version])
+  @@index([soleOwnerId])
+  @@index([createdById])
+}
+
+enum RightsOwnership {
+  equal
+  by_revenue_share
+  sole
+}
+
+// A member's explicit acceptance of ONE version (« J'accepte les termes ci-dessus »). Never updated or deleted: a
+// new version simply has no consents yet, which is what « changing terms resets consents » means.
+model RightsConsent {
+  id               String          @id @default(uuid(7)) @db.Uuid
+  agreementId      String          @db.Uuid
+  agreement        RightsAgreement @relation(fields: [agreementId], references: [id])
+  accountId        String          @db.Uuid
+  account          Account         @relation(fields: [accountId], references: [id])
+  agreementVersion Int
+  acceptedAt       DateTime        @default(now())
+
+  @@unique([agreementId, accountId])
+  @@index([accountId])
 }
 
 model ContractEvent { // AD-10: mirrored into UserActionLog by a trigger (keep its column names)

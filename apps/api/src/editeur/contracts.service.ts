@@ -5,6 +5,7 @@ import {
   CONTRACTS_PAGE_SIZE,
   CONTRACT_TRANSITIONS,
   CONTRACT_TYPE_LABEL,
+  type ContractCosigner,
   type ContractDto,
   type ContractParty,
   type ContractSide,
@@ -18,6 +19,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MessagesService } from '../messaging/messages.service';
 import { TalentsService } from './talents.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllowWhere, rightsStatusMany, summarizeRights, type RightsState } from '../projects/rights';
 
 const PARTY = { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } as const;
 const INCLUDE = {
@@ -25,6 +28,17 @@ const INCLUDE = {
   editor: { select: { ...PARTY, role: true, verified: true } },
   talent: { select: PARTY },
   events: { orderBy: [{ at: 'asc' }, { id: 'asc' }], select: { status: true, at: true, actorId: true } },
+  // CS-11: the bound title and its rights-holders (current AND former co-authors, an erased account excepted), who
+  // must all sign. The group's rights base comes from `rightsStatusMany` for the whole page (no N+1).
+  work: {
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      creators: { where: { account: { deletedAt: null } }, orderBy: { order: 'asc' }, select: { accountId: true, retiredAt: true, account: { select: PARTY } } },
+    },
+  },
+  signatures: { orderBy: [{ signedAt: 'asc' }, { id: 'asc' }], select: { accountId: true, signedAt: true, account: { select: PARTY } } },
 } satisfies Prisma.ContractProposalInclude;
 type Row = Prisma.ContractProposalGetPayload<{ include: typeof INCLUDE }>;
 
@@ -34,7 +48,31 @@ const party = (a: Row['talent']): ContractParty =>
     ? { id: a.id, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }
     : { id: a.id, name: a.displayName, slug: a.profileSlug, avatar: a.avatar };
 
-export function toContractDto(r: Row): ContractDto {
+/** The talent side of a proposal: its addressee, or a rights-holder of the title it binds (a co-author, current or
+ *  former: a credited contribution keeps its rights, CS-11). */
+const talentScope = (accountId: string) => ({ OR: [{ talentId: accountId }, { work: { creators: { some: { accountId } } } }] });
+
+/** CS-11: who must sign a shared title: the talent and every rights-holder (current and former co-authors), an erased
+ *  account excepted; null = the talent signs alone (no title, or a title with one rights-holder). */
+export function requiredSigners(talent: { id: string; deletedAt: Date | null }, holderIds: string[] | null): string[] | null {
+  if (!holderIds) return null;
+  const all = [...new Set([...(talent.deletedAt ? [] : [talent.id]), ...holderIds])];
+  return all.length > 1 ? all : null;
+}
+const signersOf = (r: Row) => requiredSigners(r.talent, r.work ? r.work.creators.map((c) => c.accountId) : null);
+
+function cosignersOf(r: Row): ContractCosigner[] {
+  const at = new Map(r.signatures.map((s) => [s.accountId, s.signedAt.toISOString()]));
+  // Signed: the record is who signed, whoever is in the group today.
+  if (r.status === 'signed') return r.signatures.map((s) => ({ party: party(s.account), signedAt: at.get(s.accountId)! }));
+  const required = signersOf(r);
+  if (!required) return [];
+  const accounts = new Map([[r.talentId, r.talent], ...r.work!.creators.map((c) => [c.accountId, c.account] as const)]);
+  const former = new Set(r.work!.creators.filter((c) => c.retiredAt).map((c) => c.accountId));
+  return required.map((id) => ({ party: party(accounts.get(id)!), signedAt: at.get(id) ?? null, ...(former.has(id) && { former: true }) }));
+}
+
+export function toContractDto(r: Row, rights?: RightsState): ContractDto {
   return {
     id: r.id,
     houseName: r.houseName,
@@ -54,7 +92,12 @@ export function toContractDto(r: Row): ContractDto {
       status: e.status as ContractStatus,
       at: e.at.toISOString(),
       side: e.actorId === r.editorId ? 'editor' : 'talent',
+      actorId: e.actorId,
     })),
+    work: r.work
+      ? { id: r.work.id, title: r.work.title, slug: r.work.slug, rights: summarizeRights(rights) }
+      : null,
+    cosigners: cosignersOf(r),
   };
 }
 
@@ -65,6 +108,7 @@ const percent = (bps: number) => `${(bps / 100).toLocaleString('fr-FR')} %`;
 export function proposalMessage(r: Row): string {
   const lines = [
     `${r.houseName} vous propose un contrat : ${CONTRACT_TYPE_LABEL[r.contractType as ContractType]}.`,
+    r.work ? `Œuvre : ${r.work.title}` : null,
     `Objet : ${r.scope}`,
     r.amountCents ? `Montant garanti : ${euros(r.amountCents)}` : null,
     r.royaltyBps ? `Droits d'auteur : ${percent(r.royaltyBps)}` : null,
@@ -114,6 +158,14 @@ export class ContractsService {
     if (!scope) throw new BadRequestException("Précisez l'objet du contrat.");
     if (!amountCents && !royaltyBps) throw new BadRequestException("Indiquez un montant garanti ou un taux de droits d'auteur.");
     await this.talents.assertEligible(editorId, talentId);
+    // CS-11: the title it binds must be public and the talent's own (a current credit).
+    const work = dto.workId
+      ? await this.prisma.work.findFirst({
+          where: { id: dto.workId, ...PUBLIC_CONTENT, ...rightsAllowWhere('espace_editeurs'), creators: { some: { accountId: talentId, retiredAt: null } } },
+          select: { id: true, title: true, creators: { where: { account: { deletedAt: null } }, select: { accountId: true } } },
+        })
+      : null;
+    if (dto.workId && !work) throw new NotFoundException('Cette œuvre est introuvable.');
 
     // There is no house entity: the name comes from the editor's approved verification (PE-1 / AD-3).
     const [house, me] = await Promise.all([
@@ -132,6 +184,7 @@ export class ContractsService {
         data: {
           editorId, talentId, houseName, scope, contractType: terms.contractType, amountCents, royaltyBps,
           message: terms.message?.trim() || null,
+          ...(work ? { workId: work.id } : {}),
           events: { create: { status: 'proposed', actorId: editorId } },
         },
         include: INCLUDE,
@@ -144,7 +197,15 @@ export class ContractsService {
     await this.notify({
       recipientId: talentId, type: 'contract', refId: row.id, sourceUserId: editorId, message: `${houseName} vous propose un contrat`,
     });
-    return { ...toContractDto(row), conversationId: await this.postToConversation(row) };
+    // CS-11: a shared title is bound only with every co-author's signature: each one is asked, never left out.
+    for (const c of work?.creators ?? []) {
+      if (c.accountId === talentId) continue;
+      await this.notify({
+        recipientId: c.accountId, type: 'contract', refId: row.id, sourceUserId: editorId,
+        message: `${houseName} propose un contrat pour « ${work!.title} » : votre signature est nécessaire`,
+      });
+    }
+    return { ...(await this.dto(row)), conversationId: await this.postToConversation(row) };
   }
 
   /**
@@ -190,7 +251,7 @@ export class ContractsService {
 
   async list(side: ContractSide, accountId: string, rawPage?: unknown): Promise<ContractsResponse> {
     const page = Math.max(1, Math.floor(Number(rawPage)) || 1);
-    const where = side === 'editor' ? { editorId: accountId } : { talentId: accountId };
+    const where = side === 'editor' ? { editorId: accountId } : talentScope(accountId);
     const [rows, total] = await Promise.all([
       this.prisma.contractProposal.findMany({
         where,
@@ -201,12 +262,12 @@ export class ContractsService {
       }),
       this.prisma.contractProposal.count({ where }),
     ]);
-    return { items: rows.map(toContractDto), total, page, pageSize: CONTRACTS_PAGE_SIZE };
+    return { items: await this.dtos(rows), total, page, pageSize: CONTRACTS_PAGE_SIZE };
   }
 
   async transition(id: string, actorId: string, side: ContractSide, to: ContractStatus): Promise<ContractDto> {
     const row = await this.prisma.contractProposal.findFirst({
-      where: side === 'editor' ? { id, editorId: actorId } : { id, talentId: actorId },
+      where: side === 'editor' ? { id, editorId: actorId } : { id, ...talentScope(actorId) },
       include: INCLUDE,
     });
     if (!row) throw new NotFoundException('Proposition introuvable.');
@@ -214,9 +275,14 @@ export class ContractsService {
     const allowed = CONTRACT_TRANSITIONS[from]?.[to];
     if (!allowed) throw new ConflictException("Ce changement de statut n'est pas possible.");
     if (!allowed.includes(side)) throw new ForbiddenException('Seule la personne à qui la proposition est adressée peut la signer.');
+    // CS-11: a co-author signs or refuses for the shared title, but the negotiation stays the addressee's.
+    const coauthor = side === 'talent' && row.talentId !== actorId;
+    if (coauthor && to === 'negotiation') throw new ForbiddenException('Seule la personne à qui la proposition est adressée peut la négocier.');
     if (to === 'signed' && (row.editor.deletedAt || row.editor.role !== 'editor' || !row.editor.verified)) {
       throw new ConflictException("Cette proposition n'est plus valable.");
     }
+    // A contract that binds a title is always signed through `cosign`, which re-reads the signer set under its lock.
+    if (to === 'signed' && row.work) return this.cosign(row, actorId);
 
     const at = new Date();
     const signedAt = to === 'signed' ? at : row.signedAt;
@@ -236,8 +302,66 @@ export class ContractsService {
       type: toEditor ? 'contract_reply' : 'contract',
       refId: id,
       sourceUserId: actorId,
-      message: MOVE_COPY[side][to]!(toEditor ? party(row.talent).name : row.houseName),
+      message: MOVE_COPY[side][to]!(toEditor ? party(coauthor ? row.work!.creators.find((c) => c.accountId === actorId)!.account : row.talent).name : row.houseName),
     });
-    return toContractDto({ ...row, status: to, signedAt, events: [...row.events, { status: to, at, actorId }] });
+    return this.dto({ ...row, status: to, signedAt, events: [...row.events, { status: to, at, actorId }] });
+  }
+
+  /** The DTOs of a page, with each bound title's rights base read in one batch. */
+  private async dtos(rows: Row[]): Promise<ContractDto[]> {
+    const rights = await rightsStatusMany(this.prisma, rows.flatMap((r) => (r.workId ? [r.workId] : [])));
+    return rows.map((r) => toContractDto(r, r.workId ? rights.get(r.workId) : undefined));
+  }
+
+  private async dto(row: Row): Promise<ContractDto> {
+    return (await this.dtos([row]))[0]!;
+  }
+
+  /**
+   * CS-11: one rights-holder's signature of a shared title. Recorded (who, when); the contract moves to `signed` only
+   * when the last required signature lands, in the same transaction. The contract row is locked first, so two
+   * co-authors signing at once never both miss the other's signature, and a contract closed meanwhile takes none. The
+   * signer set is re-read under the lock: an erased account no longer holds it up, and a signature by any remaining
+   * rights-holder completes it once everyone left has signed.
+   */
+  private async cosign(row: Row, actorId: string): Promise<ContractDto> {
+    const at = new Date();
+    const done = await this.prisma.$transaction(async (tx) => {
+      const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT "status" FROM "ContractProposal" WHERE "id" = ${row.id}::uuid FOR UPDATE`;
+      if (locked?.status !== 'negotiation') throw new ConflictException('La proposition vient de changer. Rechargez la page.');
+      const [holders, talent] = await Promise.all([
+        tx.workCreator.findMany({ where: { workId: row.workId!, account: { deletedAt: null } }, select: { accountId: true } }),
+        tx.account.findUnique({ where: { id: row.talentId }, select: { id: true, deletedAt: true } }),
+      ]);
+      const erased = !talent || !!talent.deletedAt;
+      const required = requiredSigners(talent ?? { id: row.talentId, deletedAt: new Date() }, holders.map((h) => h.accountId));
+      // The addressee's account was erased and at most one rights-holder remains: nobody can sign it any more (one
+      // co-author never signs alone for the person it was addressed to). Close it as void, recorded.
+      if (!required && erased) {
+        await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'declined', updatedAt: at } });
+        await tx.contractEvent.create({ data: { contractId: row.id, status: 'declined', actorId, at } });
+        return 'void' as const;
+      }
+      const signers = required ?? [row.talentId]; // one rights-holder: the talent signs alone
+      if (!signers.includes(actorId)) throw new ForbiddenException('Seules les personnes titulaires des droits de cette œuvre peuvent signer.');
+      await tx.contractSignature.createMany({ data: [{ contractId: row.id, accountId: actorId, signedAt: at }], skipDuplicates: true });
+      const signed = new Set((await tx.contractSignature.findMany({ where: { contractId: row.id }, select: { accountId: true } })).map((s) => s.accountId));
+      if (!signers.every((id) => signed.has(id))) return false;
+      await tx.contractProposal.updateMany({ where: { id: row.id, status: 'negotiation' }, data: { status: 'signed', updatedAt: at, signedAt: at } });
+      await tx.contractEvent.create({ data: { contractId: row.id, status: 'signed', actorId, at } });
+      return true;
+    });
+    if (done === 'void') {
+      await this.notify({ recipientId: row.editorId, type: 'contract_reply', refId: row.id, message: `Proposition close : compte supprimé (« ${row.work!.title} »)` });
+      throw new ConflictException('Proposition close : compte supprimé.');
+    }
+    if (done) {
+      await this.notify({
+        recipientId: row.editorId, type: 'contract_reply', refId: row.id, sourceUserId: actorId,
+        message: `Le groupe de « ${row.work!.title} » a signé votre proposition de contrat`,
+      });
+    }
+    const fresh = await this.prisma.contractProposal.findFirst({ where: { id: row.id }, include: INCLUDE });
+    return this.dto(fresh ?? row);
   }
 }

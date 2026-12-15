@@ -5,14 +5,18 @@
 // Espace édition head + card patterns. Talent side (/contrats): « Mes contrats », the proposals addressed
 // to the signed-in account. Each row shows the terms, a text status badge and the append-only history
 // (who, when). The buttons are exactly the moves CONTRACT_TRANSITIONS allows this side; signing and
-// declining are irreversible, so they take a confirmation step.
+// declining are irreversible, so they take a confirmation step. CS-11: a contract that binds a shared title shows
+// the title, its group's rights base and every rights-holder's signature (former co-authors included); a co-author
+// signs or refuses, never negotiates.
 import { useState } from 'react';
 import Link from 'next/link';
 import {
   CONTRACT_STATUS_LABEL,
   CONTRACT_TRANSITIONS,
   CONTRACT_TYPE_LABEL,
+  RIGHTS_OWNERSHIP_LABEL,
   type ContractDto,
+  type ContractEventDto,
   type ContractSide,
   type ContractStatus,
   type ContractsResponse,
@@ -25,6 +29,7 @@ import { formatEuros } from '../../lib/work';
 import StatusBadge from '../candidatures/StatusBadge';
 import { dotAvatar } from '../oeuvre/Sidebar';
 import Parts from '../Parts';
+import { CheckIcon } from '../icons';
 import '../espace-editeur/espace-editeur.css';
 
 type Move = { label: string; cls: string; confirm?: { label: string; cls: string; note?: string } };
@@ -48,14 +53,21 @@ const MOVES: Record<ContractSide, Partial<Record<ContractStatus, Move>>> = {
 const btn = { fontSize: 12, padding: '8px 12px' } as const;
 const date = (iso: string) => new Date(iso).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
-function ContractRow({ c, side, onMoved }: { c: ContractDto; side: ContractSide; onMoved: (c: ContractDto) => void }) {
+function ContractRow({ c, side, viewerId, onMoved }: { c: ContractDto; side: ContractSide; viewerId: string | null; onMoved: (c: ContractDto) => void }) {
   const [confirming, setConfirming] = useState<ContractStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // CS-11: on the talent side the viewer may be a co-author of the bound title rather than the addressee.
+  const coauthor = side === 'talent' && viewerId !== c.talent.id;
+  const signedByMe = c.cosigners.some((x) => x.party.id === viewerId && x.signedAt);
+  // Every rights-holder still required has signed, yet it is open (an erased account left the set): any of them
+  // signs again to complete it, the server re-reads the set under its lock.
+  const allSigned = c.cosigners.length > 0 && c.cosigners.every((x) => x.signedAt);
   const moves = (Object.entries(CONTRACT_TRANSITIONS[c.status]) as [ContractStatus, readonly ContractSide[]][])
-    .filter(([, who]) => who.includes(side))
+    .filter(([to, who]) => who.includes(side) && !(coauthor && to === 'negotiation') && !(signedByMe && to === 'signed' && !allSigned))
     .map(([to]) => [to, MOVES[side][to]!] as const);
-  const who = (s: ContractSide) => (s === 'editor' ? c.houseName : c.talent.name);
+  const who = (h: ContractEventDto) =>
+    h.side === 'editor' ? c.houseName : (c.cosigners.find((x) => x.party.id === h.actorId)?.party.name ?? c.talent.name);
 
   async function move(to: ContractStatus) {
     setBusy(true);
@@ -113,14 +125,47 @@ function ContractRow({ c, side, onMoved }: { c: ContractDto; side: ContractSide;
           ]}
         />
       </div>
+      {c.work && (
+        <div style={{ fontSize: 12, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          <span>
+            Œuvre :{' '}
+            <Link href={`/oeuvre/${c.work.slug}`} style={{ fontWeight: 700, color: 'inherit' }}>
+              {c.work.title}
+            </Link>
+          </span>
+          <span style={{ color: 'var(--muted)' }}>
+            Droits &amp; licence :{' '}
+            {c.work.rights
+              ? `${RIGHTS_OWNERSHIP_LABEL[c.work.rights.ownershipModel]}${c.work.rights.soleOwnerName ? ` (${c.work.rights.soleOwnerName})` : ''}, ${c.work.rights.complete ? 'accord complet' : 'accord en cours'} (version ${c.work.rights.version})`
+              : 'aucun accord enregistré par le groupe'}
+          </span>
+        </div>
+      )}
+      {c.cosigners.length > 0 && (
+        <ul aria-label="Signatures" style={{ listStyle: 'none', margin: 0, padding: 0, fontSize: 12, display: 'flex', flexDirection: 'column', gap: 2 }}>
+          {c.cosigners.map((x) => (
+            <li key={x.party.id} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {x.signedAt && <CheckIcon size={11} aria-hidden="true" />}
+              <span>
+                <b>{x.party.name}</b>
+                {x.former && <span style={{ color: 'var(--muted2)' }}> (a quitté le groupe)</span>}
+                <span style={{ color: x.signedAt ? 'var(--muted)' : 'var(--red-text)' }}> : {x.signedAt ? `signé le ${date(x.signedAt)}` : 'signature en attente'}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       {c.terms.message && <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: 'var(--muted)', whiteSpace: 'pre-line' }}>{c.terms.message}</p>}
       <ol aria-label="Historique" style={{ listStyle: 'none', margin: 0, padding: 0, fontSize: 11, color: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 2 }}>
         {c.history.map((h, i) => (
           <li key={i}>
-            {h.status === 'declined' && h.side === 'editor' ? 'Retirée' : CONTRACT_STATUS_LABEL[h.status]} le {date(h.at)} par {who(h.side)}
+            {h.status === 'declined' && h.side === 'editor' ? 'Retirée' : CONTRACT_STATUS_LABEL[h.status]} le {date(h.at)} par {who(h)}
           </li>
         ))}
       </ol>
+      {signedByMe && c.status === 'negotiation' && !allSigned && (
+        <p style={{ margin: 0, fontSize: 12, fontWeight: 700 }}>Vous avez signé : en attente des autres titulaires des droits.</p>
+      )}
       {moves.length > 0 && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {pending ? (
@@ -246,7 +291,7 @@ export default function ContractsClient({ side }: { side: ContractSide }) {
             <>
               <ul aria-label="Propositions de contrat" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {data.items.map((c) => (
-                  <ContractRow key={c.id} c={c} side={side} onMoved={replace} />
+                  <ContractRow key={c.id} c={c} side={side} viewerId={account?.id ?? null} onMoved={replace} />
                 ))}
               </ul>
               {lastPage > 1 && (

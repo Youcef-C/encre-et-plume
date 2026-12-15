@@ -2,7 +2,8 @@
 
 // CS-24 — deep-link resolver for a correction notification. F-5 notifications carry a bare uuid in
 // `refId`, so the target has to be resolved: GET /corrections/:id/location → the review screen with
-// that correction selected. Anything else (CS-2 stores a PROJECT id in the same column) FAILS CLOSED
+// that correction selected. CS-11: else a rights agreement (GET /rights/:id/location) → the project's
+// « Droits & licence ». Anything else (CS-2 stores a PROJECT id in the same column) FAILS CLOSED
 // to /projets, exactly where those notifications land today.
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -27,7 +28,13 @@ export default function CorrectionResolver({ id }: { id: string }) {
         }
         router.replace(`/projet/${loc.projectSlug}/revision/${loc.pageId}?correction=${encodeURIComponent(id)}`);
       })
-      .catch(() => alive && router.replace('/projets'));
+      .catch(() =>
+        api
+          .getRightsLocation(id)
+          // A member opens the Studio section; a former co-author (no Studio) the standalone page.
+          .then((loc) => alive && router.replace(loc.member ? `/projet/${loc.projectSlug}/groupe#droits` : `/droits/${loc.projectSlug}`))
+          .catch(() => alive && router.replace('/projets')),
+      );
     return () => {
       alive = false;
     };
@@ -39,7 +46,7 @@ export default function CorrectionResolver({ id }: { id: string }) {
       aria-live="polite"
       style={{ maxWidth: 620, margin: '48px auto', padding: '0 20px', fontSize: 14, color: 'var(--ink2)' }}
     >
-      Ouverture de la correction…
+      Ouverture…
     </div>
   );
 }

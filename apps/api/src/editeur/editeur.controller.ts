@@ -7,6 +7,7 @@ import type {
   EditorAccessDto,
   EditorVerificationRequestDto,
   TalentsResponse,
+  TalentWorksResponse,
   TrendsResponse,
   TrendWindow,
 } from '@encre-et-plume/shared';
@@ -19,8 +20,10 @@ import { ShortlistAddDto, TalentsQueryDto } from './dto/talents-query.dto';
 import { TalentsService } from './talents.service';
 import { ContractsService } from './contracts.service';
 import { TrendsService } from './trends.service';
+import { ContestsService } from '../contests/contests.service';
 import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
+import { rightsAllowWhere } from '../projects/rights';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -34,6 +37,7 @@ export class EditeurController {
     private readonly talents: TalentsService,
     private readonly contracts: ContractsService,
     private readonly trends: TrendsService,
+    private readonly contests: ContestsService,
   ) {}
 
   /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */
@@ -86,6 +90,14 @@ export class EditeurController {
   @HttpCode(204)
   async removeShortlist(@Req() req: AuthRequest, @Param('talentId', ParseUUIDPipe) talentId: string): Promise<void> {
     await this.talents.removeFromShortlist(req.accountId, talentId);
+  }
+
+  /** CS-11: the public works of a radar-eligible talent a proposal may bind (18+ dropped for a viewer who fails DR-10). */
+  @Get('talents/:id/works')
+  async talentWorks(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<TalentWorksResponse> {
+    await this.talents.assertEligible(req.accountId, id);
+    const { works } = await this.contests.submissionOptions(id, { accountId: req.accountId, identityDegraded: req.identityDegraded ?? false }, rightsAllowWhere('espace_editeurs'));
+    return { items: works };
   }
 
   /** PE-4: propose a contract to a radar-eligible talent. Class default applies (verified editors only). */

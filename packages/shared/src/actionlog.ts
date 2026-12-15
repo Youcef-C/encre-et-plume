@@ -4,7 +4,8 @@ import type { UserRole } from './auth.js';
 // admin's log, the person as the target). Append-only: no edit or delete endpoint exists.
 // Two writers: the API's ActionLogService.record() (session events, subscription changes; best-effort) and
 // Postgres triggers that mirror every existing audit record in the same transaction (migrations
-// 20261216400000_ad10_user_action_log, 20261219000000_ad10_action_log_late_tables, 20261219100000_ad14_support_ticket_action_log).
+// 20261216400000_ad10_user_action_log, 20261219000000_ad10_action_log_late_tables, 20261219100000_ad14_support_ticket_action_log;
+// CS-11's rights and signatures in 20261219500000_cs11_action_log_rights).
 export const ACTION_TYPES = [
   'signup',
   'login',
@@ -24,6 +25,9 @@ export const ACTION_TYPES = [
   'contest_action', // PE-6/AD-9 ContestEntryAudit
   'group_change', // CS-10/16 GroupEvent
   'contract_status', // PE-4 ContractEvent
+  'contract_signature', // CS-11 ContractSignature (a rights-holder signing a contract on a shared title)
+  'rights_agreement_updated', // CS-11 GroupEvent rights_changed (new terms, a new version)
+  'rights_consented', // CS-11 GroupEvent rights_consented
   'article_action', // AD-8 ArticleEvent
   'support_ticket_action', // AD-14 SupportTicketEvent
   'message_oversight_view', // AD-11 staff read of someone's conversations, recorded by the endpoint (fail-closed)
@@ -52,6 +56,9 @@ export const ACTION_TYPE_LABEL: Record<ActionType, string> = {
   contest_action: 'Décision de concours',
   group_change: 'Changement dans un groupe',
   contract_status: 'Contrat mis à jour',
+  contract_signature: "Signature d'un contrat",
+  rights_agreement_updated: 'Droits & licence modifiés',
+  rights_consented: 'Droits & licence acceptés',
   article_action: "Gestion d'un article",
   support_ticket_action: "Suivi d'un ticket d'assistance",
   message_oversight_view: 'Messages consultés (modération)',

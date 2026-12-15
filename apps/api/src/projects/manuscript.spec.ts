@@ -115,6 +115,8 @@ describe('getWorkspace · novel', () => {
       project: { findUnique: jest.fn().mockResolvedValue(row) },
       asset: { findMany: jest.fn().mockResolvedValue([]) },
       relayEvent: { groupBy: jest.fn().mockResolvedValue([]) },
+      workCreator: { findMany: jest.fn().mockResolvedValue([]) }, // CS-11 rights (solo)
+      rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     };
     const stub = {} as never;
     return { prisma, service: new ProjectsService(prisma as never, stub, stub, stub, stub, stub) };

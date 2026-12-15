@@ -145,6 +145,9 @@ async function main() {
       await prisma.editorPick.deleteMany({ where: { workId: { in: ids } } });
       await prisma.illustrationCollection.deleteMany({ where: { workId: { in: ids } } });
       await prisma.chapter.deleteMany({ where: { workId: { in: ids } } });
+      // CS-11: an e2e project's rights agreement (its consents first; both FK-restrict the delete).
+      await prisma.rightsConsent.deleteMany({ where: { agreement: { workId: { in: ids } } } });
+      await prisma.rightsAgreement.deleteMany({ where: { workId: { in: ids } } });
       await prisma.workCreator.deleteMany({ where: { workId: { in: ids } } });
       const { count } = await prisma.work.deleteMany({ where: { id: { in: ids } } });
       process.stdout.write(`[e2e-teardown] swept ${count} orphan e2e Work row(s)\n`);

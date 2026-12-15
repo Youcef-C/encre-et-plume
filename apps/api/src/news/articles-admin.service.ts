@@ -21,11 +21,11 @@ export interface ArticleActor { id: string; role: 'admin' | 'maintainer' | 'edit
 
 type Row = {
   id: string; title: string; category: string; status: string; authorId: string | null; scheduledAt: Date | null; publishedAt: Date | null; updatedAt: Date; rejectionReason: string | null;
-  author?: { id: string; displayName: string; role?: string } | null; contest?: { id: string; title: string } | null;
+  author?: { id: string; displayName: string } | null; contest?: { id: string; title: string } | null;
 };
 
 const stateOf = (a: Pick<Row, 'status' | 'scheduledAt'>): ArticleAdminStatus => (a.status === 'draft' && a.scheduledAt ? 'scheduled' : (a.status as ArticleAdminStatus));
-const include = { author: { select: { id: true, displayName: true, role: true } }, contest: { select: { id: true, title: true } } } as const;
+const include = { author: { select: { id: true, displayName: true } }, contest: { select: { id: true, title: true } } } as const;
 
 function toItem(a: Row): AdminArticleItem {
   return {
@@ -73,8 +73,8 @@ export class ArticlesAdminService {
     if (urls.some((u) => !base || !(u === base || u.startsWith(`${base}/`)))) throw new BadRequestException('Les images doivent être téléversées depuis la médiathèque du site.');
   }
 
-  /** A verified editor's article is only ever published or scheduled by an admin (the approval, recorded as an `approve` event). */
-  private editorAuthored = (row: { author?: { role?: string } | null }) => row.author?.role === 'editor';
+  /** A verified editor's article is only ever published or scheduled by an admin (the approval, recorded as an `approve` event). Fixed at creation, never re-read from the author's current role. */
+  private editorAuthored = (row: { authorKind: string }) => row.authorKind === 'editor';
 
   private futureDate(iso: string): Date {
     const d = new Date(iso);
@@ -83,10 +83,11 @@ export class ArticlesAdminService {
   }
 
   /** Best-effort, through the fan-out queue: the decision is already committed. */
-  private async tellEditor(row: { id: string; authorId: string | null }, message: string, key: string): Promise<void> {
+  /** Keyed on the decision's audit event: a retried request never notifies twice, two decisions never collide. */
+  private async tellEditor(row: { id: string; authorId: string | null }, message: string, eventId: string): Promise<void> {
     if (!row.authorId) return;
     try {
-      await this.queue.enqueue('notifications-fanout', 'article-review', { recipientId: row.authorId, type: 'article_review', refId: row.id, message }, { idempotencyKey: `article-review-${row.id}-${key}` });
+      await this.queue.enqueue('notifications-fanout', 'article-review', { recipientId: row.authorId, type: 'article_review', refId: row.id, message }, { idempotencyKey: `article-review-${row.id}-${eventId}` });
     } catch {
       this.logger.warn(`Article review notification enqueue failed for article ${row.id}`);
     }
@@ -136,7 +137,7 @@ export class ArticlesAdminService {
         data: {
           title: dto.title.trim(), category: dto.category, body: dto.body, excerpt: articleExcerpt(dto.body), readMinutes: readMinutes(dto.body),
           coverImage: dto.coverImage ?? null, contestId: dto.contestId ?? null, authorId: a.id, scheduledAt,
-          status: this.isStaff(a) ? 'draft' : 'pending_review',
+          status: this.isStaff(a) ? 'draft' : 'pending_review', authorKind: this.isStaff(a) ? 'staff' : 'editor',
         },
       });
       await this.event(tx, created, a.id, 'create');
@@ -184,7 +185,7 @@ export class ArticlesAdminService {
     if (approving && a.role !== 'admin') throw new ForbiddenException("Seule l'administration approuve l'article d'un éditeur.");
     const later = scheduledAt ? this.futureDate(scheduledAt) : null;
     if (later && cur.status !== 'draft') throw new ConflictException('Seul un brouillon peut être programmé.');
-    await this.prisma.$transaction(async (tx) => {
+    const ev = await this.prisma.$transaction(async (tx) => {
       const res = await tx.article.updateMany({
         where: { id, status: cur.status },
         data: later
@@ -192,9 +193,9 @@ export class ArticlesAdminService {
           : { status: 'published', publishedAt: cur.publishedAt ?? new Date(), scheduledAt: null, ...(approving ? { reviewedById: a.id, rejectionReason: null } : {}) },
       });
       if (!res.count) throw new ConflictException("L'article a changé entre-temps, rechargez la page.");
-      await this.event(tx, cur, a.id, approving ? 'approve' : later ? 'schedule' : 'publish', later ? { scheduledAt: later.toISOString() } : undefined);
+      return this.event(tx, cur, a.id, approving ? 'approve' : later ? 'schedule' : 'publish', later ? { scheduledAt: later.toISOString() } : undefined);
     });
-    if (approving) await this.tellEditor(cur, later ? `Votre article « ${cur.title} » a été approuvé, publication le ${later.toLocaleDateString('fr-FR')}.` : `Votre article « ${cur.title} » a été approuvé et publié.`, `approve-${Date.now()}`);
+    if (approving) await this.tellEditor(cur, later ? `Votre article « ${cur.title} » a été approuvé, publication le ${later.toLocaleDateString('fr-FR')}.` : `Votre article « ${cur.title} » a été approuvé et publié.`, ev.id);
     return this.get(a, id);
   }
 
@@ -215,12 +216,12 @@ export class ArticlesAdminService {
     const motif = reason.trim();
     if (!motif || motif.length > ARTICLE_REJECTION_MAX) throw new BadRequestException(`Indiquez un motif (${ARTICLE_REJECTION_MAX} caractères au plus).`);
     const cur = await this.load(a, id);
-    await this.prisma.$transaction(async (tx) => {
+    const ev = await this.prisma.$transaction(async (tx) => {
       const res = await tx.article.updateMany({ where: { id, status: 'pending_review' }, data: { status: 'draft', reviewedById: a.id, rejectionReason: motif } });
       if (!res.count) throw new ConflictException("Cet article n'est pas en attente d'approbation.");
-      await this.event(tx, cur, a.id, 'reject', { reason: motif });
+      return this.event(tx, cur, a.id, 'reject', { reason: motif });
     });
-    await this.tellEditor(cur, `Votre article « ${cur.title} » a été refusé : ${motif}`, `reject-${Date.now()}`);
+    await this.tellEditor(cur, `Votre article « ${cur.title} » a été refusé : ${motif}`, ev.id);
     return this.get(a, id);
   }
 
@@ -235,24 +236,26 @@ export class ArticlesAdminService {
   }
 }
 
-/** The 10-minute sweep: publish every scheduled draft whose date has come. Idempotent (the status guard), one audit row each, actor null = the scheduler. */
+/** The 10-minute sweep: publish every scheduled draft whose date has come. Idempotent (the status guard), one audit row each (publish, or unschedule when an editor article lacks its approval), actor null = the scheduler. */
 export async function publishDueArticles(prisma: PrismaService, limit = 100): Promise<number> {
   const due = await prisma.article.findMany({
     where: { status: 'draft', scheduledAt: { lte: new Date() } }, orderBy: { id: 'asc' }, take: limit,
-    select: { id: true, title: true, scheduledAt: true, author: { select: { role: true } } },
+    select: { id: true, title: true, scheduledAt: true, authorKind: true },
   });
   let n = 0;
   for (const d of due) {
     // An editor's article goes out only on an admin's recorded approval; without one the schedule is dropped, never honoured.
-    const unapproved = d.author?.role === 'editor' && !(await prisma.articleEvent.findFirst({ where: { articleId: d.id, action: 'approve' }, select: { id: true } }));
+    const unapproved = d.authorKind === 'editor' && !(await prisma.articleEvent.findFirst({ where: { articleId: d.id, action: 'approve' }, select: { id: true } }));
     await prisma.$transaction(async (tx) => {
       const res = await tx.article.updateMany({
         where: { id: d.id, status: 'draft', scheduledAt: { not: null } },
         data: unapproved ? { scheduledAt: null } : { status: 'published', publishedAt: d.scheduledAt, scheduledAt: null },
       });
-      if (!res.count || unapproved) return;
-      await tx.articleEvent.create({ data: { articleId: d.id, articleTitle: d.title, actorId: null, action: 'publish', detail: { scheduled: true } } });
-      n++;
+      if (!res.count) return;
+      await tx.articleEvent.create({
+        data: { articleId: d.id, articleTitle: d.title, actorId: null, ...(unapproved ? { action: 'unschedule', detail: { reason: 'not_approved' } } : { action: 'publish', detail: { scheduled: true } }) },
+      });
+      if (!unapproved) n++;
     });
   }
   return n;

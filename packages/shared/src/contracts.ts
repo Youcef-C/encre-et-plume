@@ -1,3 +1,5 @@
+import type { RightsSummary } from './rights.js';
+
 // PE-4: a verified editor proposes a contract to a talent; the talent answers in-app (no e-signature
 // provider). CS-11 builds on these: parties, scope, terms, and an append-only status history.
 export const CONTRACT_STATUSES = ['proposed', 'negotiation', 'signed', 'declined'] as const;
@@ -17,7 +19,8 @@ export const CONTRACT_TYPE_LABEL: Record<ContractType, string> = {
   licence: "Licence d'exploitation",
 };
 
-/** Which party acts: the proposing editor or the talent the proposal is addressed to. */
+/** Which party acts: the proposing editor or the talent the proposal is addressed to (CS-11: or a co-author of the
+ *  title it binds, who acts on the talent's side: sign or decline, never negotiate). */
 export type ContractSide = 'editor' | 'talent';
 
 /**
@@ -55,6 +58,30 @@ export interface ContractTerms {
 export interface CreateContractRequest {
   talentId: string;
   terms: ContractTerms;
+  /** CS-11: the talent's public work the contract binds (null = the talent personally). */
+  workId?: string | null;
+}
+
+/** GET /editeur/talents/:id/works: the talent's public works an editor may tie a proposal to. */
+export interface TalentWorksResponse {
+  items: { id: string; title: string; image: string | null }[];
+}
+
+/** CS-11: the title a contract binds, with its group's rights base (null when the group recorded none). */
+export interface ContractWork {
+  id: string;
+  title: string;
+  slug: string;
+  rights: RightsSummary | null;
+}
+
+/** CS-11: on a co-authored title every rights-holder (current and former co-authors) signs; the contract is signed
+ *  when the last one does. */
+export interface ContractCosigner {
+  party: ContractParty;
+  signedAt: string | null;
+  /** A former co-author: left the group, keeps the credit and the rights (CS-11), so signs too. */
+  former?: boolean;
 }
 
 /** PATCH /editeur/contracts/:id and PATCH /me/contracts/:id body. */
@@ -76,6 +103,8 @@ export interface ContractEventDto {
   status: ContractStatus;
   at: string;
   side: ContractSide;
+  /** CS-11: who moved it (on the talent side, a co-author may sign or refuse). Always sent; optional for old fixtures. */
+  actorId?: string;
 }
 
 export interface ContractDto {
@@ -90,6 +119,10 @@ export interface ContractDto {
   signedAt: string | null;
   /** Oldest first; starts with the proposal itself. */
   history: ContractEventDto[];
+  /** CS-11: null when the contract binds no particular title. */
+  work: ContractWork | null;
+  /** CS-11: empty when the talent signs alone (no title, or a solo title); else every co-author and their signature. */
+  cosigners: ContractCosigner[];
 }
 
 /** POST /editeur/contracts response: the proposal, plus the conversation it was posted in (null when the
