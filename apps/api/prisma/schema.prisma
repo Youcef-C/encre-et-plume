@@ -1897,7 +1897,7 @@ model Subscription {
   tierId           String       @db.Uuid
   tier             SupportTier  @relation("SubscriptionTier", fields: [tierId], references: [id])
   nextTierId       String?      @db.Uuid // MR-4: a downgrade, applied by the next renewal
-  nextTier         SupportTier? @relation("SubscriptionNextTier", fields: [nextTierId], references: [id])
+  nextTier         SupportTier? @relation("SubscriptionNextTier", fields: [nextTierId], references: [id], onDelete: Restrict) // tiers are soft-deleted
   status           String      @default("pending") // pending (checkout open) | active | past_due (renewal failed) | cancelled (MR-4)
   providerRef      String? // the provider's subscription id (MR-4 changes / cancels through it)
   checkoutRef      String?     @unique // the OPEN checkout session; expired and replaced when the row is reused
@@ -1962,9 +1962,9 @@ model Earning {
   earnedAt       DateTime // when the provider took the payment
   providerRef    String        @unique // provider invoice / payment id: one earning per charge
   subscriptionId String?       @db.Uuid
-  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: Restrict) // a ledger row never loses its source
   donationId     String?       @db.Uuid // MR-3
-  donation       Donation?     @relation(fields: [donationId], references: [id])
+  donation       Donation?     @relation(fields: [donationId], references: [id], onDelete: Restrict)
   // MR-5: recorded when earned (a subscription charge; null for a donation): the tier it paid for, and
   // 'first' | 'renewal' | 'upgrade' (an upgrade's proration). CHECK in SQL.
   tierId         String?       @db.Uuid
