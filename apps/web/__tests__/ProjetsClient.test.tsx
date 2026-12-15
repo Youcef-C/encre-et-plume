@@ -359,11 +359,37 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
     await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('momentanément indisponibles');
-    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Réessayer' }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/x'));
     expect(upload.uploadAssetFile).toHaveBeenCalledTimes(1);
     const [first, second] = vi.mocked(api.importProject).mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
     expect(first).toBe(second);
+  });
+
+  it('« Importer »: after a WORKER-side failure, « Réessayer » re-runs that import (same key: the server resumes its job, never a second project)', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
+    (api.importProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j5', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob)
+      .mockImplementationOnce(async (start) => {
+        await start();
+        throw { statusCode: 422, message: 'L’import a échoué. Réessayez dans un instant.', error: 'Failed' };
+      })
+      .mockImplementationOnce(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'carnet' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'Carnet');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('L’import a échoué');
+    await user.click(within(dialog).getByRole('button', { name: 'Réessayer' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/carnet'));
+    const keys = vi.mocked(api.importProject).mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
   });
 
   it('« Importer »: past 200 planches it says so and does not import (nothing silently dropped)', async () => {

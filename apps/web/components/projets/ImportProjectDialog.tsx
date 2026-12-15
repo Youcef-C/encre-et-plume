@@ -4,8 +4,9 @@
 // (the redesign draws the button, not its dialog): drawn like the Studio 5A « Importer des fichiers » panel.
 // The images go straight to storage (F-10 presigned, lib/assetUpload), then POST /projects/import makes the
 // project and chapter 1 and queues the cards (one planche per image in file-name order, each image as the
-// planche's « Encrage »); the dialog waits for that job and opens the Studio. A retry re-sends the same
-// idempotency key (never a second project) and never re-uploads an image that already went up.
+// planche's « Encrage »); the dialog waits for that job and opens the Studio. « Réessayer » re-sends the SAME
+// idempotency key whatever failed (the request, or the worker): the server re-runs that import's failed job on
+// its own project, so a retry never makes a second project; an image that already went up is not re-uploaded.
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PLANCHE_FORMATS, PROJECT_IMPORT_MAX_FILES, isPlancheFormat } from '@encre-et-plume/shared';
@@ -226,7 +227,7 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
               Annuler
             </button>
             <button type="button" onClick={() => void submit()} disabled={!ready} className="ep-btn-primary" style={{ flex: 1, fontSize: 12, padding: 10, minHeight: 44 }}>
-              {busy ? 'Import en cours…' : `Importer ${n || 1} planche${n > 1 ? 's' : ''}`}
+              {busy ? 'Import en cours…' : error ? 'Réessayer' : `Importer ${n || 1} planche${n > 1 ? 's' : ''}`}
             </button>
           </div>
         </div>

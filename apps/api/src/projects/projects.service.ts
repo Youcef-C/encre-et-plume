@@ -35,6 +35,7 @@ import {
   chapterProgressPct,
   normalizeHashtags,
 } from '@encre-et-plume/shared';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { snapshotSplit } from '../payments/ledger';
 // Pure function, dereferenced at call time — members.service imports `isMemberOf` back from here, and
@@ -185,7 +186,13 @@ export class ProjectsService {
    * Project. Side effects (MC-3 invites, MC-4 call, contest link, raw Soutien) run after the tx;
    * a side-effect failure never rolls back the created project.
    */
-  async create(accountId: string, dto: CreateProjectRequest): Promise<CreateProjectResponse> {
+  /** `within` runs the caller's own writes in the SAME transaction (CS-12 « Importer »: chapter 1 and its job), so
+   *  the project exists only if they commit too. */
+  async create(
+    accountId: string,
+    dto: CreateProjectRequest,
+    within?: (tx: Prisma.TransactionClient, created: { projectId: string; workId: string; slug: string }) => Promise<void>,
+  ): Promise<CreateProjectResponse> {
     const title = (dto.title ?? '').trim();
     if (!title) throw new BadRequestException('Un titre est requis');
 
@@ -260,6 +267,7 @@ export class ProjectsService {
       // every member's Messages widget from day one instead of appearing only once somebody opens
       // the Discussion tab (review BLK-3).
       await createProjectConversation(tx as never, { id: project.id, title, ownerId: accountId });
+      if (within) await within(tx, { projectId: (project as { id: string }).id, workId: work.id, slug });
       return { project: project as { id: string }, workId: work.id };
     });
 

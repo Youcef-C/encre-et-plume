@@ -5,41 +5,84 @@ import { ExportRefused } from './project-export';
 const IMG = (id: string, o: Record<string, unknown> = {}) => ({ id, ownerId: 'acc-me', kind: 'asset', status: 'ready', contentType: 'image/png', width: 1400, height: 1900, size: 50, ...o });
 const KEY = '0190a000-0000-7000-8000-00000000c0de';
 const FILES = [{ mediaId: 'm1', filename: 'P01.png' }, { mediaId: 'm2', filename: 'P02-03.png' }];
-const JOB = { id: 'job-1', format: 'import', status: 'pending', url: null, projectSlug: null, error: null, createdAt: '' };
+const ITEM = (o: Record<string, unknown> = {}) => ({ id: 'job-1', format: 'import', status: 'pending', url: null, projectSlug: null, error: null, createdAt: '', ...o });
 
 function setup(media = [IMG('m1'), IMG('m2', { width: 2800, height: 1900 })]) {
+  const tx = {
+    chapter: { create: jest.fn().mockResolvedValue({ id: 'ch-1' }) },
+    projectJob: { create: jest.fn(({ data }) => Promise.resolve({ id: 'job-1', ...data, status: 'pending', createdAt: new Date() })) },
+  };
   const prisma = {
     media: { findMany: jest.fn().mockResolvedValue(media) },
-    projectJob: { findUnique: jest.fn().mockResolvedValue(null) },
+    projectJob: { findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
   };
-  const projects = { create: jest.fn().mockResolvedValue({ id: 'proj-new', slug: 'carnet-de-route', workId: 'w', title: 'Carnet de route' }) };
-  const chapters = { create: jest.fn().mockResolvedValue({ id: 'ch-1' }) };
-  const jobs = { enqueue: jest.fn().mockResolvedValue(JOB), get: jest.fn().mockResolvedValue({ ...JOB, id: 'job-0' }) };
-  const service = new ProjectImportService(prisma as never, projects as never, chapters as never, jobs as never);
-  return { service, prisma, projects, chapters, jobs };
+  // CS-1's create runs the caller's writes inside its own transaction (one commit for all).
+  const projects = {
+    create: jest.fn(async (_a: string, _d: unknown, within?: (t: unknown, p: unknown) => Promise<void>) => {
+      await within?.(tx, { projectId: 'proj-new', workId: 'work-new', slug: 'carnet-de-route' });
+      return { id: 'proj-new', slug: 'carnet-de-route', workId: 'work-new', title: 'Carnet de route' };
+    }),
+  };
+  const jobs = {
+    failSilent: jest.fn().mockResolvedValue(undefined),
+    assertRoom: jest.fn().mockResolvedValue(undefined),
+    dispatch: jest.fn(async (_a: string, row: { id: string }) => ITEM({ id: row.id })),
+    get: jest.fn(async (_a: string, id: string) => ITEM({ id })),
+  };
+  const service = new ProjectImportService(prisma as never, projects as never, jobs as never);
+  return { service, prisma, projects, jobs, tx };
 }
 
 describe('ProjectImportService (CS-12 « Importer », the request path)', () => {
-  it('checks the images, creates the project and chapter 1, and queues the cards as an import job', async () => {
-    const { service, projects, chapters, jobs } = setup();
-    expect(await service.importProject('acc-me', { title: '  Carnet de route ', files: FILES, idempotencyKey: KEY })).toBe(JOB);
-    expect(projects.create).toHaveBeenCalledWith('acc-me', { type: 'manga', title: 'Carnet de route' });
-    expect(chapters.create).toHaveBeenCalledWith('acc-me', 'carnet-de-route', { number: 1, targetPages: 2 });
-    expect(jobs.enqueue).toHaveBeenCalledWith('acc-me', {
-      projectId: 'proj-new',
-      resultProjectId: 'proj-new',
-      chapterId: 'ch-1',
-      format: 'import',
-      input: { files: FILES },
-      idempotencyKey: KEY,
+  it('checks the images, then writes the project, chapter 1 AND the import job in one transaction, then queues it', async () => {
+    const { service, projects, jobs, tx } = setup();
+    expect(await service.importProject('acc-me', { title: '  Carnet de route ', files: FILES, idempotencyKey: KEY })).toMatchObject({ id: 'job-1' });
+    expect(projects.create).toHaveBeenCalledWith('acc-me', { type: 'manga', title: 'Carnet de route' }, expect.any(Function));
+    expect(tx.chapter.create).toHaveBeenCalledWith({ data: { workId: 'work-new', number: 1, title: 'Chapitre 1', targetPages: 2, status: 'draft' }, select: { id: true } });
+    expect(tx.projectJob.create).toHaveBeenCalledWith({
+      data: { projectId: 'proj-new', resultProjectId: 'proj-new', chapterId: 'ch-1', requestedById: 'acc-me', format: 'import', input: { files: FILES }, idempotencyKey: KEY, heartbeatAt: expect.any(Date) },
     });
+    // The queue only after the commit.
+    expect(jobs.dispatch.mock.invocationCallOrder[0]).toBeGreaterThan(projects.create.mock.invocationCallOrder[0]!);
   });
 
-  it('a retried request (same idempotency key) returns its job: never a second project', async () => {
+  it('the cap is checked BEFORE anything is created: a 429 leaves no project', async () => {
+    const { service, projects, jobs } = setup();
+    jobs.assertRoom.mockRejectedValue(Object.assign(new Error('Déjà 3 imports en cours'), { status: 429 }));
+    await expect(service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).rejects.toThrow('Déjà 3 imports');
+    expect(jobs.failSilent).toHaveBeenCalledWith('acc-me');
+    expect(projects.create).not.toHaveBeenCalled();
+  });
+
+  it('a concurrent request with the same key loses the unique race: its transaction rolls back and it returns the twin', async () => {
+    const { service, prisma, tx, jobs } = setup();
+    tx.projectJob.create.mockRejectedValue(Object.assign(new Error('unique'), { code: 'P2002' }));
+    prisma.projectJob.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: 'job-twin', status: 'pending' });
+    expect(await service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).toMatchObject({ id: 'job-twin' });
+    expect(jobs.dispatch).not.toHaveBeenCalled();
+  });
+
+  it('a queue outage (503) keeps the project with its FAILED job; the retry with the same key re-runs that job', async () => {
     const { service, prisma, projects, jobs } = setup();
-    prisma.projectJob.findUnique.mockResolvedValue({ id: 'job-0' });
+    jobs.dispatch.mockRejectedValueOnce(Object.assign(new Error('Les imports sont momentanément indisponibles.'), { status: 503 }));
+    await expect(service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).rejects.toThrow('indisponibles');
+    expect(projects.create).toHaveBeenCalledTimes(1);
+
+    prisma.projectJob.findUnique.mockResolvedValue({ id: 'job-1', status: 'failed' });
+    expect(await service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).toMatchObject({ id: 'job-1' });
+    expect(projects.create).toHaveBeenCalledTimes(1); // never a second project
+    expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({
+      where: { id: 'job-1', requestedById: 'acc-me', status: 'failed' },
+      data: { status: 'pending', error: null, input: { files: FILES }, heartbeatAt: expect.any(Date) },
+    });
+    expect(jobs.dispatch).toHaveBeenLastCalledWith('acc-me', { id: 'job-1' }, 'imports', { retry: true });
+  });
+
+  it('a retried request whose job is pending or ready returns it as it is', async () => {
+    const { service, prisma, projects, jobs } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue({ id: 'job-0', status: 'ready' });
     expect(await service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).toMatchObject({ id: 'job-0' });
-    expect(prisma.projectJob.findUnique).toHaveBeenCalledWith({ where: { requestedById_idempotencyKey: { requestedById: 'acc-me', idempotencyKey: KEY } }, select: { id: true } });
+    expect(prisma.projectJob.findUnique).toHaveBeenCalledWith({ where: { requestedById_idempotencyKey: { requestedById: 'acc-me', idempotencyKey: KEY } }, select: { id: true, status: true } });
     expect(jobs.get).toHaveBeenCalledWith('acc-me', 'job-0');
     expect(projects.create).not.toHaveBeenCalled();
   });

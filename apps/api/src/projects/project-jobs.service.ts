@@ -96,46 +96,56 @@ export class ProjectJobsService {
 
   /**
    * One job in flight per (person, project, chapter, format), held by a partial unique index (the migration): a
-   * concurrent twin gets the job already queued. A per-person cap; then the queue. Jobs pending past STALE_MS
+   * concurrent twin gets the job already queued. A per-person cap; then the queue. Jobs silent past STALE_MS
    * (a killed worker) are failed first, so they hold neither the dedup nor the cap.
    */
-  async enqueue(
-    accountId: string,
-    data: { projectId: string; chapterId: string | null; format: string; resultProjectId?: string; input?: object; idempotencyKey?: string },
-  ): Promise<ProjectJobItem> {
-    const noun = NOUNS[data.format] ?? 'exports';
+  async enqueue(accountId: string, data: { projectId: string; chapterId: string | null; format: string }): Promise<ProjectJobItem> {
     const key = { projectId: data.projectId, chapterId: data.chapterId, format: data.format };
+    await this.failSilent(accountId);
+    const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...key } });
+    const same = await pendingTwin();
+    if (same) return toItem(same, null);
+    await this.assertRoom(accountId, data.format);
+    let row: JobRow;
+    try {
+      row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } });
+    } catch (e) {
+      const twin = (e as { code?: string }).code === 'P2002' ? await pendingTwin() : null;
+      if (twin) return toItem(twin, null);
+      throw e;
+    }
+    return this.dispatch(accountId, row, NOUNS[data.format] ?? 'exports');
+  }
+
+  /** The person's jobs silent past STALE_MS are dead: failed, so they hold neither the dedup nor the cap. */
+  async failSilent(accountId: string): Promise<void> {
     await this.prisma.projectJob.updateMany({
       where: { requestedById: accountId, status: 'pending', ...silentSince(new Date(Date.now() - STALE_MS)) },
       data: { status: 'failed', error: STALE_ERROR },
     });
-    const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...key } });
-    const same = await pendingTwin();
-    if (same) return toItem(same, null);
+  }
+
+  /** 429 past PROJECT_JOBS_IN_FLIGHT_MAX jobs in flight for this person. Checked BEFORE anything is created. */
+  async assertRoom(accountId: string, format: string): Promise<void> {
     const inFlight = await this.prisma.projectJob.count({ where: { requestedById: accountId, status: 'pending' } });
     if (inFlight >= PROJECT_JOBS_IN_FLIGHT_MAX) {
-      throw new HttpException(`Déjà ${PROJECT_JOBS_IN_FLIGHT_MAX} ${noun} en cours : patientez un instant.`, HttpStatus.TOO_MANY_REQUESTS);
+      throw new HttpException(`Déjà ${PROJECT_JOBS_IN_FLIGHT_MAX} ${NOUNS[format] ?? 'exports'} en cours : patientez un instant.`, HttpStatus.TOO_MANY_REQUESTS);
     }
-    let row: JobRow;
+  }
+
+  /**
+   * Hands a committed job row to the queue. A queue outage fails the row (it never stays pending) and answers 503.
+   * `retry`: the row ran before under its own BullMQ id (kept in the failed set), so this run gets a fresh one.
+   */
+  async dispatch(accountId: string, row: { id: string }, noun: string, opts: { retry?: boolean } = {}): Promise<ProjectJobItem> {
     try {
-      row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } as never });
-    } catch (e) {
-      const unique = (e as { code?: string }).code === 'P2002';
-      const twin = !unique
-        ? null
-        : data.idempotencyKey
-          ? await this.prisma.projectJob.findUnique({ where: { requestedById_idempotencyKey: { requestedById: accountId, idempotencyKey: data.idempotencyKey } } })
-          : await pendingTwin();
-      if (twin) return toItem(twin, null);
-      throw e;
-    }
-    try {
-      await this.queue.enqueue<ProjectJobPayload>('project-jobs', 'run', { jobId: row.id }, { idempotencyKey: `project-job-${row.id}` });
+      const jobKey = opts.retry ? `project-job-${row.id}-${Date.now()}` : `project-job-${row.id}`;
+      await this.queue.enqueue<ProjectJobPayload>('project-jobs', 'run', { jobId: row.id }, { idempotencyKey: jobKey });
     } catch {
       await this.prisma.projectJob.update({ where: { id: row.id }, data: { status: 'failed', error: 'Service momentanément indisponible.' } });
       throw new ServiceUnavailableException(`Les ${noun} sont momentanément indisponibles. Réessayez dans un instant.`);
     }
-    return toItem(row, null);
+    return 'format' in row ? toItem(row as JobRow, null) : this.get(accountId, row.id);
   }
 
   /** A project the caller is a member of; anything else is the same 404 (no existence leak). */

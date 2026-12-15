@@ -151,6 +151,25 @@ describe('ProjectJobsService.requestDuplicate (CS-12 « Dupliquer »: a solo dra
   });
 });
 
+describe('ProjectJobsService.dispatch', () => {
+  it('a re-run gets a fresh queue id (the failed run keeps its own in BullMQ, re-adding it would be a no-op)', async () => {
+    const { service, queue, prisma } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue({ ...ROW({ format: 'import' }), project: PROJECT({ ownerId: 'acc-me' }), resultProject: null });
+    await service.dispatch('acc-me', { id: JOB }, 'imports', { retry: true });
+    const id = queue.enqueue.mock.calls[0][3].idempotencyKey as string;
+    expect(id).toMatch(new RegExp(`^project-job-${JOB}-\\d+$`));
+  });
+
+  it('a queue outage fails the committed row and answers 503 in the job\'s words', async () => {
+    const { service, queue, prisma } = setup();
+    queue.enqueue.mockRejectedValue(new Error('redis down'));
+    const err = await service.dispatch('acc-me', { id: JOB }, 'imports').catch((e: unknown) => e);
+    expect((err as HttpException).getStatus()).toBe(503);
+    expect((err as Error).message).toContain('Les imports sont momentanément indisponibles');
+    expect(prisma.projectJob.update).toHaveBeenCalledWith({ where: { id: JOB }, data: { status: 'failed', error: expect.any(String) } });
+  });
+});
+
 describe('wording follows the job', () => {
   it('a duplicate past the cap speaks of duplications, not exports', async () => {
     const { service, prisma } = setup();
