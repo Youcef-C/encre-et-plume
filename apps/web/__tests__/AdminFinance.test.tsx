@@ -15,7 +15,9 @@ import DisputesView from '../components/admin/finance/DisputesView';
 import PayoutsView from '../components/admin/finance/PayoutsView';
 import UserFinanceView from '../components/admin/finance/UserFinanceView';
 import FinanceNav from '../components/admin/finance/FinanceNav';
-import { parseEuros } from '../components/admin/finance/shared';
+import { newIdempotencyKey, parseEuros } from '../components/admin/finance/shared';
+import { SessionContext } from '../lib/session';
+import { FINANCE_SELF_ACTION_MESSAGE, type AccountSummary } from '@encre-et-plume/shared';
 import { ADMIN_SECTIONS } from '../components/admin/sections';
 
 const api = vi.hoisted(() => ({
@@ -37,6 +39,7 @@ const api = vi.hoisted(() => ({
   adjustBalance: vi.fn(),
   cancelSubscriptionAsAdmin: vi.fn(),
   getActionLogPeople: vi.fn(),
+  getPayoutProjection: vi.fn(),
 }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
@@ -107,6 +110,18 @@ describe('AD-12 « Finances » section', () => {
     expect(screen.getByRole('link', { name: 'Transactions' })).toHaveAttribute('aria-current', 'page');
   });
 
+  it('fix round 1: the idempotency key falls back to a getRandomValues v4 UUID where randomUUID is missing (no secure context)', () => {
+    const real = crypto.randomUUID;
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const a = newIdempotencyKey();
+      expect(a).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+      expect(newIdempotencyKey()).not.toBe(a);
+    } finally {
+      Object.defineProperty(crypto, 'randomUUID', { value: real, configurable: true });
+    }
+  });
+
   it('parses euros as typed in French, cents and sign included', () => {
     expect(parseEuros('12,5')).toBe(1250);
     expect(parseEuros('12,50 €')).toBe(1250);
@@ -134,6 +149,15 @@ describe('AD-12 Transactions', () => {
     expect(drift).toHaveTextContent('Remboursement sans trace dans le registre');
     expect(drift).toHaveTextContent('re_1, re_2');
     expect(drift).not.toHaveTextContent('Paiement encaissé sans revenu');
+  });
+
+  it('fix round 1: the list opens on the last 90 days (the start date is shown and can be moved)', async () => {
+    render(<TransactionsView />);
+    await screen.findByRole('table', { name: 'Transactions' });
+    const from = screen.getByLabelText('Du') as HTMLInputElement;
+    const expected = new Date(Date.now() - 90 * 86_400_000).toISOString().slice(0, 10);
+    expect(from.value).toBe(expected);
+    expect(api.getFinanceTransactions).toHaveBeenLastCalledWith(expect.objectContaining({ from: expect.any(String) }));
   });
 
   it('filters auto-apply (type), and the person filter comes from the URL', async () => {
@@ -242,7 +266,7 @@ describe('AD-12 Litiges', () => {
     id: `d-${status}`, pspDisputeId: `dp_${status}`, status, amountCents: 3000, reason: 'fraudulent', dueBy: '2026-12-24T00:00:00.000Z',
     resolvedAt: status === 'lost' ? '2026-12-14T00:00:00.000Z' : null, createdAt: '2026-12-08T00:00:00.000Z',
     payment: { id: 'pay-2', description: 'Don : Lames de Brume', amountCents: 3000, payer: { id: 'u-lea', displayName: 'Léa Bernard' } },
-    heldCents: 3000, timeline: [{ at: '2026-12-08T00:00:00.000Z', kind: 'dispute_opened', amountCents: 3000, note: 'fraudulent', actor: null }],
+    heldCents: 3000, evidenceSubmittedAt: null, timeline: [{ at: '2026-12-08T00:00:00.000Z', kind: 'dispute_opened', amountCents: 3000, note: 'fraudulent', actor: null }],
   });
 
   it('statuses as text, the due date, the clawback of a lost one; « Preuves envoyées » takes a note', async () => {
@@ -259,7 +283,16 @@ describe('AD-12 Litiges', () => {
     const dialog = screen.getByRole('dialog', { name: 'Preuves envoyées' });
     await userEvent.type(within(dialog).getByLabelText('Note'), 'Preuves déposées le 15 décembre');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Confirmer' }));
-    await waitFor(() => expect(api.updateFinanceDispute).toHaveBeenCalledWith('d-evidence_required', { note: 'Preuves déposées le 15 décembre', status: 'received', idempotencyKey: expect.stringMatching(UUID) }));
+    await waitFor(() => expect(api.updateFinanceDispute).toHaveBeenCalledWith('d-evidence_required', { note: 'Preuves déposées le 15 décembre', evidenceSubmitted: true, idempotencyKey: expect.stringMatching(UUID) }));
+  });
+
+  it('fix round 1: « Preuves envoyées » is the staff\'s own mark: shown beside the provider\'s status, the button gone', async () => {
+    api.getFinanceDisputes.mockResolvedValue({ items: [{ ...dispute('evidence_required'), evidenceSubmittedAt: '2026-12-15T09:00:00.000Z' }], page: 1, pageSize: 20, total: 1 });
+    render(<DisputesView />);
+    const row = within(await screen.findByRole('table', { name: 'Litiges' })).getAllByRole('row')[1];
+    expect(row).toHaveTextContent('Preuves requises');
+    expect(row).toHaveTextContent(/Preuves envoyées le/);
+    expect(within(row).queryByRole('button', { name: 'Preuves envoyées' })).not.toBeInTheDocument();
   });
 
   it('empty: « Aucun litige en cours. »', async () => {
@@ -287,6 +320,36 @@ describe('AD-12 Versements', () => {
     await waitFor(() => expect(api.freezePayouts).toHaveBeenCalledWith('u-cam', { reason: 'Vérification de compte', idempotencyKey: expect.stringMatching(UUID) }));
     expect(api.getFinanceTransactions).toHaveBeenCalledWith(expect.objectContaining({ type: 'payout' }));
   });
+
+  it('fix round 1: the next run\'s projection; a freeze names the payout it parked', async () => {
+    api.getPayoutFreezes.mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 });
+    api.getFinanceTransactions.mockResolvedValue({ ...TX, items: [{ ...TX.items[2], to: CAMILLE }] });
+    api.getPayoutProjection.mockResolvedValue({ runDate: '2027-01-01T00:00:00.000Z', payouts: 12, grossCents: 150_000, adjustmentCents: 640, netCents: 136_240, frozen: 1, inFlight: 2, belowMinimum: 5 });
+    api.freezePayouts.mockResolvedValue({ ...RESULT, action: 'payout_frozen', heldPayouts: [{ id: 'po-1', netCents: 9120 }] });
+    render(<PayoutsView />);
+    const projection = await screen.findByRole('region', { name: 'Prochain versement automatique' });
+    expect(projection).toHaveTextContent('12 versements');
+    expect(projection).toHaveTextContent(/1\s362,40\s€/);
+    expect(projection).toHaveTextContent('1 gelé');
+    await userEvent.click(await screen.findByRole('button', { name: 'Geler les versements de Camille Roux' }));
+    const dialog = screen.getByRole('dialog', { name: 'Geler les versements' });
+    await userEvent.type(within(dialog).getByLabelText('Motif'), 'Contrôle');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Geler les versements' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Versement en cours suspendu : 91,20 €.');
+  });
+
+  it('fix round 1: one\'s own payout row offers no freeze (another admin must act)', async () => {
+    api.getPayoutFreezes.mockResolvedValue({ items: [], page: 1, pageSize: 20, total: 0 });
+    api.getPayoutProjection.mockResolvedValue({ runDate: '2027-01-01T00:00:00.000Z', payouts: 0, grossCents: 0, adjustmentCents: 0, netCents: 0, frozen: 0, inFlight: 0, belowMinimum: 0 });
+    api.getFinanceTransactions.mockResolvedValue({ ...TX, items: [{ ...TX.items[2], to: CAMILLE }] });
+    render(
+      <SessionContext.Provider value={{ account: { id: 'u-cam', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <PayoutsView />
+      </SessionContext.Provider>,
+    );
+    await screen.findByRole('table', { name: 'Versements aux artistes' });
+    expect(screen.queryByRole('button', { name: 'Geler les versements de Camille Roux' })).not.toBeInTheDocument();
+  });
 });
 
 describe('AD-12 Par personne', () => {
@@ -295,7 +358,7 @@ describe('AD-12 Par personne', () => {
     payments: { count: 2, totalCents: 1500, refundedCents: 0 },
     donations: { count: 1, totalCents: 1000 },
     subscriptions: [{ id: 'sub-1', status: 'active', tierName: 'Mécène', priceCents: 500, recipient: 'Neon Sutra', currentPeriodEnd: '2027-01-10T00:00:00.000Z', cancelledAt: null }],
-    balance: { availableCents: 4200, pendingCents: 800, currency: 'eur', nextScheduledDate: '2027-01-01T00:00:00.000Z', since: null, breakdown: { grossCents: 4200, commissionCents: 336, vatCents: 67, netCents: 3797 }, minimumCents: 1000, blocked: 'frozen' },
+    balance: { availableCents: 4200, pendingCents: 800, currency: 'eur', nextScheduledDate: '2027-01-01T00:00:00.000Z', since: null, breakdown: { grossCents: 4200, commissionCents: 336, vatCents: 67, adjustmentCents: 0, netCents: 3797 }, minimumCents: 1000, blocked: 'frozen' },
     payouts: [],
     method: { ibanMasked: '····4471', verified: true },
     freeze: { creator: { id: 'u-cam', displayName: 'Camille Roux' }, reason: 'Soupçon de fraude', frozenBy: 'Sam Roche', frozenAt: '2026-12-14T10:00:00.000Z' },
@@ -316,7 +379,9 @@ describe('AD-12 Par personne', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Ajuster le solde' }));
     let dialog = screen.getByRole('dialog', { name: 'Ajuster le solde' });
+    expect(dialog).toHaveTextContent("versé tel quel, sans commission ni TVA");
     await userEvent.type(within(dialog).getByLabelText(/Montant en euros/), '-12,50');
+    expect(dialog).toHaveTextContent('Nouveau solde disponible : 29,50 €'); // 42,00 − 12,50
     await userEvent.type(within(dialog).getByLabelText('Motif'), 'Trop-perçu de novembre');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Ajuster le solde' }));
     await waitFor(() => expect(api.adjustBalance).toHaveBeenCalledWith('u-cam', { amountCents: -1250, reason: 'Trop-perçu de novembre', idempotencyKey: expect.stringMatching(UUID) }));
@@ -327,6 +392,20 @@ describe('AD-12 Par personne', () => {
     await userEvent.type(within(dialog).getByLabelText('Motif'), "Perte d'accès au compte");
     await userEvent.click(within(dialog).getByRole('button', { name: 'Résilier' }));
     await waitFor(() => expect(api.cancelSubscriptionAsAdmin).toHaveBeenCalledWith('sub-1', { reason: "Perte d'accès au compte", idempotencyKey: expect.stringMatching(UUID) }));
+  });
+
+  it('fix round 1: on one\'s own summary no money action is offered (another admin must act)', async () => {
+    api.getFinanceUserSummary.mockResolvedValue(SUMMARY);
+    render(
+      <SessionContext.Provider value={{ account: { id: 'u-cam', role: 'admin' } as AccountSummary, loading: false, refresh: vi.fn(), logout: vi.fn() }}>
+        <UserFinanceView id="u-cam" />
+      </SessionContext.Provider>,
+    );
+    expect(await screen.findByText(/IBAN ····4471/)).toBeInTheDocument();
+    for (const name of ['Réactiver', 'Geler les versements', 'Ajuster le solde', "Résilier l'abonnement à Neon Sutra"]) {
+      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByText(FINANCE_SELF_ACTION_MESSAGE)).toBeInTheDocument();
   });
 
   it('an unknown person: « Compte introuvable. »', async () => {

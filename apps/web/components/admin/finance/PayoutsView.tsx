@@ -7,8 +7,9 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import type { FinanceTransaction, FinanceTxStatus } from '@encre-et-plume/shared';
-import { freezePayouts, getFinanceTransactions, getPayoutFreezes, unfreezePayouts } from '../../../lib/api';
+import { freezePayouts, getFinanceTransactions, getPayoutFreezes, getPayoutProjection, unfreezePayouts } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
+import { useSession } from '../../../lib/session';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
@@ -40,9 +41,11 @@ export function FreezeDialog({ creator, unfreeze, onClose, onDone }: { creator: 
       confirmLabel={unfreeze ? 'Réactiver' : 'Geler les versements'}
       intent={unfreeze ? 'success' : 'danger'}
       onConfirm={async (i) => {
-        await (unfreeze ? unfreezePayouts : freezePayouts)(creator.id, { reason: i.reason, idempotencyKey: i.idempotencyKey });
+        const res = await (unfreeze ? unfreezePayouts : freezePayouts)(creator.id, { reason: i.reason, idempotencyKey: i.idempotencyKey });
         financeChanged();
-        onDone(unfreeze ? `Versements de ${creator.name} réactivés.` : `Versements de ${creator.name} gelés.`);
+        // A payout in flight is parked, never transferred while frozen; the reconciliation says if the provider had it already.
+        const held = res.heldPayouts?.length ? ` Versement en cours suspendu : ${res.heldPayouts.map((p) => euros(p.netCents)).join(', ')}.` : '';
+        onDone(unfreeze ? `Versements de ${creator.name} réactivés.` : `Versements de ${creator.name} gelés.${held}`);
       }}
       onClose={onClose}
     />
@@ -56,15 +59,41 @@ export default function PayoutsView() {
   const [acting, setActing] = useState<{ creator: Creator; unfreeze: boolean } | null>(null);
   const [open, setOpen] = useState<FinanceTransaction | null>(null);
   const { toast, say } = useToast();
+  const me = useSession().account?.id;
+  const projection = useFetchState(getPayoutProjection, []);
   const freezes = useFetchState(() => getPayoutFreezes(freezePage), [freezePage]);
   const payouts = useFetchState(() => getFinanceTransactions({ type: 'payout', status: status || undefined, page }), [status, page]);
   const reload = () => {
     freezes.retry();
     payouts.retry();
+    projection.retry();
   };
+  const p = projection.data;
 
   return (
     <div>
+      {p && (
+        <section role="region" aria-label="Prochain versement automatique" className="ep-card" style={{ padding: '12px 16px', marginBottom: 4 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '.03em' }}>Prochain versement automatique, le {fmtDay(p.runDate)}</div>
+          <p style={{ margin: '4px 0 0' }}>
+            <Parts
+              peers
+              items={[
+                <>
+                  <b>{p.payouts}</b> versement{p.payouts > 1 ? 's' : ''}
+                </>,
+                <>
+                  <b>{euros(p.netCents)}</b> nets
+                </>,
+                p.adjustmentCents ? <>dont <b>{euros(p.adjustmentCents)}</b> d&apos;ajustements</> : null,
+              ]}
+            />
+          </p>
+          <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted)' }}>
+            <Parts items={[`${p.frozen} gelé${p.frozen > 1 ? 's' : ''}`, `${p.inFlight} déjà en cours`, `${p.belowMinimum} sous le minimum`]} />
+          </p>
+        </section>
+      )}
       <Section title="Versements gelés">
         {freezes.state === 'error' ? (
           <ListState state="error" label="les versements gelés" empty="" retry={freezes.retry} />
@@ -155,7 +184,7 @@ export default function PayoutsView() {
                           </button>
                           {t.to?.payoutsFrozen ? (
                             <Pill>Versements gelés</Pill>
-                          ) : (
+                          ) : creator.id === me ? null : (
                             <button type="button" className="ep-btn-danger-outline" aria-label={`Geler les versements de ${creator.name}`} onClick={() => setActing({ creator, unfreeze: false })} style={{ minHeight: 44, padding: '0 14px' }}>
                               Geler les versements
                             </button>

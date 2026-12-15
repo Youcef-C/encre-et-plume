@@ -2060,6 +2060,7 @@ import type {
   FinanceTransactionsResponse,
   FinanceUserSummary,
   PayoutFreezesResponse,
+  PayoutProjection,
   RefundRequestStatus,
   UpdateDisputeBody,
 } from '@encre-et-plume/shared';
@@ -2090,6 +2091,7 @@ export const denyRefundRequest = (id: string, b: DenyRefundRequestBody): Promise
 export const getFinanceDisputes = (q: { status?: DisputeStatus | 'open'; page?: number }): Promise<FinanceDisputesResponse> =>
   request(`/admin/finance/disputes${query(q)}`);
 export const updateFinanceDispute = (id: string, b: UpdateDisputeBody): Promise<FinanceActionResult> => post(`/admin/finance/disputes/${encodeURIComponent(id)}`, b, 'PATCH');
+export const getPayoutProjection = (): Promise<PayoutProjection> => request('/admin/finance/payout-projection');
 export const getPayoutFreezes = (page?: number): Promise<PayoutFreezesResponse> => request(`/admin/finance/payout-freezes${query({ page })}`);
 export const freezePayouts = (creatorId: string, b: FinanceReasonBody): Promise<FinanceActionResult> =>
   post(`/admin/finance/creators/${encodeURIComponent(creatorId)}/payout-freeze`, b);

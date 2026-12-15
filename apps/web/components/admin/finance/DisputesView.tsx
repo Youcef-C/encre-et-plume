@@ -89,6 +89,7 @@ export default function DisputesView() {
                   <td role="cell" data-label="Statut">
                     <Pill strong={d.status === 'evidence_required' || d.status === 'lost'}>{DISPUTE_STATUS_LABEL[d.status]}</Pill>
                     {d.reason && <div style={{ fontSize: 12 }}>{d.reason}</div>}
+                    {d.evidenceSubmittedAt && <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--ink)' }}>Preuves envoyées le {fmtDay(d.evidenceSubmittedAt)}</div>}
                   </td>
                   <td role="cell" data-label="Échéance" style={{ whiteSpace: 'nowrap' }}>
                     {d.resolvedAt ? `Clos le ${fmtDay(d.resolvedAt)}` : d.dueBy ? fmtDay(d.dueBy) : 'Non précisée'}
@@ -97,7 +98,7 @@ export default function DisputesView() {
                     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
                       {OPEN.has(d.status) && (
                         <div style={{ display: 'inline-flex', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                          {d.status === 'evidence_required' && (
+                          {d.status === 'evidence_required' && !d.evidenceSubmittedAt && (
                             <button type="button" className="ep-btn-dark" onClick={() => setActing({ dispute: d, evidence: true })} style={{ minHeight: 44, padding: '0 14px' }}>
                               Preuves envoyées
                             </button>
@@ -128,13 +129,13 @@ export default function DisputesView() {
             <>
               Litige de {euros(acting.dispute.amountCents)} sur le paiement de <b>{acting.dispute.payment.payer.displayName}</b>.
             </>,
-            acting.evidence ? 'Le litige passe à « Reçu » : la banque examine les preuves envoyées depuis le tableau de bord du prestataire.' : "La note rejoint l'historique du litige.",
+            acting.evidence ? "Les preuves sont notées comme envoyées depuis le tableau de bord du prestataire. Le statut reste celui que donne le prestataire." : "La note rejoint l'historique du litige.",
           ]}
           reasonLabel="Note"
           confirmLabel={acting.evidence ? 'Confirmer' : 'Enregistrer la note'}
           intent="primary"
           onConfirm={async (i) => {
-            await updateFinanceDispute(acting.dispute.id, { note: i.reason, idempotencyKey: i.idempotencyKey, ...(acting.evidence && { status: 'received' as const }) });
+            await updateFinanceDispute(acting.dispute.id, { note: i.reason, idempotencyKey: i.idempotencyKey, ...(acting.evidence && { evidenceSubmitted: true }) });
             setActing(null);
             financeChanged();
             say(acting.evidence ? 'Litige mis à jour : preuves envoyées.' : 'Note enregistrée.');

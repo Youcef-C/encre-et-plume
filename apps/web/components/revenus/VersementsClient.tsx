@@ -47,6 +47,8 @@ const blockedReason = (b: PayoutBalance) => (b.blocked === 'below_minimum' ? `Re
 
 const STATUS: Record<PayoutRow['status'], { label: string; className: string }> = {
   upcoming: { label: 'À venir', className: 'ep-pay-status' },
+  // AD-12: frozen before its transfer: it waits for the team.
+  held: { label: 'Suspendu', className: 'ep-pay-status ep-pay-status--failed' },
   paid: { label: 'Versé', className: 'ep-pay-status ep-pay-status--paid' },
   failed: { label: 'Échec', className: 'ep-pay-status ep-pay-status--failed' },
   // The bank refused the provider's transfer: the money waits on the payout account until the IBAN is fixed.
@@ -114,9 +116,11 @@ export default function VersementsClient() {
   const reason = blockedReason(b);
   // This period's unpaid share, available and « en attente » alike: what the next payouts will carry.
   const unpaid = b.availableCents + b.pendingCents;
+  // AD-12: an adjustment is paid as it is (no commission on a correction).
+  const adjusted = b.breakdown.adjustmentCents;
   const upcoming: PayoutRow | null =
     unpaid > 0 && b.since
-      ? { id: 'next', periodLabel: payoutPeriodLabel(b.since, new Date()), periodStart: b.since, periodEnd: new Date().toISOString(), ...payoutBreakdown(unpaid), status: 'upcoming', requestedAt: '', paidAt: null }
+      ? { id: 'next', periodLabel: payoutPeriodLabel(b.since, new Date()), periodStart: b.since, periodEnd: new Date().toISOString(), ...payoutBreakdown(unpaid - adjusted, adjusted), status: 'upcoming', requestedAt: '', paidAt: null }
       : null;
   const rows = upcoming ? [upcoming, ...data.rows] : data.rows;
 
@@ -335,6 +339,8 @@ function WithdrawDialog({ balance: b, onClose, onDone }: { balance: PayoutBalanc
     ['Brut', eur(k.grossCents)],
     [`Commission (${PAYOUT_COMMISSION_PCT} %)`, `− ${eur(k.commissionCents)}`],
     [`TVA sur la commission (${PAYOUT_VAT_PCT} %)`, `− ${eur(k.vatCents)}`],
+    // AD-12: a correction of the balance by the team, paid as it is.
+    ...(k.adjustmentCents ? ([['Ajustement (sans commission)', `${k.adjustmentCents > 0 ? '+' : '−'} ${eur(Math.abs(k.adjustmentCents))}`]] as [string, string][]) : []),
     ['Net versé', eur(k.netCents), true],
   ];
 
@@ -342,7 +348,7 @@ function WithdrawDialog({ balance: b, onClose, onDone }: { balance: PayoutBalanc
     setPending(true);
     setError(null);
     try {
-      onDone(await api.withdrawPayout(k.grossCents));
+      onDone(await api.withdrawPayout(b.availableCents)); // the balance confirmed (revenue + adjustments)
     } catch (e) {
       setError(apiErrorMessage(e, "Le retrait n'a pas pu être demandé. Réessayez."));
       setPending(false);

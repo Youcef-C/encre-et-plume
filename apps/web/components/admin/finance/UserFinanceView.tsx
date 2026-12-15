@@ -6,9 +6,10 @@
 // the admins' actions. Reached from the AD-6 user list (« Finances ») or the search here. The read is logged (AD-10).
 import { useState } from 'react';
 import Link from 'next/link';
-import { ADJUSTMENT_MAX_CENTS, type FinanceSubscription, type PayoutRow } from '@encre-et-plume/shared';
+import { ADJUSTMENT_MAX_CENTS, FINANCE_SELF_ACTION_MESSAGE, type FinanceSubscription, type PayoutRow } from '@encre-et-plume/shared';
 import { adjustBalance, cancelSubscriptionAsAdmin, getFinanceUserSummary } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
+import { useSession } from '../../../lib/session';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
 import { PersonSearch } from '../ActionLogAdmin';
@@ -17,7 +18,7 @@ import { Section, useToast } from './TransactionsView';
 import { FreezeDialog } from './PayoutsView';
 import { signed } from './AdjustmentsView';
 
-const PAYOUT_STATUS: Record<PayoutRow['status'], string> = { upcoming: 'À venir', paid: 'Versé', failed: 'Échec', bank_failed: 'Virement refusé' };
+const PAYOUT_STATUS: Record<PayoutRow['status'], string> = { upcoming: 'À venir', held: 'Suspendu', paid: 'Versé', failed: 'Échec', bank_failed: 'Virement refusé' };
 const SUB_STATUS: Record<FinanceSubscription['status'], string> = { pending: 'En attente de paiement', active: 'Actif', past_due: 'Paiement en échec', cancelled: 'Résilié' };
 
 export function FinancePersonPicker() {
@@ -35,6 +36,7 @@ export default function UserFinanceView({ id }: { id: string }) {
   const { state, data, error, retry } = useFetchState(() => getFinanceUserSummary(id), [id]);
   const [acting, setActing] = useState<Acting | null>(null);
   const { toast, say } = useToast();
+  const me = useSession().account?.id;
   const done = (m: string) => {
     setActing(null);
     say(m);
@@ -48,6 +50,8 @@ export default function UserFinanceView({ id }: { id: string }) {
   if (!data) return <ListState state="loading" label="cette fiche financière" empty="" retry={retry} />;
   const { person, balance } = data;
   const creator = { id: person.id, name: person.displayName };
+  // No self-service: one's own money is another admin's to act on (the API refuses it too).
+  const mine = person.id === me;
 
   return (
     <div>
@@ -93,6 +97,9 @@ export default function UserFinanceView({ id }: { id: string }) {
             <Parts items={[`Gelés : ${data.freeze.reason}`, `le ${fmtDay(data.freeze.frozenAt)}`, data.freeze.frozenBy ? `par ${data.freeze.frozenBy}` : null]} />
           </p>
         )}
+        {mine ? (
+          <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--muted)' }}>{FINANCE_SELF_ACTION_MESSAGE}</p>
+        ) : (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '0 0 12px' }}>
           {data.freeze ? (
             <button type="button" className="ep-btn-success" onClick={() => setActing({ kind: 'unfreeze' })} style={{ minHeight: 44, padding: '0 16px' }}>
@@ -107,6 +114,7 @@ export default function UserFinanceView({ id }: { id: string }) {
             Ajuster le solde
           </button>
         </div>
+        )}
         {data.payouts.length === 0 ? (
           <p style={{ margin: 0, color: 'var(--muted)' }}>Aucun versement.</p>
         ) : (
@@ -134,7 +142,7 @@ export default function UserFinanceView({ id }: { id: string }) {
                     {s.currentPeriodEnd ? `, payé jusqu'au ${fmtDay(s.currentPeriodEnd)}` : ''}
                   </div>
                 </div>
-                {(s.status === 'active' || s.status === 'past_due') && (
+                {!mine && (s.status === 'active' || s.status === 'past_due') && (
                   <button type="button" className="ep-btn-danger-outline" aria-label={`Résilier l'abonnement à ${s.recipient ?? 'ce soutien'}`} onClick={() => setActing({ kind: 'cancel', sub: s })} style={{ minHeight: 44, padding: '0 14px' }}>
                     Résilier
                   </button>
@@ -171,9 +179,15 @@ export default function UserFinanceView({ id }: { id: string }) {
             <>
               Corriger le solde de versements de <b>{person.displayName}</b> (disponible : {euros(balance.availableCents)}).
             </>,
-            "Un montant positif crédite, un montant négatif retire. L'ajustement compte tout de suite et ne se modifie plus : une correction est un nouvel ajustement.",
+            "Un montant positif crédite, un montant négatif retire. L'ajustement compte tout de suite, versé tel quel, sans commission ni TVA (une correction n'est pas un revenu), et ne se modifie plus : une correction est un nouvel ajustement.",
           ]}
-          amount={{ label: 'Montant en euros (par exemple 12,50 ou -12,50)', max: ADJUSTMENT_MAX_CENTS, required: true, signed: true }}
+          amount={{
+            label: 'Montant en euros (par exemple 12,50 ou -12,50)',
+            max: ADJUSTMENT_MAX_CENTS,
+            required: true,
+            signed: true,
+            preview: (cents) => `Nouveau solde disponible : ${euros(balance.availableCents + cents)}`,
+          }}
           confirmLabel="Ajuster le solde"
           intent="primary"
           onConfirm={async (i) => {

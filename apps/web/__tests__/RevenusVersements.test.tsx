@@ -127,6 +127,28 @@ describe('VersementsClient (MR-6 « Revenus » › « Versements »)', () => {
     expect(within(table).getByText('Virement refusé')).toBeInTheDocument();
   });
 
+  it('AD-12: a payout parked by a freeze reads « Suspendu »', async () => {
+    vi.mocked(api.getPayouts).mockResolvedValue(history([row({ status: 'held' })]));
+    render(<VersementsClient />);
+    const table = await screen.findByRole('table', { name: 'Historique des versements' });
+    expect(within(table).getByText('Suspendu')).toBeInTheDocument();
+  });
+
+  it('AD-12 ruling: a balance adjustment is paid as it is: its own line, no commission on it; the balance confirmed is what is sent', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance({ availableCents: 10_640, breakdown: payoutBreakdown(10_000, 640) }));
+    vi.mocked(api.withdrawPayout).mockResolvedValue(row({ id: 'po-3', status: 'upcoming', paidAt: null, ...payoutBreakdown(10_000, 640) }));
+    render(<VersementsClient />);
+    await user.click(await screen.findByRole('button', { name: 'Retirer maintenant' }));
+    const dialog = screen.getByRole('dialog', { name: 'Retirer maintenant' });
+    const line = (term: string) => within(dialog).getByText(term).closest('div')!;
+    expect(line('Commission (8 %)')).toHaveTextContent('− 8 €'); // on the 100 € of revenue only
+    expect(line('Ajustement (sans commission)')).toHaveTextContent('+ 6,40 €');
+    expect(line('Net versé')).toHaveTextContent('96,80 €'); // 100 − 8 − 1,60 + 6,40
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmer le retrait' }));
+    expect(api.withdrawPayout).toHaveBeenCalledWith(10_640);
+  });
+
   it('« Retirer maintenant »: a confirmation with the gross, the 8 % commission, the VAT and the net; confirmed, the exact gross is sent', async () => {
     const user = userEvent.setup();
     vi.mocked(api.withdrawPayout).mockResolvedValue(row({ id: 'po-2', status: 'upcoming', paidAt: null, ...payoutBreakdown(124_000) }));

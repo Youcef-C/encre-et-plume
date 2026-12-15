@@ -9,6 +9,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
   DISPUTE_STATUS_LABEL,
+  FINANCE_DEFAULT_WINDOW_DAYS,
   FINANCE_TX_STATUSES,
   FINANCE_TX_STATUS_LABEL,
   FINANCE_TX_TYPES,
@@ -24,6 +25,7 @@ import {
 import { downloadAdminReceipt, getFinancePayment, getFinancePayout, getFinanceTransactions, refundPaymentAsAdmin } from '../../../lib/api';
 import { apiErrorMessage } from '../../../lib/apiError';
 import { useFetchState } from '../../../lib/useFetchState';
+import { useSession } from '../../../lib/session';
 import { useModalDialog } from '../../../lib/useModalDialog';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
@@ -35,6 +37,10 @@ import { FinanceActionDialog, ListState, Pager, Pill, Timeline, TxStatus, euros,
 const TOAST_MS = 4000;
 const party = (p: FinanceTransaction['from']) => p?.name ?? 'Encre & Plume';
 const refundable = (t: FinanceTransaction) => t.paymentId === t.id && (t.status === 'succeeded' || t.status === 'partially_refunded');
+/** One's own money (paid or received as an account) is another admin's to act on: the server refuses it too. */
+export const isMine = (t: FinanceTransaction, me: string | undefined) => !!me && (t.from?.id === me || (t.to?.kind === 'account' && t.to.id === me));
+/** The list opens on the last 90 days (the server's default window too). */
+const windowStart = () => new Date(Date.now() - FINANCE_DEFAULT_WINDOW_DAYS * 86_400_000).toISOString().slice(0, 10);
 
 export function useToast() {
   const [toast, setToast] = useState<string | null>(null);
@@ -52,7 +58,8 @@ export default function TransactionsView() {
   const userId = useSearchParams().get('userId') ?? undefined;
   const [type, setType] = useState<FinanceTxType | ''>('');
   const [status, setStatus] = useState<FinanceTxStatus | ''>('');
-  const [from, setFrom] = useState('');
+  const [from, setFrom] = useState(windowStart);
+  const me = useSession().account?.id;
   const [to, setTo] = useState('');
   const [page, setPage] = useState(1);
   const [open, setOpen] = useState<FinanceTransaction | null>(null);
@@ -99,13 +106,17 @@ export default function TransactionsView() {
         </OnBrandSelect>
         <label style={{ flex: '1 1 150px', fontSize: 12, fontWeight: 700 }}>
           Du
-          <input type="date" className="ep-input" value={from} max={to || undefined} onChange={(e) => reset(setFrom)(e.target.value)} style={{ display: 'block', width: '100%', minHeight: 44, marginTop: 2 }} />
+          <input type="date" className="ep-input" value={from} max={to || undefined} onChange={(e) => reset(setFrom)(e.target.value)} aria-describedby="fin-window-hint" style={{ display: 'block', width: '100%', minHeight: 44, marginTop: 2 }} />
         </label>
         <label style={{ flex: '1 1 150px', fontSize: 12, fontWeight: 700 }}>
           Au
           <input type="date" className="ep-input" value={to} min={from || undefined} onChange={(e) => reset(setTo)(e.target.value)} style={{ display: 'block', width: '100%', minHeight: 44, marginTop: 2 }} />
         </label>
       </div>
+
+      <p id="fin-window-hint" style={{ margin: '-6px 0 12px', fontSize: 12, color: 'var(--muted)' }}>
+        Sans date de début : les {FINANCE_DEFAULT_WINDOW_DAYS} derniers jours.
+      </p>
 
       {userId ? (
         <p className="ep-card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center', margin: '0 0 14px' }}>
@@ -176,7 +187,7 @@ export default function TransactionsView() {
                       <button type="button" className="ep-btn-secondary" aria-label={`Détails : ${FINANCE_TX_TYPE_LABEL[t.type]} du ${fmtDay(t.at)}, ${euros(t.amountCents)}`} onClick={() => setOpen(t)} style={{ minHeight: 44, padding: '0 14px' }}>
                         Détails
                       </button>
-                      {refundable(t) && (
+                      {refundable(t) && !isMine(t, me) && (
                         <button type="button" className="ep-btn-danger-outline" aria-label={`Rembourser : ${FINANCE_TX_TYPE_LABEL[t.type]} du ${fmtDay(t.at)}, ${euros(t.amountCents)}`} onClick={() => setRefunding(t)} style={{ minHeight: 44, padding: '0 14px' }}>
                           Rembourser
                         </button>

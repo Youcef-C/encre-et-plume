@@ -31,12 +31,26 @@ export function parseEuros(raw: string, allowNegative = false): number | null {
   return Math.round(Number(s) * 100);
 }
 
+/**
+ * A fresh key per confirmation. `crypto.randomUUID` exists only in a secure context (HTTPS, localhost): elsewhere, a v4
+ * UUID from `crypto.getRandomValues` (RFC 4122: version and variant bits set).
+ */
+export function newIdempotencyKey(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
 /** Badges and lists listen for it: a decision changes the queues. */
 export const FINANCE_CHANGED = 'ep:finance-changed';
 export const financeChanged = () => window.dispatchEvent(new Event(FINANCE_CHANGED));
 
 const STATUS_CLASS: Partial<Record<FinanceTxStatus, string>> = {
   succeeded: 'ep-pay-status ep-pay-status--paid',
+  held: 'ep-pay-status ep-pay-status--failed',
   failed: 'ep-pay-status ep-pay-status--failed',
   refunded: 'ep-pay-status ep-pay-status--refunded',
   partially_refunded: 'ep-pay-status ep-pay-status--refunded',
@@ -123,8 +137,8 @@ export interface FinanceActionDialogProps {
   lines: ReactNode[];
   confirmLabel: string;
   intent: 'danger' | 'primary' | 'success';
-  /** An amount field: `max` caps it (the un-refunded remainder), `signed` allows a negative adjustment. */
-  amount?: { label: string; max?: number; required?: boolean; signed?: boolean; hint?: string };
+  /** An amount field: `max` caps it (the un-refunded remainder), `signed` allows a negative adjustment; `preview` restates its effect. */
+  amount?: { label: string; max?: number; required?: boolean; signed?: boolean; hint?: string; preview?: (cents: number) => ReactNode };
   /** The motif's label; optional only where the story says so (an approval's note). */
   reasonLabel?: string;
   reasonOptional?: boolean;
@@ -137,7 +151,7 @@ export interface FinanceActionDialogProps {
  * idempotency key is made once per opening, so a double click or a retry after a lost answer is the same action.
  */
 export function FinanceActionDialog({ title, lines, confirmLabel, intent, amount, reasonLabel = 'Motif', reasonOptional, onConfirm, onClose }: FinanceActionDialogProps) {
-  const [key] = useState(() => crypto.randomUUID());
+  const [key] = useState(newIdempotencyKey);
   const [rawAmount, setRawAmount] = useState('');
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
@@ -202,6 +216,11 @@ export function FinanceActionDialog({ title, lines, confirmLabel, intent, amount
                 {amount.hint && <span style={{ display: 'block', fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>{amount.hint}</span>}
               </label>
             )}
+            {amount?.preview && parseEuros(rawAmount, amount.signed) ? (
+              <p aria-live="polite" style={{ margin: '0 0 8px', fontWeight: 700 }}>
+                {amount.preview(parseEuros(rawAmount, amount.signed)!)}
+              </p>
+            ) : null}
             <label style={{ display: 'block', margin: '10px 0 0' }}>
               <span style={{ display: 'block', fontSize: 12, fontWeight: 700, marginBottom: 4 }}>
                 {reasonLabel}

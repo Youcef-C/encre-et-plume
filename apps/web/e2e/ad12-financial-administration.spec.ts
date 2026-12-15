@@ -152,3 +152,27 @@ for (const width of [375, 768, 1280]) {
     expect(box!.height).toBeGreaterThanOrEqual(44);
   });
 }
+
+test('AD12-E6 no self-service: on one\'s own financial summary no money action is offered', async ({ page }) => {
+  await as(page, 'admin');
+  await page.route(`${API}/admin/finance/users/u-admin/summary`, (route) =>
+    route.fulfill({
+      json: {
+        person: { id: 'u-admin', displayName: 'Sam Roche', email: 'sam@example.com' },
+        payments: { count: 0, totalCents: 0, refundedCents: 0 },
+        donations: { count: 0, totalCents: 0 },
+        subscriptions: [],
+        balance: { availableCents: 0, pendingCents: 0, currency: 'eur', nextScheduledDate: '2027-01-01T00:00:00.000Z', since: null, breakdown: { grossCents: 0, commissionCents: 0, vatCents: 0, adjustmentCents: 0, netCents: 0 }, minimumCents: 1000, blocked: 'no_method' },
+        payouts: [],
+        method: null,
+        freeze: null,
+        adjustments: [],
+        timeline: [],
+      },
+    }),
+  );
+  await page.goto('/admin/finances/utilisateurs/u-admin');
+  await expect(page.getByText("Cette action concerne votre propre argent : une autre personne de l'administration doit s'en charger.")).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Ajuster le solde' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Geler les versements' })).toHaveCount(0);
+});
