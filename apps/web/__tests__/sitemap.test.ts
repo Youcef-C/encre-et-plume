@@ -1,6 +1,6 @@
 // F-24 FE-2 — app/sitemap.ts pages the enumeration endpoint and never throws.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import sitemap from '../app/sitemap';
+import sitemap, * as route from '../app/sitemap';
 import { SITE_URL } from '../lib/site';
 
 const page = (over: Partial<Record<string, unknown>> = {}) => ({
@@ -17,6 +17,13 @@ const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body }
 const urls = (entries: Awaited<ReturnType<typeof sitemap>>) => entries.map((e) => e.url);
 
 describe('sitemap.xml (F-24)', () => {
+  // Built while the API is down (CI builds before starting it), a prerendered sitemap would ship the
+  // static routes only for its first hour. It renders per request; the fetch's own revalidate keeps the
+  // API read at most hourly.
+  it('is rendered per request, not baked at build time', () => {
+    expect((route as { dynamic?: string }).dynamic).toBe('force-dynamic');
+  });
+
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());
   });
