@@ -101,6 +101,7 @@ afterAll(async () => {
     await prisma.workCreator.deleteMany({ where: { workId: ids.work } });
     await prisma.project.delete({ where: { id: ids.project } }).catch(() => undefined);
     await prisma.work.delete({ where: { id: ids.work } }).catch(() => undefined);
+    await prisma.userActionLog.deleteMany({ where: { actorId: { in: [ids.owner, ids.coauthor, ids.fan] } } });
     await prisma.account.deleteMany({ where: { id: { in: [ids.owner, ids.coauthor, ids.fan] } } });
   }
   await prisma.$disconnect();
@@ -247,6 +248,9 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     expectedAmountCents: p.amountDueCents,
     expectedPriceCents: p.tier.priceCents,
   });
+  // The API's own action-log writes (a stand-in); the worker's go to the real table, in the event's transaction.
+  const apiLog = { record: jest.fn().mockResolvedValue(undefined) };
+  const changesLogged = () => prisma.userActionLog.count({ where: { actorId: ids.fan, action: 'subscription_change' } });
   const service = () =>
     new SubscriptionsService(
       prisma as never,
@@ -255,7 +259,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
       { assertMayView18Plus: jest.fn() } as never,
       { hiddenContent: jest.fn().mockResolvedValue(null) } as never,
       redis as never,
-      { record: jest.fn().mockResolvedValue(undefined) } as never,
+      apiLog as never,
     );
   /** The event the service just pushed through the webhook path (the queue is the stand-in). */
   const lastEnqueued = () => {
@@ -295,6 +299,9 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     expect(proration.amountCents).toBe(preview.amountDueCents); // stated before commitment = charged
     expect(proration.split.version).toBe(2); // after the MR-1 revocation: earned now, attributed now
     expect(await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).toMatchObject({ status: 'active', tierId: atelier.id });
+    // AD-10: the API moved the tier, so the API logged it; the invoice found it moved and logged nothing.
+    expect(apiLog.record).toHaveBeenCalledWith(expect.objectContaining({ actorId: ids.fan, action: 'subscription_change' }));
+    expect(await changesLogged()).toBe(0);
   });
 
   it('DSP2 with the fake (from 30 €): « confirmation requise », nothing moves until its page pays; then the invoice moves the tier', async () => {
@@ -308,8 +315,15 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
 
     const session = new URL(confirmUrl!).searchParams.get('session')!;
     await service().paySimulated(ids.fan, session);
-    await processor.process({ eventId: lastEnqueued() }, {} as never);
+    apiLog.record.mockClear();
+    const eventId = lastEnqueued();
+    await processor.process({ eventId }, {} as never);
     expect((await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).tierId).toBe(grand.id);
+    // AD-10: the bank-confirmed upgrade is the supporter's change, logged once by the worker; a redelivery adds nothing.
+    expect(apiLog.record).not.toHaveBeenCalled();
+    expect(await changesLogged()).toBe(1);
+    await processor.process({ eventId }, {} as never);
+    expect(await changesLogged()).toBe(1);
     expect(await prisma.earning.findUnique({ where: { providerRef: `in_sim_${session}` } })).toMatchObject({ amountCents: preview.amountDueCents });
   });
 

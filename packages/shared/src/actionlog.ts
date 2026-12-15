@@ -27,7 +27,7 @@ export const ACTION_TYPES = [
   'article_action', // AD-8 ArticleEvent
   'support_ticket_action', // AD-14 SupportTicketEvent
   'message_oversight_view', // AD-11 staff read of someone's conversations, recorded by the endpoint (fail-closed)
-  'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened
+  'subscription_cancel', // MR-4, recorded by SubscriptionsService when the change happened (a bank-confirmed upgrade: by the ledger)
   'subscription_change',
   'subscription_resume',
 ] as const;

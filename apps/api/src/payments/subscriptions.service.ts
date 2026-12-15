@@ -262,14 +262,15 @@ export class SubscriptionsService {
       }
       if (this.provider.simulated) await this.simulateUpgradeCharge(sub, plan.tier.id, amountDueCents, randomUUID());
       // The charge's invoice.paid also moves the tier (its metadata names it); whichever lands first, the
-      // other finds the row already there: never an error after the money moved.
+      // other finds the row already there: never an error after the money moved. The count says who moved it,
+      // and that one logs it (the ledger in its event transaction): one action-log row, never two.
       const moved = await this.prisma.subscription.updateMany({
-        where: { id, status: 'active', tierId: { in: [sub.tierId, plan.tier.id] } },
+        where: { id, status: 'active', tierId: sub.tierId },
         data: { tierId: plan.tier.id },
       });
       const after = await this.owned(this.prisma, accountId, id);
       if (moved.count === 0 && after.tierId !== plan.tier.id) this.moved(sub.id, `tier change to ${plan.tier.id} charged`);
-      await this.logged(accountId, 'subscription_change', sub);
+      if (moved.count === 1) await this.logged(accountId, 'subscription_change', sub);
       return { subscription: (await this.items(this.prisma, [after]))[0], confirmUrl: null };
     });
   }

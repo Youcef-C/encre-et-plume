@@ -468,7 +468,8 @@ describe('SubscriptionsService', () => {
         expect(event.data.object.parent.subscription_details).toEqual({ subscription: 'sub_stripe_1', metadata: { subscriptionId: 'sub-1', tierId: 'tier-1', upgradeTierId: 'tier-3' } });
         expect(event.data.object.lines.data[0].period.end).toBe(Math.floor(ACTIVE.currentPeriodEnd.getTime() / 1000)); // the paid period does not move
         expect(events.ingest).toHaveBeenCalled();
-        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active', tierId: { in: ['tier-1', 'tier-3'] } }, data: { tierId: 'tier-3' } });
+        // Moves it only from the tier it had: the count says who moved it (this call, or the charge's invoice first).
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1', status: 'active', tierId: 'tier-1' }, data: { tierId: 'tier-3' } });
         expect(res).toMatchObject({ confirmUrl: null, subscription: { id: 'sub-1', tier: MECENE_ROW } });
       });
 
@@ -510,11 +511,13 @@ describe('SubscriptionsService', () => {
       });
 
       it('RACE: the charge\'s invoice.paid moved the tier first: the change still succeeds (never an error after the money moved)', async () => {
-        const { service, prisma } = makeDeps();
+        const { service, prisma, actionLog } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
         prisma.supportTier.findFirst.mockResolvedValue(MECENE);
         prisma.subscription.updateMany.mockResolvedValue({ count: 0 });
         await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).resolves.toMatchObject({ subscription: { tier: MECENE_ROW } });
+        // AD-10: the ledger moved it, so the ledger logged it (in the event's transaction): never twice.
+        expect(actionLog.record).not.toHaveBeenCalled();
       });
 
       it('…whereas a row that moved elsewhere is a 409 (logged for reconciliation)', async () => {
