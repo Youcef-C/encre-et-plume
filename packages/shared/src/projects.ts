@@ -355,23 +355,6 @@ export interface WorkspaceChapter {
   manuscript?: NovelChapterState | null;
 }
 
-export interface WorkspaceReview {
-  id: string;
-  authorName: string;
-  storyRating: number;
-  artRating: number;
-  text: string; // '' when hidden
-  hidden: boolean;
-  createdAt: string;
-}
-
-export interface WorkspaceReviewSummary {
-  overall: number;
-  story: number;
-  art: number;
-  count: number;
-}
-
 /** GET /projects/{slug} — the full workspace payload the FE binds to. */
 export interface ProjectWorkspaceResponse {
   id: string;
@@ -392,7 +375,6 @@ export interface ProjectWorkspaceResponse {
   chapters: WorkspaceChapter[];
   pages: WorkspacePage[];
   labels: ProjectLabelItem[]; // CS-2: the project's label palette (filter row + modal picker)
-  reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
   viewer: {

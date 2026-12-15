@@ -809,7 +809,7 @@ describe('ProjectsService workspace (CS-2)', () => {
   let media: { getForOwner: jest.Mock };
   let assets: { stripArt: jest.Mock };
 
-  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters, creators, reviews.
+  // Owner acc-me + workCreator acc-yuki; a linked Work with chapters and creators.
   const WORKSPACE = (o: Record<string, unknown> = {}) => ({
     id: 'proj-1',
     ownerId: 'acc-me',
@@ -833,10 +833,6 @@ describe('ProjectsService workspace (CS-2)', () => {
       chapters: [
         { id: 'ch-0', number: 0, title: 'Prologue', status: 'published', targetPages: 2 },
         { id: 'ch-1', number: 1, title: null, status: 'draft', targetPages: 20 },
-      ],
-      reviews: [
-        { id: 'r1', authorName: 'Lea', storyRating: 4, artRating: 5, text: 'super', hidden: false, createdAt: new Date('2024-03-02') },
-        { id: 'r2', authorName: 'Hugo', storyRating: 2, artRating: 3, text: 'secret', hidden: true, createdAt: new Date('2024-03-01') },
       ],
     },
     pages: [
@@ -906,7 +902,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(prisma.project.findUnique).toHaveBeenCalledTimes(1);
     });
 
-    it('returns the full payload for a member: ordered members/chapters, pages, review summary, hidden text blanked', async () => {
+    it('returns the full payload for a member: ordered members, chapters and pages', async () => {
       const res = await service.getWorkspace('acc-me', 'lames-de-brume');
       expect(res.title).toBe('Lames de Brume');
       expect(res.workSlug).toBe('lames-de-brume');
@@ -916,13 +912,18 @@ describe('ProjectsService workspace (CS-2)', () => {
       expect(res.members.map((m) => m.roles)).toEqual([['scenariste', 'dessinateur'], ['dessinateur']]);
       expect(res.chapters.map((c) => c.number)).toEqual([0, 1]);
       expect(res.pages).toHaveLength(1);
-      // summary over all reviews: story (4+2)/2=3, art (5+3)/2=4, overall ((4.5)+(2.5))/2=3.5, count 2
-      expect(res.reviews.summary).toEqual({ overall: 3.5, story: 3, art: 4, count: 2 });
-      const hidden = res.reviews.items.find((r) => r.hidden)!;
-      expect(hidden.text).toBe('');
       expect(res.viewer).toEqual({ isMember: true, isOwner: true, canWrite: true, canManage: true, isLeader: true, canMerge: true });
       // CS-2 card-modal: the project label palette rides along for the filter row + modal picker.
       expect(res.labels).toEqual([{ id: 'lab-1', name: 'À revoir', color: '#e8261c' }]);
+    });
+
+    // The legacy CS-2 `reviews` block read EVERY review unpaginated and served the text of moderation-deleted
+    // ones (it only knew the pre-PUB-3 `hidden` flag). Infos reads the PUB-3 endpoint now: the workspace
+    // neither loads nor returns reviews.
+    it('neither loads nor returns the work reviews (Infos reads GET /works/:workId/reviews)', async () => {
+      const res = await service.getWorkspace('acc-me', 'lames-de-brume');
+      expect(res).not.toHaveProperty('reviews');
+      expect(prisma.project.findUnique.mock.calls[0][0].include.work.include).not.toHaveProperty('reviews');
     });
 
     it('a non-owner member sees isMember:true, isOwner:false', async () => {

@@ -46,7 +46,7 @@ function workspace(o: Partial<ProjectWorkspaceResponse> = {}): ProjectWorkspaceR
       { accountId: 'maya', displayName: 'Maya Chen', avatar: null, roles: [], role: 'dessinateur' },
     ],
     chapters: [chapter({ id: 'c1', number: 1, title: 'Le port', status: 'published' }), chapter()],
-    pages: [], labels: [], reviews: { summary: { overall: 0, story: 0, art: 0, count: 0 }, items: [] },
+    pages: [], labels: [],
     viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
     altTitle: null, rhythm: 'Un chapitre par mois', warnings: ['Violence', 'Addictions'], genre: 'Seinen',
     audienceRating: '16+', language: 'Français', readCount: 9800, favoriteCount: 1240, ...o,
