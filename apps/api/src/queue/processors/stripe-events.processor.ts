@@ -12,6 +12,8 @@ import { MUTEX_S, subscriptionMutex } from '../../payments/subscriptions.service
 import { randomUUID } from 'node:crypto';
 import { resolveSupportScope } from '../../payments/scope';
 import { renewLapsedSimulated } from '../../payments/ledger';
+import { announceReachedGoals } from '../../payments/goals';
+import type { SupportScope } from '@encre-et-plume/shared';
 
 /**
  * MR-4: the fake provider's renewals, a repeatable job on this queue (registered by PaymentsModule while
@@ -64,9 +66,23 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     if (notice?.kind === 'retag') {
       const { kind: _, ...retag } = notice;
       await this.queues!.enqueue<RetagJob>('stripe-events', SUBSCRIPTION_RETAG_JOB, retag, { idempotencyKey: `retag-${eventId}`, attempts: 5, backoffMs: 30_000 });
+      await this.goals(await this.prisma.subscription.findUnique({ where: { id: notice.subscriptionId }, select: { scope: true, scopeId: true } }).catch(() => null)); // an upgrade raised the amount
     } else if (notice?.kind === 'payout_failed') {
       await this.notifyBankFailure(notice);
-    } else if (notice) await this.notifyOwner(notice);
+    } else if (notice) {
+      await this.notifyOwner(notice);
+      if (notice.kind === 'subscription') await this.goals(notice); // a new supporter raised the amount
+    }
+  }
+
+  /** MR-2: a goal the scope now reaches is announced once. Best-effort: the money is already committed. */
+  private async goals(s: { scope: string; scopeId: string } | null): Promise<void> {
+    if (!s || !this.queues) return;
+    try {
+      await announceReachedGoals(this.prisma, this.queues, s.scope as SupportScope, s.scopeId);
+    } catch (e) {
+      this.logger.error(`goal check failed for ${s.scope} ${s.scopeId}: ${(e as Error).message}`);
+    }
   }
 
   /**

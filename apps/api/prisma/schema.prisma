@@ -946,6 +946,7 @@ model FundingGoal {
   currentCents Int      @default(0)
   targetCents  Int // monthly target, EUR cents
   order        Int      @default(0)
+  reachedAt    DateTime? // MR-2: set once when the goal crossed 100 % (the announcement's claim); a new target clears it
 
   @@index([workId, order])
   @@index([accountId, order])

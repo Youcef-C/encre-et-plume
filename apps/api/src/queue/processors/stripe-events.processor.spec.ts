@@ -135,7 +135,9 @@ function makeDb(payload: unknown) {
       findFirst: jest.fn().mockResolvedValue({ slug: 'lames-de-brume', title: 'Lames de Brume', audienceRating: 'Tous publics', project: { ownerId: 'acc-a' } }),
     },
     account: { findFirst: jest.fn() },
-    subscription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    subscription: { updateMany: jest.fn().mockResolvedValue({ count: 0 }), findUnique: jest.fn().mockResolvedValue({ scope: 'project', scopeId: 'work-1' }), groupBy: jest.fn().mockResolvedValue([]) },
+    fundingGoal: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    supportTier: { findMany: jest.fn().mockResolvedValue([]) },
   };
   return { tx, prisma };
 }
@@ -352,6 +354,14 @@ describe('StripeEventsProcessor', () => {
       where: { id: 'sub-1' },
       data: expect.objectContaining({ startedAt: new Date('2026-11-01') }),
     });
+  });
+
+  it('MR-2: a new supporter checks the scope\'s goals after the commit; a goal failure never fails the money job', async () => {
+    const { prisma } = makeDb(invoicePaid());
+    await run(prisma);
+    expect(prisma.fundingGoal.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { workId: 'work-1', reachedAt: null } }));
+    prisma.fundingGoal.findMany.mockRejectedValue(new Error('db down'));
+    await expect(run(prisma)).resolves.toBeUndefined();
   });
 
   it('a notification failure never fails the (already committed) money job', async () => {

@@ -5,7 +5,10 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { QueueService } from '../queue.service';
 import type { JobProcessor } from '../job-processor';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB } from '../../editeur/contest-results-job';
-import type { ContestResultsFanoutJob, NotificationsFanoutJob } from '@encre-et-plume/shared';
+import type { ContestResultsFanoutJob, NotificationsFanoutJob, SupportScope } from '@encre-et-plume/shared';
+import { GOAL_REACHED_JOB, type GoalReachedJob } from '../../payments/goals';
+import { isRecurring } from '../../payments/entitlement';
+import { resolveSupportScope } from '../../payments/scope';
 
 const RESULTS_BATCH = 500;
 
@@ -33,6 +36,7 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     if (job.name === CONTEST_RESULTS_JOB) return this.contestResults(data as ContestResultsFanoutJob);
     if (job.name === CONTEST_CLOSED_JOB) return this.contestClosed(data as ContestResultsFanoutJob);
     if (job.name === 'contest-result') return this.contestResult(data as NotificationsFanoutJob);
+    if (job.name === GOAL_REACHED_JOB) return this.goalReached(data as unknown as GoalReachedJob);
     const d = data as NotificationsFanoutJob;
     await this.notifications.create({
       recipientId: d.recipientId,
@@ -69,6 +73,31 @@ export class NotificationsFanoutProcessor implements JobProcessor<NotificationsF
     await this.tellEntrants(contestId, `Le concours « ${c.title} » est clôturé : les participations ne changent plus.`, `contest-closed-%-${bucket ?? 'first'}`);
     // Done: the */10 sweep stops re-queuing it. A crash before this line means a re-run, harmless (per-entrant guards).
     await this.prisma.contest.updateMany({ where: { id: contestId, closedAnnouncedAt: null }, data: { closedAnnouncedAt: new Date() } });
+  }
+
+  /** MR-2: a goal reached 100 %: the owner, then every current supporter, one idempotent job each (paged). */
+  private async goalReached({ goalId, reachedAt }: GoalReachedJob): Promise<void> {
+    const g = await this.prisma.fundingGoal.findUnique({ where: { id: goalId }, select: { title: true, workId: true, accountId: true, reachedAt: true } });
+    if (!g || g.reachedAt?.toISOString() !== reachedAt) return; // deleted, or re-armed by a new target since
+    const scope: SupportScope = g.workId ? 'project' : 'profile';
+    const scopeId = (g.workId ?? g.accountId)!;
+    const target = await resolveSupportScope(this.prisma, scope, scopeId);
+    if (!target?.ownerId) return;
+    const key = `goal-reached-${goalId}-${Date.parse(reachedAt)}`;
+    const notice = (recipientId: string, message: string) =>
+      this.queues.enqueue('notifications-fanout', 'goal-reached-notice', { recipientId, type: 'support', refId: scopeId, message }, { idempotencyKey: `${key}-${recipientId}` });
+    await notice(target.ownerId, scope === 'project' ? `Objectif atteint pour « ${target.title} » : « ${g.title} ».` : `Objectif atteint : « ${g.title} ».`);
+    const toFans = scope === 'project' ? `« ${target.title} » a atteint son objectif « ${g.title} » grâce à vos soutiens.` : `${target.title} a atteint son objectif « ${g.title} » grâce à vos soutiens.`;
+    for (let cursor: string | undefined; ; ) {
+      const batch = await this.prisma.subscription.findMany({
+        where: { scope, scopeId, ...isRecurring(), supporter: { deletedAt: null } },
+        orderBy: { id: 'asc' }, take: RESULTS_BATCH, select: { id: true, supporterId: true },
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      for (const s of batch) if (s.supporterId !== target.ownerId) await notice(s.supporterId, toFans);
+      if (batch.length < RESULTS_BATCH) break;
+      cursor = batch[batch.length - 1].id;
+    }
   }
 
   /** One `contest-result` job per accepted entrant, in batches; `%` in the key is the entry id. */
