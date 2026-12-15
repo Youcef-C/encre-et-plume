@@ -4,14 +4,13 @@
 // whole remainder, or a part; an optional note) and « Refuser » (a motif, sent to the requester); decided ones show
 // who decided and why.
 import { useState } from 'react';
-import Link from 'next/link';
 import { REFUND_REASON_LABEL, paymentLabel, type AdminRefundRequest, type RefundRequestStatus } from '@encre-et-plume/shared';
 import { approveRefundRequest, denyRefundRequest, getFinanceRefundRequests } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
-import { FinanceActionDialog, ListState, Pager, Pill, euros, financeChanged, fmtDay } from './shared';
+import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, euros, financeChanged, fmtDay } from './shared';
 import { useToast } from './TransactionsView';
 
 const FILTERS: { value: RefundRequestStatus; label: string; empty: string }[] = [
@@ -78,7 +77,7 @@ export default function RefundRequestsView() {
                     {fmtDay(r.createdAt)}
                   </td>
                   <td role="cell" data-label="Personne" className="ep-rev-td-name">
-                    <Link href={`/admin/finances/utilisateurs/${r.requester.id}`}>{r.requester.displayName}</Link>
+                    <PersonLink id={r.requester.id} name={r.requester.displayName} deleted={r.requester.deleted} />
                   </td>
                   <td role="cell" data-label="Paiement">
                     <Parts items={[paymentLabel({ kind: r.payment.kind, tierName: null }), euros(r.payment.amountCents), r.payment.paidAt ? fmtDay(r.payment.paidAt) : null]} />

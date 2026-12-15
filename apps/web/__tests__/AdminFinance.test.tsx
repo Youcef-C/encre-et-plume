@@ -14,6 +14,7 @@ import RefundRequestsView from '../components/admin/finance/RefundRequestsView';
 import DisputesView from '../components/admin/finance/DisputesView';
 import PayoutsView from '../components/admin/finance/PayoutsView';
 import UserFinanceView from '../components/admin/finance/UserFinanceView';
+import AdjustmentsView from '../components/admin/finance/AdjustmentsView';
 import FinanceNav from '../components/admin/finance/FinanceNav';
 import { newIdempotencyKey, parseEuros } from '../components/admin/finance/shared';
 import { SessionContext } from '../lib/session';
@@ -40,6 +41,7 @@ const api = vi.hoisted(() => ({
   cancelSubscriptionAsAdmin: vi.fn(),
   getActionLogPeople: vi.fn(),
   getPayoutProjection: vi.fn(),
+  getBalanceAdjustments: vi.fn(),
 }));
 vi.mock('../lib/api', () => api);
 vi.mock('next/link', () => ({
@@ -445,5 +447,65 @@ describe('AD-12 Par personne', () => {
     api.getFinanceUserSummary.mockRejectedValue({ statusCode: 404, message: 'Compte introuvable.' });
     render(<UserFinanceView id="u-x" />);
     expect(await screen.findByText('Compte introuvable.')).toBeInTheDocument();
+  });
+});
+
+describe('F-14: an erased account in a finance row is plain text (it has no financial summary)', () => {
+  const GONE = { id: 'u-gone', displayName: 'Utilisateur supprimé', deleted: true as const };
+  const noLink = (name: string) => expect(screen.queryByRole('link', { name })).not.toBeInTheDocument();
+
+  it('« Ajustements »: the erased creator is text, a live one a link', async () => {
+    api.getBalanceAdjustments.mockResolvedValue({
+      items: [
+        { id: 'adj-1', creator: GONE, amountCents: -1200, reason: "Solde d'un compte supprimé", admin: 'Encre & Plume', createdAt: '2026-12-15T05:30:00.000Z' },
+        { id: 'adj-2', creator: { id: 'u-lea', displayName: 'Léa Bernard' }, amountCents: 300, reason: 'Écart', admin: 'Sam Roche', createdAt: '2026-12-14T10:00:00.000Z' },
+      ],
+      page: 1, pageSize: 20, total: 2,
+    });
+    render(<AdjustmentsView />);
+    expect(await screen.findByText('Utilisateur supprimé')).toBeInTheDocument();
+    noLink('Utilisateur supprimé');
+    expect(screen.getByRole('link', { name: 'Léa Bernard' })).toHaveAttribute('href', '/admin/finances/utilisateurs/u-lea');
+  });
+
+  it('« Remboursements », « Litiges », « Versements » and the transaction drawer', async () => {
+    api.getFinanceRefundRequests.mockResolvedValue({
+      items: [{ id: 'rr-9', status: 'pending', reason: 'wrong_amount', details: null, createdAt: '2026-12-12T10:00:00.000Z', decidedAt: null, decisionNote: null, decidedBy: null, requester: GONE,
+        payment: { id: 'pay-9', kind: 'donation', description: 'Don', amountCents: 2000, refundedCents: 0, refundableCents: 2000, paidAt: '2026-12-10T10:00:00.000Z' }, ownMoney: false }],
+      page: 1, pageSize: 20, total: 1,
+    });
+    const { unmount: u1 } = render(<RefundRequestsView />);
+    expect(await screen.findByText('Utilisateur supprimé')).toBeInTheDocument();
+    noLink('Utilisateur supprimé');
+    u1();
+
+    api.getFinanceDisputes.mockResolvedValue({
+      items: [{ id: 'd-9', pspDisputeId: 'dp_9', status: 'received', amountCents: 3000, reason: null, dueBy: null, resolvedAt: null, createdAt: '2026-12-08T00:00:00.000Z',
+        payment: { id: 'pay-9', description: 'Don', amountCents: 3000, payer: GONE }, heldCents: 3000, evidenceSubmittedAt: null, timeline: [] }],
+      page: 1, pageSize: 20, total: 1,
+    });
+    const { unmount: u2 } = render(<DisputesView />);
+    expect(await screen.findByText('Utilisateur supprimé')).toBeInTheDocument();
+    noLink('Utilisateur supprimé');
+    u2();
+
+    api.getPayoutFreezes.mockResolvedValue({ items: [{ creator: GONE, reason: 'Soupçon de fraude', frozenBy: null, frozenAt: '2026-12-14T10:00:00.000Z' }], page: 1, pageSize: 20, total: 1 });
+    api.getFinanceTransactions.mockResolvedValue({ ...TX, items: [{ ...TX.items[2], to: { kind: 'account', id: 'u-gone', name: 'Utilisateur supprimé', payoutsFrozen: true, deleted: true } }] });
+    const { unmount: u3 } = render(<PayoutsView />);
+    expect(await screen.findAllByText('Utilisateur supprimé')).toHaveLength(2); // the freeze and the payout row
+    noLink('Utilisateur supprimé');
+    u3();
+
+    api.getFinanceTransactions.mockResolvedValue(TX);
+    api.getFinancePayout.mockResolvedValue({
+      transaction: { ...TX.items[2], to: { kind: 'account', id: 'u-gone', name: 'Utilisateur supprimé', payoutsFrozen: false, deleted: true } },
+      payout: { id: 'po-1', periodLabel: 'Novembre 2025', periodStart: '2025-11-01T00:00:00.000Z', periodEnd: '2025-11-30T00:00:00.000Z', grossCents: 10_000, commissionCents: 800, vatCents: 160, adjustmentCents: 0, netCents: 9040, status: 'paid', requestedAt: '2025-12-01T06:00:00.000Z', paidAt: '2025-12-01T07:00:00.000Z' },
+      providerRef: 'tr_1', destinationRef: null, bankFailureCode: null, timeline: [],
+    });
+    render(<TransactionsView />);
+    await userEvent.click(await screen.findByRole('button', { name: /^Détails : Versement/ }));
+    const drawer = await screen.findByRole('dialog', { name: /Versement/ });
+    expect(await within(drawer).findByText('Utilisateur supprimé')).toBeInTheDocument();
+    expect(within(drawer).queryByRole('link', { name: 'Utilisateur supprimé' })).not.toBeInTheDocument();
   });
 });

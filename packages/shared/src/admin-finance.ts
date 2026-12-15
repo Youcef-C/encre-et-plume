@@ -32,6 +32,15 @@ export interface FinanceParty {
   name: string;
   /** An account whose payouts are frozen (« Versements gelés »). */
   payoutsFrozen?: boolean;
+  /** An erased account (F-14): shown as plain text, it has no financial summary. */
+  deleted?: true;
+}
+
+/** A person named in a finance row. `deleted`: an erased account (F-14), shown as plain text (it has no financial summary). */
+export interface FinancePerson {
+  id: string;
+  displayName: string;
+  deleted?: true;
 }
 
 export interface FinanceTransaction {
@@ -171,7 +180,7 @@ export interface FinanceDispute {
   dueBy: string | null;
   resolvedAt: string | null;
   createdAt: string;
-  payment: { id: string; description: string; amountCents: number; payer: { id: string; displayName: string } };
+  payment: { id: string; description: string; amountCents: number; payer: FinancePerson };
   /** Held from the creators while it runs; on a lost dispute, the clawback executed on their balance. */
   heldCents: number;
   /** The staff's own « Preuves envoyées » (the status stays the provider's). */
@@ -237,7 +246,7 @@ export interface AdminRefundRequest {
   decidedAt: string | null;
   decisionNote: string | null;
   decidedBy: string | null;
-  requester: { id: string; displayName: string };
+  requester: FinancePerson;
   payment: { id: string; kind: PaymentKind; description: string; amountCents: number; refundedCents: number; refundableCents: number; paidAt: string | null };
   /** The viewing admin is its payer or its payee: another admin decides. */
   ownMoney: boolean;
@@ -251,7 +260,7 @@ export interface AdminRefundRequestsResponse {
 }
 
 export interface PayoutFreezeDto {
-  creator: { id: string; displayName: string };
+  creator: FinancePerson;
   reason: string;
   frozenBy: string | null;
   frozenAt: string;
@@ -266,7 +275,7 @@ export interface PayoutFreezesResponse {
 
 export interface BalanceAdjustmentDto {
   id: string;
-  creator: { id: string; displayName: string };
+  creator: FinancePerson;
   amountCents: number;
   reason: string;
   admin: string | null;

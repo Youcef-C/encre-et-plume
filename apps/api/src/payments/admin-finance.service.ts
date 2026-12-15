@@ -27,6 +27,7 @@ import {
   type FinanceDispute,
   type FinanceDisputesResponse,
   type FinanceParty,
+  type FinancePerson,
   type FinancePaymentDetail,
   type FinancePayoutDetail,
   type FinanceReasonBody,
@@ -106,6 +107,9 @@ const paged = (page?: number) => {
   return { page: p, skip: (p - 1) * PAGE, take: PAGE };
 };
 const ACTOR = { actor: { select: { displayName: true } } } as const;
+/** A person named in a row; an erased one (F-14) is flagged: the web shows it as text, it has no financial summary. */
+const PERSON = { select: { id: true, displayName: true, deletedAt: true } } as const;
+const person = (a: { id: string; displayName: string; deletedAt: Date | null }): FinancePerson => ({ id: a.id, displayName: a.displayName, ...(a.deletedAt && { deleted: true as const }) });
 
 /**
  * AD-12 « Finances » (admin only: the controller's RolesGuard re-reads the role). Reads across the ledgers; every action
@@ -182,7 +186,7 @@ export class AdminFinanceService {
     const p = await this.prisma.payment.findUnique({
       where: { id },
       include: {
-        payer: { select: { id: true, displayName: true } },
+        payer: PERSON,
         refunds: { orderBy: { createdAt: 'asc' } },
         refundRequests: { orderBy: { createdAt: 'asc' } },
         disputes: { orderBy: { createdAt: 'asc' } },
@@ -275,7 +279,7 @@ export class AdminFinanceService {
       this.payouts.balance(userId),
       this.prisma.payout.findMany({ where: { creatorId: userId }, orderBy: [{ requestedAt: 'desc' }, { id: 'desc' }], take: 5 }),
       this.prisma.payoutMethod.findUnique({ where: { accountId: userId }, select: { ibanLast4: true, verified: true } }),
-      this.prisma.payoutFreeze.findUnique({ where: { accountId: userId }, include: { frozenBy: { select: { displayName: true } }, account: { select: { id: true, displayName: true } } } }),
+      this.prisma.payoutFreeze.findUnique({ where: { accountId: userId }, include: { frozenBy: { select: { displayName: true } }, account: PERSON } }),
       this.prisma.balanceAdjustment.findMany({ where: { creatorId: userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 5, include: ADJ_INCLUDE }),
       this.prisma.financeAudit.findMany({ where: { targetType: 'account', targetId: userId }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: PAGE, include: ACTOR }),
     ]);
@@ -328,7 +332,7 @@ export class AdminFinanceService {
         orderBy: [{ createdAt: order }, { id: order }],
         skip,
         take,
-        include: { payment: true, requester: { select: { id: true, displayName: true } }, decidedBy: { select: { displayName: true } } },
+        include: { payment: true, requester: PERSON, decidedBy: { select: { displayName: true } } },
       }),
       this.prisma.refundRequest.count({ where }),
     ]);
@@ -343,7 +347,7 @@ export class AdminFinanceService {
         decidedAt: iso(r.decidedAt),
         decisionNote: r.decisionNote,
         decidedBy: r.decidedBy?.displayName ?? null,
-        requester: r.requester,
+        requester: person(r.requester),
         payment: {
           id: r.payment.id,
           kind: r.payment.kind as PaymentKind,
@@ -371,7 +375,7 @@ export class AdminFinanceService {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take,
-        include: { payment: { include: { payer: { select: { id: true, displayName: true } } } } },
+        include: { payment: { include: { payer: PERSON } } },
       }),
       this.prisma.dispute.count({ where }),
     ]);
@@ -386,7 +390,7 @@ export class AdminFinanceService {
         orderBy: [{ frozenAt: 'desc' }, { accountId: 'desc' }],
         skip,
         take,
-        include: { frozenBy: { select: { displayName: true } }, account: { select: { id: true, displayName: true } } },
+        include: { frozenBy: { select: { displayName: true } }, account: PERSON },
       }),
       this.prisma.payoutFreeze.count(),
     ]);
@@ -612,13 +616,14 @@ export class AdminFinanceService {
     const accountIds = [...new Set(rows.flatMap((r) => [r.fromId, r.toScope === 'profile' ? r.toId : null]).filter((x): x is string => !!x))];
     const workIds = [...new Set(rows.filter((r) => r.toScope === 'project').map((r) => r.toId))];
     const [accounts, works, frozen] = await Promise.all([
-      accountIds.length ? this.prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, displayName: true } }) : [],
+      accountIds.length ? this.prisma.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, displayName: true, deletedAt: true } }) : [],
       workIds.length ? this.prisma.work.findMany({ where: { id: { in: workIds } }, select: { id: true, title: true } }) : [],
       accountIds.length ? this.prisma.payoutFreeze.findMany({ where: { accountId: { in: accountIds } }, select: { accountId: true } }) : [],
     ]);
     const name = new Map<string, string>([...accounts.map((a) => [a.id, a.displayName] as const), ...works.map((w) => [w.id, w.title] as const)]);
     const frozenIds = new Set(frozen.map((f) => f.accountId));
-    const account = (id: string): FinanceParty => ({ kind: 'account', id, name: name.get(id) ?? 'Compte supprimé', payoutsFrozen: frozenIds.has(id) });
+    const erased = new Set(accounts.filter((a) => a.deletedAt).map((a) => a.id));
+    const account = (id: string): FinanceParty => ({ kind: 'account', id, name: name.get(id) ?? 'Compte supprimé', payoutsFrozen: frozenIds.has(id), ...(erased.has(id) && { deleted: true as const }) });
     return rows.map((r) => ({
       id: r.id,
       type: r.type,
@@ -634,7 +639,7 @@ export class AdminFinanceService {
 
   /** Disputes with what the ledger held for each (the hold entry, keyed by the provider's dispute id) and their history. */
   private async toDisputes(
-    rows: (Dispute & { payment: { id: string; description: string; amountCents: number; payer: { id: string; displayName: string } } })[],
+    rows: (Dispute & { payment: { id: string; description: string; amountCents: number; payer: { id: string; displayName: string; deletedAt: Date | null } } })[],
   ): Promise<FinanceDispute[]> {
     if (!rows.length) return [];
     const [holds, audits] = await Promise.all([
@@ -651,7 +656,7 @@ export class AdminFinanceService {
       dueBy: iso(d.dueBy),
       resolvedAt: iso(d.resolvedAt),
       createdAt: d.createdAt.toISOString(),
-      payment: { id: d.payment.id, description: d.payment.description, amountCents: d.payment.amountCents, payer: d.payment.payer },
+      payment: { id: d.payment.id, description: d.payment.description, amountCents: d.payment.amountCents, payer: person(d.payment.payer) },
       heldCents: held.get(d.pspDisputeId) ?? 0,
       evidenceSubmittedAt: iso(d.evidenceSubmittedAt),
       timeline: [
@@ -686,16 +691,23 @@ export class AdminFinanceService {
   }
 }
 
-const ADJ_INCLUDE = { creator: { select: { id: true, displayName: true } }, admin: { select: { displayName: true } } } as const;
+const ADJ_INCLUDE = { creator: PERSON, admin: { select: { displayName: true } } } as const;
 
-function toAdjustment(a: { id: string; amountCents: number; reason: string; createdAt: Date; creator: { id: string; displayName: string }; admin: { displayName: string } | null }): BalanceAdjustmentDto {
+function toAdjustment(a: { id: string; amountCents: number; reason: string; createdAt: Date; creator: { id: string; displayName: string; deletedAt: Date | null }; admin: { displayName: string } | null }): BalanceAdjustmentDto {
   // MR-6 × F-14: an erased account's old balance moved to the platform (no admin): its motif key, shown in French, by the platform.
-  if (a.reason === ERASED_BALANCE_FORFEIT) return { id: a.id, creator: a.creator, amountCents: a.amountCents, reason: ERASED_BALANCE_FORFEIT_LABEL, admin: 'Encre & Plume', createdAt: a.createdAt.toISOString() };
-  return { id: a.id, creator: a.creator, amountCents: a.amountCents, reason: a.reason, admin: a.admin?.displayName ?? null, createdAt: a.createdAt.toISOString() };
+  const platform = a.reason === ERASED_BALANCE_FORFEIT;
+  return {
+    id: a.id,
+    creator: person(a.creator),
+    amountCents: a.amountCents,
+    reason: platform ? ERASED_BALANCE_FORFEIT_LABEL : a.reason,
+    admin: platform ? 'Encre & Plume' : (a.admin?.displayName ?? null),
+    createdAt: a.createdAt.toISOString(),
+  };
 }
 
-function toFreeze(f: { reason: string; frozenAt: Date; frozenBy: { displayName: string } | null; account: { id: string; displayName: string } }): PayoutFreezeDto {
-  return { creator: f.account, reason: f.reason, frozenBy: f.frozenBy?.displayName ?? null, frozenAt: f.frozenAt.toISOString() };
+function toFreeze(f: { reason: string; frozenAt: Date; frozenBy: { displayName: string } | null; account: { id: string; displayName: string; deletedAt: Date | null } }): PayoutFreezeDto {
+  return { creator: person(f.account), reason: f.reason, frozenBy: f.frozenBy?.displayName ?? null, frozenAt: f.frozenAt.toISOString() };
 }
 
 /** Motif obligatoire on every action. */

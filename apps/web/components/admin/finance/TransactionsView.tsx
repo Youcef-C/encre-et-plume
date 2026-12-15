@@ -33,7 +33,7 @@ import Parts from '../../Parts';
 import Toast from '../../Toast';
 import { WarningIcon } from '../../icons';
 import { PersonSearch } from '../ActionLogAdmin';
-import { FinanceActionDialog, ListState, Pager, Pill, Timeline, TxStatus, euros, financeChanged, fmtDay, fmtTime } from './shared';
+import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, Timeline, TxStatus, euros, financeChanged, fmtDay, fmtTime } from './shared';
 
 const TOAST_MS = 4000;
 const party = (p: FinanceTransaction['from']) => p?.name ?? 'Encre & Plume';
@@ -313,7 +313,7 @@ export function TransactionDrawer({ row, onClose, onChanged, say }: { row: Finan
                 </Line>
                 <Line term="De">{party(data.transaction.from)}</Line>
                 <Line term="À">
-                  {data.transaction.to?.kind === 'account' ? <Link href={`/admin/finances/utilisateurs/${data.transaction.to.id}`}>{data.transaction.to.name}</Link> : party(data.transaction.to)}
+                  {data.transaction.to?.kind === 'account' ? <PersonLink id={data.transaction.to.id} name={data.transaction.to.name} deleted={data.transaction.to.deleted} /> : party(data.transaction.to)}
                   {data.transaction.to?.payoutsFrozen && (
                     <>
                       {' '}

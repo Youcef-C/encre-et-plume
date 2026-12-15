@@ -31,6 +31,8 @@ const DAY = 86_400_000;
 const monthsAgo = (m: number) => new Date(Date.now() - m * 31 * DAY);
 const sum = (rows: { cents: number }[]) => rows.reduce((s, r) => s + r.cents, 0);
 const run = (accounts: string[]) => forfeitErasedBalances(prisma, new Date(), accounts);
+const noop = {} as never;
+const finance = () => new AdminFinanceService(prisma as never, noop, noop, noop, noop, noop, noop, { get: async () => null } as never, noop);
 
 async function tombstone(name: string, erasedMonthsAgo: number, earnings: number[]) {
   const a = await prisma.account.create({
@@ -55,6 +57,8 @@ beforeAll(async () => {
   const admin = await prisma.account.create({ data: { displayName: `Forfeit admin ${tag}`, email: `forfeit-admin-${tag}@example.test`, passwordHash: 'x', profileSlug: `forfeit-admin-${tag}`, role: 'admin' } });
   ids.ADMIN = admin.id;
   await tombstone('OLD', 13, [900, 300]);
+  // A payout it was paid before its erasure (its earnings since are the unpaid ones).
+  await prisma.payout.create({ data: { creatorId: ids.OLD, periodStart: monthsAgo(15), periodEnd: monthsAgo(15), grossCents: 2000, commissionCents: 160, vatCents: 32, netCents: 1808, status: 'paid', requestedAt: monthsAgo(15), paidAt: monthsAgo(15) } });
   await tombstone('RECENT', 2, [500]);
   await tombstone('FROZEN', 13, [700]);
   await prisma.payoutFreeze.create({ data: { accountId: ids.FROZEN, reason: 'Fraude présumée sur les dons de mars', frozenById: admin.id } });
@@ -71,6 +75,7 @@ afterAll(async () => {
     await prisma.financeAudit.deleteMany({ where: { targetId: { in: people } } });
     await prisma.balanceAdjustment.deleteMany({ where: { creatorId: { in: people } } });
     await prisma.payoutFreeze.deleteMany({ where: { accountId: { in: people } } });
+    await prisma.payout.deleteMany({ where: { creatorId: { in: people } } });
     await prisma.earning.deleteMany({ where: { scopeId: { in: people } } });
     await prisma.revenueSplit.deleteMany({ where: { scopeId: { in: people } } });
     await prisma.account.deleteMany({ where: { id: { in: people } } });
@@ -137,13 +142,22 @@ describe('MR-6 × F-14: an erased account\'s unpaid balance goes to the platform
 
   it('shows in the AD-12 « Ajustements » view as the platform\'s move, with its motif in French', async () => {
     if (!dbAvailable) return;
-    const noop = {} as never;
-    const service = new AdminFinanceService(prisma as never, noop, noop, noop, noop, noop, noop, noop, noop);
-    const { items } = await service.adjustments({ creatorId: ids.OLD });
+    const { items } = await finance().adjustments({ creatorId: ids.OLD });
     expect(items).toEqual(
-      expect.arrayContaining([expect.objectContaining({ amountCents: -1200, reason: ERASED_BALANCE_FORFEIT_LABEL, admin: 'Encre & Plume', creator: { id: ids.OLD, displayName: ANONYMIZED_DISPLAY_NAME } })]),
+      expect.arrayContaining([expect.objectContaining({ amountCents: -1200, reason: ERASED_BALANCE_FORFEIT_LABEL, admin: 'Encre & Plume', creator: { id: ids.OLD, displayName: ANONYMIZED_DISPLAY_NAME, deleted: true } })]),
     );
     expect(ERASED_BALANCE_FORFEIT_LABEL).not.toMatch(/—|·/);
+  });
+
+  it('every AD-12 row that names an erased account says so (shown as plain text: it has no financial summary)', async () => {
+    if (!dbAvailable) return;
+    const freezes = await finance().freezes({});
+    expect(freezes.items.find((f) => f.creator.id === ids.FROZEN)?.creator).toEqual({ id: ids.FROZEN, displayName: ANONYMIZED_DISPLAY_NAME, deleted: true });
+    const payouts = await finance().transactions({ type: 'payout', userId: ids.OLD, from: monthsAgo(16).toISOString() });
+    expect(payouts.items.map((t) => t.to)).toEqual([expect.objectContaining({ kind: 'account', id: ids.OLD, deleted: true })]);
+    // A live account carries no flag.
+    await prisma.balanceAdjustment.create({ data: { creatorId: ids.ADMIN, amountCents: 100, reason: 'Écart de rapprochement', adminId: ids.ADMIN } });
+    expect((await finance().adjustments({ creatorId: ids.ADMIN })).items[0].creator).toEqual({ id: ids.ADMIN, displayName: `Forfeit admin ${tag}` });
   });
 
   it('the reconciliation does not flag it: no provider movement, no ledger row it compares', async () => {

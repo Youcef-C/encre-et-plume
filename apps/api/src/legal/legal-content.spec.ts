@@ -59,7 +59,13 @@ describe('legal-content (seed source loader)', () => {
     expect(privacy).toContain('jamais l&#39;adresse elle-même');
   });
 
-  it('AD-11: the CGU and the privacy policy disclose that staff may read conversations, for a report or a safety or legal matter only, every read logged', () => {
+  it('MR-6 (owner 2026-12-15): the CGU say what happens to money still owed when an account is deleted', () => {
+    const cgu = byKind['cgu']!.content;
+    expect(cgu).toContain('Sommes dues à la fin du Compte');
+    expect(cgu).toContain('reste dû pendant douze (12) mois à compter de la suppression du Compte, puis est acquis à l&#39;Éditeur');
+  });
+
+    it('AD-11: the CGU and the privacy policy disclose that staff may read conversations, for a report or a safety or legal matter only, every read logged', () => {
     for (const kind of ['cgu', 'privacy']) {
       const text = byKind[kind]!.content;
       expect(text).toMatch(/y compris (une conversation privée|les conversations privées)/);

@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SessionContext } from '../lib/session';
-import type { AccountSummary } from '@encre-et-plume/shared';
+import type { AccountSummary, PayoutBalance } from '@encre-et-plume/shared';
 import SupprimerCompteModal from '../components/SupprimerCompteModal';
 
 // vi.hoisted ensures mockPush is available inside the vi.mock factory
@@ -14,6 +14,7 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('../lib/api', () => ({
   deleteAccount: vi.fn(),
+  getPayoutBalance: vi.fn(),
 }));
 import * as api from '../lib/api';
 
@@ -45,9 +46,57 @@ function renderModal() {
   );
 }
 
+const balance = (availableCents: number, pendingCents = 0) => ({ availableCents, pendingCents }) as PayoutBalance;
+const open = async () => {
+  const user = userEvent.setup();
+  renderModal();
+  await user.click(screen.getByRole('button', { name: /supprimer mon compte/i }));
+  return { user, dialog: screen.getByRole('dialog') };
+};
+
 describe('SupprimerCompteModal', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(api.getPayoutBalance).mockResolvedValue(balance(0));
+  });
+
+  describe('owner 2026-12-15: an unpaid balance is told before the confirmation', () => {
+    it('says what is owed, that it can be withdrawn first, and that otherwise it is held 12 months then goes to the platform', async () => {
+      vi.mocked(api.getPayoutBalance).mockResolvedValue(balance(1240, 300));
+      const { dialog } = await open();
+      const notice = await within(dialog).findByRole('note');
+      expect(notice).toHaveTextContent('Revenus non versés : 15,40 €.');
+      expect(notice).toHaveTextContent('Retirez-les avant de supprimer votre compte');
+      expect(within(notice).getByRole('link', { name: 'Revenus, onglet Versements' })).toHaveAttribute('href', '/revenus/versements');
+      expect(notice).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+      expect(notice.textContent).not.toMatch(/—|·/);
+    });
+
+    it.each([0, -200])('nothing owed (%i cents): no notice', async (cents) => {
+      vi.mocked(api.getPayoutBalance).mockResolvedValue(balance(cents));
+      const { user, dialog } = await open();
+      await user.type(screen.getByLabelText(/tapez.*supprimer/i), 'SUPPRIMER');
+      await user.type(screen.getByLabelText(/mot de passe/i), 'mypassword');
+      // Enabled once the balance is read: from then on, no notice.
+      await waitFor(() => expect(screen.getByRole('button', { name: /confirmer la suppression/i })).not.toBeDisabled());
+      expect(within(dialog).queryByRole('note')).not.toBeInTheDocument();
+    });
+
+    it('the balance cannot be read: the rule is still told, without an amount', async () => {
+      vi.mocked(api.getPayoutBalance).mockRejectedValue(new Error('réseau'));
+      const { dialog } = await open();
+      const notice = await within(dialog).findByRole('note');
+      expect(notice).toHaveTextContent('Si des revenus vous sont encore dus');
+      expect(notice).toHaveTextContent('reste dû pendant 12 mois, puis revient à la plateforme');
+    });
+
+    it('the confirmation waits for the balance (nobody confirms before being told)', async () => {
+      vi.mocked(api.getPayoutBalance).mockReturnValue(new Promise(() => undefined));
+      const { user } = await open();
+      await user.type(screen.getByLabelText(/tapez.*supprimer/i), 'SUPPRIMER');
+      await user.type(screen.getByLabelText(/mot de passe/i), 'mypassword');
+      expect(screen.getByRole('button', { name: /confirmer la suppression/i })).toBeDisabled();
+    });
   });
 
   it('shows "Supprimer mon compte" trigger button', () => {

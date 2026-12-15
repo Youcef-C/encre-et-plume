@@ -205,6 +205,10 @@ Les CGU s'appliquent tant que l'Utilisateur dispose d'un Compte.
 
 **Effets de la fin du Compte** : les données personnelles sont traitées selon la Politique de confidentialité ; les Contenus publiés sont retirés du Service, à l'exception (i) des crédits d'auteur maintenus au titre de l'article 8.3, (ii) des Contenus intégrés à une Œuvre collaborative, qui demeurent accessibles aux autres membres du Groupe dans les conditions dont ils ont convenu, et (iii) des éléments dont la conservation est imposée par la loi.
 
+**Sommes dues à la fin du Compte** : lorsque des fonctionnalités payantes sont ouvertes (article 6), les revenus encore dus à l'Utilisateur (sa part des soutiens et des dons reçus, non encore versée) peuvent être retirés avant la suppression du Compte, depuis Revenus, onglet Versements. À la suppression, ils sont versés sur son compte de versement vérifié lorsque c'est possible (solde au moins égal au seuil minimal de versement, versements non suspendus). **Ce qui ne peut pas lui être versé reste dû pendant douze (12) mois à compter de la suppression du Compte, puis est acquis à l'Éditeur.** L'Utilisateur en est informé, avec le montant dû, avant de confirmer la suppression.
+
+> **À faire valider par un avocat avant publication.** L'acquisition à l'Éditeur des sommes non versées douze mois après la suppression du Compte est la décision de l'exploitant (MR-6, 2026-12-15, durée à confirmer) : vérifier sa validité au regard des clauses abusives (article L. 212-1 du Code de la consommation) et du droit des obligations, et la reprendre dans les futures CGV.
+
 ## Article 13 : Modification des CGU
 
 L'Éditeur peut modifier les présentes. Toute modification est portée à la connaissance de l'Utilisateur **[DELAI_PREAVIS_MODIFICATION] avant son entrée en vigueur**, par [MOYEN_INFORMATION_MODIFICATION].

@@ -5,14 +5,13 @@
 // lost dispute: the clawback executed on their balance), its history; the staff adds notes and marks the evidence
 // sent. Won and lost are the provider's word only (they move money).
 import { useState } from 'react';
-import Link from 'next/link';
 import { DISPUTE_STATUSES, DISPUTE_STATUS_LABEL, type DisputeStatus, type FinanceDispute } from '@encre-et-plume/shared';
 import { getFinanceDisputes, updateFinanceDispute } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
-import { FinanceActionDialog, ListState, Pager, Pill, Timeline, euros, financeChanged, fmtDay } from './shared';
+import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, Timeline, euros, financeChanged, fmtDay } from './shared';
 import { useToast } from './TransactionsView';
 
 type Filter = DisputeStatus | 'open' | '';
@@ -77,7 +76,7 @@ export default function DisputesView() {
                     {fmtDay(d.createdAt)}
                   </td>
                   <td role="cell" data-label="Paiement" className="ep-rev-td-name">
-                    <Link href={`/admin/finances/utilisateurs/${d.payment.payer.id}`}>{d.payment.payer.displayName}</Link>
+                    <PersonLink id={d.payment.payer.id} name={d.payment.payer.displayName} deleted={d.payment.payer.deleted} />
                     <div style={{ fontSize: 12, fontWeight: 400, color: 'var(--muted)' }}>
                       <Parts items={[d.payment.description, euros(d.payment.amountCents), d.pspDisputeId]} />
                     </div>

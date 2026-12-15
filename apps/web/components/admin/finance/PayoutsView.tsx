@@ -5,7 +5,6 @@
 // versements » for its creator or the « Versements gelés » badge. A freeze stops withdrawals and the monthly run; the
 // earnings keep accruing (the creator's « Versements » page says it and sends them to the support).
 import { useState } from 'react';
-import Link from 'next/link';
 import type { FinanceTransaction, FinanceTxStatus } from '@encre-et-plume/shared';
 import { freezePayouts, getFinanceTransactions, getPayoutFreezes, getPayoutProjection, unfreezePayouts } from '../../../lib/api';
 import { useFetchState } from '../../../lib/useFetchState';
@@ -13,7 +12,7 @@ import { useSession } from '../../../lib/session';
 import OnBrandSelect from '../../form/OnBrandSelect';
 import Parts from '../../Parts';
 import Toast from '../../Toast';
-import { FinanceActionDialog, ListState, Pager, Pill, TxStatus, euros, financeChanged, fmtDay } from './shared';
+import { FinanceActionDialog, ListState, Pager, PersonLink, Pill, TxStatus, euros, financeChanged, fmtDay } from './shared';
 import { Section, TransactionDrawer, useToast } from './TransactionsView';
 
 const PAYOUT_FILTERS: { value: FinanceTxStatus | ''; label: string }[] = [
@@ -106,9 +105,7 @@ export default function PayoutsView() {
             {freezes.data.items.map((f) => (
               <li key={f.creator.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
                 <div style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                  <Link href={`/admin/finances/utilisateurs/${f.creator.id}`} style={{ fontWeight: 700 }}>
-                    {f.creator.displayName}
-                  </Link>{' '}
+                  <PersonLink id={f.creator.id} name={f.creator.displayName} deleted={f.creator.deleted} style={{ fontWeight: 700 }} />{' '}
                   <Pill>Versements gelés</Pill>
                   <div style={{ fontSize: 13, color: 'var(--muted)' }}>
                     <Parts items={[f.reason, `le ${fmtDay(f.frozenAt)}`, f.frozenBy ? `par ${f.frozenBy}` : null]} />
@@ -162,14 +159,14 @@ export default function PayoutsView() {
               </thead>
               <tbody role="rowgroup">
                 {payouts.data.items.map((t) => {
-                  const creator = { id: t.to!.id, name: t.to!.name };
+                  const creator = { id: t.to!.id, name: t.to!.name, deleted: t.to!.deleted };
                   return (
                     <tr key={t.id} role="row">
                       <td role="cell" data-label="Demandé le" style={{ whiteSpace: 'nowrap' }}>
                         {fmtDay(t.at)}
                       </td>
                       <td role="cell" data-label="Personne" className="ep-rev-td-name">
-                        <Link href={`/admin/finances/utilisateurs/${creator.id}`}>{creator.name}</Link>
+                        <PersonLink id={creator.id} name={creator.name} deleted={creator.deleted} />
                       </td>
                       <td role="cell" data-label="Net versé" className="ep-rev-td-mine" style={{ whiteSpace: 'nowrap' }}>
                         {euros(t.amountCents)}

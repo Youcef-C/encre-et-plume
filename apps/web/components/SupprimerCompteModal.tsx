@@ -5,11 +5,13 @@
 // On success: clears session + redirects to /compte-supprime.
 
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useScrollLock } from '../lib/useScrollLock';
 import { useRouter } from 'next/navigation';
 import { useSession } from '../lib/session';
-import { deleteAccount } from '../lib/api';
-import type { ApiError } from '@encre-et-plume/shared';
+import { deleteAccount, getPayoutBalance } from '../lib/api';
+import { formatCentsAmount } from '../lib/work';
+import { ERASED_BALANCE_HOLD_MONTHS, type ApiError } from '@encre-et-plume/shared';
 import { XIcon } from './icons';
 
 const CONFIRM_WORD = 'SUPPRIMER';
@@ -48,18 +50,33 @@ export default function SupprimerCompteModal() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // MR-6 × F-14 (owner 2026-12-15): what is still owed is told before the confirmation. undefined = loading, null = unreadable.
+  const [owedCents, setOwedCents] = useState<number | null | undefined>(undefined);
 
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const firstInputRef = useRef<HTMLInputElement>(null);
 
-  const canSubmit = confirmWord === CONFIRM_WORD && password.length > 0;
+  const canSubmit = confirmWord === CONFIRM_WORD && password.length > 0 && owedCents !== undefined;
 
   // Focus first input when modal opens
   useEffect(() => {
     if (open) {
       firstInputRef.current?.focus();
     }
+  }, [open]);
+
+  // The unpaid balance (available + « en attente »), read at each opening; a failed read still tells the rule.
+  useEffect(() => {
+    if (!open) return;
+    let live = true;
+    setOwedCents(undefined);
+    getPayoutBalance()
+      .then((b) => live && setOwedCents(b.availableCents + b.pendingCents))
+      .catch(() => live && setOwedCents(null));
+    return () => {
+      live = false;
+    };
   }, [open]);
 
   const handleClose = () => {
@@ -193,6 +210,21 @@ export default function SupprimerCompteModal() {
                 <li>Abonnements arrêtés</li>
                 <li>Données de paiement conservées le temps légal</li>
               </ul>
+
+              {/* MR-6 × F-14: an unpaid balance, told before the confirmation (CGU article 12). */}
+              {(owedCents === null || (owedCents ?? 0) > 0) && (
+                <p role="note" style={{ margin: '0 0 14px', padding: '9px 11px', border: '1px solid var(--line)', borderRadius: 4, color: 'var(--ink)' }}>
+                  {typeof owedCents === 'number' ? (
+                    <>
+                      <b>Revenus non versés : {formatCentsAmount(owedCents)} €.</b> Retirez-les avant de supprimer votre compte, depuis{' '}
+                    </>
+                  ) : (
+                    <>Si des revenus vous sont encore dus, retirez-les avant de supprimer votre compte, depuis </>
+                  )}
+                  <Link href="/revenus/versements">Revenus, onglet Versements</Link>. Sinon, ce qui ne peut pas vous être versé
+                  reste dû pendant {ERASED_BALANCE_HOLD_MONTHS} mois, puis revient à la plateforme.
+                </p>
+              )}
 
               {/* Confirmation word */}
               <div style={{ marginBottom: 12 }}>
