@@ -303,7 +303,8 @@ export interface WorkspacePage {
 
 export interface PlancheArt {
   thumb: string;
-  web: string;
+  /** null when the media has no `web` derivative: the srcset then offers the thumb only, never the original. */
+  web: string | null;
 }
 
 /** CS-20 — the scenario handoff pin carried by a board card. `stale` is derived SERVER-side (one

@@ -78,7 +78,8 @@ export interface CreateCorrectionReplyRequest {
   text: string;
 }
 export const CORRECTION_REPLY_MAX = 2000;
-/** ponytail: a correction's thread is a few lines; past this the oldest ones are read in the editor history. */
+/** ponytail: a correction's thread is a few lines, so only its first 50 replies are read; page the thread
+ *  if one ever grows past that. */
 export const CORRECTION_REPLIES_SHOWN = 50;
 
 export type CreateCorrectionRequest =

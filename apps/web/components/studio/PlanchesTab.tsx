@@ -129,9 +129,12 @@ export default function PlanchesTab() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // A private drawing's signed URLs live minutes (F-10); a lazy vignette scrolled into view later can
-  // find them expired. Refetch the workspace (fresh signatures), at most once a minute.
+  // find them expired. A failed image falls back to the hatch (never a blank tile), and the workspace is
+  // refetched for fresh signatures, at most once a minute. Keyed by URL: a new signature tries again.
+  const [failedArt, setFailedArt] = useState<ReadonlySet<string>>(() => new Set());
   const artRetryAt = useRef(0);
-  const onArtError = () => {
+  const onArtError = (thumb: string) => {
+    setFailedArt((s) => new Set(s).add(thumb));
     if (Date.now() - artRetryAt.current < 60_000) return;
     artRetryAt.current = Date.now();
     reload();
@@ -271,6 +274,7 @@ export default function PlanchesTab() {
                 const meta = STAGE_META[p.stage];
                 const holder = p.assignees[0] ?? null;
                 const v = drawingVersion(p);
+                const art = p.art && !failedArt.has(p.art.thumb) ? p.art : null;
                 const corrections = p.stage === 'corrections' || p.openCorrectionCount > 0;
                 // Owner 2026-12-13: no « · » — the stage leads (its colour, bold), the details follow lighter.
                 const captionParts = [
@@ -305,7 +309,7 @@ export default function PlanchesTab() {
                         p.stage === 'valide' && !p.openCorrectionCount ? 'is-valid' : '',
                         p.kind === 'pleine' ? 'is-pleine' : '',
                         p.kind === 'intercalaire' ? 'is-intercalaire' : '',
-                        p.art ? 'has-art' : '',
+                        art ? 'has-art' : '',
                         selectedId === p.id ? 'is-selected' : '',
                         spotId === p.id ? 'is-spot' : '',
                         dragId === p.id ? 'is-dragging' : '',
@@ -314,20 +318,20 @@ export default function PlanchesTab() {
                         .join(' ')}
                       style={{ borderBottomColor: meta.color }}
                     >
-                      {p.art && (
+                      {art && (
                         // Owner 2026-12-15: the linked artwork in place of the hatch (F-10 derivatives, a
                         // plain lazy <img> + srcset, no next/image). Decorative: the link's label names it.
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
                           className="ep-planches-art"
-                          src={p.art.thumb}
-                          srcSet={buildSrcSet(p.art)}
+                          src={art.thumb}
+                          srcSet={buildSrcSet(art)}
                           sizes={double ? DOUBLE_ART_SIZES : ART_SIZES}
                           alt=""
                           loading="lazy"
                           decoding="async"
                           draggable={false}
-                          onError={onArtError}
+                          onError={() => onArtError(art.thumb)}
                         />
                       )}
                       <span className="ep-planches-num">{numLabel(n.from, n.to)}</span>

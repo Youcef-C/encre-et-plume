@@ -317,30 +317,43 @@ describe('AssetsService', () => {
     });
   });
 
-  // ── stripArtByMediaId (chemin de fer artwork) ─────────────────────────────
+  // ── stripArt (chemin de fer artwork) ─────────────────────────────────────
   // The strip draws each planche's artwork as a plain <img> + srcset: the `thumb` (320w) and `web`
-  // (1280w) derivatives, through the SAME public/signed policy as the thumbnails above.
-  describe('stripArtByMediaId', () => {
-    it('signs both derivatives of a private media and passes a public one through, in ONE media query', async () => {
-      prisma.media.findMany.mockResolvedValue([
-        MEDIA({ id: 'media-1' }),
-        MEDIA({ id: 'media-2', visibility: 'public', variants: { thumb: 'https://cdn/pub/thumb.webp', web: 'https://cdn/pub/web.webp' } }),
-      ]);
-      const map = await service.stripArtByMediaId(['media-1', 'media-2', 'media-1']);
-      expect(prisma.media.findMany).toHaveBeenCalledTimes(1);
-      expect(prisma.media.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['media-1', 'media-2'] } });
-      expect(map.get('media-1')).toEqual({ thumb: 'https://signed/variant', web: 'https://signed/variant' });
-      expect(s3.presignGet).toHaveBeenCalledWith('asset/acc-me/media-1/thumb.webp', expect.any(Number));
-      expect(s3.presignGet).toHaveBeenCalledWith('asset/acc-me/media-1/web.webp', expect.any(Number));
-      expect(map.get('media-2')).toEqual({ thumb: 'https://cdn/pub/thumb.webp', web: 'https://cdn/pub/web.webp' });
+  // (1280w) derivatives, through the SAME public/private policy as the thumbnails above. Signatures are
+  // stable for a 5-minute window (HTTP cache across workspace reloads), and only the CHOSEN file is signed.
+  describe('stripArt', () => {
+    beforeEach(() => {
+      (s3 as any).presignGetStable = jest.fn((key: string) => Promise.resolve(`https://signed/${key}`));
     });
 
-    it('leaves out a media with no thumb derivative (psd, clip, still processing), and queries nothing for an empty list', async () => {
-      prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'media-1', variants: {} })]);
-      expect((await service.stripArtByMediaId(['media-1'])).has('media-1')).toBe(false);
+    it('per planche, signs the first candidate that has a thumb, and only that one, after ONE media query', async () => {
+      prisma.media.findMany.mockResolvedValue([
+        MEDIA({ id: 'm-clip', variants: { orig: 'asset/acc-me/m-clip.clip' } }), // no derivative: skipped
+        MEDIA({ id: 'm-nemu', variants: { thumb: 'n/thumb.webp', web: 'n/web.webp' } }),
+        MEDIA({ id: 'm-other', variants: { thumb: 'o/thumb.webp', web: 'o/web.webp' } }), // a lower-ranked candidate
+        MEDIA({ id: 'm-pub', visibility: 'public', variants: { thumb: 'https://cdn/p/thumb.webp', web: 'https://cdn/p/web.webp' } }),
+      ]);
+      const arts = await service.stripArt([['m-clip', 'm-nemu', 'm-other'], [], ['m-pub']]);
+      expect(prisma.media.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.media.findMany.mock.calls[0][0].where).toEqual({ id: { in: ['m-clip', 'm-nemu', 'm-other', 'm-pub'] } });
+      expect(arts).toEqual([
+        { thumb: 'https://signed/n/thumb.webp', web: 'https://signed/n/web.webp' },
+        null,
+        { thumb: 'https://cdn/p/thumb.webp', web: 'https://cdn/p/web.webp' },
+      ]);
+      expect((s3 as any).presignGetStable.mock.calls.map((c: unknown[]) => c[0])).toEqual(['n/thumb.webp', 'n/web.webp']);
+      expect(s3.presignGet).not.toHaveBeenCalled();
+    });
 
+    it('a media with no `web` derivative gives no web candidate: the original never lands in a srcset', async () => {
+      prisma.media.findMany.mockResolvedValue([MEDIA({ id: 'm-1', variants: { orig: 'asset/acc-me/m-1.png', thumb: 't/thumb.webp' } })]);
+      expect(await service.stripArt([['m-1']])).toEqual([{ thumb: 'https://signed/t/thumb.webp', web: null }]);
+      expect((s3 as any).presignGetStable).toHaveBeenCalledTimes(1);
+    });
+
+    it('queries nothing when no planche has a candidate', async () => {
       prisma.media.findMany.mockClear();
-      expect((await service.stripArtByMediaId([])).size).toBe(0);
+      expect(await service.stripArt([[], []])).toEqual([null, null]);
       expect(prisma.media.findMany).not.toHaveBeenCalled();
     });
   });

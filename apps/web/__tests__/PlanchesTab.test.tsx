@@ -121,16 +121,30 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(bare).not.toHaveClass('has-art');
   });
 
-  it('an expired signed URL refetches the workspace for fresh ones, at most once a minute', () => {
+  it('a failed image falls back to the hatch, and refetches the workspace for fresh URLs at most once a minute', () => {
     render(<PlanchesTab />);
-    const img = screen.getByRole('link', { name: /^Planche 01 : / }).querySelector('img')!;
-    fireEvent.error(img);
+    const tile = screen.getByRole('link', { name: /^Planche 01 : / });
+    fireEvent.error(tile.querySelector('img')!);
+    // Never a blank tile: the image goes, has-art goes, the hatch shows again.
+    expect(tile.querySelector('img')).toBeNull();
+    expect(tile).not.toHaveClass('has-art');
     fireEvent.error(screen.getByRole('link', { name: /^Planche 02–03 : / }).querySelector('img')!);
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it('a drawing without a web derivative offers only its thumbnail in the srcset', () => {
+    pages[0] = { ...pages[0]!, art: { thumb: 'https://signed/a/thumb.webp', web: null } };
+    try {
+      render(<PlanchesTab />);
+      const img = screen.getByRole('link', { name: /^Planche 01 : / }).querySelector('img')!;
+      expect(img).toHaveAttribute('srcset', 'https://signed/a/thumb.webp 320w');
+    } finally {
+      pages[0] = { ...pages[0]!, art: ART('a') };
+    }
+  });
+
   // Owner 2026-12-15 (CS7-E12/E14 back): « Déplacer vers un chapitre › » lists the OTHER chapters and
-  // moves the planche through the page API (R2-5); the server keeps R2-6.
+  // moves the planche through the page API: the move rule is R2-5 (R2-6, the delete rule, is untouched).
   it('« Déplacer vers un chapitre » lists the other chapters and moves the planche', async () => {
     const user = userEvent.setup();
     render(<PlanchesTab />);

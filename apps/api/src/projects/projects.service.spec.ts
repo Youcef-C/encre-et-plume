@@ -807,7 +807,7 @@ describe('ProjectsService workspace (CS-2)', () => {
   let service: ProjectsService;
   let prisma: any;
   let media: { getForOwner: jest.Mock };
-  let assets: { stripArtByMediaId: jest.Mock };
+  let assets: { stripArt: jest.Mock };
 
   // Owner acc-me + workCreator acc-yuki; a linked Work with chapters, creators, reviews.
   const WORKSPACE = (o: Record<string, unknown> = {}) => ({
@@ -861,7 +861,7 @@ describe('ProjectsService workspace (CS-2)', () => {
       ),
     };
     media = { getForOwner: jest.fn() };
-    assets = { stripArtByMediaId: jest.fn().mockResolvedValue(new Map()) };
+    assets = { stripArt: jest.fn().mockImplementation((c: string[][]) => Promise.resolve(c.map(() => null))) };
     const stub = () => ({}) as never;
     service = new ProjectsService(
       prisma as unknown as PrismaService,
@@ -1029,13 +1029,14 @@ describe('ProjectsService workspace (CS-2)', () => {
           }),
         );
 
-      it('picks the most advanced drawing that has a thumbnail, from ONE batched resolution', async () => {
+      it('hands each planche its drawings best first to ONE batched resolution, and draws what it picks', async () => {
         withLinks();
-        assets.stripArtByMediaId.mockResolvedValue(new Map(['m-enc', 'm-nemu', 'm-nemu2', 'm-old', 'm-new'].map((m) => [m, ART(m)])));
+        assets.stripArt.mockResolvedValue([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
         const res = await service.getWorkspace('acc-me', 'lames-de-brume');
         expect(res.pages.map((p) => p.art)).toEqual([ART('m-enc'), ART('m-nemu2'), ART('m-new'), null]);
-        expect(assets.stripArtByMediaId).toHaveBeenCalledTimes(1);
-        expect(assets.stripArtByMediaId.mock.calls[0][0].sort()).toEqual(['m-clip', 'm-enc', 'm-nemu', 'm-nemu2', 'm-new', 'm-old']);
+        expect(assets.stripArt).toHaveBeenCalledTimes(1);
+        // lettrage › encrage › nemu › kind-less page › dessin; the latest file first within a rank.
+        expect(assets.stripArt.mock.calls[0][0]).toEqual([['m-enc', 'm-nemu'], ['m-clip', 'm-nemu2'], ['m-new', 'm-old'], []]);
         // The media ids come from the workspace read itself.
         expect(prisma.project.findUnique.mock.calls[0][0].include.pages.include.assetLinks.include.asset.select).toMatchObject({ mediaId: true, updatedAt: true });
       });
@@ -1044,7 +1045,7 @@ describe('ProjectsService workspace (CS-2)', () => {
         withLinks('public');
         const res = await service.getWorkspace('stranger', 'lames-de-brume');
         expect(res.pages.every((p) => p.art === null)).toBe(true);
-        expect(assets.stripArtByMediaId).not.toHaveBeenCalled();
+        expect(assets.stripArt).not.toHaveBeenCalled();
       });
     });
   });

@@ -699,10 +699,11 @@ export class ProjectsService {
     const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
     // CS-11 « Avant de publier »: the members still to accept the rights in force (the server gate re-checks).
     const rightsPending = isMember ? (await rightsStatus(this.prisma, work.id)).pending.length : 0;
-    // Chemin de fer artwork: the candidates' media ids rode the read above; ONE batched F-10 resolution
-    // for the whole project. Members only: project files are member-gated (CS-3), never signed for a visitor.
-    const artMedia = isMember ? project.pages.flatMap((p) => artCandidates(p as never).map((a) => a.mediaId!)) : [];
-    const art = artMedia.length && this.assets ? await this.assets.stripArtByMediaId(artMedia) : new Map<string, PlancheArt>();
+    // Chemin de fer artwork: each planche's drawings (best first) rode the read above; ONE batched F-10
+    // resolution for the whole project signs only the file each tile draws. Members only: project files
+    // are member-gated (CS-3), never signed for a visitor.
+    const art: (PlancheArt | null)[] =
+      isMember && this.assets ? await this.assets.stripArt(project.pages.map((p) => artCandidates(p as never).map((a) => a.mediaId!))) : [];
     return {
       id: project.id,
       slug: project.slug ?? slug,
@@ -749,10 +750,7 @@ export class ProjectsService {
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
-      pages: project.pages.map((p) => ({
-        ...toWorkspacePage(p as never),
-        art: artCandidates(p as never).map((a) => art.get(a.mediaId!)).find(Boolean) ?? null,
-      })),
+      pages: project.pages.map((p, i) => ({ ...toWorkspacePage(p as never), art: art[i] ?? null })),
       labels: project.labels.map((l) => ({ id: l.id, name: l.name, color: l.color })),
       reviews: { summary: reviewSummary(allReviews), items: allReviews.slice(0, 20) },
       // CS-10 B-4: the Fichiers panel offers upload/version/delete, all « Écriture »-gated server-side.

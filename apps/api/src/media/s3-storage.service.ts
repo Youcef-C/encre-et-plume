@@ -16,6 +16,8 @@ import { S3Client, PutObjectCommand, HeadObjectCommand, GetObjectCommand, Delete
  */
 export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+
+const SIGNING_WINDOW_MS = 5 * 60 * 1000; // presignGetStable's window
 import type { Readable } from 'node:stream';
 
 /**
@@ -111,5 +113,18 @@ export class S3StorageService {
   async presignGet(key: string, ttl: number): Promise<string> {
     const cmd = new GetObjectCommand({ Bucket: this.bucket, Key: key });
     return getSignedUrl(this.client, cmd, { expiresIn: ttl });
+  }
+
+  /**
+   * Presigned GET that stays the SAME URL for a whole 5-minute window: signed at the window's start and
+   * expiring on the first 5-minute boundary at least `ttl` seconds from now. Reads repeated within the
+   * window (a Studio workspace reload after every edit) then hit the browser's HTTP cache instead of
+   * re-downloading every private image. A URL lives between `ttl` and `ttl` + 5 minutes.
+   */
+  async presignGetStable(key: string, ttl: number, now = Date.now()): Promise<string> {
+    const start = Math.floor(now / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS;
+    const expiry = Math.ceil((now + ttl * 1000) / SIGNING_WINDOW_MS) * SIGNING_WINDOW_MS;
+    const cmd = new GetObjectCommand({ Bucket: this.bucket, Key: key });
+    return getSignedUrl(this.client, cmd, { signingDate: new Date(start), expiresIn: (expiry - start) / 1000 });
   }
 }
