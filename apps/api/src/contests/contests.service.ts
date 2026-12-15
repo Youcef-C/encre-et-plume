@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import {
+  ANONYMIZED_DISPLAY_NAME,
   hasPlus18Genre,
   PLUS18_GENRE_LABELS,
   isWork18Plus,
@@ -31,6 +32,16 @@ const isP2002 = (e: unknown) => typeof e === 'object' && e !== null && (e as { c
 const take = (limit?: number) => Math.min(Math.max(limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
 type ContestRow = { id: string; endsAt: Date | null; active: boolean; publicVoting: boolean; resultsPublishedAt: Date | null };
+
+/** F-14 (owner 2026-12-15): an erased participant's entry stays in its contest; the person reads « Utilisateur supprimé ». */
+export const entrant = (p: { id: string; displayName: string; profileSlug: string; avatar: string | null; deletedAt: Date | null }) =>
+  p.deletedAt ? { id: p.id, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null } : { id: p.id, name: p.displayName, slug: p.profileSlug, avatar: p.avatar };
+
+/** Who may withdraw an entry: its participant, or (owner 2026-12-15) a live current co-author of its work once the
+ *  participant's account is erased. */
+const withdrawableBy = (accountId: string): Prisma.ContestEntryWhereInput => ({
+  OR: [{ participantId: accountId }, { participant: { deletedAt: { not: null } }, work: { creators: { some: { accountId, retiredAt: null } } } }],
+});
 
 /** Public voting is only open while the contest is, and until results are out. */
 function assertVotingOpen(c: ContestRow): void {
@@ -181,8 +192,8 @@ export class ContestsService {
       take: n + 1,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       select: {
-        id: true, rank: true, participantId: true,
-        participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true } },
+        id: true, rank: true, participantId: true, workId: true,
+        participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } },
         work: { select: { id: true, slug: true, title: true, coverImage: true, likeCount: true, audienceRating: true } },
         illustration: { select: { id: true, title: true, image: true, likeCount: true, genres: true } },
       },
@@ -208,19 +219,26 @@ export class ContestsService {
       : [[], []];
     const votes = new Map(tally.map((t) => [t.entryId, t._count._all]));
     const voted = new Set(mine.map((m) => m.entryId));
+    // The works of erased participants' entries the viewer co-authors (live, current): those entries are theirs to withdraw.
+    const orphans = viewerId && !results ? [...new Set(page.filter((r) => r.participant.deletedAt && r.workId).map((r) => r.workId!))] : [];
+    const coAuthored = new Set(
+      orphans.length
+        ? (await this.prisma.workCreator.findMany({ where: { accountId: viewerId, retiredAt: null, workId: { in: orphans } }, select: { workId: true } })).map((w) => w.workId)
+        : [],
+    );
     const items: ContestEntryItem[] = page.map((r) => {
       const w = r.work;
       const i = r.illustration;
       return {
         id: r.id,
-        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug, avatar: r.participant.avatar },
+        participant: entrant(r.participant),
         submission: w
           ? { type: 'work', id: w.id, title: w.title, image: w.coverImage, href: `/oeuvre/${w.slug}`, likes: w.likeCount }
           : { type: 'illustration', id: i!.id, title: i!.title, image: i!.image, href: `/illustration/${i!.id}`, likes: i!.likeCount },
         votes: c.publicVoting ? (votes.get(r.id) ?? 0) : null,
         hasVoted: voted.has(r.id),
         isOwn: r.participantId === viewerId,
-        canWithdraw: !results && r.participantId === viewerId,
+        canWithdraw: !results && (r.participantId === viewerId || (!!r.participant.deletedAt && coAuthored.has(r.workId!))),
         rank: results ? r.rank : null,
       };
     });
@@ -255,13 +273,15 @@ export class ContestsService {
   /**
    * AD-9 (owner 2026-12-15): a participant withdraws their entry, one staff added in their name included, until the
    * results are published (from then on the ranking is a public record). A closed contest still being judged may be
-   * left. The entry goes with its votes, jury scores and comments (cascade), recorded in the contest audit, and the
-   * organizer is told (a platform contest has none: the audit is the staff's trace). Unknown and not-yours: same 404.
+   * left. The entry of an erased participant stays in its contest (F-14): a remaining live co-author of its work may
+   * withdraw it, staff may disqualify it. The entry goes with its votes, jury scores and comments (cascade), recorded in
+   * the contest audit, and the organizer is told (a platform contest has none: the audit is the staff's trace).
+   * Unknown and not-yours: same 404.
    */
   async withdraw(accountId: string, contestId: string, entryId: string): Promise<void> {
     const c = await this.find(contestId);
     const e = await this.prisma.contestEntry.findFirst({
-      where: { id: entryId, contestId, participantId: accountId },
+      where: { id: entryId, contestId, ...withdrawableBy(accountId) },
       select: { id: true, work: { select: { title: true } }, illustration: { select: { title: true } } },
     });
     if (!e) throw new NotFoundException('Cette participation est introuvable.');
@@ -304,11 +324,11 @@ export class ContestsService {
     };
   }
 
-  /** Public-read filter for an entry: accepted, live participant, published submission. */
+  /** Public-read filter for an entry: accepted, published submission. An erased participant's entry stays (owner
+   *  2026-12-15, like their published work), served under « Utilisateur supprimé » (`entrant`). */
   private visible(): Prisma.ContestEntryWhereInput {
     return {
       accepted: true,
-      participant: { deletedAt: null },
       OR: [{ work: PUBLIC_CONTENT }, { illustration: PUBLIC_CONTENT }],
     };
   }

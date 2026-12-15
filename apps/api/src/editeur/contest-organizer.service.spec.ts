@@ -276,7 +276,7 @@ describe('ContestOrganizerService', () => {
     await svc.publishResults(actor, 'c1');
     expect(order).toEqual(['commit', 'enqueue']); // never before the commit: a slow commit cannot make the worker see unpublished results
     expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-results', { contestId: 'c1' }, expect.objectContaining({ idempotencyKey: 'contest-results-c1' }));
-    expect(prisma.contestEntry.count.mock.calls.at(-1)[0].where).toMatchObject({ accepted: true, participant: { deletedAt: null }, OR: expect.any(Array) });
+    expect(prisma.contestEntry.count.mock.calls.at(-1)[0].where).toMatchObject({ accepted: true, OR: expect.any(Array) });
     prisma.contest.findFirst.mockResolvedValue({ ...closed, resultsPublishedAt: new Date() });
     await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
     await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(ConflictException);
@@ -341,7 +341,7 @@ describe('ContestOrganizerService', () => {
       const { svc, prisma } = open();
       prisma.contestEntry.count.mockResolvedValue(0); // hidden / unknown entry
       await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e9', rank: 1 }] })).rejects.toBeInstanceOf(NotFoundException);
-      expect(prisma.contestEntry.count.mock.calls[0][0].where).toMatchObject({ contestId: 'c1', accepted: true, participant: { deletedAt: null }, OR: expect.any(Array) });
+      expect(prisma.contestEntry.count.mock.calls[0][0].where).toMatchObject({ contestId: 'c1', accepted: true, OR: expect.any(Array) });
     });
   });
 
@@ -351,7 +351,19 @@ describe('ContestOrganizerService', () => {
     prisma.contestEntry.findFirst.mockResolvedValue(null);
     await expect(svc.decide(actor, 'c1', 'e1', { accepted: true })).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.comment(actor, 'c1', 'e1', { body: 'x', visibleToApplicant: false })).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toMatchObject({ participant: { deletedAt: null }, OR: expect.any(Array) });
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toMatchObject({ OR: expect.any(Array) });
+    // F-14 (owner 2026-12-15): an erased participant's entry stays in the jury's hands (staff may still disqualify it).
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where.participant).toBeUndefined();
+  });
+
+  it("an erased participant's entry is judged under « Utilisateur supprimé », without profile link or avatar (owner 2026-12-15)", async () => {
+    const { svc, prisma } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date() }));
+    const gone = { id: 'p', displayName: 'Mei', profileSlug: 'deleted-p', avatar: '/a.png', deletedAt: new Date() };
+    prisma.contestEntry.findMany.mockResolvedValue([{ id: 'e1', accepted: true, rank: null, scores: null, juryScores: [], createdAt: new Date(), participant: gone, work: { id: 'w', slug: 'w', title: 'W', audienceRating: 'Tout public' }, illustration: null, comments: [] }]);
+    const r = await svc.entries(actor, 'c1', {});
+    expect(prisma.contestEntry.findMany.mock.calls[0][0].where.AND[1].participant).toBeUndefined();
+    expect(r.items[0]!.participant).toEqual({ id: 'p', name: 'Utilisateur supprimé', slug: null, avatar: null });
   });
 
   it('a decision notification key does not change when toggled (no spam)', async () => {

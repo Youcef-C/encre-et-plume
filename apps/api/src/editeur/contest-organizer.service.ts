@@ -26,7 +26,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
-import { CONTEST_RIGHTS_REFUSED } from '../contests/contests.service';
+import { CONTEST_RIGHTS_REFUSED, entrant } from '../contests/contests.service';
 import { houseNameOf } from './editeur.service';
 
 /**
@@ -291,7 +291,7 @@ export class ContestOrganizerService {
     return {
       items: page.map((r) => ({
         id: r.id,
-        participant: { id: r.participant.id, name: r.participant.displayName, slug: r.participant.profileSlug, avatar: r.participant.avatar },
+        participant: entrant(r.participant),
         submission: r.work
           ? { type: 'work', id: r.work.id, title: r.work.title, href: `/oeuvre/${r.work.slug}`, image: r.work.coverImage }
           : { type: 'illustration', id: r.illustration!.id, title: r.illustration!.title, href: `/illustration/${r.illustration!.id}`, image: r.illustration!.image },
@@ -410,7 +410,7 @@ export class ContestOrganizerService {
     // Entries with a score or a vote, best first; the visibility and 18+ filters then thin the list (2x slack for the hidden ones).
     const scored = [...new Set([...total.keys(), ...(w ? tally.keys() : [])])].sort((x, y) => scoreOf(y).score - scoreOf(x).score || (x < y ? -1 : 1));
     const select = {
-      id: true, rank: true, participant: { select: { id: true, displayName: true } },
+      id: true, rank: true, participant: { select: { id: true, displayName: true, profileSlug: true, avatar: true, deletedAt: true } },
       work: { select: { title: true, audienceRating: true } }, illustration: { select: { title: true, genres: true } },
     } as const;
     const where = { ...scope, ...(await this.visible(a)) };
@@ -424,7 +424,7 @@ export class ContestOrganizerService {
     const items = rows
       .map((e) => {
         const { jury, score } = scoreOf(e.id);
-        return { entryId: e.id, participant: { id: e.participant.id, name: e.participant.displayName }, title: (e.work ?? e.illustration)?.title ?? '', juryScore: round1(jury), publicVotes: tally.get(e.id) ?? 0, score: round1(score), rank: e.rank };
+        return { entryId: e.id, participant: { id: e.participant.id, name: entrant(e.participant).name }, title: (e.work ?? e.illustration)?.title ?? '', juryScore: round1(jury), publicVotes: tally.get(e.id) ?? 0, score: round1(score), rank: e.rank };
       })
       .sort((x, y) => y.score - x.score || (x.entryId < y.entryId ? -1 : 1)) // UUIDv7 ids order by creation
       .slice(0, RANKING_MAX);
@@ -593,11 +593,11 @@ export class ContestOrganizerService {
     return e;
   }
 
-  /** The visibility fragment of an entry for this organizer (PUBLIC_CONTENT, live participant, MC-10 blocks). */
+  /** The visibility fragment of an entry for this organizer (PUBLIC_CONTENT, MC-10 blocks). An erased participant's
+   *  entry stays (owner 2026-12-15): judged under « Utilisateur supprimé », and staff may still disqualify it. */
   private async visible(a: ContestActor): Promise<Prisma.ContestEntryWhereInput> {
     const hidden = await this.blocks.hiddenAuthorIds(a.accountId);
     return {
-      participant: { deletedAt: null },
       OR: [{ work: PUBLIC_CONTENT }, { illustration: PUBLIC_CONTENT }],
       ...(hidden.size ? { participantId: { notIn: [...hidden] } } : {}),
     };

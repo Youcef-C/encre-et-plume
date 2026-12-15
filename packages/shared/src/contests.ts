@@ -33,7 +33,8 @@ export interface ContestListResponse {
 
 export interface ContestEntryItem {
   id: string;
-  participant: { id: string; name: string; slug: string; avatar: string | null };
+  /** F-14 (owner 2026-12-15): an erased participant's entry stays, « Utilisateur supprimé » with no slug or avatar. */
+  participant: { id: string; name: string; slug: string | null; avatar: string | null };
   submission: { type: 'work' | 'illustration'; id: string; title: string; image: string | null; href: string; likes: number };
   /** Null unless the contest has public voting. */
   votes: number | null;

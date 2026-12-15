@@ -165,6 +165,14 @@ describe('ContestClient', () => {
     expect(screen.getByText('Encre Blanche')).toBeInTheDocument();
   });
 
+  it("F-14 (owner 2026-12-15): an erased participant's entry reads « Utilisateur supprimé », no profile link; a co-author may withdraw it", async () => {
+    vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry({ participant: { id: 'p1', name: 'Utilisateur supprimé', slug: null, avatar: null }, canWithdraw: true })], nextCursor: null });
+    render(<ContestClient id="c1" />);
+    expect(await screen.findByText('Utilisateur supprimé')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Utilisateur supprimé' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retirer la participation Encre Blanche' })).toBeInTheDocument();
+  });
+
   it('shows the final ranking and no vote control once results are out', async () => {
     vi.mocked(api.getContest).mockResolvedValue(contest({ resultsPublished: true }));
     vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry({ rank: 1 })], nextCursor: null });

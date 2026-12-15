@@ -136,12 +136,33 @@ describe('ContestsService.enter', () => {
 });
 
 describe('ContestsService.entries visibility', () => {
-  it('only reads accepted, published, non-deleted entries and drops blocked participants', async () => {
+  it('only reads accepted, published entries and drops blocked participants', async () => {
     const { service, prisma } = build({ blocked: ['bad'] });
     await service.entries('c1', 'viewer', false);
     const where = prisma.contestEntry.findMany.mock.calls[0][0].where;
-    expect(where).toMatchObject({ contestId: 'c1', accepted: true, participant: { deletedAt: null }, participantId: { notIn: ['bad'] } });
+    expect(where).toMatchObject({ contestId: 'c1', accepted: true, participantId: { notIn: ['bad'] } });
+    expect(where.participant).toBeUndefined(); // an erased participant's entry stays (owner 2026-12-15)
     expect(JSON.stringify(where)).toContain('publishedAt');
+  });
+
+  it("F-14 (owner 2026-12-15): an erased participant's entry stays listed, its person « Utilisateur supprimé », no profile link", async () => {
+    const { service, prisma } = build();
+    prisma.contestEntry.findMany.mockResolvedValue([entryRow({ participant: { id: 'p1', displayName: 'Mei', profileSlug: 'deleted-p1', avatar: '/a.png', deletedAt: new Date() } })]);
+    const out = await service.entries('c1', undefined, false);
+    expect(out.items[0]!.participant).toEqual({ id: 'p1', name: 'Utilisateur supprimé', slug: null, avatar: null });
+  });
+
+  it("a remaining co-author may withdraw the entry of an erased participant (owner 2026-12-15); a live one's stays theirs", async () => {
+    const { service, prisma } = build();
+    const gone = { id: 'p1', displayName: 'Utilisateur supprimé', profileSlug: 'deleted-p1', avatar: null, deletedAt: new Date() };
+    prisma.contestEntry.findMany.mockResolvedValue([
+      entryRow({ id: 'e1', participant: gone, workId: 'w1' }),
+      entryRow({ id: 'e2', participantId: 'p2', participant: { id: 'p2', displayName: 'Léa', profileSlug: 'lea', avatar: null, deletedAt: null }, workId: 'w1' }),
+    ]);
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1' }]);
+    const out = await service.entries('c1', 'co1', false);
+    expect(prisma.workCreator.findMany.mock.calls.at(-1)[0].where).toEqual({ accountId: 'co1', retiredAt: null, workId: { in: ['w1'] } });
+    expect(out.items.map((i) => [i.id, i.canWithdraw])).toEqual([['e1', true], ['e2', false]]);
   });
 
   it('hides 18+ entries from a minor but keeps the rest', async () => {
@@ -343,7 +364,11 @@ describe('ContestsService.withdraw (AD-9, owner 2026-12-15)', () => {
     const { service, prisma, tx, notifications } = build({ contest: contest({ organizerId: 'org1' }) });
     prisma.contestEntry.findFirst.mockResolvedValue(mine);
     await service.withdraw('p1', 'c1', 'e1');
-    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toEqual({ id: 'e1', contestId: 'c1', participantId: 'p1' });
+    expect(prisma.contestEntry.findFirst.mock.calls[0][0].where).toEqual({ id: 'e1', contestId: 'c1', OR: [
+      { participantId: 'p1' },
+      // F-14 (owner 2026-12-15): the entry of an erased participant, for a remaining live co-author of its work.
+      { participant: { deletedAt: { not: null } }, work: { creators: { some: { accountId: 'p1', retiredAt: null } } } },
+    ] });
     // Conditional on the results still being unpublished: a publication that lands first wins.
     expect(tx.contestEntry.deleteMany).toHaveBeenCalledWith({ where: { id: 'e1', contestId: 'c1', contest: { resultsPublishedAt: null } } });
     expect(tx.contestEntryAudit.create).toHaveBeenCalledWith({ data: { contestId: 'c1', entryId: 'e1', actorId: 'p1', action: 'withdraw' } });

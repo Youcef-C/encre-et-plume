@@ -177,7 +177,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
         {contest.resultsPublished && entry.rank !== null && <span style={{ fontFamily: 'var(--font-display)', fontSize: 20, textTransform: 'uppercase' }}>{rankLabel(entry.rank)}</span>}
         <Link href={s.href} className="ep-contest-link" style={{ fontWeight: 700, fontSize: 14 }}>{s.title}</Link>
         <div style={{ fontSize: 13 }}>
-          <Link href={`/${entry.participant.slug}`} className="ep-contest-link">{entry.participant.name}</Link>
+          {entry.participant.slug ? <Link href={`/${entry.participant.slug}`} className="ep-contest-link">{entry.participant.name}</Link> : entry.participant.name}
         </div>
         <div style={{ fontSize: 12 }}>
           <Parts items={[`${s.likes} ${s.likes > 1 ? 'mentions j’aime' : 'mention j’aime'}`, ...(vote.votes !== null ? [`${vote.votes} ${vote.votes > 1 ? 'votes' : 'vote'}`] : [])]} />

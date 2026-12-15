@@ -22,6 +22,7 @@ import { MediaService } from '../media/media.service';
 import { CommentsService } from '../comments/comments.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
 import { MembersService } from '../projects/members.service';
+import { ContestsService } from '../contests/contests.service';
 import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] = (
@@ -521,12 +522,20 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     expect(await prisma.shortlistEntry.count({ where: { OR: [{ editorId: ids.me }, { talentId: ids.me }] } })).toBe(0);
   });
 
-  it('contests: my vote gone, my running entry withdrawn, my entry in published results kept; others intact', async () => {
+  it('contests: my vote gone; my entries KEPT, the running one too (owner 2026-12-15), until a remaining co-author withdraws it', async () => {
     if (!dbAvailable) return;
     expect(await prisma.contestVote.count({ where: { voterId: ids.me } })).toBe(0);
-    expect(await prisma.contestEntry.findUnique({ where: { id: ids.myEntryOpen } })).toBeNull();
     expect(await prisma.contestEntry.findUniqueOrThrow({ where: { id: ids.myEntryClosed } })).toMatchObject({ rank: 1 });
     expect(await prisma.contestEntry.findUnique({ where: { id: ids.otherEntry } })).not.toBeNull();
+    // The co-created entry stays in the running contest, its person served as « Utilisateur supprimé ».
+    const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, { assertMayView18Plus: jest.fn() } as never, { create: jest.fn() } as never);
+    const kept = (await contests.entries(ids.k1, ids.other, false)).items.find((i) => i.id === ids.myEntryOpen);
+    expect(kept).toMatchObject({ participant: { id: ids.me, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }, canWithdraw: true });
+    // The remaining co-author (W2's leader) withdraws it: gone with the votes on it, recorded in the contest audit.
+    await contests.withdraw(ids.other, ids.k1, ids.myEntryOpen);
+    expect(await prisma.contestEntry.findUnique({ where: { id: ids.myEntryOpen } })).toBeNull();
+    expect(await prisma.contestVote.count({ where: { entryId: ids.myEntryOpen } })).toBe(0);
+    expect(await prisma.contestEntryAudit.findFirstOrThrow({ where: { entryId: ids.myEntryOpen } })).toMatchObject({ contestId: ids.k1, actorId: ids.other, action: 'withdraw' });
   });
 
   it('money and credits untouched (accounting + droit de paternité); only the donation message erased', async () => {
