@@ -125,7 +125,7 @@ test.describe('Studio 5F Publier — signed in (e2e-cs12-owner)', () => {
     await expect(page.getByText('Gratuit pour tout le lectorat.')).toBeVisible({ timeout: 15_000 });
     await page.getByRole('combobox', { name: 'Accès' }).click();
     await page.getByRole('option', { name: 'Soutiens seulement' }).click();
-    await expect(page.getByText("Réservé aux personnes qui soutiennent l'œuvre : pour le reste du lectorat, le chapitre reste verrouillé.")).toBeVisible();
+    await expect(page.getByText('Réservé aux personnes qui soutiennent l’œuvre : pour le reste du lectorat, le chapitre reste verrouillé.')).toBeVisible();
     await expect(page.getByText(/arrive avec les abonnements/)).toHaveCount(0);
   });
 

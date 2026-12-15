@@ -192,7 +192,7 @@ describe('Publier — mise en ligne', () => {
   it('publishes now with the options and the follower notice, then reloads the workspace', async () => {
     mocked.publishChapter.mockResolvedValue({ status: 'published', publishAt: new Date().toISOString(), planches: 2 });
     render(<Publier />);
-    expect(screen.getByText('Les 1 240 abonnés de l’œuvre')).toBeInTheDocument();
+    expect(screen.getByText('Les 1 240 personnes qui suivent l’œuvre')).toBeInTheDocument();
     await userEvent.click(screen.getByText('Autoriser le téléchargement hors-ligne'));
     await userEvent.click(publishBtn());
     expect(mocked.publishChapter).toHaveBeenCalledWith('c2', {
@@ -212,7 +212,8 @@ describe('Publier — mise en ligne', () => {
     expect(screen.getByText('Gratuit pour tout le lectorat.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('combobox', { name: 'Accès' }));
     await userEvent.click(screen.getByRole('option', { name: 'Soutiens seulement' }));
-    expect(screen.getByText("Réservé aux personnes qui soutiennent l'œuvre : pour le reste du lectorat, le chapitre reste verrouillé.")).toBeInTheDocument();
+    expect(screen.getByText('Réservé aux personnes qui soutiennent l’œuvre : pour le reste du lectorat, le chapitre reste verrouillé.')).toBeInTheDocument();
+    expect(screen.getByText(/reste dans l’historique du lectorat\./)).toBeInTheDocument();
     expect(screen.queryByText(/arrive avec les abonnements/)).not.toBeInTheDocument();
   });
 
@@ -253,9 +254,10 @@ describe('Publier — mise en ligne', () => {
 });
 
 describe('Publier — aside', () => {
-  it('« Ce que verra le lecteur » and « Dernière publication » come from the workspace', () => {
+  it('« Ce que verra le lectorat » and « Dernière publication » come from the workspace', () => {
     render(<Publier />);
     const aside = screen.getByRole('complementary', { name: 'Aperçu de la publication' });
+    expect(within(aside).getByRole('heading', { name: 'Ce que verra le lectorat' })).toBeInTheDocument();
     const line = (text: string) => within(aside).getByText(text).closest('.ep-parts');
     expect(line('La rencontre')).toHaveTextContent(/^Ch\. 2 La rencontre$/);
     expect(line('Lame de fond')).toHaveTextContent(/^Lame de fond 2 planches$/);
