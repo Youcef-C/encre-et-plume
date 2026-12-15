@@ -40,11 +40,12 @@ export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<
   return db.$queryRaw<UnpaidShare[]>`
     WITH scoped AS (
       SELECT e.id, e."splitId", COALESCE(o."earnedAt", e."earnedAt") AS "earnedAt",
-        -- hi / lo: what this entry moves, as the difference of two cumulative amounts (an earning: its amount and 0).
+        -- hi / lo: what this entry moves, as the difference of two cumulative amounts (an earning: its amount and 0). In
+        -- creation order (UUIDv7 ids): an entry's allocation never moves once it exists, whatever time a late event reports.
         CASE WHEN e."reversesId" IS NULL THEN e."amountCents"
-             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e."earnedAt", e.id) END AS hi,
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e.id) END AS hi,
         CASE WHEN e."reversesId" IS NULL THEN 0
-             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e."earnedAt", e.id) - e."amountCents" END AS lo
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e.id) - e."amountCents" END AS lo
       FROM "Earning" e
       LEFT JOIN "Earning" o ON o.id = e."reversesId"
       WHERE (e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)

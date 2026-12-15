@@ -670,6 +670,18 @@ describe('MR-7 fix round 1: partial refunds are allocated CUMULATIVELY against t
     const mine = async (who: string) => sum(await unpaidShares(prisma as never, who));
     // The gift's 100 cents: 33 / 33 / 34; three cents back: one from each (the allocation of 3, not three of 1).
     expect([await mine(a.id), await mine(b.id), await mine(c.id)]).toEqual([32, 32, 33]);
+
+    // Fix round 2: an entry's allocation never moves once it exists (it may be paid out already): the window runs in
+    // creation order (UUIDv7 ids), not by the time the provider reports, which a late event can set before an older one.
+    const byEntry = async () => {
+      const rows = await Promise.all([a, b, c].map((x) => unpaidShares(prisma as never, x.id)));
+      return rows.map((r) => Object.fromEntries(r.map((x) => [x.earningId, x.cents])));
+    };
+    const before = await byEntry();
+    const late = await prisma.$transaction((tx) => openRefund(tx, p.id, { reason: 'admin', amountCents: 1 }));
+    await prisma.$transaction((tx) => settleRefund(tx, late.id, `re_mr7_cum_late_${tag}`, new Date(Date.now() - 3600_000))); // reported an hour earlier
+    const after = await byEntry();
+    for (const [i, entries] of before.entries()) for (const [id, cents] of Object.entries(entries)) expect(after[i][id]).toBe(cents);
   });
 });
 
