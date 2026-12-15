@@ -7,7 +7,7 @@ import { CardCollabController } from './card-collab.controller';
 import { AssetsController, AssetRootController } from './assets.controller';
 import { ChapterScenarioController, ScenarioDocumentsController } from './scenario-documents.controller';
 import { CorrectionsController, CorrectionsPagesController } from './corrections.controller';
-import { GroupMembersController, MembersController } from './members.controller';
+import { GroupMembersController, GroupProposalLocationController, MembersController } from './members.controller';
 import { RightsController, RightsLocationController } from './rights.controller';
 import { ChaptersController, ProjectChaptersController } from './chapters.controller';
 import { NovelChaptersController } from './novel-chapters.controller';
@@ -60,7 +60,7 @@ import { BlocksModule } from '../blocks/blocks.module';
     MessagingModule, // CS-8: the Discussion tab DELEGATES to MC-9's MessagesService (no chat backend of its own)
     BlocksModule, // MC-10: correction reply threads and their notifications honour blocks
   ],
-  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController, ProjectJobsController],
+  controllers: [ProjectsController, PagesController, CardCollabController, AssetsController, AssetRootController, ScenarioDocumentsController, ChapterScenarioController, CorrectionsPagesController, CorrectionsController, GroupMembersController, MembersController, GroupProposalLocationController, RightsController, RightsLocationController, ProjectChaptersController, ChaptersController, NovelChaptersController, ProjectJobsController],
   providers: [ProjectsService, ProjectChatService, ProjectDeletionService, ProjectJobsService, ProjectImportService, PagesService, CardCollabService, AssetsService, ScenarioDocumentsService, CorrectionsService, MembersService, RightsService, ChaptersService, NovelChaptersService, EditorGateway, PrismaService, RedisService, SlugService, S3StorageService, SessionGuard],
   exports: [ProjectsService, MembersService],
 })

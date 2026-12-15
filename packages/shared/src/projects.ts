@@ -351,6 +351,10 @@ export interface WorkspaceChapter {
   allowOffline?: boolean;
   readingVersion?: boolean;
   readerPageCount?: number; // reader `Planche` rows (« Dernière publication · N planches »)
+  /** PUB-1: the real go-live of the current publication (the 24 h unpublish lock), null when not online. */
+  onlineAt?: string | null;
+  /** PUB-1: the first go-live, kept after an unpublish (such a chapter is never deleted). */
+  firstPublishedAt?: string | null;
   /** Studio 6A/6B — a novel's chapter state (stage, la main, signes); null on manga projects. */
   manuscript?: NovelChapterState | null;
 }

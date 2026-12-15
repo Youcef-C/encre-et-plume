@@ -57,12 +57,14 @@ describe('InvitationsService', () => {
     conversation: { findUnique: jest.Mock };
     conversationParticipant: { createMany: jest.Mock };
     rightsAgreement: { findFirst: jest.Mock };
+    groupEvent: { create: jest.Mock };
     $transaction: jest.Mock;
   };
   let notifications: { create: jest.Mock };
   let connections: { ensureConnected: jest.Mock };
   let blocks: { isBlockedPair: jest.Mock };
   let queue: { enqueue: jest.Mock };
+  let email: { sendToAccount: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -103,19 +105,50 @@ describe('InvitationsService', () => {
       conversation: { findUnique: jest.fn().mockResolvedValue({ id: 'conv-1' }) },
       conversationParticipant: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
       rightsAgreement: { findFirst: jest.fn().mockResolvedValue(null) }, // CS-11: no agreement by default
+      groupEvent: { create: jest.fn().mockResolvedValue({}) }, // the join lands in the group history
       $transaction: jest.fn((fn: (tx: unknown) => Promise<unknown>) => fn(prisma)),
     };
     notifications = { create: jest.fn().mockResolvedValue(null) };
     connections = { ensureConnected: jest.fn().mockResolvedValue(undefined) };
     blocks = { isBlockedPair: jest.fn().mockResolvedValue(false) };
     queue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    email = { sendToAccount: jest.fn().mockResolvedValue(undefined) };
     service = new InvitationsService(
       prisma as unknown as PrismaService,
       notifications as unknown as NotificationsService,
       connections as unknown as ConnectionsService,
       blocks as unknown as BlocksService,
       queue as never,
+      email as never,
     );
+  });
+
+  describe('F-16: a collaboration request is e-mailed to its recipient (Demandes & candidatures)', () => {
+    it('invitation_received: who proposes, the project when there is one, keyed by the invitation', async () => {
+      await service.create('acc-from', { toUser: 'acc-to' });
+      expect(email.sendToAccount).toHaveBeenCalledWith(
+        'invitation_received',
+        'acc-to',
+        { senderName: 'Name acc-from', projectTitle: undefined, url: 'http://localhost:3000/invitations' },
+        { idempotencyKey: 'invitation-received-inv-1' },
+      );
+      prisma.invitation.create.mockResolvedValueOnce(INV({ id: 'inv-2', project: { id: 'proj-1', title: 'Néon Sutra' } }));
+      await service.create('acc-from', { toUser: 'acc-to', projectId: 'proj-1' });
+      expect(email.sendToAccount).toHaveBeenLastCalledWith('invitation_received', 'acc-to', expect.objectContaining({ projectTitle: 'Néon Sutra' }), { idempotencyKey: 'invitation-received-inv-2' });
+    });
+
+    it('nothing for a duplicate or an unavailable recipient; an e-mail failure never fails the sending', async () => {
+      prisma.invitation.findFirst.mockResolvedValueOnce(INV());
+      await service.create('acc-from', { toUser: 'acc-to' });
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+      email.sendToAccount.mockRejectedValue(new Error('redis down'));
+      await expect(service.create('acc-from', { toUser: 'acc-to' })).resolves.toMatchObject({ results: [{ status: 'sent' }] });
+    });
+
+    it('the answer to an invitation is in-app only (no e-mail)', async () => {
+      await service.respond('acc-to', 'inv-1', { status: 'accepted' } as never);
+      expect(email.sendToAccount).not.toHaveBeenCalled();
+    });
   });
 
   describe('create — envelope + fan-out', () => {
@@ -317,10 +350,20 @@ describe('InvitationsService', () => {
       expect(res.items).toHaveLength(1);
     });
 
-    it('received → own incoming', async () => {
+    it('received → own incoming, plus the join requests of the projects I lead (MC-3 Mode B)', async () => {
       await service.list('acc-to', 'received', 2, 10);
+      const leads = { accountId: 'acc-to', retiredAt: null, groupRole: { in: ['leader', 'coleader'] } };
       expect(prisma.invitation.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { toUserId: 'acc-to' }, skip: 10, take: 10 }),
+        expect.objectContaining({
+          where: {
+            OR: [
+              { toUserId: 'acc-to' },
+              { kind: 'join', project: { deletedAt: null, OR: [{ ownerId: 'acc-to' }, { work: { creators: { some: leads } } }] } },
+            ],
+          },
+          skip: 10,
+          take: 10,
+        }),
       );
     });
   });
@@ -390,6 +433,10 @@ describe('InvitationsService', () => {
       });
       expect(prisma.workCreator.create).toHaveBeenCalledWith({
         data: { workId: 'work-1', accountId: 'acc-to', role: 'scenariste', order: 2 },
+      });
+      // …and the group history records the join, in the same transaction, keyed by the invitation.
+      expect(prisma.groupEvent.create).toHaveBeenCalledWith({
+        data: { projectId: 'proj-1', workId: 'work-1', actorId: 'acc-to', subjectId: 'acc-to', kind: 'joined', after: { invitationId: 'inv-1', role: 'scenariste' } },
       });
     });
 

@@ -61,11 +61,16 @@ export type GroupEventKind =
   | 'project_deleted'
   | 'project_restored'
   | 'rights_changed' // CS-11: new terms (a new version), every consent reset
-  | 'rights_consented'; // CS-11: a member accepted the version in force
+  | 'rights_consented' // CS-11: a member accepted the version in force
+  | 'proposal_made' // CS-10: a split / demotion / removal that waits for consent
+  | 'proposal_answered' // CS-10: someone accepted or refused it
+  | 'proposal_withdrawn' // CS-10: the proposer withdrew it
+  | 'joined' // a person joined (an accepted invitation or join request)
+  | 'chapter_unpublished'; // PUB-1: the leadership took a chapter offline
 
 /** Studio 5B « Activité du groupe » — invitations (sent / accepted / declined) merged with the
  *  group history (removals, departures, role / leadership / share changes). */
-export type GroupActivityKind = 'invited' | 'joined' | 'declined' | GroupEventKind;
+export type GroupActivityKind = 'invited' | 'joined' | 'declined' | 'join_requested' | 'join_declined' | GroupEventKind;
 export const GROUP_ACTIVITY_LIMIT = 20;
 export interface GroupActivityItem {
   kind: GroupActivityKind;
@@ -77,6 +82,16 @@ export interface GroupActivityItem {
   permissions?: GroupPermission[]; // role_changed: the toggles held after, when they changed
   share?: { from: number; to: number }; // share_changed, in %
   rightsVersion?: number; // rights_changed / rights_consented: the agreement version
+  /** proposal_made / proposal_answered (CS-10): what was proposed, and the answer given. */
+  proposal?: {
+    kind: GroupProposalKind;
+    changes?: ShareChangeDto[];
+    toGroupRole?: GroupRole;
+    decision?: ProposalAnswer;
+    /** proposal_made, while it waits: « 3 accords sur 4 » (redesign 7 · GROUPE). */
+    progress?: { accepted: number; needed: number };
+  };
+  chapterNumber?: number; // chapter_unpublished
   /** rights_changed: what moved, before → after (from the GroupEvent). */
   rightsChange?: {
     ownership?: { from: RightsOwnershipModel | null; to: RightsOwnershipModel };
@@ -95,6 +110,7 @@ export interface GroupMembersResponse {
   members: GroupMemberDto[]; // owner first, then WorkCreator.order asc
   pending: GroupPendingInviteDto[]; // pending project invitations — display only
   activity: GroupActivityItem[]; // newest first, at most GROUP_ACTIVITY_LIMIT
+  proposals: GroupProposalDto[]; // CS-10: pending proposals (« Modification en attente »), oldest first
   viewer: { memberId: string | null; groupRole: GroupRole | null; canManage: boolean; isLeader: boolean };
   splitTotal: number; // invariant: 100
 }
@@ -107,6 +123,68 @@ export interface UpdateGroupMemberRequest {
 
 export interface UpdateRevenueSplitRequest {
   shares: { memberId: string; pct: number }[]; // exactly the member set; ints; sum 100
+}
+
+// ── CS-10 « Protection contre les changements abusifs »: proposals that wait for consent ──────────────────────
+export type GroupProposalKind = 'split' | 'demote' | 'revoke';
+export type GroupProposalStatus = 'pending' | 'applied' | 'refused' | 'expired' | 'cancelled' | 'withdrawn';
+export type ProposalAnswer = 'accept' | 'refuse';
+/** A pending proposal expires after this many days. */
+export const PROPOSAL_TTL_DAYS = 10;
+/** Proposals that wait for consent: at most this many per person and project over the window. */
+export const PROPOSALS_PER_WINDOW = 3;
+export const PROPOSALS_WINDOW_DAYS = 30;
+export const SPLIT_HISTORY_PAGE = 10;
+
+/** One member's share moving, in %: `from` null = enters the split, `to` null = leaves it. */
+export interface ShareChangeDto {
+  name: string;
+  from: number | null;
+  to: number | null;
+}
+
+export interface GroupProposalDto {
+  id: string;
+  kind: GroupProposalKind;
+  proposerName: string;
+  createdAt: string; // ISO
+  expiresAt: string; // ISO
+  subjectName: string | null; // demote / revoke: the leader concerned
+  toGroupRole: GroupRole | null; // demote
+  changes: ShareChangeDto[]; // split: the shares that move
+  /** split: the members it reduces; demote / revoke: the OTHER leaders (the subject's own consent also suffices). */
+  needed: number;
+  accepted: number;
+  awaiting: string[]; // who still has to answer (names)
+  viewerAnswer: ProposalAnswer | null;
+  viewerCanAnswer: boolean;
+  viewerIsProposer: boolean; // may withdraw it
+}
+
+export interface GroupProposalConsentRequest {
+  action: ProposalAnswer;
+}
+
+/** GET /projects/:slug/revenue-split/history — the append-only RevenueSplit versions, newest first. */
+export interface SplitHistoryEntry {
+  version: number;
+  at: string; // ISO
+  reason: 'account_erased' | null;
+  shares: { name: string; pct: number }[];
+  changes: ShareChangeDto[]; // vs the previous version; empty for the first one
+  proposal: { proposerName: string; acceptedBy: string[] } | null; // the CS-10 proposal it applied
+  /** proposals made while this version was in force that never applied */
+  closed: { proposerName: string; status: Exclude<GroupProposalStatus, 'pending' | 'applied'>; at: string; refusedBy: string[] }[];
+}
+export interface SplitHistoryResponse {
+  items: SplitHistoryEntry[];
+  nextBefore: number | null; // pass as `?before=` for the older page
+}
+
+/** GET /group-proposals/:id/location — where a consent request notification opens. */
+export interface GroupProposalLocationResponse {
+  projectSlug: string;
+  kind: GroupProposalKind;
 }
 
 /**

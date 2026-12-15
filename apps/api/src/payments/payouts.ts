@@ -111,10 +111,12 @@ export async function createPayout(
 export const inFlight = () => new ConflictException('Un versement est déjà en cours.');
 
 /** The provider refused it for good: failed, and its shares go back to the balance (nothing was transferred). */
-export async function failPayout(db: Pick<PrismaClient, '$transaction'>, payoutId: string): Promise<void> {
-  await db.$transaction(async (tx) => {
+/** True when THIS call failed it (false: it was paid or failed already). */
+export async function failPayout(db: Pick<PrismaClient, '$transaction'>, payoutId: string): Promise<boolean> {
+  return db.$transaction(async (tx) => {
     const { count } = await tx.payout.updateMany({ where: { id: payoutId, status: 'processing' }, data: { status: 'failed' } });
     if (count) await tx.payoutItem.deleteMany({ where: { payoutId } });
+    return count > 0;
   });
 }
 

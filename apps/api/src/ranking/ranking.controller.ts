@@ -23,7 +23,7 @@ export class RankingController {
   @UseGuards(OptionalSessionGuard)
   async allTime(@Req() req: AuthRequest, @Query('genre') genre?: string): Promise<RankingRow[]> {
     const items = await this.ranking.getAllTime(genre, RANKING_LIMIT);
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return hc ? items.filter((w) => !hc.workIds.has(w.id)) : items;
   }
 
@@ -32,7 +32,7 @@ export class RankingController {
   @UseGuards(OptionalSessionGuard)
   async byCategory(@Req() req: AuthRequest, @Query('category') category?: string): Promise<RankingEntry[]> {
     const items = await this.ranking.getByCategory(category, RANKING_LIMIT);
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     if (!hc || category === 'createurs') return items; // createurs = pointer rows (D9)
     const ids = category === 'illustrations' ? hc.illustrationIds : hc.workIds;
     return items.filter((e) => !ids.has(e.id));

@@ -23,6 +23,8 @@ export type Notice =
   | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string }
   | { kind: 'retag'; subscriptionId: string }
   | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number }
+  // F-16: a renewal the bank refused, for the supporter's e-mail (`attempt` > 1 = a relance; no next try = the last).
+  | { kind: 'payment_failed'; supporterId: string; scope: string; scopeId: string; amountCents: number; attempt: number; nextAttemptAt: number | null }
   // MR-7: the payer's receipt, e-mailed; a payment to a page or work nobody is left to receive, refunded in full.
   | { kind: 'receipt'; paymentId: string }
   | { kind: 'closed_refund'; refundId: string; paymentId: string }
@@ -117,6 +119,8 @@ interface InvoiceObject {
   id: string;
   amount_paid: number;
   amount_due?: number;
+  attempt_count?: number;
+  next_payment_attempt?: number | null;
   currency: string;
   parent?: {
     subscription_details?: {
@@ -454,7 +458,9 @@ async function upgradeTier(tx: Tx, sub: { id: string; scope: string; scopeId: st
 /**
  * MR-4: a charge failed. Only a renewal for a period not paid yet makes a running subscription past_due;
  * a refused upgrade proration (its period is the one already paid) changes nothing, nor does a charge of
- * another provider subscription. MR-7: every refused charge of ours is in the payer's history (failed).
+ * another provider subscription. MR-7: every refused charge of ours is in the payer's history (failed). F-16: such a
+ * renewal (the first failure, or a provider retry failing again on the past_due row: the relance) is the supporter's
+ * notice.
  */
 async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
   const invoice = event.data.object as unknown as InvoiceObject;
@@ -479,10 +485,20 @@ async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<Notice[
     });
   }
   const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  if (!sub || sub.status !== 'active' || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return [];
+  if (!sub || (sub.status !== 'active' && sub.status !== 'past_due') || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return [];
   if (sub.currentPeriodEnd && new Date(periodEnd * 1000) <= sub.currentPeriodEnd) return [];
   await tx.subscription.updateMany({ where: { id: sub.id, status: 'active' }, data: { status: 'past_due' } });
-  return [];
+  return [
+    {
+      kind: 'payment_failed',
+      supporterId: sub.supporterId,
+      scope: sub.scope,
+      scopeId: sub.scopeId,
+      amountCents: invoice.amount_due ?? 0,
+      attempt: invoice.attempt_count ?? 1,
+      nextAttemptAt: invoice.next_payment_attempt ?? null,
+    },
+  ];
 }
 
 /**

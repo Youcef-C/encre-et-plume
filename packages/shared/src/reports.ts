@@ -1,6 +1,6 @@
 import type { ModerationStatus } from './moderation.js';
-// PUB-6 — « Signaler ». MC-10 extends REPORT_TARGET_TYPES with 'message'.
-export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile', 'review'] as const;
+// PUB-6 — « Signaler ». MC-10 adds 'message' (a private message, read by staff through AD-11).
+export const REPORT_TARGET_TYPES = ['work', 'illustration', 'comment', 'profile', 'review', 'message'] as const;
 export type ReportTargetType = (typeof REPORT_TARGET_TYPES)[number];
 
 export const REPORT_REASONS = ['spam', 'contenu_sensible', 'usurpation', 'autre'] as const;
@@ -52,6 +52,7 @@ export const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
   comment: 'Commentaire',
   profile: 'Profil',
   review: 'Avis',
+  message: 'Message',
 };
 
 /**

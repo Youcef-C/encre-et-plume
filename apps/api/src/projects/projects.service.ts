@@ -154,7 +154,8 @@ function statusMatches(filter: ProjectStatusFilter, status: string | null): bool
   }
 }
 
-type InviteeRow = { status: string; toUser: { id: string; displayName: string; profile: { creatorRoles: string[] } | null } };
+type InviteeAccount = { id: string; displayName: string; profile: { creatorRoles: string[] } | null };
+type InviteeRow = { status: string; toUser: InviteeAccount | null; fromUser: InviteeAccount };
 type OwnerRow = { id: string; displayName: string; profile: { creatorRoles: string[] } | null };
 
 /**
@@ -387,7 +388,11 @@ export class ProjectsService {
           owner: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
           invitations: {
             where: { status: 'accepted' },
-            include: { toUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } } },
+            include: {
+              toUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
+              // MC-3 Mode B: an accepted join request's sender is the one who joined.
+              fromUser: { select: { id: true, displayName: true, profile: { select: { creatorRoles: true } } } },
+            },
           },
         },
       }),
@@ -436,11 +441,12 @@ export class ProjectsService {
         projectOwnerRef,
         ...p.invitations
           .filter((inv) => inv.status === 'accepted')
-          .map((inv) => ({
-          id: inv.toUser.id,
-          name: inv.toUser.displayName,
-          role: firstRole(inv.toUser.profile?.creatorRoles),
-          self: inv.toUser.id === accountId,
+          .map((inv) => inv.toUser ?? inv.fromUser)
+          .map((u) => ({
+            id: u.id,
+            name: u.displayName,
+            role: firstRole(u.profile?.creatorRoles),
+            self: u.id === accountId,
           })),
       ];
       const nextReleaseAt = p['nextReleaseAt'] as Date | null;
@@ -742,6 +748,8 @@ export class ProjectsService {
         allowOffline: c.allowOffline,
         readingVersion: c.readingVersion,
         readerPageCount: (c as { _count?: { pages: number } })._count?.pages ?? 0,
+        onlineAt: c.status === 'published' ? (c.onlineAt?.toISOString() ?? null) : null,
+        firstPublishedAt: c.firstPublishedAt?.toISOString() ?? null,
         manuscript: byChapter?.get(c.id) ?? null,
       })),
       pages: project.pages.map((p, i) => ({ ...toWorkspacePage(p as never), art: art[i] ?? null })),
@@ -798,7 +806,13 @@ export class ProjectsService {
     }
     if (body.synopsis !== undefined) workUpdate.synopsis = body.synopsis;
     if (body.hashtags !== undefined) workUpdate.hashtags = normalizeHashtags(body.hashtags);
-    if (body.collabOpen !== undefined) projectUpdate.collabOpen = body.collabOpen;
+    if (body.collabOpen !== undefined) {
+      // MC-3 Mode B: who may ask to join the group is a leadership decision, like who can see the project.
+      if (!canManageProject(project as never, accountId)) {
+        throw new ForbiddenException('Seule la direction du groupe peut ouvrir le projet aux demandes de collaboration.');
+      }
+      projectUpdate.collabOpen = body.collabOpen;
+    }
     if (body.complete !== undefined) {
       if (work.format === 'Illustration(s)') throw new BadRequestException('Une collection d’illustrations n’a pas de statut d’avancement');
       // A published one-shot is always Terminé, whatever the client sends.

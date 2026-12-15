@@ -12,10 +12,15 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { ReportsService } from './reports.service';
 import { ModerationModule } from '../moderation/moderation.module';
 import { AccountsModule } from '../accounts/accounts.module';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { MessagingModule } from '../messaging/messaging.module';
+import { EmailModule } from '../email/email.module';
 
 /** PUB-6: POST /reports. AD-2 adds the staff queue (/admin/reports) on the same model. */
 @Module({
-  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), ModerationModule, AccountsModule],
+  // NotificationsModule: AD-2 in-app notice to the reporter; MessagingModule: MC-10 message removal side effects;
+  // EmailModule: F-16 report decision e-mail to the reporter.
+  imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), ModerationModule, AccountsModule, NotificationsModule, MessagingModule, EmailModule],
   controllers: [ReportsController, ReportsAdminController],
   providers: [ReportsService, AgeGateService, ReportsAdminService, RolesGuard, PrismaService, RedisService, SessionGuard],
   exports: [ReportsService],

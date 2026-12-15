@@ -94,6 +94,7 @@ function makePrisma() {
     // RGPD follow-up part 2 (2026-12-14)
     readingProgress: makeTxModel('readingProgress'),
     watchlistItem: makeTxModel('watchlistItem'),
+    workPreference: makeTxModel('workPreference'),
     userBlock: makeTxModel('userBlock'),
     connection: makeTxModel('connection'),
     favorite: makeTxModel('favorite'),
@@ -102,6 +103,8 @@ function makePrisma() {
     // fix round 1
     application: makeTxModel('application'),
     applicationAsset: makeTxModel('applicationAsset'),
+    groupProposal: makeTxModel('groupProposal'), // CS-10: its pending proposals go with it
+    invitation: makeTxModel('invitation'), // MC-3: its pending invitations and join requests close
     // MR-7
     payment: makeTxModel('payment'),
     refundRequest: makeTxModel('refundRequest'),
@@ -145,9 +148,11 @@ function makePrisma() {
     payout: { findMany: jest.fn().mockResolvedValue([]) },
     work: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
-    $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
-      await cb(tx);
-    }),
+    // MC-3 × CS-10: after commit, the join requests of the projects it left are settled.
+    project: { findMany: jest.fn().mockResolvedValue([]) },
+    // …and, on a retry after commit, the works the tombstone left (its retired credits).
+    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
+    $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => cb(tx)),
     _tx: tx,
     _txCalls: txCalls,
   };
@@ -201,6 +206,22 @@ describe('AccountErasureProcessor', () => {
 
     expect(media.deletePersonalMedia).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('MC-3: a retry after commit settles again the join requests of the works the tombstone left (idempotent)', async () => {
+    prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w-old' }]);
+    await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+    expect(prisma.workCreator.findMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID, retiredAt: { not: null } }, select: { workId: true } });
+    expect(prisma.project.findMany).toHaveBeenCalledWith({ where: { workId: { in: ['w-old'] }, deletedAt: null }, select: { id: true, workId: true } });
+  });
+
+  it('MC-3: its pending invitations and join requests, sent or received, close as expired in the transaction', async () => {
+    await processor.process({ accountId: ACCOUNT_ID }, {} as never);
+    expect(prisma._tx.invitation.updateMany).toHaveBeenCalledWith({
+      where: { status: 'pending', OR: [{ fromUserId: ACCOUNT_ID }, { toUserId: ACCOUNT_ID }] },
+      data: { status: 'expired', respondedAt: expect.any(Date) },
+    });
   });
 
   it('is idempotent: no-op when account row is missing (already hard-deleted by prior run)', async () => {
@@ -698,6 +719,7 @@ describe('AccountErasureProcessor', () => {
     await run();
     expect(prisma._tx.readingProgress.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
     expect(prisma._tx.watchlistItem.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } });
+    expect(prisma._tx.workPreference.deleteMany).toHaveBeenCalledWith({ where: { accountId: ACCOUNT_ID } }); // DR-3 hidden series
     expect(prisma._tx.userBlock.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ blockerId: ACCOUNT_ID }, { blockedId: ACCOUNT_ID }] } });
     expect(prisma._tx.connection.deleteMany).toHaveBeenCalledWith({ where: { OR: [{ requesterId: ACCOUNT_ID }, { addresseeId: ACCOUNT_ID }] } });
   });
@@ -772,6 +794,16 @@ describe('AccountErasureProcessor', () => {
       ],
     });
     expect(syncRightsOptOuts).toHaveBeenCalledWith(prisma._tx, 'w-shared'); // CS-11: a departure, as on a revoke
+    // CS-10 (MR-6): its pending splits no longer match the split in force, and a proposal about it is moot.
+    expect(callsOn('groupProposal')).toEqual([
+      {
+        model: 'groupProposal',
+        op: 'updateMany',
+        args: { where: { workId: 'w-shared', status: 'pending', OR: [{ kind: 'split' }, { subjectId: ACCOUNT_ID }] }, data: { status: 'cancelled', decidedAt: expect.any(Date) } },
+      },
+    ]);
+    // MC-3: one decider fewer: the project's join requests are settled after commit, under the group lock.
+    expect(prisma.project.findMany).toHaveBeenCalledWith({ where: { workId: { in: ['w-shared'] }, deletedAt: null }, select: { id: true, workId: true } });
     const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
     expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
     // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.

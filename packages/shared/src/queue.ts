@@ -62,6 +62,11 @@ export type EmailTemplate = EmailTemplateKey;
 /** Payload for the `email` queue. Rendered + delivered by EmailProcessor. */
 export interface EmailJob {
   to: string;
+  /**
+   * F-16: the account it is addressed to (always set for an opt-out e-mail). The processor reads THIS account again
+   * at send time: its current address, its state, its preferences, its unsubscribe token.
+   */
+  accountId?: string;
   template: EmailTemplateKey;
   /** Template params (stringy wire payload; EmailService.send() takes typed data). */
   params: Record<string, string>;

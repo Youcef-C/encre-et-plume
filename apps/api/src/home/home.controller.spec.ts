@@ -25,7 +25,7 @@ describe('HomeController', () => {
     getRankingAllTime: jest.Mock;
     getAnnouncements: jest.Mock;
   };
-  let blocks: { hiddenContent: jest.Mock };
+  let blocks: { discoveryHidden: jest.Mock };
 
   beforeEach(async () => {
     service = {
@@ -36,7 +36,7 @@ describe('HomeController', () => {
       getRankingAllTime: jest.fn().mockResolvedValue([{ id: 'w1', rank: 1 }]),
       getAnnouncements: jest.fn().mockResolvedValue([{ id: 'a1' }]),
     };
-    blocks = { hiddenContent: jest.fn().mockResolvedValue(null) };
+    blocks = { discoveryHidden: jest.fn().mockResolvedValue(null) };
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [HomeController],
@@ -102,7 +102,7 @@ describe('HomeController', () => {
       service.getFeatured.mockResolvedValue([{ id: 'w1' }, { id: 'w2' }]);
       service.getTrendingThisWeek.mockResolvedValue([{ id: 'w1' }, { id: 'w2' }]);
       service.getRankingAllTime.mockResolvedValue([{ id: 'w1' }, { id: 'w2' }]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
       expect((await controller.featured(req)).map((w) => w.id)).toEqual(['w2']);
       expect((await controller.trendingThisWeek(req)).map((w) => w.id)).toEqual(['w2']);
       expect((await controller.rankingAllTime(req)).map((w) => w.id)).toEqual(['w2']);
@@ -113,13 +113,13 @@ describe('HomeController', () => {
         { id: 'c1', workId: 'w1' },
         { id: 'c2', workId: 'w2' },
       ]);
-      blocks.hiddenContent.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
+      blocks.discoveryHidden.mockResolvedValue(hc({ workIds: new Set(['w1']) }));
       expect((await controller.scheduledReleases(req)).map((r) => r.workId)).toEqual(['w2']);
     });
 
-    it('does not consult hiddenContent for an anonymous viewer', async () => {
+    it('does not consult discoveryHidden for an anonymous viewer', async () => {
       await controller.featured(ANON);
-      expect(blocks.hiddenContent).not.toHaveBeenCalled();
+      expect(blocks.discoveryHidden).not.toHaveBeenCalled();
     });
   });
 });

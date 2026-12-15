@@ -116,6 +116,7 @@ export class OversightService {
         replyToId: true,
         replyToDeleted: true,
         shareRef: true,
+        removedAt: true,
         sender: { select: { displayName: true } },
       },
     });
@@ -137,6 +138,7 @@ export class OversightService {
         editedAt: m.editedAt?.toISOString() ?? null,
         replyTo: extras.get(m.id)?.replyTo ?? null,
         share: shares.get(m.id) ?? null,
+        removedAt: m.removedAt?.toISOString() ?? null, // MC-10 × AD-5: staff keep the original (retention, appeal)
       }),
     );
     return { conversation, items, page, pageSize, total: conv._count.messages };
@@ -161,8 +163,7 @@ export class OversightService {
   /**
    * A report concerns a conversation when its target is one of the participants (a profile report) or one of its
    * messages; a person's list, when its target is that person or a message they sent. Any other target (a work, a
-   * comment...) backs no read of private messages.
-   * ponytail: no `message` report target exists yet (MC-10's « Signaler ce message »); the rule is ready for it.
+   * comment...) backs no read of private messages. A `message` report comes from MC-10's « Signaler ce message ».
    */
   private async concerns(report: { targetType: string; targetId: string }, read: Read): Promise<boolean> {
     if (report.targetType === 'profile') {

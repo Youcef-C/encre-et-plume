@@ -273,6 +273,12 @@ function ThreadView({ id, purpose }: { id: string; purpose: OversightPurpose }) 
                       style={{ fontSize: 13 }}
                       items={[m.senderName, <time key="t" dateTime={m.createdAt}>{fmtDateTime(m.createdAt)}</time>, m.editedAt ? 'modifié' : null]}
                     />
+                    {m.removedAt && (
+                      // MC-10 × AD-5: the participants read a tombstone; staff keep the original (retention, the sender's appeal).
+                      <p style={{ margin: '4px 0 0', fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
+                        Retiré par la modération le {fmtDateTime(m.removedAt)}
+                      </p>
+                    )}
                     {m.replyTo && (
                       <div style={{ maxWidth: 360, marginTop: 4 }}>
                         <MessageQuote reply={m.replyTo} />

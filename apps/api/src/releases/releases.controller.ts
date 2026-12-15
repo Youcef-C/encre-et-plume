@@ -17,8 +17,8 @@ export class ReleasesController {
   @UseGuards(OptionalSessionGuard)
   async list(@Query() q: ReleasesQuery, @Req() req: AuthRequest): Promise<ReleasesResponse> {
     const { items, truncated } = await this.releases.list(q, req.accountId);
-    // MC-10: a blocked pair's works are hidden, as in the catalog.
-    const hc = req.accountId ? await this.blocks.hiddenContent(req.accountId) : null;
+    // MC-10: a blocked pair's works are hidden, as in the catalog; DR-3: so are the series the viewer hid.
+    const hc = req.accountId ? await this.blocks.discoveryHidden(req.accountId) : null;
     return { items: hc ? items.filter((i) => !hc.workIds.has(i.workId)) : items, truncated };
   }
 

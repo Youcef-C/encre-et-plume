@@ -1,6 +1,14 @@
-import { ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
-import type { EditorAccessDto, EditorVerificationRequestDto, EditorVerificationStatus } from '@encre-et-plume/shared';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  EDITOR_VITRINE_SLOTS,
+  type EditorAccessDto,
+  type EditorVerificationRequestDto,
+  type EditorVerificationStatus,
+  type EditorVitrineResponse,
+} from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllowWhere } from '../projects/rights';
 import type { VerificationRequestDto } from './dto/verification-request.dto';
 
 type Row = {
@@ -13,6 +21,19 @@ const toDto = (r: Row): EditorVerificationRequestDto => ({
   status: r.status as EditorVerificationStatus, createdAt: r.createdAt.toISOString(),
   decidedAt: r.decidedAt?.toISOString() ?? null, decisionNote: r.decisionNote,
 });
+
+/** There is no house entity: an editor's maison is the name of their approved verification (PE-1 / AD-3), else their own. */
+export async function houseNameOf(prisma: Pick<PrismaService, 'editorVerificationRequest' | 'account'>, editorId: string): Promise<string> {
+  const [house, me] = await Promise.all([
+    prisma.editorVerificationRequest.findFirst({ where: { accountId: editorId, status: 'approved' }, orderBy: { decidedAt: 'desc' }, select: { houseName: true } }),
+    prisma.account.findUnique({ where: { id: editorId }, select: { displayName: true } }),
+  ]);
+  return house?.houseName ?? me?.displayName ?? '';
+}
+
+/** A vitrine slot shows only a public work whose group grants « promotion » (CS-11), like the catalogue rail. */
+const PROMOTABLE = { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') };
+const SLOT_WORK = { id: true, slug: true, title: true, coverImage: true } as const;
 
 /** PE-1. Verification itself is AD-3's admin action; an editor can only ask. */
 @Injectable()
@@ -45,5 +66,30 @@ export class EditeurService {
       if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Une demande est déjà en attente');
       throw e;
     }
+  }
+
+  /** P22 « Votre vitrine »: the verified editor's own slots (the route is verified-editor only). */
+  async vitrine(editorId: string): Promise<EditorVitrineResponse> {
+    const rows = await this.prisma.editorPick.findMany({
+      where: { editorId, work: PROMOTABLE }, orderBy: { order: 'asc' }, take: EDITOR_VITRINE_SLOTS, select: { order: true, work: { select: SLOT_WORK } },
+    });
+    return { slots: rows.map((r) => ({ workId: r.work.id, slug: r.work.slug, title: r.work.title, cover: r.work.coverImage })) };
+  }
+
+  /** « Remplacer un emplacement » / « Retirer de la vitrine »: the complete new set, written in one transaction. */
+  async setVitrine(editorId: string, workIds: string[]): Promise<EditorVitrineResponse> {
+    if (workIds.length > EDITOR_VITRINE_SLOTS) throw new BadRequestException(`La vitrine compte ${EDITOR_VITRINE_SLOTS} emplacements.`);
+    if (new Set(workIds).size !== workIds.length) throw new BadRequestException('Une série n’occupe qu’un emplacement.');
+    const works = workIds.length ? await this.prisma.work.findMany({ where: { id: { in: workIds }, ...PROMOTABLE }, select: SLOT_WORK }) : [];
+    if (works.length !== workIds.length) throw new NotFoundException('Cette série est introuvable.');
+    const house = await houseNameOf(this.prisma, editorId);
+    const byId = new Map(works.map((w) => [w.id, w]));
+    await this.prisma.$transaction(async (tx) => {
+      await tx.editorPick.deleteMany({ where: { editorId } });
+      if (workIds.length) {
+        await tx.editorPick.createMany({ data: workIds.map((workId, order) => ({ editorId, workId, order, blurb: `« ${byId.get(workId)!.title} » repéré par ${house}` })) });
+      }
+    });
+    return { slots: workIds.map((id) => byId.get(id)!).map((w) => ({ workId: w.id, slug: w.slug, title: w.title, cover: w.coverImage })) };
   }
 }

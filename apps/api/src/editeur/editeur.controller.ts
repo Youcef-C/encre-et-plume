@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { TREND_DEFAULT_WINDOW } from '@encre-et-plume/shared';
 import type {
   ContractDto,
@@ -6,6 +6,7 @@ import type {
   CreateContractResponse,
   EditorAccessDto,
   EditorVerificationRequestDto,
+  EditorVitrineResponse,
   TalentsResponse,
   TalentWorksResponse,
   TrendsResponse,
@@ -24,6 +25,7 @@ import { ContestsService } from '../contests/contests.service';
 import { TrendsQueryDto } from './dto/trends-query.dto';
 import { CreateContractDto, UpdateContractStatusDto } from './dto/contracts.dto';
 import { rightsAllowWhere } from '../projects/rights';
+import { SetVitrineDto } from './dto/vitrine.dto';
 
 /** PE-1. The class default is verified editors only (RolesGuard: role editor AND verified, from the DB),
  *  so a new route here is gated unless it opts out. Only the two routes an UNVERIFIED editor must reach
@@ -39,6 +41,17 @@ export class EditeurController {
     private readonly trends: TrendsService,
     private readonly contests: ContestsService,
   ) {}
+
+  /** PE-1 / P22 « Votre vitrine »: the editor's own slots in the « Sélection éditeur » rail. Verified editors only. */
+  @Get('vitrine')
+  vitrine(@Req() req: AuthRequest): Promise<EditorVitrineResponse> {
+    return this.service.vitrine(req.accountId);
+  }
+
+  @Put('vitrine')
+  setVitrine(@Req() req: AuthRequest, @Body() dto: SetVitrineDto): Promise<EditorVitrineResponse> {
+    return this.service.setVitrine(req.accountId, dto.workIds);
+  }
 
   /** PE-5: rising genres and accelerating titles. Class default applies: verified editors only. */
   @Get('trends')

@@ -1388,6 +1388,16 @@ describe('ProjectsService workspace (CS-2)', () => {
       it('rejects an unknown value (400)', async () => {
         await expect(service.updateInfo('acc-me', 'lames-de-brume', { visibility: 'secret' as never })).rejects.toThrow(BadRequestException);
       });
+
+      // CS-2 « Demandes de collaboration » (MC-3 Mode B): who may ask to join is a leadership call, like visibility.
+      it('opens the project to join requests for a co-leader, never for a member holding « Écriture »', async () => {
+        withRoster();
+        await expect(service.updateInfo('acc-writer', 'lames-de-brume', { collabOpen: true })).rejects.toThrow(ForbiddenException);
+        expect(prisma.project.update).not.toHaveBeenCalled();
+        const res = await service.updateInfo('acc-co', 'lames-de-brume', { collabOpen: true });
+        expect(prisma.project.update).toHaveBeenCalledWith(expect.objectContaining({ data: { collabOpen: true } }));
+        expect(res.collabOpen).toBe(true);
+      });
     });
   });
 });

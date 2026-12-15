@@ -63,6 +63,17 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
 }
 
 describe('ContestsService.enter', () => {
+  it('PE-6: « Présenté par » the branded house, Encre & Plume for a platform contest, nobody otherwise', async () => {
+    const presented = async (over: Record<string, unknown>) => {
+      const b = build({ contest: contest(over) });
+      Object.assign(b.prisma, { contestReviewer: { findUnique: jest.fn().mockResolvedValue(null) } });
+      return (await b.service.get('c1', undefined)).presentedBy;
+    };
+    expect(await presented({ organizerId: 'ed1', branding: 'Maison Tsubaki' })).toBe('Maison Tsubaki');
+    expect(await presented({ organizerId: null, branding: null })).toBe('Encre & Plume');
+    expect(await presented({ organizerId: 'ed1', branding: null })).toBeNull();
+  });
+
   it('rejects a closed contest, server-side', async () => {
     const { service, prisma } = build({ contest: contest({ endsAt: PAST }) });
     await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(BadRequestException);

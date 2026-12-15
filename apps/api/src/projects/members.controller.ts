@@ -1,8 +1,8 @@
-import { Body, Controller, Delete, Get, Param, Patch, Req, UseGuards } from '@nestjs/common';
-import type { GroupMembersResponse } from '@encre-et-plume/shared';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import type { GroupMembersResponse, GroupProposalLocationResponse, SplitHistoryResponse } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { MembersService } from './members.service';
-import { UpdateGroupMemberDto, UpdateRevenueSplitDto } from './dto/member.dto';
+import { GroupProposalConsentDto, UpdateGroupMemberDto, UpdateRevenueSplitDto } from './dto/member.dto';
 
 /**
  * CS-10 "Gérer le groupe". Project-scoped routes live on /projects/:slug (workspace idiom); the
@@ -20,7 +20,7 @@ export class GroupMembersController {
     return this.members.getMembers(req.accountId, slug);
   }
 
-  /** Rewrite the whole split at once — must cover exactly the member set and total 100 %. */
+  /** PROPOSES a whole split (exactly the member set, total 100 %): applied at once, or when the members it reduces accept. */
   @Patch(':slug/revenue-split')
   updateSplit(
     @Req() req: AuthRequest,
@@ -28,6 +28,45 @@ export class GroupMembersController {
     @Body() dto: UpdateRevenueSplitDto,
   ): Promise<GroupMembersResponse> {
     return this.members.updateRevenueSplit(req.accountId, slug, dto);
+  }
+
+  /** « Historique des parts »: the append-only split versions, newest first; `before` = the oldest of the previous page. */
+  @Get(':slug/revenue-split/history')
+  splitHistory(@Req() req: AuthRequest, @Param('slug') slug: string, @Query('before') before?: string): Promise<SplitHistoryResponse> {
+    const n = before === undefined ? undefined : Number(before);
+    if (n !== undefined && !(Number.isInteger(n) && n > 0)) throw new BadRequestException('Version invalide.');
+    return this.members.splitHistory(req.accountId, slug, n);
+  }
+
+  /** Accept or refuse a pending proposal (a split, a leader's demotion or removal). */
+  @Post(':slug/proposals/:id/consent')
+  @HttpCode(200)
+  answer(
+    @Req() req: AuthRequest,
+    @Param('slug') slug: string,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: GroupProposalConsentDto,
+  ): Promise<GroupMembersResponse> {
+    return this.members.answerProposal(req.accountId, slug, id, dto.action);
+  }
+
+  /** The proposer withdraws their pending proposal. */
+  @Post(':slug/proposals/:id/withdraw')
+  @HttpCode(200)
+  withdraw(@Req() req: AuthRequest, @Param('slug') slug: string, @Param('id', ParseUUIDPipe) id: string): Promise<GroupMembersResponse> {
+    return this.members.withdrawProposal(req.accountId, slug, id);
+  }
+}
+
+/** CS-10: where a consent request notification opens (its refId is the proposal). Members only, else 404. */
+@Controller('group-proposals')
+@UseGuards(SessionGuard)
+export class GroupProposalLocationController {
+  constructor(private readonly members: MembersService) {}
+
+  @Get(':id/location')
+  location(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<GroupProposalLocationResponse> {
+    return this.members.proposalLocation(req.accountId, id);
   }
 }
 
@@ -42,7 +81,7 @@ export class MembersController {
     return this.members.updateMember(req.accountId, id, dto);
   }
 
-  /** Revoke a member: deletes the membership row and transfers its share back to the owner. */
+  /** Revoke a member (retired, never deleted; their share goes to the owner for the future). A leader: a proposal. */
   @Delete(':id')
   revoke(@Req() req: AuthRequest, @Param('id') id: string): Promise<GroupMembersResponse> {
     return this.members.revokeMember(req.accountId, id);

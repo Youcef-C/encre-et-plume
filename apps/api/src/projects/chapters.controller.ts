@@ -52,6 +52,13 @@ export class ChaptersController {
     return this.chapters.publish(req.accountId, id, dto);
   }
 
+  /** PUB-1 « Dépublier » — leadership only; back to draft (see ChaptersService.unpublish). */
+  @Post(':id/unpublish')
+  @HttpCode(204)
+  unpublish(@Req() req: AuthRequest, @Param('id') id: string): Promise<void> {
+    return this.chapters.unpublish(req.accountId, id);
+  }
+
   @Delete(':id')
   @HttpCode(204)
   remove(@Req() req: AuthRequest, @Param('id') id: string): Promise<void> {

@@ -94,6 +94,8 @@ export interface WorkDetail {
   chapterCount: number; // published chapters
   // relations
   team: WorkCreatorDto[];
+  /** MC-3 Mode B × CS-2 « Demandes de collaboration »: the work's project takes join requests (absent = no). */
+  collabOpen?: boolean;
   fundingGoals: FundingGoalDto[];
   reviews: WorkReviewDto[]; // read-only preview list (PUB-3 owns write)
   // DR-12: ordered member illustrations when format === 'Illustration(s)' (a collection); null otherwise.

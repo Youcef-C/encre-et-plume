@@ -26,6 +26,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     unlikeReaction: vi.fn(),
     saveReaction: vi.fn(),
     unsaveReaction: vi.fn(),
+    createReport: vi.fn().mockResolvedValue({ reportId: 'r1', status: 'queued' }),
   };
 });
 
@@ -156,6 +157,16 @@ describe('CollectionOeuvre (DR-12 V3)', () => {
     render(<CollectionOeuvre work={makeWork()} account={null} />);
     expect(screen.getByRole('button', { name: /Partager/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Signaler/ })).toBeInTheDocument();
+  });
+
+  it('PUB-6: the sidebar « Signaler » opens the report modal on the work', async () => {
+    const user = userEvent.setup();
+    render(<CollectionOeuvre work={makeWork()} account={{ ...owner, id: 'acc-reader' }} />);
+    await user.click(screen.getByRole('button', { name: 'Signaler' }));
+    await user.click(await screen.findByRole('radio', { name: 'Contenu sensible' }));
+    await user.click(screen.getByRole('button', { name: 'Envoyer le signalement' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledWith({ targetType: 'work', targetId: 'w-carnet', reason: 'contenu_sensible' }));
+    expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
   });
 
   // AD-4: a revoked collection opens read-only for its owner and the staff: no like, save, share or report.

@@ -1,7 +1,8 @@
 'use client';
 
 // PE-6 — one contest for its organizer: state, publish, entries to scout (accept / reject, notes, scores,
-// ranking) and the final « Publier les résultats ». Every action is a server decision that is audited;
+// ranking) and the final « Publier les résultats ». AD-9 « Approuver »: an editor submits the draft, the staff
+// approve it (it goes live) or refuse it with a reason (back to draft, the reason shown to the editor). Every action is a server decision that is audited;
 // results publication is explicit, final, and confirmed in two steps.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -150,6 +151,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
   };
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null); // non-null = the staff's refusal reason field is open
   const [error, setError] = useState<string | null>(null);
   const [override, setOverride] = useState<(OrganizerContestDto & { owner?: string | null }) | null>(null);
   // A refresh re-reads the contest (data drops to null meanwhile): keep showing the last one, or the whole page would
@@ -224,7 +226,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
     return <p role="alert" style={{ padding: 30, textAlign: 'center', color: 'var(--red-text)', fontWeight: 700 }}>Impossible de charger le concours.</p>;
   }
   if (!c) return <div role="status" aria-label="Chargement du concours" className="ep-skeleton-delayed ed-row" style={{ minHeight: 56 }} />;
-  const frozen = c.state === 'results' || c.state === 'draft';
+  const frozen = c.state === 'results' || c.state === 'draft' || c.state === 'pending';
   const platform = !c.owner; // staff create, edit and publish only the platform's own contests
   const back = scope === 'admin' ? '/admin/concours' : scope === 'jury' ? `/concours/${id}` : '/espace-editeur/concours';
   const owner = scope === 'admin' ? (c.owner ?? 'Plateforme') : null;
@@ -247,9 +249,20 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
               Rédiger l&apos;actualité du concours
             </Link>
           )}
-          {scope !== 'jury' && c.state !== 'results' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
-          {scope !== 'jury' && c.state === 'draft' && (scope === 'editeur' || platform) && (
-            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(staff ? await api.setAdminContestStatus(id, 'publish') : await api.publishContest(id)), refresh)}>{label('Publier le concours')}</button>
+          {/* AD-9: a pending contest is frozen while the staff review it (the API refuses the edit too). */}
+          {scope !== 'jury' && c.state !== 'results' && c.state !== 'pending' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
+          {staff && platform && c.state === 'draft' && (
+            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'publish')), refresh)}>{label('Publier le concours')}</button>
+          )}
+          {scope === 'editeur' && c.state === 'draft' && (
+            // AD-9: an editor's contest goes live once the staff approve it (the route submits it).
+            <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.publishContest(id)), refresh)}>{label("Soumettre à l'approbation")}</button>
+          )}
+          {staff && c.state === 'pending' && refusal === null && (
+            <>
+              <button type="button" className="ep-btn-danger-outline ed-tap" style={small} disabled={saving} onClick={() => setRefusal('')}>Refuser</button>
+              <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'approve', { submittedAt: c.submittedAt ?? undefined })), refresh)}>{label('Approuver')}</button>
+            </>
           )}
           {staff && c.state === 'live' && <button type="button" className="ep-btn-dark ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(() => api.setAdminContestStatus(id, 'close'), () => { setOverride(null); refresh(); })}>{label('Clôturer')}</button>}
           {scope !== 'jury' && c.state === 'closed' && !confirming && <button type="button" className="ep-btn-dark ed-tap" style={small} onClick={() => setConfirming(true)}>Publier les résultats</button>}
@@ -257,6 +270,29 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
       </div>
       <div className="ed-body" style={{ flexDirection: 'column', gap: 16 }}>
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
+        {c.state === 'pending' && (
+          <p role="status" className="ep-card" style={{ margin: 0, padding: '12px 16px', fontSize: 13 }}>
+            {staff ? "En attente de l'approbation de l'équipe." : "En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé. Il ne se modifie plus pendant l'examen."}
+          </p>
+        )}
+        {scope === 'editeur' && c.state === 'draft' && c.rejectionReason && (
+          <div className="ep-card" style={{ padding: '12px 16px', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <b style={{ color: 'var(--red-text)' }}>Refusé par l&apos;équipe</b>
+            <span>{c.rejectionReason}</span>
+          </div>
+        )}
+        {refusal !== null && (
+          <div role="alertdialog" aria-label="Refuser le concours" className="ep-card" style={{ padding: 16, display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, fontWeight: 700, flex: '1 1 260px' }}>
+              Motif du refus
+              <input className="ep-input" value={refusal} maxLength={500} onChange={(ev) => setRefusal(ev.target.value)} style={{ padding: '8px 10px' }} />
+            </label>
+            <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setRefusal(null)}>Annuler</button>
+            <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!refusal.trim() || saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'reject', { reason: refusal.trim() })), () => { setRefusal(null); refresh(); })}>
+              {label('Confirmer le refus')}
+            </button>
+          </div>
+        )}
         {confirming && (
           <div role="alertdialog" aria-label="Publier les résultats" className="ep-card" style={{ padding: 16, display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
             <p style={{ margin: 0, fontSize: 13, flex: '1 1 260px' }}>Le classement et les notes deviennent publics et les participations ne pourront plus changer. Cette action est définitive.</p>
@@ -289,7 +325,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
           )}
         </section>
         {staff && !frozen && <ContestAddEntry id={id} onAdded={refresh} />}
-        {c.state !== 'draft' && <ContestRanking id={id} frozen={c.state === 'results'} canOperate={scope !== 'jury'} refreshKey={ladder} onChanged={refresh} />}
+        {c.state !== 'draft' && c.state !== 'pending' && <ContestRanking id={id} frozen={c.state === 'results'} canOperate={scope !== 'jury'} refreshKey={ladder} onChanged={refresh} />}
         <ContestJury id={id} />
       </div>
       {editing && <ContestFormModal contest={c} staff={staff} onClose={() => setEditing(false)} onSaved={(n) => { setOverride(n); setEditing(false); }} />}

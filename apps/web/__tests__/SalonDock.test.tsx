@@ -530,6 +530,24 @@ describe('SalonDock — MC-15 actions', () => {
     await waitFor(() => expect(api.sendSalonMessage).toHaveBeenCalledWith('Moi !', 'm-1'));
   });
 
+  it('MC-10 × AD-5: a removed message shows the tombstone, without actions, heart or double-click like', async () => {
+    await openDockWith([msg({ id: 'm-1', body: 'Message retiré par la modération', removed: true, likeCount: 2 })]);
+    const bubble = await screen.findByText('Message retiré par la modération');
+    expect(bubble).toHaveStyle({ fontStyle: 'italic' });
+    expect(screen.queryByRole('button', { name: /^Actions du message/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /J’aime le message/ })).not.toBeInTheDocument();
+    await userEvent.dblClick(bubble);
+    expect(api.likeMessage).not.toHaveBeenCalled();
+  });
+
+  it('MC-10 × AD-5: a live removal turns the bubble into the tombstone', async () => {
+    await openDockWith([msg({ id: 'm-1', body: 'Texte abusif' })]);
+    await screen.findByText('Texte abusif');
+    await fire(WS_EVENTS.messageEdited, { conversationId: 'salon-1', messageId: 'm-1', body: 'Message retiré par la modération', editedAt: null, removed: true });
+    expect(await screen.findByText('Message retiré par la modération')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Actions du message/ })).not.toBeInTheDocument();
+  });
+
   it('the heart toggles a like optimistically and reverts when the server refuses', async () => {
     await openDockWith([msg({ id: 'm-1', likeCount: 2 })]);
     vi.mocked(api.likeMessage).mockRejectedValue({ message: 'Message introuvable.' });

@@ -11,6 +11,7 @@ function makePrisma() {
     comment: { findFirst: jest.fn().mockResolvedValue({ body: 'Un avis', targetType: 'illustration', targetId: 'i1', author: { displayName: 'Léa' } }) },
     review: { findFirst: jest.fn().mockResolvedValue({ text: 'Très bon', authorName: 'Hugo', workId: 'w1', author: { displayName: 'Hugo D.' } }) },
     account: { findFirst: jest.fn().mockResolvedValue({ id: 'p1', displayName: 'Théo M.', profileSlug: 'theo-m' }) },
+    message: { findFirst: jest.fn().mockResolvedValue({ senderId: 'u-sender', conversationId: 'conv-1', sender: { displayName: 'Nadia B.' } }) },
     report: {
       findFirst: jest.fn().mockResolvedValue(null),
       create: jest.fn().mockResolvedValue({ id: 'r1', status: 'queued' }),
@@ -103,6 +104,35 @@ describe('ReportsService.create', () => {
     p.review.findFirst.mockResolvedValue({ text: 'x', authorName: 'H', workId: 'w1', author: null });
     p.work.findFirst.mockResolvedValue(null);
     await expect(build(p).create('acc-a', { targetType: 'review', targetId: 'r1', reason: 'spam' })).rejects.toThrow(NotFoundException);
+  });
+
+  describe('MC-10: a private message', () => {
+    const msg = { targetType: 'message', targetId: 'm1', reason: 'spam' } as const;
+
+    it('is reportable by a participant; the snapshot keeps no message text, only the sender and the staff thread', async () => {
+      const p = makePrisma();
+      await build(p).create('acc-a', msg);
+      expect(p.message.findFirst).toHaveBeenCalledWith({
+        where: { id: 'm1', conversation: { participants: { some: { accountId: 'acc-a' } } }, sender: { deletedAt: null } },
+        select: { senderId: true, conversationId: true, sender: { select: { displayName: true } } },
+      });
+      expect(p.report.create.mock.calls[0][0].data).toMatchObject({
+        targetType: 'message', targetId: 'm1', targetTitle: null, targetPath: '/admin/messages/conv-1', targetOwnerName: 'Nadia B.',
+      });
+    });
+
+    it('404s for someone outside the conversation, or an unknown message (same answer)', async () => {
+      const p = makePrisma();
+      p.message.findFirst.mockResolvedValue(null);
+      await expect(build(p).create('acc-a', msg)).rejects.toThrow(NotFoundException);
+      expect(p.report.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses to report your own message', async () => {
+      const p = makePrisma();
+      await expect(build(p).create('u-sender', msg)).rejects.toThrow(BadRequestException);
+      expect(p.report.create).not.toHaveBeenCalled();
+    });
   });
 
   it('returns the existing open report instead of duplicating', async () => {

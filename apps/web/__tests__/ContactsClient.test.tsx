@@ -23,6 +23,7 @@ vi.mock('../lib/api', async (importOriginal) => {
     decideConnectionRequest: vi.fn(),
     removeContact: vi.fn(),
     createBlock: vi.fn().mockResolvedValue({ id: 'b1', userId: 'u-lea', kind: 'block', createdAt: '2026-07-08T00:00:00.000Z' }),
+    createReport: vi.fn().mockResolvedValue({ reportId: 'r1', status: 'queued' }),
   };
 });
 
@@ -31,7 +32,7 @@ vi.mock('../lib/messaging', () => ({
   useMessaging: () => ({ openDm }),
 }));
 
-// « Signaler » uses the app-wide personal-action stub, which reads the router.
+// « Signaler » goes through the PUB-6 report hook (its auth gate reads the router).
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
 vi.mock('next/link', () => ({
@@ -227,6 +228,22 @@ describe('ContactsClient — block a contact (MC-10)', () => {
 
     await waitFor(() => expect(api.createBlock).toHaveBeenCalledWith({ userId: 'u-lea', kind: 'block' }));
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Léa B.' })).not.toBeInTheDocument());
+  });
+});
+
+describe('ContactsClient — report a contact (MC-8, PUB-6)', () => {
+  it('« Signaler » opens the report modal on that contact’s profile', async () => {
+    mockAll({ contacts: [contact()] });
+    const user = userEvent.setup();
+    renderClient();
+
+    await user.click(await screen.findByRole('button', { name: /actions pour léa b\./i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Signaler' }));
+    const dialog = await screen.findByRole('dialog', { name: /signaler/i });
+    await user.click(within(dialog).getByRole('radio', { name: 'Usurpation' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Envoyer le signalement' }));
+    await waitFor(() => expect(api.createReport).toHaveBeenCalledWith({ targetType: 'profile', targetId: 'u-lea', reason: 'usurpation' }));
+    expect(screen.queryByText('Bientôt disponible')).not.toBeInTheDocument();
   });
 });
 

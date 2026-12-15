@@ -75,7 +75,7 @@ describe('CollectionsService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
       },
-      contest: { findUnique: jest.fn().mockResolvedValue({ id: 'c1', active: true }) },
+      contest: { findUnique: jest.fn().mockResolvedValue({ id: 'c1', active: true, publishedAt: new Date('2026-12-01'), endsAt: null }) },
       review: { deleteMany: jest.fn() },
       favorite: { deleteMany: jest.fn() },
       watchlistItem: { deleteMany: jest.fn() },
@@ -152,6 +152,18 @@ describe('CollectionsService', () => {
     it('rejects an inactive/unknown contestId with 400', async () => {
       prisma.contest.findUnique.mockResolvedValue({ id: 'c1', active: false });
       await expect(service.create('acc1', { title: 'X', contestId: 'c1' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('AD-9: only an approved, live contest takes a link (a draft, a pending one or a closed one is a 400)', async () => {
+      for (const c of [
+        { active: true, publishedAt: null, endsAt: null }, // draft or waiting for approval
+        { active: true, publishedAt: new Date('2026-12-01'), endsAt: new Date(Date.now() - 86_400_000) }, // ended
+      ]) {
+        prisma.contest.findUnique.mockResolvedValue({ id: 'c1', ...c });
+        await expect(service.resolveContestId('c1')).rejects.toBeInstanceOf(BadRequestException);
+      }
+      prisma.contest.findUnique.mockResolvedValue({ id: 'c1', active: true, publishedAt: new Date('2026-12-01'), endsAt: new Date(Date.now() + 86_400_000) });
+      await expect(service.resolveContestId('c1')).resolves.toBe('c1');
     });
 
     it('rejects a non-creator (empty creatorRoles) with 403', async () => {

@@ -9,7 +9,7 @@ export interface AdminSection {
   href: string;
   label: string;
   roles: readonly UserRole[];
-  badge?: 'reports' | 'editors';
+  badge?: 'reports' | 'editors' | 'contests';
 }
 
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
@@ -17,7 +17,7 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   { href: '/admin/assistance', label: 'Assistance', roles: ['admin', 'maintainer'] },
   { href: '/admin/appels', label: 'Appels', roles: ['admin', 'maintainer'] },
   { href: '/admin/contenus', label: 'Contenus', roles: ['admin', 'maintainer'] },
-  { href: '/admin/concours', label: 'Concours', roles: ['admin', 'maintainer'] },
+  { href: '/admin/concours', label: 'Concours', roles: ['admin', 'maintainer'], badge: 'contests' }, // AD-9: awaiting approval
   { href: '/admin/articles', label: 'Actualités', roles: ['admin', 'maintainer'] },
   { href: '/admin/journal', label: "Journal d'activité", roles: ['admin', 'maintainer'] }, // AD-10
   { href: '/admin/messages', label: 'Surveillance des messages', roles: ['admin', 'maintainer'] }, // AD-11

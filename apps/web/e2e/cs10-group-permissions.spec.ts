@@ -276,24 +276,29 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
   });
 
   // CLAUDE.md « nothing consequential is unilateral »: a co-leader is demoted only with their consent.
-  test('CS10-E8: A cannot demote B (consent, 403); B steps down — « Lecture seule » survives', async ({ page, browser }) => {
+  test('CS10-E8: A only PROPOSES to demote co-leader B (never unilateral); B approves — « Lecture seule » survives', async ({ page, browser }) => {
     await login(page, A_EMAIL);
-    const bMemberId = await getMemberId(page.context().request, SLUG, 'E2E CS10_B');
-    const forced = await page.context().request.patch(`${API}/members/${bMemberId}`, { data: { groupRole: 'member' } });
-    expect(forced.status()).toBe(403);
-    expect((await forced.json()).message).toBe('Rétrograder une personne responsable exige son accord.');
-    // …and the UI offers no way to remove a co-leader either.
+    // Removing a co-leader is offered as a proposal only, never a direct « Retirer du projet ».
     await page.goto(TAB);
     await page.getByRole('button', { name: 'Rôle de E2E CS10_B' }).click();
     await expect(page.getByRole('menuitem', { name: 'Retirer du projet' })).toHaveCount(0);
+    await expect(page.getByRole('menuitem', { name: 'Proposer de retirer du projet' })).toBeVisible();
     await page.keyboard.press('Escape');
+
+    // A is the only other leader: the demotion waits for B (CLAUDE.md « nothing consequential is unilateral »).
+    await pickMore(page, 'E2E CS10_B', 'Proposer de passer en membre');
+    const pending = page.getByRole('region', { name: 'Modification en attente' });
+    await expect(pending).toContainText('propose de passer E2E CS10_B en membre', { timeout: 8_000 });
+    await expect(pending.getByRole('button', { name: 'Approuver' })).toHaveCount(0); // the proposer is not asked
+    await expect(memberRow(page, 'E2E CS10_B').getByText('＋ co-responsable')).toBeVisible();
 
     const bCtx = await browser.newContext();
     const bPage = await bCtx.newPage();
     await login(bPage, B_EMAIL);
     await bPage.goto(TAB);
-    await pickMore(bPage, 'E2E CS10_B', 'Quitter la direction du groupe');
+    await bPage.getByRole('region', { name: 'Modification en attente' }).getByRole('button', { name: 'Approuver' }).click();
     await expect(memberRow(bPage, 'E2E CS10_B').getByText('Lecture seule', { exact: true })).toBeVisible({ timeout: 8_000 });
+    await expect(bPage.getByRole('region', { name: 'Modification en attente' })).toHaveCount(0);
     await bCtx.close();
 
     // B-1's other half: a PLAIN member is refused the project invite, server-side.
@@ -382,19 +387,37 @@ test.describe('CS-10 Gérer le groupe — e2e-cs10-groupe (A owner/leader, B inv
     await expect(parts.locator('.ep-parts-row').filter({ hasText: 'E2E CS10_A' }).getByText('60 %')).toBeVisible({ timeout: 8_000 });
     await expect(parts.locator('.ep-parts-row').filter({ hasText: 'E2E CS10_B' }).getByText('40 %')).toBeVisible();
 
-    // Consent: A may give from their own share, never take from B's — refused client- AND server-side.
+    // Consent (CS-10): taking from B is a PROPOSAL that waits for B; the split in force does not move.
     await page.getByRole('button', { name: 'Modifier votre part' }).click();
     await page.getByLabel('Votre part exacte').fill('70');
     await page.getByLabel('Part exacte de E2E CS10_B').fill('30');
-    await expect(page.getByText('Seule la personne concernée peut réduire sa part.')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Enregistrer' })).toBeDisabled();
+    await expect(page.getByText('Réduire la part de E2E CS10_B demande son accord : la modification attendra sa réponse.')).toBeVisible();
+    await page.getByRole('button', { name: 'Enregistrer' }).click();
+    await expect(page.getByText('Proposition envoyée : elle s’appliquera quand les personnes concernées l’auront acceptée.')).toBeVisible({ timeout: 8_000 });
+    const pending = page.getByRole('region', { name: 'Modification en attente' });
+    await expect(pending.getByText('E2E CS10_B')).toBeVisible();
+    await expect(pending.getByRole('button', { name: 'Approuver' })).toHaveCount(0);
+    const parts60 = page.getByRole('region', { name: 'Partage des revenus' }).locator('.ep-parts-row').filter({ hasText: 'E2E CS10_A' });
+    await expect(parts60.getByText('60 %')).toBeVisible();
+    // A second proposal waits for this one (server-side too).
     const aId = await getSelfMemberId(page.context().request, SLUG);
     const bId = await getMemberId(page.context().request, SLUG, 'E2E CS10_B');
-    const taking = await page.context().request.patch(`${API}/projects/${SLUG}/revenue-split`, {
-      data: { shares: [{ memberId: aId, pct: 70 }, { memberId: bId, pct: 30 }] },
+    const again = await page.context().request.patch(`${API}/projects/${SLUG}/revenue-split`, {
+      data: { shares: [{ memberId: aId, pct: 80 }, { memberId: bId, pct: 20 }] },
     });
-    expect(taking.status()).toBe(403);
-    expect((await taking.json()).message).toBe('Seule la personne concernée peut réduire sa part.');
+    expect(again.status()).toBe(409);
+
+    // B refuses from their own session: closed, the split in force stays 60 / 40, the history keeps it.
+    const bCtx = await page.context().browser()!.newContext();
+    const bPage = await bCtx.newPage();
+    await login(bPage, B_EMAIL);
+    await bPage.goto(RIGHTS);
+    await bPage.getByRole('region', { name: 'Modification en attente' }).getByRole('button', { name: 'Refuser' }).click();
+    await expect(bPage.getByRole('region', { name: 'Modification en attente' })).toHaveCount(0, { timeout: 8_000 });
+    await bCtx.close();
+    await page.reload();
+    await expect(parts60.getByText('60 %')).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByRole('region', { name: 'Historique des parts' })).toContainText('refusée par');
   });
 
   test('CS10-E12: remove B (danger confirm) → B disappears, their 40 % returns to A', async ({ page }) => {

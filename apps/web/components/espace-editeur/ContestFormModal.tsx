@@ -1,9 +1,12 @@
 'use client';
 
 // PE-6 — « Lancer un concours ». Inferred story (the prototype draws only the modal hook), so this is the
-// shared dialog shell with a clearly sectioned form: brief, jury, dates, récompenses. A live contest is a
-// promise to entrants, so only its text and a later deadline are editable (the API refuses the rest).
+// shared dialog shell with a clearly sectioned form: brief, announcement and banner, dates, récompenses, jury.
+// A live contest is a promise to entrants, so only its text and a later deadline are editable (the API refuses
+// the rest). On creation: « Rédiger l'article » opens the AD-8 editor pre-linked once the draft exists, « Lier un
+// article existant » links one the caller wrote, and the jury picked here is appointed right after creation.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   CONTEST_CONTENT_TYPES,
   CONTEST_LENGTH_TYPES,
@@ -12,7 +15,9 @@ import {
   type ContestContentType,
   type ContestLengthType,
   type ContestLevel,
+  type AdminArticleItem,
   type OrganizerContestDto,
+  type PeopleSearchItem,
 } from '@encre-et-plume/shared';
 import * as api from '../../lib/api';
 import { contestBackend, type ContestScope } from '../../lib/contestBackend';
@@ -70,15 +75,42 @@ export default function ContestFormModal({
   const [scale, setScale] = useState(String(contest?.scoreScale ?? 10));
   const [voting, setVoting] = useState(contest?.publicVoting ?? false);
   const [weight, setWeight] = useState(String(contest?.publicWeight ?? 0));
+  const [branded, setBranded] = useState(!!contest?.branding);
+  const [articleMode, setArticleMode] = useState<'later' | 'write' | 'link'>('later');
+  const [articleId, setArticleId] = useState('');
+  const [articles, setArticles] = useState<AdminArticleItem[] | null>(null);
+  const [articlesCursor, setArticlesCursor] = useState<string | null>(null);
+  // After creation, the jury appointments that were refused (named before leaving the dialog).
+  const [created, setCreated] = useState<{ contest: OrganizerContestDto; refused: string[] } | null>(null);
+  const [jurors, setJurors] = useState<PeopleSearchItem[]>([]);
+  const [jq, setJq] = useState('');
+  const [found, setFound] = useState<PeopleSearchItem[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
 
   useEffect(() => {
     firstRef.current?.focus();
   }, []);
+  // « Lier un article existant »: the caller's own articles; an editor relinks only one not yet published (AD-8).
+  useEffect(() => {
+    if (articleMode !== 'link' || articles) return;
+    api.getAdminArticles({ mine: 'true' }).then((r) => { setArticles(r.items); setArticlesCursor(r.nextCursor); }, () => setArticles([]));
+  }, [articleMode, articles]);
+  const moreArticles = () => {
+    if (!articlesCursor) return;
+    api.getAdminArticles({ mine: 'true', cursor: articlesCursor }).then((r) => { setArticles((cur) => [...(cur ?? []), ...r.items]); setArticlesCursor(r.nextCursor); }, () => setArticlesCursor(null));
+  };
+  const linkable = (articles ?? []).filter((a) => staff || a.status === 'draft' || a.status === 'pending_review');
+  useEffect(() => {
+    const term = jq.trim();
+    if (term.length < 2) return setFound([]);
+    const t = setTimeout(() => { api.searchPeople(term).then((r) => setFound(r.items), () => setFound([])); }, 300);
+    return () => clearTimeout(t);
+  }, [jq]);
 
   const filled = prizes.map((p) => p.trim()).filter(Boolean);
-  const ready = !!title.trim() && !!theme.trim() && !!types.length && !!filled.length && !!deadline;
+  const ready = !!title.trim() && !!theme.trim() && !!types.length && !!filled.length && !!deadline && (articleMode !== 'link' || !!articleId);
 
   async function save() {
     if (!ready || pending) return;
@@ -90,10 +122,19 @@ export default function ContestFormModal({
       startAt: startAt ? startOfDay(startAt) : null, deadline: endOfDay(deadline), resultsAt: resultsAt ? endOfDay(resultsAt) : null,
       winnerCount: Number(winners) || 1, prizes: filled.map((p, i) => `${rankLabel(i)} : ${p}`),
       judgingCriteria: criteria.split(',').map((c) => c.trim()).filter(Boolean), scoreScale: Number(scale) || 10, publicVoting: voting, publicWeight: voting ? Number(weight) || 0 : 0,
+      ...(staff ? {} : { branded }), ...(articleMode === 'link' && articleId ? { articleId } : {}),
     };
     try {
       const b = contestBackend(staff ? 'admin' : 'editeur');
-      onSaved(contest ? await b.update(contest.id, brief) : await b.create(brief));
+      const saved = contest ? await b.update(contest.id, brief) : await b.create(brief);
+      if (!contest) {
+        // Appointed one by one once the contest exists (the AD-9 route and its rights; they are told when it goes live).
+        const refused: string[] = [];
+        for (const j of jurors) await api.addContestReviewer(saved.id, j.userId).catch(() => refused.push(j.name));
+        if (refused.length) return setCreated({ contest: saved, refused }); // named before leaving; « Continuer » goes on
+        return finish(saved);
+      }
+      onSaved(saved);
     } catch (e) {
       const reason = apiErrorMessage(e, '');
       setError(reason ? `${FAILED} ${reason}` : FAILED);
@@ -101,6 +142,13 @@ export default function ContestFormModal({
       setPending(false);
     }
   }
+
+  /** After a creation: the AD-8 editor pre-linked (« Rédiger l'article »), else the new contest. */
+  function finish(saved: OrganizerContestDto) {
+    if (articleMode === 'write') return router.push(`${staff ? '/admin/articles/nouveau' : '/espace-editeur/actualites/nouveau'}?concours=${saved.id}`);
+    onSaved(saved);
+  }
+  const close = () => (created ? finish(created.contest) : onClose());
 
   const field = (fid: string, label: string, input: ReactNode) => (
     <div style={{ flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 }}>
@@ -113,21 +161,21 @@ export default function ContestFormModal({
   const input = { padding: '10px 12px' } as const;
 
   return (
-    <div onClick={onClose} style={overlayStyle}>
+    <div onClick={close} style={overlayStyle}>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={contest ? 'Modifier le concours' : 'Lancer un concours'}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => (e.key === 'Escape' ? onClose() : focusTrap(e, dialogRef))}
+        onKeyDown={(e) => (e.key === 'Escape' ? close() : focusTrap(e, dialogRef))}
         style={panelStyle(620)}
       >
         <div style={{ flex: 'none', padding: '12px 15px', borderBottom: '2px solid var(--ink)', display: 'flex', alignItems: 'center', gap: 10 }}>
           <h2 style={{ fontFamily: 'var(--font-display)', fontWeight: 400, fontSize: 20, textTransform: 'uppercase', lineHeight: 1, margin: 0 }}>
             {contest ? 'Modifier le concours' : 'Lancer un concours'}
           </h2>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="ed-tap" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4 }}>
+          <button type="button" onClick={close} aria-label="Fermer" className="ed-tap" style={{ marginLeft: 'auto', background: 'none', border: 'none', color: 'var(--muted2)', cursor: 'pointer', padding: 4 }}>
             <XIcon size={14} />
           </button>
         </div>
@@ -137,6 +185,37 @@ export default function ContestFormModal({
             {legend('Le concours')}
             {field(`${id}-title`, 'Titre', <input ref={firstRef} id={`${id}-title`} className="ep-input" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} style={input} />)}
             {field(`${id}-theme`, 'Thème', <input id={`${id}-theme`} className="ep-input" value={theme} onChange={(e) => setTheme(e.target.value)} maxLength={200} style={input} />)}
+          </fieldset>
+          <fieldset style={set}>
+            {legend('Annonce et bannière')}
+            {staff ? (
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>Concours de la plateforme, sous la bannière Encre & Plume.</p>
+            ) : (
+              <OnBrandCheckbox label="Présenter le concours sous la bannière de ma maison (concours sponsorisé)" checked={branded} onChange={(e) => setBranded(e.target.checked)} />
+            )}
+            {!contest && field(`${id}-art`, "Article d'annonce", (
+              <OnBrandSelect id={`${id}-art`} value={articleMode} onChange={(e) => setArticleMode(e.target.value as typeof articleMode)} style={input}>
+                <option value="later">Plus tard</option>
+                <option value="write">Rédiger l&apos;article</option>
+                <option value="link">Lier un article existant</option>
+              </OnBrandSelect>
+            ))}
+            {!contest && articleMode === 'write' && <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>{staff ? "L'éditeur d'article s'ouvre une fois le brouillon créé, déjà lié au concours." : "L'éditeur d'article s'ouvre une fois le brouillon créé, déjà lié au concours. L'article paraît après l'approbation de l'administration."}</p>}
+            {!contest && articleMode === 'link' && (articles === null ? (
+              <p role="status" style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>Chargement de vos articles...</p>
+            ) : linkable.length === 0 ? (
+              <p style={{ margin: 0, fontSize: 12, color: 'var(--muted)' }}>Aucun article à lier : rédigez-en un.</p>
+            ) : (
+              field(`${id}-artid`, 'Article à lier', (
+                <OnBrandSelect id={`${id}-artid`} value={articleId} onChange={(e) => setArticleId(e.target.value)} style={input}>
+                  <option value="">Choisir un article</option>
+                  {linkable.map((a) => <option key={a.id} value={a.id}>{a.title}</option>)}
+                </OnBrandSelect>
+              ))
+            ))}
+            {!contest && articleMode === 'link' && articlesCursor && (
+              <button type="button" className="ep-btn-secondary ed-tap" style={{ alignSelf: 'flex-start', fontSize: 12, padding: '8px 12px' }} onClick={moreArticles}>Voir plus d&apos;articles</button>
+            )}
           </fieldset>
           {field(`${id}-desc`, 'Description', <textarea id={`${id}-desc`} className="ep-input" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={4000} style={input} />)}
           {field(`${id}-rules`, 'Règlement et conditions', <textarea id={`${id}-rules`} className="ep-input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} maxLength={8000} style={input} />)}
@@ -206,14 +285,43 @@ export default function ContestFormModal({
             {field(`${id}-scale`, 'Échelle de notation (de 0 à ...)', <input id={`${id}-scale`} className="ep-input" inputMode="numeric" value={scale} onChange={(e) => setScale(e.target.value)} style={input} />)}
             <OnBrandCheckbox label="Ouvrir le vote du public" checked={voting} onChange={(e) => setVoting(e.target.checked)} />
             {voting && field(`${id}-weight`, 'Part du vote public dans le classement (de 0 à 100 %)', <input id={`${id}-weight`} className="ep-input" inputMode="numeric" value={weight} onChange={(e) => setWeight(e.target.value)} style={input} />)}
+            {!contest && (
+              <>
+                {field(`${id}-jury`, 'Ajouter une personne au jury', <input id={`${id}-jury`} className="ep-input" value={jq} onChange={(e) => setJq(e.target.value)} placeholder="Rechercher par nom" style={input} />)}
+                <ul aria-label="Résultats de la recherche" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  {found.filter((p) => !jurors.some((j) => j.userId === p.userId)).slice(0, 5).map((p) => (
+                    <li key={p.userId} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, fontSize: 13 }}>
+                      <b>{p.name}</b>
+                      <button type="button" className="ep-btn-secondary ed-tap" aria-label={`Ajouter ${p.name} au jury`} style={{ fontSize: 12, padding: '6px 10px' }} onClick={() => { setJurors([...jurors, p]); setJq(''); }}>Ajouter</button>
+                    </li>
+                  ))}
+                </ul>
+                {jurors.length > 0 && (
+                  <div role="group" aria-label="Jury désigné" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    {jurors.map((j) => <GenreChip key={j.userId} label={j.name} onRemove={() => setJurors(jurors.filter((x) => x.userId !== j.userId))} />)}
+                  </div>
+                )}
+              </>
+            )}
           </fieldset>
         </div>
         <div style={{ ...footerStyle, padding: '12px 15px', flexWrap: 'wrap' }}>
           {error && <span role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>{error}</span>}
-          <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
-          <button type="button" onClick={save} disabled={!ready || pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
-            {pending ? 'Enregistrement...' : contest ? 'Enregistrer' : 'Créer le brouillon'}
-          </button>
+          {created ? (
+            <>
+              <span role="alert" style={{ ...errText, margin: 0, flex: '1 1 100%' }}>
+                Le concours est créé, mais ces personnes n&apos;ont pas pu rejoindre le jury : {created.refused.join(', ')}. Vous pourrez les désigner depuis la page du concours.
+              </span>
+              <button type="button" onClick={() => finish(created.contest)} className="ep-btn-primary" style={footerBtn}>Continuer</button>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>Annuler</button>
+              <button type="button" onClick={save} disabled={!ready || pending} aria-busy={pending} className="ep-btn-primary" style={footerBtn}>
+                {pending ? 'Enregistrement...' : contest ? 'Enregistrer' : 'Créer le brouillon'}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

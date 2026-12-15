@@ -96,6 +96,7 @@ export class ContestsService {
       deadline: c.endsAt?.toISOString() ?? null, entryCount: counts.get(id) ?? 0, status: statusOf(c),
       rules: c.rules, prizes: c.prizes, publicVoting: c.publicVoting,
       resultsPublished: !!c.resultsPublishedAt, myEntryId: mine?.id ?? null, isJuror: !!juror,
+      presentedBy: c.branding ?? (c.organizerId ? null : 'Encre & Plume'),
     };
   }
 

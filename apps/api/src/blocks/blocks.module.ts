@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../auth/jwt-secret';
-import { BlocksController } from './blocks.controller';
+import { BlocksController, HiddenWorksController } from './blocks.controller';
 import { BlocksService } from './blocks.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
@@ -19,7 +19,7 @@ import { SessionGuard } from '../auth/guards/session.guard';
       signOptions: { expiresIn: '7d' },
     }),
   ],
-  controllers: [BlocksController],
+  controllers: [BlocksController, HiddenWorksController],
   providers: [BlocksService, PrismaService, RedisService, SessionGuard],
   exports: [BlocksService],
 })

@@ -122,6 +122,10 @@ export const getProfile = (slug: string): Promise<ProfileResponse> =>
 export const getProfilePortfolio = (slug: string): Promise<PortfolioItemResponse[]> =>
   request<PortfolioItemResponse[]>(`/profiles/${slug}/portfolio`);
 
+// F-3 / PUB-3: the profile « Avis » tab (the person's published reviews, newest first).
+export const getProfileReviews = (slug: string, cursor?: string): Promise<import('@encre-et-plume/shared').ProfileReviewsResponse> =>
+  request(`/profiles/${encodeURIComponent(slug)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
 export const updateMyProfile = (body: UpdateProfileRequest): Promise<ProfileResponse> =>
   request<ProfileResponse>('/profiles/me', { method: 'PATCH', body: JSON.stringify(body) });
 
@@ -474,6 +478,11 @@ export const getActiveContest = (): Promise<ActiveContest | null> =>
 export const getCatalogEditorPick = (): Promise<EditorPickItem[]> =>
   request<EditorPickItem[]>('/catalog/editor-pick');
 
+/** PE-1 / P22 « Votre vitrine »: the verified editor's own slots, and the complete new set (in order). */
+export const getMyVitrine = (): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> => request('/editeur/vitrine');
+export const setMyVitrine = (workIds: string[]): Promise<import('@encre-et-plume/shared').EditorVitrineResponse> =>
+  request('/editeur/vitrine', { method: 'PUT', body: JSON.stringify({ workIds }) });
+
 // ─── Work page "Œuvre" (DR-3) ─────────────────────────────────────────────────
 import type { WorkDetail, WorkChaptersResponse, PlancheDto } from '@encre-et-plume/shared';
 
@@ -496,6 +505,23 @@ export const getMyFavorites = (): Promise<FavoriteWorkDto[]> => request<Favorite
 
 export const putReadingProgress = (body: ReadingProgressInput): Promise<void> =>
   request<void>('/me/reading-progress', { method: 'PUT', body: JSON.stringify(body) });
+
+// DR-3 ⋯ menu: « Marquer comme lu » and « Masquer cette série » (the session account's own).
+// DR-4 « Sens de lecture », per reader and per work (a visitor keeps it in localStorage instead).
+export const getReadingDirection = (slug: string): Promise<import('@encre-et-plume/shared').ReadingDirectionState> =>
+  request(`/me/reading-progress/${encodeURIComponent(slug)}/direction`);
+
+export const setReadingDirection = (slug: string, direction: import('@encre-et-plume/shared').ReadingDirection): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/direction`, { method: 'PUT', body: JSON.stringify({ direction }) });
+
+export const markWorkRead = (slug: string): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/read`, { method: 'PUT' });
+
+export const getWorkHidden = (slug: string): Promise<{ hidden: boolean }> =>
+  request<{ hidden: boolean }>(`/me/hidden-works/${encodeURIComponent(slug)}`);
+
+export const setWorkHidden = (slug: string, hidden: boolean): Promise<void> =>
+  request<void>(`/me/hidden-works/${encodeURIComponent(slug)}`, { method: hidden ? 'PUT' : 'DELETE' });
 
 // ─── Reading history & resume (DR-11) ─────────────────────────────────────────
 import type { ReadingHistoryResponse, ReadingHistoryEntry } from '@encre-et-plume/shared';
@@ -986,6 +1012,13 @@ export const createInvitation = (
 ): Promise<CreateInvitationsResponse> =>
   request<CreateInvitationsResponse>('/invitations', { method: 'POST', body: JSON.stringify(body) });
 
+// MC-3 Mode B « Rejoindre ce projet »: the whole team is told, every leader decides.
+export const requestToJoin = (workId: string, message?: string): Promise<InvitationDto> =>
+  request<InvitationDto>('/invitations', {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'join', workId, ...(message ? { message } : {}) } satisfies CreateInvitationRequest),
+  });
+
 export const listInvitations = (
   direction: InvitationDirection,
   page?: number,
@@ -1435,6 +1468,9 @@ export const createSupportTicket = (
 // ─── CS-10 · "Gérer le groupe" — roles, permissions, revenue split ────────────
 import type {
   GroupMembersResponse,
+  GroupProposalLocationResponse,
+  ProposalAnswer,
+  SplitHistoryResponse,
   UpdateGroupMemberRequest,
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
@@ -1475,6 +1511,25 @@ export const updateRevenueSplit = (
     body: JSON.stringify(body),
   });
 
+// CS-10: accept or refuse a pending proposal (a split, a leader's demotion or removal).
+export const answerGroupProposal = (slug: string, proposalId: string, action: ProposalAnswer): Promise<GroupMembersResponse> =>
+  request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/proposals/${encodeURIComponent(proposalId)}/consent`, {
+    method: 'POST',
+    body: JSON.stringify({ action }),
+  });
+
+// CS-10: the proposer withdraws their pending proposal.
+export const withdrawGroupProposal = (slug: string, proposalId: string): Promise<GroupMembersResponse> =>
+  request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/proposals/${encodeURIComponent(proposalId)}/withdraw`, { method: 'POST' });
+
+// CS-10 « Historique des parts »: the append-only split versions, newest first.
+export const getSplitHistory = (slug: string, before?: number): Promise<SplitHistoryResponse> =>
+  request<SplitHistoryResponse>(`/projects/${encodeURIComponent(slug)}/revenue-split/history${before ? `?before=${before}` : ''}`);
+
+// CS-10: where a consent request notification opens.
+export const getGroupProposalLocation = (id: string): Promise<GroupProposalLocationResponse> =>
+  request<GroupProposalLocationResponse>(`/group-proposals/${encodeURIComponent(id)}/location`);
+
 // ─── CS-7 · chapters ("Espace projet" → Chapitres tab) ───────────────────────
 import type {
   ChapterDto,
@@ -1509,6 +1564,10 @@ export const publishChapter = (
 
 // 204, no body. R2-6: 409 while the chapter still holds cards (move or delete them first) and 409
 // on a published chapter — a chapter delete never destroys or orphans a member's cards.
+/** PUB-1 « Dépublier »: a published (after its first 24 h) or scheduled chapter back to draft; leadership only. */
+export const unpublishChapter = (id: string): Promise<void> =>
+  request<void>(`/chapters/${encodeURIComponent(id)}/unpublish`, { method: 'POST' });
+
 export const deleteChapter = (id: string): Promise<void> =>
   request<void>(`/chapters/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
@@ -2001,11 +2060,18 @@ export const rankContestEntries = (id: string, b: RankingRequest) =>
 export const publishContestResults = (id: string) => request<void>(`/editeur/contests/${id}/results`, { method: 'POST' });
 
 // AD-9: staff run contests (/admin/contests); everyone who judges a contest (owner, staff, appointed reviewer) uses /contests/:id/judging.
-export const getAdminContests = (cursor?: string) => request<AdminContestsResponse>(`/admin/contests${cursor ? `?cursor=${cursor}` : ''}`);
+export const getAdminContests = (cursor?: string, status?: 'pending') => {
+  const p = new URLSearchParams({ ...(cursor ? { cursor } : {}), ...(status ? { status } : {}) }).toString();
+  return request<AdminContestsResponse>(`/admin/contests${p ? `?${p}` : ''}`);
+};
+/** AD-9: the approval queue's size (the console's « Concours » badge). */
+export const getAdminContestCounts = () => request<import('@encre-et-plume/shared').AdminContestCounts>('/admin/contests/counts');
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
 export const createAdminContest = (b: ContestBrief) => request<OrganizerContestDto>('/admin/contests', { method: 'POST', body: JSON.stringify(b) });
 export const updateAdminContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/admin/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
-export const setAdminContestStatus = (id: string, status: ContestStatusAction) => request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
+/** AD-9: `reason` goes with `reject`; `submittedAt` with `approve` (the submission the staff member reviewed). */
+export const setAdminContestStatus = (id: string, status: ContestStatusAction, extra: { reason?: string; submittedAt?: string } = {}) =>
+  request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status, ...extra }) });
 export const getJudgingEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
   const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
   return request<OrganizerEntriesResponse>(`/contests/${id}/judging/entries${p ? `?${p}` : ''}`);
@@ -2028,7 +2094,7 @@ export const getJudgingContest = (id: string) => request<OrganizerContestDto>(`/
 // AD-8: article authoring (staff and verified editors).
 import type { AdminArticle, AdminArticlesResponse, ArticlePreview, ArticleWriteRequest } from '@encre-et-plume/shared';
 
-export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string } = {}): Promise<AdminArticlesResponse> => {
+export const getAdminArticles = (q: { status?: string; category?: string; cursor?: string; mine?: 'true' } = {}): Promise<AdminArticlesResponse> => {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
   const qs = params.toString();

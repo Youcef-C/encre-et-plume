@@ -93,7 +93,7 @@ describe('releaseChapter', () => {
     await releaseChapter(prisma, queue as never, audience, job());
     expect(prisma.chapter.updateMany).toHaveBeenCalledWith({
       where: { id: 'ch-1', status: 'scheduled', publishAt: { lte: expect.any(Date) } },
-      data: { status: 'published', rightsHeldAt: null },
+      data: { status: 'published', rightsHeldAt: null, onlineAt: expect.any(Date) }, // PUB-1: the real go-live
     });
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 4 } });
     expect(queue.enqueue).not.toHaveBeenCalled();
@@ -103,7 +103,9 @@ describe('releaseChapter', () => {
     prisma.work.findFirst.mockResolvedValue(null);
     await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }));
     expect(prisma.work.findFirst).toHaveBeenCalledWith({ where: { id: 'work-1', publishedAt: { not: null }, moderationStatus: 'visible' }, select: { id: true } });
-    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(1); // the flip only: no announce claim
+    // The flip and the first-publication marker only: no announce claim.
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma.chapter.updateMany).toHaveBeenLastCalledWith({ where: { id: 'ch-1', firstPublishedAt: null }, data: { firstPublishedAt: expect.any(Date) } });
     expect(prisma.favorite.findMany).not.toHaveBeenCalled();
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
@@ -219,7 +221,7 @@ describe('releaseChapter', () => {
 
   it('a claim older than 10 minutes that never completed can be retaken (crash mid fan-out); a fresh one cannot', async () => {
     await releaseChapter(prisma, queue as never, audience, job());
-    const claim = prisma.chapter.updateMany.mock.calls[1][0]; // [0] is the flip
+    const claim = prisma.chapter.updateMany.mock.calls[2][0]; // [0] is the flip, [1] the first-publication marker
     expect(claim.where.OR).toEqual([{ announcedAt: null }, { announcedAt: { lt: expect.any(Date) } }]);
     const cutoff = claim.where.OR[1].announcedAt.lt as Date;
     expect(Date.now() - cutoff.getTime()).toBeGreaterThanOrEqual(10 * 60 * 1000 - 1000);

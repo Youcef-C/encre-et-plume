@@ -5,6 +5,7 @@ import {
   CONTEST_LENGTH_TYPES,
   CONTEST_LEVELS,
   CONTEST_PARTICIPATIONS,
+  CONTEST_REJECTION_MAX,
   CONTEST_STATUS_ACTIONS,
   type AddReviewerRequest,
   type ContestStatusRequest,
@@ -37,6 +38,8 @@ export class ContestBriefDto implements ContestBriefRequest {
   @IsInt() @Min(1) @Max(100) scoreScale!: number;
   @IsBoolean() publicVoting!: boolean;
   @IsOptional() @IsInt() @Min(0) @Max(100) publicWeight?: number;
+  @IsOptional() @IsBoolean() branded?: boolean;
+  @IsOptional() @IsUUID() articleId?: string | null;
 }
 
 export class DecideEntryDto implements DecideEntryRequest {
@@ -62,6 +65,8 @@ export class RankingDto implements RankingRequest {
 // ── AD-9 ──
 export class ContestStatusDto implements ContestStatusRequest {
   @IsIn([...CONTEST_STATUS_ACTIONS]) status!: ContestStatusRequest['status'];
+  @IsOptional() @IsString() @MaxLength(CONTEST_REJECTION_MAX) reason?: string;
+  @IsOptional() @IsDateString() submittedAt?: string;
 }
 
 export class AddReviewerDto implements AddReviewerRequest {

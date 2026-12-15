@@ -150,6 +150,20 @@ describe('WorksService', () => {
       expect(result?.hashtags).toEqual(['#seinen']);
     });
 
+    it('MC-3 Mode B: collabOpen follows the live project\'s « Demandes de collaboration » toggle', async () => {
+      const open = { collabOpen: true, deletedAt: null, archivedAt: null };
+      for (const [project, expected] of [
+        [open, true],
+        [{ ...open, collabOpen: false }, false],
+        [{ ...open, deletedAt: new Date() }, false],
+        [{ ...open, archivedAt: new Date() }, false],
+        [null, false],
+      ] as const) {
+        prisma.work.findFirst.mockResolvedValue(WORK_ROW({ project }));
+        expect((await service.getWork('lames-de-brume'))?.collabOpen).toBe(expected);
+      }
+    });
+
     it('maps team from WorkCreator rows (name/slug/role/city/avatar)', async () => {
       prisma.work.findFirst.mockResolvedValue(WORK_ROW({ creators: [CREATOR_ROW()] }));
 

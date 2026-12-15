@@ -364,6 +364,21 @@ describe('DataExportProcessor', () => {
     ]);
   });
 
+  it('MC-10 × AD-5: its own removed messages keep the original body, flagged with when the editorial staff removed them', async () => {
+    prisma.conversation.findMany.mockResolvedValue([
+      {
+        id: 'cv-1', type: 'dm', name: null, participants: [{ account: { displayName: 'Léa Martin' } }],
+        messages: [{ id: 'm-1', body: 'Bonjour Léa', removedAt: null }, { id: 'm-2', body: 'Texte retiré', removedAt: new Date('2026-12-15T09:00:00.000Z') }],
+      },
+    ]);
+    const zip = await archived();
+    expect(prisma.conversation.findMany.mock.calls.at(-1)[0].select.messages.select).toMatchObject({ body: true, removedAt: true });
+    expect((await json(zip, 'messages.json'))[0].messages).toEqual([
+      { id: 'm-1', body: 'Bonjour Léa' },
+      { id: 'm-2', body: 'Texte retiré', removedAt: '2026-12-15T09:00:00.000Z', moderation: 'retiré par la modération le 15 décembre 2026' },
+    ]);
+  });
+
   it('works it is credited on (with their chapters) and the projects it owns', async () => {
     const zip = await archived();
     expect(prisma.workCreator.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { accountId: ACCOUNT_ID } }));
