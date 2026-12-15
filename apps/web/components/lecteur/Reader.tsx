@@ -63,24 +63,25 @@ export default function Reader({ slug }: { slug: string }) {
   const [page, setPage] = useState(1);
   const [spreadMode, setSpreadMode] = useState<'single' | 'double'>('single');
   // DR-4: the reader's explicit « Sens de lecture » for this work. Null → the per-format default below.
-  // Remembered per reader: on the server once signed in, in this browser for a visitor only. A flip made
-  // before the stored choice arrives wins over it (`directionTouched`).
+  // Remembered per reader: on the server once signed in, in this browser for a visitor only. The stage waits
+  // for the stored choice (`directionReady`), so a signed-in reader never sees the default and then a flip.
   const [directionOverride, setDirectionOverride] = useState<ReadingDirection | null>(null);
-  const directionTouched = useRef(false);
+  const [directionReady, setDirectionReady] = useState(false);
   const readerId = account?.id ?? null;
   useEffect(() => {
     if (sessionLoading) return;
-    directionTouched.current = false;
     if (!readerId) {
       setDirectionOverride(readStoredDirection(slug));
+      setDirectionReady(true);
       return;
     }
     let cancelled = false;
-    setDirectionOverride(null);
+    setDirectionReady(false);
     api
       .getReadingDirection(slug)
-      .then((r) => !cancelled && !directionTouched.current && setDirectionOverride(r.direction))
-      .catch(() => {});
+      .then((r) => !cancelled && setDirectionOverride(r.direction))
+      .catch(() => !cancelled && setDirectionOverride(null)) // unreadable: the format default, never a stuck shell
+      .finally(() => !cancelled && setDirectionReady(true));
     return () => {
       cancelled = true;
     };
@@ -283,14 +284,13 @@ export default function Reader({ slug }: { slug: string }) {
   // Manga/One-shot default RTL, Roman/other LTR; a remembered per-work choice overrides the default.
   const readingDirection: ReadingDirection = directionOverride ?? defaultDirectionForFormat(work?.format);
   function changeDirection(direction: ReadingDirection) {
-    directionTouched.current = true;
     setDirectionOverride(direction);
     // ponytail: a failed save only means the choice is not remembered; the reader keeps it for this visit.
     if (account) api.setReadingDirection(slug, direction).catch(() => {});
     else writeStoredDirection(slug, direction);
   }
 
-  if (workState === 'loading') {
+  if (workState === 'loading' || (workState === 'ready' && !directionReady)) {
     return (
       <div role="status" aria-label="Chargement du lecteur…" className="ep-reader-root" style={{ minHeight: SHELL_MIN_HEIGHT }} />
     );

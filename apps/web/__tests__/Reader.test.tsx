@@ -609,6 +609,28 @@ describe('Reader (DR-4 FE-1)', () => {
       expect(localStorage.getItem('ep:reading-direction:lames-de-brume')).toBeNull();
     });
 
+    it('no flash: a signed-in reader’s stage waits for the stored direction (never drawn RTL, then flipped)', async () => {
+      sessionAccount = account;
+      let answer: (v: { direction: 'ltr' | 'rtl' | null }) => void = () => {};
+      vi.mocked(api.getReadingDirection).mockReturnValue(new Promise((r) => (answer = r)));
+      mockReady();
+      render(<Reader slug="lames-de-brume" />);
+      await waitFor(() => expect(api.getWork).toHaveBeenCalled());
+      await act(async () => {}); // the work has arrived; the direction has not
+      expect(screen.queryByRole('slider')).not.toBeInTheDocument();
+      expect(screen.getByRole('status', { name: 'Chargement du lecteur…' })).toBeInTheDocument();
+      await act(async () => answer({ direction: 'ltr' }));
+      expect(await screen.findByRole('slider')).toHaveAttribute('dir', 'ltr');
+    });
+
+    it('a failed direction read still opens the reader, on the format default', async () => {
+      sessionAccount = account;
+      vi.mocked(api.getReadingDirection).mockRejectedValue({ statusCode: 500, message: 'boom' });
+      mockReady();
+      render(<Reader slug="lames-de-brume" />);
+      await waitFor(() => expect(screen.getByRole('slider')).toHaveAttribute('dir', 'rtl'));
+    });
+
     it('a visitor never calls the server for the direction', async () => {
       mockReady();
       render(<Reader slug="lames-de-brume" />);
