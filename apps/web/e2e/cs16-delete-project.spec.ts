@@ -1,6 +1,7 @@
 /**
  * CS-16 « Supprimer le projet »: a leader deletes by typing the exact title, the project leaves the
- * active list and shows under « Supprimés » with « Restaurer »; a non-member's forged DELETE is refused.
+ * active list and shows under « Supprimés » with its purge date, with no restore (owner decision
+ * 2026-12-15, « No restore for now »: the route is gone); a non-member's forged DELETE is refused.
  * Real backend + seeded e2e DB; a fresh Manga per run (same wizard path as cs14).
  */
 import { test, expect, type Page } from '@playwright/test';
@@ -26,7 +27,7 @@ async function createManga(page: Page, title: string): Promise<string> {
   return page.url().split('/projet/')[1];
 }
 
-test('CS16-E1: delete by typing the title, see it under Supprimés, restore it', async ({ page }) => {
+test('CS16-E1: delete by typing the title, see it under Supprimés with its purge date, no restore', async ({ page }) => {
   await login(page, OWNER_EMAIL);
   const title = `Suppression ${Date.now()}`;
   const slug = await createManga(page, title);
@@ -38,10 +39,13 @@ test('CS16-E1: delete by typing the title, see it under Supprimés, restore it',
   await confirm.click();
   await expect(page).toHaveURL(/\/projets/, { timeout: 10_000 });
   const deleted = page.getByRole('list', { name: 'Projets supprimés' });
-  await expect(deleted.getByText(title)).toBeVisible();
-  await deleted.getByRole('button', { name: `Restaurer ${title}` }).click();
-  await expect(deleted.getByText(title)).toHaveCount(0);
-  await expect(page.getByText(title).first()).toBeVisible();
+  const row = deleted.locator('li').filter({ hasText: title });
+  await expect(row).toBeVisible();
+  await expect(row).toContainText(/Supprimé le .+, purge le /);
+  await expect(row.getByRole('button')).toHaveCount(0);
+  // The restore route is gone: a forged POST finds nothing.
+  const res = await page.request.post(`${API}/projects/${slug}/restore`);
+  expect(res.status()).toBe(404);
 });
 
 test('CS16-E2: a non-member cannot delete a real project (forged DELETE refused)', async ({ browser }) => {

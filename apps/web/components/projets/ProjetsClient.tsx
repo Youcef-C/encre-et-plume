@@ -25,7 +25,6 @@ import {
   duplicateProject,
   getMyProjects,
   restoreProject,
-  restoreDeletedProject,
   updateCollection,
   updateProjectInfo,
 } from '../../lib/api';
@@ -134,7 +133,6 @@ function DeleteItem({ onConfirm }: { onConfirm: () => void }) {
 interface RowActions {
   onArchive: (item: MyProjectItem) => void;
   onRestore: (item: MyProjectItem) => void;
-  onRestoreDeleted: (item: MyProjectItem) => void;
   onRenamed: (id: string, title: string) => void;
   onDeleteCollection: (item: MyProjectItem) => void;
   onDuplicate: (item: MyProjectItem) => void;
@@ -536,18 +534,6 @@ export default function ProjetsClient() {
         () => setActionError(ACTION_FAILED),
       );
     },
-    onRestoreDeleted: (item) => {
-      setActionError(null);
-      restoreDeletedProject(item.slug ?? item.id).then(
-        () => {
-          setDeleted((b) => without(b, item.id));
-          // A project archived before it was deleted comes back archived, not active.
-          const restored = { ...item, deletedAt: null, purgeAt: null };
-          (item.archivedAt ? setArchived : setActive)((b) => withFirst(b, restored));
-        },
-        () => setActionError(ACTION_FAILED),
-      );
-    },
     onRenamed: (id, title) => {
       setActive((b) => renamed(b, id, title));
       setArchived((b) => renamed(b, id, title));
@@ -770,11 +756,11 @@ export default function ProjetsClient() {
               <div className="ep-projets-band">
                 <Parts items={['Supprimés', deletedTotal]} />
                 <div style={{ flex: 1 }} />
-                <span className="ep-projets-band-note">Restaurables avant la purge</span>
+                <span className="ep-projets-band-note">Supprimés définitivement à la purge</span>
               </div>
               <ul aria-label="Projets supprimés" style={{ listStyle: 'none', margin: 0, padding: 0 }}>
                 {deletedItems.map((item) => {
-                  // Past the grace window the purge is pending: nothing to restore any more (it would 410).
+                  // CS-16: no restore (owner, 2026-12-15); past the grace window the purge is pending.
                   const purging = !!item.purgeAt && new Date(item.purgeAt).getTime() <= Date.now();
                   return (
                   <li key={`deleted-${item.id}`} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '12px 20px', borderBottom: '1px solid var(--line)' }}>
@@ -784,19 +770,7 @@ export default function ProjetsClient() {
                         {`Supprimé le ${dayLabel(item.deletedAt)}, purge le ${dayLabel(item.purgeAt)}`}
                       </span>
                     </div>
-                    {purging ? (
-                      <span style={{ fontSize: 12, color: 'var(--muted2)' }}>En cours de purge</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="ep-btn-compact ep-btn-compact--secondary"
-                        aria-label={`Restaurer ${item.title}`}
-                        onClick={() => actions.onRestoreDeleted(item)}
-                        style={{ padding: '8px 14px', minHeight: 44 }}
-                      >
-                        Restaurer
-                      </button>
-                    )}
+                    {purging && <span style={{ fontSize: 12, color: 'var(--muted2)' }}>En cours de purge</span>}
                   </li>
                   );
                 })}

@@ -11,7 +11,6 @@ vi.mock('../lib/api', async (importOriginal) => {
     getMyProjects: vi.fn(),
     archiveProject: vi.fn(),
     restoreProject: vi.fn(),
-    restoreDeletedProject: vi.fn(),
     updateProjectInfo: vi.fn(),
     updateCollection: vi.fn(),
     deleteCollection: vi.fn(),
@@ -623,19 +622,17 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(screen.getByRole('heading', { name: 'Mes projets' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /se connecter/i })).toHaveAttribute('href', '/connexion?redirect=/projets');
   });
-  it('CS-16: « Supprimés » lists the deleted projects with their purge date; Restaurer moves one back', async () => {
+  // Owner decision 2026-12-15 (Q1): « No restore for now ». The leaders still see the deleted projects until the purge.
+  it('CS-16: « Supprimés » lists the deleted projects with their purge date, and offers no restore', async () => {
     const gone = project({ id: 'p-del', title: 'Carnets de la marée', slug: 'carnets', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2027-01-08T10:00:00.000Z' });
     serve(response([]), response([]), response([gone]));
-    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
     renderClient();
     const list = await screen.findByRole('list', { name: 'Projets supprimés' });
     expect(list).toHaveTextContent('Supprimé le 9 décembre, purge le 8 janvier');
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'Restaurer Carnets de la marée' }));
-    expect(api.restoreDeletedProject).toHaveBeenCalledWith('carnets');
-    await waitFor(() => expect(screen.queryByRole('list', { name: 'Projets supprimés' })).toBeNull());
+    expect(within(list).queryByRole('button', { name: /Restaurer/ })).toBeNull();
+    expect(screen.getByText('Supprimés').closest('div')).not.toHaveTextContent(/restaur/i);
   });
-  it('CS-16: the Supprimés count is the total, a row past its window reads « En cours de purge » without Restaurer, and Charger plus pages', async () => {
+  it('CS-16: the Supprimés count is the total, a row past its window reads « En cours de purge », and Charger plus pages', async () => {
     const fresh = project({ id: 'p-a', title: 'Récent', slug: 'recent', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
     const stale = project({ id: 'p-b', title: 'Périmé', slug: 'perime', deletedAt: '2025-01-01T10:00:00.000Z', purgeAt: '2025-01-31T10:00:00.000Z' });
     const next = project({ id: 'p-c', title: 'Page deux', slug: 'deux', deletedAt: '2026-12-10T10:00:00.000Z', purgeAt: '2999-01-09T10:00:00.000Z' });
@@ -645,20 +642,8 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     renderClient();
     const list = await screen.findByRole('list', { name: 'Projets supprimés' });
     expect(screen.getByText('Supprimés').closest('div')).toHaveTextContent('3');
-    expect(within(list).getByRole('button', { name: 'Restaurer Récent' })).toBeInTheDocument();
-    expect(within(list).queryByRole('button', { name: 'Restaurer Périmé' })).toBeNull();
     expect(within(list).getByText('En cours de purge')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Charger plus' }));
     expect(await screen.findByText('Page deux')).toBeInTheDocument();
-  });
-
-  it('CS-16: restoring a project that was archived before it was deleted puts it back under Archivés, not in the active list', async () => {
-    const gone = project({ id: 'p-arch', title: 'Ancien', slug: 'ancien', archivedAt: '2026-10-01T10:00:00.000Z', deletedAt: '2026-12-09T10:00:00.000Z', purgeAt: '2999-01-08T10:00:00.000Z' });
-    serve(response([]), response([]), response([gone]));
-    (api.restoreDeletedProject as ReturnType<typeof vi.fn>).mockResolvedValue({ deletedAt: null, purgeAt: null });
-    renderClient();
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Restaurer Ancien' }));
-    const archived = await screen.findByRole('list', { name: 'Projets archivés' });
-    expect(within(archived).getByText('Ancien')).toBeInTheDocument();
   });
 });

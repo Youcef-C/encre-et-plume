@@ -49,8 +49,8 @@ export async function purgeDeletedProjects(
  * nobody else holds a credit, retired ones included (CS-10: a project with other members stays theirs), and
  * that never earned anything (money is the record of what happened) goes through the CS-16 path: the
  * leader's delete (the same offline guard: no published or scheduled chapter, no parked publication; the
- * stamp and the group history), then the purge at once with its private files, as nobody is left to
- * restore it, and its chat when the person is alone in it. A refused delete (409: online) leaves the project
+ * stamp and the group history), then the purge at once with its private files (nobody is left to wait
+ * for), and its chat when the person is alone in it. A refused delete (409: online) leaves the project
  * as it is. Any other failure propagates so
  * the erasure job retries (it runs before the tombstone, so a retry redoes it).
  * @returns how many projects were purged.
@@ -187,7 +187,7 @@ async function purgeOne(prisma: PrismaService, media: Pick<MediaService, 'delete
   });
 
   const done = await prisma.$transaction(async (tx) => {
-    // Re-check inside the transaction: a leader may have restored it since the scan.
+    // Re-check inside the transaction: the row may have changed since the scan.
     if (!(await tx.project.findFirst({ where: { id, deletedAt: { lt: cutoff } }, select: { id: true } }))) return false;
     // …and that it is still offline: a chapter published since the delete must never lose its project's files.
     const work = await tx.work.findUnique({

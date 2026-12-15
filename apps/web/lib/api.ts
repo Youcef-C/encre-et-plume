@@ -747,11 +747,9 @@ export const updateProjectInfo = (
 // Studio 3A « Archiver » / « Restaurer » (leadership only, gated server-side).
 export const archiveProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'POST' });
-// CS-16 « Supprimer le projet » (soft delete, 30 days to restore) — leader-only, gated server-side.
+// CS-16 « Supprimer le projet » (soft delete, purged after 30 days, no restore) — leader-only, gated server-side.
 export const deleteProject = (slug: string): Promise<DeleteProjectResponse> =>
   request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}`, { method: 'DELETE' });
-export const restoreDeletedProject = (slug: string): Promise<DeleteProjectResponse> =>
-  request<DeleteProjectResponse>(`/projects/${encodeURIComponent(slug)}/restore`, { method: 'POST' });
 export const restoreProject = (slug: string): Promise<ArchiveProjectResponse> =>
   request<ArchiveProjectResponse>(`/projects/${encodeURIComponent(slug)}/archive`, { method: 'DELETE' });
 

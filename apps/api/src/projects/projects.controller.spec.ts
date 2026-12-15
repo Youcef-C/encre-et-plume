@@ -1,5 +1,6 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { GUARDS_METADATA } from '@nestjs/common/constants';
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
+import { RequestMethod } from '@nestjs/common';
 import { ProjectsController } from './projects.controller';
 import { ProjectsService } from './projects.service';
 import { PagesService } from './pages.service';
@@ -98,6 +99,16 @@ describe('ProjectsController', () => {
     expect(service.setArchived).toHaveBeenCalledWith('acc-me', 'lames-de-brume', true);
     await controller.restore({ accountId: 'acc-me' } as never, 'lames-de-brume');
     expect(service.setArchived).toHaveBeenLastCalledWith('acc-me', 'lames-de-brume', false);
+  });
+
+  // ── CS-16, owner decision 2026-12-15 (Q1): no restore of a deleted project ──
+  it('no route answers POST :slug/restore (a deleted project is purged, never restored)', () => {
+    const proto = ProjectsController.prototype as unknown as Record<string, unknown>;
+    const routes = Object.getOwnPropertyNames(proto)
+      .filter((k) => typeof proto[k] === 'function' && Reflect.getMetadata(PATH_METADATA, proto[k] as object) !== undefined)
+      .map((k) => [Reflect.getMetadata(METHOD_METADATA, proto[k] as object), Reflect.getMetadata(PATH_METADATA, proto[k] as object)]);
+    expect(routes.length).toBeGreaterThan(5);
+    expect(routes).not.toContainEqual([RequestMethod.POST, ':slug/restore']);
   });
 
   // ── CS-8 discussion routes ─────────────────────────────────────────────────

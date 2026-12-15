@@ -59,7 +59,7 @@ export type GroupEventKind =
   | 'leader_changed'
   | 'share_changed'
   | 'project_deleted'
-  | 'project_restored'
+  | 'project_restored' // CS-16 history only: no restore since the owner's 2026-12-15 decision
   | 'rights_changed' // CS-11: new terms (a new version), every consent reset
   | 'rights_consented' // CS-11: a member accepted the version in force
   | 'proposal_made' // CS-10: a split / demotion / removal that waits for consent
