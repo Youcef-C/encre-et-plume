@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, HttpException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type {
   GroupMemberDto,
   GroupMembersResponse,
@@ -31,6 +31,7 @@ import {
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { RedisService } from '../redis/redis.service';
 import { redistributeShare, snapshotSplit } from '../payments/ledger';
 import { syncRightsOptOuts } from './rights';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -41,6 +42,9 @@ const ROLES = new Set<string>(GROUP_ROLES);
 const PERMS = new Set<string>(GROUP_PERMISSIONS);
 const CRAFTS = new Set<string>(PROJECT_CREATOR_ROLES);
 const LEAD = new Set(['leader', 'coleader']);
+/** Owner decision 2026-12-15 (Q14): no cooldown; permission / role / « Fusion » changes per actor and project. */
+const PERM_RL_LIMIT = 30;
+const PERM_RL_WINDOW_SECS = 3600;
 /** leader > coleader > member — a move down this ladder is a demotion. */
 const RANK: Record<string, number> = { leader: 2, coleader: 1, member: 0 };
 
@@ -304,6 +308,8 @@ export class MembersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
+    // Optional so the direct-construction specs (new MembersService(prisma, notifications)) still work; Nest injects it.
+    @Optional() private readonly redis?: RedisService,
   ) {}
 
   // ── GET /projects/:slug/members ───────────────────────────────────────────
@@ -490,6 +496,7 @@ export class MembersService {
   async updateMember(accountId: string, memberId: string, dto: UpdateGroupMemberRequest): Promise<GroupMembersResponse> {
     const { project, row } = await this.loadMemberRow(memberId);
     this.assertCanManage(project, accountId);
+    await this.rateLimitPermissionChange(accountId, project.id);
 
     const data: { groupRole?: string; permissions?: string[]; role?: string } = {};
     let demoteTo: string | null = null; // someone else's demotion: a proposal, applied with consent
@@ -1068,6 +1075,22 @@ export class MembersService {
     const row = project?.work?.creators.find((c) => c.id === memberId);
     if (!project || !row) throw new NotFoundException('Membre introuvable');
     return { project, row };
+  }
+
+  /** Same shape as the controllers' Redis limiters (fail-closed, e2e escape hatch never in prod), keyed per actor AND project. */
+  private async rateLimitPermissionChange(accountId: string, projectId: string): Promise<void> {
+    if (!this.redis || (process.env['DISABLE_RATE_LIMIT'] === 'true' && process.env['NODE_ENV'] !== 'production')) return;
+    const key = `rl:group-perm:${accountId}:${projectId}`;
+    let count: number;
+    try {
+      count = await this.redis.incrOrThrow(key);
+    } catch {
+      throw new HttpException({ statusCode: 429, message: 'Service temporairement indisponible. Réessayez plus tard.', error: 'RATE_LIMIT_UNAVAILABLE' }, 429);
+    }
+    if (count === 1) await this.redis.expire(key, PERM_RL_WINDOW_SECS);
+    if (count > PERM_RL_LIMIT) {
+      throw new HttpException({ statusCode: 429, message: 'Trop de changements de droits sur ce projet. Réessayez plus tard.', error: 'RATE_LIMITED' }, 429);
+    }
   }
 
   private assertCanManage(project: GroupProject, accountId: string): void {

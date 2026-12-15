@@ -630,6 +630,43 @@ describe('MembersService', () => {
     });
   });
 
+  // Owner decision 2026-12-15 (Q14): no cooldown, but permission / role / « Fusion » changes are rate limited per
+  // actor and project with the platform's Redis counter (fail-closed, like every other limiter).
+  describe('updateMember rate limit', () => {
+    let redis: { incrOrThrow: jest.Mock; expire: jest.Mock };
+    beforeEach(() => {
+      redis = { incrOrThrow: jest.fn().mockResolvedValue(1), expire: jest.fn().mockResolvedValue(undefined) };
+      service = new MembersService(prisma as unknown as PrismaService, notifications as unknown as NotificationsService, redis as never);
+    });
+
+    it('counts each change per actor AND project, the window starting with the first', async () => {
+      await service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' });
+      expect(redis.incrOrThrow).toHaveBeenCalledWith('rl:group-perm:acc-me:proj-1');
+      expect(redis.expire).toHaveBeenCalledWith('rl:group-perm:acc-me:proj-1', 3600);
+    });
+
+    it('429s past 30 changes in the hour, before writing anything', async () => {
+      redis.incrOrThrow.mockResolvedValue(31);
+      await expect(service.updateMember('acc-me', 'wc-yuki', { permissions: ['ecriture', 'corrections', 'fusion'] })).rejects.toMatchObject({
+        status: 429,
+        response: expect.objectContaining({ error: 'RATE_LIMITED', message: 'Trop de changements de droits sur ce projet. Réessayez plus tard.' }),
+      });
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+      expect(prisma.groupEvent.createMany).not.toHaveBeenCalled();
+    });
+
+    it('fails closed when Redis is down', async () => {
+      redis.incrOrThrow.mockRejectedValue(new Error('redis down'));
+      await expect(service.updateMember('acc-me', 'wc-yuki', { groupRole: 'coleader' })).rejects.toMatchObject({ status: 429 });
+      expect(prisma.workCreator.update).not.toHaveBeenCalled();
+    });
+
+    it('a refused caller (not a manager) never spends the budget', async () => {
+      await expect(service.updateMember('acc-yuki', 'wc-yuki', { permissions: [] })).rejects.toThrow(ForbiddenException);
+      expect(redis.incrOrThrow).not.toHaveBeenCalled();
+    });
+  });
+
   // ── DELETE /members/:id ────────────────────────────────────────────────────
   describe('revokeMember', () => {
     // CLAUDE.md « WorkCreator is RETIRED, never deleted »: the credit (role, order) stays on the work;
