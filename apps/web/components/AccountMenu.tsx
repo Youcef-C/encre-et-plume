@@ -246,6 +246,10 @@ export default function AccountMenu({ variant = 'site' }: { variant?: 'site' | '
               <Link href="/mes-abonnements" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes abonnements
               </Link>
+              {/* MR-7: receipts and refund requests (not drawn either: deviation, beside « Mes abonnements »). */}
+              <Link href="/mes-paiements" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
+                Mes paiements
+              </Link>
               <Link href="/mes-candidatures" role="menuitem" onClick={closeMenu} className="ep-menu-item" style={menuItemStyle}>
                 Mes candidatures
               </Link>

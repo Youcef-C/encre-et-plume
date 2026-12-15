@@ -27,7 +27,7 @@ function makeWorkspace(): ProjectWorkspaceResponse {
       { id: 'pg2', chapterId: 'c1', title: 'Planche 1', stage: 'scenario', kind: 'simple', position: 0, fileTags: [], linkedFileIds: [], linkedFiles: [], dueDate: null, labels: [], assignees: [], checklistDone: 0, checklistTotal: 0, commentCount: 0, openCorrectionCount: 0, openCorrectionTypes: [], createdById: null, handoff: null, scenarioUnsaved: false },
       { id: 'pg3', chapterId: 'c1', title: 'Brouillon', stage: 'scenario', kind: 'simple', position: 0, fileTags: [], linkedFileIds: [], linkedFiles: [], dueDate: null, labels: [], assignees: [], checklistDone: 0, checklistTotal: 0, commentCount: 0, openCorrectionCount: 0, openCorrectionTypes: [], createdById: null, handoff: null, scenarioUnsaved: false },
     ],
-    labels: [], reviews: { summary: { overall: 0, story: 0, art: 0, count: 0 }, items: [] },
+    labels: [],
     viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
   };
 }

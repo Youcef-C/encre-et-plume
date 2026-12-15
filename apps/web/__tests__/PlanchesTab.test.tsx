@@ -8,10 +8,13 @@ import type { ProjectWorkspaceResponse, WorkspacePage } from '@encre-et-plume/sh
 const push = vi.fn();
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push, replace: vi.fn() }) }));
 vi.mock('../lib/session', () => ({ useSession: () => ({ account: { id: 'me', displayName: 'Maya Chen' }, loading: false }) }));
-vi.mock('../lib/api', () => ({
+vi.mock('../lib/api', async (actual) => ({
+  buildSrcSet: (await actual<typeof import('../lib/api')>()).buildSrcSet,
   createChapter: vi.fn(),
   createPage: vi.fn(),
   deletePage: vi.fn(),
+  getDecoupage: vi.fn(),
+  applyDecoupage: vi.fn().mockResolvedValue({ created: 2 }),
   updatePage: vi.fn().mockResolvedValue({}),
   updatePageStage: vi.fn().mockResolvedValue({}),
   updateChapter: vi.fn().mockResolvedValue({}),
@@ -26,15 +29,20 @@ const page = (o: Partial<WorkspacePage>): WorkspacePage => ({
 const MAYA = { accountId: 'me', displayName: 'Maya Chen', avatar: null };
 const THEO = { accountId: 'theo', displayName: 'Théo Lambert', avatar: null, roles: [] };
 
+const ART = (m: string) => ({ thumb: `https://signed/${m}/thumb.webp`, web: `https://signed/${m}/web.webp` });
 const pages = [
-  page({ id: 'a', position: 0, stage: 'valide' }),
-  page({ id: 'b', position: 1, stage: 'valide', fileTags: ['double'] }),
+  page({ id: 'a', position: 0, stage: 'valide', art: ART('a') }),
+  page({ id: 'b', position: 1, stage: 'valide', fileTags: ['double'], art: ART('b') }),
   page({ id: 'c', position: 2, stage: 'encrage', assignees: [MAYA] }),
   page({ id: 'd', position: 3, stage: 'corrections', openCorrectionCount: 3 }),
 ];
 const workspace = {
   title: 'Lame de fond',
-  chapters: [{ id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 4, targetPages: 8, progressPct: 0 }],
+  chapters: [
+    { id: 'c1', number: 1, title: 'Le port', status: 'published', plancheCount: 8, targetPages: 8, progressPct: 100 },
+    { id: 'c2', number: 2, title: 'La rencontre', status: 'draft', plancheCount: 4, targetPages: 8, progressPct: 0 },
+    { id: 'c3', number: 3, title: null, status: 'draft', plancheCount: 0, targetPages: 20, progressPct: 0 },
+  ],
   pages,
   members: [{ ...MAYA, roles: [] }, THEO],
   viewer: { isMember: true, isOwner: true, canWrite: true, canManage: true },
@@ -43,7 +51,7 @@ const workspace = {
 const reload = vi.fn();
 vi.mock('../components/studio/StudioProject', () => ({
   useStudioProject: () => ({
-    slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[0], setChapterId: vi.fn(), chapterPages: pages,
+    slug: 'lame-de-fond', workspace, reload, chapter: workspace.chapters[1], setChapterId: vi.fn(), chapterPages: pages,
   }),
 }));
 
@@ -88,6 +96,132 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     expect(screen.getByRole('link', { name: /^Planche 04 : Encrage, Maya/ })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /^Planche 05 : Corrections, 3 corrections/ })).toBeInTheDocument();
     expect(screen.getByText('06–08 à venir')).toBeInTheDocument();
+  });
+
+  // Owner 2026-12-15 (CS7-E15 back): the tile shows the planche's artwork, F-10 derivatives in a plain
+  // lazy <img> srcset; number, badges and stage border stay on top; no artwork → the empty state.
+  it('draws the linked artwork in the tile as a lazy <img> srcset, and keeps the empty state without one', () => {
+    render(<PlanchesTab />);
+    const tile = screen.getByRole('link', { name: /^Planche 01 : / });
+    const img = tile.querySelector('img.ep-planches-art')!;
+    expect(img).toHaveAttribute('src', 'https://signed/a/thumb.webp');
+    expect(img).toHaveAttribute('srcset', 'https://signed/a/thumb.webp 320w, https://signed/a/web.webp 1280w');
+    expect(img).toHaveAttribute('sizes');
+    expect(img).toHaveAttribute('loading', 'lazy');
+    expect(img).toHaveAttribute('alt', ''); // the link's label already names the planche
+    expect(tile).toHaveClass('has-art');
+    expect(within(tile).getByText('01')).toBeInTheDocument(); // the number stays on top
+    // The double's image spans the whole two-column tile, its fold and badge over it.
+    const double = screen.getByRole('link', { name: /^Planche 02–03 : / });
+    expect(double.querySelector('img.ep-planches-art')).toHaveAttribute('src', 'https://signed/b/thumb.webp');
+    expect(within(double).getByText('Double')).toBeInTheDocument();
+    // No artwork: no <img>, the tile keeps its hatch / flat empty state.
+    const bare = screen.getByRole('link', { name: /^Planche 05 : / });
+    expect(bare.querySelector('img')).toBeNull();
+    expect(bare).not.toHaveClass('has-art');
+  });
+
+  it('a failed image falls back to the hatch, and refetches the workspace for fresh URLs at most once a minute', () => {
+    render(<PlanchesTab />);
+    const tile = screen.getByRole('link', { name: /^Planche 01 : / });
+    fireEvent.error(tile.querySelector('img')!);
+    // Never a blank tile: the image goes, has-art goes, the hatch shows again.
+    expect(tile.querySelector('img')).toBeNull();
+    expect(tile).not.toHaveClass('has-art');
+    fireEvent.error(screen.getByRole('link', { name: /^Planche 02–03 : / }).querySelector('img')!);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('a drawing without a web derivative offers only its thumbnail in the srcset', () => {
+    pages[0] = { ...pages[0]!, art: { thumb: 'https://signed/a/thumb.webp', web: null } };
+    try {
+      render(<PlanchesTab />);
+      const img = screen.getByRole('link', { name: /^Planche 01 : / }).querySelector('img')!;
+      expect(img).toHaveAttribute('srcset', 'https://signed/a/thumb.webp 320w');
+    } finally {
+      pages[0] = { ...pages[0]!, art: ART('a') };
+    }
+  });
+
+  // Owner 2026-12-15 (CS7-E12/E14 back): « Déplacer vers un chapitre › » lists the OTHER chapters and
+  // moves the planche through the page API: the move rule is R2-5 (R2-6, the delete rule, is untouched).
+  it('« Déplacer vers un chapitre » lists the other chapters and moves the planche', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    fireEvent.contextMenu(screen.getByRole('link', { name: /^Planche 04/ }), { clientX: 100, clientY: 100 });
+    const row = within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: /Déplacer vers un chapitre/ });
+    expect(row).toHaveTextContent('›');
+    await user.click(row);
+    const sub = screen.getByRole('menu', { name: 'Planche 04' });
+    expect(within(sub).queryByRole('menuitem', { name: /Ch\. 2/ })).toBeNull(); // never its own chapter
+    expect(within(sub).getByRole('menuitem', { name: 'Ch. 1 Le port' })).toBeInTheDocument();
+    await user.click(within(sub).getByRole('menuitem', { name: 'Ch. 3' }));
+    expect(api.updatePage).toHaveBeenCalledWith('c', { chapterId: 'c3' });
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('the move is reachable from the keyboard: Shift+F10 on the vignette, then Enter', async () => {
+    const user = userEvent.setup();
+    render(<PlanchesTab />);
+    const tile = screen.getByRole('link', { name: /^Planche 04/ });
+    tile.focus();
+    fireEvent.keyDown(tile, { key: 'F10', shiftKey: true });
+    const row = within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: /Déplacer vers un chapitre/ });
+    row.focus();
+    await user.keyboard('{Enter}');
+    within(screen.getByRole('menu', { name: 'Planche 04' })).getByRole('menuitem', { name: 'Ch. 1 Le port' }).focus();
+    await user.keyboard('{Enter}');
+    expect(api.updatePage).toHaveBeenCalledWith('c', { chapterId: 'c1' });
+  });
+
+  // Redesign 1B, the « ＋ » card's menu: « Découper » lit la prose du chapitre et propose une planche par bloc.
+  it('« Découper depuis le scénario du chapitre » proposes one planche per block, numbered after the last, then adds them', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: ['Le quai, au matin.', 'AYA : « Il ne viendra pas. »'], revision: '5.r1' });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    expect(screen.getByText('« Découper » lit la prose du chapitre et propose une planche par bloc.')).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    expect(api.getDecoupage).toHaveBeenCalledWith('c2');
+    const rows = within(dialog).getAllByRole('listitem');
+    expect(rows.map((r) => r.textContent)).toEqual(['06 Le quai, au matin.', '07 AYA : « Il ne viendra pas. »']); // 01, 02–03, 04, 05 exist
+    await user.click(within(dialog).getByRole('button', { name: 'Créer 2 planches' }));
+    // The revision it showed, and one idempotency key for this dialog (a retry never cuts twice).
+    expect(api.applyDecoupage).toHaveBeenCalledWith('c2', { revision: '5.r1', key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
+    expect(reload).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Découper le scénario' })).toBeNull();
+  });
+
+  it('a proposal that went stale (409) says so and shows the fresh one, keeping the same key', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage)
+      .mockResolvedValueOnce({ blocks: ['Le quai, au matin.'], revision: '5.r1' })
+      .mockResolvedValueOnce({ blocks: ['Le quai, au matin.', 'Kenji arrive.'], revision: '5.r2' });
+    vi.mocked(api.applyDecoupage).mockRejectedValueOnce({ status: 409, message: 'Le scénario a changé : relisez la proposition.' });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Créer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le scénario a changé');
+    expect(await within(dialog).findByRole('button', { name: 'Créer 2 planches' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Créer 2 planches' }));
+    const [first, second] = vi.mocked(api.applyDecoupage).mock.calls;
+    expect(second![1]).toEqual({ revision: '5.r2', key: first![1].key });
+  });
+
+  it('an empty chapter scenario proposes nothing and points to the scenario', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: [], revision: '5.e' });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    expect(await within(dialog).findByText(/Le scénario du chapitre est vide/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Ouvrir le scénario' })).toHaveAttribute('href', '/projet/lame-de-fond?tab=scenario&ch=2');
+    expect(within(dialog).queryByRole('button', { name: /^Créer/ })).toBeNull();
   });
 
   it('« À toi » lists the planches the viewer holds, with what is left to do', () => {

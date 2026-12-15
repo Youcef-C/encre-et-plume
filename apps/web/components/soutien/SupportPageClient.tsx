@@ -23,6 +23,7 @@ import { useScrollLock } from '../../lib/useScrollLock';
 import BackButton from '../BackButton';
 import { CheckIcon, PlusIcon } from '../icons';
 import { PerkList, TierCard, tierPrice } from './TierCard';
+import WithdrawalWaiver from './WithdrawalWaiver';
 import { ModalHeader, bodyStyle, errText, focusTrap, footerBtn, footerStyle, overlayStyle, panelStyle } from '../appels/modalShell';
 import TierEditorModal from './TierEditorModal';
 import { useAuthGate } from '../../lib/useAuthGate';
@@ -120,6 +121,8 @@ export default function SupportPageClient({
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, active, pollsLeft]);
+  // Before the error return: a hook must run on every render.
+  const gate = useAuthGate(account);
 
   if (state === 'error') {
     return (
@@ -144,7 +147,6 @@ export default function SupportPageClient({
   const held = !!mine && mine.status !== 'pending';
   const canSubscribe = !!page && !page.canEdit && !held;
 
-  const gate = useAuthGate(account);
   function subscribe() {
     gate(() => setConfirming(true));
   }
@@ -335,7 +337,7 @@ export default function SupportPageClient({
           title={loaded?.title ?? ''}
           onClose={() => setConfirming(false)}
           onConfirm={async () => {
-            const { checkoutUrl } = await api.createSubscription({ scope: page.scope, scopeId: page.scopeId, tierId: chosen.id });
+            const { checkoutUrl } = await api.createSubscription({ scope: page.scope, scopeId: page.scopeId, tierId: chosen.id, withdrawalWaiver: true });
             window.location.assign(checkoutUrl);
           }}
         />
@@ -424,6 +426,7 @@ function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [waived, setWaived] = useState(false); // MR-7: the express request for immediate access, before the payment
   useEffect(() => dialogRef.current?.focus(), []);
 
   async function go() {
@@ -460,6 +463,7 @@ function ConfirmDialog({
           <p style={{ margin: 0, fontSize: 12, lineHeight: 1.55, color: 'var(--muted)' }}>
             Le montant est prélevé chaque mois. Le paiement se fait sur la page sécurisée de notre prestataire : vos coordonnées bancaires ne passent jamais par Encre &amp; Plume.
           </p>
+          <WithdrawalWaiver checked={waived} onChange={setWaived} />
           {error && (
             <p role="alert" style={errText}>
               {error}
@@ -470,7 +474,7 @@ function ConfirmDialog({
           <button type="button" onClick={onClose} className="ep-btn-secondary" style={footerBtn}>
             Annuler
           </button>
-          <button type="button" onClick={() => void go()} disabled={pending} className="ep-btn-primary" style={footerBtn}>
+          <button type="button" onClick={() => void go()} disabled={pending || !waived} className="ep-btn-primary" style={footerBtn}>
             Continuer vers le paiement
           </button>
         </div>

@@ -104,7 +104,6 @@ describe('getWorkspace · novel', () => {
       hashtags: [],
       creators: [{ accountId: 'acc-me', role: 'scenariste', groupRole: 'leader', permissions: [], account: { id: 'acc-me', displayName: 'Moi', avatar: null, profile: null } }],
       chapters: [{ id: 'ch-1', number: 1, title: 'Le quai', status: 'draft', targetPages: 20, stage: 'brouillon', holderId: 'acc-me', targetChars: 6000 }],
-      reviews: [],
     },
     pages: [],
     labels: [],

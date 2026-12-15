@@ -38,6 +38,8 @@ describe('CollectionsService', () => {
   let redis: { get: jest.Mock; set: jest.Mock; del: jest.Mock };
   let slug: { slugify: jest.Mock };
   let media: { getForOwner: jest.Mock };
+  let queue: { enqueue: jest.Mock; enqueueBulk: jest.Mock };
+  let email: { send: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -53,6 +55,8 @@ describe('CollectionsService', () => {
       },
       workCreator: { create: jest.fn().mockResolvedValue({}), deleteMany: jest.fn(), updateMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([{ accountId: 'acc1' }]) },
       earning: { count: jest.fn().mockResolvedValue(0) }, // MR-6: a collection that earned is a record
+      // MR-7 carry: the live subscriptions of a removed collection that earned stop.
+      subscription: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
       fundingGoal: { create: jest.fn(), deleteMany: jest.fn() },
       illustration: {
         findUnique: jest.fn().mockResolvedValue({ id: 'illuX', artistId: 'acc1', image: 'http://img/x.webp' }),
@@ -84,11 +88,15 @@ describe('CollectionsService', () => {
     redis = { get: jest.fn().mockResolvedValue(null), set: jest.fn(), del: jest.fn().mockResolvedValue(1) };
     slug = { slugify: jest.fn((s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')) };
     media = { getForOwner: jest.fn() };
+    queue = { enqueue: jest.fn().mockResolvedValue(undefined), enqueueBulk: jest.fn().mockResolvedValue(undefined) };
+    email = { send: jest.fn().mockResolvedValue(undefined) };
     service = new CollectionsService(
       prisma as unknown as PrismaService,
       redis as unknown as RedisService,
       slug as unknown as SlugService,
       media as unknown as MediaService,
+      queue as never,
+      email as never,
     );
   });
 
@@ -277,6 +285,41 @@ describe('CollectionsService', () => {
       });
       expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'w1' }, data: { publishedAt: null } });
       expect(redis.del).toHaveBeenCalledWith('work:carnet-d-encre');
+    });
+
+    it('MR-7 carry: its live subscriptions stop: cancelled at the provider (queued BEFORE the change, idempotent), status in the transaction, supporters told', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      prisma.subscription.findMany.mockResolvedValue([
+        { id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } },
+        { id: 'sub-2', providerRef: null, supporterId: 'fan-2', tier: { priceCents: 300 }, supporter: { email: 'x@deleted', displayName: 'Utilisateur supprimé', deletedAt: new Date() } },
+      ]);
+      await service.remove('acc1', 'w1');
+      expect(prisma.subscription.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { scope: 'project', scopeId: 'w1', status: { in: ['active', 'past_due'] } } }));
+      // Every provider cancel in ONE bulk call (all or none queued), before the change.
+      expect(queue.enqueueBulk).toHaveBeenCalledTimes(1);
+      expect(queue.enqueueBulk).toHaveBeenCalledWith('account-erasure', [
+        { name: 'subscription-cancel', data: { providerRef: 'sub_stripe_1' }, opts: expect.objectContaining({ idempotencyKey: 'collection-cancel-sub-1' }) },
+      ]);
+      expect(queue.enqueueBulk.mock.invocationCallOrder[0]).toBeLessThan(prisma.$transaction.mock.invocationCallOrder[0]);
+      expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
+        where: { id: { in: ['sub-1', 'sub-2'] }, status: { in: ['active', 'past_due'] } },
+        data: { status: 'cancelled', cancelledAt: expect.any(Date) },
+      });
+      const notice = 'La page de soutien de « Carnet d\'Encre » a fermé : votre abonnement de 4,50 € par mois est arrêté, aucun autre prélèvement ne sera effectué.';
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'support', { recipientId: 'fan-1', type: 'support', refId: 'sub-1', message: notice }, { idempotencyKey: 'collection-notice-sub-1' });
+      expect(email.send).toHaveBeenCalledWith('support_page_closed', 'lea@example.test', { displayName: 'Léa', notice }, { idempotencyKey: 'collection-notice-mail-sub-1' });
+      // An erased supporter is told nothing; a subscription with no provider one has nothing to cancel there.
+      expect(queue.enqueue).not.toHaveBeenCalledWith('notifications-fanout', 'support', expect.objectContaining({ recipientId: 'fan-2' }), expect.anything());
+      expect(queue.enqueue).toHaveBeenCalledTimes(1); // the one notice; the cancels went in the bulk call
+    });
+
+    it('MR-7 carry: a provider cancel that cannot be queued changes nothing (the person can retry)', async () => {
+      prisma.earning.count.mockResolvedValue(2);
+      prisma.subscription.findMany.mockResolvedValue([{ id: 'sub-1', providerRef: 'sub_stripe_1', supporterId: 'fan-1', tier: { priceCents: 450 }, supporter: { email: 'lea@example.test', displayName: 'Léa', deletedAt: null } }]);
+      queue.enqueueBulk.mockRejectedValue(new Error('redis down'));
+      await expect(service.remove('acc1', 'w1')).rejects.toThrow('redis down');
+      expect(prisma.workCreator.updateMany).not.toHaveBeenCalled();
+      expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
     });
 
     it('a former member (retired credit) does not own it any more', async () => {

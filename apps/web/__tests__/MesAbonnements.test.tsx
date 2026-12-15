@@ -141,10 +141,13 @@ describe('MesAbonnementsClient (MR-4 « Mes abonnements »)', () => {
     expect(api.previewTierChange).toHaveBeenCalledWith('sub-1', 't3');
     expect(await within(dialog).findByText(/4,50 € pour la période en cours, prélevés maintenant/)).toBeInTheDocument();
     expect(dialog).toHaveTextContent('Le prochain prélèvement sera de 12 €.');
+    // MR-7 fix round 2 (L221-28 13°): charged at once, the upgrade asks for the same waiver as subscribing.
+    expect(within(dialog).getByRole('button', { name: 'Payer 4,50 € et changer de palier' })).toBeDisabled();
+    await user.click(within(dialog).getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(within(dialog).getByRole('button', { name: 'Payer 4,50 € et changer de palier' }));
 
     // The instant the amount was computed at goes back: the charge is the amount shown.
-    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', { tierId: 't3', prorationDate: 1_767_000_000, expectedAmountCents: 450, expectedPriceCents: 1200 });
+    expect(api.changeSubscriptionTier).toHaveBeenCalledWith('sub-1', { tierId: 't3', prorationDate: 1_767_000_000, expectedAmountCents: 450, expectedPriceCents: 1200, withdrawalWaiver: true });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(within(row).getByText('Mécène')).toBeInTheDocument();
     expect(within(row).getByText('12 € / mois')).toBeInTheDocument();
@@ -160,6 +163,7 @@ describe('MesAbonnementsClient (MR-4 « Mes abonnements »)', () => {
     await user.click(await screen.findByRole('button', { name: 'Changer de palier' }));
     const dialog = await screen.findByRole('dialog', { name: 'Changer de palier' });
     await user.click(within(dialog).getByRole('button', { name: /^Mécène/ }));
+    await user.click(await within(dialog).findByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(await within(dialog).findByRole('button', { name: 'Payer 4,50 € et changer de palier' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le montant a changé depuis votre vérification : vérifiez-le à nouveau.');
     expect(await within(dialog).findByRole('button', { name: 'Payer 6 € et changer de palier' })).toBeInTheDocument();
@@ -177,6 +181,7 @@ describe('MesAbonnementsClient (MR-4 « Mes abonnements »)', () => {
     await user.click(await screen.findByRole('button', { name: 'Changer de palier' }));
     const dialog = await screen.findByRole('dialog', { name: 'Changer de palier' });
     await user.click(within(dialog).getByRole('button', { name: /^Mécène/ }));
+    await user.click(await within(dialog).findByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }));
     await user.click(await within(dialog).findByRole('button', { name: 'Payer 36 € et changer de palier' }));
     expect(await within(dialog).findByRole('status')).toHaveTextContent('Votre banque demande une confirmation');
     expect(assign).toHaveBeenCalledWith('https://pay.example/confirm/1');
