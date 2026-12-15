@@ -243,20 +243,21 @@ export class CollectionsService {
     // their split versions and each payee its unpaid share, which is found through the credits. It is unpublished
     // and its credits RETIRED, never deleted.
     if (await this.prisma.earning.count({ where: { scope: 'project', scopeId: work.id } })) {
-      // MR-7 carry: nobody is left to receive its supporters' money: their live subscriptions stop. The provider cancel
-      // of each is queued FIRST (idempotent, retried, now rather than at the period end): a queue outage fails the
-      // removal before anything changed, and if the transaction fails after, the provider's end event cancels the row
-      // anyway. Any charge that still comes (a checkout paid later, one activating in between, a lost cancel) is
-      // refunded by the ledger and its subscription stopped there: the work has no live member.
+      // MR-7 carry: nobody is left to receive its supporters' money: their live subscriptions stop. Every provider
+      // cancel is queued FIRST, in ONE bulk call (all or none: a queue outage fails the removal before anything changed;
+      // idempotent, retried, now rather than at the period end). If the transaction then fails, the provider's end
+      // events cancel the rows anyway. Any charge that still comes (a checkout paid later, one activating in between, a
+      // lost cancel) is refunded by the ledger and its subscription stopped there: the work has no live member.
       const live = await this.prisma.subscription.findMany({
         where: { scope: 'project', scopeId: work.id, status: { in: LIVE_SUBSCRIPTION } },
         select: { id: true, providerRef: true, supporterId: true, tier: { select: { priceCents: true } }, supporter: { select: { email: true, displayName: true, deletedAt: true } } },
       });
-      for (const sub of live) {
-        if (sub.providerRef) {
-          await this.queue.enqueue('account-erasure', SUBSCRIPTION_CANCEL_JOB, { providerRef: sub.providerRef }, { idempotencyKey: `collection-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 });
-        }
-      }
+      await this.queue.enqueueBulk(
+        'account-erasure',
+        live
+          .filter((sub) => sub.providerRef)
+          .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `collection-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 } })),
+      );
       await this.prisma.$transaction([
         this.prisma.workCreator.updateMany({ where: { workId: work.id, retiredAt: null }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } }),
         this.prisma.work.update({ where: { id: work.id }, data: { publishedAt: null } }),
