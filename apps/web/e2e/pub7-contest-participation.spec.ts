@@ -70,6 +70,25 @@ test.describe('PUB-7 contest participation', () => {
     expect(withdrawn).toBe(true);
   });
 
+  test("F-14 (owner 2026-12-15): an erased participant's entry stays, under « Utilisateur supprimé » with no profile link (entries mocked)", async ({ page }) => {
+    await page.route(`${API}/contests/${CONTEST}/entries`, (route) =>
+      route.fulfill({
+        json: {
+          items: [{
+            id: '00000000-0000-7000-8000-0000000000e1', participant: { id: '00000000-0000-7000-8000-0000000000a1', name: 'Utilisateur supprimé', slug: null, avatar: null },
+            submission: { type: 'work', id: 'w', title: 'Ciel de cendre', image: null, href: '/oeuvre/ciel-de-cendre', likes: 2 },
+            votes: 1, hasVoted: false, isOwn: false, canWithdraw: false, rank: null,
+          }],
+          nextCursor: null,
+        },
+      }),
+    );
+    await page.goto(`/concours/${CONTEST}`);
+    const entries = page.getByRole('list', { name: 'Participations' });
+    await expect(entries.getByText('Utilisateur supprimé')).toBeVisible();
+    await expect(entries.getByRole('link', { name: 'Utilisateur supprimé' })).toHaveCount(0);
+  });
+
   test('a member votes and removes the vote, the tally follows', async ({ page }) => {
     await login(page, HUGO_EMAIL);
     await page.goto(`/concours/${CONTEST}`);
