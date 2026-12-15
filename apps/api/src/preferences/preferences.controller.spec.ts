@@ -132,4 +132,20 @@ describe('UnsubscribeController', () => {
       );
     });
   });
+
+  // F-16 (RFC 8058): the List-Unsubscribe header's URL. A mail client POSTs `List-Unsubscribe=One-Click`
+  // (form body, no JSON) to it; the token rides in the query string.
+  describe('POST /unsubscribe/one-click', () => {
+    it('reads the token from the query string and unsubscribes', async () => {
+      const result = await controller.oneClick('tok.from.header');
+      expect(service.unsubscribe).toHaveBeenCalledWith('tok.from.header');
+      expect(result).toEqual({ unsubscribed: true, group: 'Messages' });
+    });
+
+    it('a missing token is the same invalid-token answer, not a crash', async () => {
+      service.unsubscribe.mockRejectedValue(new BadRequestException({ error: UNSUBSCRIBE_TOKEN_INVALID }));
+      await expect(controller.oneClick(undefined)).rejects.toBeInstanceOf(BadRequestException);
+      expect(service.unsubscribe).toHaveBeenCalledWith('');
+    });
+  });
 });

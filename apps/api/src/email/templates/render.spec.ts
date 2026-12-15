@@ -131,7 +131,7 @@ describe('renderEmail — welcome', () => {
   it('text contains displayName and no token/URL', () => {
     const { text } = renderEmail('welcome', WELCOME_PARAMS);
     expect(text).toContain('Yuki Moreau');
-    expect(text).not.toContain('http://');
+    expect(text.split('\n--\n')[0]).not.toContain('http://'); // the body; the footer links the mentions légales
   });
 
   it('html is well-formed and mandatory (no unsubscribe)', () => {
@@ -178,5 +178,28 @@ describe('renderEmail — MR-6 × F-14 support page closed', () => {
     expect(text).toContain(notice);
     expect(html).toContain('aucun autre prélèvement');
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
+});
+
+describe('renderEmail — layout (F-13 legal footer, F-15 unsubscribe line)', () => {
+  const prev = process.env['WEB_ORIGIN'];
+  beforeEach(() => (process.env['WEB_ORIGIN'] = 'https://web.test'));
+  afterEach(() => (prev === undefined ? delete process.env['WEB_ORIGIN'] : (process.env['WEB_ORIGIN'] = prev)));
+
+  it('the footer links the real mentions légales page (html and text), never a placeholder or a « · »', () => {
+    const { html, text } = renderEmail('welcome', { displayName: 'Aya' });
+    expect(html).toContain('href="https://web.test/mentions-legales"');
+    expect(text).toContain('https://web.test/mentions-legales');
+    expect(`${html}${text}`).not.toContain('MENTIONS_LEGALES_URL');
+    expect(html).not.toMatch(/&middot;|·/);
+  });
+});
+
+describe('renderEmail — user content is escaped in the HTML part', () => {
+  it('a display name (or any title) carrying markup is shown as text, never interpreted', () => {
+    const { html, text } = renderEmail('welcome', { displayName: '<img src=x onerror=alert(1)> & Cie' });
+    expect(html).not.toContain('<img src=x');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt; &amp; Cie');
+    expect(text).toContain('<img src=x onerror=alert(1)> & Cie'); // the plain-text part stays verbatim
   });
 });

@@ -1,14 +1,18 @@
 // F-16: E-mail-safe HTML layout (no external CSS, no web fonts, table-based).
+import { webOrigin } from '../../payments/payment-provider';
 
-function esc(s: string): string {
+/** F-13: the legal page every e-mail links in its footer. */
+const legalUrl = () => `${webOrigin()}/mentions-legales`;
+
+export function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
 /**
  * Wraps body HTML in the platform e-mail layout.
  * - Header: manga-zine wordmark (Encre & Plume), ink/paper/accent palette
- * - Footer: mentions-légales placeholder (ponytail: F-13 fills the real URL/copy)
- *           + unsubscribe line only when !mandatory && unsubscribeUrl (ponytail: F-15 wires the token)
+ * - Footer: the mentions légales link (F-13)
+ *           + unsubscribe line only when !mandatory && unsubscribeUrl (EmailProcessor adds it, F-15)
  */
 export function wrapHtml(opts: {
   title: string;
@@ -18,7 +22,6 @@ export function wrapHtml(opts: {
 }): string {
   const { title, bodyHtml, mandatory, unsubscribeUrl } = opts;
 
-  // ponytail: F-15 provides the unsubscribe token and wires the url
   const unsubLine =
     !mandatory && unsubscribeUrl
       ? `<tr><td style="background-color:#16130f;padding:8px 24px;font-size:11px;border-top:1px solid #333;">
@@ -50,9 +53,8 @@ export function wrapHtml(opts: {
   </tr>
   <tr>
     <td style="background-color:#16130f;padding:12px 24px;font-size:12px;color:#f1ece1;">
-      <!-- ponytail: F-13 fills the real mentions-légales URL and copy -->
-      <a href="[MENTIONS_LEGALES_URL]" style="color:#f1ece1;text-decoration:underline;">Mentions légales</a>
-      &nbsp;&middot;&nbsp;Encre &amp; Plume
+      <a href="${esc(legalUrl())}" style="color:#f1ece1;text-decoration:underline;">Mentions légales</a>
+      <br>Encre &amp; Plume
     </td>
   </tr>
   ${unsubLine}
@@ -63,10 +65,8 @@ export function wrapHtml(opts: {
 </html>`;
 }
 
-/**
- * Adds a plain-text footer (mentions légales placeholder).
- * ponytail: F-13 fills the real URL.
- */
-export function wrapText(body: string): string {
-  return `${body}\n\n--\nMentions légales : [MENTIONS_LEGALES_URL]\n© Encre & Plume`;
+/** Adds the plain-text footer: the mentions légales (F-13), and the unsubscribe link of an opt-out e-mail (F-15). */
+export function wrapText(body: string, unsubscribeUrl?: string): string {
+  const unsub = unsubscribeUrl ? `\nSe désabonner de ces e-mails : ${unsubscribeUrl}` : '';
+  return `${body}\n\n--\nMentions légales : ${legalUrl()}${unsub}\n© Encre & Plume`;
 }

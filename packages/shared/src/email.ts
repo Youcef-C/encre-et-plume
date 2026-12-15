@@ -1,5 +1,7 @@
 // F-16: Transactional e-mail catalog & shared contracts.
 
+import type { NotificationPrefType } from './notification-preferences.js';
+
 export type EmailGroup = 'compte' | 'argent' | 'moderation' | 'engagement';
 
 /**
@@ -24,11 +26,13 @@ export type EmailTemplateKey =
   | 'appeal_decided' // AD-13
   | 'support_page_closed'; // MR-6 × F-14: an erasure closed a page the person supported
 
-export interface EmailCatalogEntry {
-  key: EmailTemplateKey;
-  group: EmailGroup;
-  mandatory: boolean;
-}
+/**
+ * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
+ * category it belongs to: the dispatcher checks that category, and its unsubscribe link turns it off.
+ */
+export type EmailCatalogEntry =
+  | { key: EmailTemplateKey; group: EmailGroup; mandatory: true }
+  | { key: EmailTemplateKey; group: EmailGroup; mandatory: false; pref: NotificationPrefType };
 
 /**
  * Catalog — ground truth for validate+dispatch in EmailService.send().

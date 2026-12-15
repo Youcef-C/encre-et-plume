@@ -192,36 +192,39 @@ describe('NotificationPreferencesService', () => {
     });
   });
 
-  // ── isEmailAllowedByAddress ───────────────────────────────────────────────
+  // ── emailRecipient (F-16: the enqueue-time and dispatch-time opt-out check) ─
 
-  describe('isEmailAllowedByAddress()', () => {
-    it('always returns true for mandatory email groups (compte → account)', async () => {
-      const allowed = await service.isEmailAllowedByAddress('user@test.com', 'compte');
-      expect(allowed).toBe(true);
-      expect(prisma.account.findUnique).not.toHaveBeenCalled();
+  describe('emailRecipient()', () => {
+    it('returns the account behind the address when it has no stored row (the category default is on)', async () => {
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
+      prisma.notificationPreference.findUnique.mockResolvedValue(null);
+      await expect(service.emailRecipient('user@test.com', 'applications')).resolves.toEqual({ accountId: ACCOUNT_ID });
+      expect(prisma.notificationPreference.findUnique).toHaveBeenCalledWith({
+        where: { accountId_type_channel: { accountId: ACCOUNT_ID, type: 'applications', channel: 'email' } },
+      });
     });
 
-    it('always returns true for mandatory email groups (moderation)', async () => {
-      const allowed = await service.isEmailAllowedByAddress('user@test.com', 'moderation');
-      expect(allowed).toBe(true);
+    it('returns null when the person turned that category off by e-mail', async () => {
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
+      prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: false });
+      await expect(service.emailRecipient('user@test.com', 'reactions')).resolves.toBeNull();
     });
 
-    it('returns true for unmapped email groups (engagement → no pref mapping)', async () => {
-      const allowed = await service.isEmailAllowedByAddress('user@test.com', 'engagement');
-      expect(allowed).toBe(true); // 'engagement' is unmapped → always send
+    it('returns the account when the stored row is on', async () => {
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: null });
+      prisma.notificationPreference.findUnique.mockResolvedValue({ enabled: true });
+      await expect(service.emailRecipient('user@test.com', 'messages')).resolves.toEqual({ accountId: ACCOUNT_ID });
     });
 
-    it('returns true for unmapped email groups (argent)', async () => {
-      const allowed = await service.isEmailAllowedByAddress('user@test.com', 'argent');
-      expect(allowed).toBe(true); // 'argent' is unmapped → always send
-    });
-
-    it('returns true for unknown email address (no account found) for non-mandatory group', async () => {
-      // ponytail: when 'engagement' gets a non-mandatory mapping (later story), unknown address → allow.
-      // For now all mapped groups are mandatory so this tests the early-return guard.
+    it('returns null for an address that is no account (an opt-out e-mail only ever goes to an account)', async () => {
       prisma.account.findUnique.mockResolvedValue(null);
-      const allowed = await service.isEmailAllowedByAddress('unknown@test.com', 'compte');
-      expect(allowed).toBe(true); // mandatory shortcut fires before account lookup
+      await expect(service.emailRecipient('unknown@test.com', 'messages')).resolves.toBeNull();
+      expect(prisma.notificationPreference.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('returns null for an erased account', async () => {
+      prisma.account.findUnique.mockResolvedValue({ id: ACCOUNT_ID, deletedAt: new Date() });
+      await expect(service.emailRecipient('user@test.com', 'messages')).resolves.toBeNull();
     });
   });
 

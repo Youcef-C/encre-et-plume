@@ -53,9 +53,10 @@ class LogTransport implements EmailTransport {
   // ponytail: public so test can inject a spy logger without private field access hacks
   logger = new Logger('LogTransport');
 
-  async send(msg: EmailMessage): Promise<void> {
-    // Log only non-sensitive fields — never HTML body, URLs, or tokens
-    this.logger.log(`email sent to ${msg.to} subject="${msg.subject}"`);
+  async send(_msg: EmailMessage): Promise<void> {
+    // RGPD (F-9): nothing that identifies the person (address, a subject that can carry a name), no body, no token.
+    // EmailProcessor logs the template beside it.
+    this.logger.log('email delivered by the log transport (no SMTP_HOST)');
   }
 }
 

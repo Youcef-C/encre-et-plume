@@ -11,11 +11,10 @@ import {
   NOTIFICATION_TYPES,
   NOTIFICATION_TYPE_META,
   NOTIF_TYPE_TO_PREF,
-  EMAIL_GROUP_TO_PREF,
   PREFERENCE_MANDATORY,
   UNSUBSCRIBE_TOKEN_INVALID,
 } from '@encre-et-plume/shared';
-import type { NotifType, EmailGroup } from '@encre-et-plume/shared';
+import type { NotifType } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { getJwtSecret } from '../auth/jwt-secret';
 
@@ -107,28 +106,23 @@ export class NotificationPreferencesService {
   }
 
   /**
-   * F-16 e-mail seam: returns false when account opted-out of email for this EmailGroup.
-   * Unmapped groups, mandatory groups, or unknown addresses always return true.
+   * F-16 opt-out e-mails, checked when one is queued AND when it is sent: the account behind the address,
+   * or null when there is none (an opt-out e-mail only ever goes to an account), it is erased, or the person
+   * turned this category off by e-mail. Callers only ask for non-mandatory categories.
    */
-  async isEmailAllowedByAddress(email: string, group: EmailGroup): Promise<boolean> {
-    const prefType = EMAIL_GROUP_TO_PREF[group];
-    if (!prefType) return true; // unmapped — always send
-
-    const meta = NOTIFICATION_TYPE_META[prefType];
-    if (meta.mandatory) return true; // mandatory — always send
-
-    const account = await this.prisma.account.findUnique({ where: { email }, select: { id: true } });
-    if (!account) return true; // unknown address — always send
+  async emailRecipient(email: string, type: NotificationPrefType): Promise<{ accountId: string } | null> {
+    const account = await this.prisma.account.findUnique({ where: { email }, select: { id: true, deletedAt: true } });
+    if (!account || account.deletedAt) return null;
 
     const row = await (this.prisma as never as {
       notificationPreference: {
         findUnique: (q: unknown) => Promise<{ enabled: boolean } | null>;
       };
     }).notificationPreference.findUnique({
-      where: { accountId_type_channel: { accountId: account.id, type: prefType, channel: 'email' } },
+      where: { accountId_type_channel: { accountId: account.id, type, channel: 'email' } },
     });
 
-    return row ? row.enabled : meta.defaultEmail;
+    return (row ? row.enabled : NOTIFICATION_TYPE_META[type].defaultEmail) ? { accountId: account.id } : null;
   }
 
   /**

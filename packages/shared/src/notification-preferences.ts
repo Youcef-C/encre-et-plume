@@ -1,7 +1,6 @@
 // F-15: Notification & e-mail preferences shared contracts.
 
 import type { NotifType } from './notification.js';
-import type { EmailGroup } from './email.js';
 
 /** User-facing notification categories that exist TODAY. Later stories register new keys. */
 export type NotificationPrefType =
@@ -35,6 +34,8 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
 export const NOTIFICATION_TYPE_META: Record<NotificationPrefType, NotificationTypeMeta> =
   Object.fromEntries(NOTIFICATION_TYPES.map((m) => [m.type, m])) as Record<NotificationPrefType, NotificationTypeMeta>;
 
+// E-mail enforcement: each opt-out e-mail names its category in the F-16 catalog (EMAIL_TEMPLATES[k].pref).
+
 /**
  * In-app enforcement: NotifType → preference category.
  * Unmapped NotifTypes = always send (no toggle yet).
@@ -47,16 +48,6 @@ export const NOTIF_TYPE_TO_PREF: Partial<Record<NotifType, NotificationPrefType>
   moderation:  'moderation', // AD-4: mandatory, a revoke is never silent
   system:      'account',
   // ponytail: invitation/project_activity/release/comment have no emitter today — register when they land.
-};
-
-/**
- * E-mail enforcement: EmailGroup → preference category.
- * Unmapped groups = always send.
- */
-export const EMAIL_GROUP_TO_PREF: Partial<Record<EmailGroup, NotificationPrefType>> = {
-  compte:     'account',
-  moderation: 'moderation',
-  // ponytail: 'argent' and 'engagement' register with their stories.
 };
 
 // ── DTOs ─────────────────────────────────────────────────────────────────────

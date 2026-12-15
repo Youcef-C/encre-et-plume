@@ -8,6 +8,9 @@ import {
 import type { EmailJob } from '@encre-et-plume/shared';
 import type { EmailTransport } from '../../email/email-transport';
 import type { MetricsService } from '../../observability/metrics.service';
+import type { NotificationPreferencesService } from '../../preferences/preferences.service';
+import { EMAIL_TEMPLATES } from '@encre-et-plume/shared';
+import type { EmailTemplateKey } from '@encre-et-plume/shared';
 
 const VERIFY_JOB: EmailJob = {
   to: 'yuki@test.com',
@@ -59,14 +62,15 @@ describe('EmailProcessor — no-token-logging assertions', () => {
     await expect(processor.process(VERIFY_JOB, job)).resolves.toBeUndefined();
   });
 
-  it('logs to → template but does NOT log the raw token (verifyUrl)', async () => {
+  it('logs the template but NEVER the address, the subject or the raw token (RGPD, F-9)', async () => {
     const job = { name: 'email_verification' } as unknown as Job;
     await processor.process(VERIFY_JOB, job);
 
     const allLogs = (logger.log.mock.calls as [string][]).map(([msg]) => msg).join(' ');
-    // Must log recipient and template
-    expect(allLogs).toContain('yuki@test.com');
     expect(allLogs).toContain('email_verification');
+    // The address is personal data; a subject can carry a name or a title.
+    expect(allLogs).not.toContain('yuki@test.com');
+    expect(allLogs).not.toContain('Confirmez');
     // Must NOT log the verifyUrl/token (security: raw token is a credential)
     expect(allLogs).not.toContain('abc123');
     expect(allLogs).not.toContain('verifier-email');
@@ -215,12 +219,70 @@ describe('EmailProcessor — password_reset and password_changed dispatch', () =
     expect(allLogs).not.toContain('reinitialiser-mot-de-passe');
   });
 
-  it('processor logs recipient and template for password_reset', async () => {
+  it('processor logs the template (never the recipient) for password_reset', async () => {
     const job = { name: 'password_reset' } as unknown as Job;
     await processor.process(RESET_JOB, job);
 
     const allLogs = (logger.log.mock.calls as [string][]).map(([msg]) => msg).join(' ');
-    expect(allLogs).toContain('yuki@test.com');
+    expect(allLogs).not.toContain('yuki@test.com'); // RGPD: never the address
     expect(allLogs).toContain('password_reset');
+  });
+});
+
+// ── F-16 × F-15: opt-out e-mails at DISPATCH time ─────────────────────────────
+
+describe('EmailProcessor — opt-out e-mails (dispatch-time check, one-click unsubscribe)', () => {
+  const KEY = '__test_optout__' as EmailTemplateKey;
+  const JOB: EmailJob = { to: 'aya@test.com', template: KEY, params: { displayName: 'Aya' } };
+  const env = { WEB_ORIGIN: process.env['WEB_ORIGIN'], NEXT_PUBLIC_API_URL: process.env['NEXT_PUBLIC_API_URL'] };
+  let transport: { send: jest.Mock };
+  let prefs: { emailRecipient: jest.Mock; buildUnsubscribeToken: jest.Mock };
+  let processor: EmailProcessor;
+
+  beforeEach(() => {
+    (EMAIL_TEMPLATES as Record<string, unknown>)[KEY] = { key: KEY, group: 'engagement', mandatory: false, pref: 'applications' };
+    process.env['WEB_ORIGIN'] = 'https://web.test';
+    process.env['NEXT_PUBLIC_API_URL'] = 'https://api.test';
+    transport = { send: jest.fn().mockResolvedValue(undefined) };
+    prefs = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }), buildUnsubscribeToken: jest.fn().mockReturnValue('TOK.applications.9.sig') };
+    processor = new EmailProcessor(transport as unknown as EmailTransport, undefined, prefs as unknown as NotificationPreferencesService);
+  });
+
+  afterEach(() => {
+    delete (EMAIL_TEMPLATES as Record<string, unknown>)[KEY];
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it('an opt-out made after the enqueue still wins: nothing is sent', async () => {
+    prefs.emailRecipient.mockResolvedValue(null);
+    await processor.process(JOB, { name: KEY } as unknown as Job);
+    expect(prefs.emailRecipient).toHaveBeenCalledWith('aya@test.com', 'applications');
+    expect(transport.send).not.toHaveBeenCalled();
+  });
+
+  it('carries List-Unsubscribe (the one-click API URL) + List-Unsubscribe-Post, and the footer link to /desabonnement', async () => {
+    await processor.process(JOB, { name: KEY } as unknown as Job);
+    expect(prefs.buildUnsubscribeToken).toHaveBeenCalledWith('acc-1', 'applications');
+    const msg = transport.send.mock.calls[0][0] as { headers: Record<string, string>; html: string; text: string };
+    expect(msg.headers['List-Unsubscribe']).toBe('<https://api.test/unsubscribe/one-click?token=TOK.applications.9.sig>');
+    expect(msg.headers['List-Unsubscribe-Post']).toBe('List-Unsubscribe=One-Click');
+    expect(msg.html).toContain('https://web.test/desabonnement?token=TOK.applications.9.sig');
+    expect(msg.text).toContain('https://web.test/desabonnement?token=TOK.applications.9.sig');
+  });
+
+  it('a mandatory e-mail never consults the preferences and carries no unsubscribe header', async () => {
+    await processor.process(VERIFY_JOB, { name: 'email_verification' } as unknown as Job);
+    expect(prefs.emailRecipient).not.toHaveBeenCalled();
+    const msg = transport.send.mock.calls[0][0] as { headers?: Record<string, string> };
+    expect(msg.headers).toBeUndefined();
+  });
+
+  it('an opt-out e-mail without the preferences wired fails loudly instead of ignoring the opt-out', async () => {
+    const unwired = new EmailProcessor(transport as unknown as EmailTransport);
+    await expect(unwired.process(JOB, { name: KEY } as unknown as Job)).rejects.toThrow(/preferences/i);
+    expect(transport.send).not.toHaveBeenCalled();
   });
 });

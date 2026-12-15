@@ -1,21 +1,32 @@
 // F-16 + F-15: EmailService.send() unit tests.
-import { EMAIL_TEMPLATES } from '@encre-et-plume/shared';
+import { EMAIL_TEMPLATES, NOTIFICATION_TYPE_META } from '@encre-et-plume/shared';
 import type { EmailTemplateKey } from '@encre-et-plume/shared';
 import { EmailService } from './email.service';
 import type { QueueService } from '../queue/queue.service';
 import type { NotificationPreferencesService } from '../preferences/preferences.service';
+import type { PrismaService } from '../prisma/prisma.service';
+
+/** A throwaway opt-out entry: the catalog has real ones, but this keeps the gate test independent of them. */
+function withFakeOptOut(key: string, run: (k: EmailTemplateKey) => Promise<void>): Promise<void> {
+  const k = key as EmailTemplateKey;
+  (EMAIL_TEMPLATES as Record<string, unknown>)[k] = { key: k, group: 'engagement', mandatory: false, pref: 'applications' };
+  return run(k).finally(() => delete (EMAIL_TEMPLATES as Record<string, unknown>)[k]);
+}
 
 describe('EmailService.send', () => {
   let service: EmailService;
   let queueService: { enqueue: jest.Mock };
-  let preferences: { isEmailAllowedByAddress: jest.Mock };
+  let preferences: { emailRecipient: jest.Mock };
+  let prisma: { account: { findFirst: jest.Mock } };
 
   beforeEach(() => {
     queueService = { enqueue: jest.fn().mockResolvedValue(undefined) };
-    preferences = { isEmailAllowedByAddress: jest.fn().mockResolvedValue(true) };
+    preferences = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }) };
+    prisma = { account: { findFirst: jest.fn() } };
     service = new EmailService(
       queueService as unknown as QueueService,
       preferences as unknown as NotificationPreferencesService,
+      prisma as unknown as PrismaService,
     );
   });
 
@@ -48,43 +59,26 @@ describe('EmailService.send', () => {
     expect(opts?.idempotencyKey).toBe('key-123');
   });
 
-  it('mandatory template always enqueues regardless of preference (BE-5 / F-15)', async () => {
-    // All Compte templates are mandatory; preference check bypassed for mandatory
-    preferences.isEmailAllowedByAddress.mockResolvedValue(false); // simulate opted-out
+  it('mandatory template always enqueues, the preferences are not even read (BE-5 / F-15)', async () => {
+    preferences.emailRecipient.mockResolvedValue(null); // would be « opted out »
     await service.send('password_reset', 'yuki@test.com', { displayName: 'Yuki', resetUrl: 'http://x' });
     expect(queueService.enqueue).toHaveBeenCalledTimes(1);
+    expect(preferences.emailRecipient).not.toHaveBeenCalled();
   });
 
-  it('non-mandatory template is skipped when user has opted out (BE-5 / F-15)', async () => {
-    // Temporarily inject a non-mandatory template entry to test the gate
-    const fakeKey = '__test_engagement__' as EmailTemplateKey;
-    (EMAIL_TEMPLATES as Record<string, unknown>)[fakeKey] = {
-      key: fakeKey, group: 'engagement', mandatory: false,
-    };
-    preferences.isEmailAllowedByAddress.mockResolvedValue(false);
-
-    try {
-      await service.send(fakeKey, 'yuki@test.com', {} as never);
+  it('non-mandatory template is skipped when the person opted out of ITS category (BE-5 / F-15)', () =>
+    withFakeOptOut('__test_engagement__', async (k) => {
+      preferences.emailRecipient.mockResolvedValue(null);
+      await service.send(k, 'yuki@test.com', {} as never);
+      expect(preferences.emailRecipient).toHaveBeenCalledWith('yuki@test.com', 'applications');
       expect(queueService.enqueue).not.toHaveBeenCalled();
-    } finally {
-      delete (EMAIL_TEMPLATES as Record<string, unknown>)[fakeKey];
-    }
-  });
+    }));
 
-  it('non-mandatory template is sent when user has not opted out (BE-5 / F-15)', async () => {
-    const fakeKey = '__test_engagement_2__' as EmailTemplateKey;
-    (EMAIL_TEMPLATES as Record<string, unknown>)[fakeKey] = {
-      key: fakeKey, group: 'engagement', mandatory: false,
-    };
-    preferences.isEmailAllowedByAddress.mockResolvedValue(true);
-
-    try {
-      await service.send(fakeKey, 'yuki@test.com', {} as never);
+  it('non-mandatory template is sent when the person has not opted out (BE-5 / F-15)', () =>
+    withFakeOptOut('__test_engagement_2__', async (k) => {
+      await service.send(k, 'yuki@test.com', {} as never);
       expect(queueService.enqueue).toHaveBeenCalledTimes(1);
-    } finally {
-      delete (EMAIL_TEMPLATES as Record<string, unknown>)[fakeKey];
-    }
-  });
+    }));
 
   it('enqueues email_verification with correct params shape', async () => {
     await service.send('email_verification', 'yuki@test.com', { displayName: 'Yuki', verifyUrl: 'http://verify' });
@@ -93,5 +87,66 @@ describe('EmailService.send', () => {
     expect(data.template).toBe('email_verification');
     expect(data.params['displayName']).toBe('Yuki');
     expect(data.params['verifyUrl']).toBe('http://verify');
+  });
+});
+
+describe('EmailService.sendToAccount', () => {
+  let service: EmailService;
+  let queueService: { enqueue: jest.Mock };
+  let preferences: { emailRecipient: jest.Mock };
+  let prisma: { account: { findFirst: jest.Mock } };
+
+  beforeEach(() => {
+    queueService = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    preferences = { emailRecipient: jest.fn().mockResolvedValue({ accountId: 'acc-1' }) };
+    prisma = { account: { findFirst: jest.fn().mockResolvedValue({ email: 'aya@test.com', displayName: 'Aya' }) } };
+    service = new EmailService(
+      queueService as unknown as QueueService,
+      preferences as unknown as NotificationPreferencesService,
+      prisma as unknown as PrismaService,
+    );
+  });
+
+  it('addresses the account by id, greets it by its display name, keeps the idempotency key', async () => {
+    await service.sendToAccount('data_export_ready', 'acc-1', {}, { idempotencyKey: 'k-1' });
+    expect(prisma.account.findFirst).toHaveBeenCalledWith({
+      where: { id: 'acc-1', deletedAt: null },
+      select: { email: true, displayName: true },
+    });
+    const [, , data, opts] = queueService.enqueue.mock.calls[0] as [string, string, { to: string; params: Record<string, string> }, { idempotencyKey: string }];
+    expect(data.to).toBe('aya@test.com');
+    expect(data.params['displayName']).toBe('Aya');
+    expect(opts.idempotencyKey).toBe('k-1');
+  });
+
+  it('an erased (or unknown) account gets nothing', async () => {
+    prisma.account.findFirst.mockResolvedValue(null);
+    await service.sendToAccount('data_export_ready', 'gone', {});
+    expect(queueService.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('an opt-out e-mail never goes to a banned account (it cannot use the platform); a mandatory one still does', () =>
+    withFakeOptOut('__test_engagement_3__', async (k) => {
+      await service.sendToAccount(k, 'acc-1', {} as never);
+      expect(prisma.account.findFirst).toHaveBeenLastCalledWith(
+        expect.objectContaining({ where: { id: 'acc-1', deletedAt: null, bannedAt: null } }),
+      );
+      await service.sendToAccount('data_export_ready', 'acc-1', {});
+      expect(prisma.account.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 'acc-1', deletedAt: null } }));
+    }));
+});
+
+describe('EMAIL_TEMPLATES — catalog integrity', () => {
+  it('every opt-out e-mail names an existing, non-mandatory preference category (its unsubscribe link turns it off)', () => {
+    for (const entry of Object.values(EMAIL_TEMPLATES)) {
+      if (entry.mandatory) continue;
+      const meta = NOTIFICATION_TYPE_META[entry.pref];
+      expect(meta).toBeDefined();
+      expect(meta.mandatory).toBe(false);
+    }
+  });
+
+  it('every entry is keyed by its own key', () => {
+    for (const [k, entry] of Object.entries(EMAIL_TEMPLATES)) expect(entry.key).toBe(k);
   });
 });

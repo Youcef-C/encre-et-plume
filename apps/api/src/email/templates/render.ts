@@ -2,7 +2,7 @@
 // Moved from email.processor.ts (was subject+text only); now adds html via wrapHtml.
 import { EMAIL_TEMPLATES } from '@encre-et-plume/shared';
 import type { EmailTemplateKey } from '@encre-et-plume/shared';
-import { wrapHtml, wrapText } from './layout';
+import { esc, wrapHtml, wrapText } from './layout';
 
 // ── Individual renderers (pure, no I/O) ──────────────────────────────────────
 
@@ -283,9 +283,9 @@ export function renderAccountUnbannedEmail(params: Record<string, string>): { su
 
 // ── html helper ───────────────────────────────────────────────────────────────
 
-/** Convert newline-delimited plain text to simple HTML paragraphs (e-mail-safe). */
+/** Convert newline-delimited plain text to simple HTML paragraphs (e-mail-safe). Escaped: names and titles are user content. */
 function textToHtml(text: string): string {
-  return text
+  return esc(text)
     .split('\n\n')
     .map((para) => `<p style="margin:0 0 12px 0;">${para.replace(/\n/g, '<br>')}</p>`)
     .join('\n');
@@ -356,12 +356,8 @@ export function renderEmail(
       break;
   }
 
-  const html = wrapHtml({
-    title: raw.subject,
-    bodyHtml: textToHtml(raw.text),
-    mandatory,
-    unsubscribeUrl: !mandatory ? params['unsubscribeUrl'] : undefined,
-  });
+  const unsubscribeUrl = !mandatory ? params['unsubscribeUrl'] : undefined;
+  const html = wrapHtml({ title: raw.subject, bodyHtml: textToHtml(raw.text), mandatory, unsubscribeUrl });
 
-  return { subject: raw.subject, html, text: wrapText(raw.text) };
+  return { subject: raw.subject, html, text: wrapText(raw.text, unsubscribeUrl) };
 }
