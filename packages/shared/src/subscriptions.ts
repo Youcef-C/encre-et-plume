@@ -66,6 +66,8 @@ export interface CreateSubscriptionRequest {
   scope: SupportScope;
   scopeId: string;
   tierId: string;
+  /** MR-7: « Je demande l'accès immédiat et je renonce à mon droit de rétractation » (L221-28 13°), ticked. */
+  withdrawalWaiver: true;
 }
 
 export interface SubscriptionDto {
@@ -271,6 +273,8 @@ export interface ChangeSubscriptionTierRequest {
   prorationDate: number;
   expectedAmountCents: number;
   expectedPriceCents: number;
+  /** MR-7: an upgrade charged at once gives immediate access: the same waiver as subscribing (L221-28 13°), ticked. */
+  withdrawalWaiver?: true;
 }
 
 export interface ChangeSubscriptionTierResponse {

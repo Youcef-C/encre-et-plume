@@ -61,7 +61,8 @@ export class PayoutsService {
       since: shares[0]?.earnedAt.toISOString() ?? null,
       breakdown: payoutBreakdown(cents),
       minimumCents: PAYOUT_MIN_CENTS,
-      blocked: !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 ? 'pending' : 'below_minimum',
+      // « En attente » is the reason only when the money waiting will bring the balance to the minimum.
+      blocked: !method ? 'no_method' : !method.verified ? 'unverified' : inFlight ? 'in_flight' : cents >= PAYOUT_MIN_CENTS ? null : pending > 0 && cents + pending >= PAYOUT_MIN_CENTS ? 'pending' : 'below_minimum',
     };
   }
 

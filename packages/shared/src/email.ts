@@ -22,7 +22,9 @@ export type EmailTemplateKey =
   | 'account_suspended' // AD-13
   | 'sanction_lifted' // AD-13
   | 'appeal_decided' // AD-13
-  | 'support_page_closed'; // MR-6 × F-14: an erasure closed a page the person supported
+  | 'support_page_closed' // MR-6 × F-14: an erasure closed a page the person supported
+  | 'payment_receipt' // MR-7: the receipt of a payment, sent when it is paid
+  | 'refund_update'; // MR-7: a refund of one of the person's payments (the decision, or a refund started)
 
 export interface EmailCatalogEntry {
   key: EmailTemplateKey;
@@ -52,6 +54,9 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   appeal_decided: { key: 'appeal_decided', group: 'moderation', mandatory: true }, // AD-13
   // MR-6 × F-14: a subscription stopped by an erasure (money: the person must know no further charge comes).
   support_page_closed: { key: 'support_page_closed', group: 'argent', mandatory: true },
+  // MR-7: proof of payment and the outcome of a refund are owed to the payer, never opted out of.
+  payment_receipt: { key: 'payment_receipt', group: 'argent', mandatory: true },
+  refund_update: { key: 'refund_update', group: 'argent', mandatory: true },
 };
 
 // ── Per-template typed payload shapes ────────────────────────────────────────
@@ -142,6 +147,28 @@ export interface SupportPageClosedEmailData {
   notice: string;
 }
 
+/** MR-7: the receipt's own lines, pre-formatted in French (number, date, what it paid for, the amount paid: no VAT is computed yet). */
+export interface PaymentReceiptEmailData {
+  displayName: string;
+  receiptNumber: string;
+  date: string;
+  description: string;
+  amount: string;
+  /** « Mes paiements », where the PDF is downloaded. */
+  paymentsUrl: string;
+  /**
+   * A subscription charge: the confirmation, on this durable medium, of the express request for immediate access and of the
+   * acknowledged loss of the right of withdrawal (C. conso L221-13, L221-28 13°), with its date. Absent for a gift.
+   */
+  waiver?: string;
+}
+
+/** MR-7: `notice` is the in-app sentence (the decision and the amount, or why it is refunded). */
+export interface RefundUpdateEmailData {
+  displayName: string;
+  notice: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -167,4 +194,6 @@ export type EmailDataByTemplate = {
   sanction_lifted: SanctionLiftedEmailData; // AD-13
   appeal_decided: AppealDecidedEmailData; // AD-13
   support_page_closed: SupportPageClosedEmailData; // MR-6 × F-14
+  payment_receipt: PaymentReceiptEmailData; // MR-7
+  refund_update: RefundUpdateEmailData; // MR-7
 };

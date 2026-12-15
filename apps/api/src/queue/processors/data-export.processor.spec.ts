@@ -64,6 +64,7 @@ function makePrisma() {
     donation: { findMany: jest.fn().mockResolvedValue([]) },
     payout: { findMany: jest.fn().mockResolvedValue([{ id: 'po-1', grossCents: 1500, netCents: 1356, status: 'paid' }]) },
     payoutMethod: { findUnique: jest.fn().mockResolvedValue({ ibanLast4: '0189', verified: true }) },
+    payment: { findMany: jest.fn().mockResolvedValue([{ id: 'pay-1', kind: 'donation', amountCents: 500, status: 'paid', receiptNumber: 42, refundRequests: [{ reason: 'other', details: 'Doublon', status: 'pending' }] }]) },
     earning: {
       findMany: jest.fn().mockResolvedValue([
         { id: 'e-1', amountCents: 1000, split: { version: 3, shares: [{ accountId: 'acc-2', pct: 40 }, { accountId: ACCOUNT_ID, pct: 60 }] } },
@@ -318,6 +319,18 @@ describe('DataExportProcessor', () => {
     expect(sel.select).not.toHaveProperty('destinationRef');
     expect(sel.select).not.toHaveProperty('providerRef');
     expect((await zip.files['README.txt']!.async('string'))).toContain('payouts.json');
+  });
+
+  it('MR-7: its payments with their receipt number and its refund requests, no provider reference nor staff id', async () => {
+    const zip = await archived();
+    expect(await json(zip, 'payments.json')).toEqual([
+      { id: 'pay-1', kind: 'donation', amountCents: 500, status: 'paid', receiptNumber: 'EP-000042', refundRequests: [{ reason: 'other', details: 'Doublon', status: 'pending' }] },
+    ]);
+    const sel = prisma.payment.findMany.mock.calls[0][0] as { where: unknown; select: Record<string, unknown> };
+    expect(sel.where).toEqual({ payerId: ACCOUNT_ID });
+    for (const k of ['providerRef', 'paymentIntentRef', 'earningId']) expect(sel.select).not.toHaveProperty(k);
+    expect(JSON.stringify(sel.select)).not.toContain('decidedById');
+    expect((await zip.files['README.txt']!.async('string'))).toContain('payments.json');
   });
 
   it('contest entries: rank and scores only once results are published; votes carry their contest', async () => {

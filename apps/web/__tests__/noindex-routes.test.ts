@@ -35,6 +35,7 @@ const OWNERS: [string, () => Promise<{ metadata?: Metadata }>][] = [
   ['/verifier-email/envoye', () => import('../app/verifier-email/envoye/page')],
   ['/contacts', () => import('../app/contacts/page')],
   ['/mes-candidatures', () => import('../app/mes-candidatures/page')],
+  ['/mes-paiements', () => import('../app/mes-paiements/page')], // MR-7
   ['/candidatures-recues', () => import('../app/candidatures-recues/page')],
   ['/ma-liste', () => import('../app/ma-liste/page')],
   ['/reprendre', () => import('../app/reprendre/page')],

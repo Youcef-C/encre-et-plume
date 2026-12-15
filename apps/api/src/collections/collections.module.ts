@@ -9,11 +9,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaModule } from '../media/media.module';
+import { EmailModule } from '../email/email.module';
 
 @Module({
   imports: [
     JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }),
     MediaModule, // exports MediaService → cover resolution (F-10 presigned upload, avatar pattern)
+    EmailModule, // MR-7 carry: a removed collection's supporters get the « page closed » e-mail
   ],
   controllers: [CollectionsController],
   providers: [CollectionsService, SessionGuard, OptionalSessionGuard, PrismaService, RedisService, SlugService],

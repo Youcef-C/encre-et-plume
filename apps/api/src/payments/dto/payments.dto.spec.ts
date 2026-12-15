@@ -145,3 +145,13 @@ describe('MR-6 « Versements » bodies and queries', () => {
     expect(await messages(PayoutsQueryDto, { cursor: '20' })).toContain('Curseur de pagination invalide.');
   });
 });
+
+describe('MR-7 fix round 1: subscribing asks for the withdrawal waiver (C. conso L221-28 13°, counsel review)', () => {
+  const ok = { scope: 'project', scopeId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b', tierId: '0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5c' };
+  it('only an express « true » goes through; missing or false is refused in French', async () => {
+    expect(await messages(CreateSubscriptionDto, { ...ok, withdrawalWaiver: true })).toEqual([]);
+    for (const bad of [{ ...ok }, { ...ok, withdrawalWaiver: false }, { ...ok, withdrawalWaiver: 'true' }]) {
+      expect(await messages(CreateSubscriptionDto, bad)).toEqual(["Cochez la case : vous demandez l'accès immédiat et renoncez à votre droit de rétractation."]);
+    }
+  });
+});

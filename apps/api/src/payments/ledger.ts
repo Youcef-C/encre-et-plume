@@ -1,6 +1,10 @@
 import { Logger } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
 import type { ProviderEvent } from './payment-provider';
+import { openRefund, reverseEarning, settleRefund, unsettleRefund } from './refunds';
+import { paymentDescription } from './receipts';
+import { webOrigin } from './payment-provider';
+import { RECEIPT_ISSUER, type PaymentKind } from '@encre-et-plume/shared';
 
 type Tx = Prisma.TransactionClient;
 
@@ -18,7 +22,12 @@ export type Notice =
   | { kind: 'subscription'; supporterId: string; supporterName: string; tierName: string; scope: string; scopeId: string }
   | { kind: 'donation'; donationId: string; donorId: string; donorName: string; amountCents: number; scope: string; scopeId: string }
   | { kind: 'retag'; subscriptionId: string }
-  | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number };
+  | { kind: 'payout_failed'; creatorId: string; payoutId: string; netCents: number }
+  // MR-7: the payer's receipt, e-mailed; a payment to a page or work nobody is left to receive, refunded in full.
+  | { kind: 'receipt'; paymentId: string }
+  | { kind: 'closed_refund'; refundId: string; paymentId: string }
+  // Fix round 1: a refund the payer was promised did not go through (failed at the provider, before or after it succeeded).
+  | { kind: 'refund_failed'; refundId: string };
 
 /**
  * Who shares a scope's revenue RIGHT NOW: a project's CURRENT members holding a share (a retired
@@ -107,6 +116,7 @@ export async function splitAt(tx: Tx, scope: string, scopeId: string, earnedAt: 
 interface InvoiceObject {
   id: string;
   amount_paid: number;
+  amount_due?: number;
   currency: string;
   parent?: {
     subscription_details?: {
@@ -127,50 +137,69 @@ interface SubscriptionObject {
 }
 
 /**
+ * MR-7 fix round 1: what an event's money write needs from the provider, asked by the worker BEFORE its transaction (no
+ * transaction spans a provider call; stripe-events.processor.ts hintsFor).
+ */
+export interface EventHints {
+  /** invoice.paid: the provider payment behind the invoice (refunds, disputes and dashboard refunds find the charge by it). */
+  paymentIntentRef?: string | null;
+  /** refund.* / charge.dispute.* on a provider payment no Payment is linked to yet: the subscription invoice it paid. */
+  invoiceRef?: string | null;
+}
+
+/**
  * Applies one verified provider event inside the caller's transaction. Logs carry ids only (RGPD).
  * - `invoice.paid` (MR-1: the first charge and every renewal; MR-4: an upgrade's proration): one Earning
  *   per invoice against the split in force when it was earned. The tier: a first charge takes the tier its
  *   checkout was for (metadata `tierId`); a renewal (it moves paid-through forward) lands the downgrade the
  *   row scheduled (`nextTierId`); a charge inside the paid period is an upgrade's (metadata `upgradeTierId`).
- * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »).
+ *   MR-7: with its Payment (the payer's receipt); a charge for a page or work nobody is left to receive (an erased
+ *   creator, a work with no live member) or by an erased payer is refunded in full and the subscription stops at once.
+ * - `invoice.payment_failed` (MR-4): a renewal the provider could not charge → past_due (« À risque »); MR-7: the
+ *   attempt is in the payer's history as failed.
  * - `customer.subscription.deleted` (MR-4): the provider ended it (a cancel's period ran out, or its
  *   retries did) → cancelled.
- * - a one-off checkout (MR-3 donation): paid → the donation and its Earning; expired / failed → failed.
+ * - a one-off checkout (MR-3 donation): paid → the donation, its Earning and its Payment; expired / failed → failed.
  * - `account.updated` (MR-6, a payout account): its method is verified when the provider can pay it.
+ * - `refund.*` (MR-7): a refund the provider made (ours, or one from its dashboard) settles; `charge.dispute.*`: the
+ *   disputed amount is held, then released (won) or kept as a refund (lost).
  * Everything else is acknowledged and ignored. User-initiated changes (cancel, resume, tier) are written
  * by the API once the provider confirmed them, so `customer.subscription.updated` is not mirrored: no
  * other writer exists (drift is MR-6's reconciliation).
  */
-export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+export async function applyPaymentEvent(tx: Tx, event: ProviderEvent, hints: EventHints = {}): Promise<Notice[]> {
   if (event.type.startsWith('checkout.session.')) return applyDonationEvent(tx, event);
   if (event.type === 'invoice.payment_failed') return applyPaymentFailed(tx, event);
   if (event.type === 'customer.subscription.deleted') return applySubscriptionEnded(tx, event);
+  if (event.type.startsWith('refund.')) return applyRefundEvent(tx, event, hints);
+  if (event.type.startsWith('charge.dispute.')) return applyDisputeEvent(tx, event, hints);
   if (event.type === 'account.updated') {
-    // Only newer than the last applied (events arrive in any order: an older state never flips it back).
+    // Never older than the last applied (events arrive in any order: an older state never flips it back). The same
+    // second applies: the provider's time is whole seconds, and a later change within it must not be dropped.
     const account = event.data.object as { id: string; payouts_enabled?: boolean };
     const at = new Date(event.created * 1000);
     await tx.payoutMethod.updateMany({
-      where: { providerRef: account.id, OR: [{ providerEventAt: null }, { providerEventAt: { lt: at } }] },
+      where: { providerRef: account.id, OR: [{ providerEventAt: null }, { providerEventAt: { lte: at } }] },
       data: { verified: !!account.payouts_enabled, providerEventAt: at },
     });
-    return null;
+    return [];
   }
   if (event.type === 'payout.failed' || event.type === 'payout.paid') return applyBankPayout(tx, event);
-  if (event.type !== 'invoice.paid') return null;
+  if (event.type !== 'invoice.paid') return [];
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;
   const subscriptionId = details?.metadata?.subscriptionId;
-  if (!subscriptionId) return null; // an invoice that is not one of our support subscriptions
+  if (!subscriptionId) return []; // an invoice that is not one of our support subscriptions
 
   await lockSubscription(tx, subscriptionId);
   const sub = await tx.subscription.findUnique({
     where: { id: subscriptionId },
-    include: { supporter: { select: { displayName: true } } },
+    include: { supporter: { select: { displayName: true, deletedAt: true } } },
   });
   if (!sub) {
     // Money we cannot attribute: acknowledged (marked processed) but loud, for reconciliation (MR-6).
     logger.warn(`invoice.paid for unknown subscription ${subscriptionId}: event ${event.id}, invoice ${invoice.id}`);
-    return null;
+    return [];
   }
 
   const earnedAt = new Date(event.created * 1000);
@@ -189,9 +218,10 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
   const reason = sub.status === 'pending' ? 'first' : !advances && upgradeTierId ? 'upgrade' : 'renewal';
 
   // Second idempotency key: the invoice id. A charge is counted once, whatever event redelivers it.
+  let paymentId: string | null = null;
   if (invoice.amount_paid > 0 && !(await tx.earning.findUnique({ where: { providerRef: invoice.id }, select: { id: true } }))) {
     const split = await splitAt(tx, sub.scope, sub.scopeId, earnedAt);
-    await tx.earning.create({
+    const earning = await tx.earning.create({
       data: {
         kind: 'subscription',
         scope: sub.scope,
@@ -206,7 +236,23 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
         splitId: split.id,
       },
     });
+    paymentId = await recordPayment(tx, {
+      payerId: sub.supporterId,
+      kind: 'subscription',
+      refId: sub.id,
+      scope: sub.scope,
+      scopeId: sub.scopeId,
+      tierId,
+      amountCents: invoice.amount_paid,
+      currency: invoice.currency,
+      providerRef: invoice.id,
+      paymentIntentRef: hints.paymentIntentRef ?? null, // looked up by the worker before this transaction
+      withdrawalWaivedAt: sub.withdrawalWaivedAt, // its record of the supporter's waiver (MR-7 fix round 1)
+      earningId: earning.id,
+      at: earnedAt,
+    });
   }
+  const receipt: Notice[] = paymentId && !sub.supporter.deletedAt ? [{ kind: 'receipt', paymentId }] : [];
 
   // A second provider subscription paid on a row that is already running elsewhere (two checkouts that
   // both completed): the money is recorded above, the row is left alone, reconciliation sorts it out.
@@ -215,7 +261,30 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
     logger.warn(
       `second provider subscription ${providerRef} paid for active subscription ${sub.id} (${sub.providerRef}): event ${event.id}, invoice ${invoice.id}`,
     );
-    return null;
+    return receipt;
+  }
+
+  // MR-7 × F-14: a charge for a page or work nobody is left to receive (the creator erased, no live member on the work,
+  // a removed collection) or by an erased payer: the first one of a checkout paid in its expiry window, or a renewal
+  // that a lost or racing provider cancel let through. Nobody is there to receive it, or to use it: the subscription
+  // stops at once (the refunded period gives no access), the payment is refunded in full (the refund job also cancels
+  // it at the provider), the payer is told. Recorded, so the receipt and the refund are in its history.
+  if (paymentId && (await chargedAfterClosing(tx, sub.supporter.deletedAt, sub.scope, sub.scopeId, earnedAt))) {
+    const now = new Date();
+    await tx.subscription.update({
+      where: { id: sub.id },
+      data: {
+        status: 'cancelled',
+        tierId,
+        providerRef: providerRef ?? sub.providerRef,
+        checkoutRef: null,
+        startedAt: sub.startedAt ?? earnedAt,
+        currentPeriodEnd: now,
+        cancelledAt: sub.cancelledAt ?? now,
+      },
+    });
+    const refund = await openRefund(tx, paymentId, { reason: 'closed' });
+    return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];
   }
 
   await tx.subscription.update({
@@ -240,18 +309,100 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
       data: { actorId: sub.supporterId, action: 'subscription_change', targetType: sub.scope === 'project' ? 'work' : 'account', targetId: sub.scopeId },
     });
   }
-  if (reason === 'upgrade' && (providerRef ?? sub.providerRef)) return { kind: 'retag', subscriptionId: sub.id };
-  if (sub.status !== 'pending') return null; // the creator hears of a NEW supporter only
+  if (reason === 'upgrade' && (providerRef ?? sub.providerRef)) return [...receipt, { kind: 'retag', subscriptionId: sub.id }];
+  if (sub.status !== 'pending') return receipt; // the creator hears of a NEW supporter only
 
   const tier = await tx.supportTier.findUnique({ where: { id: tierId }, select: { name: true } });
+  return [
+    ...receipt,
+    {
+      kind: 'subscription',
+      supporterId: sub.supporterId,
+      supporterName: sub.supporter.displayName,
+      tierName: tier?.name ?? '',
+      scope: sub.scope,
+      scopeId: sub.scopeId,
+    },
+  ];
+}
+
+/**
+ * MR-7 × F-14: when the scope closed (nobody left to receive money paid to it), or null while it is open: an erased
+ * creator's page (its deletion time); a work with no live member (the last credit's retirement or its account's erasure;
+ * a work with no credit at all, long closed). Fix round 1: a charge is refunded only if it was MADE after that time (a
+ * renewal charged before an erasure but applied later is the creator's).
+ */
+async function closedAt(tx: Tx, scope: string, scopeId: string): Promise<Date | null> {
+  if (scope === 'profile') {
+    const owner = await tx.account.findUnique({ where: { id: scopeId }, select: { deletedAt: true } });
+    return owner ? owner.deletedAt : new Date(0);
+  }
+  const [w] = await tx.$queryRaw<{ open: boolean | null; closedAt: Date | null }[]>`
+    SELECT bool_or(wc."retiredAt" IS NULL AND a."deletedAt" IS NULL) AS open, max(COALESCE(wc."retiredAt", a."deletedAt")) AS "closedAt"
+    FROM "WorkCreator" wc JOIN "Account" a ON a.id = wc."accountId"
+    WHERE wc."workId" = ${scopeId}::uuid`;
+  return w?.open ? null : (w?.closedAt ?? new Date(0));
+}
+
+/** The charge was made after its payer was erased, or after its page or work closed: nobody is there to receive it. */
+async function chargedAfterClosing(tx: Tx, payerDeletedAt: Date | null, scope: string, scopeId: string, chargedAt: Date): Promise<boolean> {
+  if (payerDeletedAt && payerDeletedAt <= chargedAt) return true;
+  const closed = await closedAt(tx, scope, scopeId);
+  return !!closed && closed <= chargedAt;
+}
+
+interface PaymentRecord {
+  withdrawalWaivedAt?: Date | null;
+  payerId: string;
+  kind: 'subscription' | 'donation';
+  refId: string;
+  scope: string;
+  scopeId: string;
+  tierId: string | null;
+  amountCents: number;
+  currency: string;
+  providerRef: string;
+  paymentIntentRef: string | null;
+}
+
+/**
+ * MR-7 (fix round 1): what the receipt says, FROZEN when it is issued (in the transaction that records the charge): what
+ * it paid for with the names of that day, the issuer, the legal notice's URL. Never re-read from the live rows after.
+ */
+async function issued(tx: Tx, p: Pick<PaymentRecord, 'kind' | 'tierId' | 'scope' | 'scopeId'>) {
+  const tier = p.tierId ? await tx.supportTier.findUnique({ where: { id: p.tierId }, select: { name: true } }) : null;
+  const recipient =
+    p.scope === 'project'
+      ? ((await tx.work.findUnique({ where: { id: p.scopeId }, select: { title: true } }))?.title ?? null)
+      : ((await tx.account.findUnique({ where: { id: p.scopeId }, select: { displayName: true } }))?.displayName ?? null);
   return {
-    kind: 'subscription',
-    supporterId: sub.supporterId,
-    supporterName: sub.supporter.displayName,
-    tierName: tier?.name ?? '',
-    scope: sub.scope,
-    scopeId: sub.scopeId,
+    description: paymentDescription({ kind: p.kind as PaymentKind, tierName: tier?.name ?? null, recipient }),
+    issuer: RECEIPT_ISSUER,
+    legalUrl: `${webOrigin()}/mentions-legales`,
   };
+}
+
+/**
+ * MR-7: the payer's side of a charge, in the transaction that records its Earning: one Payment per charge, numbered on
+ * the gap-free receipt sequence, its receipt frozen (`issued`). The number comes from the counter row's UPDATE (a row
+ * lock held to commit: a rollback gives it back, so no number is ever skipped). A failed attempt recorded first (the
+ * provider retried the same invoice) becomes the paid one. ponytail: one counter row serialises the paid events'
+ * commits; a counter per year if it ever becomes the bottleneck.
+ */
+async function recordPayment(tx: Tx, p: PaymentRecord & { earningId: string; at: Date }): Promise<string> {
+  const { at, ...fields } = p;
+  const existing = await tx.payment.findUnique({ where: { providerRef: p.providerRef }, select: { id: true, status: true } });
+  if (existing && existing.status !== 'failed') return existing.id;
+  const [{ value }] = await tx.$queryRaw<{ value: number }[]>`UPDATE "ReceiptCounter" SET value = value + 1 WHERE id = 1 RETURNING value`;
+  const data = { ...fields, ...(await issued(tx, p)), status: 'paid', receiptNumber: value, paidAt: at };
+  if (existing) return (await tx.payment.update({ where: { id: existing.id }, data, select: { id: true } })).id;
+  return (await tx.payment.create({ data: { ...data, createdAt: at }, select: { id: true } })).id;
+}
+
+/** MR-7: a charge attempt the provider could not take, in the payer's history (no receipt); never over a paid one. */
+async function recordFailedPayment(tx: Tx, p: PaymentRecord & { at: Date }): Promise<void> {
+  const { at, ...fields } = p;
+  await tx.payment.createMany({ data: [{ ...fields, ...(await issued(tx, p)), status: 'failed', createdAt: at }], skipDuplicates: true });
 }
 
 /**
@@ -260,13 +411,13 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
  * is flagged and its creator told; the money waits on the payout account, paid again once the bank details are fixed.
  * Paid (`payout.paid`): the earlier flags clear.
  */
-async function applyBankPayout(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+async function applyBankPayout(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
   const destinationRef = (event as { account?: string }).account;
-  if (!destinationRef) return null;
+  if (!destinationRef) return [];
   const at = new Date(event.created * 1000);
   if (event.type === 'payout.paid') {
     await tx.payout.updateMany({ where: { destinationRef, bankFailedAt: { not: null, lt: at } }, data: { bankFailedAt: null, bankFailureCode: null } });
-    return null;
+    return [];
   }
   const bank = event.data.object as { failure_code?: string | null; created?: number };
   const payout = await tx.payout.findFirst({
@@ -274,9 +425,9 @@ async function applyBankPayout(tx: Tx, event: ProviderEvent): Promise<Notice | n
     orderBy: { paidAt: 'desc' },
     select: { id: true, creatorId: true, netCents: true },
   });
-  if (!payout) return null;
+  if (!payout) return [];
   await tx.payout.update({ where: { id: payout.id }, data: { bankFailedAt: at, bankFailureCode: bank.failure_code ?? 'unknown' } });
-  return { kind: 'payout_failed', creatorId: payout.creatorId, payoutId: payout.id, netCents: payout.netCents };
+  return [{ kind: 'payout_failed', creatorId: payout.creatorId, payoutId: payout.id, netCents: payout.netCents }];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -303,35 +454,50 @@ async function upgradeTier(tx: Tx, sub: { id: string; scope: string; scopeId: st
 /**
  * MR-4: a charge failed. Only a renewal for a period not paid yet makes a running subscription past_due;
  * a refused upgrade proration (its period is the one already paid) changes nothing, nor does a charge of
- * another provider subscription.
+ * another provider subscription. MR-7: every refused charge of ours is in the payer's history (failed).
  */
-async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<null> {
+async function applyPaymentFailed(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
   const invoice = event.data.object as unknown as InvoiceObject;
   const details = invoice.parent?.subscription_details;
   const subscriptionId = details?.metadata?.subscriptionId;
-  if (!subscriptionId) return null;
+  if (!subscriptionId) return [];
   await lockSubscription(tx, subscriptionId);
   const sub = await tx.subscription.findUnique({ where: { id: subscriptionId } });
+  if (sub && (invoice.amount_due ?? 0) > 0) {
+    await recordFailedPayment(tx, {
+      payerId: sub.supporterId,
+      kind: 'subscription',
+      refId: sub.id,
+      scope: sub.scope,
+      scopeId: sub.scopeId,
+      tierId: details?.metadata?.upgradeTierId || details?.metadata?.tierId || sub.tierId,
+      amountCents: invoice.amount_due!,
+      currency: invoice.currency,
+      providerRef: invoice.id,
+      paymentIntentRef: null,
+      at: new Date(event.created * 1000),
+    });
+  }
   const periodEnd = invoice.lines?.data?.[0]?.period?.end;
-  if (!sub || sub.status !== 'active' || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return null;
-  if (sub.currentPeriodEnd && new Date(periodEnd * 1000) <= sub.currentPeriodEnd) return null;
+  if (!sub || sub.status !== 'active' || periodEnd === undefined || (details?.subscription && sub.providerRef !== details.subscription)) return [];
+  if (sub.currentPeriodEnd && new Date(periodEnd * 1000) <= sub.currentPeriodEnd) return [];
   await tx.subscription.updateMany({ where: { id: sub.id, status: 'active' }, data: { status: 'past_due' } });
-  return null;
+  return [];
 }
 
 /**
  * MR-4: the provider ended the subscription. A running one becomes cancelled at the provider's time; one
  * the supporter had cancelled keeps its own cancel time. Only the row's own provider subscription counts.
  */
-async function applySubscriptionEnded(tx: Tx, event: ProviderEvent): Promise<null> {
+async function applySubscriptionEnded(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
   const s = event.data.object as unknown as SubscriptionObject;
   const id = s.metadata?.subscriptionId;
-  if (!id) return null;
+  if (!id) return [];
   await tx.subscription.updateMany({
     where: { id, providerRef: s.id, status: { in: ['active', 'past_due'] } },
     data: { status: 'cancelled', cancelledAt: new Date((s.canceled_at ?? event.created) * 1000) },
   });
-  return null;
+  return [];
 }
 
 interface CheckoutSessionObject {
@@ -353,57 +519,201 @@ const DONATION_FAILED = ['checkout.session.expired', 'checkout.session.async_pay
  * `completed` / `async_payment_succeeded` / a redelivery arrives first records the money, the rest
  * match nothing. A `completed` session that is not paid yet (a delayed method) waits for the async event.
  */
-async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice | null> {
+async function applyDonationEvent(tx: Tx, event: ProviderEvent): Promise<Notice[]> {
   const session = event.data.object as unknown as CheckoutSessionObject;
   const donationId = session.metadata?.donationId;
-  if (session.mode !== 'payment' || !donationId) return null; // MR-1 subscription checkouts complete too
+  if (session.mode !== 'payment' || !donationId) return []; // MR-1 subscription checkouts complete too
 
   if (DONATION_FAILED.includes(event.type)) {
     await tx.donation.updateMany({ where: { id: donationId, status: 'pending' }, data: { status: 'failed', checkoutRef: null } });
-    return null;
+    // MR-7: a refused payment (not an abandoned checkout) is in the donor's history.
+    const failed = event.type === 'checkout.session.async_payment_failed' && (await tx.donation.findUnique({ where: { id: donationId } }));
+    if (failed && failed.status !== 'paid') {
+      await recordFailedPayment(tx, {
+        payerId: failed.donorId,
+        kind: 'donation',
+        refId: failed.id,
+        scope: failed.scope,
+        scopeId: failed.scopeId,
+        tierId: null,
+        amountCents: failed.amountCents,
+        currency: session.currency ?? 'eur',
+        providerRef: session.payment_intent ?? session.id,
+        paymentIntentRef: session.payment_intent ?? null,
+        at: new Date(event.created * 1000),
+      });
+    }
+    return [];
   }
-  if (!DONATION_PAID.includes(event.type) || session.payment_status !== 'paid') return null;
+  if (!DONATION_PAID.includes(event.type) || session.payment_status !== 'paid') return [];
 
   const providerRef = session.payment_intent ?? session.id;
-  const donation = await tx.donation.findUnique({ where: { id: donationId }, include: { donor: { select: { displayName: true } } } });
+  const donation = await tx.donation.findUnique({ where: { id: donationId }, include: { donor: { select: { displayName: true, deletedAt: true } } } });
   if (!donation) {
     logger.warn(`payment for unknown donation ${donationId}: event ${event.id}, payment ${providerRef}`);
-    return null;
+    return [];
   }
   const earnedAt = new Date(event.created * 1000);
   const claimed = await tx.donation.updateMany({
     where: { id: donationId, status: { not: 'paid' } },
     data: { status: 'paid', paidAt: earnedAt, providerRef, checkoutRef: null },
   });
-  if (claimed.count === 0) return null; // already paid: counted once
+  if (claimed.count === 0) return []; // already paid: counted once
 
   const amountCents = session.amount_total ?? donation.amountCents;
   if (amountCents !== donation.amountCents) {
     logger.warn(`donation ${donationId} paid ${amountCents} for ${donation.amountCents} asked: event ${event.id}, payment ${providerRef}`);
   }
   const split = await splitAt(tx, donation.scope, donation.scopeId, earnedAt);
-  await tx.earning.create({
+  const currency = session.currency ?? 'eur';
+  const earning = await tx.earning.create({
     data: {
       kind: 'donation',
       scope: donation.scope,
       scopeId: donation.scopeId,
       amountCents, // what was actually received
-      currency: session.currency ?? 'eur',
+      currency,
       earnedAt,
       providerRef,
       donationId,
       splitId: split.id,
     },
   });
-  return {
+  const paymentId = await recordPayment(tx, {
+    payerId: donation.donorId,
     kind: 'donation',
-    donationId,
-    donorId: donation.donorId,
-    donorName: donation.donor.displayName,
-    amountCents: donation.amountCents,
+    refId: donation.id,
     scope: donation.scope,
     scopeId: donation.scopeId,
+    tierId: null,
+    amountCents,
+    currency,
+    providerRef,
+    paymentIntentRef: session.payment_intent ?? null,
+    earningId: earning.id,
+    at: earnedAt,
+  });
+  // MR-7 × F-14: a gift to a page or work nobody is left to receive (or from an erased donor): refunded in full.
+  if (await chargedAfterClosing(tx, donation.donor.deletedAt, donation.scope, donation.scopeId, earnedAt)) {
+    const refund = await openRefund(tx, paymentId, { reason: 'closed' });
+    return [{ kind: 'closed_refund', refundId: refund.id, paymentId }];
+  }
+  return [
+    { kind: 'receipt', paymentId },
+    {
+      kind: 'donation',
+      donationId,
+      donorId: donation.donorId,
+      donorName: donation.donor.displayName,
+      amountCents: donation.amountCents,
+      scope: donation.scope,
+      scopeId: donation.scopeId,
+    },
+  ];
+}
+
+interface RefundObject {
+  id: string;
+  amount: number;
+  status?: string | null;
+  payment_intent?: string | { id: string } | null;
+  metadata?: { refundId?: string } | null;
+}
+
+/**
+ * MR-7: a refund the provider made. Ours carries its id (metadata.refundId): it settles once (settleRefund claims it).
+ * One made at the provider's dashboard is recorded against the payment it refunds (found by its provider payment) and
+ * settled the same way; unknown ones are left to the reconciliation (an invoice whose provider payment we never
+ * learned). A pending refund waits for its `refund.updated`; a failed or cancelled one of ours is marked failed.
+ */
+async function applyRefundEvent(tx: Tx, event: ProviderEvent, hints: EventHints): Promise<Notice[]> {
+  const r = event.data.object as unknown as RefundObject;
+  const ours = r.metadata?.refundId && UUID.test(r.metadata.refundId) ? r.metadata.refundId : null;
+  const known = ours
+    ? await tx.refund.findUnique({ where: { id: ours }, select: { id: true } })
+    : await tx.refund.findUnique({ where: { providerRef: r.id }, select: { id: true } });
+  if (r.status === 'failed' || r.status === 'canceled') {
+    if (!known) return [];
+    const at = new Date(event.created * 1000);
+    // Pending → failed; succeeded → undone (re-credited). Either way the payer was promised this money: told.
+    const { count } = await tx.refund.updateMany({ where: { id: known.id, status: 'pending' }, data: { status: 'failed', failureCode: r.status } });
+    const changed = count > 0 || (await unsettleRefund(tx, known.id, r.status, at));
+    return changed ? [{ kind: 'refund_failed', refundId: known.id }] : [];
+  }
+  if (r.status !== 'succeeded') return [];
+  const at = new Date(event.created * 1000);
+  if (known) {
+    await settleRefund(tx, known.id, r.id, at);
+    return [];
+  }
+  const payment = await paymentOf(tx, r.payment_intent, hints);
+  if (!payment) {
+    logger.warn(`refund ${r.id} matches no payment of ours: event ${event.id}`);
+    return [];
+  }
+  const created = await tx.refund.create({ data: { paymentId: payment.id, amountCents: r.amount, reason: 'provider' }, select: { id: true } });
+  await settleRefund(tx, created.id, r.id, at);
+  return [];
+}
+
+interface DisputeObject {
+  id: string;
+  amount: number;
+  status?: string;
+  payment_intent?: string | { id: string } | null;
+}
+
+/**
+ * The Payment a provider payment paid: linked already (a donation, a subscription charge since fix round 1), else the
+ * subscription invoice the worker resolved before the transaction (`hints.invoiceRef`), which links it from now on.
+ */
+async function paymentOf(tx: Tx, paymentIntent: string | { id: string } | null | undefined, hints: EventHints) {
+  const pi = typeof paymentIntent === 'string' ? paymentIntent : (paymentIntent?.id ?? null);
+  if (!pi) return null;
+  const select = { id: true, earningId: true, amountCents: true, refundedCents: true };
+  const linked = await tx.payment.findFirst({ where: { paymentIntentRef: pi }, select });
+  if (linked || !hints.invoiceRef) return linked;
+  const byInvoice = await tx.payment.findUnique({ where: { providerRef: hints.invoiceRef }, select });
+  if (byInvoice) await tx.payment.update({ where: { id: byInvoice.id }, data: { paymentIntentRef: pi } });
+  return byInvoice;
+}
+
+/**
+ * MR-7: a chargeback. Opened: the disputed amount is HELD from the payees (an entry reversing the earning against its
+ * split version, like a refund: deducted from each payee's balance, never another member's), capped at what is not
+ * refunded yet (logged when it is). Closed: won (or an inquiry closed) → released (the reverse entry); lost → the money
+ * went back to the payer: a settled refund on the payment for the amount held, the hold staying its reversal. Events
+ * can be applied out of order (a re-drive): a « closed » applied first leaves the hold and its outcome together, so a late
+ * « created » finds its hold and adds nothing.
+ */
+async function applyDisputeEvent(tx: Tx, event: ProviderEvent, hints: EventHints): Promise<Notice[]> {
+  if (event.type !== 'charge.dispute.created' && event.type !== 'charge.dispute.closed') return [];
+  const d = event.data.object as unknown as DisputeObject;
+  const payment = await paymentOf(tx, d.payment_intent, hints);
+  if (!payment?.earningId) {
+    logger.warn(`dispute ${d.id} matches no payment of ours: event ${event.id}`);
+    return [];
+  }
+  const at = new Date(event.created * 1000);
+  const holdOnce = async () => {
+    const existing = await tx.earning.findUnique({ where: { providerRef: d.id }, select: { amountCents: true } });
+    if (existing) return -existing.amountCents;
+    const held = Math.max(0, Math.min(d.amount, payment.amountCents - payment.refundedCents));
+    if (held < d.amount) logger.warn(`dispute ${d.id}: ${d.amount} disputed, ${held} held (the rest was refunded before): event ${event.id}`);
+    if (held > 0) await reverseEarning(tx, payment.earningId!, { amountCents: -held, providerRef: d.id, reason: 'dispute', at });
+    return held;
   };
+  const held = await holdOnce();
+  if (event.type === 'charge.dispute.created' || held === 0) return [];
+  if (d.status === 'lost') {
+    if (!(await tx.refund.findUnique({ where: { providerRef: d.id }, select: { id: true } }))) {
+      const lost = await tx.refund.create({ data: { paymentId: payment.id, amountCents: held, reason: 'dispute_lost' }, select: { id: true } });
+      await settleRefund(tx, lost.id, d.id, at);
+    }
+  } else {
+    await reverseEarning(tx, payment.earningId, { amountCents: held, providerRef: `${d.id}_released`, reason: 'dispute_release', at });
+  }
+  return [];
 }
 
 const MONTH_S = 30 * 24 * 3600;

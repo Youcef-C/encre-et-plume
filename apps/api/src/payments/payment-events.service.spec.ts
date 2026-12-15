@@ -133,3 +133,29 @@ describe('MR-6 fix round 1: a payout account event keeps only what the ledger re
     for (const pii of ['Yuki', 'Moreau', '1990', 'Lyon', '203.0.113.9', 'Firefox', '0189']) expect(JSON.stringify(stored)).not.toContain(pii);
   });
 });
+
+describe('MR-7: a dispute event keeps only what the ledger reads (its evidence describes the payer)', () => {
+  it('charge.dispute.*: the dispute\'s id, amount, currency, status, reason, payment and charge, nothing of its evidence', async () => {
+    const { service, prisma, provider } = makeDeps();
+    provider.verifyEvent.mockReturnValue({
+      id: 'evt_dp',
+      type: 'charge.dispute.created',
+      created: 1_767_600_000,
+      data: {
+        object: {
+          id: 'dp_1', object: 'dispute', amount: 1200, currency: 'eur', status: 'needs_response', reason: 'fraudulent', payment_intent: 'pi_1', charge: 'ch_1',
+          evidence: { billing_address: '12 rue des Lilas, Lyon', customer_name: 'Léa Bernard', customer_purchase_ip: '203.0.113.9', uncategorized_text: 'Léa Bernard a écrit' },
+        },
+      },
+    });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    const stored = prisma.paymentEvent.createMany.mock.calls[0][0].data[0].payload;
+    expect(stored).toEqual({
+      id: 'evt_dp',
+      type: 'charge.dispute.created',
+      created: 1_767_600_000,
+      data: { object: { id: 'dp_1', object: 'dispute', amount: 1200, currency: 'eur', status: 'needs_response', reason: 'fraudulent', payment_intent: 'pi_1', charge: 'ch_1' } },
+    });
+    for (const pii of ['Lilas', 'Léa', '203.0.113.9']) expect(JSON.stringify(stored)).not.toContain(pii);
+  });
+});

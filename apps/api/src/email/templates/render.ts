@@ -268,6 +268,46 @@ export function renderSupportPageClosedEmail(params: Record<string, string>): { 
   };
 }
 
+/** MR-7: the receipt, sent when the payment is recorded; the PDF is in « Mes paiements ». */
+export function renderPaymentReceiptEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre reçu ${params['receiptNumber'] ?? ''} | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      `Merci pour votre soutien. Voici le reçu de votre paiement.`,
+      ``,
+      `Reçu n° ${params['receiptNumber'] ?? ''}`,
+      `Date : ${params['date'] ?? ''}`,
+      `Description : ${params['description'] ?? ''}`,
+      // No VAT is computed on a support payment yet (finance to confirm): the amount paid, never a « TTC » claim.
+      `Montant payé : ${params['amount'] ?? ''}`,
+      // C. conso L221-13: the waiver of withdrawal confirmed on a durable medium (COUNSEL REVIEW of the wording).
+      ...(params['waiver'] ? [``, params['waiver']] : []),
+      ``,
+      `Le reçu en PDF et vos autres paiements sont dans « Mes paiements » : ${params['paymentsUrl'] ?? ''}`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
+/** MR-7: a refund decided or started on one of the person's payments. */
+export function renderRefundUpdateEmail(params: Record<string, string>): { subject: string; text: string } {
+  return {
+    subject: `Votre remboursement | Encre & Plume`,
+    text: [
+      `Bonjour ${params['displayName'] ?? ''},`,
+      ``,
+      params['notice'] ?? '',
+      ``,
+      `Le suivi de vos paiements est dans « Mes paiements ».`,
+      ``,
+      `L'équipe Encre & Plume`,
+    ].join('\n'),
+  };
+}
+
 export function renderAccountUnbannedEmail(params: Record<string, string>): { subject: string; text: string } {
   return {
     subject: `Votre compte est de nouveau actif | Encre & Plume`,
@@ -350,6 +390,12 @@ export function renderEmail(
       break;
     case 'support_page_closed': // MR-6 × F-14
       raw = renderSupportPageClosedEmail(params);
+      break;
+    case 'payment_receipt': // MR-7
+      raw = renderPaymentReceiptEmail(params);
+      break;
+    case 'refund_update': // MR-7
+      raw = renderRefundUpdateEmail(params);
       break;
     default:
       raw = renderVerificationEmail(params);

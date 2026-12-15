@@ -37,7 +37,7 @@ export function payoutBreakdown(grossCents: number): PayoutBreakdown {
 
 /**
  * Why « Retirer maintenant » is disabled: no IBAN, not verified yet, a payout already in flight, under the minimum
- * with money « en attente » (it becomes available), or under the minimum.
+ * until money « en attente » becomes available (it will reach the minimum), or under the minimum (even with it).
  */
 export type PayoutBlock = 'no_method' | 'unverified' | 'in_flight' | 'pending' | 'below_minimum';
 

@@ -3,6 +3,7 @@ import { Prisma, type Payout, type PrismaClient } from '@prisma/client';
 import { PAYOUT_MIN_CENTS, payoutAvailableBefore, payoutBreakdown, payoutPeriodLabel, type PayoutRow } from '@encre-et-plume/shared';
 import type { QueueService } from '../queue/queue.service';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../maintenance/sweep';
+import { enqueueRefund } from './refunds';
 
 type Db = Pick<PrismaClient, '$queryRaw'>;
 type Tx = Prisma.TransactionClient;
@@ -25,29 +26,51 @@ export interface UnpaidShare {
  * names by largest remainder (ties to the smaller account id), so its shares add up to it exactly, whoever
  * is paid first. Earnings of my page, and of every work I hold or held a credit on (a credit is retired,
  * never deleted, so this finds every version that can name me). `before`: earned strictly before it.
+ * MR-7: a refund, a dispute hold or its release is an entry that reverses an earning (its own split version). Fix round
+ * 1: its shares are the allocation of the CUMULATIVE amount reversed so far (this entry included) minus the allocation of
+ * what was reversed before it, both by largest remainder on the original's version: several partial refunds take from
+ * each payee exactly its share of their total (rounding never makes one payee pay another's cent), and a full refund
+ * cancels each share to the cent. It counts as of its ORIGINAL earning's date: a refund of a share still « en attente »
+ * cancels it there, one of a share already available or paid out is due at once (deducted from my next payout, never
+ * outrun by a withdrawal).
  * ponytail: re-reads every earning of mine each time (anti-join on PayoutItem); a settled-through watermark
  * per account if a creator ever holds hundreds of thousands.
  */
 export function unpaidShares(db: Db, accountId: string, before?: Date): Promise<UnpaidShare[]> {
   return db.$queryRaw<UnpaidShare[]>`
-    WITH part AS (
-      SELECT e.id, e."amountCents" AS amt, e."earnedAt", x->>'accountId' AS acc,
-        (e."amountCents" * (x->>'pct')::int) / 100 AS base,
-        (e."amountCents" * (x->>'pct')::int) % 100 AS rem
+    WITH scoped AS (
+      SELECT e.id, e."splitId", COALESCE(o."earnedAt", e."earnedAt") AS "earnedAt",
+        -- hi / lo: what this entry moves, as the difference of two cumulative amounts (an earning: its amount and 0). In
+        -- creation order (UUIDv7 ids): an entry's allocation never moves once it exists, whatever time a late event reports.
+        CASE WHEN e."reversesId" IS NULL THEN e."amountCents"
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e.id) END AS hi,
+        CASE WHEN e."reversesId" IS NULL THEN 0
+             ELSE SUM(e."amountCents") OVER (PARTITION BY e."reversesId" ORDER BY e.id) - e."amountCents" END AS lo
       FROM "Earning" e
-      JOIN "RevenueSplit" rs ON rs.id = e."splitId"
-      CROSS JOIN LATERAL jsonb_array_elements(rs.shares) x
-      WHERE ((e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)
-          OR (e.scope = 'project' AND e."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid)))
-        AND e."earnedAt" < ${before ?? new Date('9999-01-01')}
-        AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."earningId" = e.id AND pi."accountId" = ${accountId}::uuid)
+      LEFT JOIN "Earning" o ON o.id = e."reversesId"
+      WHERE (e.scope = 'profile' AND e."scopeId" = ${accountId}::uuid)
+         OR (e.scope = 'project' AND e."scopeId" IN (SELECT "workId" FROM "WorkCreator" WHERE "accountId" = ${accountId}::uuid))
+    ), todo AS (
+      SELECT * FROM scoped s
+      WHERE s."earnedAt" < ${before ?? new Date('9999-01-01')}
+        AND NOT EXISTS (SELECT 1 FROM "PayoutItem" pi WHERE pi."earningId" = s.id AND pi."accountId" = ${accountId}::uuid)
+    ), part AS (
+      SELECT t.id, t."earnedAt", v.k, v.amt, sh->>'accountId' AS acc,
+        (abs(v.amt) * (sh->>'pct')::int) / 100 AS base,
+        (abs(v.amt) * (sh->>'pct')::int) % 100 AS rem
+      FROM todo t
+      JOIN "RevenueSplit" rs ON rs.id = t."splitId"
+      CROSS JOIN LATERAL (VALUES (1, t.hi), (-1, t.lo)) v(k, amt)
+      CROSS JOIN LATERAL jsonb_array_elements(rs.shares) sh
     ), ranked AS (
-      SELECT *, amt - SUM(base) OVER (PARTITION BY id) AS leftover, ROW_NUMBER() OVER (PARTITION BY id ORDER BY rem DESC, acc COLLATE "C") AS rk
+      SELECT *, abs(amt) - SUM(base) OVER (PARTITION BY id, k) AS leftover, ROW_NUMBER() OVER (PARTITION BY id, k ORDER BY rem DESC, acc COLLATE "C") AS rk
       FROM part
     )
-    SELECT id AS "earningId", "earnedAt", (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)::int AS cents
+    SELECT id AS "earningId", "earnedAt", SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END))::int AS cents
     FROM ranked
-    WHERE acc = ${accountId} AND base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END > 0
+    WHERE acc = ${accountId}
+    GROUP BY id, "earnedAt"
+    HAVING SUM(k * sign(amt) * (base + CASE WHEN rk <= leftover THEN 1 ELSE 0 END)) <> 0
     ORDER BY "earnedAt", id`;
 }
 
@@ -120,17 +143,18 @@ const REDRIVE_MAX_AGE_MS = 7 * 24 * 60 * MIN_MS;
  * sweeps never double one). Bounded: each waits out its own job's retries first, the least recently re-driven
  * go first (poison rows cannot starve newer ones), and nothing older than 7 days. The money writes stay
  * idempotent through the database (the event claim on processedAt; the payout's status guard, the provider key).
- * `eventIds` / `payoutIds` narrow it (tests on the shared database).
+ * MR-7: refunds still pending, like payouts (the refund's status guard and the provider's key per refund id).
+ * `eventIds` / `payoutIds` / `refundIds` narrow it (tests on the shared database).
  */
 export async function redriveMoney(
-  prisma: Pick<PrismaClient, 'paymentEvent' | 'payout'>,
+  prisma: Pick<PrismaClient, 'paymentEvent' | 'payout' | 'refund'>,
   queue: Pick<QueueService, 'enqueue'>,
-  opts: { now?: Date; take?: number; eventIds?: string[]; payoutIds?: string[] } = {},
-): Promise<{ events: number; payouts: number }> {
+  opts: { now?: Date; take?: number; eventIds?: string[]; payoutIds?: string[]; refundIds?: string[] } = {},
+): Promise<{ events: number; payouts: number; refunds: number }> {
   const now = (opts.now ?? new Date()).getTime();
   const take = opts.take ?? SWEEP_PAGE;
   const waited = (ms: number) => [{ redrivenAt: null }, { redrivenAt: { lt: new Date(now - ms) } }];
-  const [events, payouts] = await Promise.all([
+  const [events, payouts, refunds] = await Promise.all([
     prisma.paymentEvent.findMany({
       where: {
         processedAt: null,
@@ -153,6 +177,17 @@ export async function redriveMoney(
       orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { requestedAt: 'asc' }],
       take,
     }),
+    prisma.refund.findMany({
+      where: {
+        status: 'pending',
+        createdAt: { lt: new Date(now - PAYOUT_WAIT_MS), gte: new Date(now - REDRIVE_MAX_AGE_MS) },
+        OR: waited(PAYOUT_WAIT_MS),
+        ...(opts.refundIds && { id: { in: opts.refundIds } }),
+      },
+      select: { id: true, redriveCount: true },
+      orderBy: [{ redrivenAt: { sort: 'asc', nulls: 'first' } }, { createdAt: 'asc' }],
+      take,
+    }),
   ]);
   const at = new Date(now);
   let e = 0;
@@ -171,7 +206,15 @@ export async function redriveMoney(
     await enqueuePayout(queue, po.id, n);
     p++;
   }
-  return { events: e, payouts: p };
+  let r = 0;
+  for (const rf of refunds) {
+    const n = rf.redriveCount + 1;
+    const { count } = await prisma.refund.updateMany({ where: { id: rf.id, redriveCount: rf.redriveCount, status: 'pending' }, data: { redriveCount: n, redrivenAt: at } });
+    if (!count) continue;
+    await enqueueRefund(queue, rf.id, n);
+    r++;
+  }
+  return { events: e, payouts: p, refunds: r };
 }
 
 /**

@@ -29,7 +29,7 @@ Operational health signals for Encre & Plume. Dashboards and alerts live in exte
 | `redis_up` | — | 1 = Redis reachable, 0 = down |
 | `signups_total` | — | Business counter: user signups |
 | `payments_total` | `status` | Business counter: declared, wired by MR epic |
-| `payments_reconciliation_drift` | `kind` | MR-6: mismatches the last daily reconciliation found (ledger vs provider): `earning_missing`, `earning_amount`, `payout_missing`, `payout_amount`, `payout_unknown`, `event_unapplied`, `payout_unsettled`, `tier_tag`; read from Redis at scrape, so every instance exposes the same run |
+| `payments_reconciliation_drift` | `kind` | MR-6: mismatches the last daily reconciliation found (ledger vs provider): `earning_missing`, `earning_amount`, `payout_missing`, `payout_amount`, `payout_unknown`, `event_unapplied`, `payout_unsettled`, `tier_tag`, and (MR-7) `refund_missing` (a provider refund the ledger never recorded, e.g. one made at the dashboard on a subscription invoice), `refund_amount`; read from Redis at scrape, so every instance exposes the same run |
 | `payments_reconciliation_last_run_seconds` | — | MR-6: when that run happened (unix seconds) |
 
 ---
