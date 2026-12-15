@@ -2,8 +2,8 @@
 // copied inside the object store, never through the API). The minimal behaviour compatible with consent
 // (CLAUDE.md « a membership change affects the future », the droit de paternité): nobody else's work, name or
 // membership travels. Copied: the structure (the œuvre's type and genre, the chapters, the planche titles and slots,
-// the double-page tag; stages reset to the start) and ONLY the files and scenario drafts whose current version the
-// asker authored, as theirs. Not copied: other members' files and texts (synopsis, résumés, descriptions), the
+// the double-page tag; stages reset to the start) and ONLY the files whose current version the asker authored, as
+// theirs; a scenario (file and draft) only from a project nobody else has ever been on (see `onlyEverTheirs`). Not copied: other members' files and texts (synopsis, résumés, descriptions), the
 // group (one credit: the asker, 100 %), the thread's members, history, money, publications. Nobody is notified:
 // nothing of theirs moved.
 import { uuidv7 } from '../prisma/uuid.util';
@@ -16,6 +16,7 @@ import { uniqueProjectAndWorkSlug } from './projects.service';
 
 type Source = {
   id: string;
+  ownerId: string;
   slug: string | null;
   title: string;
   kind: string;
@@ -43,6 +44,20 @@ export interface DuplicateDeps {
   s3: Pick<S3StorageService, 'copyObject' | 'deleteObject'>;
 }
 
+/** True when nobody but `actorId` has ever been on the project: no other credit (retired included), no group event
+ *  about anyone else, no accepted invitation of anyone else, no file version by anyone else. */
+async function onlyEverTheirs(prisma: PrismaService, project: { id: string; workId: string }, actorId: string): Promise<boolean> {
+  const counts = await Promise.all([
+    prisma.workCreator.count({ where: { workId: project.workId, accountId: { not: actorId } } }),
+    prisma.groupEvent.count({
+      where: { AND: [{ OR: [{ projectId: project.id }, { workId: project.workId }] }, { OR: [{ actorId: { not: actorId } }, { subjectId: { not: actorId } }] }] },
+    }),
+    prisma.invitation.count({ where: { projectId: project.id, status: 'accepted', OR: [{ toUserId: { not: actorId } }, { fromUserId: { not: actorId } }] } }),
+    prisma.assetVersion.count({ where: { asset: { projectId: project.id }, authorId: { not: actorId } } }),
+  ]);
+  return counts.every((n) => n === 0);
+}
+
 /** @returns the copy. The job row turns `ready` in the copy's own transaction: a retry never makes a second one. */
 export async function duplicateProject(
   deps: DuplicateDeps,
@@ -67,16 +82,17 @@ export async function duplicateProject(
     ? await prisma.assetVersion.findMany({ where: { OR: source.assets.map((a) => ({ assetId: a.id, version: a.currentVersion })) }, select: { assetId: true, authorId: true } })
     : [];
   const mine = new Set(heads.filter((h) => h.authorId === actorId).map((h) => h.assetId));
-  // A scenario (its draft and its versions) travels only if every recorded contributor is the asker: a draft whose
-  // contributors were never recorded (older documents) is not provably theirs, and stays.
+  // A scenario travels only from a project nobody else has EVER been on: the asker owns it, and its past holds no
+  // other credit (retired included), no group event about anyone else, no accepted invitation, no file version by
+  // someone else. The contributor record must also name nobody else. (The record alone is not enough: it starts
+  // with this feature, and compaction folds in updates without authors.)
   const isScenario = (a: Source['assets'][number]) => !!a.scenarioDoc || a.kind === 'scenario' || a.type === 'scenario';
-  const scenarioIds = source.assets.filter((a) => mine.has(a.id) && isScenario(a)).map((a) => a.id);
-  const versionAuthors = scenarioIds.length ? await prisma.assetVersion.findMany({ where: { assetId: { in: scenarioIds } }, select: { assetId: true, authorId: true } }) : [];
-  const solo = (a: Source['assets'][number]) =>
-    versionAuthors.every((v) => v.assetId !== a.id || v.authorId === actorId) &&
-    (!a.scenarioDoc || (a.scenarioDoc.contributorIds.length > 0 && a.scenarioDoc.contributorIds.every((id) => id === actorId)));
+  const scenariosOfMine = source.assets.filter((a) => mine.has(a.id) && isScenario(a));
+  const neverShared =
+    scenariosOfMine.length > 0 && source.ownerId === actorId && (await onlyEverTheirs(prisma, { id: source.id, workId: source.workId }, actorId));
+  const solo = (a: Source['assets'][number]) => neverShared && (a.scenarioDoc?.contributorIds ?? []).every((id) => id === actorId);
   const own = source.assets.filter((a) => mine.has(a.id) && (!isScenario(a) || solo(a)));
-  const sharedScenarioLeft = source.assets.some((a) => mine.has(a.id) && isScenario(a) && !solo(a));
+  const sharedScenarioLeft = scenariosOfMine.some((a) => !solo(a));
   for (const a of own) if (a.scenarioDoc) await compactDocument(prisma as never, a.scenarioDoc.id); // fold the live Yjs log in first
   const docs = own.some((a) => a.scenarioDoc)
     ? new Map(

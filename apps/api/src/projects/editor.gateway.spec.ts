@@ -340,7 +340,7 @@ describe('EditorGateway relays (opaque)', () => {
     expect(raw.mock.invocationCallOrder[0]).toBeLessThan((prisma.scenarioUpdate.create as jest.Mock).mock.invocationCallOrder[0]!);
   });
 
-  it('a failed contributor write is logged, drops that update from the log, and is retried on the next update', async () => {
+  it('a failed contributor write is logged and retried on the next update, but NEVER costs the update its row', async () => {
     const { gateway, prisma } = build();
     (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
     const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
@@ -350,14 +350,15 @@ describe('EditorGateway relays (opaque)', () => {
     await gateway.handleUpdate(socket as never, { u: 'AA==' });
     await new Promise((r) => setImmediate(r));
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
-    expect(prisma.scenarioUpdate.create).not.toHaveBeenCalled();
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(1); // the writing is kept whatever happens
     await gateway.handleUpdate(socket as never, { u: 'AQ==' });
     await new Promise((r) => setImmediate(r));
-    expect(raw).toHaveBeenCalledTimes(2); // retried, not remembered as done
-    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(1);
+    expect(raw).toHaveBeenCalledTimes(2); // retried: not remembered as done
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(2);
     await gateway.handleUpdate(socket as never, { u: 'Ag==' });
     await new Promise((r) => setImmediate(r));
-    expect(raw).toHaveBeenCalledTimes(2); // recorded once it succeeded
+    expect(raw).toHaveBeenCalledTimes(2); // remembered once it succeeded
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(3);
   });
 
   it('relays editor:awareness verbatim without persisting', () => {

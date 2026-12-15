@@ -57,7 +57,9 @@ const MEDIA = [
   { id: 'md-legacy', ownerId: 'acc-theo', kind: 'asset', bucketKey: 'asset/acc-theo/md-legacy.html', contentType: 'text/html', size: 2, width: null, height: null, variants: {} },
 ];
 
-function setup() {
+/** `history`: what the project's past holds besides the asker (other credits, group events, accepted invitations,
+ *  file versions by someone else). Maya's group project has all of it. */
+function setup(source: Record<string, unknown> = SOURCE, history = { creators: 1, events: 2, invitations: 1, versions: 2 }) {
   const created: Record<string, unknown[]> = {};
   const createMany = (model: string) =>
     jest.fn(({ data }: { data: unknown[] }) => {
@@ -65,15 +67,18 @@ function setup() {
       return Promise.resolve({ count: data.length });
     });
   const prisma: Record<string, unknown> = {
-    project: { findUnique: jest.fn().mockResolvedValue(SOURCE), findMany: jest.fn().mockResolvedValue([]), create: jest.fn(({ data }) => Promise.resolve(data)) },
+    project: { findUnique: jest.fn().mockResolvedValue(source), findMany: jest.fn().mockResolvedValue([]), create: jest.fn(({ data }) => Promise.resolve(data)) },
     work: { findMany: jest.fn().mockResolvedValue([]), create: jest.fn(({ data }) => Promise.resolve(data)) },
     chapter: { findMany: jest.fn().mockResolvedValue(CHAPTERS), createMany: createMany('chapter') },
     assetVersion: {
       findMany: jest.fn(({ where }) => Promise.resolve(where.OR ? HEADS : ALL_VERSIONS.filter((v) => where.assetId.in.includes(v.assetId)))),
+      count: jest.fn().mockResolvedValue(history.versions),
       createMany: createMany('assetVersion'),
     },
+    groupEvent: { count: jest.fn().mockResolvedValue(history.events) },
+    invitation: { count: jest.fn().mockResolvedValue(history.invitations) },
     media: { findMany: jest.fn(({ where }) => Promise.resolve(MEDIA.filter((m) => where.id.in.includes(m.id)))), createMany: createMany('media') },
-    workCreator: { create: jest.fn(({ data }) => ((created['workCreator'] ??= []).push(data), Promise.resolve(data))) },
+    workCreator: { create: jest.fn(({ data }) => ((created['workCreator'] ??= []).push(data), Promise.resolve(data))), count: jest.fn().mockResolvedValue(history.creators) },
     asset: { createMany: createMany('asset') },
     page: { createMany: createMany('page') },
     assetPageLink: { createMany: createMany('assetPageLink') },
@@ -118,12 +123,13 @@ describe('duplicateProject (CS-12 « Dupliquer »: a private solo draft for the 
     ]);
   });
 
-  it('only the files (and scenario drafts) whose current version they authored, copied as theirs', async () => {
+  it('only the files whose current version they authored, copied as theirs; on a group project, no scenario at all', async () => {
     const { created, s3, run, prisma } = setup();
     await run();
     const assets = created['asset'] as Record<string, unknown>[];
-    expect(assets.map((a) => a['filename'])).toEqual(['P01.png', 'notes.html']); // not Maya's CH1.html
-    expect((prisma['media'] as { findMany: jest.Mock }).findMany.mock.calls[0][0].where.id.in).toEqual(['md-theo', 'md-theo-scn']);
+    // Not Maya's CH1.html, and not even Théo's own notes.html: the project has had a collaborator.
+    expect(assets.map((a) => a['filename'])).toEqual(['P01.png']);
+    expect((prisma['media'] as { findMany: jest.Mock }).findMany.mock.calls[0][0].where.id.in).toEqual(['md-theo']);
     expect(created['assetVersion']!.every((v) => (v as { authorId: string }).authorId === 'acc-theo')).toBe(true);
     const media = created['media'] as Record<string, unknown>[];
     const key = media[0]!['bucketKey'] as string;
@@ -133,20 +139,63 @@ describe('duplicateProject (CS-12 « Dupliquer »: a private solo draft for the 
     const page = (created['page'] as Record<string, unknown>[])[0]!;
     expect(page['linkedFileIds']).toEqual([assets[0]!['id']]);
     expect(created['assetPageLink']).toEqual([{ assetId: assets[0]!['id'], pageId: page['id'] }]);
-    expect(compactDocument).toHaveBeenCalledWith(expect.anything(), 'doc-theo');
-    expect(compactDocument).not.toHaveBeenCalledWith(expect.anything(), 'doc-maya');
-    expect(created['scenarioDocument']).toEqual([
-      expect.objectContaining({ assetId: assets[1]!['id'], ydocState: Buffer.from([2, 3]), template: 'prose', contributorIds: ['acc-theo'] }),
-    ]);
+    expect(compactDocument).not.toHaveBeenCalled();
+    expect(created['scenarioDocument']).toBeUndefined();
   });
 
-  it('a scenario is copied only when every recorded contributor (draft and versions) is the asker; else neither file nor draft', async () => {
-    const { created, run } = setup();
-    await run();
-    const names = (created['asset'] as Record<string, unknown>[]).map((a) => a['filename']);
-    expect(names).not.toContain('CH1-bis.html'); // Maya's edits in the draft and a version of hers
-    expect(names).not.toContain('old.html'); // no recorded contributors: not provably his
-    expect(names).toContain('notes.html');
+  describe('the scenario rule: only a project nobody else has EVER been on', () => {
+    // Théo's own project: he is the owner and the only credit there has ever been.
+    const SOLO = {
+      ...SOURCE,
+      ownerId: 'acc-theo',
+      work: { ...SOURCE.work, creators: [{ accountId: 'acc-theo', role: 'dessinateur' }] },
+      assets: SOURCE.assets.filter((a) => a.id !== 'as-maya'),
+    };
+    const NOBODY = { creators: 0, events: 0, invitations: 0, versions: 0 };
+
+    it('a solo project: its scenarios (drafts recorded as his, or never recorded) are copied, the job has no caveat', async () => {
+      const shared = SOLO.assets.find((a) => a.id === 'as-shared')!;
+      const solo = { ...SOLO, assets: SOLO.assets.map((a) => (a === shared ? { ...a, scenarioDoc: { ...a.scenarioDoc!, contributorIds: ['acc-theo'] } } : a)) };
+      const { created, prisma, run } = setup(solo, NOBODY);
+      (prisma['assetVersion'] as { findMany: jest.Mock }).findMany.mockImplementation(({ where }) =>
+        Promise.resolve(where.OR ? HEADS : where.assetId.in.map((assetId: string) => ({ assetId, authorId: 'acc-theo' }))),
+      );
+      await run();
+      expect((created['asset'] as Record<string, unknown>[]).map((a) => a['filename']).sort()).toEqual(['CH1-bis.html', 'P01.png', 'notes.html', 'old.html']);
+      expect(created['scenarioDocument']).toHaveLength(3);
+      expect((prisma['projectJob'] as { update: jest.Mock }).update.mock.calls[0][0].data.note).toBeNull();
+    });
+
+    it.each([
+      ['a retired credit', { creators: 1, events: 0, invitations: 0, versions: 0 }],
+      ['a group event about someone else', { creators: 0, events: 1, invitations: 0, versions: 0 }],
+      ['an accepted invitation', { creators: 0, events: 0, invitations: 1, versions: 0 }],
+      ['a file version by someone else', { creators: 0, events: 0, invitations: 0, versions: 1 }],
+    ])('%s in the project’s past: no scenario copied, the job says so', async (_label, history) => {
+      const { created, prisma, run } = setup(SOLO, history);
+      await run();
+      expect((created['asset'] as Record<string, unknown>[]).map((a) => a['filename'])).toEqual(['P01.png']);
+      expect((prisma['projectJob'] as { update: jest.Mock }).update.mock.calls[0][0].data.note).toBe('Le scénario partagé n’est pas copié.');
+    });
+
+    it('even on a solo project, a draft recording anyone else is not copied (contributors ⊆ {asker})', async () => {
+      const { created, run } = setup(SOLO, NOBODY);
+      await run();
+      expect((created['asset'] as Record<string, unknown>[]).map((a) => a['filename'])).not.toContain('CH1-bis.html'); // records Maya
+    });
+
+    it('asks about the whole history: any other credit (retired included), event, accepted invitation or version author', async () => {
+      const { prisma, run } = setup(SOLO, NOBODY);
+      await run();
+      expect((prisma['workCreator'] as { count: jest.Mock }).count).toHaveBeenCalledWith({ where: { workId: 'work-1', accountId: { not: 'acc-theo' } } });
+      expect((prisma['groupEvent'] as { count: jest.Mock }).count).toHaveBeenCalledWith({
+        where: { AND: [{ OR: [{ projectId: 'proj-1' }, { workId: 'work-1' }] }, { OR: [{ actorId: { not: 'acc-theo' } }, { subjectId: { not: 'acc-theo' } }] }] },
+      });
+      expect((prisma['invitation'] as { count: jest.Mock }).count).toHaveBeenCalledWith({
+        where: { projectId: 'proj-1', status: 'accepted', OR: [{ toUserId: { not: 'acc-theo' } }, { fromUserId: { not: 'acc-theo' } }] },
+      });
+      expect((prisma['assetVersion'] as { count: jest.Mock }).count).toHaveBeenCalledWith({ where: { asset: { projectId: 'proj-1' }, authorId: { not: 'acc-theo' } } });
+    });
   });
 
   it('a failed commit removes the copied bytes', async () => {
