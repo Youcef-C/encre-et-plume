@@ -34,7 +34,7 @@ test.describe('MR-2 « Objectifs de financement »', () => {
     const papier = section.getByRole('article').filter({ hasText: 'Impression papier' });
     await expect(papier.getByRole('progressbar')).toHaveAttribute('aria-valuemax', '100');
     await expect(papier.getByText('par mois', { exact: false })).toBeVisible();
-    await expect(section.getByText('Objectif atteint')).toBeVisible();
+    await expect(section.getByText('Objectif atteint').first()).toBeVisible();
     await expect(section.getByRole('button', { name: /Modifier/ })).toHaveCount(0);
     await expect(section.getByRole('button', { name: 'Ajouter un objectif' })).toHaveCount(0);
   });

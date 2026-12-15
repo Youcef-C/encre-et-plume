@@ -351,10 +351,13 @@ test('F-2: a member without a staff role gets the 404 block on every staff space
   }
 });
 
-test('F-2: an editor the admin has not verified yet cannot open the editor space', async ({ page }) => {
+// PE-1: an unverified editor gets the verification guard (not the 404); other roles keep the 404.
+test('F-2: an editor the admin has not verified yet sees the verification guard on the editor space', async ({ page }) => {
   await mockLoginAndLandHome(page, 'Unverified Real Editor', false, 'editor');
+  await page.route('**/editeur/access', (route) => route.fulfill({ json: { verified: false, request: null } }));
   await page.goto('/espace-editeur');
-  await expect(page.getByRole('heading', { name: /page introuvable/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Vérification en attente' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /page introuvable/i })).toHaveCount(0);
 });
 
 // P22 redesign: « Espace édition » eyebrow + « Repérer, suivre, contacter » title over live catalogue data.

@@ -13,7 +13,7 @@ test('login honours ?redirect= and « Rythme » is saved from the Publier screen
   await page.getByLabel(/e-mail/i).fill(OWNER_EMAIL);
   await page.getByLabel(/mot de passe/i).fill(PASSWORD);
   await page.getByRole('button', { name: /se connecter/i }).click();
-  await expect(page).toHaveURL(/\/creer/, { timeout: 10_000 });
+  await expect(page).toHaveURL(/\/creer$/, { timeout: 10_000 });
 
   await page.getByRole('button', { name: /Continuer/ }).click();
   await page.getByLabel('Titre du projet').fill(`Rythme ${Date.now()}`);
@@ -21,9 +21,10 @@ test('login honours ?redirect= and « Rythme » is saved from the Publier screen
   await expect(page).toHaveURL(/\/projet\//, { timeout: 10_000 });
   const slug = page.url().split('/projet/')[1]!.split(/[?#/]/)[0]!;
 
-  await page.goto(`/projet/${slug}/publier`);
+  // A fresh project has no chapter, so /publier offers no « Rythme »: the announced rhythm lives on the Infos tab.
+  await page.goto(`/projet/${slug}?tab=infos`);
   const saved = page.waitForResponse((r) => r.url().includes(`/projects/${slug}`) && r.request().method() === 'PATCH');
-  await page.getByRole('combobox', { name: 'Rythme' }).click();
+  await page.getByRole('combobox', { name: 'Rythme annoncé' }).click();
   await page.getByRole('option', { name: 'Un chapitre par semaine' }).click();
   expect((await saved).ok()).toBe(true);
 });

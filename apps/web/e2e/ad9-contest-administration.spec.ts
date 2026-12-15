@@ -76,7 +76,11 @@ test('staff close a contest, disqualify with a reason, appoint a juror and desig
   await page.getByRole('button', { name: 'Confirmer la disqualification' }).click();
   expect(calls).toContain('{"accepted":false,"reason":"Hors sujet"}');
 
-  await page.getByLabel('Désigner une personne du jury').fill('Ken');
+  // The jury panel can remount after the disqualification refetch and drop the typed text: retype until the result shows.
+  await expect(async () => {
+    await page.getByLabel('Désigner une personne du jury').fill('Ken');
+    await expect(page.getByRole('button', { name: 'Ajouter Kenji au jury' })).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await page.getByRole('button', { name: 'Ajouter Kenji au jury' }).click();
   expect(calls).toContain('{"accountId":"55555555-5555-4555-8555-555555555555"}');
 

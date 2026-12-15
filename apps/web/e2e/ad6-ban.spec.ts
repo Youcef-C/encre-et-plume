@@ -20,7 +20,7 @@ async function asAdmin(page: Page, items: unknown[]) {
       },
     }),
   );
-  await page.route(`${API}/admin/users?**`, (route) => route.fulfill({ json: { items, page: 1, pageSize: 20, total: items.length } }));
+  await page.route(`${API}/admin/users**`, (route) => route.fulfill({ json: { items, page: 1, pageSize: 20, total: items.length } }));
 }
 
 test('banning requires a reason, then posts the ban with the profile context', async ({ page }) => {

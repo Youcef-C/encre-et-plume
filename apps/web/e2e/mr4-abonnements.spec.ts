@@ -149,7 +149,7 @@ test.describe('MR-4 subscriptions management', () => {
 
     const owner = await as(browser, OWNER);
     expect((await owner.page.request.post(`${API}/subscriptions/${subId}/cancel`)).status()).toBe(404);
-    expect((await owner.page.request.patch(`${API}/subscriptions/${subId}`, { data: { tierId: mine.items[0].tier.id } })).status()).toBe(404);
+    expect((await owner.page.request.patch(`${API}/subscriptions/${subId}`, { data: { tierId: mine.items[0].tier.id, prorationDate: Math.floor(Date.now() / 1000), expectedAmountCents: 0, expectedPriceCents: 0 } })).status()).toBe(404);
     expect((await owner.page.request.get(`${API}/subscribers?scope=profile&id=${me.userId}&filter=vip`)).status()).toBe(400);
     await owner.close();
   });

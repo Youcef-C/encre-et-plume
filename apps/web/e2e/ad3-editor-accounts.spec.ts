@@ -57,7 +57,7 @@ test('rejecting needs a reason', async ({ page }) => {
   await page.goto('/admin/comptes-editeurs');
   await page.getByRole('button', { name: 'Rejeter, Mathilde Vasseur, Éditions Kodama' }).click();
   await page.getByRole('button', { name: 'Rejeter la demande' }).click();
-  await expect(page.getByRole('alert')).toHaveText('Indiquez le motif du rejet.');
+  await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText('Indiquez le motif du rejet.');
   await page.getByLabel('Motif du rejet').fill('Site introuvable');
   await page.getByRole('button', { name: 'Rejeter la demande' }).click();
   await expect.poll(() => sent).toEqual({ decision: 'reject', reason: 'Site introuvable' });

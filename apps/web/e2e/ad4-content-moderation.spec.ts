@@ -49,7 +49,7 @@ test('a maintainer revokes a work from its page: motif required, then the banner
     return route.fulfill({ json: { id: 'w1', type: 'work', moderation: NOTICE } });
   });
   await page.goto('/oeuvre/lames-de-brume');
-  await expect(page.getByText('MODÉRATION')).toBeVisible();
+  await expect(page.getByText('MODÉRATION', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: "Révoquer l'œuvre" }).click();
   const dialog = page.getByRole('dialog', { name: "Révoquer l'œuvre" });
   await dialog.getByRole('button', { name: "Masquer l'œuvre" }).click();
@@ -99,7 +99,7 @@ test('a reader never sees the moderation bar', async ({ page }) => {
   await mockWork(page, null);
   await page.goto('/oeuvre/lames-de-brume');
   await expect(page.getByRole('heading', { level: 1, name: 'Lames de Brume' })).toBeVisible();
-  await expect(page.getByText('MODÉRATION')).toHaveCount(0);
+  await expect(page.getByText('MODÉRATION', { exact: true }).first()).toHaveCount(0);
 });
 
 test('the « Contenus » console filters by visibility at once and revokes a row', async ({ page }) => {

@@ -44,10 +44,10 @@ test('empty state and error with retry', async ({ page }) => {
   await asEditor(page);
   let fail = true;
   await page.route(`${API}/editeur/trends?**`, (route) =>
-    fail ? route.fulfill({ status: 403, json: { message: 'Interdit' } }) : route.fulfill({ json: { window: 30, risingGenres: [], acceleratingTitles: [] } }),
+    fail ? route.fulfill({ status: 403, json: { statusCode: 403, message: 'Interdit' } }) : route.fulfill({ json: { window: 30, risingGenres: [], acceleratingTitles: [] } }),
   );
   await page.goto('/espace-editeur/tendances');
-  await expect(page.getByRole('alert')).toContainText('Impossible de charger les tendances.');
+  await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toContainText('Impossible de charger les tendances.');
   fail = false;
   await page.getByRole('button', { name: 'Réessayer' }).click();
   await expect(page.getByText('Pas encore assez de données pour dégager des tendances.')).toBeVisible();

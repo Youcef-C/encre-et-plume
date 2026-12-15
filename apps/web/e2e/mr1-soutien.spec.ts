@@ -95,7 +95,7 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     expect(secondCheckout).not.toBe(firstCheckout);
     await page.goto(firstCheckout); // the retired page
     await page.getByRole('button', { name: 'Simuler le paiement' }).click();
-    await expect(page.getByRole('alert')).toHaveText('Paiement introuvable ou expiré.');
+    await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveText('Paiement introuvable ou expiré.');
     await page.goto(secondCheckout);
     await page.getByRole('button', { name: 'Simuler le paiement' }).click();
     await expect(page).toHaveURL(`/soutenir/oeuvre/${WORK}?paiement=ok`);
