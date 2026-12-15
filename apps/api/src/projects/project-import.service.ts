@@ -73,6 +73,9 @@ export class ProjectImportService {
    *  on its own project with the files sent now (the worker skips the planches already made). */
   private async resume(accountId: string, prior: { id: string; status: string }, files: { mediaId: string; filename: string }[]): Promise<ProjectJobItem> {
     if (prior.status !== 'failed') return this.jobs.get(accountId, prior.id);
+    // A re-run is a job in flight again: same cap as a new one, checked before anything is reset.
+    await this.jobs.failSilent(accountId);
+    await this.jobs.assertRoom(accountId, 'import');
     await this.prisma.projectJob.updateMany({
       where: { id: prior.id, requestedById: accountId, status: 'failed' },
       data: { status: 'pending', error: null, input: { files }, heartbeatAt: new Date() },

@@ -319,13 +319,45 @@ describe('EditorGateway relays (opaque)', () => {
     const { gateway, prisma } = build();
     (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
     const { socket } = joinedSocket('editor:asset:asset-1');
+    // Remembered once it succeeded (two updates racing may both write it: the statement is idempotent).
     await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
     await gateway.handleUpdate(socket as never, { u: 'AQ==' });
     await new Promise((r) => setImmediate(r));
     const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
     expect(raw).toHaveBeenCalledTimes(1);
     expect((raw.mock.calls[0][0] as string[]).join('?')).toContain('array_append("contributorIds"');
     expect(raw.mock.calls[0].slice(1)).toEqual(['acc-me', 'doc-1', 'acc-me']);
+  });
+
+  it('records the contributor BEFORE appending the update (the log never holds unrecorded writing)', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    expect(raw.mock.invocationCallOrder[0]).toBeLessThan((prisma.scenarioUpdate.create as jest.Mock).mock.invocationCallOrder[0]!);
+  });
+
+  it('a failed contributor write is logged, drops that update from the log, and is retried on the next update', async () => {
+    const { gateway, prisma } = build();
+    (prisma.scenarioDocument.findUnique as jest.Mock).mockResolvedValue({ id: 'doc-1' });
+    const raw = (prisma as unknown as { $executeRaw: jest.Mock }).$executeRaw;
+    raw.mockRejectedValueOnce(new Error('connection reset'));
+    const warn = jest.spyOn(gateway['logger'], 'warn').mockImplementation(() => undefined);
+    const { socket } = joinedSocket('editor:asset:asset-1');
+    await gateway.handleUpdate(socket as never, { u: 'AA==' });
+    await new Promise((r) => setImmediate(r));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+    expect(prisma.scenarioUpdate.create).not.toHaveBeenCalled();
+    await gateway.handleUpdate(socket as never, { u: 'AQ==' });
+    await new Promise((r) => setImmediate(r));
+    expect(raw).toHaveBeenCalledTimes(2); // retried, not remembered as done
+    expect(prisma.scenarioUpdate.create).toHaveBeenCalledTimes(1);
+    await gateway.handleUpdate(socket as never, { u: 'Ag==' });
+    await new Promise((r) => setImmediate(r));
+    expect(raw).toHaveBeenCalledTimes(2); // recorded once it succeeded
   });
 
   it('relays editor:awareness verbatim without persisting', () => {

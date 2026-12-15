@@ -198,14 +198,21 @@ export class EditorGateway implements OnGatewayInit {
     // CS-16: nothing persists into a soft-deleted project, even from a socket that joined before the delete.
     const doc = await this.prisma.scenarioDocument.findUnique({ where: { assetId, asset: { project: { deletedAt: null } } }, select: { id: true } });
     if (!doc) return;
-    await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
-    // CS-12 ruling: who wrote in the draft. Once per socket and document (the statement is idempotent anyway).
+    // CS-12 ruling: who wrote in the draft, recorded BEFORE their update is stored, so the log never holds writing
+    // nobody is recorded for. Once per socket and document, remembered only once it succeeded: a failure is logged,
+    // this update stays out of the log (peers have it, the next autosave stores it), and the next update retries.
     const recorded = ((socket.data['contributedTo'] as Set<string> | undefined) ??= new Set<string>());
     const accountId = socket.data['accountId'] as string | undefined;
     if (accountId && !recorded.has(doc.id)) {
-      recorded.add(doc.id);
-      await addScenarioContributor(this.prisma, doc.id, accountId);
+      try {
+        await addScenarioContributor(this.prisma, doc.id, accountId);
+        recorded.add(doc.id);
+      } catch (e) {
+        this.logger.warn(`contributor not recorded for document ${doc.id}, retried on the next update: ${(e as Error).message}`);
+        return;
+      }
     }
+    await this.prisma.scenarioUpdate.create({ data: { documentId: doc.id, update: Buffer.from(u, 'base64') } });
   }
 
   private static readonly GATE = {

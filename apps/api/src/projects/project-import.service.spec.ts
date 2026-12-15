@@ -78,6 +78,17 @@ describe('ProjectImportService (CS-12 « Importer », the request path)', () => 
     expect(jobs.dispatch).toHaveBeenLastCalledWith('acc-me', { id: 'job-1' }, 'imports', { retry: true });
   });
 
+  it('re-running a failed import respects the in-flight cap too (nothing reset, nothing queued past it)', async () => {
+    const { service, prisma, jobs } = setup();
+    prisma.projectJob.findUnique.mockResolvedValue({ id: 'job-1', status: 'failed' });
+    jobs.assertRoom.mockRejectedValue(Object.assign(new Error('Déjà 3 imports en cours'), { status: 429 }));
+    await expect(service.importProject('acc-me', { title: 'Carnet', files: FILES, idempotencyKey: KEY })).rejects.toThrow('Déjà 3 imports');
+    expect(jobs.failSilent).toHaveBeenCalledWith('acc-me');
+    expect(jobs.assertRoom).toHaveBeenCalledWith('acc-me', 'import');
+    expect(prisma.projectJob.updateMany).not.toHaveBeenCalled();
+    expect(jobs.dispatch).not.toHaveBeenCalled();
+  });
+
   it('a retried request whose job is pending or ready returns it as it is', async () => {
     const { service, prisma, projects, jobs } = setup();
     prisma.projectJob.findUnique.mockResolvedValue({ id: 'job-0', status: 'ready' });
