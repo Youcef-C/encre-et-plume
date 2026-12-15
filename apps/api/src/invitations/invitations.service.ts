@@ -25,6 +25,7 @@ import { canManageProject } from '../projects/members.service';
 import { setProjectConversationMember } from '../projects/project-conversation';
 import type { CreateInvitationDto } from './dto/create-invitation.dto';
 import type { RespondInvitationDto } from './dto/respond-invitation.dto';
+import { QueueService } from '../queue/queue.service';
 
 // Account fields needed to build an InvitationUserRef + gate the recipient.
 const USER_SELECT = {
@@ -107,6 +108,7 @@ export class InvitationsService {
     private readonly notifications: NotificationsService,
     private readonly connections: ConnectionsService,
     private readonly blocks: BlocksService,
+    private readonly queue: QueueService,
   ) {}
 
   /**
@@ -289,6 +291,7 @@ export class InvitationsService {
         });
         await setProjectConversationMember(tx as never, projectId, accountId, 'add');
       });
+      await this.askRightsConsent(workId, accountId);
       return;
     }
 
@@ -298,5 +301,35 @@ export class InvitationsService {
       await tx.workCreator.create({ data: { workId, accountId, role, order } });
       await setProjectConversationMember(tx as never, projectId, accountId, 'add');
     });
+    await this.askRightsConsent(workId, accountId);
+  }
+
+  /**
+   * CS-11: a newcomer to a group that has a rights agreement must accept it before the next publication: tell them,
+   * linked to the agreement (refId → « Droits & licence »), through the fan-out queue like every other rights request.
+   * Best-effort: the membership is committed.
+   */
+  private async askRightsConsent(workId: string, accountId: string): Promise<void> {
+    try {
+      const agreement = await this.prisma.rightsAgreement.findFirst({
+        where: { workId },
+        orderBy: { version: 'desc' },
+        select: { id: true, work: { select: { title: true } } },
+      });
+      if (!agreement) return;
+      await this.queue.enqueue(
+        'notifications-fanout',
+        'rights-consent',
+        {
+          recipientId: accountId,
+          type: 'project_activity',
+          refId: agreement.id,
+          message: `Le groupe de « ${agreement.work.title} » a un accord de droits & licence : votre accord est demandé avant la prochaine publication.`,
+        },
+        { idempotencyKey: `rights-join-${agreement.id}-${accountId}` },
+      );
+    } catch {
+      // the join stands; the Publier checklist and the section still show the pending consent
+    }
   }
 }

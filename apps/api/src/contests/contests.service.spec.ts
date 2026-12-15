@@ -39,6 +39,9 @@ function build(opts: { contest?: unknown; blocked?: string[]; ageForbidden?: boo
     },
     work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }), findMany: jest.fn().mockResolvedValue([]) },
     illustration: { findFirst: jest.fn().mockResolvedValue({ id: 'i1' }), findMany: jest.fn().mockResolvedValue([]) },
+    // CS-11: a solo work by default (decides alone)
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'w1', accountId: 'a', retiredAt: null }]) },
+    rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
   };
   const blocks = {
     hiddenAuthorIds: jest.fn().mockResolvedValue(new Set(opts.blocked ?? [])),
@@ -96,6 +99,17 @@ describe('ContestsService.enter', () => {
     expect(prisma.contestEntry.create).toHaveBeenCalledWith(expect.objectContaining({ data: { contestId: 'c1', participantId: 'a', workId: 'w1', illustrationId: null } }));
     expect(out).toEqual({ id: 'e1', contestId: 'c1', createdAt: '2026-12-01T00:00:00.000Z' });
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: 'a', type: 'contest', refId: 'c1' }));
+  });
+
+  it('CS-11: one co-author cannot enter a shared work alone: the group must have granted « Participation aux concours »', async () => {
+    const { service, prisma } = build();
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'w1', accountId: 'a', retiredAt: null }, { workId: 'w1', accountId: 'b', retiredAt: null }]);
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
+    prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag', workId: 'w1', version: 1, clauses: { publication: true, promotion: true, concours: false, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] }]);
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).rejects.toThrow(ConflictException);
+    expect(prisma.contestEntry.create).not.toHaveBeenCalled();
+    prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag', workId: 'w1', version: 1, clauses: { publication: true, promotion: true, concours: true, espace_editeurs: true }, consents: [{ accountId: 'a' }, { accountId: 'b' }] }]);
+    await expect(service.enter('a', 'c1', { workId: 'w1' })).resolves.toBeDefined();
   });
 
   it('answers 409 to a second entry (P2002)', async () => {
@@ -295,5 +309,13 @@ describe('ContestsService.submissionOptions (AD-9 staff view of a creator)', () 
     rows(b);
     expect((await b.service.submissionOptions('cr1')).works).toHaveLength(2);
     expect(b.ageGate.assertMayView18Plus).not.toHaveBeenCalled();
+  });
+  it('CS-11: a caller may narrow the works (the editor space leaves out the opted-out ones); the creator\'s own pick is not narrowed', async () => {
+    const b = build();
+    rows(b);
+    await b.service.submissionOptions('cr1', { accountId: 'ed1', identityDegraded: false }, { NOT: { rightsOptOuts: { has: 'espace_editeurs' } } });
+    expect(b.prisma.work.findMany.mock.calls[0][0].where).toMatchObject({ NOT: { rightsOptOuts: { has: 'espace_editeurs' } }, creators: { some: { accountId: 'cr1', retiredAt: null } } });
+    await b.service.submissionOptions('cr1');
+    expect(b.prisma.work.findMany.mock.calls[1][0].where).not.toHaveProperty('NOT');
   });
 });

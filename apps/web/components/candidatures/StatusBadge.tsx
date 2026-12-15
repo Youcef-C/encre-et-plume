@@ -35,6 +35,8 @@ const MAP: Record<ApplicationStatus | ContractStatus, { mark: ReactNode; label: 
     label: CONTRACT_STATUS_LABEL.declined,
     style: { color: 'var(--muted)', border: '1px solid var(--muted2)' },
   },
+  // CS-11: closed by the platform (its addressee's account was erased): muted like a decline, no mark (nobody refused).
+  void: { mark: null, label: CONTRACT_STATUS_LABEL.void, style: { color: 'var(--muted)', border: '1px dashed var(--muted2)' } },
 };
 
 export default function StatusBadge({ status }: { status: ApplicationStatus | ContractStatus }) {

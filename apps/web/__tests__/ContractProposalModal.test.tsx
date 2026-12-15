@@ -3,7 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { CreateContractResponse } from '@encre-et-plume/shared';
 
-vi.mock('../lib/api', async (importOriginal) => ({ ...(await importOriginal<typeof import('../lib/api')>()), proposeContract: vi.fn() }));
+vi.mock('../lib/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../lib/api')>()),
+  proposeContract: vi.fn(),
+  getTalentWorks: vi.fn().mockResolvedValue({ items: [] }),
+}));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode; [k: string]: unknown }) => (
     <a href={href} {...rest}>{children}</a>
@@ -101,5 +105,22 @@ describe('ContractProposalModal (PE-4)', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     await user.click(screen.getByRole('button', { name: 'Annuler' }));
     expect(onClose).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('ContractProposalModal, the bound title (CS-11)', () => {
+  it("ties the proposal to one of the talent's public works, whose whole group will sign", async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getTalentWorks).mockResolvedValue({ items: [{ id: 'w1', title: 'Les Marées', image: null }] });
+    vi.mocked(api.proposeContract).mockResolvedValue(sent());
+    open();
+    expect(api.getTalentWorks).toHaveBeenCalledWith('t1');
+    await user.click(await screen.findByRole('combobox', { name: 'Œuvre concernée' }));
+    await user.click(screen.getByRole('option', { name: 'Les Marées' }));
+    expect(screen.getByText("Si l'œuvre est partagée, chaque membre de son groupe signe aussi.")).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Objet du contrat'), 'Les Marées, tomes 1 à 3');
+    await user.type(screen.getByLabelText("Droits d'auteur (%)"), '8');
+    await user.click(screen.getByRole('button', { name: 'Envoyer la proposition' }));
+    expect(api.proposeContract).toHaveBeenCalledWith(expect.objectContaining({ talentId: 't1', workId: 'w1' }));
   });
 });

@@ -11,6 +11,7 @@ import {
 } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { publicContentSql } from '../moderation/visibility';
+import { rightsAllowSql } from '../projects/rights';
 
 /**
  * PE-5. Reads the F-23 rollup (`DailyStat metric='reads', dim=<workId>`, finished UTC days only), no second
@@ -36,7 +37,7 @@ export class TrendsService {
         GROUP BY ds."dim"
       ) s
       JOIN "Work" k ON k."id"::text = s."dim"
-      WHERE ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}
+      WHERE ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}
         AND EXISTS (SELECT 1 FROM "WorkCreator" wc JOIN "Account" a ON a."id" = wc."accountId"
                     WHERE wc."workId" = k."id" AND wc."retiredAt" IS NULL AND a."deletedAt" IS NULL)`;
   }

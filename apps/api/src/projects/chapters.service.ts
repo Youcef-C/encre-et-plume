@@ -34,7 +34,7 @@ import { MediaService } from '../media/media.service';
 import { GROUP_GATE_CREATORS, assertCanWrite, canManageProject, hasGroupPermission } from './members.service';
 import { QueueService } from '../queue/queue.service';
 import { CHAPTER_RELEASE_JOB, scheduleNextRelease, syncNextRelease, type ChapterReleaseJob } from './chapter-release';
-import { commitChapterPublish } from './chapter-publish';
+import { RIGHTS_PENDING_MESSAGE, commitChapterPublish } from './chapter-publish';
 
 /** A board card at the last `PAGE_STAGES` step counts as done for the derived progress. */
 const TERMINAL_STAGE = PAGE_STAGES[PAGE_STAGES.length - 1];
@@ -378,7 +378,10 @@ export class ChaptersService {
 
     const result = await commitChapterPublish(this.prisma, chapter, body, publishAt, now, live, body.cadence);
     if ('blockers' in result) {
-      throw new ConflictException({ statusCode: 409, message: 'Ce chapitre ne peut pas encore être publié.', blockers: result.blockers });
+      const message = result.blockers.includes('droits')
+        ? RIGHTS_PENDING_MESSAGE
+        : 'Ce chapitre ne peut pas encore être publié.';
+      throw new ConflictException({ statusCode: 409, message, blockers: result.blockers });
     }
     if (live) await syncWorkChapterCount(this.prisma, chapter.workId);
     await syncNextRelease(this.prisma, chapter.workId);

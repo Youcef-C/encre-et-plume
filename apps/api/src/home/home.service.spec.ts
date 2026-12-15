@@ -1,3 +1,4 @@
+import { rightsAllowWhere } from '../projects/rights';
 import { HomeService } from './home.service';
 import { RELEASABLE_WORK, ReleasesService } from '../releases/releases.service';
 import { WORK_META_INCLUDE } from '../works/work-meta';
@@ -44,6 +45,17 @@ describe('HomeService', () => {
     service = new HomeService(prisma as unknown as PrismaService, redis as unknown as RedisService, new ReleasesService(prisma as unknown as PrismaService));
   });
 
+  describe('CS-11: promotion is a clause the group grants', () => {
+    it('a work whose group withdrew « Extraits pour la promotion » is never featured, nor in the week trending strip or the home « Classement » slot', async () => {
+      prisma.work.findMany.mockResolvedValue([]);
+      await service.getFeatured();
+      await service.getTrendingThisWeek();
+      await service.getRankingAllTime();
+      expect(prisma.work.findMany).toHaveBeenCalledTimes(3);
+      for (const [args] of prisma.work.findMany.mock.calls) expect(args.where).toMatchObject({ NOT: { rightsOptOuts: { has: 'promotion' } } });
+    });
+  });
+
   describe('getFeatured', () => {
     it('orders by featuredRank ascending and maps to FeaturedWork', async () => {
       prisma.work.findMany.mockResolvedValue([WORK({ id: 'w1', featuredRank: 0 }), WORK({ id: 'w2', featuredRank: 1, slug: 'lames-de-brume', title: 'Lames de Brume' })]);
@@ -51,7 +63,7 @@ describe('HomeService', () => {
       const result = await service.getFeatured();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT },
+        where: { featuredRank: { not: null }, ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: { featuredRank: 'asc' },
         include: WORK_META_INCLUDE,
       });
@@ -78,7 +90,7 @@ describe('HomeService', () => {
       const result = await service.getTrendingThisWeek();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { ...PUBLIC_CONTENT },
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
         take: 4,
       });
@@ -112,7 +124,7 @@ describe('HomeService', () => {
       const result = await service.getRankingAllTime();
 
       expect(prisma.work.findMany).toHaveBeenCalledWith({
-        where: { ...PUBLIC_CONTENT },
+        where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') },
         orderBy: [{ likeCount: 'desc' }, { id: 'asc' }],
         take: 8,
         include: WORK_META_INCLUDE,

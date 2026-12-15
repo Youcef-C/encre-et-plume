@@ -14,6 +14,8 @@ import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
 import { createPayout, enqueuePayout } from '../../payments/payouts';
 import { EmailService } from '../../email/email.service';
+import { voidContractsOfErasedTalent, voidNotice } from '../../editeur/contract-void';
+import { syncRightsOptOuts } from '../../projects/rights';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -136,9 +138,12 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ PayoutMethod (MR-6, accountId) — DELETED (bank details) (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
+    // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
+    //   record the rest of the group and a publisher contract rely on; tied to the tombstone, names served anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
     // ✓ RGPD follow-up 2026-12-14: the models that landed after F-14 — decision table at step 8 below.
 
+    let voided: { id: string; editorId: string; title: string | null }[] = [];
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
 
@@ -301,7 +306,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       //   recorded version. Under the same locks as the decision above.
       const retiring = await p.workCreator.findMany({
         where: { accountId, retiredAt: null, workId: { notIn: orphaned.map((w) => w.workId) } },
-        select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true, work: { select: { project: { select: { id: true } } } } },
+        select: { id: true, workId: true, groupRole: true, permissions: true, sharePct: true },
       });
       for (const row of retiring) await retireErasedMember(p, accountId, row);
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
@@ -357,6 +362,11 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       await p.applicationAsset.deleteMany({ where: { application: { applicantId: accountId } } });
       await p.application.updateMany({ where: { applicantId: accountId }, data: { sampleUrl: '', message: '' } });
 
+      // 8b. CS-11: the open contract proposals addressed to this person that nobody can sign any more (at most one
+      //   other rights-holder of the bound title left, or no title) are closed as VOID here, at the source, recorded
+      //   as the platform's act (no actor, reason account_erased). Nobody has to try signing first.
+      voided = await voidContractsOfErasedTalent(tx, accountId, new Date());
+
       // 9. Tombstone Account — do NOT hard-delete (keeps ConsentRecord FK valid)
       //    email + profileSlug use per-id placeholders → freed for re-signup (RGPD-consistent)
       await p.account.update({
@@ -378,6 +388,21 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
     // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
     await this.afterCommit(accountId);
+
+    // CS-11: each editor whose proposal was closed is told, after commit, best-effort: a queue outage never fails the
+    // erasure, and the log names the contract id only (no personal data).
+    for (const c of voided) {
+      try {
+        await this.queues.enqueue(
+          'notifications-fanout',
+          'contract-void',
+          { recipientId: c.editorId, type: 'contract_reply', refId: c.id, message: voidNotice(c.title) },
+          { idempotencyKey: `contract-void-${c.id}` },
+        );
+      } catch {
+        this.logger.warn(`contract ${c.id} void notice not queued`);
+      }
+    }
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
@@ -455,12 +480,13 @@ type Tx = Parameters<Parameters<PrismaService['$transaction']>[0]>[0];
  * F-14 × CS-10 (ruling, MR-6): the erased member leaves a work that keeps live members. Its credit is retired
  * like a CS-10 departure (rights and share zeroed, role and order kept); its percentage goes to the remaining
  * live members pro rata (redistributeShare), versioned before and after (reason 'account_erased'); the group
- * history gets its 'left' and each 'share_changed', in its name (the tombstone).
+ * history gets its 'left' and each 'share_changed', in its name (the tombstone). Lock order: Work → WorkCreator
+ * (taken by the caller), nothing after it but rows this transaction already holds or creates.
  */
 async function retireErasedMember(
   tx: Tx,
   accountId: string,
-  row: { id: string; workId: string; groupRole: string; permissions: string[]; sharePct: number; work: { project: { id: string } | null } },
+  row: { id: string; workId: string; groupRole: string; permissions: string[]; sharePct: number },
 ): Promise<void> {
   await snapshotSplit(tx, 'project', row.workId); // the split in force until now
   const others = await tx.workCreator.findMany({
@@ -473,11 +499,17 @@ async function retireErasedMember(
   const moved = others.map((o, i) => ({ ...o, to: next[i].pct })).filter((o) => o.to !== o.sharePct);
   for (const o of moved) await tx.workCreator.update({ where: { id: o.id }, data: { sharePct: o.to } });
   await snapshotSplit(tx, 'project', row.workId, 'account_erased');
-  const at = { projectId: row.work.project?.id ?? null, workId: row.workId, actorId: accountId };
+  // Keyed by the work only (the history's durable key, read by work): a projectId FK would take a KEY SHARE lock
+  // on the Project row while this holds Work FOR UPDATE, the reverse of the CS-11 / publish order (Project, then
+  // Work). Work alone is already ours.
+  const at = { workId: row.workId, actorId: accountId };
   await tx.groupEvent.createMany({
     data: [
       { ...at, subjectId: accountId, kind: 'left', before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct }, after: { reason: 'account_erased' } },
       ...moved.map((o) => ({ ...at, subjectId: o.accountId, kind: 'share_changed', before: { sharePct: o.sharePct }, after: { sharePct: o.to, reason: 'account_erased' } })),
     ],
   });
+  // CS-11, as on any departure (members.service revoke): it can complete the rights agreement; keep the withdrawn
+  // clauses and held releases in step. Work is already locked here (FOR UPDATE), so its NO KEY UPDATE adds no wait.
+  await syncRightsOptOuts(tx, row.workId);
 }

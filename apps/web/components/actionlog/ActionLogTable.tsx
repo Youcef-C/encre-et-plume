@@ -14,6 +14,8 @@ import {
   CONTRACT_STATUS_LABEL,
   EDITOR_VERIFICATION_STATUS_LABEL,
   SANCTION_LEVEL_LABEL,
+  SUPPORT_STATUS_LABELS,
+  OVERSIGHT_MOTIVE_LABEL,
   type ActionLogPage,
   type ActionLogQuery,
   type ActionType,
@@ -50,6 +52,17 @@ export function actionDetail(i: UserActionLogItem): string | null {
       return label(EDITOR_VERIFICATION_STATUS_LABEL, m['status']);
     case 'contract_status':
       return label(CONTRACT_STATUS_LABEL, m['status']);
+    case 'support_ticket_action':
+      return m['kind'] === 'status'
+        ? `Statut : ${label(SUPPORT_STATUS_LABELS, m['from']) ?? ''} → ${label(SUPPORT_STATUS_LABELS, m['to']) ?? ''}`
+        : label(ACTION_DETAIL_LABEL.support_ticket_action ?? {}, m['kind']);
+    case 'message_oversight_view': {
+      const motive = label(OVERSIGHT_MOTIVE_LABEL, m['motive']);
+      return [label(ACTION_DETAIL_LABEL.message_oversight_view ?? {}, i.targetType === 'account' ? 'list' : m['type']), motive && `motif : ${motive}`].filter(Boolean).join(', ') || null;
+    }
+    case 'rights_agreement_updated':
+    case 'rights_consented':
+      return typeof m['version'] === 'number' ? `Version ${m['version']}` : null; // CS-11
     default:
       return null;
   }

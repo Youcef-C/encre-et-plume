@@ -111,6 +111,16 @@ describe('WorkHero (DR-3 FE-2)', () => {
     expect(document.querySelector('.ep-oeuvre-cover-credits')).toBeNull();
   });
 
+  it('CS-11: a former co-author stays credited, marked « a aussi contribué »', () => {
+    const team = [
+      { id: 'c1', name: 'Théo Lambert', slug: 'theo', role: 'scenariste', city: null, avatar: null },
+      { id: 'c2', name: 'Maya Chen', slug: 'maya', role: 'dessinateur', city: null, avatar: null, former: true },
+    ];
+    render(<WorkHero work={{ ...work, team }} account={null} />);
+    expect(screen.getByRole('link', { name: /Maya Chen/ })).toHaveTextContent('Maya Chen dessin (a aussi contribué)');
+    expect(screen.getByRole('link', { name: /Théo Lambert/ })).not.toHaveTextContent('a aussi contribué');
+  });
+
   it('F-22: the genre badge is a link to the Découvrir genre facet', () => {
     render(<WorkHero work={work} account={null} />);
     const link = screen.getByRole('link', { name: 'Filtrer par Seinen' });

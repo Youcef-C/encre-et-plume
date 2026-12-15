@@ -50,6 +50,7 @@ import { InvitationsService } from '../invitations/invitations.service';
 import { CallsService } from '../calls/calls.service';
 import type { ParsedMyProjectsQuery } from './parse-my-projects-query';
 import { workspaceManuscripts } from './manuscript';
+import { rightsStatus } from './rights';
 
 const GENRE_IDS = new Set(GENRES.map((g) => g.id));
 const DEFAULT_GENRE = 'Art'; // Work.genre is required; mirrors the collections default when no genre picked
@@ -691,6 +692,8 @@ export class ProjectsService {
     const allReviews = work.reviews.map(mapWorkspaceReview);
     // Studio 6A/6B — a novel's chapters carry their own stage / la main / signes (2 queries, novels only).
     const { novel, byChapter } = await workspaceManuscripts(this.prisma, project, work);
+    // CS-11 « Avant de publier »: the members still to accept the rights in force (the server gate re-checks).
+    const rightsPending = isMember ? (await rightsStatus(this.prisma, work.id)).pending.length : 0;
     return {
       id: project.id,
       slug: project.slug ?? slug,
@@ -705,6 +708,7 @@ export class ProjectsService {
       cover: work.coverImage ?? null,
       members,
       credits: work.creators.map(toMember),
+      rightsPending,
       // CS-7 R2-7/R2-8b: the chip row draws the same progress the Chapitres tab reports, so derive it
       // here from the pages ALREADY loaded above (no extra query, no N+1).
       chapters: work.chapters.map((c) => ({

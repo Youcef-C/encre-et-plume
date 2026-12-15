@@ -28,6 +28,7 @@ function makePrisma() {
     supportTicketEvent: tokenModel(), // AD-14 pending replies
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
     article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
+    chapter: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }) }, // CS-11 held releases
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   return prisma;
@@ -52,6 +53,19 @@ describe('MaintenanceProcessor (F-25)', () => {
     jest.spyOn(processor['logger'], 'error').mockImplementation(() => undefined);
   });
 
+  it('CS-11 · the */10 sweep re-checks the releases held for rights consents (paged, held ones only)', async () => {
+    await processor.process({}, { name: 'contest-results-sweep' } as Job);
+    expect(prisma.chapter.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { status: 'scheduled', rightsHeldAt: { not: null } }, take: 200 }));
+  });
+
+  it('CS-11 · the held-release re-check resumes from the cursor kept in Redis, and clears it at the end', async () => {
+    const redis = { get: jest.fn().mockResolvedValue('ch-9'), set: jest.fn().mockResolvedValue(undefined), del: jest.fn().mockResolvedValue(undefined) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, { followerIds: jest.fn() } as never, { blockedPairIds: jest.fn() } as never, redis as never);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ id: { gt: 'ch-9' } });
+    expect(redis.del).toHaveBeenCalledWith('cs11:unhold-cursor');
+  });
+
   it('targets the maintenance queue', () => {
     expect(processor.queue).toBe('maintenance');
   });
@@ -64,7 +78,11 @@ describe('MaintenanceProcessor (F-25)', () => {
       findFirst: jest.fn().mockResolvedValue(null),
     };
     prisma.project = { findFirst: jest.fn().mockResolvedValue({ id: 'p-1' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) };
+    prisma.$queryRaw = jest.fn().mockResolvedValue([{ id: 'p-1' }]); // CS-11: the Project / Work locks of the release transaction
     prisma.work = { update: jest.fn().mockResolvedValue({}) };
+    prisma.workCreator = { findMany: jest.fn().mockResolvedValue([]) }; // CS-11 rights: solo, never held
+    prisma.rightsAgreement = { findMany: jest.fn().mockResolvedValue([]) };
+    prisma.rightsConsent = { findMany: jest.fn().mockResolvedValue([]) };
     await processor.process({ chapterId: 'ch-1', publishAt: new Date().toISOString(), notifyFollowers: false }, { name: 'chapter-release' } as Job);
     expect(prisma.chapter.updateMany).toHaveBeenCalled();
     expect(prisma.emailVerificationToken.findMany).not.toHaveBeenCalled();
@@ -246,6 +264,18 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.event.findMany.mock.calls.length).toBe(SWEEP_RUN_CAP / SWEEP_PAGE);
   });
   // ── AD-10 · action log: ip and browser kept 12 months (GDPR 5(1)(e)), the row itself kept ──
+
+  it('AD-11 · deletes the staff message-oversight reads past their retention, those rows only (the rest of the log stays)', async () => {
+    prisma.userActionLog.findMany.mockImplementation(async ({ where }: { where: { action?: string } }) => (where.action === 'message_oversight_view' && !prisma.userActionLog.deleteMany.mock.calls.length ? rows(2) : []));
+    prisma.userActionLog.deleteMany.mockResolvedValue({ count: 2 });
+    await processor.process({}, {} as Job);
+    const call = prisma.userActionLog.findMany.mock.calls.map((c: [{ where: { action?: string; createdAt: { lt: Date } } }]) => c[0]).find((a: { where: { action?: string } }) => a.where.action === 'message_oversight_view');
+    const age = Date.now() - call.where.createdAt.lt.getTime();
+    expect(age).toBeGreaterThanOrEqual(365 * DAY - 2 * DAY); // MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS = 12
+    expect(age).toBeLessThanOrEqual(366 * DAY + 5000);
+    expect(prisma.userActionLog.deleteMany).toHaveBeenCalledTimes(1);
+    expect(prisma.userActionLog.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ['id-0', 'id-1'] }, action: 'message_oversight_view' } });
+  });
 
   it('AD-10 · nulls the ip and user agent of action-log rows older than 12 months, never deletes the rows', async () => {
     prisma.userActionLog.findMany.mockResolvedValueOnce(rows(2));

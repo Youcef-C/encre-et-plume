@@ -207,6 +207,9 @@ export default function UsersAdmin() {
                     <Link href={`/admin/journal/${u.id}`} className="ep-btn-secondary" aria-label={`Journal d'activité de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
                       Journal
                     </Link>
+                    <Link href={`/admin/messages/personne/${u.id}`} className="ep-btn-secondary" aria-label={`Conversations de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+                      Messages
+                    </Link>
                     {u.status === 'banned' ? (
                       <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
                         Débannir

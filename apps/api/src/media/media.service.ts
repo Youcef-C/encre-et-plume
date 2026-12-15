@@ -77,7 +77,7 @@ function maxBytesForKind(kind: MediaKind): number {
   return kind === 'asset' ? MAX_ASSET_BYTES : MAX_UPLOAD_BYTES;
 }
 
-const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
+export const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 
 // MC-4X §7: content-verify document bytes (the trust boundary — client headers are not trusted).
 // PDF: must start with the "%PDF-" magic. Plain text: must NOT be disguised markup (HTML/SVG/XML/JS)

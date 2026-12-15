@@ -42,7 +42,12 @@ export function CreditsRow({ team, account = null }: { team: WorkCreatorDto[]; a
         <span key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Link href={`/${m.slug}`} style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'inherit', textDecoration: 'none' }}>
             <span aria-hidden="true" style={dotAvatar(26, m.avatar)} />
-            {m.name} <span style={{ color: 'var(--bar-muted)' }}>{CREDIT_ROLE[m.role] ?? m.role}</span>
+            {m.name}{' '}
+            <span style={{ color: 'var(--bar-muted)' }}>
+              {CREDIT_ROLE[m.role] ?? m.role}
+              {/* CS-11: a former co-author keeps the credit (droit de paternité), told apart, never removed. */}
+              {m.former && ' (a aussi contribué)'}
+            </span>
           </Link>
           <FollowButton creatorId={m.id} name={m.name} account={account} compact />
         </span>

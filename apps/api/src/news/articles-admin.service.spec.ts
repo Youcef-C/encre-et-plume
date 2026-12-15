@@ -6,11 +6,12 @@ const staff: ArticleActor = { id: 's1', role: 'maintainer' };
 const admin: ArticleActor = { id: 'a1', role: 'admin' };
 const editor: ArticleActor = { id: 'e1', role: 'editor' };
 const editorAuthor = { id: 'e1', displayName: 'Maison Kodama', role: 'editor' };
+const byEditor = { authorId: 'e1', author: editorAuthor, authorKind: 'editor' };
 const future = () => new Date(Date.now() + 86_400_000).toISOString();
 
 const art = (over: Record<string, unknown> = {}) => ({
   id: 'ar1', title: 'Titre', category: 'concours', body: 'Texte', excerpt: 'Texte', coverImage: null, readMinutes: 1, status: 'draft', authorId: 's1',
-  scheduledAt: null, publishedAt: null, rejectionReason: null, updatedAt: new Date(), author: { id: 's1', displayName: 'Rédaction', role: 'maintainer' }, contest: null, ...over,
+  scheduledAt: null, publishedAt: null, rejectionReason: null, updatedAt: new Date(), author: { id: 's1', displayName: 'Rédaction', role: 'maintainer' }, authorKind: 'staff', contest: null, ...over,
 });
 
 function build(current: unknown = art()) {
@@ -22,7 +23,7 @@ function build(current: unknown = art()) {
       findFirst: jest.fn().mockResolvedValue(current), findUniqueOrThrow: jest.fn().mockResolvedValue(current), findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockResolvedValue(art({ id: 'new1' })), updateMany: jest.fn().mockResolvedValue({ count: 1 }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
-    articleEvent: { create: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
+    articleEvent: { create: jest.fn().mockResolvedValue({ id: 'ev9' }), findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (fn: (t: unknown) => unknown) => fn(tx)),
   };
   Object.assign(tx, prisma);
@@ -83,7 +84,7 @@ describe('ArticlesAdminService', () => {
     expect(prisma.article.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'ar1', status: 'draft' }, data: { status: 'published', scheduledAt: null } });
     expect(events(prisma)).toEqual(['publish']);
 
-    const p = build(art({ status: 'pending_review', authorId: 'e1', author: editorAuthor }));
+    const p = build(art({ status: 'pending_review', ...byEditor }));
     await expect(p.svc.publish(staff, 'ar1')).rejects.toBeInstanceOf(ForbiddenException);
     await p.svc.publish(admin, 'ar1');
     expect(p.prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'published', reviewedById: 'a1' });
@@ -115,7 +116,7 @@ describe('ArticlesAdminService', () => {
     prisma.article.updateMany.mockResolvedValue({ count: 0 });
     await expect(svc.unpublish(staff, 'ar1')).rejects.toBeInstanceOf(ConflictException);
 
-    const r = build(art({ status: 'pending_review', authorId: 'e1', author: editorAuthor }));
+    const r = build(art({ status: 'pending_review', ...byEditor }));
     await expect(r.svc.reject(admin, 'ar1', '  ')).rejects.toBeInstanceOf(BadRequestException);
     await r.svc.reject(admin, 'ar1', 'Hors sujet');
     expect(r.prisma.article.updateMany.mock.calls[0][0].data).toEqual({ status: 'draft', reviewedById: 'a1', rejectionReason: 'Hors sujet' });
@@ -153,7 +154,7 @@ describe('ArticlesAdminService', () => {
 
 describe('editor approval cannot be bypassed (AD-8)', () => {
   it("a rejected editor draft cannot be published or scheduled by a maintainer; an admin's publish is the recorded approval and tells the editor", async () => {
-    const rejected = art({ status: 'draft', authorId: 'e1', author: editorAuthor, rejectionReason: 'Hors sujet' });
+    const rejected = art({ status: 'draft', ...byEditor, rejectionReason: 'Hors sujet' });
     const m = build(rejected);
     await expect(m.svc.publish(staff, 'ar1')).rejects.toBeInstanceOf(ForbiddenException);
     await expect(m.svc.publish(staff, 'ar1', future())).rejects.toBeInstanceOf(ForbiddenException);
@@ -166,12 +167,31 @@ describe('editor approval cannot be bypassed (AD-8)', () => {
     expect(ad.queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'article-review', expect.objectContaining({ recipientId: 'e1', type: 'article_review', refId: 'ar1' }), expect.anything());
   });
 
+  it("who wrote it is fixed at creation: an editor article stays one after the account's role changes, and vice versa", async () => {
+    const { svc, prisma } = build();
+    await svc.create(editor, { ...dto, contestId: 'c1' });
+    await svc.create(staff, dto);
+    expect(prisma.article.create.mock.calls.map((c: any) => c[0].data.authorKind)).toEqual(['editor', 'staff']);
+    const demoted = art({ ...byEditor, status: 'pending_review', author: { ...editorAuthor, role: 'utilisateur' } });
+    await expect(build(demoted).svc.publish(staff, 'ar1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(build(art({ status: 'draft', author: { ...editorAuthor, role: 'editor' } })).svc.publish(staff, 'ar1')).resolves.toBeDefined();
+  });
+
+  it('the review notification is keyed on the article and the event, so a retry never sends twice and two decisions never collide', async () => {
+    const { svc, queue } = build(art({ status: 'pending_review', ...byEditor }));
+    await svc.publish(admin, 'ar1');
+    expect(queue.enqueue.mock.calls[0][3]).toEqual({ idempotencyKey: 'article-review-ar1-ev9' });
+    const r = build(art({ status: 'pending_review', ...byEditor }));
+    await r.svc.reject(admin, 'ar1', 'Hors sujet');
+    expect(r.queue.enqueue.mock.calls[0][3]).toEqual({ idempotencyKey: 'article-review-ar1-ev9' });
+  });
+
   it('an unpublished editor article is republished by an admin only', async () => {
-    await expect(build(art({ status: 'unpublished', authorId: 'e1', author: editorAuthor })).svc.publish(staff, 'ar1')).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(build(art({ status: 'unpublished', ...byEditor })).svc.publish(staff, 'ar1')).rejects.toBeInstanceOf(ForbiddenException);
   });
 
   it('reject notifies the editor with the reason', async () => {
-    const { svc, queue } = build(art({ status: 'pending_review', authorId: 'e1', author: editorAuthor }));
+    const { svc, queue } = build(art({ status: 'pending_review', ...byEditor }));
     await svc.reject(admin, 'ar1', 'Hors sujet');
     const payload = queue.enqueue.mock.calls[0][2];
     expect(payload).toMatchObject({ recipientId: 'e1', type: 'article_review' });
@@ -179,17 +199,18 @@ describe('editor approval cannot be bypassed (AD-8)', () => {
   });
 
   it('an editor edit of a rejected draft drops any schedule', async () => {
-    const { svc, prisma } = build(art({ authorId: 'e1', author: editorAuthor, status: 'draft' }));
+    const { svc, prisma } = build(art({ ...byEditor, status: 'draft' }));
     await svc.update(editor, 'ar1', { title: 'Mieux' });
     expect(prisma.article.updateMany.mock.calls[0][0].data).toMatchObject({ scheduledAt: null });
   });
 
   it('the sweep re-checks: an editor article without an approve event is not published, its schedule is dropped', async () => {
     const { prisma } = build();
-    prisma.article.findMany.mockResolvedValue([{ id: 'ar1', title: 'T', scheduledAt: new Date(), author: { role: 'editor' } }]);
+    prisma.article.findMany.mockResolvedValue([{ id: 'ar1', title: 'T', scheduledAt: new Date(), authorKind: 'editor' }]);
     prisma.articleEvent.findFirst = jest.fn().mockResolvedValue(null);
     expect(await publishDueArticles(prisma as unknown as PrismaService)).toBe(0);
     expect(prisma.article.updateMany.mock.calls[0][0].data).toEqual({ scheduledAt: null });
+    expect(prisma.articleEvent.create.mock.calls[0][0].data).toMatchObject({ articleId: 'ar1', actorId: null, action: 'unschedule', detail: { reason: 'not_approved' } });
     prisma.article.updateMany.mockClear();
     prisma.articleEvent.findFirst = jest.fn().mockResolvedValue({ id: 'ev' });
     expect(await publishDueArticles(prisma as unknown as PrismaService)).toBe(1);
@@ -228,7 +249,7 @@ describe('publishDueArticles', () => {
   it('publishes due drafts at their date, once, audited by the scheduler', async () => {
     const { prisma } = build();
     const at = new Date(Date.now() - 60_000);
-    prisma.article.findMany.mockResolvedValue([{ id: 'ar1', title: 'T', scheduledAt: at, author: { role: 'maintainer' } }]);
+    prisma.article.findMany.mockResolvedValue([{ id: 'ar1', title: 'T', scheduledAt: at, authorKind: 'staff' }]);
     expect(await publishDueArticles(prisma as unknown as PrismaService)).toBe(1);
     expect(prisma.article.findMany.mock.calls[0][0].where).toMatchObject({ status: 'draft', scheduledAt: { lte: expect.any(Date) } });
     expect(prisma.article.updateMany.mock.calls[0][0].data).toEqual({ status: 'published', publishedAt: at, scheduledAt: null });

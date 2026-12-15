@@ -287,3 +287,76 @@ export const MESSAGES_PAGE_MAX = 100;
 /** MC-15 R2-B: the likers list is paginated like every other list. */
 export const MESSAGE_LIKES_PAGE_SIZE = 30;
 export const MESSAGE_LIKES_PAGE_MAX = 100;
+
+// ── AD-11 « Surveillance des messages » (admin + maintainer, read-only) ──────────────────────
+// The deliberate, role-gated exception to MC-9's participants-only read. Reached from a person (the AD-6 user
+// row, a profile report, the console's name search) or for the public salon; never a browse-all list of
+// private conversations. Every read is written to the AD-10 action log (no message content there).
+export const CONVERSATION_TYPES = ['dm', 'group', 'salon'] as const satisfies readonly ConversationType[];
+export const OVERSIGHT_TYPE_LABEL: Record<ConversationType, string> = { dm: 'Privé', group: 'Groupe', salon: 'Comptoir' };
+export const OVERSIGHT_CONVERSATIONS_PAGE_SIZE = 20;
+export const OVERSIGHT_MESSAGES_PAGE_SIZE = 50;
+
+/**
+ * Why a member of staff reads (RGPD art. 5.2, accountability): required on every logged read, recorded with it.
+ * Entering from a report (AD-2) carries its id, with the « signalement » motive.
+ */
+export const OVERSIGHT_MOTIVES = ['signalement', 'securite', 'obligation_legale'] as const;
+export type OversightMotive = (typeof OVERSIGHT_MOTIVES)[number];
+export const OVERSIGHT_MOTIVE_LABEL: Record<OversightMotive, string> = {
+  signalement: 'Signalement',
+  securite: 'Sécurité des personnes',
+  obligation_legale: 'Obligation légale',
+};
+export interface OversightPurpose {
+  motive: OversightMotive;
+  reportId?: string;
+}
+
+export interface OversightConversationItem {
+  id: string;
+  type: ConversationType;
+  /** The group's own name, or the salon's (« Le Comptoir »); null for a DM and an unnamed group. */
+  name: string | null;
+  /** Every member of a DM or group; empty for the salon (its membership is public and unbounded). */
+  participants: { id: string; displayName: string }[];
+  participantCount: number;
+  /** CS-8: the project a project chat belongs to. */
+  project: { id: string; title: string } | null;
+  lastMessageAt: string;
+  messageCount: number;
+}
+
+/** GET /admin/conversations?participantId=&type=&page=&limit=&motive=&reportId= (participantId + motive required unless type=salon). */
+export interface OversightConversationsResponse {
+  items: OversightConversationItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+  /** Whose conversations these are (null for the salon listing). */
+  person: { id: string; displayName: string } | null;
+}
+
+export interface OversightMessageItem {
+  id: string;
+  senderId: string;
+  senderName: string;
+  body: string;
+  /** A short-lived signed URL per attachment (null when its file is gone). */
+  attachments: (MessageAttachment & { url: string | null })[];
+  createdAt: string;
+  editedAt: string | null;
+  /** MC-15: the quote a reply carries. */
+  replyTo: MessageReplyRef | null;
+  /** PUB-5: the card of a shared work, illustration or chapter (null when it is no longer public). */
+  share: ShareCard | null;
+}
+
+/** GET /admin/conversations/:id/messages?page=&limit=&motive=&reportId= (motive required): page 1 is the most recent slice, each page in chronological order. */
+export interface OversightThreadResponse {
+  conversation: OversightConversationItem;
+  items: OversightMessageItem[];
+  page: number;
+  pageSize: number;
+  total: number;
+}

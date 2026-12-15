@@ -11,9 +11,12 @@ import { AccountErasureProcessor } from './account-erasure.processor';
 import { ANONYMIZED_DISPLAY_NAME } from '@encre-et-plume/shared';
 import { PERSONAL_MEDIA_KINDS } from '../../media/media.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
+import { syncRightsOptOuts } from '../../projects/rights';
 
 // The CS-16 delete + purge has its own spec (project-purge.spec.ts); here only the call and its order.
 jest.mock('../../projects/project-purge', () => ({ deleteSoleProjects: jest.fn().mockResolvedValue(0) }));
+// CS-11's rights sync has its own spec; here only that a retired credit triggers it.
+jest.mock('../../projects/rights', () => ({ syncRightsOptOuts: jest.fn().mockResolvedValue({ complete: false }) }));
 
 const ACCOUNT_ID = 'acc-1';
 
@@ -490,7 +493,34 @@ describe('AccountErasureProcessor', () => {
     expect(prisma._tx.donation.deleteMany).not.toHaveBeenCalled();
   });
 
+  it('CS-11: open proposals addressed to me that nobody can sign any more are closed as VOID, at the source, as the platform; editors told after commit, best-effort', async () => {
+    const tx = prisma._tx as any;
+    tx.contractProposal.findMany = jest.fn().mockResolvedValue([
+      { id: 'k1', editorId: 'ed-1', work: null }, // bound to no title: nobody else can sign
+      { id: 'k2', editorId: 'ed-1', work: { title: 'Les Marées', creators: [{ accountId: 'co-1' }] } }, // one other rights-holder
+      { id: 'k3', editorId: 'ed-2', work: { title: 'Onibi', creators: [{ accountId: 'a' }, { accountId: 'b' }] } }, // two: they sign between them
+    ]);
+    tx.contractProposal.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    tx.contractEvent.create = jest.fn().mockResolvedValue({});
+    queue.enqueue.mockRejectedValueOnce(new Error('redis down')); // a queue outage never fails the erasure
+    await run();
+    expect(tx.contractProposal.findMany.mock.calls[0][0].where).toEqual({ talentId: ACCOUNT_ID, status: { in: ['proposed', 'negotiation'] } });
+    expect(tx.contractProposal.updateMany.mock.calls.map((c: any[]) => c[0])).toEqual([
+      { where: { id: 'k1', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } },
+      { where: { id: 'k2', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } },
+    ]);
+    expect(tx.contractEvent.create.mock.calls.map((c: any[]) => c[0].data)).toEqual([
+      { contractId: 'k1', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) },
+      { contractId: 'k2', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) },
+    ]);
+    expect(queue.enqueue.mock.calls.map((c: any[]) => c[2])).toEqual([
+      { recipientId: 'ed-1', type: 'contract_reply', refId: 'k1', message: 'Proposition close : compte supprimé' },
+      { recipientId: 'ed-1', type: 'contract_reply', refId: 'k2', message: 'Proposition close : compte supprimé (« Les Marées »)' },
+    ]);
+  });
+
   it('money and credit records are never touched: earnings, splits, contracts, hearts', async () => {
+    // (No open proposal is addressed to this account here: an unsignable open one is closed as void, tested above.)
     await run();
     for (const m of ['earning', 'revenueSplit', 'contractProposal', 'contractEvent', 'commentHeart']) {
       expect(callsOn(m)).toHaveLength(0);
@@ -702,7 +732,7 @@ describe('AccountErasureProcessor', () => {
       prisma._txCalls.push({ model: 'workCreator', op: 'findMany', args });
       const w = args.where;
       if (w['work']) return Promise.resolve([]); // the « last live member » decision: none here
-      if (w['accountId'] === ACCOUNT_ID) return Promise.resolve([{ id: 'wc-me', workId: 'w-shared', groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30, work: { project: { id: 'p-1' } } }]);
+      if (w['accountId'] === ACCOUNT_ID) return Promise.resolve([{ id: 'wc-me', workId: 'w-shared', groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30 }]);
       if ((w['accountId'] as { not?: string } | undefined)?.not === ACCOUNT_ID) return Promise.resolve([{ id: 'wc-a', accountId: 'acc-a', sharePct: 50 }, { id: 'wc-b', accountId: 'acc-b', sharePct: 20 }]);
       return Promise.resolve([]); // the live split read by snapshotSplit (none totals 100 here: no version)
     });
@@ -714,11 +744,12 @@ describe('AccountErasureProcessor', () => {
     ]);
     expect(callsOn('groupEvent')[0].args).toEqual({
       data: [
-        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: ACCOUNT_ID, kind: 'left', before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30 }, after: { reason: 'account_erased' } },
-        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-a', kind: 'share_changed', before: { sharePct: 50 }, after: { sharePct: 71, reason: 'account_erased' } },
-        { projectId: 'p-1', workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-b', kind: 'share_changed', before: { sharePct: 20 }, after: { sharePct: 29, reason: 'account_erased' } },
+        { workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: ACCOUNT_ID, kind: 'left', before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 30 }, after: { reason: 'account_erased' } },
+        { workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-a', kind: 'share_changed', before: { sharePct: 50 }, after: { sharePct: 71, reason: 'account_erased' } },
+        { workId: 'w-shared', actorId: ACCOUNT_ID, subjectId: 'acc-b', kind: 'share_changed', before: { sharePct: 20 }, after: { sharePct: 29, reason: 'account_erased' } },
       ],
     });
+    expect(syncRightsOptOuts).toHaveBeenCalledWith(prisma._tx, 'w-shared'); // CS-11: a departure, as on a revoke
     const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
     expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
     // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.

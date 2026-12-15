@@ -4,10 +4,10 @@ import type { JobProcessor } from '../job-processor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PrivacyService } from '../../privacy/privacy.service';
 import { MediaService } from '../../media/media.service';
-import { EVENT_RETENTION_DAYS } from '@encre-et-plume/shared';
+import { EVENT_RETENTION_DAYS, MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS } from '@encre-et-plume/shared';
 import { SWEEP_PAGE, afterCursor, sweepPaged } from '../../maintenance/sweep';
 import { COMPACTION_IDLE_MS, compactDocument } from '../../projects/scenario-compaction';
-import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, releaseDueChapters, type ChapterReleaseJob } from '../../projects/chapter-release';
+import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, releaseDueChapters, unholdChapters, type ChapterReleaseJob } from '../../projects/chapter-release';
 import { FollowsService } from '../../follows/follows.service';
 import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
@@ -86,6 +86,18 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     return due.length;
   }
 
+  /**
+   * CS-11: re-check the releases held for rights consents, resuming where the previous run stopped (the cursor lives
+   * in Redis so any instance picks it up; without Redis every run starts over, still bounded).
+   */
+  private async unholdHeldReleases(): Promise<void> {
+    const key = 'cs11:unhold-cursor';
+    const after = this.redis ? await this.redis.get(key).catch(() => null) : null;
+    const { cursor } = await unholdChapters(this.prisma, after);
+    if (!this.redis) return;
+    await (cursor ? this.redis.set(key, cursor, 'EX', 24 * 3600) : this.redis.del(key)).catch(() => undefined);
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -105,11 +117,15 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       await this.reannounceContestResults();
       await this.reannounceContestClosures();
       await publishDueArticles(this.prisma); // AD-8: scheduled articles whose date has come
+      await this.unholdHeldReleases(); // CS-11: held releases whose agreement is now complete
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
     // if the nightly GC (concurrency 1) ever delays a release noticeably.
-    if (job?.name === CHAPTER_RELEASE_JOB) return releaseChapter(this.prisma, this.queueService, this.audience(), data as unknown as ChapterReleaseJob);
+    if (job?.name === CHAPTER_RELEASE_JOB) {
+      await releaseChapter(this.prisma, this.queueService, this.audience(), data as unknown as ChapterReleaseJob);
+      return;
+    }
 
     if (job?.name === CHAPTER_RELEASE_SWEEP_JOB) {
       await releaseDueChapters(this.prisma, this.queueService, this.audience());
@@ -125,6 +141,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
       { name: 'action-log-client', run: () => this.sweepActionLogClient() }, // AD-10 retention
+      { name: 'message-oversight-reads', run: () => this.purgeOversightReads() }, // AD-11 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
       { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
@@ -277,6 +294,23 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
         }),
       async (rows) =>
         (await this.prisma.userActionLog.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { ip: null, userAgent: null } })).count,
+    );
+  }
+
+  /**
+   * AD-11 retention: a staff read of someone's conversations (`message_oversight_view`) is deleted after
+   * MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS (the privacy policy's figure). Those rows only: the rest of the action
+   * log is the record of what people did and stays. The partial index on createdAt for this action (migration
+   * 20261216420000) keeps the nightly scan to these rows.
+   */
+  private async purgeOversightReads(): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - MESSAGE_OVERSIGHT_LOG_RETENTION_MONTHS);
+    const action = 'message_oversight_view';
+    return sweepPaged<{ id: string }>(
+      (cursor) =>
+        this.prisma.userActionLog.findMany({ where: { action, createdAt: { lt: cutoff }, ...afterCursor(cursor) }, take: SWEEP_PAGE, orderBy: { id: 'asc' }, select: { id: true } }),
+      async (rows) => (await this.prisma.userActionLog.deleteMany({ where: { id: { in: rows.map((r) => r.id) }, action } })).count,
     );
   }
 

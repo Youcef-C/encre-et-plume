@@ -2,7 +2,8 @@
 
 // Studio · Groupe › Rôles & droits — redesign 5D « Ce que chacun peut » (/projet/[slug]/groupe). The
 // Studio layout draws the bar + tab row (Groupe active); this renders below it: the rights matrix,
-// then the members × part table (« Modifier » → edit the split, « Enregistrer » saves it).
+// then the members × part table (« Modifier » → edit the split, « Enregistrer » saves it), then CS-11's
+// « Droits & licence » (own data and save: see DroitsLicence).
 //
 // The matrix shows the rights the SERVER enforces (CS-10), mapped onto the redesign's columns — see
 // RIGHTS below. Rows the redesign draws without a server gate (« Poser les bulles », « Publier un
@@ -17,6 +18,7 @@ import { getGroupMembers, updateRevenueSplit } from '../../lib/api';
 import ContextMenu, { MenuHead, MenuRow, type MenuPoint } from '../studio/ContextMenu';
 import { useStudioProject } from '../studio/StudioProject';
 import { MemberAvatar, roleLines } from '../studio/groupe-shared';
+import DroitsLicence from './DroitsLicence';
 import '../studio/groupe.css';
 
 type Cell = 'A' | 'C' | '-';
@@ -387,6 +389,8 @@ export default function GroupePermissionsClient() {
               projet rend sa part à la fondation.
             </div>
           </section>
+
+          <DroitsLicence slug={slug} />
         </div>
       </div>
 

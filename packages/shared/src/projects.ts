@@ -406,6 +406,8 @@ export interface ProjectWorkspaceResponse {
   novel?: boolean;
   /** « 18 520 signes sur 200 000 visés » — the manuscript's target (`Project.targetChars`), null = none. */
   targetChars?: number | null;
+  /** CS-11: current members who have not accepted the rights & licence in force (0 = publishing is not held). */
+  rightsPending?: number;
 }
 
 /** Studio 5C « Résumé » cap (N / 600 caractères). */

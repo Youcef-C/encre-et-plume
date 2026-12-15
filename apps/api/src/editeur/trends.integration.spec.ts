@@ -10,6 +10,7 @@ process.env['DATABASE_URL'] = (
 ).replace('localhost:5433', 'localhost:5436');
 
 import { TrendsService } from './trends.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 const prisma = new PrismaClient();
 const tag = randomUUID().slice(0, 8);
@@ -38,7 +39,7 @@ beforeAll(async () => {
     await prisma.$queryRaw`SELECT 1`;
     dbAvailable = true;
   } catch {
-    console.warn('trends.integration: database unreachable, skipping');
+    dbUnreachable('trends.integration');
     return;
   }
   const mk = (k: string, extra = {}) =>
@@ -56,6 +57,7 @@ beforeAll(async () => {
   await work('adult', `Adulte ${tag}`, BIG * 5, BIG, { audienceRating: '18+' });
   await work('revoked', `Révoqué ${tag}`, BIG * 5, BIG, { moderationStatus: 'hidden' });
   await work('orphan', `Orphelin ${tag}`, BIG * 5, BIG, {}, deletedId);
+  await work('opted-out', `Retiré ${tag}`, BIG * 5, BIG, { rightsOptOuts: ['espace_editeurs'] }); // CS-11: withdrawn from the editor space
 }, 30000);
 
 afterAll(async () => {
@@ -68,7 +70,7 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-it('ranks rising titles and genres by momentum over the window, and gates everything not public', async () => {
+it('ranks rising titles and genres by momentum over the window, and gates everything not public or withdrawn from the editor space', async () => {
   if (!dbAvailable) return;
   const r = await new TrendsService(prisma as never).trends(7);
   expect(r.window).toBe(7);

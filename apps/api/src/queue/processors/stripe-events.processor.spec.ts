@@ -127,6 +127,7 @@ function makeDb(payload: unknown) {
       findUnique: jest.fn().mockResolvedValue(DONATION),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    userActionLog: { create: jest.fn().mockResolvedValue({}) },
   };
   const prisma = {
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
@@ -546,6 +547,8 @@ describe('StripeEventsProcessor', () => {
         where: { id: 'sub-1' },
         data: expect.objectContaining({ tierId: 'tier-lecture', nextTierId: null, currentPeriodEnd: PAID_THROUGH }),
       });
+      // The downgrade was the supporter's action when scheduled (logged by the API then), not now.
+      expect(tx.userActionLog.create).not.toHaveBeenCalled();
     });
 
     it('…while a charge inside the paid period never lands it early (the row keeps its tier and its schedule)', async () => {
@@ -571,6 +574,15 @@ describe('StripeEventsProcessor', () => {
       await run(ok.prisma, 'evt_up');
       expect((ok.tx.supportTier as unknown as { findFirst: jest.Mock }).findFirst).toHaveBeenCalledWith({ where: { id: 'tier-4', scope: 'project', scopeId: 'work-1' }, select: { id: true } });
       expect(ok.tx.subscription.update.mock.calls[0][0].data.tierId).toBe('tier-4');
+      // AD-10: the upgrade the bank confirmed after the API answered is the supporter's change, logged once, in
+      // this event's transaction (it commits or rolls back with the money write).
+      expect(ok.tx.userActionLog.create.mock.calls).toEqual([[{ data: { actorId: 'acc-fan', action: 'subscription_change', targetType: 'work', targetId: 'work-1' } }]]);
+
+      // The API (or an earlier delivery) already moved the tier: nothing to log here.
+      const moved = makeDb(proration('tier-4'));
+      moved.tx.subscription.findUnique.mockResolvedValue({ ...SUB, status: 'active', tierId: 'tier-4', providerRef: 'sub_stripe_1', startedAt: new Date('2026-06-01'), currentPeriodEnd: PAID_THROUGH });
+      await run(moved.prisma, 'evt_up');
+      expect(moved.tx.userActionLog.create).not.toHaveBeenCalled();
 
       const foreign = makeDb(proration('tier-elsewhere'));
       Object.assign(foreign.tx.supportTier, { findFirst: jest.fn().mockResolvedValue(null) });
@@ -578,6 +590,7 @@ describe('StripeEventsProcessor', () => {
       const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
       await run(foreign.prisma, 'evt_up');
       expect(foreign.tx.subscription.update.mock.calls[0][0].data.tierId).toBe('tier-1');
+      expect(foreign.tx.userActionLog.create).not.toHaveBeenCalled();
       warn.mockRestore();
     });
 

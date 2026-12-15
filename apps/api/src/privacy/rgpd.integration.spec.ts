@@ -21,6 +21,7 @@ import { AccountErasureProcessor } from '../queue/processors/account-erasure.pro
 import { MediaService } from '../media/media.service';
 import { CommentsService } from '../comments/comments.service';
 import { ProjectDeletionService } from '../projects/project-deletion.service';
+import { dbUnreachable } from '../prisma/db-gate';
 
 process.env['DATABASE_URL'] = (
   process.env['DIRECT_DATABASE_URL'] ?? 'postgresql://postgres:postgres@localhost:5436/encre_et_plume?schema=public'
@@ -57,7 +58,7 @@ beforeAll(async () => {
     dbAvailable = false;
   }
   if (!dbAvailable) {
-    console.warn('rgpd.integration: Encre & Plume database unreachable, skipping');
+    dbUnreachable('rgpd.integration');
     return;
   }
   const account = (name: string, slug: string) =>
@@ -281,7 +282,7 @@ beforeAll(async () => {
 
   media = new MediaService(prisma as never, s3 as never, {} as never, {} as never);
   deletion = new ProjectDeletionService(prisma as never, { create: jest.fn().mockResolvedValue(null) } as never);
-  const eraser = eraserWith(queue);
+  const eraser = eraserWith(queue); // the one queue mock: CS-11 void notices, MR-4/MR-6 jobs
   await eraser.process({ accountId: me.id }, {} as never);
   Object.assign(ids, { periodEnd: periodEnd.toISOString() });
 });
@@ -539,7 +540,14 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     });
     expect(await prisma.earning.findUniqueOrThrow({ where: { id: ids.earning } })).toMatchObject({ amountCents: 1000, splitId: ids.split });
     expect((await prisma.revenueSplit.findUniqueOrThrow({ where: { id: ids.split } })).shares).toEqual([{ accountId: ids.me, pct: 100 }]);
-    expect(await prisma.contractProposal.findUniqueOrThrow({ where: { id: ids.contract } })).toMatchObject({ talentId: ids.me, message: 'Ravis de vous lire' });
+    // CS-11: the record is KEPT, but the open proposal addressed to me (bound to no title: nobody else can sign) is closed
+    // as VOID at the source, as the platform's act, and the editor is told without my name.
+    expect(await prisma.contractProposal.findUniqueOrThrow({ where: { id: ids.contract } })).toMatchObject({ talentId: ids.me, message: 'Ravis de vous lire', status: 'void' });
+    const events = await prisma.contractEvent.findMany({ where: { contractId: ids.contract }, orderBy: { at: 'asc' } });
+    expect(events.map((e) => [e.status, e.actorId, e.reason])).toEqual([['proposed', ids.other, null], ['void', null, 'account_erased']]);
+    expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contract-void', { recipientId: ids.other, type: 'contract_reply', refId: ids.contract, message: 'Proposition close : compte supprimé' }, { idempotencyKey: `contract-void-${ids.contract}` });
+    // AD-10: nobody's action (no actor), so no action-log row for the void.
+    expect(await prisma.userActionLog.count({ where: { targetId: ids.contract, action: 'contract_status', metadata: { path: ['status'], equals: 'void' } } })).toBe(0);
     expect(await prisma.workCreator.count({ where: { workId: ids.work2, accountId: ids.me } })).toBe(1);
   });
 
@@ -568,7 +576,7 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
 
   it('MR-6: the other person, whose subscriptions to my page and to W3 stopped, is told in-app and by e-mail, once each', async () => {
     if (!dbAvailable) return;
-    const told = queue.enqueue.mock.calls.filter((c) => c[0] === 'notifications-fanout' && c[2].recipientId === ids.other);
+    const told = queue.enqueue.mock.calls.filter((c) => c[0] === 'notifications-fanout' && c[1] === 'support' && c[2].recipientId === ids.other);
     expect(told.map((c) => c[3].idempotencyKey).sort()).toEqual([`erasure-notice-${ids.subPage}`, `erasure-notice-${ids.subW3}`].sort());
     expect(told.map((c) => c[2].message)).toEqual(
       expect.arrayContaining([
@@ -634,8 +642,8 @@ describe('F-14 × CS-10: an erased member of a work that still has live members 
     if (!dbAvailable) return;
     const events = await prisma.groupEvent.findMany({ where: { workId: ids.work2 }, orderBy: { kind: 'asc' } });
     expect(events.map((e) => ({ kind: e.kind, projectId: e.projectId, actorId: e.actorId, subjectId: e.subjectId, before: e.before, after: e.after }))).toEqual([
-      { kind: 'left', projectId: ids.project, actorId: ids.me, subjectId: ids.me, before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 40 }, after: { reason: 'account_erased' } },
-      { kind: 'share_changed', projectId: ids.project, actorId: ids.me, subjectId: ids.other, before: { sharePct: 60 }, after: { sharePct: 100, reason: 'account_erased' } },
+      { kind: 'left', projectId: null, actorId: ids.me, subjectId: ids.me, before: { groupRole: 'coleader', permissions: ['ecriture'], sharePct: 40 }, after: { reason: 'account_erased' } },
+      { kind: 'share_changed', projectId: null, actorId: ids.me, subjectId: ids.other, before: { sharePct: 60 }, after: { sharePct: 100, reason: 'account_erased' } },
     ]);
     // AD-10: those events are mirrored into the action log, which still never names the erased account.
     expect(await prisma.userActionLog.count({ where: { actorId: ids.me } })).toBe(0);

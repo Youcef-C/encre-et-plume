@@ -18,6 +18,7 @@ vi.mock('../components/studio/StudioProject', () => ({ useStudioProject: () => (
 vi.mock('../lib/api', () => ({
   getGroupMembers: vi.fn(),
   updateRevenueSplit: vi.fn(),
+  getRights: vi.fn(() => new Promise(() => {})), // CS-11 section: its own spec (DroitsLicence.test.tsx)
 }));
 
 import * as api from '../lib/api';

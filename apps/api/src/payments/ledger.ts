@@ -223,6 +223,14 @@ export async function applyPaymentEvent(tx: Tx, event: ProviderEvent): Promise<N
       ...(advances && { currentPeriodEnd: paidThrough }),
     },
   });
+  // AD-10: an upgrade the bank confirmed after the API answered moves the tier here: the supporter's change, logged
+  // in this event's transaction. Only when this event moved it: the API logs the moves it made itself, and a
+  // redelivery finds the tier already there. (A renewal landing a scheduled downgrade was logged when scheduled.)
+  if (sub.status !== 'pending' && !advances && tierId !== sub.tierId) {
+    await tx.userActionLog.create({
+      data: { actorId: sub.supporterId, action: 'subscription_change', targetType: sub.scope === 'project' ? 'work' : 'account', targetId: sub.scopeId },
+    });
+  }
   if (reason === 'upgrade' && (providerRef ?? sub.providerRef)) return { kind: 'retag', subscriptionId: sub.id };
   if (sub.status !== 'pending') return null; // the creator hears of a NEW supporter only
 

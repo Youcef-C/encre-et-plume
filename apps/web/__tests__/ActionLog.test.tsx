@@ -85,7 +85,19 @@ describe('Mon activité (AD-10, self view)', () => {
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reject' } }))).toBe('Participation refusée');
     expect(actionDetail(item({ action: 'contest_action', metadata: { action: 'reviewer-add', accountId: 'p1' } }))).toBe('Membre du jury ajouté');
     expect(actionDetail(item({ action: 'moderation', metadata: { action: 'delete' } }))).toBe('Contenu supprimé');
+    // CS-11: a rights change or consent names its agreement version; a contract co-signature carries nothing more.
+    expect(actionDetail(item({ action: 'rights_agreement_updated', metadata: { version: 3 } }))).toBe('Version 3');
+    expect(actionDetail(item({ action: 'rights_consented', metadata: { version: 3 } }))).toBe('Version 3');
+    expect(actionDetail(item({ action: 'contract_signature', metadata: null }))).toBeNull();
     expect(actionDetail(item({ action: 'subscription_cancel' }))).toBeNull();
+    // AD-14: a status move reads as one, the other kinds by their label; never a body (the log holds none).
+    expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'status', from: 'new', to: 'open' } }))).toBe('Statut : Nouveau → Ouvert');
+    expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'assign', assigneeId: 'a1' } }))).toBe('Responsable modifié');
+    expect(actionDetail(item({ action: 'support_ticket_action', metadata: { kind: 'reply' } }))).toBe('Réponse envoyée');
+    // AD-11: which kind of conversation was read, or a person's list; never content (the log holds none).
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'conversation', metadata: { type: 'dm', participantIds: ['a', 'b'], motive: 'signalement', reportId: 'r1' } }))).toBe('Conversation privée, motif : Signalement');
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'conversation', metadata: { type: 'salon' } }))).toBe('Le Comptoir');
+    expect(actionDetail(item({ action: 'message_oversight_view', targetType: 'account' }))).toBe('Liste des conversations');
   });
 
   it('the table keeps its table semantics on every width (never display: block on table parts)', () => {

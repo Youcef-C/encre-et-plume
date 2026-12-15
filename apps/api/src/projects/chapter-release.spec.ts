@@ -1,4 +1,4 @@
-import { releaseChapter, releaseDueChapters, scheduleNextRelease } from './chapter-release';
+import { releaseChapter, releaseDueChapters, scheduleNextRelease, unholdChapters } from './chapter-release';
 
 // Studio 5F — the delayed `chapter-release` job: flips a due scheduled chapter online, then (when the
 // publisher ticked « Prévenir les abonnés ») fans a `release` notification out to every follower.
@@ -24,8 +24,67 @@ describe('releaseChapter', () => {
       work: { update: jest.fn().mockResolvedValue({}), findFirst: jest.fn().mockResolvedValue({ id: 'work-1' }) },
       favorite: { findMany: jest.fn().mockResolvedValue([]) },
       releaseFollow: { findMany: jest.fn().mockResolvedValue([]) },
-      workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: 'cr-1' }]) },
+      workCreator: { findMany: jest.fn().mockResolvedValue([{ workId: 'work-1', accountId: 'cr-1', retiredAt: null }]) },
+      rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) }, rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
+      // CS-11: the gate and the flip run in one transaction behind the Project and Work locks.
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'p-1' }]),
     };
+    prisma.$transaction = jest.fn((fn: (tx: unknown) => unknown) => fn(prisma));
+  });
+
+  it("CS-11: holds a shared work's due chapter while a rights-holder has not accepted; the group is told ONCE, linked to the agreement", async () => {
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'work-1', accountId: 'cr-1', retiredAt: null }, { workId: 'work-1', accountId: 'cr-2', retiredAt: null }]);
+    prisma.rightsAgreement.findMany.mockResolvedValue([{ id: 'ag-1', workId: 'work-1', version: 1, clauses: {}, consents: [{ accountId: 'cr-1' }] }]);
+    prisma.work.findUnique = jest.fn().mockResolvedValue({ title: 'Lames de Brume' });
+    expect(await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }))).toBe(false);
+    expect(prisma.chapter.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.chapter.updateMany).toHaveBeenCalledWith({ where: { id: 'ch-1', status: 'scheduled', rightsHeldAt: null }, data: { rightsHeldAt: expect.any(Date) } });
+    expect(queue.enqueue.mock.calls.map((c: any[]) => [c[1], c[2].recipientId, c[2].refId])).toEqual([
+      ['rights-hold', 'cr-1', 'ag-1'],
+      ['rights-hold', 'cr-2', 'ag-1'],
+    ]);
+    // Already held (the guarded write matches nothing): nobody is told twice.
+    queue.enqueue.mockClear();
+    prisma.chapter.updateMany.mockResolvedValue({ count: 0 });
+    await releaseChapter(prisma, queue as never, audience, job({ notifyFollowers: true }));
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('CS-11: the minute sweep skips held chapters and counts only real releases', async () => {
+    prisma.chapter.findMany.mockResolvedValue([{ id: 'ch-1', publishAt: AT, notifyFollowers: false }]);
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'work-1', accountId: 'cr-1', retiredAt: null }, { workId: 'work-1', accountId: 'cr-2', retiredAt: null }]);
+    prisma.work.findUnique = jest.fn().mockResolvedValue({ title: 'T' });
+    expect(await releaseDueChapters(prisma, queue as never, audience)).toBe(0); // held, not released
+    expect(JSON.stringify(prisma.chapter.findMany.mock.calls[0][0].where)).toContain('"rightsHeldAt":null');
+  });
+
+  it('CS-11: unholdChapters lifts the hold of chapters whose agreement is now complete', async () => {
+    prisma.chapter.findMany.mockResolvedValue([{ id: 'ch-1', workId: 'work-1' }, { id: 'ch-2', workId: 'work-2' }]);
+    prisma.workCreator.findMany.mockResolvedValue([
+      { workId: 'work-1', accountId: 'cr-1', retiredAt: null },
+      { workId: 'work-2', accountId: 'cr-1', retiredAt: null }, { workId: 'work-2', accountId: 'cr-2', retiredAt: null },
+    ]);
+    expect(await unholdChapters(prisma)).toEqual({ lifted: 1, cursor: null }); // reached the end: the next run starts over
+    expect(prisma.chapter.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['ch-1'] }, rightsHeldAt: { not: null } }, data: { rightsHeldAt: null } });
+  });
+
+  it('CS-11: unholdChapters resumes after the last id seen and stops at its bound, so pending ones never starve the rest', async () => {
+    const page = (from: number) => Array.from({ length: 200 }, (_, i) => ({ id: `ch-${String(from + i).padStart(4, '0')}`, workId: 'work-2' }));
+    prisma.chapter.findMany.mockResolvedValueOnce(page(0)).mockResolvedValueOnce(page(200));
+    prisma.workCreator.findMany.mockResolvedValue([{ workId: 'work-2', accountId: 'cr-1', retiredAt: null }, { workId: 'work-2', accountId: 'cr-2', retiredAt: null }]);
+    expect(await unholdChapters(prisma, 'ch-x', 2)).toEqual({ lifted: 0, cursor: 'ch-0399' });
+    expect(prisma.chapter.findMany.mock.calls[0][0].where).toEqual({ status: 'scheduled', rightsHeldAt: { not: null }, id: { gt: 'ch-x' } });
+    expect(prisma.chapter.findMany.mock.calls[1][0].where.id).toEqual({ gt: 'ch-0199' });
+  });
+
+  it('CS-11: the rights gate and the flip share one transaction behind the Project then Work locks (shared)', async () => {
+    await releaseChapter(prisma, queue as never, audience, job());
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    const locks = prisma.$queryRaw.mock.calls.map((c: any[]) => (c[0] as string[]).join('?'));
+    expect(locks[0]).toContain('FROM "Project"');
+    expect(locks[0]).toContain('FOR SHARE');
+    expect(locks[1]).toContain('FROM "Work"');
+    expect(locks[1]).toContain('FOR SHARE');
   });
 
   const job = (o: Record<string, unknown> = {}) => ({ chapterId: 'ch-1', publishAt: AT.toISOString(), notifyFollowers: false, ...o });
@@ -34,7 +93,7 @@ describe('releaseChapter', () => {
     await releaseChapter(prisma, queue as never, audience, job());
     expect(prisma.chapter.updateMany).toHaveBeenCalledWith({
       where: { id: 'ch-1', status: 'scheduled', publishAt: { lte: expect.any(Date) } },
-      data: { status: 'published' },
+      data: { status: 'published', rightsHeldAt: null },
     });
     expect(prisma.work.update).toHaveBeenCalledWith({ where: { id: 'work-1' }, data: { chapterCount: 4 } });
     expect(queue.enqueue).not.toHaveBeenCalled();
@@ -222,5 +281,12 @@ describe('releaseChapter', () => {
     expect(prisma.chapter.findMany.mock.calls[0][0].where).toMatchObject({ work: { project: { deletedAt: null } } });
     expect(prisma.chapter.updateMany).toHaveBeenCalled();
     expect(queue.enqueue).toHaveBeenCalledTimes(1);
+  });
+
+  it('CS-11: the sweep pages to the end, so a full page of held chapters never starves the ones behind it', async () => {
+    const full = Array.from({ length: 200 }, (_, i) => ({ id: `ch-${String(i).padStart(3, '0')}`, publishAt: AT, notifyFollowers: false }));
+    prisma.chapter.findMany.mockResolvedValueOnce(full).mockResolvedValueOnce([{ id: 'ch-late', publishAt: AT, notifyFollowers: false }]);
+    expect(await releaseDueChapters(prisma, queue as never, audience)).toBe(201);
+    expect(prisma.chapter.findMany.mock.calls[1][0]).toMatchObject({ cursor: { id: 'ch-199' }, skip: 1 });
   });
 });

@@ -100,6 +100,7 @@ export const getMe = (): Promise<AccountSummary> =>
 
 // ─── Age verification & 18+ gating (DR-10) ───────────────────────────────────
 import type { UpdateBirthdateRequest } from '@encre-et-plume/shared';
+import type { RightsLocationResponse, RightsResponse, RightsVersionsResponse, TalentWorksResponse, UpdateRightsRequest } from '@encre-et-plume/shared';
 
 export const updateMyBirthdate = (birthdate: string): Promise<AccountSummary> =>
   request<AccountSummary>('/accounts/me/birthdate', {
@@ -268,22 +269,30 @@ export const appealByToken = (token: string, message: string): Promise<AppealDto
 // ─── User action log (AD-10) ──────────────────────────────────────────────────
 import type { ActionLogPage, ActionLogPeopleResponse, ActionLogQuery } from '@encre-et-plume/shared';
 
-const actionLogQs = (q: ActionLogQuery) => {
+/** `?k=v&…` from the defined, non-empty fields ('' when none). */
+const queryOf = (q: object) => {
   const params = new URLSearchParams();
-  for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') params.set(k, String(v));
+  for (const [k, v] of Object.entries(q as Record<string, unknown>)) if (v !== undefined && v !== '') params.set(k, String(v));
   const qs = params.toString();
   return qs ? `?${qs}` : '';
 };
 
 /** The caller's own log (the actor is the session). */
-export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${actionLogQs(q)}`);
+export const getMyActionLog = (q: ActionLogQuery = {}): Promise<ActionLogPage> => request<ActionLogPage>(`/me/action-log${queryOf(q)}`);
 
 /** Staff (admin + maintainer): one person's log. */
 export const getUserActionLog = (userId: string, q: ActionLogQuery = {}): Promise<ActionLogPage> =>
-  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${actionLogQs(q)}`);
+  request<ActionLogPage>(`/admin/users/${encodeURIComponent(userId)}/action-log${queryOf(q)}`);
 
 export const getActionLogPeople = (search: string): Promise<ActionLogPeopleResponse> =>
   request<ActionLogPeopleResponse>(`/admin/action-log/people?search=${encodeURIComponent(search)}`);
+
+// AD-11 « Surveillance des messages » (admin + maintainer; the API logs every read before serving it).
+import type { ConversationType, OversightConversationsResponse, OversightPurpose, OversightThreadResponse } from '@encre-et-plume/shared';
+export const getOversightConversations = (q: { participantId?: string; type?: ConversationType; page?: number } & Partial<OversightPurpose>): Promise<OversightConversationsResponse> =>
+  request<OversightConversationsResponse>(`/admin/conversations${queryOf(q)}`);
+export const getOversightThread = (id: string, page: number, purpose: OversightPurpose): Promise<OversightThreadResponse> =>
+  request<OversightThreadResponse>(`/admin/conversations/${encodeURIComponent(id)}/messages${queryOf({ page, ...purpose })}`);
 
 // ─── Media (F-10) ─────────────────────────────────────────────────────────────
 import type {
@@ -1400,6 +1409,17 @@ import type {
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
 
+// CS-11 « Droits & licence » (Gérer le groupe).
+export const getRights = (slug: string): Promise<RightsResponse> => request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights`);
+export const updateRights = (slug: string, body: UpdateRightsRequest): Promise<RightsResponse> =>
+  request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights`, { method: 'PATCH', body: JSON.stringify(body) });
+export const getRightsLocation = (agreementId: string): Promise<RightsLocationResponse> =>
+  request<RightsLocationResponse>(`/rights/${encodeURIComponent(agreementId)}/location`);
+export const getRightsVersions = (slug: string, before?: number): Promise<RightsVersionsResponse> =>
+  request<RightsVersionsResponse>(`/projects/${encodeURIComponent(slug)}/rights/versions${before ? `?before=${before}` : ''}`);
+export const consentRights = (slug: string, version: number): Promise<RightsResponse> =>
+  request<RightsResponse>(`/projects/${encodeURIComponent(slug)}/rights/consent`, { method: 'POST', body: JSON.stringify({ version }) });
+
 export const getGroupMembers = (slug: string): Promise<GroupMembersResponse> =>
   request<GroupMembersResponse>(`/projects/${encodeURIComponent(slug)}/members`);
 
@@ -1850,6 +1870,9 @@ export const getEditorContracts = (page = 1): Promise<ContractsResponse> => requ
 export const moveEditorContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
   request<ContractDto>(`/editeur/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });
 /** The talent's side: the proposals addressed to the signed-in account. */
+// CS-11: the talent's public works a proposal may bind (verified editors only).
+export const getTalentWorks = (talentId: string): Promise<TalentWorksResponse> =>
+  request<TalentWorksResponse>(`/editeur/talents/${encodeURIComponent(talentId)}/works`);
 export const getMyContracts = (page = 1): Promise<ContractsResponse> => request<ContractsResponse>(`/me/contracts?page=${page}`);
 export const moveMyContract = (id: string, status: ContractStatus): Promise<ContractDto> =>
   request<ContractDto>(`/me/contracts/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) });

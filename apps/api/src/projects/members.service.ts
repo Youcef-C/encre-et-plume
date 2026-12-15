@@ -7,7 +7,8 @@ import type {
   UpdateGroupMemberRequest,
   UpdateRevenueSplitRequest,
 } from '@encre-et-plume/shared';
-import type { GroupActivityItem, GroupEventKind } from '@encre-et-plume/shared';
+import type { GroupActivityItem, GroupEventKind, RightsClauses, RightsOwnershipModel } from '@encre-et-plume/shared';
+import { RIGHTS_CLAUSES } from '@encre-et-plume/shared';
 import {
   GROUP_ACTIVITY_LIMIT,
   GROUP_PERMISSIONS,
@@ -18,6 +19,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { snapshotSplit } from '../payments/ledger';
+import { syncRightsOptOuts } from './rights';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isMemberOf } from './projects.service';
 import { setProjectConversationMember } from './project-conversation';
@@ -398,6 +400,12 @@ export class MembersService {
           before: { groupRole: row.groupRole, permissions: row.permissions, sharePct: row.sharePct },
         },
       });
+      // CS-11: they stay a rights-holder (former co-author), but a departure can complete the agreement (a version that
+      // only grants more than they accepted no longer waits on them): keep the withdrawn clauses and held releases in
+      // step. AFTER the GroupEvent insert on purpose: every writer takes the Project (that insert's FK lock) before the
+      // Work (this sync), the order the publish path uses (Project FOR UPDATE, then Work FOR SHARE); the reverse
+      // order deadlocks against a concurrent publish.
+      await syncRightsOptOuts(tx, project.workId);
     });
 
     // F-5 side effect — best-effort, never fails the revoke. Leaving is their own move: no notice.
@@ -566,8 +574,9 @@ const sameSet = (a: string[], b: string[]) => [...a].sort().join() === [...b].so
 /** A GroupEvent row → its « Activité du groupe » line data. A deleted account (SetNull) reads as someone. */
 function toActivityItem(e: GroupEventRow): GroupActivityItem {
   const before = (e.before ?? {}) as { sharePct?: number };
-  const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number };
-  const own = e.subjectId === e.actorId;
+  const after = (e.after ?? {}) as { role?: string; permissions?: GroupPermission[]; groupRole?: GroupRole; sharePct?: number; version?: number };
+  // CS-11: new terms concern the whole group, never one target.
+  const own = e.subjectId === e.actorId || e.kind === 'rights_changed';
   return {
     kind: e.kind as GroupEventKind,
     at: e.createdAt.toISOString(),
@@ -577,6 +586,26 @@ function toActivityItem(e: GroupEventRow): GroupActivityItem {
     ...(after.permissions !== undefined && { permissions: after.permissions }),
     ...(after.groupRole !== undefined && { groupRole: after.groupRole }),
     ...(e.kind === 'share_changed' && { share: { from: before.sharePct ?? 0, to: after.sharePct ?? 0 } }),
+    // CS-11: the agreement version written or accepted, and for new terms what moved.
+    ...((e.kind === 'rights_changed' || e.kind === 'rights_consented') && { rightsVersion: after.version }),
+    ...(e.kind === 'rights_changed' && { rightsChange: rightsChangeOf(e.before, e.after) }),
+  };
+}
+
+type RightsEventTerms = { ownershipModel?: RightsOwnershipModel; soleOwnerId?: string | null; clauses?: Partial<RightsClauses>; notesChanged?: boolean };
+
+/** CS-11: a terms change, before → after, from the GroupEvent (the first version has no « before »). */
+function rightsChangeOf(rawBefore: unknown, rawAfter: unknown): NonNullable<GroupActivityItem['rightsChange']> {
+  const b = (rawBefore ?? null) as RightsEventTerms | null;
+  const a = (rawAfter ?? {}) as RightsEventTerms;
+  const bc = b?.clauses ?? {};
+  const ac = a.clauses ?? {};
+  return {
+    ...(a.ownershipModel && b?.ownershipModel !== a.ownershipModel && { ownership: { from: b?.ownershipModel ?? null, to: a.ownershipModel } }),
+    ...(b && a.ownershipModel === 'sole' && b.ownershipModel === 'sole' && 'soleOwnerId' in a && b.soleOwnerId !== a.soleOwnerId && { soleOwnerChanged: true }),
+    granted: b ? RIGHTS_CLAUSES.filter((c) => ac[c] && !bc[c]) : [],
+    withdrawn: b ? RIGHTS_CLAUSES.filter((c) => bc[c] && !ac[c]) : [],
+    ...(a.notesChanged && { notesChanged: true }),
   };
 }
 

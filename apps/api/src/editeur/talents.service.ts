@@ -15,6 +15,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import type { TalentsQueryDto } from './dto/talents-query.dto';
 import { publicContentSql } from '../moderation/visibility';
+import { rightsAllowSql } from '../projects/rights';
 
 interface Row {
   id: string; slug: string; name: string; avatar: string | null; city: string | null;
@@ -26,8 +27,9 @@ export interface TalentScope { shortlistOnly?: boolean }
 
 // The radar's visibility gates, shared by the ranked page and the single-talent eligibility check so the
 // two can never drift. `wc` / `k` = a WorkCreator credit and its Work; `a` / `p` = the Account and Profile.
-/** A credit that counts: current (not retired), on a published, non-18+ work. */
-const CREDIT_GATE = Prisma.sql`wc."retiredAt" IS NULL AND ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS}`;
+/** A credit that counts: current (not retired), on a published, non-18+ work its group did not withdraw from the
+ *  editor space (CS-11). */
+const CREDIT_GATE = Prisma.sql`wc."retiredAt" IS NULL AND ${publicContentSql('k')} AND k."audienceRating" <> ${AUDIENCE_RATING_18PLUS} AND ${rightsAllowSql('k', 'espace_editeurs')}`;
 /** A live creator account the viewer may see: not tombstoned, not staff, not the viewer, no block or mute either way. */
 const accountGate = (viewerId: string) => Prisma.sql`
   a."deletedAt" IS NULL AND a."role" = 'utilisateur' AND a."id" <> ${viewerId}::uuid

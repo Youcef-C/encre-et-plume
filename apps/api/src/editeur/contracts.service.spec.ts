@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
-import { ContractsService, proposalMessage } from './contracts.service';
+import { ContractsService, proposalMessage, requiredSigners, toContractDto } from './contracts.service';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { TalentsService } from './talents.service';
 import type { NotificationsService } from '../notifications/notifications.service';
@@ -15,7 +15,24 @@ const row = (over: Record<string, unknown> = {}) => ({
   editor: { ...party(ED, 'Kana'), role: 'editor', verified: true },
   talent: party(TA, 'Yuki'),
   events: [{ status: 'proposed', at: new Date('2026-12-01T10:00:00Z'), actorId: ED }],
+  workId: null, work: null, signatures: [],
   ...over,
+});
+const talentScope = (id: string) => ({ OR: [{ talentId: id }, { work: { creators: { some: { accountId: id } } } }] });
+const CO = 'co-1';
+const FORMER = 'old-1';
+const creator = (id: string, name: string, retiredAt: Date | null = null) => ({ accountId: id, retiredAt, account: party(id, name) });
+/** CS-11: a title Yuki shares with Mira; its rights-holders as the include loads them (former co-authors included). */
+const sharedWork = (over = {}) => ({
+  id: 'w1', title: 'Les Marées', slug: 'les-marees',
+  creators: [creator(TA, 'Yuki'), creator(CO, 'Mira')],
+  ...over,
+});
+const ALL = { publication: true, promotion: true, concours: true, espace_editeurs: true };
+/** A RightsState as rightsStatusMany returns it: version 2, every rights-holder accepted. */
+const rightsState = (pending: string[] = []) => ({
+  agreement: { id: 'ag-2', workId: 'w1', version: 2, ownershipModel: 'equal', soleOwnerId: null, clauses: ALL, notes: null, soleOwner: null, createdBy: { displayName: 'Yuki' }, createdAt: new Date(), createdById: TA, consents: [] },
+  holders: [], solo: false, pending, notRequired: [],
 });
 const terms = (over = {}) => ({ scope: '  Les Marées, tomes 1 à 3 ', contractType: 'edition' as const, amountCents: 300000, royaltyPct: 8.5, message: ' Votre trait nous parle. ', ...over });
 
@@ -23,6 +40,11 @@ function build(found: ReturnType<typeof row> | null = row()) {
   const tx = {
     contractProposal: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
     contractEvent: { create: jest.fn().mockResolvedValue({}) },
+    contractSignature: { createMany: jest.fn().mockResolvedValue({ count: 1 }), findMany: jest.fn().mockResolvedValue([]) },
+    $queryRaw: jest.fn().mockResolvedValue([{ status: 'negotiation' }]),
+    // CS-11: the signer set re-read under the lock (rights-holders + the talent's account).
+    workCreator: { findMany: jest.fn().mockResolvedValue([{ accountId: TA }, { accountId: CO }]) },
+    account: { findUnique: jest.fn().mockResolvedValue({ id: TA, deletedAt: null }) },
   };
   const prisma = {
     contractProposal: {
@@ -32,8 +54,13 @@ function build(found: ReturnType<typeof row> | null = row()) {
       count: jest.fn().mockResolvedValue(1),
     },
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
+    work: { findFirst: jest.fn().mockResolvedValue(null) },
     userBlock: { findFirst: jest.fn().mockResolvedValue(null) },
     account: { findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
+    // CS-11 rightsStatusMany (the page's rights bases): none by default.
+    workCreator: { findMany: jest.fn().mockResolvedValue([]) },
+    rightsAgreement: { findMany: jest.fn().mockResolvedValue([]) },
+    rightsConsent: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const talents = { assertEligible: jest.fn().mockResolvedValue(undefined) };
@@ -115,7 +142,7 @@ describe('ContractsService.transition (PE-4)', () => {
   it('scopes the lookup to the caller side: someone else gets the same 404', async () => {
     const { service, prisma } = build(null);
     await expect(service.transition('c1', 'stranger', 'talent', 'declined')).rejects.toBeInstanceOf(NotFoundException);
-    expect(prisma.contractProposal.findFirst.mock.calls[0][0].where).toEqual({ id: 'c1', talentId: 'stranger' });
+    expect(prisma.contractProposal.findFirst.mock.calls[0][0].where).toEqual({ id: 'c1', ...talentScope('stranger') });
     await expect(service.transition('c1', 'stranger', 'editor', 'declined')).rejects.toBeInstanceOf(NotFoundException);
     expect(prisma.contractProposal.findFirst.mock.calls[1][0].where).toEqual({ id: 'c1', editorId: 'stranger' });
   });
@@ -214,9 +241,9 @@ describe('ContractsService.list (PE-4)', () => {
     expect(prisma.contractProposal.count).toHaveBeenCalledWith({ where: { editorId: ED } });
     expect(r).toMatchObject({ total: 1, page: 2, pageSize: 20 });
     expect(r.items[0]!.talent).toEqual({ id: TA, name: 'Utilisateur supprimé', slug: null, avatar: null });
-    expect(r.items[0]!.history).toEqual([{ status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor' }]);
+    expect(r.items[0]!.history).toEqual([{ status: 'proposed', at: '2026-12-01T10:00:00.000Z', side: 'editor', actorId: ED }]);
     await service.list('talent', TA, undefined);
-    expect(prisma.contractProposal.findMany.mock.calls[1][0]).toMatchObject({ where: { talentId: TA }, skip: 0 });
+    expect(prisma.contractProposal.findMany.mock.calls[1][0]).toMatchObject({ where: talentScope(TA), skip: 0 });
   });
 });
 
@@ -235,5 +262,121 @@ describe('proposalMessage (PE-4)', () => {
     const m = proposalMessage(row({ amountCents: null, message: null }) as never);
     expect(m).not.toContain('Montant garanti');
     expect(m).toContain("Droits d'auteur");
+  });
+});
+
+describe('CS-11: a contract on a shared title binds the whole group', () => {
+  it('ties the proposal to a public work of the talent, and asks every other co-author for their signature', async () => {
+    const { service, prisma, notifications } = build();
+    await expect(service.propose(ED, { talentId: TA, terms: terms(), workId: 'w-x' })).rejects.toBeInstanceOf(NotFoundException);
+    // CS-11: a title its group withdrew from the editor space cannot be bound either.
+    expect(prisma.work.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'w-x', creators: { some: { accountId: TA, retiredAt: null } }, moderationStatus: 'visible', NOT: { rightsOptOuts: { has: 'espace_editeurs' } } });
+    expect(prisma.contractProposal.create).not.toHaveBeenCalled();
+
+    prisma.work.findFirst.mockResolvedValue({ id: 'w1', title: 'Les Marées', creators: [{ accountId: TA }, { accountId: CO }] });
+    prisma.contractProposal.create.mockResolvedValue(row({ workId: 'w1', work: sharedWork() }));
+    await service.propose(ED, { talentId: TA, terms: terms(), workId: 'w1' });
+    expect(prisma.contractProposal.create.mock.calls[0][0].data).toMatchObject({ workId: 'w1' });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: CO, type: 'contract', refId: 'c1', message: expect.stringContaining('votre signature est nécessaire') }));
+  });
+
+  it('shows the title, its rights base and who still has to sign, a former co-author included', () => {
+    const work3 = sharedWork({ creators: [creator(TA, 'Yuki'), creator(CO, 'Mira'), creator(FORMER, 'Léa', new Date())] });
+    const r = row({ status: 'negotiation', workId: 'w1', work: work3, signatures: [{ accountId: TA, signedAt: new Date('2026-12-03T10:00:00Z'), account: party(TA, 'Yuki') }] });
+    const { work, cosigners } = toContractDto(r as never, rightsState() as never);
+    expect(work).toEqual({ id: 'w1', title: 'Les Marées', slug: 'les-marees', rights: { version: 2, ownershipModel: 'equal', soleOwnerName: null, clauses: ALL, complete: true } });
+    expect(cosigners.map((c) => [c.party.name, c.signedAt, c.former ?? false])).toEqual([['Yuki', '2026-12-03T10:00:00.000Z', false], ['Mira', null, false], ['Léa', null, true]]);
+    expect(toContractDto(r as never, rightsState(['old-1']) as never).work?.rights?.complete).toBe(false);
+    expect(toContractDto(row() as never)).toMatchObject({ work: null, cosigners: [] });
+  });
+
+  it("the talent's signature alone does not sign a shared title: it is recorded, the contract stays open", async () => {
+    const { service, tx, notifications, prisma } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }]);
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.$queryRaw).toHaveBeenCalled(); // the contract row is locked: two last signatures never miss each other
+    expect(tx.contractSignature.createMany).toHaveBeenCalledWith({ data: [{ contractId: 'c1', accountId: TA, signedAt: expect.any(Date) }], skipDuplicates: true });
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
+    expect(tx.contractEvent.create).not.toHaveBeenCalled();
+    expect(notifications.create).not.toHaveBeenCalled();
+    expect(prisma.contractProposal.findFirst).toHaveBeenCalledTimes(2); // re-read with the new signature
+  });
+
+  it('every rights-holder signs (former co-authors too); one rights-holder signs alone; an erased account is out', () => {
+    const talent = { id: TA, deletedAt: null };
+    expect(requiredSigners(talent, [TA, CO, FORMER])).toEqual([TA, CO, FORMER]);
+    expect(requiredSigners(talent, [CO])).toEqual([TA, CO]);
+    expect(requiredSigners(talent, [TA])).toBeNull();
+    expect(requiredSigners(talent, null)).toBeNull();
+    expect(requiredSigners({ id: TA, deletedAt: new Date() }, [CO])).toBeNull();
+  });
+
+  it('the signer set is re-read under the lock: a former co-author holds the contract open until they sign', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }, { accountId: FORMER }]);
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.workCreator.findMany.mock.calls[0][0].where).toEqual({ workId: 'w1', account: { deletedAt: null } });
+    expect(tx.contractProposal.updateMany).not.toHaveBeenCalled();
+    // …and once an account is erased, the remaining rights-holders who all signed complete it on the next signature.
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);
+    await service.transition('c1', TA, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'signed' });
+  });
+
+  it("the addressee's account erased and one rights-holder left: nobody can sign, the proposal is closed as void and the editor told", async () => {
+    const { service, tx, notifications } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.account.findUnique.mockResolvedValue({ id: TA, deletedAt: new Date() });
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: CO }]); // the talent's credit went with the erasure
+    // The editor's notice fails after commit: the answer is still the 409, never a 500.
+    notifications.create.mockRejectedValue(new Error('db hiccup'));
+    await expect(service.transition('c1', CO, 'talent', 'signed')).rejects.toThrow('Proposition close : compte supprimé.');
+    expect(tx.contractSignature.createMany).not.toHaveBeenCalled(); // one co-author never signs alone for the addressee
+    // Recorded as itself: status void, the platform's event (no actor, never the person who tried) with its reason.
+    expect(tx.contractProposal.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', status: { in: ['proposed', 'negotiation'] } }, data: { status: 'void', updatedAt: expect.any(Date) } });
+    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'void', actorId: null, reason: 'account_erased', at: expect.any(Date) } });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', message: 'Proposition close : compte supprimé (« Les Marées »)' }));
+  });
+
+  it('a void reads as the platform in the history: « system », its reason, no person', () => {
+    const dto = toContractDto(row({ status: 'void', events: [
+      { status: 'proposed', at: new Date('2026-12-01T10:00:00Z'), actorId: ED, reason: null },
+      { status: 'void', at: new Date('2026-12-05T10:00:00Z'), actorId: null, reason: 'account_erased' },
+    ] }) as never);
+    expect(dto.history[1]).toEqual({ status: 'void', at: '2026-12-05T10:00:00.000Z', side: 'system', reason: 'account_erased' });
+  });
+
+  it('erased addressee but two rights-holders left: they sign between them', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.account.findUnique.mockResolvedValue({ id: TA, deletedAt: new Date() });
+    tx.workCreator.findMany.mockResolvedValue([{ accountId: CO }, { accountId: FORMER }]);
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: CO }, { accountId: FORMER }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'signed' });
+  });
+
+  it('the last co-author to sign signs the contract (status, event, editor told)', async () => {
+    const { service, tx, notifications } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.contractSignature.findMany.mockResolvedValue([{ accountId: TA }, { accountId: CO }]);
+    await service.transition('c1', CO, 'talent', 'signed');
+    expect(tx.contractProposal.updateMany.mock.calls[0][0]).toMatchObject({ where: { id: 'c1', status: 'negotiation' }, data: { status: 'signed' } });
+    expect(tx.contractEvent.create).toHaveBeenCalledWith({ data: { contractId: 'c1', status: 'signed', actorId: CO, at: expect.any(Date) } });
+    expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, type: 'contract_reply', sourceUserId: CO }));
+  });
+
+  it('a signature on a contract that just closed is refused', async () => {
+    const { service, tx } = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    tx.$queryRaw.mockResolvedValue([{ status: 'declined' }]);
+    await expect(service.transition('c1', CO, 'talent', 'signed')).rejects.toBeInstanceOf(ConflictException);
+    expect(tx.contractSignature.createMany).not.toHaveBeenCalled();
+  });
+
+  it('a co-author never negotiates in the talent place, but may refuse, which closes it (the editor is told)', async () => {
+    const neg = build(row({ status: 'proposed', workId: 'w1', work: sharedWork() }));
+    await expect(neg.service.transition('c1', CO, 'talent', 'negotiation')).rejects.toBeInstanceOf(ForbiddenException);
+    const dec = build(row({ status: 'negotiation', workId: 'w1', work: sharedWork() }));
+    await dec.service.transition('c1', CO, 'talent', 'declined');
+    expect(dec.tx.contractProposal.updateMany.mock.calls[0][0].data).toMatchObject({ status: 'declined' });
+    expect(dec.notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ED, message: 'Mira a refusé votre proposition de contrat' }));
   });
 });

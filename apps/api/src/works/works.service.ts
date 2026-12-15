@@ -145,6 +145,7 @@ interface CreatorRow {
   id: string;
   role: string;
   order: number;
+  retiredAt?: Date | null;
   account: {
     id: string;
     displayName: string;
@@ -220,7 +221,8 @@ interface ChapterRow {
 }
 
 function mapWorkDetail(work: WorkRow, chapterCount: number, stats: ReviewStats, monthlyCents: number, moderation: ContentModeration | null): WorkDetail {
-  const team = work.creators.map(mapCreator);
+  // CS-11: the credit block is per contribution: a former co-author keeps theirs, after the current team.
+  const team = [...work.creators.filter((c) => !c.retiredAt), ...work.creators.filter((c) => c.retiredAt)].map(mapCreator);
   const fundingGoals = work.fundingGoals.map((g) => goalDto(g, monthlyCents));
   const reviews = work.reviews.map(mapReview);
   const ratingStoryAvg = stats._avg.storyRating ?? 0;
@@ -283,6 +285,7 @@ function mapCreator(c: CreatorRow): WorkCreatorDto {
     role: c.role,
     city: c.account.profile?.city ?? null,
     avatar: c.account.avatar,
+    ...(c.retiredAt ? { former: true } : {}),
   };
 }
 

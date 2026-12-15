@@ -160,6 +160,19 @@ describe('WorksService', () => {
       ]);
     });
 
+    it('CS-11: a former co-author stays credited, marked and listed after the current team (droit de paternité)', async () => {
+      prisma.work.findFirst.mockResolvedValue(
+        WORK_ROW({
+          creators: [
+            CREATOR_ROW({ order: 0, retiredAt: new Date(), account: { id: 'old', displayName: 'Léa Martin', profileSlug: 'l', avatar: null, profile: null } }),
+            CREATOR_ROW({ order: 1 }),
+          ],
+        }),
+      );
+      const result = await service.getWork('lames-de-brume');
+      expect(result?.team.map((m) => [m.id, m.former ?? false])).toEqual([['acc1', false], ['old', true]]);
+    });
+
     it('derives meta from the real creators and the real published-chapter count', async () => {
       prisma.work.findFirst.mockResolvedValue(
         WORK_ROW({

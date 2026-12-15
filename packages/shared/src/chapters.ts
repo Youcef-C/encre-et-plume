@@ -199,7 +199,8 @@ export const CHAPTER_END_NOTE_MAX = 600;
 export const CHAPTER_RESUME_MIN = 120;
 
 /** What blocks « Publier le chapitre ». `planches` = a planche is not validated (or there is none). */
-export type PublishBlocker = 'planches' | 'corrections' | 'couverture' | 'resume' | 'fichiers';
+/** `droits` (CS-11) is server-side: a current member has not accepted the rights & licence version in force. */
+export type PublishBlocker = 'planches' | 'corrections' | 'couverture' | 'resume' | 'fichiers' | 'droits';
 
 export interface PublishCheckPage {
   stage: string;

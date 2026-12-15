@@ -5,6 +5,7 @@
 // Annuler / Envoyer) on the redesign's dialog shell and tokens. The fields follow the story (scope, type,
 // money terms, message); the prototype's « Rémunération (€/mois) » and « Durée » became « Montant garanti »
 // and « Droits d'auteur » (the story's advance / royalty terms). Deviation recorded in the PE-4 report.
+// CS-11 adds « Œuvre concernée »: an optional public work of the talent the contract binds (every co-author signs).
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
@@ -51,6 +52,8 @@ export default function ContractProposalModal({
   const [amount, setAmount] = useState('');
   const [royalty, setRoyalty] = useState('');
   const [message, setMessage] = useState('');
+  const [workId, setWorkId] = useState('');
+  const [works, setWorks] = useState<{ id: string; title: string }[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState<CreateContractResponse | null>(null);
@@ -58,6 +61,18 @@ export default function ContractProposalModal({
   useEffect(() => {
     firstRef.current?.focus();
   }, []);
+
+  // CS-11: the talent's public works; none listed (or a failure) leaves the contract on the talent alone.
+  useEffect(() => {
+    let alive = true;
+    api
+      .getTalentWorks(talent.creatorId)
+      .then((r) => alive && setWorks(r.items))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [talent.creatorId]);
 
   const euros = parse(amount);
   const pct = parse(royalty);
@@ -80,6 +95,7 @@ export default function ContractProposalModal({
             royaltyPct: pct,
             message: message.trim() || null,
           },
+          ...(workId ? { workId } : {}),
         }),
       );
     } catch (e) {
@@ -184,6 +200,23 @@ export default function ContractProposalModal({
                   style={{ padding: '10px 12px' }}
                 />,
               )}
+              {works.length > 0 &&
+                field(
+                  `${id}-work`,
+                  'Œuvre concernée',
+                  null,
+                  <>
+                    <OnBrandSelect id={`${id}-work`} aria-label="Œuvre concernée" value={workId} onChange={(e) => setWorkId(e.target.value)} style={{ padding: '10px 12px' }}>
+                      <option value="">Aucune œuvre en particulier</option>
+                      {works.map((w) => (
+                        <option key={w.id} value={w.id}>
+                          {w.title}
+                        </option>
+                      ))}
+                    </OnBrandSelect>
+                    {workId && <span style={{ fontSize: 12, color: 'var(--muted)' }}>Si l&apos;œuvre est partagée, chaque membre de son groupe signe aussi.</span>}
+                  </>,
+                )}
               {field(
                 `${id}-type`,
                 'Type de contrat',

@@ -5,6 +5,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
 import { growthPercent } from '../home/home.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
+import { rightsAllowWhere } from '../projects/rights';
 
 // Round-2: vocabulary entries flagged `mature:true`, as fr labels (Work.genre/themes store fr).
 const MATURE_GENRE_LABELS = GENRES.filter((g) => g.mature).map((g) => g.fr);
@@ -47,7 +48,7 @@ export class CatalogService {
   /** GET /catalog/trending — top-3 "En vogue cette semaine" (same ordering as HomeService, take 3). */
   async getTrending(): Promise<TrendingWork[]> {
     const works = await this.prisma.work.findMany({
-      where: { ...PUBLIC_CONTENT },
+      where: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') }, // CS-11: « En vogue » promotes
       orderBy: [{ weeklyLikeDelta: 'desc' }, { id: 'asc' }],
       take: 3,
     });
@@ -85,7 +86,7 @@ export class CatalogService {
   /** GET /catalog/editor-pick — "SÉLECTION ÉDITEUR" items, curated (read-only in DR-2). */
   async getEditorPicks(): Promise<EditorPickItem[]> {
     const picks = await this.prisma.editorPick.findMany({
-      where: { work: PUBLIC_CONTENT },
+      where: { work: { ...PUBLIC_CONTENT, ...rightsAllowWhere('promotion') } }, // CS-11: a staff pick is promotion
       orderBy: { order: 'asc' },
       include: { work: true },
     });
