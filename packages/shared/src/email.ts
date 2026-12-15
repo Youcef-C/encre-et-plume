@@ -34,7 +34,9 @@ export type EmailTemplateKey =
   | 'invitation_received' // MC-3: someone proposes to collaborate
   | 'application_answered' // MC-6/MC-7: the call owner accepted or did not retain the person's application
   | 'support_received' // MR-1/MR-3: a new supporter or a donation
-  | 'activity_digest'; // F-16: the weekly summary of unread notices that have no e-mail of their own
+  | 'activity_digest' // F-16: the weekly summary of unread notices that have no e-mail of their own
+  | 'payment_receipt' // MR-7: the receipt of a payment, sent when it is paid
+  | 'refund_update'; // MR-7: a refund of one of the person's payments (the decision, or a refund started)
 
 /**
  * A mandatory e-mail (account, money, moderation) is always sent. An opt-out one names the F-15 preference
@@ -78,6 +80,9 @@ export const EMAIL_TEMPLATES: Record<EmailTemplateKey, EmailCatalogEntry> = {
   application_answered: { key: 'application_answered', group: 'engagement', mandatory: false, pref: 'applications' },
   support_received: { key: 'support_received', group: 'engagement', mandatory: false, pref: 'reactions' },
   activity_digest: { key: 'activity_digest', group: 'engagement', mandatory: false, pref: 'digest' },
+  // MR-7: proof of payment and the outcome of a refund are owed to the payer, never opted out of.
+  payment_receipt: { key: 'payment_receipt', group: 'argent', mandatory: true },
+  refund_update: { key: 'refund_update', group: 'argent', mandatory: true },
 };
 
 /**
@@ -263,6 +268,28 @@ export interface ActivityDigestEmailData {
   url: string;
 }
 
+/** MR-7: the receipt's own lines, pre-formatted in French (number, date, what it paid for, the amount paid: no VAT is computed yet). */
+export interface PaymentReceiptEmailData {
+  displayName: string;
+  receiptNumber: string;
+  date: string;
+  description: string;
+  amount: string;
+  /** « Mes paiements », where the PDF is downloaded. */
+  paymentsUrl: string;
+  /**
+   * A subscription charge: the confirmation, on this durable medium, of the express request for immediate access and of the
+   * acknowledged loss of the right of withdrawal (C. conso L221-13, L221-28 13°), with its date. Absent for a gift.
+   */
+  waiver?: string;
+}
+
+/** MR-7: `notice` is the in-app sentence (the decision and the amount, or why it is refunded). */
+export interface RefundUpdateEmailData {
+  displayName: string;
+  notice: string;
+}
+
 export interface AccountUnbannedEmailData {
   displayName: string;
 }
@@ -298,4 +325,6 @@ export type EmailDataByTemplate = {
   application_answered: ApplicationAnsweredEmailData; // MC-6/MC-7
   support_received: SupportReceivedEmailData; // MR-1/MR-3
   activity_digest: ActivityDigestEmailData; // F-16
+  payment_receipt: PaymentReceiptEmailData; // MR-7
+  refund_update: RefundUpdateEmailData; // MR-7
 };

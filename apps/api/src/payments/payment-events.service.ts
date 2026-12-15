@@ -23,10 +23,15 @@ export const withoutPersonalData = <T>(event: T): T =>
  * 20261218200000).
  */
 const ACCOUNT_EVENT = /^(account|person|capability)\./;
+const pick = <T extends Record<string, unknown>>(x: T) => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
 export function storedEvent(event: ProviderEvent): unknown {
-  if (!ACCOUNT_EVENT.test(event.type)) return withoutPersonalData(event);
   const o = event.data.object;
-  const pick = <T extends Record<string, unknown>>(x: T) => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
+  // MR-7: a chargeback's evidence describes the payer (name, addresses, IP, free text): an allowlist too.
+  if (event.type.startsWith('charge.dispute.')) {
+    const keep = ['id', 'object', 'amount', 'currency', 'status', 'reason', 'payment_intent', 'charge'] as const;
+    return { id: event.id, type: event.type, created: event.created, data: { object: pick(Object.fromEntries(keep.map((k) => [k, o[k]]))) } };
+  }
+  if (!ACCOUNT_EVENT.test(event.type)) return withoutPersonalData(event);
   return pick({
     id: event.id,
     type: event.type,

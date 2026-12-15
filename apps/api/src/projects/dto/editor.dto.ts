@@ -1,5 +1,5 @@
-import { IsBase64, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength, Min } from 'class-validator';
-import type { AutosaveDocumentRequest, CreateCaseCommentRequest, EditorTemplate, PlancheDocJson, SnapshotVersionRequest } from '@encre-et-plume/shared';
+import { IsBase64, IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, MaxLength, Min } from 'class-validator';
+import type { ApplyDecoupageRequest, AutosaveDocumentRequest, CreateCaseCommentRequest, EditorTemplate, PlancheDocJson, SnapshotVersionRequest } from '@encre-et-plume/shared';
 
 // Shape validation only — membership, asset binding, and version rules live in ScenarioDocumentsService.
 
@@ -74,4 +74,14 @@ export class CreateCaseCommentDto implements CreateCaseCommentRequest {
   @IsBase64()
   @MaxLength(688)
   anchorRelTo?: string;
+}
+
+/** Studio 1B « Découper » — the revision the dialog showed and its idempotency key (shape only). */
+export class ApplyDecoupageDto implements ApplyDecoupageRequest {
+  @IsString()
+  @MaxLength(64)
+  revision!: string;
+
+  @IsUUID()
+  key!: string;
 }

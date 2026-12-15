@@ -41,6 +41,7 @@ export const NOTIF_LABEL: Record<NotifType, (name: string) => string> = {
   article_review:   () => 'Votre article a été examiné', // AD-8 (the server message carries the decision)
   sanction:         () => 'Une décision de modération concerne votre compte', // AD-13 (the server message is the real copy)
   payout:           () => 'Un virement vers votre compte bancaire a été refusé', // MR-6 (the server message names the amount)
+  payment:          () => "Du nouveau sur le remboursement de l'un de vos paiements", // MR-7 (the server message says which and how much)
 };
 
 // Icon component per notification type (SVG icon set — no emojis in the UI). Redesign P9 glyphs:
@@ -77,6 +78,7 @@ export const NOTIF_ICON: Record<NotifType, ComponentType<{ size?: number; style?
   article_review:   FileTextIcon, // AD-8
   sanction:         WarningIcon, // AD-13
   payout:           WarningIcon, // MR-6: a refused bank transfer
+  payment:          FileTextIcon, // MR-7: a refund of one of your payments (« Mes paiements », the receipts)
 };
 
 // ponytail: closest existing route per type until target surfaces are built (MC-7, MC-9, etc.)
@@ -116,6 +118,7 @@ export const NOTIF_HREF: Record<NotifType, string> = {
   article_review:   '/espace-editeur/actualites', // AD-8
   sanction:         '/sanctions', // AD-13
   payout:           '/revenus/versements', // MR-6
+  payment:          '/mes-paiements', // MR-7
 };
 
 export function notificationHref(type: NotifType, refId: string | null): string {
