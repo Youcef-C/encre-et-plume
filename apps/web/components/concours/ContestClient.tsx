@@ -216,7 +216,7 @@ function Entry({ entry, contest, notify, onWithdrawn }: { entry: ContestEntryIte
               </button>
             </div>
           ) : (
-            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation ${s.title}`} onClick={() => setConfirming(true)} style={{ minHeight: 44 }}>
+            <button type="button" className="ep-btn-danger-outline" aria-label={`Retirer la participation, ${s.title}`} onClick={() => setConfirming(true)} style={{ minHeight: 44 }}>
               Retirer la participation
             </button>
           ))}

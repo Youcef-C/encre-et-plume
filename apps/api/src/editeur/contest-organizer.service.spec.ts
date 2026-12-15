@@ -21,9 +21,10 @@ function setup() {
     contestEntryScore: { upsert: jest.fn(), findMany: jest.fn().mockResolvedValue([]), groupBy: jest.fn().mockResolvedValue([]) },
     contestVote: { groupBy: jest.fn().mockResolvedValue([]) },
     contestEntryComment: { create: jest.fn().mockResolvedValue({ id: 'cm1' }) },
-    contestEntryAudit: { create: jest.fn() },
+    contestEntryAudit: { create: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
     contestReviewer: { findMany: jest.fn().mockResolvedValue([]) },
     $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ resultsPublishedAt: null }]), // the contest row lock (results vs withdrawal)
     account: { findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
     article: { findFirst: jest.fn(), update: jest.fn() },
@@ -283,6 +284,21 @@ describe('ContestOrganizerService', () => {
     await expect(svc.setRanking(actor, 'c1', { ranks: [{ entryId: 'e1', rank: 1 }] })).rejects.toBeInstanceOf(ConflictException);
   });
 
+  it('results take the contest row lock, then count the ranked entries inside the same transaction (a withdrawal cannot slip between)', async () => {
+    const { svc, prisma } = setup();
+    prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date(), endsAt: new Date(Date.now() - DAY) }));
+    const order: string[] = [];
+    prisma.$queryRaw.mockImplementation(async () => (order.push('lock'), [{ resultsPublishedAt: null }]));
+    prisma.contestEntry.count.mockImplementation(async () => (order.push('count'), 1));
+    prisma.contest.update.mockImplementation(async () => void order.push('publish'));
+    await svc.publishResults(actor, 'c1');
+    expect(order).toEqual(['lock', 'count', 'publish']);
+    expect(String(prisma.$queryRaw.mock.calls[0][0].join(''))).toContain('FROM "Contest"');
+    // Published by someone else while it waited for the lock: final, a 409.
+    prisma.$queryRaw.mockResolvedValue([{ resultsPublishedAt: new Date() }]);
+    await expect(svc.publishResults(actor, 'c1')).rejects.toBeInstanceOf(ConflictException);
+  });
+
   it('crash path: results are committed even when the enqueue is lost (the sweep recovers it, resultsAnnouncedAt stays null)', async () => {
     const { svc, prisma, queue } = setup();
     prisma.contest.findFirst.mockResolvedValue(row({ publishedAt: new Date(), endsAt: new Date(Date.now() - DAY) }));
@@ -538,6 +554,17 @@ describe('ContestOrganizerService', () => {
       expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'cr1' }), expect.anything());
       prisma.work.findFirst.mockResolvedValue(null);
       await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w2' })).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it('addEntry: a submission withdrawn from this contest cannot be added back (ruling: no « reroll »)', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: null }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.illustration.findFirst.mockResolvedValue({ genres: [] });
+      prisma.contestEntryAudit.findFirst.mockResolvedValue({ id: 'au1' });
+      await expect(svc.addEntry({ accountId: 'staff1', organizerId: null }, 'c1', { creatorId: 'cr1', illustrationId: 'i1' })).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.contestEntryAudit.findFirst.mock.calls[0][0].where).toEqual({ contestId: 'c1', action: 'withdraw', detail: { path: ['illustrationId'], equals: 'i1' } });
+      expect(prisma.contestEntry.create).not.toHaveBeenCalled();
     });
 
     it('CS-11 addEntry: staff cannot enter a shared work its group did not open to contests', async () => {

@@ -26,7 +26,7 @@ import { AgeGateService } from '../age-gate/age-gate.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from './contest-results-job';
 import { rightsAllow } from '../projects/rights';
-import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, entrant, entryAudience } from '../contests/contests.service';
+import { CONTEST_RIGHTS_REFUSED, ENTRY_AUDIENCE, WITHDRAWN_REFUSED, entrant, entryAudience, wasWithdrawn } from '../contests/contests.service';
 import { houseNameOf } from './editeur.service';
 
 /**
@@ -449,6 +449,7 @@ export class ContestOrganizerService {
     const row = { work: dto.workId ? { audienceRating: (target as { audienceRating: string }).audienceRating } : null, illustration: dto.illustrationId ? { genres: (target as { genres: string[] }).genres } : null };
     if (!(await this.filter18(a, [row], identityDegraded)).length) throw notFound;
     if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
+    if (await wasWithdrawn(this.prisma, id, dto)) throw new ConflictException(WITHDRAWN_REFUSED);
     try {
       await this.prisma.$transaction(async (tx) => {
         const e = await tx.contestEntry.create({ data: { contestId: id, participantId: creator.id, workId: dto.workId ?? null, illustrationId: dto.illustrationId ?? null }, select: { id: true } });
@@ -529,10 +530,15 @@ export class ContestOrganizerService {
     const c = await this.owned(a, id);
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont déjà publiés.');
     if (!c.publishedAt || isOpen(c)) throw bad('Les résultats se publient une fois le concours terminé.');
-    if (!(await this.prisma.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null }, ...(await this.visible(a)) } }))) {
-      throw bad("Classez au moins une participation avant de publier les résultats.");
-    }
+    const visible = await this.visible(a);
     await this.prisma.$transaction(async (tx) => {
+      // The contest row first (the lock a withdrawal takes too), then the ranked entries counted under it: no withdrawal
+      // slips between the count and the publication. NO KEY UPDATE: see ContestsService.withdraw.
+      const [locked] = await tx.$queryRaw<{ resultsPublishedAt: Date | null }[]>`SELECT "resultsPublishedAt" FROM "Contest" WHERE "id" = ${id}::uuid FOR NO KEY UPDATE`;
+      if (locked?.resultsPublishedAt) throw new ConflictException('Les résultats sont déjà publiés.');
+      if (!(await tx.contestEntry.count({ where: { contestId: id, accepted: true, rank: { not: null }, ...visible } }))) {
+        throw bad("Classez au moins une participation avant de publier les résultats.");
+      }
       await tx.contest.update({ where: { id }, data: { resultsPublishedAt: new Date() } });
       // The jury mean becomes the entry's own record: from here the public score cannot move with the rows.
       await tx.$executeRaw`UPDATE "ContestEntry" e SET scores = s.agg FROM (

@@ -63,7 +63,7 @@ test.describe('PUB-7 contest participation', () => {
       return route.fulfill({ status: 204, body: '' });
     });
     await page.goto(`/concours/${CONTEST}`);
-    await page.getByRole('button', { name: 'Retirer la participation Pluie de Néons' }).click();
+    await page.getByRole('button', { name: 'Retirer la participation, Pluie de Néons' }).click();
     await expect(page.getByText('La participation, ses votes et les retours du jury seront supprimés.')).toBeVisible();
     await page.getByRole('button', { name: 'Confirmer le retrait' }).click();
     await expect(page.getByText('Participation retirée.')).toBeVisible();

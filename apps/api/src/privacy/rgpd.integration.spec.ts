@@ -529,7 +529,7 @@ describe('F-14 follow-up: the erasure decides every new model (real Postgres)', 
     expect(await prisma.contestEntry.findUniqueOrThrow({ where: { id: ids.myEntryClosed } })).toMatchObject({ rank: 1 });
     expect(await prisma.contestEntry.findUnique({ where: { id: ids.otherEntry } })).not.toBeNull();
     // The co-created entry stays in the running contest, its person served as « Utilisateur supprimé ».
-    const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, { assertMayView18Plus: jest.fn() } as never, { create: jest.fn() } as never);
+    const contests = new ContestsService(prisma as never, { hiddenAuthorIds: jest.fn().mockResolvedValue(new Set()) } as never, { assertMayView18Plus: jest.fn() } as never, { create: jest.fn() } as never, { enqueue: jest.fn() } as never);
     const kept = (await contests.entries(ids.k1, ids.other, false)).items.find((i) => i.id === ids.myEntryOpen);
     expect(kept).toMatchObject({ participant: { id: ids.me, name: ANONYMIZED_DISPLAY_NAME, slug: null, avatar: null }, isOwn: true, canWithdraw: true });
     // Its notices go to the remaining live co-author, who also enters on their own: told once.

@@ -145,7 +145,7 @@ describe('ContestClient', () => {
     vi.mocked(api.getContestEntries).mockResolvedValue({ items: [entry({ isOwn: true, canWithdraw: true })], nextCursor: null });
     vi.mocked(api.withdrawContestEntry).mockResolvedValue(undefined);
     render(<ContestClient id="c1" />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Retirer la participation Encre Blanche' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retirer la participation, Encre Blanche' }));
     expect(api.withdrawContestEntry).not.toHaveBeenCalled();
     expect(screen.getByText('La participation, ses votes et les retours du jury seront supprimés.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Confirmer le retrait' }));
@@ -170,7 +170,7 @@ describe('ContestClient', () => {
     render(<ContestClient id="c1" />);
     expect(await screen.findByText('Utilisateur supprimé')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Utilisateur supprimé' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retirer la participation Encre Blanche' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retirer la participation, Encre Blanche' })).toBeInTheDocument();
   });
 
   it('shows the final ranking and no vote control once results are out', async () => {

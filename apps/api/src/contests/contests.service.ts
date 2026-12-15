@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import {
   ANONYMIZED_DISPLAY_NAME,
   hasPlus18Genre,
@@ -19,6 +19,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { AgeGateService } from '../age-gate/age-gate.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { QueueService } from '../queue/queue.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { rightsAllow } from '../projects/rights';
 
@@ -29,6 +30,7 @@ const DEFAULT_LIMIT = 12;
 const MAX_LIMIT = 50;
 const OPTIONS_LIMIT = 100; // ponytail: no pagination on the picker, add a search when someone has more
 const isP2002 = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2002';
+const isP2003 = (e: unknown) => typeof e === 'object' && e !== null && (e as { code?: string }).code === 'P2003';
 const take = (limit?: number) => Math.min(Math.max(limit ?? DEFAULT_LIMIT, 1), MAX_LIMIT);
 
 type ContestRow = { id: string; endsAt: Date | null; active: boolean; publicVoting: boolean; resultsPublishedAt: Date | null };
@@ -53,6 +55,14 @@ export const ENTRY_AUDIENCE = {
 export const entryAudience = (e: { participantId: string; participant: { deletedAt: Date | null }; work: { creators: { accountId: string }[] } | null }): string[] =>
   e.participant.deletedAt ? (e.work?.creators ?? []).map((c) => c.accountId) : [e.participantId];
 
+/** Ruling (AD-9 fix round 1): a submission withdrawn from a contest never comes back to it (no « reroll » of its votes
+ *  and jury scores). The `withdraw` audit row, which names the submission, is the marker. */
+export const WITHDRAWN_REFUSED = 'Cette participation a été retirée de ce concours : elle ne peut pas y être présentée de nouveau.';
+export async function wasWithdrawn(prisma: Pick<PrismaService, 'contestEntryAudit'>, contestId: string, sub: { workId?: string | null; illustrationId?: string | null }): Promise<boolean> {
+  const [key, value] = sub.workId ? ['workId', sub.workId] : ['illustrationId', sub.illustrationId!];
+  return !!(await prisma.contestEntryAudit.findFirst({ where: { contestId, action: 'withdraw', detail: { path: [key], equals: value } }, select: { id: true } }));
+}
+
 /** Public voting is only open while the contest is, and until results are out. */
 function assertVotingOpen(c: ContestRow): void {
   if (!c.publicVoting || !isOpen(c) || c.resultsPublishedAt) throw new BadRequestException('Le vote du public est fermé pour ce concours.');
@@ -69,11 +79,14 @@ const statusOf = (c: Pick<ContestRow, 'endsAt' | 'active'>): ContestStatus => (i
  */
 @Injectable()
 export class ContestsService {
+  private readonly logger = new Logger(ContestsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly blocks: BlocksService,
     private readonly ageGate: AgeGateService,
     private readonly notifications: NotificationsService,
+    private readonly queue: QueueService,
   ) {}
 
   async list(opts: { status?: string; cursor?: string; limit?: number; viewerId?: string; identityDegraded?: boolean }): Promise<ContestListResponse> {
@@ -173,6 +186,7 @@ export class ContestsService {
     if (!owned) throw new NotFoundException('Cette participation est introuvable.');
     // CS-11: entering a shared work binds the whole group, never one co-author alone.
     if (dto.workId && !(await rightsAllow(this.prisma, dto.workId, 'concours'))) throw new ConflictException(CONTEST_RIGHTS_REFUSED);
+    if (await wasWithdrawn(this.prisma, contestId, dto)) throw new ConflictException(WITHDRAWN_REFUSED);
     let row;
     try {
       row = await this.prisma.contestEntry.create({
@@ -263,8 +277,10 @@ export class ContestsService {
       select: { id: true, participantId: true, work: { select: { audienceRating: true } }, illustration: { select: { genres: true } } },
     });
     // MC-10: a blocked pair gets the same neutral 404 as an unknown entry.
-    if (!entry || (await this.blocks.isBlockedPair(voterId, entry.participantId))) throw new NotFoundException('Cette participation est introuvable.');
-    if (entry.participantId === voterId) throw new ForbiddenException('Vous ne pouvez pas voter pour votre propre participation.');
+    const notFound = new NotFoundException('Cette participation est introuvable.');
+    if (!entry || (await this.blocks.isBlockedPair(voterId, entry.participantId))) throw notFound;
+    // Own = an entry the voter acts for (a kept entry of their work included).
+    if (await this.prisma.contestEntry.count({ where: { id: entryId, ...actsFor(voterId) } })) throw new ForbiddenException('Vous ne pouvez pas voter pour votre propre participation.');
     assertVotingOpen(c);
     if (entry.work ? isWork18Plus(entry.work.audienceRating) : hasPlus18Genre(entry.illustration?.genres ?? [])) {
       await this.ageGate.assertMayView18Plus(voterId);
@@ -272,6 +288,7 @@ export class ContestsService {
     try {
       await this.prisma.contestVote.create({ data: { entryId, voterId } });
     } catch (e) {
+      if (isP2003(e)) throw notFound; // withdrawn meanwhile
       if (!isP2002(e)) throw e; // already voted: idempotent
     }
   }
@@ -291,27 +308,53 @@ export class ContestsService {
    */
   async withdraw(accountId: string, contestId: string, entryId: string): Promise<void> {
     const c = await this.find(contestId);
+    // Accepted entries only: a disqualified one is never deleted (it could then be entered again).
     const e = await this.prisma.contestEntry.findFirst({
-      where: { id: entryId, contestId, ...actsFor(accountId) },
-      select: { id: true, work: { select: { title: true } }, illustration: { select: { title: true } } },
+      where: { id: entryId, contestId, accepted: true, ...actsFor(accountId) },
+      select: { id: true, workId: true, illustrationId: true, ...ENTRY_AUDIENCE, work: { select: { title: true, ...ENTRY_AUDIENCE.work.select } }, illustration: { select: { title: true } } },
     });
-    if (!e) throw new NotFoundException('Cette participation est introuvable.');
+    const notFound = new NotFoundException('Cette participation est introuvable.');
+    if (!e) throw notFound;
     const published = new ConflictException('Les résultats sont publiés : la participation ne peut plus être retirée.');
     if (c.resultsPublishedAt) throw published;
-    const gone = await this.prisma.$transaction(async (tx) => {
-      const { count } = await tx.contestEntry.deleteMany({ where: { id: entryId, contestId, contest: { resultsPublishedAt: null } } });
-      if (count) await tx.contestEntryAudit.create({ data: { contestId, entryId, actorId: accountId, action: 'withdraw' } });
-      return count > 0;
+    const outcome = await this.prisma.$transaction(async (tx) => {
+      // The contest row first, the lock the results publication takes too: the two never interleave. NO KEY UPDATE, not
+      // UPDATE: the jury's writes hold an entry row and then insert an audit row (KEY SHARE on the contest); UPDATE
+      // would wait on them while they wait on our delete of that entry, a deadlock.
+      const [locked] = await tx.$queryRaw<{ resultsPublishedAt: Date | null }[]>`SELECT "resultsPublishedAt" FROM "Contest" WHERE "id" = ${contestId}::uuid FOR NO KEY UPDATE`;
+      if (locked?.resultsPublishedAt) return 'published';
+      const { count } = await tx.contestEntry.deleteMany({ where: { id: entryId, contestId, accepted: true } });
+      if (!count) return 'gone'; // withdrawn (or disqualified) meanwhile
+      await tx.contestEntryAudit.create({ data: { contestId, entryId, actorId: accountId, action: 'withdraw', detail: { workId: e.workId, illustrationId: e.illustrationId } } });
+      return 'done';
     });
-    if (!gone) throw published;
-    if (!c.organizerId || c.organizerId === accountId) return;
-    try {
-      await this.notifications.create({
-        recipientId: c.organizerId, type: 'contest', refId: contestId,
-        message: `Une participation a été retirée du concours « ${c.title} » : « ${(e.work ?? e.illustration)!.title} ».`,
-      });
-    } catch {
-      /* best-effort: the withdrawal is recorded */
+    if (outcome === 'published') throw published;
+    if (outcome === 'gone') throw notFound;
+    const title = (e.work ?? e.illustration)!.title;
+    // After commit, best-effort: the organizer, and (a kept entry, owner 2026-12-15) its other live co-authors.
+    if (c.organizerId && c.organizerId !== accountId) {
+      try {
+        await this.notifications.create({
+          recipientId: c.organizerId, type: 'contest', refId: contestId,
+          message: `Une participation a été retirée du concours « ${c.title} » : « ${title} ».`,
+        });
+      } catch {
+        /* best-effort: the withdrawal is recorded */
+      }
+    }
+    const others = entryAudience(e).filter((r) => r !== accountId);
+    if (!others.length) return;
+    const who = (await this.prisma.account.findUnique({ where: { id: accountId }, select: { displayName: true } }))?.displayName ?? 'Un membre';
+    for (const r of others) {
+      try {
+        await this.queue.enqueue(
+          'notifications-fanout', 'contest',
+          { recipientId: r, type: 'contest', refId: contestId, sourceUserId: accountId, message: `${who} a retiré « ${title} » du concours « ${c.title} ».` },
+          { idempotencyKey: `contest-withdraw-${entryId}-${r}` },
+        );
+      } catch {
+        this.logger.warn(`Withdrawal notice not queued for contest ${contestId}`); // no recipient data in the log
+      }
     }
   }
 
