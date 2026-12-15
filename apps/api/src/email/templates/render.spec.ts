@@ -144,6 +144,12 @@ describe('renderEmail — welcome', () => {
 
 describe('renderEmail — AD-13 sanctions and appeals', () => {
   const base = { displayName: 'Aya', reason: 'Spam répété', appealUrl: 'https://x.test/sanctions/appel?token=t' };
+  it('support_reply quotes the original message and carries the answer, without em dash or point médian', () => {
+    const { text, subject } = renderEmail('support_reply', { name: 'Yuki', reply: 'Corrigé hier.', original: 'Le lecteur plante\nPage 3' });
+    expect(text).toContain('Corrigé hier.');
+    expect(text).toContain('> Le lecteur plante\n> Page 3');
+    expect(`${subject}${text}`).not.toMatch(/[—·]/);
+  });
   it.each([
     ['account_banned', { ...base }],
     ['account_warned', { ...base }],

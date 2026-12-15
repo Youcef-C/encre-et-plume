@@ -32,6 +32,7 @@ import { VerifyEmailConfirmDto, RequestVerificationEmailDto } from './dto/verify
 import { PasswordResetRequestDto, PasswordResetConfirmDto } from './dto/password-reset.dto';
 import { RedisService } from '../redis/redis.service';
 import { REMEMBER_ME_MAX_AGE_S } from './session-epoch.constants';
+import { ActionLogService, clientOf } from '../action-log/action-log.service';
 
 const COOKIE_NAME = 'ep_session';
 const SESSION_COOKIE_OPTS = {
@@ -55,6 +56,7 @@ export class AuthController {
     private readonly redis: RedisService,
     private readonly emailVerificationService: EmailVerificationService,
     private readonly passwordResetService: PasswordResetService,
+    private readonly actionLog: ActionLogService, // AD-10 (best-effort, never throws)
   ) {}
 
   @Post('signup')
@@ -64,6 +66,7 @@ export class AuthController {
   ): Promise<SignupResponse> {
     await this.rateLimit(`signup:${req.ip ?? 'unknown'}`);
     const { account } = await this.authService.signup(dto, req.ip); // F-13: pass ip for consent record
+    await this.actionLog.record({ actorId: account.id, action: 'signup', ...clientOf(req) });
     // BE-1 R2: no session at signup — the verification e-mail is the credential
     return { verificationRequired: true, email: account.email };
   }
@@ -85,6 +88,7 @@ export class AuthController {
     }
     const maxAge = dto.rememberMe ? REMEMBER_ME_MAX_AGE_S * 1000 : undefined; // ms for Express
     this.setCookie(res, result.token, maxAge);
+    await this.actionLog.record({ actorId: result.account.id, action: 'login', ...clientOf(req) });
     return { account: result.account };
   }
 
@@ -101,6 +105,7 @@ export class AuthController {
       if (ttl > 0) await this.redis.set(`denylist:${req.jti}`, '1', 'EX', ttl);
     }
     res.clearCookie(COOKIE_NAME, SESSION_COOKIE_OPTS);
+    await this.actionLog.record({ actorId: req.accountId, action: 'logout', ...clientOf(req) });
   }
 
   @UseGuards(SessionGuard)
@@ -135,11 +140,13 @@ export class AuthController {
   @HttpCode(200)
   async confirmVerification(
     @Body() dto: VerifyEmailConfirmDto,
+    @Req() req: AuthRequest,
     @Res({ passthrough: true }) res: Response,
   ): Promise<VerifyEmailConfirmResponse> {
     const { accountId } = await this.emailVerificationService.confirm(dto.token);
     const token = await this.authService.issueSessionToken(accountId);
     this.setCookie(res, token);
+    await this.actionLog.record({ actorId: accountId, action: 'login', ...clientOf(req) }); // the link opens the first session
     return { emailVerified: true };
   }
 

@@ -28,6 +28,7 @@ import { FollowsService } from '../follows/follows.service';
 import { BlocksService } from '../blocks/blocks.service';
 import { PrivacyService } from '../privacy/privacy.service';
 import { PAYMENT_PROVIDER, createPaymentProvider } from '../payments/payment-provider';
+import { ProjectDeletionService } from '../projects/project-deletion.service';
 
 @Global()
 @Module({
@@ -69,6 +70,8 @@ import { PAYMENT_PROVIDER, createPaymentProvider } from '../payments/payment-pro
     BlocksService,
     // F-14: the erasure cancels the account's subscriptions at the provider (MR-4 seam); stateless.
     { provide: PAYMENT_PROVIDER, useFactory: () => createPaymentProvider() },
+    // F-14: the erasure deletes sole-owned projects through CS-16 (Prisma + Notifications only; same escape hatch).
+    ProjectDeletionService,
     {
       // ponytail: factory collects processors; add new processors by extending inject + factory args
       provide: QUEUE_PROCESSORS,

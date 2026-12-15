@@ -1,0 +1,23 @@
+/* AD-10: the action log table (« Mon activité » and the staff « Journal d'activité »). A real table at every
+   width (its parts never switch to block or grid display: that strips the table semantics in some browsers). Under 640px it
+   reflows: fixed columns, tighter cells, long values wrap. No horizontal scroll. */
+.ep-alog { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ep-alog caption { text-align: left; padding: 12px 12px 4px; font-weight: 700; font-size: 15px; }
+.ep-alog th,
+.ep-alog td { padding: 10px 12px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.ep-alog thead tr { border-bottom: 2px solid var(--ink); }
+.ep-alog tbody tr { border-bottom: 1px solid var(--line); }
+.ep-alog tbody tr:last-child { border-bottom: 0; }
+.ep-alog summary { cursor: pointer; min-height: 44px; display: inline-flex; align-items: center; font-weight: 700; }
+.ep-alog-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
+.ep-alog-filters label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; }
+
+@media (max-width: 640px) {
+  .ep-alog { table-layout: fixed; font-size: 12px; }
+  .ep-alog th,
+  .ep-alog td { padding: 8px 6px; }
+  .ep-alog th:nth-child(1) { width: 27%; }
+  .ep-alog th:nth-child(2) { width: 29%; }
+  .ep-alog th:nth-child(3) { width: 18%; }
+  .ep-alog-filters > * { flex: 1 1 100%; }
+}

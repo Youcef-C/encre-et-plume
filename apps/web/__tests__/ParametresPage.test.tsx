@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import type { AccountSummary } from '@encre-et-plume/shared';
 
 const mockReplace = vi.hoisted(() => vi.fn());
@@ -109,6 +109,12 @@ describe('ParametresPage', () => {
       expect(d).toHaveAttribute('open');
       expect(d.querySelector(':scope > summary h2')).not.toBeNull();
     });
+  });
+
+  it('AD-10: the Sécurité section links to « Mon activité »', () => {
+    render(<ParametresPage />);
+    const row = screen.getByRole('heading', { level: 3, name: 'Mon activité' }).closest('.ep-set-row') as HTMLElement;
+    expect(within(row).getByRole('link', { name: 'Voir' })).toHaveAttribute('href', '/mon-activite');
   });
 
   it('omits the redesign header « Enregistrer » button — every setting saves on change', () => {

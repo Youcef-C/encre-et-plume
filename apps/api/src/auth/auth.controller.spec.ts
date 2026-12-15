@@ -12,6 +12,7 @@ import { RedisService } from '../redis/redis.service';
 import { EmailVerificationService } from './email-verification.service';
 import { PasswordResetService } from './password-reset.service';
 import { EMAIL_NOT_VERIFIED } from '@encre-et-plume/shared';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const JWT_SECRET = 'test-secret';
 
@@ -44,6 +45,7 @@ describe('Auth API (e2e)', () => {
   let passwordResetServiceMock: { requestReset: jest.Mock; confirm: jest.Mock; issueToken: jest.Mock };
   let jwtService: JwtService;
   let redisMock: ReturnType<typeof makeRedisMock>;
+  const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
 
   beforeAll(async () => {
     authService = {
@@ -75,6 +77,7 @@ describe('Auth API (e2e)', () => {
         { provide: RedisService, useValue: redisMock },
         { provide: EmailVerificationService, useValue: emailVerificationServiceMock },
         { provide: PasswordResetService, useValue: passwordResetServiceMock },
+        { provide: ActionLogService, useValue: actionLog },
         SessionGuard,
       ],
     }).compile();
@@ -90,6 +93,7 @@ describe('Auth API (e2e)', () => {
   afterAll(() => app.close());
 
   beforeEach(() => {
+    actionLog.record.mockClear();
     // Reset redis mock to safe defaults between tests
     redisMock.get.mockResolvedValue(null); // not denylisted
     redisMock.getOrThrow.mockResolvedValue(null); // not denylisted / no epoch (M3)
@@ -125,6 +129,16 @@ describe('Auth API (e2e)', () => {
 
       // Returns verificationRequired shape
       expect(res.body).toEqual({ verificationRequired: true, email: 'yuki@test.com' });
+    });
+
+    it('AD-10: logs the signup as the new account, with the ip and user agent', async () => {
+      (authService.signup as jest.Mock).mockResolvedValue({ account: MOCK_ACCOUNT });
+      await request(app.getHttpServer())
+        .post('/auth/signup')
+        .set('User-Agent', 'Mozilla/5.0 (Macintosh) Firefox/133.0')
+        .send({ displayName: 'Yuki Moreau', email: 'yuki@test.com', password: 'password123', birthdate: '1990-01-01', acceptCgu: true })
+        .expect(201);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'signup', ip: expect.any(String), userAgent: 'Mozilla/5.0 (Macintosh) Firefox/133.0' });
     });
 
     it('409 EMAIL_TAKEN + French message on duplicate email', async () => {
@@ -239,6 +253,19 @@ describe('Auth API (e2e)', () => {
         ? res.headers['set-cookie']
         : [res.headers['set-cookie']];
       expect(cookies.some((c: string) => c.startsWith('ep_session='))).toBe(true);
+    });
+
+    it('AD-10: logs a login only once the session is issued (not a failed attempt, not a pending 2FA)', async () => {
+      (authService.login as jest.Mock).mockResolvedValue({ account: MOCK_ACCOUNT, token: 'signed-jwt' });
+      await request(app.getHttpServer()).post('/auth/login').set('User-Agent', 'jest-ua').send({ email: 'yuki@test.com', password: 'password123' }).expect(200);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'login', ip: expect.any(String), userAgent: 'jest-ua' });
+      actionLog.record.mockClear();
+      (authService.login as jest.Mock).mockResolvedValue({ twoFactorRequired: true, challengeToken: 'c' });
+      await request(app.getHttpServer()).post('/auth/login').send({ email: 'yuki@test.com', password: 'password123' }).expect(200);
+      const { UnauthorizedException } = await import('@nestjs/common');
+      (authService.login as jest.Mock).mockRejectedValue(new UnauthorizedException());
+      await request(app.getHttpServer()).post('/auth/login').send({ email: 'yuki@test.com', password: 'wrong' }).expect(401);
+      expect(actionLog.record).not.toHaveBeenCalled();
     });
 
     it('401 INVALID_CREDENTIALS on wrong password (passes through service error)', async () => {
@@ -398,6 +425,11 @@ describe('Auth API (e2e)', () => {
     it('401 without session cookie', async () => {
       await request(app.getHttpServer()).post('/auth/logout').expect(401);
     });
+
+    it('AD-10: logs the logout as the session account', async () => {
+      await request(app.getHttpServer()).post('/auth/logout').set('Cookie', `ep_session=${validCookie('cuid-1')}`).set('User-Agent', 'jest-ua').expect(204);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'logout', ip: expect.any(String), userAgent: 'jest-ua' });
+    });
   });
 
   // ── F-11: Email verification endpoints ──────────────────────────────────────
@@ -463,6 +495,8 @@ describe('Auth API (e2e)', () => {
         : [res.headers['set-cookie']];
       expect(cookies.some((c: string) => c.startsWith('ep_session='))).toBe(true);
       expect(cookies.some((c: string) => c.includes('HttpOnly'))).toBe(true);
+      // AD-10: the link opens the first session, so it is a login.
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'login', ip: expect.any(String), userAgent: null });
     });
 
     it('400 on missing token field', async () => {

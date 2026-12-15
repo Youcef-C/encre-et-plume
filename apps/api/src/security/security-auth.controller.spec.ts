@@ -14,6 +14,7 @@ import { TwoFactorService } from './two-factor.service';
 import { EmailChangeService } from './email-change.service';
 import { AuthService } from '../auth/auth.service';
 import { RedisService } from '../redis/redis.service';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const JWT_SECRET = 'test-secret';
 
@@ -35,6 +36,7 @@ describe('SecurityAuthController — public /auth endpoints (F-18)', () => {
   let emailChange: { confirm: jest.Mock };
   let authService: { loginByAccountId: jest.Mock };
   let redisMock: { get: jest.Mock; del: jest.Mock };
+  const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
 
   beforeAll(async () => {
     twoFactor = { verifyChallenge: jest.fn() };
@@ -53,6 +55,7 @@ describe('SecurityAuthController — public /auth endpoints (F-18)', () => {
         { provide: AuthService, useValue: authService },
         { provide: RedisService, useValue: redisMock },
         { provide: JwtService, useValue: new JwtService({ secret: JWT_SECRET }) },
+        { provide: ActionLogService, useValue: actionLog },
       ],
     }).compile();
 
@@ -84,6 +87,19 @@ describe('SecurityAuthController — public /auth endpoints (F-18)', () => {
         ? res.headers['set-cookie']
         : [res.headers['set-cookie']];
       expect(cookies.some((c: string) => c.startsWith('ep_session='))).toBe(true);
+    });
+
+    it('AD-10: the completed 2FA challenge is the login (ip and user agent), a failed one logs nothing', async () => {
+      actionLog.record.mockClear();
+      twoFactor.verifyChallenge.mockResolvedValue({ accountId: 'cuid-1', rememberMe: false });
+      authService.loginByAccountId.mockResolvedValue({ account: MOCK_ACCOUNT, token: 'session-jwt' });
+      await request(app.getHttpServer()).post('/auth/2fa/verify').set('User-Agent', 'jest-ua').send({ challengeToken: 'valid-challenge', code: '123456' }).expect(200);
+      expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'cuid-1', action: 'login', ip: expect.any(String), userAgent: 'jest-ua' });
+      actionLog.record.mockClear();
+      const { UnauthorizedException } = await import('@nestjs/common');
+      twoFactor.verifyChallenge.mockRejectedValue(new UnauthorizedException());
+      await request(app.getHttpServer()).post('/auth/2fa/verify').send({ challengeToken: 'bad', code: '000000' }).expect(401);
+      expect(actionLog.record).not.toHaveBeenCalled();
     });
 
     it('401 TWO_FACTOR_CHALLENGE_INVALID when challenge expired', async () => {

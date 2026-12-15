@@ -6,16 +6,13 @@ import Link from 'next/link';
 import { acknowledgeSanction, appealMySanction, getMySanctions } from '../../lib/api';
 import { useSession } from '../../lib/session';
 import { useFetchState } from '../../lib/useFetchState';
+import { useLoadMore } from '../../lib/useLoadMore';
 import SanctionCard from './SanctionCard';
-import { useState } from 'react';
-import type { SanctionDto } from '@encre-et-plume/shared';
 
 export default function SanctionsClient() {
   const { account, loading, refresh } = useSession();
   const { state, data, retry } = useFetchState(() => (account ? getMySanctions() : Promise.resolve({ items: [], nextCursor: null })), [account?.id]);
-  const [more, setMore] = useState<{ items: SanctionDto[]; nextCursor: string | null } | null>(null);
-  const items = [...(data?.items ?? []), ...(more?.items ?? [])];
-  const next = more ? more.nextCursor : (data?.nextCursor ?? null);
+  const { items, next, busy, error, loadMore, reset } = useLoadMore(data, getMySanctions);
 
   if (loading) return <div aria-busy="true" style={{ minHeight: 300 }} />;
   if (!account) {
@@ -55,14 +52,19 @@ export default function SanctionsClient() {
               onAppeal={(m) => appealMySanction(s.id, m)}
               onAcknowledge={() => acknowledgeSanction(s.id)}
               onChanged={() => {
-                setMore(null);
+                reset();
                 retry();
                 void refresh(); // the banner reads /auth/me
               }}
             />
           ))}
+          {error && (
+            <p role="alert" style={{ color: 'var(--red-text)', fontSize: 13, margin: 0 }}>
+              Impossible de charger la suite.
+            </p>
+          )}
           {next && (
-            <button type="button" className="ep-btn-secondary" onClick={() => void getMySanctions(next).then((r) => setMore({ items: [...(more?.items ?? []), ...r.items], nextCursor: r.nextCursor }))} style={{ minHeight: 44, padding: '0 16px', justifySelf: 'start' }}>
+            <button type="button" className="ep-btn-secondary" aria-disabled={busy} aria-busy={busy} onClick={() => void loadMore()} style={{ minHeight: 44, padding: '0 16px', justifySelf: 'start' }}>
               Voir plus
             </button>
           )}

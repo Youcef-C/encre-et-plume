@@ -3,7 +3,7 @@
  * the assertions are on the exact `where` filters and cutoffs the sweeps issue.
  */
 import type { Job } from 'bullmq';
-import { MaintenanceProcessor } from './maintenance.processor';
+import { MaintenanceProcessor, SUPPORT_REPLY_SWEEP_JOB } from './maintenance.processor';
 import { SWEEP_PAGE, SWEEP_RUN_CAP } from '../../maintenance/sweep';
 import * as Y from 'yjs';
 
@@ -22,8 +22,12 @@ function makePrisma() {
     scenarioUpdate: tokenModel(),
     scenarioDocument: { findUnique: jest.fn().mockResolvedValue({ ydocState: null }), update: jest.fn().mockResolvedValue({}) },
     event: tokenModel(), // F-23 B14
+    userActionLog: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn().mockResolvedValue({ count: 0 }), deleteMany: jest.fn() }, // AD-10 retention
     project: tokenModel(), // CS-16 purge scan
+    supportTicket: tokenModel(), // AD-14 retention
+    supportTicketEvent: tokenModel(), // AD-14 pending replies
     contest: { findMany: jest.fn().mockResolvedValue([]) }, // PE-6 results sweep
+    article: { findMany: jest.fn().mockResolvedValue([]) }, // AD-8 scheduled publication
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn(prisma)),
   };
   return prisma;
@@ -97,6 +101,24 @@ describe('MaintenanceProcessor (F-25)', () => {
   });
 
   // ── B5/B8 + B11 · delegation, never a second implementation ─────────────────
+
+  it('AD-14 · the pending support replies run on their own 10-minute job, through EmailService; the nightly gc only purges anonymous tickets', async () => {
+    const email = { send: jest.fn().mockResolvedValue(undefined) };
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never, undefined, email as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    prisma.supportTicketEvent.findMany.mockResolvedValueOnce([{ id: 'ev1', body: 'Merci', ticket: { name: 'Yuki', email: 'y@example.com', message: 'm' } }]);
+    prisma.supportTicketEvent.update = jest.fn().mockResolvedValue({});
+    await p.process({}, { name: SUPPORT_REPLY_SWEEP_JOB } as Job);
+    expect(email.send).toHaveBeenCalledWith('support_reply', 'y@example.com', expect.any(Object), { idempotencyKey: 'support-reply-ev1' });
+    prisma.supportTicketEvent.findMany.mockClear();
+    await processor.process({}, {} as Job);
+    expect(prisma.supportTicketEvent.findMany).not.toHaveBeenCalled();
+    expect(prisma.supportTicket.findMany).toHaveBeenCalled();
+  });
+
+  it('AD-14 · without EmailService the support-reply job rejects (a wiring gap is visible, not a silent skip)', async () => {
+    await expect(processor.process({}, { name: SUPPORT_REPLY_SWEEP_JOB } as Job)).rejects.toThrow(/EmailService is not wired/);
+  });
 
   it('B8 · delegates the data-exports sweep to the existing PrivacyService.purgeExpiredExports()', async () => {
     await processor.process({}, {} as Job);
@@ -223,6 +245,22 @@ describe('MaintenanceProcessor (F-25)', () => {
 
     expect(prisma.event.findMany.mock.calls.length).toBe(SWEEP_RUN_CAP / SWEEP_PAGE);
   });
+  // ── AD-10 · action log: ip and browser kept 12 months (GDPR 5(1)(e)), the row itself kept ──
+
+  it('AD-10 · nulls the ip and user agent of action-log rows older than 12 months, never deletes the rows', async () => {
+    prisma.userActionLog.findMany.mockResolvedValueOnce(rows(2));
+    prisma.userActionLog.updateMany.mockResolvedValueOnce({ count: 2 });
+    await processor.process({}, {} as Job);
+    const arg = prisma.userActionLog.findMany.mock.calls[0][0] as { where: { createdAt: { lt: Date }; OR: unknown }; take: number };
+    expect(arg.where.OR).toEqual([{ ip: { not: null } }, { userAgent: { not: null } }]); // the partial index's predicate
+    expect(arg.take).toBe(SWEEP_PAGE);
+    const age = Date.now() - arg.where.createdAt.lt.getTime();
+    expect(age).toBeGreaterThanOrEqual(365 * DAY - 2 * DAY); // 12 calendar months
+    expect(age).toBeLessThanOrEqual(366 * DAY + 5000);
+    expect(prisma.userActionLog.updateMany).toHaveBeenCalledWith({ where: { id: { in: ['id-0', 'id-1'] } }, data: { ip: null, userAgent: null } });
+    expect(prisma.userActionLog.deleteMany).not.toHaveBeenCalled();
+  });
+
   // ── CS-21 · scenario-compaction (B2/A6) ─────────────────────────────────────
 
   const compactionJob = { name: 'scenario-compaction' } as Job;
@@ -306,6 +344,25 @@ describe('MaintenanceProcessor (F-25)', () => {
     expect(prisma.notification.deleteMany).not.toHaveBeenCalled(); // the nightly gc sweeps were not run
   });
 
+  it('AD-9 · the */10 sweep announces a contest that closed on its own, with a bucketed job id', async () => {
+    const enqueue = jest.fn();
+    prisma.contest.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.closedAnnouncedAt === null ? [{ id: 'c9' }] : []));
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue } as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    const w = prisma.contest.findMany.mock.calls.map((c: any) => c[0].where).find((x: any) => x.closedAnnouncedAt === null);
+    expect(w.publishedAt).toEqual({ not: null });
+    expect(w.endsAt.lt.getTime()).toBeLessThan(Date.now() - 9 * 60_000);
+    expect(enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest-closed', { contestId: 'c9', bucket: expect.any(Number) }, { idempotencyKey: expect.stringMatching(/^contest-closed-c9-\d+$/) });
+  });
+
+  it('AD-8 · the */10 sweep publishes scheduled articles that are due', async () => {
+    const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, { enqueue: jest.fn() } as never, {} as never, {} as never);
+    jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
+    await p.process({}, { name: 'contest-results-sweep' } as Job);
+    expect(prisma.article.findMany.mock.calls[0][0].where).toMatchObject({ status: 'draft', scheduledAt: { lte: expect.any(Date) } });
+  });
+
   it('PE-6 · the nightly gc no longer carries the results sweep (a lost enqueue must not wait a day)', async () => {
     await processor.process({}, { name: 'gc' } as Job);
     expect(prisma.contest.findMany).not.toHaveBeenCalled();
@@ -316,7 +373,7 @@ describe('MaintenanceProcessor (F-25)', () => {
     const failed = new Set<string>();
     const accepted: string[] = [];
     const queue = { enqueue: jest.fn(async (_q: string, _n: string, _d: unknown, o: { idempotencyKey: string }) => { if (!failed.has(o.idempotencyKey)) accepted.push(o.idempotencyKey); }) };
-    prisma.contest.findMany.mockResolvedValue([{ id: 'c1' }]);
+    prisma.contest.findMany.mockImplementation(async ({ where }: { where: Record<string, unknown> }) => (where.closedAnnouncedAt === null ? [] : [{ id: 'c1' }]));
     const p = new MaintenanceProcessor(prisma as never, privacy as never, media as never, queue as never, {} as never, {} as never);
     jest.spyOn(p['logger'], 'log').mockImplementation(() => undefined);
     const now = jest.spyOn(Date, 'now');

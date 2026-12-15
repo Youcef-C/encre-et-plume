@@ -5,6 +5,7 @@ import { ProfilesService } from './profiles.service';
 import { SessionGuard } from '../auth/guards/session.guard';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import type { AuthRequest } from '../auth/guards/session.guard';
+import { ActionLogService } from '../action-log/action-log.service';
 
 const PROFILE_RESPONSE = {
   slug: 'yuki-moreau',
@@ -19,6 +20,8 @@ const PROFILE_RESPONSE = {
   tags: [],
   counters: { followers: 0, likes: 0, works: 0, supporters: 0 },
 };
+
+const actionLog = { record: jest.fn().mockResolvedValue(undefined) }; // AD-10
 
 describe('ProfilesController', () => {
   let controller: ProfilesController;
@@ -35,6 +38,7 @@ describe('ProfilesController', () => {
       controllers: [ProfilesController],
       providers: [
         { provide: ProfilesService, useValue: service },
+        { provide: ActionLogService, useValue: actionLog },
         { provide: SessionGuard, useValue: { canActivate: () => true } },
         { provide: OptionalSessionGuard, useValue: { canActivate: () => true } },
       ],
@@ -78,6 +82,17 @@ describe('ProfilesController', () => {
 
     expect(res).toEqual([]);
     expect(service.getPortfolio).toHaveBeenCalledWith('yuki-moreau', 'viewer');
+  });
+
+  it('AD-10: a saved profile edit is logged as the session account; a refused one is not', async () => {
+    actionLog.record.mockClear();
+    service.updateMine.mockResolvedValue({});
+    await controller.updateMine({ accountId: 'acc-1' } as AuthRequest, { bio: 'Dessin et encrage' } as never);
+    expect(actionLog.record).toHaveBeenCalledWith({ actorId: 'acc-1', action: 'profile_update' });
+    actionLog.record.mockClear();
+    service.updateMine.mockRejectedValue(new NotFoundException());
+    await expect(controller.updateMine({ accountId: 'acc-1' } as AuthRequest, {} as never)).rejects.toThrow(NotFoundException);
+    expect(actionLog.record).not.toHaveBeenCalled();
   });
 
   it('PATCH /profiles/me delegates to updateMine with accountId from request', async () => {

@@ -370,6 +370,18 @@ describe('ContestOrganizerService', () => {
       await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w2' })).rejects.toBeInstanceOf(NotFoundException);
     });
 
+    it('addEntry: blocks are checked against the contest organizer too, and a banned creator is refused', async () => {
+      const { svc, prisma } = setup();
+      const staff = { accountId: 'staff1', organizerId: 'ed1' as string | null };
+      prisma.contest.findFirst.mockResolvedValue(live({ organizerId: 'ed1' }));
+      prisma.account.findFirst.mockResolvedValue({ id: 'cr1' });
+      prisma.work.findFirst.mockResolvedValue({ audienceRating: 'Tout public' });
+      (svc as any).blocks.hiddenAuthorIds.mockImplementation(async (id: string) => (id === 'ed1' ? new Set(['cr1']) : new Set()));
+      await expect(svc.addEntry(staff, 'c1', { creatorId: 'cr1', workId: 'w1' })).rejects.toBeInstanceOf(NotFoundException);
+      expect((svc as any).blocks.hiddenAuthorIds).toHaveBeenCalledWith('ed1');
+      expect(prisma.account.findFirst.mock.calls[0][0].where).toMatchObject({ id: 'cr1', deletedAt: null, bannedAt: null });
+    });
+
     it('addEntry: a duplicate is a 409 and one of work or illustration is required', async () => {
       const { svc, prisma } = setup();
       const staff = { accountId: 'staff1', organizerId: null as string | null };

@@ -127,7 +127,8 @@ export default function EditorAccountsAdmin() {
             <li key={r.id} style={{ display: 'flex', flexWrap: 'wrap', gap: 12, justifyContent: 'space-between', padding: '14px 16px', borderBottom: '1px solid var(--line)' }}>
               <div style={{ minWidth: 0, flex: '1 1 320px', overflowWrap: 'anywhere', fontSize: 14, lineHeight: 1.5 }}>
                 <div style={{ fontWeight: 700 }}>
-                  <Parts items={[r.houseName, r.accountName]} />
+                  {/* F-14: an erased editor's request keeps the decision, not the house name. */}
+                  <Parts items={[r.houseName || 'Maison effacée', r.accountName]} />
                 </div>
                 <div style={{ color: 'var(--muted)', fontSize: 13 }}>
                   <Parts items={[r.accountEmail, `demande du ${fmt(r.createdAt)}`]} />

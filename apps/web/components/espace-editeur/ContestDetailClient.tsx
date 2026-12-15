@@ -238,6 +238,11 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
         </div>
         <div className="ed-spacer" />
         <div className="ed-head-actions">
+          {scope === 'editeur' && (
+            <Link href={`/espace-editeur/actualites/nouveau?concours=${c.id}`} className="ep-btn-secondary ed-tap" style={{ ...small, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+              Rédiger l&apos;actualité du concours
+            </Link>
+          )}
           {scope !== 'jury' && c.state !== 'results' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
           {scope !== 'jury' && c.state === 'draft' && (scope === 'editeur' || platform) && (
             <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(staff ? await api.setAdminContestStatus(id, 'publish') : await api.publishContest(id)), refresh)}>{label('Publier le concours')}</button>

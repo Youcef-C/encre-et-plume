@@ -11,10 +11,13 @@ import { CHAPTER_RELEASE_JOB, CHAPTER_RELEASE_SWEEP_JOB, releaseChapter, release
 import { FollowsService } from '../../follows/follows.service';
 import { BlocksService } from '../../blocks/blocks.service';
 import { QueueService } from '../queue.service';
+import { EmailService } from '../../email/email.service';
+import { purgeAnonymousTickets, resendPendingReplies } from '../../support/support-sweeps';
 import { purgeDeletedProjects } from '../../projects/project-purge';
 import { RedisService } from '../../redis/redis.service';
 import { reconcileBanFlags } from '../../accounts/ban';
-import { CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
+import { CONTEST_CLOSED_JOB, CONTEST_RESULTS_JOB, contestResultsJobId } from '../../editeur/contest-results-job';
+import { publishDueArticles } from '../../news/articles-admin.service';
 import { reconcileSuspensionFlags } from '../../accounts/sanction';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -31,6 +34,8 @@ const EVENT_RETENTION_D = EVENT_RETENTION_DAYS;
 export const COMPACTION_JOB = 'scenario-compaction';
 /** PE-6 — every 10 minutes: re-queue contest results that were published but never announced. */
 export const CONTEST_RESULTS_SWEEP_JOB = 'contest-results-sweep';
+/** AD-14 — every 10 minutes: send again the staff replies whose e-mail was never queued. */
+export const SUPPORT_REPLY_SWEEP_JOB = 'support-reply-sweep';
 const SWEEP_BUCKET_MS = 10 * 60_000;
 
 /** One sweep = a name and something that deletes garbage and says how much. Not a framework. */
@@ -54,6 +59,7 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     private readonly follows: FollowsService,
     private readonly blocks: BlocksService,
     @Optional() private readonly redis?: RedisService, // AD-6: the ban-flag reconciliation (absent in unit specs that predate it)
+    @Optional() private readonly email?: EmailService, // AD-14: pending support replies
   ) {}
 
   /** PE-6: results published (and the fan-out had time to run) but never announced: queue the fan-out again. */
@@ -69,6 +75,17 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     return due.length;
   }
 
+  /** AD-9: a published contest whose deadline passed (it closed by itself, or an explicit close whose fan-out was lost) and was never announced. */
+  private async reannounceContestClosures(): Promise<number> {
+    const due = await this.prisma.contest.findMany({
+      where: { publishedAt: { not: null }, endsAt: { lt: new Date(Date.now() - 10 * 60_000) }, closedAnnouncedAt: null },
+      select: { id: true }, take: SWEEP_PAGE, orderBy: { id: 'asc' },
+    });
+    const bucket = Math.floor(Date.now() / SWEEP_BUCKET_MS);
+    for (const c of due) await this.queueService.enqueue('notifications-fanout', CONTEST_CLOSED_JOB, { contestId: c.id, bucket }, { idempotencyKey: `${CONTEST_CLOSED_JOB}-${c.id}-${bucket}` });
+    return due.length;
+  }
+
   private audience() {
     return { followerIds: this.follows.followerIds.bind(this.follows), blockedPairIds: this.blocks.blockedPairIds.bind(this.blocks) };
   }
@@ -78,8 +95,16 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
     // ponytail: a name branch beats a second queue + processor + registration. If the nightly GC ever
     // delays compaction noticeably, this graduates to its own queue.
     if (job?.name === COMPACTION_JOB) return this.compactAbandonedScenarios();
+    if (job?.name === SUPPORT_REPLY_SWEEP_JOB) {
+      // Optional only because older unit specs build the processor without it: a wiring gap must fail the job loudly, never skip it.
+      if (!this.email) throw new Error('support-reply-sweep: EmailService is not wired into MaintenanceProcessor');
+      await resendPendingReplies(this.prisma, this.email);
+      return;
+    }
     if (job?.name === CONTEST_RESULTS_SWEEP_JOB) {
       await this.reannounceContestResults();
+      await this.reannounceContestClosures();
+      await publishDueArticles(this.prisma); // AD-8: scheduled articles whose date has come
       return;
     }
     // Studio 5F — a scheduled chapter's release (delayed job). Same ponytail: graduates to its own queue
@@ -99,7 +124,9 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
       { name: 'notifications', run: () => this.sweepNotifications() },
       { name: 'scenario-updates', run: () => this.sweepScenarioUpdates() },
       { name: 'events', run: () => this.sweepEvents() }, // F-23
+      { name: 'action-log-client', run: () => this.sweepActionLogClient() }, // AD-10 retention
       { name: 'deleted-projects', run: () => purgeDeletedProjects(this.prisma, this.media) }, // CS-16
+      { name: 'support-anonymous', run: () => purgeAnonymousTickets(this.prisma) }, // AD-14 retention
       // AD-6: re-set `banned:` for every banned account, drop orphan flags (Redis eviction, DB restores, a failed commit).
       ...(this.redis ? [{ name: 'ban-flags', run: () => reconcileBanFlags(this.prisma, this.redis!) }] : []),
       // AD-13: same for the suspension flags (they also expire by themselves at the end date).
@@ -228,6 +255,28 @@ export class MaintenanceProcessor implements JobProcessor<Record<string, unknown
         }),
       async (rows) =>
         (await this.prisma.event.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } })).count,
+    );
+  }
+
+  /**
+   * AD-10 / GDPR 5(1)(e): the ip and user agent of an action-log row are kept 12 months (the privacy policy's
+   * figure), then nulled. The row itself stays: it is the record of what the person did. The `OR` is the
+   * predicate of the partial index on createdAt (migration 20261219000000), so the scan only meets rows still
+   * holding one.
+   */
+  private async sweepActionLogClient(): Promise<number> {
+    const cutoff = new Date();
+    cutoff.setMonth(cutoff.getMonth() - 12);
+    return sweepPaged<{ id: string }>(
+      (cursor) =>
+        this.prisma.userActionLog.findMany({
+          where: { createdAt: { lt: cutoff }, OR: [{ ip: { not: null } }, { userAgent: { not: null } }], ...afterCursor(cursor) },
+          take: SWEEP_PAGE,
+          orderBy: { id: 'asc' },
+          select: { id: true },
+        }),
+      async (rows) =>
+        (await this.prisma.userActionLog.updateMany({ where: { id: { in: rows.map((r) => r.id) } }, data: { ip: null, userAgent: null } })).count,
     );
   }
 

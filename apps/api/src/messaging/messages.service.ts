@@ -393,7 +393,8 @@ export class MessagesService {
     const blocked = await this.blocks.blockedPairIds(accountId);
 
     const rows = (await this.prisma.messageLike.findMany({
-      where: { messageId, ...(blocked.size > 0 ? { accountId: { notIn: [...blocked] } } : {}) },
+      // F-14: an erased account's like stays in the count, never in the list.
+      where: { messageId, account: { deletedAt: null }, ...(blocked.size > 0 ? { accountId: { notIn: [...blocked] } } : {}) },
       // (createdAt, accountId) is a total order, so the cursor can never skip or repeat a row.
       orderBy: [{ createdAt: 'desc' }, { accountId: 'desc' }],
       take: limit,

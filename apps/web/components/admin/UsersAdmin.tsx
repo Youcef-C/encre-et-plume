@@ -4,6 +4,7 @@
 // labelled role switcher that always asks for confirmation before persisting. The API is the authority
 // (last-admin guard, admin-only); a failed change leaves the controlled switcher on the previous role.
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { ADMIN_USER_STATUSES, ADMIN_USER_STATUS_LABEL, USER_ROLES, type AdminUser, type AdminUserStatus, type UserRole } from '@encre-et-plume/shared';
 import { changeUserRole, getAdminUsers, unbanUser } from '../../lib/api';
 import { useSession } from '../../lib/session';
@@ -203,6 +204,9 @@ export default function UsersAdmin() {
                     <button type="button" className="ep-btn-secondary" aria-label={`Historique des sanctions de ${u.displayName}`} onClick={() => setHistory(u)} style={{ minHeight: 44, padding: '0 16px' }}>
                       Historique
                     </button>
+                    <Link href={`/admin/journal/${u.id}`} className="ep-btn-secondary" aria-label={`Journal d'activité de ${u.displayName}`} style={{ minHeight: 44, padding: '0 16px', display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>
+                      Journal
+                    </Link>
                     {u.status === 'banned' ? (
                       <button type="button" className="ep-btn-secondary" aria-label={`Débannir ${u.displayName}`} onClick={() => setUnbanning(u)} style={{ minHeight: 44, padding: '0 16px' }}>
                         Débannir

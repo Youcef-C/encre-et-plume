@@ -151,11 +151,35 @@ describe('access gates (18+, premium, erased authors)', () => {
   it('erased authors are filtered from the list, the total, parents and hearts', async () => {
     const { svc, prisma } = make();
     await svc.list('u1', { targetType: 'illustration', targetId: T });
-    expect(prisma.comment.findMany.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
+    expect(prisma.comment.findMany.mock.calls[0][0].where.OR[0].author).toEqual({ deletedAt: null });
     expect(prisma.comment.count.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
     prisma.comment.findFirst.mockResolvedValue({ authorId: 'u9' });
     await svc.create('u1', { targetType: 'illustration', targetId: T, body: 'x', parentId: 'p1' });
     expect(prisma.comment.findFirst.mock.calls[0][0].where.author).toEqual({ deletedAt: null });
+  });
+
+  it('F-14: replies under an erased author\'s comment stay, under a « Commentaire supprimé » placeholder parent', async () => {
+    const { svc, prisma } = make();
+    const erased = { id: 'gone', displayName: 'Yuki Moreau', profileSlug: 'yuki', avatar: 'a.webp', deletedAt: new Date('2026-12-10') };
+    prisma.comment.findMany.mockImplementation(async (args: { where: { parentId: unknown } }) =>
+      args.where.parentId === null
+        ? [row({ id: 'c9', authorId: 'gone', author: erased, body: '', heartCount: 4 })]
+        : [{ ...row({ id: 'r1', body: 'Merci' }), parentId: 'c9' }],
+    );
+    const res = await svc.list('u1', { targetType: 'illustration', targetId: T });
+    // A top-level comment shows when its author is live, or when a reply that would be shown hangs under it.
+    const where = prisma.comment.findMany.mock.calls[0][0].where;
+    expect(where.author).toBeUndefined();
+    expect(where.OR).toEqual([
+      { author: { deletedAt: null } },
+      { replies: { some: expect.objectContaining({ author: { deletedAt: null }, status: { in: ['visible', 'hidden'] } }) } },
+    ]);
+    // The placeholder carries nothing of the person (erasure is async: the name may still be live).
+    expect(res.items[0]).toEqual(expect.objectContaining({
+      id: 'c9', deleted: true, authorId: '', authorName: 'Utilisateur supprimé', authorSlug: '', authorAvatar: null,
+      body: '', hidden: false, heartCount: 0, canRestore: false,
+    }));
+    expect(res.items[0].replies.map((r) => r.body)).toEqual(['Merci']);
   });
 
   it('the total skips blocked and muted authors too', async () => {

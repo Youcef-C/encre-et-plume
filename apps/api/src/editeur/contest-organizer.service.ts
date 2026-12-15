@@ -365,8 +365,10 @@ export class ContestOrganizerService {
     const c = await this.openForDecisions(a, id);
     if (!!dto.workId === !!dto.illustrationId) throw bad('Choisissez une œuvre ou une illustration.');
     const notFound = new NotFoundException('Cette participation est introuvable.');
-    const creator = await this.prisma.account.findFirst({ where: { id: dto.creatorId, deletedAt: null }, select: { id: true } });
+    const creator = await this.prisma.account.findFirst({ where: { id: dto.creatorId, deletedAt: null, bannedAt: null }, select: { id: true } });
+    // Blocks count both ways: the acting staff member's, and the contest organizer's (an editor who blocked this creator).
     if (!creator || (await this.blocks.hiddenAuthorIds(a.accountId)).has(creator.id)) throw notFound;
+    if (c.organizerId && c.organizerId !== a.accountId && (await this.blocks.hiddenAuthorIds(c.organizerId)).has(creator.id)) throw notFound;
     const target = dto.workId
       ? await this.prisma.work.findFirst({ where: { id: dto.workId, ...PUBLIC_CONTENT, creators: { some: { accountId: creator.id, retiredAt: null } } }, select: { audienceRating: true } })
       : await this.prisma.illustration.findFirst({ where: { id: dto.illustrationId, artistId: creator.id, ...PUBLIC_CONTENT }, select: { genres: true } });
