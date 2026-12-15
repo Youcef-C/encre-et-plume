@@ -116,7 +116,7 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
     try {
       const p = await this.prisma.payment.findUnique({
         where: { id: paymentId },
-        select: { description: true, amountCents: true, receiptNumber: true, paidAt: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
+        select: { description: true, amountCents: true, receiptNumber: true, paidAt: true, withdrawalWaivedAt: true, payer: { select: { email: true, displayName: true, deletedAt: true } } },
       });
       if (!p?.receiptNumber || !p.paidAt || p.payer.deletedAt) return;
       // The receipt's own frozen lines (the PDF says the same).
@@ -130,6 +130,11 @@ export class StripeEventsProcessor implements JobProcessor<StripeEventJob> {
           description: p.description,
           amount: eurosLabel(p.amountCents),
           paymentsUrl: `${webOrigin()}/mes-paiements`,
+          // C. conso L221-13: the express request and the acknowledged loss of withdrawal, confirmed with the receipt
+          // (COUNSEL REVIEW of the wording).
+          ...(p.withdrawalWaivedAt && {
+            waiver: `Le ${frenchDate(p.withdrawalWaivedAt)}, vous avez demandé l'accès immédiat aux contenus de cet abonnement et reconnu perdre votre droit de rétractation (article L. 221-28 du Code de la consommation).`,
+          }),
         },
         { idempotencyKey: `receipt-${paymentId}` },
       );

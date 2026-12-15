@@ -156,6 +156,11 @@ export interface PaymentReceiptEmailData {
   amount: string;
   /** « Mes paiements », where the PDF is downloaded. */
   paymentsUrl: string;
+  /**
+   * A subscription charge: the confirmation, on this durable medium, of the express request for immediate access and of the
+   * acknowledged loss of the right of withdrawal (C. conso L221-13, L221-28 13°), with its date. Absent for a gift.
+   */
+  waiver?: string;
 }
 
 /** MR-7: `notice` is the in-app sentence (the decision and the amount, or why it is refunded). */

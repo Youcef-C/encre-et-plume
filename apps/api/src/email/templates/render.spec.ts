@@ -202,6 +202,13 @@ describe('renderEmail — MR-7 receipts and refunds', () => {
     expect(`${subject}${text}`).not.toMatch(/[—·]/);
   });
 
+  it('fix round 2 (C. conso L221-13): a subscription receipt confirms the express request and the waiver of withdrawal', () => {
+    const waiver = "Le 3 décembre 2026, vous avez demandé l'accès immédiat aux contenus de cet abonnement et reconnu perdre votre droit de rétractation (article L. 221-28 du Code de la consommation).";
+    const base = { displayName: 'Léa', receiptNumber: 'EP-000042', date: '3 décembre 2026', description: 'Abonnement, palier Mécène : Lames de Brume', amount: '5,00 €', paymentsUrl: 'https://encre.test/mes-paiements' };
+    expect(renderEmail('payment_receipt', { ...base, waiver }).text).toContain(waiver);
+    expect(renderEmail('payment_receipt', base).text).not.toContain('rétractation'); // a gift asks for nothing
+  });
+
   it('refund_update: the notice, mandatory, without em dash or point médian', () => {
     const notice = 'Votre demande de remboursement de 5,00 € est acceptée : le remboursement est en cours.';
     const { subject, text } = renderEmail('refund_update', { displayName: 'Léa', notice });

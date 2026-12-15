@@ -282,6 +282,8 @@ export function renderPaymentReceiptEmail(params: Record<string, string>): { sub
       `Description : ${params['description'] ?? ''}`,
       // No VAT is computed on a support payment yet (finance to confirm): the amount paid, never a « TTC » claim.
       `Montant payé : ${params['amount'] ?? ''}`,
+      // C. conso L221-13: the waiver of withdrawal confirmed on a durable medium (COUNSEL REVIEW of the wording).
+      ...(params['waiver'] ? [``, params['waiver']] : []),
       ``,
       `Le reçu en PDF et vos autres paiements sont dans « Mes paiements » : ${params['paymentsUrl'] ?? ''}`,
       ``,

@@ -894,6 +894,21 @@ describe('StripeEventsProcessor', () => {
       );
     });
 
+    it('fix round 2: a subscription receipt confirms the waiver the supporter gave, with its date (C. conso L221-13)', async () => {
+      const { prisma } = mr7Db(invoicePaid());
+      (prisma as unknown as { payment: { findUnique: jest.Mock } }).payment.findUnique.mockResolvedValue({
+        description: 'Abonnement, palier Mécène : Lames de Brume', amountCents: 1200, receiptNumber: 42, paidAt: new Date('2026-12-03T10:00:00Z'),
+        withdrawalWaivedAt: new Date('2026-12-03T09:58:00Z'), payer: { email: 'theo@example.test', displayName: 'Théo Lambert', deletedAt: null },
+      });
+      await runMr7(prisma);
+      expect(email.send).toHaveBeenCalledWith(
+        'payment_receipt',
+        'theo@example.test',
+        expect.objectContaining({ waiver: "Le 3 décembre 2026, vous avez demandé l'accès immédiat aux contenus de cet abonnement et reconnu perdre votre droit de rétractation (article L. 221-28 du Code de la consommation)." }),
+        expect.anything(),
+      );
+    });
+
     it('a redelivered charge (its earning is there) makes no second payment and sends no second receipt', async () => {
       const { tx, prisma } = mr7Db(invoicePaid());
       tx.earning.findUnique.mockResolvedValue({ id: 'earn-1' });
