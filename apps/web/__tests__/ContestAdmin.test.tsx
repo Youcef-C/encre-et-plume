@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { OrganizerContestDto, OrganizerEntryDto } from '@encre-et-plume/shared';
 
@@ -107,6 +107,25 @@ describe('AD-9 admin console', () => {
     await user.type(await screen.findByLabelText('Désigner une personne du jury'), 'Ken');
     await user.click(await screen.findByRole('button', { name: 'Ajouter Kenji au jury' }));
     expect(api.addContestReviewer).toHaveBeenCalledWith('c1', 'u7');
+  });
+
+  it('keeps the jury search text while a refresh re-reads the contest (the page does not remount)', async () => {
+    const user = userEvent.setup();
+    let reread!: (c: ReturnType<typeof contest>) => void;
+    vi.mocked(api.getAdminContest)
+      .mockResolvedValueOnce(contest({ state: 'closed' }))
+      .mockReturnValueOnce(new Promise((r) => { reread = r; }));
+    vi.mocked(api.decideJudgingEntry).mockResolvedValue(undefined);
+    vi.mocked(api.searchPeople).mockResolvedValue({ items: [] } as never);
+    render(<ContestDetailClient id="c1" scope="admin" />);
+    await user.type(await screen.findByLabelText('Désigner une personne du jury'), 'Ken');
+    await user.click(screen.getByRole('button', { name: 'Disqualifier' }));
+    await user.type(screen.getByLabelText('Motif de la disqualification'), 'Hors sujet');
+    await user.click(screen.getByRole('button', { name: 'Confirmer la disqualification' }));
+    await waitFor(() => expect(api.getAdminContest).toHaveBeenCalledTimes(2));
+    expect(screen.getByLabelText('Désigner une personne du jury')).toHaveValue('Ken');
+    reread(contest({ state: 'closed' }));
+    await waitFor(() => expect(screen.getByLabelText('Désigner une personne du jury')).toHaveValue('Ken'));
   });
 
   it('judging rows show the avatar link, the preview, the date and the public votes', async () => {
