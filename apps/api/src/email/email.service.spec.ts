@@ -1,7 +1,7 @@
 // F-16 + F-15: EmailService.send() unit tests.
 import { EMAIL_TEMPLATES, NOTIFICATION_TYPE_META } from '@encre-et-plume/shared';
 import type { EmailTemplateKey } from '@encre-et-plume/shared';
-import { EmailService } from './email.service';
+import { EMAIL_RETRY, EmailService } from './email.service';
 import type { QueueService } from '../queue/queue.service';
 import type { NotificationPreferencesService } from '../preferences/preferences.service';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -50,6 +50,13 @@ describe('EmailService.send', () => {
     expect(data.to).toBe('yuki@test.com');
     expect(data.template).toBe('welcome');
     expect(data.params).toMatchObject({ displayName: 'Yuki' });
+  });
+
+  it('F-16: every e-mail job retries patiently (8 attempts from 30 s, doubling), so a crashed send is retried after its pending claim lapses', async () => {
+    await service.send('welcome', 'yuki@test.com', { displayName: 'Yuki' });
+    const [, , , opts] = queueService.enqueue.mock.calls[0] as [string, string, unknown, { attempts: number; backoffMs: number }];
+    expect(opts).toMatchObject({ attempts: EMAIL_RETRY.attempts, backoffMs: EMAIL_RETRY.backoffMs });
+    expect(EMAIL_RETRY).toEqual({ attempts: 8, backoffMs: 30_000 });
   });
 
   it('forwards idempotencyKey to enqueue options', async () => {

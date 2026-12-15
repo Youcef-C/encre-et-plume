@@ -63,18 +63,20 @@ const foldSet = (week: string) => `digest-fold:${week}`;
 /**
  * F-16 flood cap: an opt-out e-mail held back by the daily cap is not lost, it is counted for the person's next digest
  * (a lexicographic set of the week's people, for paging, and a count per template). Redis, expiring by itself.
+ * True only when both writes landed: on false (Redis answered fail-open) the caller sends the e-mail instead.
  */
 export async function foldIntoDigest(
   redis: Pick<RedisService, 'zaddLex' | 'hincrby' | 'expire'>,
   accountId: string,
   template: EmailTemplateKey,
   now = new Date(),
-): Promise<void> {
+): Promise<boolean> {
   const set = foldSet(weekKey(digestWeekEnd(now)));
-  await redis.zaddLex(set, accountId);
-  await redis.hincrby(`${set}:${accountId}`, template, 1);
+  const listed = await redis.zaddLex(set, accountId);
+  const counted = await redis.hincrby(`${set}:${accountId}`, template, 1);
   await redis.expire(set, FOLD_TTL_S);
   await redis.expire(`${set}:${accountId}`, FOLD_TTL_S);
+  return listed && counted > 0;
 }
 
 /**

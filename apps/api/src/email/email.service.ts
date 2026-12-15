@@ -5,6 +5,13 @@ import { QueueService } from '../queue/queue.service';
 import { NotificationPreferencesService } from '../preferences/preferences.service';
 import { PrismaService } from '../prisma/prisma.service';
 
+/**
+ * F-16: every e-mail job's retries. 8 attempts from 30 s, doubling (about an hour in all): far longer than the
+ * processor's pending send claim (PENDING_CLAIM_TTL_S), so an attempt that crashed mid-send is retried once its claim
+ * lapsed, and an SMTP outage is waited out.
+ */
+export const EMAIL_RETRY = { attempts: 8, backoffMs: 30_000 };
+
 @Injectable()
 export class EmailService {
   constructor(
@@ -47,7 +54,7 @@ export class EmailService {
         ...(opts?.accountId && { accountId: opts.accountId }),
         ...(opts?.idempotencyKey && { idempotencyKey: opts.idempotencyKey }),
       },
-      opts?.idempotencyKey ? { idempotencyKey: opts.idempotencyKey } : undefined,
+      { ...EMAIL_RETRY, ...(opts?.idempotencyKey && { idempotencyKey: opts.idempotencyKey }) },
     );
   }
 

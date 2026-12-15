@@ -44,9 +44,9 @@ export class RedisService implements OnModuleDestroy {
     return (await this.client.set(key, value, 'EX', ttl, 'NX')) === 'OK';
   }
 
-  /** F-16 digest folds: a member of a lexicographic set (score 0), so it pages with zrangeByLexAfter. Fail-open. */
-  async zaddLex(key: string, member: string): Promise<void> {
-    await this.client.zadd(key, 0, member).catch(() => {});
+  /** F-16 digest folds: a member of a lexicographic set (score 0), so it pages with zrangeByLexAfter. Fail-open → false. */
+  async zaddLex(key: string, member: string): Promise<boolean> {
+    return this.client.zadd(key, 0, member).then(() => true, () => false);
   }
 
   /** Up to `count` members after `after` (exclusive; null = from the start), in order. Fail-open → []. */

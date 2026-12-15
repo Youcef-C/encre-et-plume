@@ -117,8 +117,15 @@ describe('F-16 weekly activity digest', () => {
   });
 
   describe('the e-mails the daily cap held back fold into this digest', () => {
+    it('foldIntoDigest answers whether BOTH writes landed (the caller sends the e-mail otherwise)', async () => {
+      const ok = { zaddLex: jest.fn().mockResolvedValue(true), hincrby: jest.fn().mockResolvedValue(3), expire: jest.fn() };
+      await expect(foldIntoDigest(ok as never, 'acc-z', 'new_chapter')).resolves.toBe(true);
+      await expect(foldIntoDigest({ ...ok, hincrby: jest.fn().mockResolvedValue(0) } as never, 'acc-z', 'new_chapter')).resolves.toBe(false);
+      await expect(foldIntoDigest({ ...ok, zaddLex: jest.fn().mockResolvedValue(false) } as never, 'acc-z', 'new_chapter')).resolves.toBe(false);
+    });
+
     it('foldIntoDigest: the person in the week set (lexicographic, for paging), the count per template, both expiring', async () => {
-      const redis = { zaddLex: jest.fn(), hincrby: jest.fn(), expire: jest.fn() };
+      const redis = { zaddLex: jest.fn().mockResolvedValue(true), hincrby: jest.fn().mockResolvedValue(1), expire: jest.fn() };
       await foldIntoDigest(redis as never, 'acc-z', 'new_chapter', new Date('2026-12-09T15:00:00Z'));
       expect(redis.zaddLex).toHaveBeenCalledWith('digest-fold:2026-12-14', 'acc-z');
       expect(redis.hincrby).toHaveBeenCalledWith('digest-fold:2026-12-14:acc-z', 'new_chapter', 1);

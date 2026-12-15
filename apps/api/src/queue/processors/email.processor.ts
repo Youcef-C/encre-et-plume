@@ -26,6 +26,12 @@ const EMAIL_FROM = process.env['EMAIL_FROM'] ?? 'Encre & Plume <no-reply@encre-e
 
 /** F-16 send ledger: a sent key is remembered as long as anything may re-queue it (job retries, re-drives, the weekly digest). */
 const SEND_LEDGER_TTL_S = 7 * 24 * 3600;
+/**
+ * A claim taken before sending lives this long until the send is confirmed: a worker that crashes in between leaves it
+ * to lapse, and the job's retries (EMAIL_RETRY, far longer) then send. Longer than any healthy SMTP exchange.
+ */
+export const PENDING_CLAIM_TTL_S = 10 * 60;
+const SENT = 'sent';
 const CAP_TTL_S = 2 * 24 * 3600;
 
 /**
@@ -82,25 +88,34 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
       }
     }
 
-    // F-16 send ledger: claim the idempotency key BEFORE sending (SET NX, 7 days). Completed jobs are removed, so a
-    // re-run fan-out or digest page re-adds the same key as a NEW job: the claim is what stops the second send.
-    // Redis unreachable: send anyway (a duplicate beats a lost e-mail, like the worker's own guard).
+    // F-16 send ledger. Completed jobs are removed, so a re-run fan-out or digest page re-adds the same key as a NEW
+    // job: the ledger is what stops the second send. Claimed PENDING before sending (SET NX, PENDING_CLAIM_TTL_S),
+    // marked « sent » for 7 days only once the send succeeded. Already sent: skip. Pending: another attempt is sending,
+    // or crashed mid-send; fail retryably (no send, no loss) and let the claim lapse. Redis unreachable: send anyway (a
+    // duplicate beats a lost e-mail, like the worker's own guard).
     const ledger = data.idempotencyKey && this.redis ? `email-sent:${data.idempotencyKey}` : null;
-    const claim = randomUUID();
-    if (ledger && (await this.redis!.setNxOrThrow(ledger, claim, SEND_LEDGER_TTL_S).catch(() => null)) === false) {
-      this.logger.log(`email skipped (already sent) template=${data.template}`);
-      return;
+    const claim = `pending:${randomUUID()}`;
+    if (ledger && (await this.redis!.setNxOrThrow(ledger, claim, PENDING_CLAIM_TTL_S).catch(() => null)) === false) {
+      if ((await this.redis!.getOrThrow(ledger).catch(() => null)) === SENT) {
+        this.logger.log(`email skipped (already sent) template=${data.template}`);
+        return;
+      }
+      throw new Error(`email ${data.template}: a send of this key is in progress (or crashed); retrying once its claim lapses`);
     }
+    const delivered = async () => {
+      if (ledger) await this.redis!.set(ledger, SENT, 'EX', SEND_LEDGER_TTL_S);
+    };
 
-    // F-16 flood cap: past EMAIL_DAILY_CAP opt-out e-mails today, this one folds into the person's next digest. After
-    // the claim, so a retried folded job is skipped above and never counted twice.
+    // F-16 flood cap: past EMAIL_DAILY_CAP opt-out e-mails today, this one folds into the person's next digest (and
+    // counts as delivered in the ledger, so a retry never folds it twice). A fold Redis could not write is no fold:
+    // the e-mail is sent rather than dropped.
     // ponytail: a failed send keeps its count (the cap errs on the quiet side).
     if (entry && !entry.mandatory && data.template !== 'activity_digest' && this.redis && data.accountId) {
       const key = `email-cap:${data.accountId}:${new Date().toISOString().slice(0, 10)}`;
       const sentToday = await this.redis.incr(key); // fail-open: 0
       if (sentToday === 1) await this.redis.expire(key, CAP_TTL_S);
-      if (sentToday > EMAIL_DAILY_CAP) {
-        await foldIntoDigest(this.redis, data.accountId, data.template);
+      if (sentToday > EMAIL_DAILY_CAP && (await foldIntoDigest(this.redis, data.accountId, data.template))) {
+        await delivered();
         this.logger.log(`email folded into the digest (daily cap) template=${data.template}`);
         return;
       }
@@ -121,9 +136,12 @@ export class EmailProcessor implements JobProcessor<EmailJob> {
       this.logger.log(`email sent template=${data.template}`);
       this.metrics?.incEmailSent(data.template);
     } catch (err: unknown) {
-      if (ledger) await this.redis!.delIfEquals(ledger, claim); // the retry may send it
+      // The send failed: release OUR claim so the retry may send (a claim we no longer hold is left alone).
+      if (ledger) await this.redis!.delIfEquals(ledger, claim);
       this.metrics?.incEmailFailed(data.template);
       throw err;
     }
+    // Outside the try: the e-mail is out; a failed « sent » mark only means the pending claim lapses on its own.
+    await delivered();
   }
 }
