@@ -11,6 +11,7 @@ import type {
   AssetUsageResponse,
   AssetVersionItem,
   AssetVersionStatus,
+  CreateAssetFromUrlRequest,
   CreateAssetRequest,
   LinkAssetRequest,
 } from '@encre-et-plume/shared';
@@ -45,6 +46,7 @@ import { GROUP_GATE_CREATORS, assertCanMerge, assertCanWrite, canManageProject, 
 
 const SIGNED_URL_TTL = () => Number(process.env['MEDIA_SIGNED_URL_TTL'] ?? 300);
 const TEXT_PREVIEW_CAP = 500 * 1024; // 500 KB — small derived text payload
+const FETCH_TIMEOUT_MS = 15_000; // « Depuis un lien »: a slow host never holds the request
 
 const ASSET_ALLOWED_SET = new Set<string>(ASSET_ALLOWED_CONTENT_TYPES);
 const DRAWING_EXT_SET = new Set<string>(DRAWING_SOURCE_EXTENSIONS);
@@ -231,14 +233,17 @@ export class AssetsService {
   }
 
   // ── B3: import from a URL (SSRF-guarded server-side fetch) ────────────────
-  async createFromUrl(accountId: string, slug: string, body: { url: string; filename?: string; type?: AssetType }): Promise<AssetItem> {
+  async createFromUrl(accountId: string, slug: string, body: CreateAssetFromUrlRequest): Promise<AssetItem> {
     // Gate BEFORE fetching — never fetch on behalf of a non-member, and never burn a server-side fetch
-    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1).
-    await this.resolveWritableProject(accountId, slug);
+    // + S3 ingest for a caller `createAsset` is going to refuse anyway (CS-10 B-4 follow-up N1). The
+    // Studio 5A destination is checked here too, for the same reason.
+    const project = await this.resolveWritableProject(accountId, slug);
+    await this.resolveDestination(project, body);
     const { buffer, contentType } = await this.fetchGuarded(body.url);
     const media = await this.media.ingestAsset(accountId, buffer, contentType);
     const filename = (body.filename ?? lastPathSegment(body.url)).trim() || 'fichier';
-    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type });
+    const { kind, chapterId, pageId, notifyGroup } = body;
+    return this.createAsset(accountId, slug, { mediaId: media.id, filename, type: body.type, kind, chapterId, pageId, notifyGroup });
   }
 
   /** D14: http(s) only; DNS-resolve + IP-range check every hop; ≤3 redirects; hard byte cap; allowlist. */
@@ -246,7 +251,7 @@ export class AssetsService {
     let current = url;
     for (let hop = 0; hop <= 3; hop++) {
       await this.assertSafeUrl(current);
-      const res = await fetch(current, { redirect: 'manual' });
+      const res = await fetch(current, { redirect: 'manual', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
       if (res.status >= 300 && res.status < 400) {
         const location = res.headers.get('location');
         if (!location) throw new BadRequestException('Redirection invalide');

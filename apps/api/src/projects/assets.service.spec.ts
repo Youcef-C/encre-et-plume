@@ -878,6 +878,36 @@ describe('AssetsService', () => {
         expect.objectContaining({ data: expect.objectContaining({ filename: 'planche.png', mediaId: 'media-ingested' }) }),
       );
     });
+
+    it('Studio 5A « Lien »: lands in the kind\'s destination (a chapter file) like an upload', async () => {
+      prisma.chapter = { findFirst: jest.fn().mockResolvedValue({ id: '0190a000-0000-7000-8000-000000000002' }) };
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested', contentType: 'application/pdf' }));
+      global.fetch = jest.fn().mockResolvedValue(new Response(Buffer.from('%PDF-1.4 x'), { status: 200, headers: { 'content-type': 'application/pdf' } })) as never;
+      await service.createFromUrl('acc-me', 'lames-de-brume', {
+        url: 'http://93.184.216.34/refs/decor.pdf',
+        kind: 'references',
+        chapterId: '0190a000-0000-7000-8000-000000000002',
+      });
+      expect(prisma.asset.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ kind: 'references', chapterId: '0190a000-0000-7000-8000-000000000002', filename: 'decor.pdf' }) }),
+      );
+    });
+
+    it('refuses a planche kind without a planche BEFORE fetching anything', async () => {
+      global.fetch = jest.fn() as never;
+      await expect(service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/p.png', kind: 'encrage' })).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(media.ingestAsset).not.toHaveBeenCalled();
+    });
+
+    it('gives the fetch a timeout so a slow host cannot hold the request', async () => {
+      prisma.media.findUnique.mockResolvedValue(MEDIA({ id: 'media-ingested' }));
+      global.fetch = jest.fn().mockResolvedValue(new Response(Buffer.from([0x89, 0x50]), { status: 200, headers: { 'content-type': 'image/png' } })) as never;
+      await service.createFromUrl('acc-me', 'lames-de-brume', { url: 'http://93.184.216.34/x.png' });
+      expect((global.fetch as jest.Mock).mock.calls[0][1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    });
   });
 
   // ── getPreview (B7) ───────────────────────────────────────────────────────

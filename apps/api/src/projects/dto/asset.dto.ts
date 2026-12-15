@@ -60,6 +60,23 @@ export class CreateAssetFromUrlDto implements CreateAssetFromUrlRequest {
   @IsOptional()
   @IsIn(ASSET_TYPES)
   type?: AssetType;
+
+  // Studio 5A « Depuis un lien » — the same destination fields as an upload.
+  @IsOptional()
+  @IsIn(ASSET_KINDS)
+  kind?: AssetKind;
+
+  @IsOptional()
+  @IsString()
+  chapterId?: string;
+
+  @IsOptional()
+  @IsString()
+  pageId?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  notifyGroup?: boolean;
 }
 
 export class AddAssetVersionDto implements AddAssetVersionRequest {

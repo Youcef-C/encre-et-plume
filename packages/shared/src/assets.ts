@@ -142,6 +142,11 @@ export interface CreateAssetFromUrlRequest {
   url: string;
   filename?: string;
   type?: AssetType; // optional user-declared type (D-H)
+  /** Studio 5A « Depuis un lien »: same destination rule as an upload (kind → planche / chapter / project). */
+  kind?: AssetKind;
+  chapterId?: string;
+  pageId?: string;
+  notifyGroup?: boolean;
 } // POST /projects/:slug/assets/from-url
 export interface AddAssetVersionRequest {
   mediaId: string;
