@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import type { ReadingProgressInput } from '@encre-et-plume/shared';
+import type { ReadingDirection, ReadingDirectionState, ReadingProgressInput } from '@encre-et-plume/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { PUBLIC_CONTENT } from '../moderation/visibility';
 import { chapterTotalPages } from './chapter-pagination';
@@ -39,5 +39,27 @@ export class ReadingProgressService {
       create: { accountId, chapterId: chapter.id, workId: work.id, page },
       update: { page },
     });
+  }
+
+  /** DR-4: the reader's own « Sens de lecture » for one public work (null: the format default applies). */
+  async getDirection(accountId: string, workSlug: string): Promise<ReadingDirectionState> {
+    const workId = await this.publicWorkId(workSlug);
+    const row = await this.prisma.workPreference.findUnique({ where: { accountId_workId: { accountId, workId } }, select: { readingDirection: true } });
+    return { direction: row?.readingDirection ?? null };
+  }
+
+  async setDirection(accountId: string, workSlug: string, direction: ReadingDirection): Promise<void> {
+    const workId = await this.publicWorkId(workSlug);
+    await this.prisma.workPreference.upsert({
+      where: { accountId_workId: { accountId, workId } },
+      create: { accountId, workId, readingDirection: direction },
+      update: { readingDirection: direction },
+    });
+  }
+
+  private async publicWorkId(slug: string): Promise<string> {
+    const w = await this.prisma.work.findFirst({ where: { slug, ...PUBLIC_CONTENT }, select: { id: true } });
+    if (!w) throw new NotFoundException('Œuvre introuvable.');
+    return w.id;
   }
 }

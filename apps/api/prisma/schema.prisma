@@ -880,8 +880,14 @@ model ReleaseFollow {
   @@index([workId])
 }
 
+enum ReadingDirection {
+  ltr
+  rtl
+}
+
 // DR-3: one reader's own settings for one work. `hidden` = « Masquer cette série » (dropped from that person's
-// discovery lists, never from the work page, search, Ma liste or history).
+// discovery lists, never from the work page, search, Ma liste or history). DR-4: `readingDirection` = the reader's
+// « Sens de lecture » for this work (null = the format default).
 model WorkPreference {
   id        String   @id @default(uuid(7)) @db.Uuid
   accountId String   @db.Uuid
@@ -889,6 +895,7 @@ model WorkPreference {
   workId    String   @db.Uuid
   work      Work     @relation(fields: [workId], references: [id], onDelete: Cascade)
   hidden    Boolean  @default(false)
+  readingDirection ReadingDirection?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -499,6 +499,13 @@ export const putReadingProgress = (body: ReadingProgressInput): Promise<void> =>
   request<void>('/me/reading-progress', { method: 'PUT', body: JSON.stringify(body) });
 
 // DR-3 ⋯ menu: « Marquer comme lu » and « Masquer cette série » (the session account's own).
+// DR-4 « Sens de lecture », per reader and per work (a visitor keeps it in localStorage instead).
+export const getReadingDirection = (slug: string): Promise<import('@encre-et-plume/shared').ReadingDirectionState> =>
+  request(`/me/reading-progress/${encodeURIComponent(slug)}/direction`);
+
+export const setReadingDirection = (slug: string, direction: import('@encre-et-plume/shared').ReadingDirection): Promise<void> =>
+  request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/direction`, { method: 'PUT', body: JSON.stringify({ direction }) });
+
 export const markWorkRead = (slug: string): Promise<void> =>
   request<void>(`/me/reading-progress/${encodeURIComponent(slug)}/read`, { method: 'PUT' });
 

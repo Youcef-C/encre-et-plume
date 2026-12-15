@@ -80,3 +80,39 @@ describe('ReadingProgressService.markRead (DR-3 « Marquer comme lu »)', () => 
     expect(prisma.readingProgress.upsert).not.toHaveBeenCalled();
   });
 });
+
+describe('ReadingProgressService reading direction (DR-4, per reader and per work)', () => {
+  const make = () => ({
+    work: { findFirst: jest.fn().mockResolvedValue({ id: 'w1' }) },
+    workPreference: { findUnique: jest.fn().mockResolvedValue(null), upsert: jest.fn().mockResolvedValue({}) },
+  });
+
+  it('reads the reader’s own choice for a public work (null when none)', async () => {
+    const prisma = make();
+    const service = new ReadingProgressService(prisma as unknown as PrismaService);
+    expect(await service.getDirection('acc-1', 'lames-de-brume')).toEqual({ direction: null });
+    expect(prisma.work.findFirst).toHaveBeenCalledWith({ where: { slug: 'lames-de-brume', ...PUBLIC_CONTENT }, select: { id: true } });
+    prisma.workPreference.findUnique.mockResolvedValue({ readingDirection: 'ltr' });
+    expect(await service.getDirection('acc-1', 'lames-de-brume')).toEqual({ direction: 'ltr' });
+    expect(prisma.workPreference.findUnique).toHaveBeenLastCalledWith({ where: { accountId_workId: { accountId: 'acc-1', workId: 'w1' } }, select: { readingDirection: true } });
+  });
+
+  it('stores the choice on the reader’s work preference row', async () => {
+    const prisma = make();
+    await new ReadingProgressService(prisma as unknown as PrismaService).setDirection('acc-1', 'lames-de-brume', 'rtl');
+    expect(prisma.workPreference.upsert).toHaveBeenCalledWith({
+      where: { accountId_workId: { accountId: 'acc-1', workId: 'w1' } },
+      create: { accountId: 'acc-1', workId: 'w1', readingDirection: 'rtl' },
+      update: { readingDirection: 'rtl' },
+    });
+  });
+
+  it('404s on a non-public work', async () => {
+    const prisma = make();
+    prisma.work.findFirst.mockResolvedValue(null);
+    const service = new ReadingProgressService(prisma as unknown as PrismaService);
+    await expect(service.getDirection('acc-1', 'x')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.setDirection('acc-1', 'x', 'ltr')).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.workPreference.upsert).not.toHaveBeenCalled();
+  });
+});

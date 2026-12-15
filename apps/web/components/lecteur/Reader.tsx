@@ -40,7 +40,7 @@ function useMatchMedia(query: string): boolean {
 export default function Reader({ slug }: { slug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { account } = useSession();
+  const { account, loading: sessionLoading } = useSession();
   const cleared = useAgeCleared(account);
   const isNarrow = useMatchMedia('(max-width: 768px)');
   const forceSingleSpread = useMatchMedia('(max-width: 900px)');
@@ -62,10 +62,29 @@ export default function Reader({ slug }: { slug: string }) {
   const [pagesRetryKey, setPagesRetryKey] = useState(0);
   const [page, setPage] = useState(1);
   const [spreadMode, setSpreadMode] = useState<'single' | 'double'>('single');
-  // DR-4 delta: reader's explicit override (per work, remembered on the device). Null → fall back
-  // to the per-format default below. `slug` is a route param and never changes while mounted, so
-  // the lazy initializer stays consistent (direction-dependent UI only mounts after the fetch).
-  const [directionOverride, setDirectionOverride] = useState<ReadingDirection | null>(() => readStoredDirection(slug));
+  // DR-4: the reader's explicit « Sens de lecture » for this work. Null → the per-format default below.
+  // Remembered per reader: on the server once signed in, in this browser for a visitor only. A flip made
+  // before the stored choice arrives wins over it (`directionTouched`).
+  const [directionOverride, setDirectionOverride] = useState<ReadingDirection | null>(null);
+  const directionTouched = useRef(false);
+  const readerId = account?.id ?? null;
+  useEffect(() => {
+    if (sessionLoading) return;
+    directionTouched.current = false;
+    if (!readerId) {
+      setDirectionOverride(readStoredDirection(slug));
+      return;
+    }
+    let cancelled = false;
+    setDirectionOverride(null);
+    api
+      .getReadingDirection(slug)
+      .then((r) => !cancelled && !directionTouched.current && setDirectionOverride(r.direction))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [readerId, sessionLoading, slug]);
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -264,8 +283,11 @@ export default function Reader({ slug }: { slug: string }) {
   // Manga/One-shot default RTL, Roman/other LTR; a remembered per-work choice overrides the default.
   const readingDirection: ReadingDirection = directionOverride ?? defaultDirectionForFormat(work?.format);
   function changeDirection(direction: ReadingDirection) {
+    directionTouched.current = true;
     setDirectionOverride(direction);
-    writeStoredDirection(slug, direction);
+    // ponytail: a failed save only means the choice is not remembered; the reader keeps it for this visit.
+    if (account) api.setReadingDirection(slug, direction).catch(() => {});
+    else writeStoredDirection(slug, direction);
   }
 
   if (workState === 'loading') {
