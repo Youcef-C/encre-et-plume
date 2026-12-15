@@ -37,8 +37,8 @@ const note: React.CSSProperties = { margin: 0, fontSize: 12, lineHeight: 1.55, c
 const STATUS_CLASS: Record<PaymentStatus, string> = {
   paid: 'ep-pay-status ep-pay-status--paid',
   refund_requested: 'ep-pay-status',
-  partially_refunded: 'ep-pay-status ep-pay-status--failed',
-  refunded: 'ep-pay-status ep-pay-status--failed',
+  partially_refunded: 'ep-pay-status ep-pay-status--refunded',
+  refunded: 'ep-pay-status ep-pay-status--refunded',
   failed: 'ep-pay-status ep-pay-status--failed',
 };
 

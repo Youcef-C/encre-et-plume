@@ -32,14 +32,25 @@ const ROW_INCLUDE = {
   refunds: { where: { status: 'succeeded' }, orderBy: { creditNoteNumber: 'asc' } },
 } satisfies Prisma.PaymentInclude;
 
-/** Why a payment cannot be refunded on request now (null: it can). The server's rule; the page only mirrors it. */
-function refusal(p: Payment, open: boolean, now: Date): string | null {
+/** After a refusal, a new request on the same payment waits this long (fix round 1, abuse limit). */
+const RETRY_AFTER_DENIAL_DAYS = 30;
+/** Open (pending) requests one account may have at once (fix round 1, abuse limit). */
+const MAX_OPEN_REQUESTS = 5;
+
+/**
+ * Why a payment cannot be refunded on request now (null: it can). The server's rule; the page only mirrors it.
+ * `latest`: its latest request; `openCount`: the payer's pending requests, all payments together.
+ */
+function refusal(p: Payment, latest: RefundRequest | null, openCount: number, now: Date): string | null {
   if (p.status === 'failed') return "Ce paiement n'a pas abouti : il n'y a rien à rembourser.";
   if (p.refundedCents >= p.amountCents) return 'Ce paiement est déjà remboursé.';
-  if (open) return ALREADY_OPEN;
+  if (latest?.status === 'pending') return ALREADY_OPEN;
   if (!p.paidAt || p.paidAt.getTime() < now.getTime() - GOODWILL_REFUND_WINDOW_DAYS * DAY_MS) {
     return `Le délai de ${GOODWILL_REFUND_WINDOW_DAYS} jours pour demander un remboursement est dépassé.`;
   }
+  const again = latest?.status === 'denied' && latest.decidedAt ? new Date(latest.decidedAt.getTime() + RETRY_AFTER_DENIAL_DAYS * DAY_MS) : null;
+  if (again && again > now) return `Une nouvelle demande sur ce paiement sera possible le ${frenchDate(again)}.`;
+  if (openCount >= MAX_OPEN_REQUESTS) return `Vous avez déjà ${MAX_OPEN_REQUESTS} demandes de remboursement en attente : attendez la réponse de l'équipe.`;
   return null;
 }
 
@@ -74,7 +85,7 @@ export class RefundsService {
     });
     const page = rows.slice(0, pageSize);
     const last = page[page.length - 1];
-    return { items: await this.toDtos(page), nextCursor: rows.length > pageSize ? `${last.createdAt.toISOString()}~${last.id}` : null };
+    return { items: await this.toDtos(page, await this.openRequests(me)), nextCursor: rows.length > pageSize ? `${last.createdAt.toISOString()}~${last.id}` : null };
   }
 
   /** GET /me/payments/:id/receipt — the PDF of one of my paid payments, as it was issued (its frozen columns only). */
@@ -104,9 +115,9 @@ export class RefundsService {
    * (the partial unique index is the real guard). Logged (AD-10 `refund_requested`). The amount is the staff's call.
    */
   async requestRefund(me: string, id: string, body: CreateRefundRequestBody, client: { ip?: string | null; userAgent?: string | null } = {}): Promise<PaymentDto> {
-    const p = await this.prisma.payment.findFirst({ where: { id, payerId: me }, include: { refundRequests: { where: { status: 'pending' }, take: 1 } } });
+    const p = await this.prisma.payment.findFirst({ where: { id, payerId: me }, include: { refundRequests: { orderBy: { createdAt: 'desc' }, take: 1 } } });
     if (!p) throw new NotFoundException('Paiement introuvable.');
-    const why = refusal(p, p.refundRequests.length > 0, new Date());
+    const why = refusal(p, p.refundRequests[0] ?? null, await this.openRequests(me), new Date());
     if (why) throw new ConflictException(why);
     try {
       await this.prisma.refundRequest.create({ data: { paymentId: id, requesterId: me, reason: body.reason, details: body.details?.trim() || null } });
@@ -116,7 +127,7 @@ export class RefundsService {
     }
     await this.actionLog.record({ actorId: me, action: 'refund_requested', targetType: 'payment', targetId: id, metadata: { reason: body.reason }, ip: client.ip, userAgent: client.userAgent });
     const fresh = await this.prisma.payment.findUniqueOrThrow({ where: { id }, include: ROW_INCLUDE });
-    return (await this.toDtos([fresh]))[0];
+    return (await this.toDtos([fresh], await this.openRequests(me)))[0];
   }
 
   /**
@@ -193,7 +204,11 @@ export class RefundsService {
     return rows.map((r) => ({ kind: r.kind as PaymentKind, tierName: (r.tierId && tierName.get(r.tierId)) || null, recipient: recipients.get(r.scopeId) ?? null }));
   }
 
-  private async toDtos(rows: Row[]): Promise<PaymentDto[]> {
+  private openRequests(me: string): Promise<number> {
+    return this.prisma.refundRequest.count({ where: { requesterId: me, status: 'pending' } });
+  }
+
+  private async toDtos(rows: Row[], openCount: number): Promise<PaymentDto[]> {
     const described = await this.describe(rows);
     const now = new Date();
     return rows.map((p, i) => {
@@ -213,7 +228,7 @@ export class RefundsService {
         creditNotes: p.refunds
           .filter((r) => r.creditNoteNumber && r.settledAt)
           .map((r) => ({ refundId: r.id, number: creditNoteNumberLabel(r.creditNoteNumber!), amountCents: r.amountCents, issuedAt: r.settledAt!.toISOString() })),
-        refundable: refusal(p, open, now) === null,
+        refundable: refusal(p, request, openCount, now) === null,
         refundRequest: request && {
           id: request.id,
           reason: request.reason as RefundReason,

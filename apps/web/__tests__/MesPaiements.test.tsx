@@ -79,6 +79,11 @@ describe('MesPaiementsClient (MR-7 « Mes paiements »)', () => {
     expect(rows[3]).toHaveTextContent('Remboursé');
     expect(rows[3]).toHaveTextContent('Demande acceptée');
     expect(rows[4]).toHaveTextContent('Demande refusée : Le contenu a bien été livré.');
+    // « Remboursé » and « Échoué » read as different states, not one grey pill (fix round 1).
+    const pill = (row: HTMLElement, text: string) => within(row).getByText(text).className;
+    expect(pill(rows[3], 'Remboursé')).toContain('ep-pay-status--refunded');
+    expect(pill(rows[2], 'Échoué')).toContain('ep-pay-status--failed');
+    expect(pill(rows[3], 'Remboursé')).not.toContain('ep-pay-status--failed');
   });
 
   it('« Reçu (PDF) » per paid payment, named after it, downloads the receipt; a failed payment has none', async () => {

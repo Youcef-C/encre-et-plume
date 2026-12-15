@@ -344,6 +344,18 @@ describe('MR-7 « Mes paiements »: the payer\'s own history, receipts and refun
     expect(notifications.create).toHaveBeenCalledWith(expect.objectContaining({ recipientId: ids.G, message: expect.stringContaining('Le montant correspond au palier choisi.') }));
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
+
+  it('fix round 1 abuse limits: a new request on a refused payment waits 30 days; at most 5 open requests per account', async () => {
+    if (!dbAvailable) return;
+    // G's request on « theirs » was refused just now (the test above).
+    await expect(svc().requestRefund(ids.G, ids.theirs, { reason: 'other' })).rejects.toThrow(/Une nouvelle demande sur ce paiement sera possible le /);
+    expect((await svc().list(ids.G, {})).items.find((p) => p.id === ids.theirs)).toMatchObject({ refundable: false });
+
+    for (const k of [1, 2, 3, 4, 5, 6]) await paid(`cap${k}`, ids.G, 1);
+    for (const k of [1, 2, 3, 4, 5]) await svc().requestRefund(ids.G, ids[`cap${k}`], { reason: 'other' });
+    await expect(svc().requestRefund(ids.G, ids.cap6, { reason: 'other' })).rejects.toThrow("Vous avez déjà 5 demandes de remboursement en attente : attendez la réponse de l'équipe.");
+    expect((await svc().list(ids.G, {})).items.find((p) => p.id === ids.cap6)).toMatchObject({ refundable: false });
+  });
 });
 
 describe('MR-7 × F-14: a first payment to a page or work nobody is left to receive is refunded in full', () => {
