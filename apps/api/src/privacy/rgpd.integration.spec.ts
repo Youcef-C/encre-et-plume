@@ -155,6 +155,8 @@ beforeAll(async () => {
   const w2Split = await prisma.revenueSplit.create({ data: { scope: 'project', scopeId: work2.id, version: 1, shares: w2Shares, createdAt: new Date(Date.now() - 86_400_000) } });
   const w2Earning = await prisma.earning.create({ data: { kind: 'subscription', scope: 'project', scopeId: work2.id, amountCents: 400, earnedAt: new Date(Date.now() - 3_600_000), providerRef: `rgpd_w2_${tag}`, splitId: w2Split.id, subscriptionId: subW2.id, tierId: tierW2.id, reason: 'first' } });
   Object.assign(ids, { w2Split: w2Split.id, w2Earning: w2Earning.id });
+  // MR-6: my verified payout method (money is owed to me: my page's 10 €, 40 % of W2's 4 €, P5's 3 €).
+  await prisma.payoutMethod.create({ data: { accountId: me.id, ibanLast4: '0189', providerRef: `acct_rgpd_${tag}`, verified: true } });
   const myOpenSub = await prisma.subscription.create({ data: { supporterId: me.id, scope: 'profile', scopeId: other.id, tierId: tier.id, status: 'pending', checkoutRef: `cs_rgpd_sub_${tag}` } });
   const myOpenDon = await prisma.donation.create({ data: { donorId: me.id, scope: 'profile', scopeId: other.id, amountCents: 300, status: 'pending', checkoutRef: `cs_rgpd_don_${tag}` } });
   Object.assign(ids, {
@@ -287,6 +289,8 @@ afterAll(async () => {
   if (dbAvailable && ids.me) {
     const accounts = [ids.me, ids.other, ids.staff];
     const works = [ids.work, ids.work2, ids.work3, ids.w3, ids.w4, ids.w5, ids.w6];
+    await prisma.payout.deleteMany({ where: { creatorId: { in: accounts } } }); // items cascade
+    await prisma.payoutMethod.deleteMany({ where: { accountId: { in: accounts } } });
     await prisma.conversation.deleteMany({ where: { id: { in: [ids.dm, ids.salon, ids.chat, ids.p3Chat] } } }); // participants, messages, likes cascade
     await prisma.projectCall.deleteMany({ where: { id: { in: [ids.openCall, ids.doneCall] } } }); // applications cascade
     await prisma.earning.deleteMany({ where: { id: { in: [ids.p5Earning, ids.w2Earning] } } });
@@ -617,6 +621,30 @@ describe('F-14 × CS-10: an erased member of a work that still has live members 
     ]);
     // AD-10: those events are mirrored into the action log, which still never names the erased account.
     expect(await prisma.userActionLog.count({ where: { actorId: ids.me } })).toBe(0);
+  });
+});
+
+describe('MR-6 × F-14: money owed to the erased person (real Postgres)', () => {
+  it('a final payout of its whole available balance, to its payout account, queued after commit like any payout', async () => {
+    if (!dbAvailable) return;
+    const payouts = await prisma.payout.findMany({ where: { creatorId: ids.me }, include: { items: true } });
+    expect(payouts).toHaveLength(1);
+    expect(payouts[0]).toMatchObject({ grossCents: 1000 + 160 + 300, status: 'processing', destinationRef: `acct_rgpd_${tag}` });
+    expect(payouts[0].items.map((i) => i.earningId).sort()).toEqual([ids.earning, ids.w2Earning, ids.p5Earning].sort());
+    expect(queue.enqueue).toHaveBeenCalledWith('payouts', 'payout', { payoutId: payouts[0].id }, expect.objectContaining({ idempotencyKey: `payout-${payouts[0].id}` }));
+    // A retry after commit (a tombstone) queues it again under the same key: a no-op.
+    const retryQueue = { enqueue: jest.fn().mockResolvedValue(undefined) };
+    await eraserWith(retryQueue).process({ accountId: ids.me }, {} as never);
+    expect(retryQueue.enqueue).toHaveBeenCalledWith('payouts', 'payout', { payoutId: payouts[0].id }, expect.objectContaining({ idempotencyKey: `payout-${payouts[0].id}` }));
+  });
+
+  it('the bank details go; the payout record stays for the accounting retention, naming the tombstone id only', async () => {
+    if (!dbAvailable) return;
+    expect(await prisma.payoutMethod.findUnique({ where: { accountId: ids.me } })).toBeNull();
+    const kept = await prisma.payout.findFirstOrThrow({ where: { creatorId: ids.me } });
+    expect(JSON.stringify(kept)).not.toContain(NAME);
+    expect(JSON.stringify(kept)).not.toContain('@');
+    expect(await prisma.account.findUniqueOrThrow({ where: { id: ids.me } })).toMatchObject({ displayName: ANONYMIZED_DISPLAY_NAME });
   });
 });
 

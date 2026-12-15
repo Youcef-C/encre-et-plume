@@ -116,6 +116,16 @@ function makePrisma() {
       update: jest.fn((args: unknown) => { txCalls.push({ model: 'workCreator', op: 'update', args }); return Promise.resolve({}); }),
     },
     groupEvent: { createMany: jest.fn((args: unknown) => { txCalls.push({ model: 'groupEvent', op: 'createMany', args }); return Promise.resolve({ count: 1 }); }) },
+    // MR-6: its payout method (none by default) and the final payout.
+    payoutMethod: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      deleteMany: jest.fn((args: unknown) => { txCalls.push({ model: 'payoutMethod', op: 'deleteMany', args }); return Promise.resolve({ count: 0 }); }),
+    },
+    payout: {
+      count: jest.fn().mockResolvedValue(0),
+      create: jest.fn((args: { data: Record<string, unknown> }) => { txCalls.push({ model: 'payout', op: 'create', args }); return Promise.resolve({ id: 'po-final', ...args.data }); }),
+    },
+    payoutItem: { createMany: jest.fn((args: unknown) => { txCalls.push({ model: 'payoutItem', op: 'createMany', args }); return Promise.resolve({ count: 1 }); }) },
   });
 
   return {
@@ -124,6 +134,8 @@ function makePrisma() {
     },
     // MR-4 seam: its open checkouts (before), the subscriptions the erasure marked (after commit).
     subscription: { findMany: jest.fn().mockResolvedValue([]), findUnique: jest.fn().mockResolvedValue(null), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+    // MR-6: its payouts in flight, queued after commit.
+    payout: { findMany: jest.fn().mockResolvedValue([]) },
     donation: { findMany: jest.fn().mockResolvedValue([]) },
     $transaction: jest.fn(async (cb: (tx: Tx) => Promise<void>) => {
       await cb(tx);
@@ -703,6 +715,53 @@ describe('AccountErasureProcessor', () => {
     expect(order.indexOf('$queryRaw.raw')).toBeLessThan(order.indexOf('workCreator.update'));
     // The group events are mirrored into the action log by a trigger: nulled AFTER them, so none keeps its id.
     expect(order.lastIndexOf('groupEvent.createMany')).toBeLessThan(order.indexOf('userActionLog.updateMany'));
+  });
+
+  describe('MR-6: money owed to the erased person', () => {
+    const SHARE = { earningId: 'e-1', cents: 1500, earnedAt: new Date('2026-12-01') };
+    const owed = () =>
+      (prisma._tx as unknown as { $queryRaw: jest.Mock }).$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+        Promise.resolve(strings.join('?').includes('"PayoutItem"') ? [SHARE] : []),
+      );
+    const payoutModel = () => prisma._tx.payout as unknown as { count: jest.Mock; create: jest.Mock };
+    const methodModel = () => prisma._tx.payoutMethod as unknown as { findUnique: jest.Mock };
+
+    it('a verified payout account: a final payout of the whole balance (inside the transaction), then the method is deleted', async () => {
+      owed();
+      methodModel().findUnique.mockResolvedValue({ accountId: ACCOUNT_ID, verified: true, providerRef: 'acct_1', ibanLast4: '0189' });
+      await run();
+      expect(payoutModel().create).toHaveBeenCalledWith({ data: expect.objectContaining({ creatorId: ACCOUNT_ID, grossCents: 1500, destinationRef: 'acct_1' }) });
+      const order = prisma._txCalls.map((c) => `${c.model}.${c.op}`);
+      expect(order.indexOf('payout.create')).toBeLessThan(order.indexOf('payoutMethod.deleteMany'));
+      expect(callsOn('payoutMethod')).toEqual([{ model: 'payoutMethod', op: 'deleteMany', args: { where: { accountId: ACCOUNT_ID } } }]);
+    });
+
+    it('no payout account, an unverified one, or a payout already in flight: no final payout (the remainder stays owed to the tombstone); the method still goes', async () => {
+      owed();
+      await run();
+      methodModel().findUnique.mockResolvedValue({ accountId: ACCOUNT_ID, verified: false, providerRef: 'acct_1', ibanLast4: '0189' });
+      await run();
+      methodModel().findUnique.mockResolvedValue({ accountId: ACCOUNT_ID, verified: true, providerRef: 'acct_1', ibanLast4: '0189' });
+      payoutModel().count.mockResolvedValue(1);
+      await run();
+      expect(payoutModel().create).not.toHaveBeenCalled();
+      expect(callsOn('payoutMethod')).toHaveLength(3);
+    });
+
+    it('its payouts in flight are queued AFTER commit, keyed by the payout (a retry on the tombstone re-queues the same key)', async () => {
+      prisma.payout.findMany.mockResolvedValue([{ id: 'po-final' }]);
+      await run();
+      expect(prisma.payout.findMany).toHaveBeenCalledWith({ where: { creatorId: ACCOUNT_ID, status: 'processing' }, select: { id: true } });
+      const call = queue.enqueue.mock.calls.find((c) => c[0] === 'payouts')!;
+      expect(call.slice(0, 3)).toEqual(['payouts', 'payout', { payoutId: 'po-final' }]);
+      expect(call[3]).toMatchObject({ idempotencyKey: 'payout-po-final' });
+      expect(queue.enqueue.mock.invocationCallOrder[0]).toBeGreaterThan(prisma.$transaction.mock.invocationCallOrder[0]);
+
+      queue.enqueue.mockClear();
+      prisma.account.findUnique.mockResolvedValue({ ...ACTIVE_ACCOUNT, displayName: ANONYMIZED_DISPLAY_NAME });
+      await run();
+      expect(queue.enqueue.mock.calls.filter((c) => c[0] === 'payouts').map((c) => c[3].idempotencyKey)).toEqual(['payout-po-final']);
+    });
   });
 
   it('everything runs inside the ONE erasure transaction', async () => {

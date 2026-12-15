@@ -12,6 +12,7 @@ import { PAYMENT_PROVIDER, type PaymentProvider } from '../../payments/payment-p
 import { ProjectDeletionService } from '../../projects/project-deletion.service';
 import { deleteSoleProjects } from '../../projects/project-purge';
 import { redistributeShare, snapshotSplit } from '../../payments/ledger';
+import { createPayout, enqueuePayout } from '../../payments/payouts';
 
 const BCRYPT_ROUNDS = 10;
 
@@ -73,7 +74,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     if (row['displayName'] === ANONYMIZED_DISPLAY_NAME) {
       this.logger.debug(`AccountErasure: account ${accountId} already tombstoned, idempotent skip`);
       // A retry after commit (queueing failed): the marked subscriptions still get their provider cancels.
-      await this.queueCancels(accountId);
+      await this.afterCommit(accountId);
       return;
     }
 
@@ -129,6 +130,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ConsentRecord (accountId) — KEPT (legal proof)
     // ✓ UserActionLog (AD-10, actorId) — KEPT, actorId + ip + userAgent nulled (step 8)
     // ✓ ArticleEvent (AD-8, actorId) — KEPT, actorId nulled (step 8)
+    // ✓ Payout (MR-6, creatorId) — KEPT (accounting), a final one made for the balance (step 8)
+    // ✓ PayoutMethod (MR-6, accountId) — DELETED (bank details) (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ Account — TOMBSTONE (keep row so ConsentRecord FK is valid; free email+slug for re-signup)
@@ -302,6 +305,17 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Earning, RevenueSplit → KEEP untouched: accounting retention (L123-22) and
       //   « revenue is attributed when EARNED » — payouts settle against the recorded split version,
       //   which names the tombstone id.
+      // Money owed to it (ruling, MR-6): a final payout of its whole available balance to its payout account,
+      //   when it has a verified one and none in flight (queued after commit, idempotent like any payout).
+      //   A remainder it cannot be paid (under the minimum, or no payout account) stays recorded as owed to
+      //   the tombstone: its unpaid shares. PayoutMethod → DELETE (the IBAN's last 4 digits and the provider
+      //   account: bank details, no purpose left; the payout keeps its destination). Payout / PayoutItem →
+      //   KEEP (accounting retention, L123-22), naming the tombstone id only.
+      const method = await p.payoutMethod.findUnique({ where: { accountId } });
+      if (method?.verified && !(await p.payout.count({ where: { creatorId: accountId, status: 'processing' } }))) {
+        await createPayout(p, accountId, { destinationRef: method.providerRef });
+      }
+      await p.payoutMethod.deleteMany({ where: { accountId } });
       // ContractProposal / ContractEvent (PE-4) → KEEP untouched (see the checklist above).
 
       // AD-10: its action log, same rule (KEEP, actor nulled), and the ip + browser of its sessions go with it.
@@ -359,20 +373,22 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ConsentRecord intentionally untouched — RGPD legal proof
     }, ERASURE_TX);
 
-    // After commit, from the transaction's own decision (the mark): a failure here fails the job, whose
-    // retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
-    await this.queueCancels(accountId);
+    // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
+    // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
+    await this.afterCommit(accountId);
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
   }
 
   /**
-   * One provider cancel per subscription this account's erasure stopped, now rather than at the period end
-   * (nobody is left to use the access, or to earn). Queued, never called inline: the job retries while the
-   * provider is down; keyed by the subscription, so queueing twice is a no-op.
+   * What the committed erasure decided, queued (never called inline: each job retries while the provider is
+   * down; each is keyed, so queueing twice is a no-op): one provider cancel per subscription it stopped, now
+   * rather than at the period end (nobody is left to use the access, or to earn), and its final payout.
    */
-  private async queueCancels(accountId: string): Promise<void> {
+  private async afterCommit(accountId: string): Promise<void> {
+    const payouts = await this.prisma.payout.findMany({ where: { creatorId: accountId, status: 'processing' }, select: { id: true } });
+    for (const p of payouts) await enqueuePayout(this.queues, p.id);
     const stopped = await this.prisma.subscription.findMany({
       where: { cancelledByErasure: accountId, providerRef: { not: null } },
       select: { id: true, providerRef: true },
