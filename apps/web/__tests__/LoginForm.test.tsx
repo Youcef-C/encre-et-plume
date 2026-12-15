@@ -314,8 +314,8 @@ describe('LoginForm', () => {
         isAdult: true,
       },
     };
-    async function loginWith(redirect: string) {
-      window.history.pushState({}, '', '/connexion?redirect=' + encodeURIComponent(redirect));
+    async function loginWith(redirect: string, param = 'redirect') {
+      window.history.pushState({}, '', `/connexion?${param}=` + encodeURIComponent(redirect));
       vi.mocked(api.login).mockResolvedValueOnce(okAccount);
       mockRefresh.mockResolvedValue(undefined);
       const user = userEvent.setup();
@@ -330,6 +330,14 @@ describe('LoginForm', () => {
     it('honours a same-origin path', async () => {
       await loginWith('/projet/x/publier?a=1');
       expect(mockPush).toHaveBeenCalledWith('/projet/x/publier?a=1');
+    });
+    it('falls back to ?next= when there is no ?redirect=', async () => {
+      await loginWith('/x', 'next');
+      expect(mockPush).toHaveBeenCalledWith('/x');
+    });
+    it('a non-relative ?next= falls back to /', async () => {
+      await loginWith('https://evil.example/x', 'next');
+      expect(mockPush).toHaveBeenCalledWith('/');
     });
     it('ignores an absolute URL', async () => {
       await loginWith('https://evil.example/x');

@@ -41,7 +41,11 @@ export function safeRedirect(raw: string | null): string {
   }
 }
 
-const redirectTarget = () => safeRedirect(new URLSearchParams(window.location.search).get('redirect'));
+// `redirect` is the canonical param; `next` is what several route guards still send.
+const redirectTarget = () => {
+  const q = new URLSearchParams(window.location.search);
+  return safeRedirect(q.get('redirect') ?? q.get('next'));
+};
 
 export default function LoginForm() {
   const router = useRouter();
