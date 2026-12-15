@@ -2598,9 +2598,9 @@ model UserActionLog {
   @@index([actorId, createdAt]) // the per-person, newest-first page (and the FK)
 }
 
-// CS-9 / 5F « Exporter » and CS-12 « Dupliquer »: a background job on a project (one export file, or a
-// duplicate), run by the `project-jobs` queue and polled by the person who asked (GET /project-jobs/:id).
-// `format`: PROJECT_EXPORT_FORMATS or 'duplicate'. `status`: pending | ready | failed. An export's file is
+// CS-9 / 5F « Exporter », CS-12 « Dupliquer » and « Importer »: a background job on a project (one export file,
+// a duplicate, the cards of an import), run by the `project-jobs` queue and polled by the person who asked (GET /project-jobs/:id).
+// `format`: PROJECT_EXPORT_FORMATS, 'duplicate' or 'import'. `status`: pending | ready | failed. An export's file is
 // a private Media owned by the requester (signed download); exports expire after PROJECT_EXPORT_TTL_DAYS.
 model ProjectJob {
   id              String    @id @default(uuid(7)) @db.Uuid
@@ -2617,9 +2617,13 @@ model ProjectJob {
   resultProjectId String?   @db.Uuid
   resultProject   Project?  @relation("ProjectJobResults", fields: [resultProjectId], references: [id], onDelete: SetNull)
   error           String?
+  // CS-12 « Importer »: the uploaded planches, in order ({ files: [{ mediaId, filename }] }), and the client's key.
+  input           Json?
+  idempotencyKey  String?
   createdAt       DateTime  @default(now())
   readyAt         DateTime?
 
+  @@unique([requestedById, idempotencyKey]) // a retried import returns its job (NULL keys never collide)
   @@index([projectId])
   @@index([chapterId])
   @@index([requestedById, status]) // the per-person « jobs in flight » cap

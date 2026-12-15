@@ -217,12 +217,22 @@ describe('purgeExpiredProjectJobs (nightly sweep)', () => {
 
 describe('purgeOrphanJobMedia (nightly sweep)', () => {
   it('deletes the files a job made but no job holds (a retry after the upload, a lost update)', async () => {
-    const prisma = { $queryRaw: jest.fn().mockResolvedValue([{ id: 'm-orphan' }]) };
+    const prisma = { $queryRaw: jest.fn().mockResolvedValueOnce([{ id: 'm-orphan' }]).mockResolvedValueOnce([]) };
     const media = { deleteMediaById: jest.fn().mockResolvedValue(undefined) };
     expect(await purgeOrphanJobMedia(prisma as never, media)).toBe(1);
     expect(media.deleteMediaById).toHaveBeenCalledWith('m-orphan');
     const sql = (prisma.$queryRaw.mock.calls[0][0] as string[]).join('?');
     expect(sql).toContain(`variants ? 'projectJob'`);
     expect(sql).toContain('NOT EXISTS');
+  });
+
+  it('and the uploads of a FAILED import that never became a file', async () => {
+    const prisma = { $queryRaw: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'm-upload' }]) };
+    const media = { deleteMediaById: jest.fn().mockResolvedValue(undefined) };
+    expect(await purgeOrphanJobMedia(prisma as never, media)).toBe(1);
+    expect(media.deleteMediaById).toHaveBeenCalledWith('m-upload');
+    const sql = (prisma.$queryRaw.mock.calls[1][0] as string[]).join('?');
+    expect(sql).toContain(`j.format = 'import' AND j.status = 'failed'`);
+    expect(sql).toContain('"AssetVersion"');
   });
 });

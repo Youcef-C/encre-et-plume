@@ -1,6 +1,9 @@
 // Thin fetch wrapper — all requests use credentials:'include' for the ep_session cookie (D3).
 import { NEWS_CATEGORY_QUERY } from '@encre-et-plume/shared';
 import type {
+  CreateProjectExportRequest,
+  ImportProjectRequest,
+  ProjectJobItem,
   NewsArticle,
   NewsCategory,
   NewsFeedResponse,
@@ -883,20 +886,20 @@ export const createProjectAsset = (slug: string, body: CreateAssetRequest): Prom
     body: JSON.stringify(body),
   });
 
-// ─── CS-9 5F « Exporter » / CS-12 « Dupliquer » · background project jobs ──────
-import type { CreateProjectExportRequest, ImportProjectRequest, ImportProjectResponse, ProjectJobItem } from '@encre-et-plume/shared';
+// ─── CS-9 5F « Exporter » / CS-12 « Dupliquer », « Importer » · background project jobs ──────
 
 export const createProjectExport = (slug: string, body: CreateProjectExportRequest): Promise<ProjectJobItem> =>
   request<ProjectJobItem>(`/projects/${encodeURIComponent(slug)}/exports`, { method: 'POST', body: JSON.stringify(body) });
 
 export const getProjectJob = (id: string): Promise<ProjectJobItem> => request<ProjectJobItem>(`/project-jobs/${encodeURIComponent(id)}`);
 
-// CS-12 Projets « Dupliquer » (leadership; a job like an export) and « Importer » (planche images → a project).
+// CS-12 Projets « Dupliquer » (any member: a private solo draft) and « Importer » (planche images → a project):
+// both answer a job, like an export.
 export const duplicateProject = (slug: string): Promise<ProjectJobItem> =>
   request<ProjectJobItem>(`/projects/${encodeURIComponent(slug)}/duplicate`, { method: 'POST' });
 
-export const importProject = (body: ImportProjectRequest): Promise<ImportProjectResponse> =>
-  request<ImportProjectResponse>('/projects/import', { method: 'POST', body: JSON.stringify(body) });
+export const importProject = (body: ImportProjectRequest): Promise<ProjectJobItem> =>
+  request<ProjectJobItem>('/projects/import', { method: 'POST', body: JSON.stringify(body) });
 
 export const createProjectAssetFromUrl = (
   slug: string,

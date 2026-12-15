@@ -5,6 +5,8 @@ import { ProjectJobsProcessor } from './project-jobs.processor';
 import * as builder from '../../projects/project-export';
 
 jest.mock('../../projects/project-duplicate', () => ({ duplicateProject: jest.fn() }));
+jest.mock('../../projects/project-import.service', () => ({ runImport: jest.fn().mockResolvedValue(undefined) }));
+import { runImport } from '../../projects/project-import.service';
 import { duplicateProject } from '../../projects/project-duplicate';
 jest.mock('../../projects/project-export', () => {
   const actual = jest.requireActual('../../projects/project-export');
@@ -85,6 +87,15 @@ describe('ProjectJobsProcessor (CS-9 5F exports)', () => {
     const { proc, prisma } = setup();
     await proc.onDeadLetter({ jobId: 'job-1' });
     expect(prisma.projectJob.updateMany).toHaveBeenCalledWith({ where: { id: 'job-1', status: 'pending' }, data: { status: 'failed', error: expect.stringMatching(/échoué/) } });
+  });
+
+  it('« Importer »: the worker makes the cards (runImport marks the job ready itself)', async () => {
+    const row = ROW({ format: 'import', chapterId: 'ch-1', input: { files: [] } });
+    const { proc, prisma } = setup(row);
+    await proc.process({ jobId: 'job-1' }, bull(0));
+    expect(runImport).toHaveBeenCalledWith(expect.anything(), row);
+    expect(prisma.projectJob.update).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
   });
 
   it('is idempotent: a ready or missing job is left alone', async () => {

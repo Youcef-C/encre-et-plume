@@ -10,6 +10,7 @@ import { MediaService } from '../../media/media.service';
 import { S3StorageService } from '../../media/s3-storage.service';
 import { ExportRefused, buildProjectExport } from '../../projects/project-export';
 import { duplicateProject } from '../../projects/project-duplicate';
+import { runImport } from '../../projects/project-import.service';
 import { GROUP_GATE_CREATORS } from '../../projects/members.service';
 import { isMemberOf } from '../../projects/projects.service';
 
@@ -19,6 +20,11 @@ import { isMemberOf } from '../../projects/projects.service';
  * project, see project-duplicate.ts). A refusal (`ExportRefused`) fails the job with its
  * French reason at once; anything else retries and fails the job on the last attempt only.
  */
+const FAILED: Record<string, string> = {
+  duplicate: 'La copie a échoué. Réessayez dans un instant.',
+  import: 'L’import a échoué. Réessayez dans un instant.',
+};
+
 @Injectable()
 export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
   readonly queue = 'project-jobs' as const;
@@ -47,6 +53,7 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
     const dir = await mkdtemp(join(tmpdir(), 'ep-job-'));
     try {
       if (row.format === 'duplicate') return await this.duplicate(row.id, row.projectId, row.requestedById);
+      if (row.format === 'import') return await runImport(this.prisma, row);
       const file = await buildProjectExport(
         { prisma: this.prisma, s3: this.s3 },
         { format: row.format as ProjectExportFormat, projectId: row.projectId, chapterId: row.chapterId },
@@ -61,7 +68,7 @@ export class ProjectJobsProcessor implements JobProcessor<ProjectJobPayload> {
       }
       const last = !job || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
       this.logger.warn(`project job ${jobId} (${row.format}) failed${last ? '' : ', retrying'}: ${(err as Error).message}`);
-      if (last) await fail(row.format === 'duplicate' ? 'La copie a échoué. Réessayez dans un instant.' : 'L’export a échoué. Réessayez dans un instant.');
+      if (last) await fail(FAILED[row.format] ?? 'L’export a échoué. Réessayez dans un instant.');
       throw err;
     } finally {
       await rm(dir, { recursive: true, force: true });

@@ -28,14 +28,14 @@ export interface CreateProjectExportRequest {
   chapterId?: string; // required for CHAPTER_EXPORT_FORMATS
 }
 
-/** POST /projects/:slug/exports, POST /projects/:slug/duplicate, GET /project-jobs/:id */
+/** POST /projects/:slug/exports, POST /projects/:slug/duplicate, POST /projects/import, GET /project-jobs/:id */
 export interface ProjectJobItem {
   id: string;
-  format: ProjectExportFormat | 'duplicate';
+  format: ProjectExportFormat | 'duplicate' | 'import';
   status: ProjectJobStatus;
   /** Ready export: a short-lived signed download URL. */
   url: string | null;
-  /** Ready duplicate: the new project's slug. */
+  /** Ready duplicate or import: the new project's slug. */
   projectSlug: string | null;
   /** Failed: the French reason. */
   error: string | null;
@@ -49,16 +49,18 @@ export interface ProjectJobPayload {
 
 // ── CS-12 « Importer » (Projets): a new manga project from planche images ─────────────────────────────
 
-/** At most this many planches per import (one chapter; the import runs on the request path). */
-export const PROJECT_IMPORT_MAX_FILES = 100;
+/** At most this many planches per import (one chapter). */
+export const PROJECT_IMPORT_MAX_FILES = 200;
 
-/** POST /projects/import — the images are uploaded first (F-10 presigned, kind `asset`), in reading order. */
+/**
+ * POST /projects/import — the images are uploaded first (F-10 presigned, kind `asset`), in reading order. The
+ * answer is the `import` job (the cards and files are made by the worker); `idempotencyKey` (one per import, made
+ * by the client) makes a retried request return the same job instead of a second project.
+ */
 export interface ImportProjectRequest {
   title: string;
   files: { mediaId: string; filename: string }[];
-}
-export interface ImportProjectResponse {
-  slug: string;
+  idempotencyKey: string;
 }
 
 /** A job still pending after this long lost its worker: it counts as failed (dedup, cap, status). */

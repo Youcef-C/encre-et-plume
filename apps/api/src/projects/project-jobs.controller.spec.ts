@@ -10,8 +10,8 @@ describe('project jobs: ids are uuids at the boundary', () => {
   });
 
   it('an import names uploaded media by uuid', async () => {
-    const errors = await validate(plainToInstance(ImportProjectDto, { title: 'x', files: [{ mediaId: 'nope', filename: 'P1.png' }] }));
-    expect(errors).toHaveLength(1);
+    const errors = await validate(plainToInstance(ImportProjectDto, { title: 'x', files: [{ mediaId: 'nope', filename: 'P1.png' }], idempotencyKey: 'again' }));
+    expect(errors.map((e) => e.property).sort()).toEqual(['files', 'idempotencyKey']); // the key is a uuid too
   });
 
   it('GET /project-jobs/:id goes through ParseUUIDPipe (uuidv7 accepted, anything else 400)', async () => {

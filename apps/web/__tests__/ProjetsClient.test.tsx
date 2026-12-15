@@ -315,10 +315,11 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(screen.getByRole('searchbox', { name: 'Rechercher un projet' })).toHaveValue('brume');
   });
 
-  it('CS-12 « Importer »: planche images become a new manga project, then the Studio opens', async () => {
+  it('CS-12 « Importer »: planche images become a new manga project (a job), then the Studio opens', async () => {
     serve(response([project()]));
     vi.mocked(upload.uploadAssetFile).mockResolvedValueOnce('m2').mockResolvedValueOnce('m1');
-    (api.importProject as ReturnType<typeof vi.fn>).mockResolvedValue({ slug: 'carnet-de-route' });
+    (api.importProject as ReturnType<typeof vi.fn>).mockResolvedValue({ id: 'j3', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'carnet-de-route' }));
     const user = userEvent.setup();
     renderClient();
     await screen.findByText('Lame de fond');
@@ -333,15 +334,59 @@ describe('ProjetsClient (Studio 3A « Ce que tu produis »)', () => {
     expect(within(dialog).getAllByRole('listitem').map((li) => li.firstChild?.textContent)).toEqual(['P2.png', 'P10.png']);
     await user.click(within(dialog).getByRole('button', { name: 'Importer 2 planches' }));
     await waitFor(() =>
-      expect(api.importProject).toHaveBeenCalledWith({ title: 'Carnet de route', files: [{ mediaId: 'm2', filename: 'P2.png' }, { mediaId: 'm1', filename: 'P10.png' }] }),
+      expect(api.importProject).toHaveBeenCalledWith({
+        title: 'Carnet de route',
+        files: [{ mediaId: 'm2', filename: 'P2.png' }, { mediaId: 'm1', filename: 'P10.png' }],
+        idempotencyKey: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      }),
     );
-    expect(push).toHaveBeenCalledWith('/projet/carnet-de-route');
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/carnet-de-route'));
+  });
+
+  it('« Importer »: a retry after a refusal re-sends the same key and never re-uploads what went up', async () => {
+    serve(response([project()]));
+    vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
+    (api.importProject as ReturnType<typeof vi.fn>)
+      .mockRejectedValueOnce({ statusCode: 503, message: 'Les imports sont momentanément indisponibles.', error: 'X' })
+      .mockResolvedValueOnce({ id: 'j4', format: 'import', status: 'pending' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => ({ ...(await start()), status: 'ready', projectSlug: 'x' }));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'X');
+    await user.upload(within(dialog).getByLabelText('Planches à importer'), new File(['a'], 'P1.png', { type: 'image/png' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('momentanément indisponibles');
+    await user.click(within(dialog).getByRole('button', { name: 'Importer 1 planche' }));
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/projet/x'));
+    expect(upload.uploadAssetFile).toHaveBeenCalledTimes(1);
+    const [first, second] = vi.mocked(api.importProject).mock.calls.map((c) => (c[0] as { idempotencyKey: string }).idempotencyKey);
+    expect(first).toBe(second);
+  });
+
+  it('« Importer »: past 200 planches it says so and does not import (nothing silently dropped)', async () => {
+    serve(response([project()]));
+    const user = userEvent.setup();
+    renderClient();
+    await screen.findByText('Lame de fond');
+    await user.click(screen.getByRole('button', { name: 'Importer' }));
+    const dialog = screen.getByRole('dialog', { name: 'Importer un projet' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Titre du projet' }), 'X');
+    await user.upload(
+      within(dialog).getByLabelText('Planches à importer'),
+      Array.from({ length: 201 }, (_, i) => new File(['a'], `P${i}.png`, { type: 'image/png' })),
+    );
+    expect(within(dialog).getByText(/200 planches au plus par import/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Importer 201 planches' })).toBeDisabled();
   });
 
   it('« Importer »: a refused planche keeps the dialog open with the reason', async () => {
     serve(response([project()]));
     vi.mocked(upload.uploadAssetFile).mockResolvedValue('m1');
     (api.importProject as ReturnType<typeof vi.fn>).mockRejectedValue({ statusCode: 400, message: 'P1.png n’a pas le format d’une planche (B5, rapport 3:4 ou 3:2).', error: 'Bad Request' });
+    vi.mocked(jobs.runProjectJob).mockImplementation(async (start) => start());
     const user = userEvent.setup();
     renderClient();
     await screen.findByText('Lame de fond');

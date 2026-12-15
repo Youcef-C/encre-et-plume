@@ -3,12 +3,15 @@
 // CS-12 Studio 3A « Importer » — a new manga project from planche images already drawn elsewhere. Induced
 // (the redesign draws the button, not its dialog): drawn like the Studio 5A « Importer des fichiers » panel.
 // The images go straight to storage (F-10 presigned, lib/assetUpload), then POST /projects/import makes the
-// project: chapter 1, one planche per image in file-name order, each image as the planche's « Encrage ».
-import { useRef, useState } from 'react';
+// project and chapter 1 and queues the cards (one planche per image in file-name order, each image as the
+// planche's « Encrage »); the dialog waits for that job and opens the Studio. A retry re-sends the same
+// idempotency key (never a second project) and never re-uploads an image that already went up.
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { PLANCHE_FORMATS, PROJECT_IMPORT_MAX_FILES, isPlancheFormat } from '@encre-et-plume/shared';
 import { importProject } from '../../lib/api';
 import { apiErrorMessage } from '../../lib/apiError';
+import { runProjectJob } from '../../lib/projectJobs';
 import { uploadAssetFile, validateAssetFile } from '../../lib/assetUpload';
 import { formatBytes } from '../../lib/format';
 import { useModalDialog } from '../../lib/useModalDialog';
@@ -16,7 +19,7 @@ import { XIcon } from '../icons';
 import '../studio/fichiers.css'; // the drop zone's drag-over look, shared with « Importer des fichiers »
 
 const IMAGE = /\.(png|jpe?g|webp)$/i;
-type Row = { file: File; error: string | null; progress: number | null };
+type Row = { file: File; error: string | null; progress: number | null; mediaId?: string };
 const byName = (a: Row, b: Row) => a.file.name.localeCompare(b.file.name, 'fr', { numeric: true });
 
 /** The planche-format check before any upload, where the browser can read the image (the API checks again). */
@@ -40,6 +43,12 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const key = useRef(crypto.randomUUID()); // one import, one key: a retry is the same request
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => {
+    abort.current = new AbortController();
+    return () => abort.current?.abort();
+  }, []);
   useModalDialog(dialogRef, onClose, busy);
 
   async function addFiles(list: FileList | File[]) {
@@ -51,11 +60,11 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
         error: !IMAGE.test(file.name) ? `${file.name} : une planche est une image PNG, JPEG ou WebP.` : (validateAssetFile(file) ?? (await formatError(file))),
       })),
     );
-    setRows((r) => [...r, ...added].sort(byName).slice(0, PROJECT_IMPORT_MAX_FILES));
-    if (rows.length + added.length > PROJECT_IMPORT_MAX_FILES) setError(`${PROJECT_IMPORT_MAX_FILES} planches au plus par import : les suivantes sont écartées.`);
+    setRows((r) => [...r, ...added].sort(byName));
   }
 
-  const ready = !busy && !!title.trim() && rows.length > 0 && rows.every((r) => !r.error);
+  const tooMany = rows.length > PROJECT_IMPORT_MAX_FILES;
+  const ready = !busy && !!title.trim() && rows.length > 0 && !tooMany && rows.every((r) => !r.error);
 
   async function submit() {
     setBusy(true);
@@ -63,12 +72,16 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
     try {
       const files: { mediaId: string; filename: string }[] = [];
       for (const row of rows) {
-        const mediaId = await uploadAssetFile(row.file, (progress) => setRows((r) => r.map((x) => (x.file === row.file ? { ...x, progress } : x))));
+        // An image uploaded by an earlier attempt keeps its media.
+        const mediaId =
+          row.mediaId ?? (await uploadAssetFile(row.file, (progress) => setRows((r) => r.map((x) => (x.file === row.file ? { ...x, progress } : x)))));
+        setRows((r) => r.map((x) => (x.file === row.file ? { ...x, mediaId } : x)));
         files.push({ mediaId, filename: row.file.name });
       }
-      const { slug } = await importProject({ title: title.trim(), files });
-      onImported(slug);
+      const job = await runProjectJob(() => importProject({ title: title.trim(), files, idempotencyKey: key.current }), abort.current?.signal);
+      if (job.projectSlug) onImported(job.projectSlug);
     } catch (e) {
+      if (e instanceof DOMException) return; // the dialog went away
       setError(apiErrorMessage(e, 'L’import a échoué. Réessayez.'));
       setRows((r) => r.map((x) => ({ ...x, progress: null })));
       setBusy(false);
@@ -197,6 +210,11 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
             Le projet s&apos;ouvre avec un chapitre 1 : une planche par image, dans l&apos;ordre des noms de fichiers.
           </div>
 
+          {tooMany && (
+            <p role="alert" style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
+              {PROJECT_IMPORT_MAX_FILES} planches au plus par import : retirez-en {rows.length - PROJECT_IMPORT_MAX_FILES}.
+            </p>
+          )}
           {error && (
             <p role="alert" style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'var(--red-text)' }}>
               {error}
@@ -208,7 +226,7 @@ export default function ImportProjectDialog({ onClose, onImported }: { onClose: 
               Annuler
             </button>
             <button type="button" onClick={() => void submit()} disabled={!ready} className="ep-btn-primary" style={{ flex: 1, fontSize: 12, padding: 10, minHeight: 44 }}>
-              {busy ? 'Import…' : `Importer ${n || 1} planche${n > 1 ? 's' : ''}`}
+              {busy ? 'Import en cours…' : `Importer ${n || 1} planche${n > 1 ? 's' : ''}`}
             </button>
           </div>
         </div>

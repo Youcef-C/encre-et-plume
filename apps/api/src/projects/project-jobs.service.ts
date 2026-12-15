@@ -96,13 +96,17 @@ export class ProjectJobsService {
    * concurrent twin gets the job already queued. A per-person cap; then the queue. Jobs pending past STALE_MS
    * (a killed worker) are failed first, so they hold neither the dedup nor the cap.
    */
-  async enqueue(accountId: string, data: { projectId: string; chapterId: string | null; format: string }): Promise<ProjectJobItem> {
+  async enqueue(
+    accountId: string,
+    data: { projectId: string; chapterId: string | null; format: string; resultProjectId?: string; input?: object; idempotencyKey?: string },
+  ): Promise<ProjectJobItem> {
     const noun = NOUNS[data.format] ?? 'exports';
+    const key = { projectId: data.projectId, chapterId: data.chapterId, format: data.format };
     await this.prisma.projectJob.updateMany({
       where: { requestedById: accountId, status: 'pending', createdAt: { lt: new Date(Date.now() - STALE_MS) } },
       data: { status: 'failed', error: STALE_ERROR },
     });
-    const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...data } });
+    const pendingTwin = () => this.prisma.projectJob.findFirst({ where: { requestedById: accountId, status: 'pending', ...key } });
     const same = await pendingTwin();
     if (same) return toItem(same, null);
     const inFlight = await this.prisma.projectJob.count({ where: { requestedById: accountId, status: 'pending' } });
@@ -111,9 +115,14 @@ export class ProjectJobsService {
     }
     let row: JobRow;
     try {
-      row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } });
+      row = await this.prisma.projectJob.create({ data: { ...data, requestedById: accountId } as never });
     } catch (e) {
-      const twin = (e as { code?: string }).code === 'P2002' ? await pendingTwin() : null;
+      const unique = (e as { code?: string }).code === 'P2002';
+      const twin = !unique
+        ? null
+        : data.idempotencyKey
+          ? await this.prisma.projectJob.findUnique({ where: { requestedById_idempotencyKey: { requestedById: accountId, idempotencyKey: data.idempotencyKey } } })
+          : await pendingTwin();
       if (twin) return toItem(twin, null);
       throw e;
     }
@@ -177,7 +186,7 @@ export async function purgeExpiredProjectJobs(
 
 /**
  * Nightly sweep: a file a job made that no job holds (the upload went through but the job's own update did not,
- * then a retry made another). Tagged at creation (`variants.projectJob`), at least an hour old.
+ * then a retry made another; tagged at creation, `variants.projectJob`), and the uploads of a failed import.
  */
 export async function purgeOrphanJobMedia(prisma: PrismaService, media: Pick<MediaService, 'deleteMediaById'>): Promise<number> {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
@@ -185,6 +194,15 @@ export async function purgeOrphanJobMedia(prisma: PrismaService, media: Pick<Med
     WHERE m.kind = 'attachment' AND m.variants ? 'projectJob' AND m."createdAt" < now() - interval '1 hour'
       AND NOT EXISTS (SELECT 1 FROM "ProjectJob" j WHERE j."mediaId" = m.id)
     LIMIT ${SWEEP_PAGE}`;
-  for (const r of rows) await media.deleteMediaById(r.id);
-  return rows.length;
+  // The uploads of a failed import that no file version took (the person can import again: new uploads).
+  const uploads = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT DISTINCT m.id FROM "ProjectJob" j
+    CROSS JOIN LATERAL jsonb_array_elements(COALESCE(j.input->'files', '[]'::jsonb)) f
+    JOIN "Media" m ON m.id::text = f->>'mediaId'
+    WHERE j.format = 'import' AND j.status = 'failed' AND j."createdAt" < now() - interval '1 hour'
+      AND NOT EXISTS (SELECT 1 FROM "AssetVersion" v WHERE v."mediaId" = m.id)
+    LIMIT ${SWEEP_PAGE}`;
+  const all = [...rows, ...uploads];
+  for (const r of all) await media.deleteMediaById(r.id);
+  return all.length;
 }

@@ -6,7 +6,6 @@ import {
   PROJECT_IMPORT_MAX_FILES,
   type CreateProjectExportRequest,
   type ImportProjectRequest,
-  type ImportProjectResponse,
   type ProjectExportFormat,
   type ProjectJobItem,
 } from '@encre-et-plume/shared';
@@ -43,6 +42,9 @@ export class ImportProjectDto implements ImportProjectRequest {
   @ValidateNested({ each: true })
   @Type(() => ImportFileDto)
   files!: ImportFileDto[];
+
+  @IsUUID()
+  idempotencyKey!: string;
 }
 
 /** CS-9 / 5F « Exporter » and CS-12 « Dupliquer »: queue a job, then poll it (members only; the job is the asker's). */
@@ -54,9 +56,9 @@ export class ProjectJobsController {
     private readonly imports: ProjectImportService,
   ) {}
 
-  /** CS-12 « Importer »: a new manga project from uploaded planche images. */
+  /** CS-12 « Importer »: a new manga project from uploaded planche images; answers the `import` job. */
   @Post('projects/import')
-  importProject(@Req() req: AuthRequest, @Body() dto: ImportProjectDto): Promise<ImportProjectResponse> {
+  importProject(@Req() req: AuthRequest, @Body() dto: ImportProjectDto): Promise<ProjectJobItem> {
     return this.imports.importProject(req.accountId, dto);
   }
 
