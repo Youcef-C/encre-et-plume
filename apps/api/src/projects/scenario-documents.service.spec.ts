@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { ASSET_ALLOWED_CONTENT_TYPES } from '@encre-et-plume/shared';
 import { ScenarioDocumentsService } from './scenario-documents.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1167,8 +1167,13 @@ describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
     prisma.scenarioDocument.findUnique.mockResolvedValue(contentJson ? { contentJson } : null);
     prisma.page.count = jest.fn().mockResolvedValue(5);
     prisma.page.createMany = jest.fn().mockResolvedValue({ count: 2 });
+    prisma.$queryRaw = jest.fn().mockResolvedValue([{ id: 'chap-2' }]);
+    prisma.chapterDecoupage = { findUnique: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({}) };
     return prisma;
   }
+  const KEY = '0193c7a0-0000-7000-8000-000000000001';
+  /** What the dialog was shown: GET's revision. */
+  const shown = async (service: ScenarioDocumentsService) => (await service.proposeDecoupage('acc-me', 'chap-2')).revision;
 
   it('proposes one planche per non-empty block, in order, as a one-line excerpt', async () => {
     const prisma = build();
@@ -1189,13 +1194,19 @@ describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
     await expect(service.proposeDecoupage('stranger', 'chap-2')).rejects.toBeInstanceOf(NotFoundException);
   });
 
-  it('appends the planches after the chapter’s last one, in one transaction, stamped with their author', async () => {
+  it('appends the planches after the chapter’s last one, under the chapter lock, stamped with their author, and records the key', async () => {
     const prisma = build();
     const { service } = makeService(prisma);
-    const res = await service.applyDecoupage('acc-me', 'chap-2');
+    const revision = await shown(service);
+    prisma.page.count.mockClear();
+    const res = await service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY });
     expect(res).toEqual({ created: 2 });
     expect(prisma.$transaction).toHaveBeenCalled();
+    // SELECT … FOR UPDATE on the chapter row comes first; positions are counted after it, inside the tx.
+    expect(String(prisma.$queryRaw.mock.calls[0][0].join('?'))).toMatch(/FROM "Chapter" WHERE id = \?::uuid FOR UPDATE/);
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(prisma.page.count.mock.invocationCallOrder[0]);
     expect(prisma.page.count).toHaveBeenCalledWith({ where: { chapterId: 'chap-2' } });
+    expect(prisma.chapterDecoupage.create).toHaveBeenCalledWith({ data: { chapterId: 'chap-2', key: KEY, authorId: 'acc-me', created: 2 } });
     const data = prisma.page.createMany.mock.calls[0][0].data;
     expect(data.map((d: any) => [d.position, d.title, d.stage, d.chapterId, d.projectId, d.createdById])).toEqual([
       [5, 'Le quai, au matin. La pluie a cessé et le cargo attend au fond du port, immobile comme…', 'scenario', 'chap-2', 'proj-1', 'acc-me'],
@@ -1234,10 +1245,42 @@ describe('ScenarioDocumentsService — découpage (Studio 1B)', () => {
     expect(prisma.scenarioUpdate.deleteMany).not.toHaveBeenCalled(); // read-only: compaction stays the editors' job
   });
 
+  it('a repeated POST (same key) returns the first result and cuts nothing again', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    prisma.chapterDecoupage.findUnique.mockResolvedValue({ created: 2 });
+    expect(await service.applyDecoupage('acc-me', 'chap-2', { revision: 'whatever', key: KEY })).toEqual({ created: 2 });
+    expect(prisma.chapterDecoupage.findUnique).toHaveBeenCalledWith(expect.objectContaining({ where: { chapterId_key: { chapterId: 'chap-2', key: KEY } } }));
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+    expect(prisma.chapterDecoupage.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a proposal that is no longer true (409): the scenario changed, or the chapter did', async () => {
+    const prisma = build();
+    const { service } = makeService(prisma);
+    const revision = await shown(service);
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ contentJson: { type: 'doc', content: [block(1, 'Tout autre chose.')] } });
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Le scénario a changé') });
+    prisma.scenarioDocument.findUnique.mockResolvedValue({ contentJson: PROSE });
+    prisma.page.count.mockResolvedValue(7); // someone else cut or added planches meanwhile
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision, key: KEY })).rejects.toBeInstanceOf(ConflictException);
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
   it('is an « Écriture » write (403), and an empty scenario is refused (400)', async () => {
-    await expect(makeService(build()).service.applyDecoupage('acc-reader', 'chap-2')).rejects.toBeInstanceOf(ForbiddenException);
+    const forbidden = build();
+    await expect(makeService(forbidden).service.applyDecoupage('acc-reader', 'chap-2', { revision: 'x', key: KEY })).rejects.toBeInstanceOf(ForbiddenException);
+    expect(forbidden.$transaction).not.toHaveBeenCalled();
     const prisma = build({ type: 'doc', content: [block(1, '')] });
-    await expect(makeService(prisma).service.applyDecoupage('acc-me', 'chap-2')).rejects.toBeInstanceOf(BadRequestException);
+    const { service } = makeService(prisma);
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision: await shown(service), key: KEY })).rejects.toBeInstanceOf(BadRequestException);
+    expect(prisma.page.createMany).not.toHaveBeenCalled();
+  });
+
+  it('refuses more than 200 blocks (400) before writing anything', async () => {
+    const prisma = build({ type: 'doc', content: Array.from({ length: 201 }, (_, i) => block(i + 1, `Bloc ${i + 1}`)) });
+    const { service } = makeService(prisma);
+    await expect(service.applyDecoupage('acc-me', 'chap-2', { revision: await shown(service), key: KEY })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('200 blocs') });
     expect(prisma.page.createMany).not.toHaveBeenCalled();
   });
 });

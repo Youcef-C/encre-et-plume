@@ -213,6 +213,7 @@ model Account {
   corrections                Correction[]                @relation("CorrectionAuthor") // CS-5: review corrections this account filed
   correctionsResolved        Correction[]                @relation("CorrectionResolver") // CS-24: corrections this account marked corrigé
   correctionReplies          CorrectionReply[]           @relation("CorrectionReplyAuthor") // Studio 1D: replies under a correction
+  chapterDecoupages          ChapterDecoupage[]          @relation("ChapterDecoupageAuthor") // Studio 1B: cuts this account applied
   events                     Event[] // F-23: audience events attributed to this account (anonymised on erasure)
   relayActs                  RelayEvent[]                @relation("RelayActor")
   relayReceived              RelayEvent[]                @relation("RelayTo")
@@ -790,6 +791,7 @@ model Chapter {
   targetChars     Int               @default(5000)
   assets          Asset[]           @relation("ChapterAssets") // 5A chapter-scoped files
   boardCards      Page[]            @relation("ChapterBoardCards") // CS-2 kanban cards attached to this chapter (distinct from `pages` above)
+  decoupages      ChapterDecoupage[] // Studio 1B « Découper »: the cuts applied, by idempotency key
   readingProgress ReadingProgress[]
 
   // CS-7 B5: chapter numbers are unique per project. `Project.workId` is 1:1, so work-scoped
@@ -1780,6 +1782,22 @@ model CorrectionReply {
   createdAt    DateTime   @default(now())
 
   @@index([correctionId, createdAt]) // the thread, oldest first; also the FK's index
+  @@index([authorId])
+}
+
+/// Studio 1B « Découper depuis le scénario du chapitre »: one applied cut, keyed by the client's
+/// idempotency key, so a repeated POST returns the first result instead of cutting the chapter twice.
+model ChapterDecoupage {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  chapterId String   @db.Uuid
+  chapter   Chapter  @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  key       String   @db.Uuid
+  authorId  String   @db.Uuid
+  author    Account  @relation("ChapterDecoupageAuthor", fields: [authorId], references: [id])
+  created   Int // planches the cut added
+  createdAt DateTime @default(now())
+
+  @@unique([chapterId, key]) // the replay lookup; also the chapterId FK's index
   @@index([authorId])
 }
 

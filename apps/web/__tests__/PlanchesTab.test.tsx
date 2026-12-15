@@ -177,7 +177,7 @@ describe('PlanchesTab (1B chemin de fer)', () => {
   // Redesign 1B, the « ＋ » card's menu: « Découper » lit la prose du chapitre et propose une planche par bloc.
   it('« Découper depuis le scénario du chapitre » proposes one planche per block, numbered after the last, then adds them', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: ['Le quai, au matin.', 'AYA : « Il ne viendra pas. »'] });
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: ['Le quai, au matin.', 'AYA : « Il ne viendra pas. »'], revision: '5.r1' });
     render(<PlanchesTab />);
     await user.click(screen.getByRole('button', { name: '＋' }));
     expect(screen.getByText('« Découper » lit la prose du chapitre et propose une planche par bloc.')).toBeInTheDocument();
@@ -188,14 +188,33 @@ describe('PlanchesTab (1B chemin de fer)', () => {
     const rows = within(dialog).getAllByRole('listitem');
     expect(rows.map((r) => r.textContent)).toEqual(['06 Le quai, au matin.', '07 AYA : « Il ne viendra pas. »']); // 01, 02–03, 04, 05 exist
     await user.click(within(dialog).getByRole('button', { name: 'Créer 2 planches' }));
-    expect(api.applyDecoupage).toHaveBeenCalledWith('c2');
+    // The revision it showed, and one idempotency key for this dialog (a retry never cuts twice).
+    expect(api.applyDecoupage).toHaveBeenCalledWith('c2', { revision: '5.r1', key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
     expect(reload).toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'Découper le scénario' })).toBeNull();
   });
 
+  it('a proposal that went stale (409) says so and shows the fresh one, keeping the same key', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.getDecoupage)
+      .mockResolvedValueOnce({ blocks: ['Le quai, au matin.'], revision: '5.r1' })
+      .mockResolvedValueOnce({ blocks: ['Le quai, au matin.', 'Kenji arrive.'], revision: '5.r2' });
+    vi.mocked(api.applyDecoupage).mockRejectedValueOnce({ status: 409, message: 'Le scénario a changé : relisez la proposition.' });
+    render(<PlanchesTab />);
+    await user.click(screen.getByRole('button', { name: '＋' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Découper le scénario' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Créer 1 planche' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Le scénario a changé');
+    expect(await within(dialog).findByRole('button', { name: 'Créer 2 planches' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Créer 2 planches' }));
+    const [first, second] = vi.mocked(api.applyDecoupage).mock.calls;
+    expect(second![1]).toEqual({ revision: '5.r2', key: first![1].key });
+  });
+
   it('an empty chapter scenario proposes nothing and points to the scenario', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: [] });
+    vi.mocked(api.getDecoupage).mockResolvedValue({ blocks: [], revision: '5.e' });
     render(<PlanchesTab />);
     await user.click(screen.getByRole('button', { name: '＋' }));
     await user.click(screen.getByRole('menuitem', { name: 'Découper depuis le scénario du chapitre' }));

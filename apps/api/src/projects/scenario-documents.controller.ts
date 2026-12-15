@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import type {
   AssetItem,
   AutosaveDocumentResponse,
@@ -13,7 +13,7 @@ import type {
 } from '@encre-et-plume/shared';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { ScenarioDocumentsService } from './scenario-documents.service';
-import { AutosaveDocumentDto, CreateCaseCommentDto, SnapshotVersionDto } from './dto/editor.dto';
+import { ApplyDecoupageDto, AutosaveDocumentDto, CreateCaseCommentDto, SnapshotVersionDto } from './dto/editor.dto';
 
 /**
  * CS-4 collaborative script editor routes, rooted at /pages (matches the CS-2 PagesController style).
@@ -108,8 +108,9 @@ export class ChapterScenarioController {
   }
 
   @Post(':id/scenario/decoupage')
-  applyDecoupage(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string): Promise<DecoupageResult> {
-    return this.scenarios.applyDecoupage(req.accountId, id);
+  @HttpCode(200) // a repeat with the same key returns the first result
+  applyDecoupage(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ApplyDecoupageDto): Promise<DecoupageResult> {
+    return this.scenarios.applyDecoupage(req.accountId, id, dto);
   }
 
   @Get(':id/scenario/versions/:version')

@@ -91,6 +91,15 @@ export type ChapterScenarioResponse = Omit<EditorDocumentResponse, 'pageId' | 'p
  *  appends them to the chapter, titled with those excerpts. */
 export interface DecoupageProposal {
   blocks: string[];
+  /** What the proposal was computed from (the chapter's planche count + the blocks): sent back on POST,
+   *  which refuses it with a 409 once the scenario or the chapter has changed. */
+  revision: string;
+}
+/** POST body: the revision the dialog showed, and one idempotency key per dialog (a repeat returns the
+ *  first result instead of cutting twice). */
+export interface ApplyDecoupageRequest {
+  revision: string;
+  key: string;
 }
 export interface DecoupageResult {
   created: number;

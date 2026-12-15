@@ -3,8 +3,11 @@
 // Studio 1B « Découper depuis le scénario du chapitre » (the « ＋ » card's menu): « Découper » lit la prose
 // du chapitre et propose une planche par bloc. The redesign draws the menu row, not the proposal: this is
 // the nearest Studio pattern (SnapshotConfirmModal's portal + overlay idiom), an induced deviation. The
-// server re-reads the scenario on « Créer », so the list shown is a proposal, never trusted input.
-import { useEffect, useRef, useState } from 'react';
+// server re-reads the scenario on « Créer » under a chapter lock: the list shown is a proposal, sent back
+// as its revision (a stale one is refused with a 409, and the fresh proposal is shown) with one
+// idempotency key per dialog, so a double click or a retried request never cuts twice.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DecoupageProposal } from '@encre-et-plume/shared';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { applyDecoupage, getDecoupage } from '../../lib/api';
@@ -27,26 +30,36 @@ export default function DecoupageDialog({
   onClose: () => void;
 }) {
   useScrollLock();
-  const [blocks, setBlocks] = useState<string[] | null>(null);
+  const [proposal, setProposal] = useState<DecoupageProposal | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const key = useRef(crypto.randomUUID()).current;
+  const blocks = proposal?.blocks ?? null;
 
+  const load = useCallback(
+    () =>
+      getDecoupage(chapterId)
+        .then(setProposal)
+        .catch(() => setError("Le scénario du chapitre n'a pas pu être lu. Réessayez.")),
+    [chapterId],
+  );
   useEffect(() => {
     cancelRef.current?.focus();
-    getDecoupage(chapterId)
-      .then((r) => setBlocks(r.blocks))
-      .catch(() => setError("Le scénario du chapitre n'a pas pu être lu. Réessayez."));
-  }, [chapterId]);
+    void load();
+  }, [load]);
 
   async function create() {
+    if (!proposal) return;
     setBusy(true);
     setError(null);
     try {
-      await applyDecoupage(chapterId);
+      await applyDecoupage(chapterId, { revision: proposal.revision, key });
       onDone();
     } catch (e) {
-      setError((e as { message?: string })?.message ?? "L'action n'a pas abouti. Réessayez.");
+      const err = e as { status?: number; message?: string };
+      setError(err?.message ?? "L'action n'a pas abouti. Réessayez.");
+      if (err?.status === 409) await load(); // the scenario or the chapter moved on: show what is true now
       setBusy(false);
     }
   }

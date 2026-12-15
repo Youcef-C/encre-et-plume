@@ -1,4 +1,5 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { createHash } from 'node:crypto';
 import type {
   AssetItem,
   AutosaveDocumentRequest,
@@ -6,6 +7,7 @@ import type {
   AutosaveDocumentResponse,
   CaseCommentDto,
   CaseSummary,
+  ApplyDecoupageRequest,
   CreateCaseCommentRequest,
   DecoupageProposal,
   DecoupageResult,
@@ -117,6 +119,14 @@ function excerpt(text: string): string {
 
 /** A chapter is tens of planches; a scenario cut into hundreds of blocks is a mistake, not a chapter. */
 const DECOUPAGE_MAX = 200;
+
+/** What a proposal was computed from: the chapter's planche count (the numbers it showed) + its blocks. */
+function decoupageRevision(count: number, blocks: string[]): string {
+  return `${count}.${createHash('sha256').update(blocks.join('\n')).digest('hex').slice(0, 16)}`;
+}
+
+/** The slice of Prisma the cut reads through: the service's client, or the transaction under the lock. */
+type DecoupageDb = Pick<PrismaService, 'scenarioDocument' | 'scenarioUpdate' | 'asset'>;
 
 type LinkedAsset = { id: string; filename: string; currentVersion: number };
 type DocProject = { id: string; slug: string; title: string; ownerId: string; work: { creators: { accountId: string }[] } | null };
@@ -234,13 +244,13 @@ export class ScenarioDocumentsService {
    *  relays them, while `contentJson` only follows the ~5 s autosave. So the blocks come from the merged
    *  CRDT (stored state + pending rows), read-only (folding them in stays the editors' and the queue's
    *  job); the projection is the fallback for a document no editor has opened yet (empty CRDT). */
-  private async chapterBlocks(chapterId: string): Promise<string[]> {
-    const asset = await this.findChapterScenario(chapterId);
+  private async chapterBlocks(chapterId: string, db: DecoupageDb = this.prisma): Promise<string[]> {
+    const asset = await this.findChapterScenario(chapterId, db);
     const doc = asset
-      ? await this.prisma.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { id: true, contentJson: true, ydocState: true } })
+      ? await db.scenarioDocument.findUnique({ where: { assetId: asset.id }, select: { id: true, contentJson: true, ydocState: true } })
       : null;
     if (!doc) return [];
-    const pending = await this.prisma.scenarioUpdate.findMany({ where: { documentId: doc.id }, select: { update: true }, orderBy: { id: 'asc' } });
+    const pending = await db.scenarioUpdate.findMany({ where: { documentId: doc.id }, select: { update: true }, orderBy: { id: 'asc' } });
     const parts: Uint8Array[] = [doc.ydocState, ...pending.map((r) => r.update)].filter((u) => !!u && u.length > 0) as Uint8Array[];
     let live: unknown[] = [];
     if (parts.length) {
@@ -261,22 +271,39 @@ export class ScenarioDocumentsService {
     return texts.map(excerpt).filter(Boolean);
   }
 
-  /** GET /chapters/:id/scenario/decoupage — member read: what « Découper » would add. */
+  /** GET /chapters/:id/scenario/decoupage — member read: what « Découper » would add, and its revision. */
   async proposeDecoupage(accountId: string, chapterId: string): Promise<DecoupageProposal> {
     await this.resolveMemberChapter(accountId, chapterId);
-    return { blocks: await this.chapterBlocks(chapterId) };
+    const [blocks, count] = await Promise.all([this.chapterBlocks(chapterId), this.prisma.page.count({ where: { chapterId } })]);
+    return { blocks, revision: decoupageRevision(count, blocks) };
   }
 
-  /** POST /chapters/:id/scenario/decoupage — an « Écriture » write: one planche per block, appended after
-   *  the chapter's last one (R8-1 dense positions) in one transaction, at Scénario, titled with its excerpt. */
-  async applyDecoupage(accountId: string, chapterId: string): Promise<DecoupageResult> {
+  /**
+   * POST /chapters/:id/scenario/decoupage — an « Écriture » write: one planche per block, appended after
+   * the chapter's last one (R8-1 dense positions), at Scénario, titled with its excerpt.
+   *
+   * Race-free and idempotent: the chapter row is locked (SELECT … FOR UPDATE, transaction-scoped, so it
+   * holds under PgBouncer) before anything is read; a key already applied returns its first result; the
+   * blocks and the planche count are re-read under the lock and must still be the ones the dialog showed
+   * (409 otherwise), so a second concurrent cut, or an edit since, never appends a stale or doubled cut.
+   */
+  async applyDecoupage(accountId: string, chapterId: string, body: ApplyDecoupageRequest): Promise<DecoupageResult> {
     const { project } = await this.resolveMemberChapter(accountId, chapterId);
     assertCanWrite(project as never, accountId);
-    const blocks = await this.chapterBlocks(chapterId);
-    if (blocks.length === 0) throw new BadRequestException('Le scénario du chapitre est vide : écrivez-le avant de le découper.');
-    if (blocks.length > DECOUPAGE_MAX) throw new BadRequestException(`Le scénario compte plus de ${DECOUPAGE_MAX} blocs : découpez-le en plusieurs chapitres.`);
-    await this.prisma.$transaction(async (tx) => {
-      const count = await tx.page.count({ where: { chapterId } });
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "Chapter" WHERE id = ${chapterId}::uuid FOR UPDATE`;
+      const done = await tx.chapterDecoupage.findUnique({ where: { chapterId_key: { chapterId, key: body.key } }, select: { created: true } });
+      if (done) return { created: done.created };
+
+      const [blocks, count] = await Promise.all([this.chapterBlocks(chapterId, tx), tx.page.count({ where: { chapterId } })]);
+      const [shownCount] = body.revision.split('.');
+      if (decoupageRevision(count, blocks) !== body.revision) {
+        throw new ConflictException(
+          String(count) !== shownCount ? 'Le chapitre a changé : relisez la proposition.' : 'Le scénario a changé : relisez la proposition.',
+        );
+      }
+      if (blocks.length === 0) throw new BadRequestException('Le scénario du chapitre est vide : écrivez-le avant de le découper.');
+      if (blocks.length > DECOUPAGE_MAX) throw new BadRequestException(`Le scénario compte plus de ${DECOUPAGE_MAX} blocs : découpez-le en plusieurs chapitres.`);
       await tx.page.createMany({
         data: blocks.map((title, i) => ({
           projectId: project.id,
@@ -289,8 +316,9 @@ export class ScenarioDocumentsService {
           createdById: accountId, // CS-10 D-1: the delete gate reads it back
         })),
       });
+      await tx.chapterDecoupage.create({ data: { chapterId, key: body.key, authorId: accountId, created: blocks.length } });
+      return { created: blocks.length };
     });
-    return { created: blocks.length };
   }
 
   /** One version of the chapter scenario as sanitized HTML — the read-only view and the compare modal
@@ -521,8 +549,8 @@ export class ScenarioDocumentsService {
   }
 
   /** The chapter scenario = its OLDEST chapter-scoped `scenario` file (an imported .docx counts). */
-  private async findChapterScenario(chapterId: string): Promise<LinkedAsset | null> {
-    return (await this.prisma.asset.findFirst({
+  private async findChapterScenario(chapterId: string, db: Pick<PrismaService, 'asset'> = this.prisma): Promise<LinkedAsset | null> {
+    return (await db.asset.findFirst({
       where: { chapterId, kind: 'scenario' },
       orderBy: { createdAt: 'asc' },
       select: { id: true, filename: true, currentVersion: true },
