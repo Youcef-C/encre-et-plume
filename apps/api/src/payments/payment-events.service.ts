@@ -17,6 +17,26 @@ export const withoutPersonalData = <T>(event: T): T =>
   JSON.parse(JSON.stringify(event, (key, value: unknown) => (PERSONAL_KEY.test(key) ? undefined : value))) as T;
 
 /**
+ * MR-6: a payout account's own events (Connect: account.*, person.*, capability.*) describe its holder (names, birth
+ * date, address, ID numbers, the terms acceptance IP and browser, the bank account holder): a denylist would miss
+ * some. Only what the ledger reads is kept (an allowlist); the same shape is applied to rows stored before (migration
+ * 20261218200000).
+ */
+const ACCOUNT_EVENT = /^(account|person|capability)\./;
+export function storedEvent(event: ProviderEvent): unknown {
+  if (!ACCOUNT_EVENT.test(event.type)) return withoutPersonalData(event);
+  const o = event.data.object;
+  const pick = <T extends Record<string, unknown>>(x: T) => Object.fromEntries(Object.entries(x).filter(([, v]) => v !== undefined));
+  return pick({
+    id: event.id,
+    type: event.type,
+    created: event.created,
+    account: (event as { account?: string }).account,
+    data: { object: pick({ id: o['id'], object: o['object'], payouts_enabled: o['payouts_enabled'], charges_enabled: o['charges_enabled'] }) },
+  });
+}
+
+/**
  * The webhook path, shared by POST /webhooks/stripe and the simulated checkout: verify the signature,
  * persist the raw event deduped on its id, enqueue — and nothing else, so the provider gets its 2xx fast.
  * The money write is the `stripe-events` worker's job.
@@ -40,7 +60,7 @@ export class PaymentEventsService {
 
     // createMany + skipDuplicates = INSERT … ON CONFLICT DO NOTHING: race-safe against a concurrent redelivery.
     await this.prisma.paymentEvent.createMany({
-      data: [{ eventId: event.id, type: event.type, payload: withoutPersonalData(event) as unknown as Prisma.InputJsonValue }],
+      data: [{ eventId: event.id, type: event.type, payload: storedEvent(event) as Prisma.InputJsonValue }],
       skipDuplicates: true,
     });
     const stored = await this.prisma.paymentEvent.findUnique({ where: { eventId: event.id }, select: { processedAt: true } });

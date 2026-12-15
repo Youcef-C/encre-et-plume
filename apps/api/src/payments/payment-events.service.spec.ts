@@ -99,3 +99,37 @@ describe('PaymentEventsService.ingest (the webhook path)', () => {
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 });
+
+describe('MR-6 fix round 1: a payout account event keeps only what the ledger reads', () => {
+  it('account.* / person.* / capability.*: id, type, created, account and the object\'s id, payouts_enabled, charges_enabled', async () => {
+    const { service, prisma, provider } = makeDeps();
+    provider.verifyEvent.mockReturnValue({
+      id: 'evt_acct',
+      type: 'account.updated',
+      created: 1_767_600_000,
+      account: 'acct_1',
+      data: {
+        object: {
+          id: 'acct_1',
+          object: 'account',
+          payouts_enabled: true,
+          charges_enabled: false,
+          individual: { first_name: 'Yuki', last_name: 'Moreau', dob: { day: 1, month: 5, year: 1990 }, address: { city: 'Lyon' } },
+          external_accounts: { data: [{ id: 'ba_1', account_holder_name: 'Yuki Moreau', last4: '0189' }] },
+          tos_acceptance: { ip: '203.0.113.9', user_agent: 'Firefox', date: 1 },
+          metadata: { accountId: 'acc-1' },
+        },
+      },
+    });
+    await service.ingest(Buffer.from('{}'), 'sig');
+    const stored = prisma.paymentEvent.createMany.mock.calls[0][0].data[0].payload;
+    expect(stored).toEqual({
+      id: 'evt_acct',
+      type: 'account.updated',
+      created: 1_767_600_000,
+      account: 'acct_1',
+      data: { object: { id: 'acct_1', object: 'account', payouts_enabled: true, charges_enabled: false } },
+    });
+    for (const pii of ['Yuki', 'Moreau', '1990', 'Lyon', '203.0.113.9', 'Firefox', '0189']) expect(JSON.stringify(stored)).not.toContain(pii);
+  });
+});

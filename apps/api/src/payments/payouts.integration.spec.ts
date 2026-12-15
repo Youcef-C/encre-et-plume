@@ -8,6 +8,8 @@
  * moves to A 100 (version 3): nothing already earned moves with it.
  */
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 import { PAYOUT_MIN_CENTS, payoutBreakdown } from '@encre-et-plume/shared';
@@ -299,5 +301,30 @@ describe('MR-6 history paging', () => {
     const second = await service().history(ids.B, { cursor: first.nextCursor! }, 1);
     expect(second.items).toEqual([all.items[1]]);
     await expect(service().history(ids.B, { cursor: '2026-13-40T00:00:00.000Z~x' })).rejects.toBeInstanceOf(BadRequestException);
+  });
+});
+
+describe('MR-6 fix round 1: the backfill strips payout account events stored before the allowlist', () => {
+  it('only the ledger\'s fields stay; other events untouched; running it again changes nothing', async () => {
+    if (!dbAvailable) return;
+    const acct = {
+      id: `evt_mr6_${tag}_acct`, type: 'account.updated', created: 1, account: 'acct_x',
+      data: { object: { id: 'acct_x', object: 'account', payouts_enabled: true, individual: { first_name: 'Yuki', dob: { year: 1990 } }, tos_acceptance: { ip: '203.0.113.9' } } },
+    };
+    const invoice = { id: `evt_mr6_${tag}_inv`, type: 'invoice.paid', created: 1, data: { object: { id: 'in_x', amount_paid: 300 } } };
+    await prisma.paymentEvent.createMany({
+      data: [
+        { eventId: acct.id, type: acct.type, payload: acct, processedAt: new Date() },
+        { eventId: invoice.id, type: invoice.type, payload: invoice, processedAt: new Date() },
+      ],
+    });
+    const sql = readFileSync(join(__dirname, '../../prisma/migrations/20261218200000_mr6_strip_account_events/migration.sql'), 'utf8');
+    for (let run = 0; run < 2; run++) {
+      await prisma.$executeRawUnsafe(sql);
+      expect((await prisma.paymentEvent.findUniqueOrThrow({ where: { eventId: acct.id } })).payload).toEqual({
+        id: acct.id, type: 'account.updated', created: 1, account: 'acct_x', data: { object: { id: 'acct_x', object: 'account', payouts_enabled: true } },
+      });
+      expect((await prisma.paymentEvent.findUniqueOrThrow({ where: { eventId: invoice.id } })).payload).toEqual(invoice);
+    }
   });
 });
