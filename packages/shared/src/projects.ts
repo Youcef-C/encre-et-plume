@@ -294,6 +294,17 @@ export interface WorkspacePage {
   /** CS-20 D-5 — the linked scenario doc has edits newer than its head version, so moving the card
    *  out of Scénario would pin a version that does not contain them (drives the handoff offer). */
   scenarioUnsaved: boolean;
+  /** Chemin de fer — the planche's most advanced drawing (lettrage › encrage › nemu › a pre-rework
+   *  page › dessin) as its F-10 derivatives for a plain <img> srcset: `thumb` 320w, `web` 1280w, CDN
+   *  URLs for public media, short-lived signed URLs for private. Set by the workspace read only, and
+   *  only for members; null (or absent) → the tile's empty state (hatch, flat at Scénario). */
+  art?: PlancheArt | null;
+}
+
+export interface PlancheArt {
+  thumb: string;
+  /** null when the media has no `web` derivative: the srcset then offers the thumb only, never the original. */
+  web: string | null;
 }
 
 /** CS-20 — the scenario handoff pin carried by a board card. `stale` is derived SERVER-side (one
@@ -348,28 +359,13 @@ export interface WorkspaceChapter {
   manuscript?: NovelChapterState | null;
 }
 
-export interface WorkspaceReview {
-  id: string;
-  authorName: string;
-  storyRating: number;
-  artRating: number;
-  text: string; // '' when hidden
-  hidden: boolean;
-  createdAt: string;
-}
-
-export interface WorkspaceReviewSummary {
-  overall: number;
-  story: number;
-  art: number;
-  count: number;
-}
-
 /** GET /projects/{slug} — the full workspace payload the FE binds to. */
 export interface ProjectWorkspaceResponse {
   id: string;
   slug: string;
   workSlug: string;
+  /** The œuvre's id: Infos « Avis du lectorat » reads GET /works/:workId/reviews. Optional for old fixtures. */
+  workId?: string;
   title: string;
   synopsis: string;
   hashtags: string[];
@@ -383,7 +379,6 @@ export interface ProjectWorkspaceResponse {
   chapters: WorkspaceChapter[];
   pages: WorkspacePage[];
   labels: ProjectLabelItem[]; // CS-2: the project's label palette (filter row + modal picker)
-  reviews: { summary: WorkspaceReviewSummary; items: WorkspaceReview[] };
   /** `canWrite` = the viewer holds CS-10 « Écriture » (owner/leader/co-leader always do).
    *  `canManage` = leader ∪ co-leader ∪ owner — the leadership half of the card-delete rule. */
   viewer: {

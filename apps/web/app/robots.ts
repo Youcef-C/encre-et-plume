@@ -31,6 +31,7 @@ export default function robots(): MetadataRoute.Robots {
         '/invitations',
         '/ma-liste',
         '/mes-candidatures',
+        '/mes-paiements',
         '/mot-de-passe-oublie',
         '/notifications',
         '/onboarding',

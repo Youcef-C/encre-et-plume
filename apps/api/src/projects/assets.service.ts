@@ -13,6 +13,7 @@ import type {
   AssetVersionStatus,
   CreateAssetRequest,
   LinkAssetRequest,
+  PlancheArt,
 } from '@encre-et-plume/shared';
 import type { Prisma } from '@prisma/client';
 import { isIP } from 'node:net';
@@ -848,20 +849,46 @@ export class AssetsService {
     return urls;
   }
 
+  /**
+   * Chemin de fer artwork, batched: `candidates[i]` is planche i's drawings, best first. ONE `Media`
+   * query for all of them; per planche the first one with a `thumb` derivative wins (a .psd or .clip has
+   * none) and ONLY that one is signed, its `thumb` (320w) and `web` (1280w) for the strip's srcset. No
+   * `web` derivative → null, never the original. Signed per 5-minute window (S3 presignGetStable), so a
+   * workspace reload keeps the same URLs and the browser cache holds.
+   */
+  async stripArt(candidates: string[][]): Promise<(PlancheArt | null)[]> {
+    const ids = [...new Set(candidates.flat())];
+    if (ids.length === 0) return candidates.map(() => null);
+    const rows = (await this.prisma.media.findMany({ where: { id: { in: ids } } })) as unknown as MediaRow[];
+    const byId = new Map(rows.map((m) => [m.id, m]));
+    return Promise.all(
+      candidates.map(async (list) => {
+        const m = list.map((id) => byId.get(id)).find((x) => x?.variants?.thumb);
+        if (!m) return null;
+        const web = m.variants.web;
+        return { thumb: await this.deliver(m, m.variants.thumb!, true), web: web ? await this.deliver(m, web, true) : null };
+      }),
+    );
+  }
+
   /** Thumbnail from the media's `thumb` variant — public → as stored, private → short-lived signed;
    *  documents/psd have no thumb variant → null (FE renders a placeholder tile). */
   private async resolveThumb(media: MediaRow | undefined): Promise<string | null> {
     const key = media?.variants?.thumb;
     if (!media || !key) return null;
-    if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return this.deliver(media, key);
   }
 
   /** Sign a variant key (fall back to `orig`); public media returns the stored URL as-is. */
   private async signVariant(media: MediaRow, variant: 'web' | 'orig'): Promise<string> {
-    const key = media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey;
+    return this.deliver(media, media.variants?.[variant] ?? media.variants?.orig ?? media.bucketKey);
+  }
+
+  /** F-10 delivery of one stored key: public media as stored (its CDN URL), private signed short-lived.
+   *  `stable` signs per 5-minute window, so repeated reads return the same URL. */
+  private async deliver(media: MediaRow, key: string, stable = false): Promise<string> {
     if (media.visibility === 'public') return key;
-    return this.s3.presignGet(key, SIGNED_URL_TTL());
+    return stable ? this.s3.presignGetStable(key, SIGNED_URL_TTL()) : this.s3.presignGet(key, SIGNED_URL_TTL());
   }
 
   private async loadOwnReadyAssetMedia(accountId: string, mediaId: string): Promise<MediaRow> {

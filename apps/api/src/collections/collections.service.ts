@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type {
   CollectionCoverInput,
@@ -26,8 +26,13 @@ import { RedisService } from '../redis/redis.service';
 import { SlugService } from '../slug/slug.service';
 import { MediaService } from '../media/media.service';
 import { PUBLIC_CONTENT, contentOwnerIds, isPublicContent } from '../moderation/visibility';
+import { QueueService } from '../queue/queue.service';
+import { EmailService } from '../email/email.service';
+import { SUBSCRIPTION_CANCEL_JOB } from '../queue/processors/account-erasure.processor';
 
 const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genres
+/** MR-4: a subscription still charging (the same set the erasure stops). */
+const LIVE_SUBSCRIPTION = ['active', 'past_due'];
 
 /**
  * DR-12 illustration collections "Collection". A collection is a `Work` with format
@@ -37,11 +42,15 @@ const DEFAULT_GENRE = 'Art'; // prototype default for a collection with no genre
  */
 @Injectable()
 export class CollectionsService {
+  private readonly logger = new Logger(CollectionsService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly slug: SlugService,
     private readonly media: MediaService,
+    private readonly queue: QueueService,
+    private readonly email: EmailService,
   ) {}
 
   /** F-2/D7: the "Illustrator/Creator role" maps to a non-empty `Profile.creatorRoles`. */
@@ -234,11 +243,28 @@ export class CollectionsService {
     // their split versions and each payee its unpaid share, which is found through the credits. It is unpublished
     // and its credits RETIRED, never deleted.
     if (await this.prisma.earning.count({ where: { scope: 'project', scopeId: work.id } })) {
+      // MR-7 carry: nobody is left to receive its supporters' money: their live subscriptions stop. Every provider
+      // cancel is queued FIRST, in ONE bulk call (all or none: a queue outage fails the removal before anything changed;
+      // idempotent, retried, now rather than at the period end). If the transaction then fails, the provider's end
+      // events cancel the rows anyway. Any charge that still comes (a checkout paid later, one activating in between, a
+      // lost cancel) is refunded by the ledger and its subscription stopped there: the work has no live member.
+      const live = await this.prisma.subscription.findMany({
+        where: { scope: 'project', scopeId: work.id, status: { in: LIVE_SUBSCRIPTION } },
+        select: { id: true, providerRef: true, supporterId: true, tier: { select: { priceCents: true } }, supporter: { select: { email: true, displayName: true, deletedAt: true } } },
+      });
+      await this.queue.enqueueBulk(
+        'account-erasure',
+        live
+          .filter((sub) => sub.providerRef)
+          .map((sub) => ({ name: SUBSCRIPTION_CANCEL_JOB, data: { providerRef: sub.providerRef }, opts: { idempotencyKey: `collection-cancel-${sub.id}`, attempts: 10, backoffMs: 30_000 } })),
+      );
       await this.prisma.$transaction([
         this.prisma.workCreator.updateMany({ where: { workId: work.id, retiredAt: null }, data: { retiredAt: new Date(), groupRole: 'member', permissions: [], sharePct: 0 } }),
         this.prisma.work.update({ where: { id: work.id }, data: { publishedAt: null } }),
+        this.prisma.subscription.updateMany({ where: { id: { in: live.map((s) => s.id) }, status: { in: LIVE_SUBSCRIPTION } }, data: { status: 'cancelled', cancelledAt: new Date() } }),
       ]);
       await this.invalidate(work.slug);
+      await this.tellSupporters(work.title, live);
       return;
     }
     await this.prisma.$transaction(async (tx) => {
@@ -253,6 +279,26 @@ export class CollectionsService {
       await tx.work.delete({ where: { id: work.id } });
     });
     await this.invalidate(work.slug);
+  }
+
+  /**
+   * MR-7 carry: each supporter of a removed collection is told, in-app and by the mandatory e-mail (the erasure's
+   * « page closed » notice), once (keyed by the subscription), best-effort: the removal is done. An erased one is not.
+   */
+  private async tellSupporters(
+    title: string,
+    subs: { id: string; supporterId: string; tier: { priceCents: number }; supporter: { email: string; displayName: string; deletedAt: Date | null } }[],
+  ): Promise<void> {
+    for (const sub of subs.filter((s) => !s.supporter.deletedAt)) {
+      const euros = (sub.tier.priceCents / 100).toLocaleString('fr-FR', { minimumFractionDigits: sub.tier.priceCents % 100 ? 2 : 0 });
+      const notice = `La page de soutien de « ${title} » a fermé : votre abonnement de ${euros} € par mois est arrêté, aucun autre prélèvement ne sera effectué.`;
+      try {
+        await this.queue.enqueue('notifications-fanout', 'support', { recipientId: sub.supporterId, type: 'support', refId: sub.id, message: notice }, { idempotencyKey: `collection-notice-${sub.id}` });
+        await this.email.send('support_page_closed', sub.supporter.email, { displayName: sub.supporter.displayName, notice }, { idempotencyKey: `collection-notice-mail-${sub.id}` });
+      } catch {
+        this.logger.warn(`subscription ${sub.id}: the « page closed » notice was not queued`);
+      }
+    }
   }
 
   // ── membership + reorder (BE-3) ───────────────────────────────────────────────

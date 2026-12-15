@@ -2,11 +2,12 @@ import { IsIn, IsInt, IsObject, IsOptional, IsString, MaxLength, Min } from 'cla
 import type {
   CorrectionStatus,
   CorrectionType,
+  CreateCorrectionReplyRequest,
   DessinAnchor,
   ScenarioAnchor,
   UpdateCorrectionRequest,
 } from '@encre-et-plume/shared';
-import { CORRECTION_STATUSES } from '@encre-et-plume/shared';
+import { CORRECTION_REPLY_MAX, CORRECTION_STATUSES } from '@encre-et-plume/shared';
 
 // Shape validation only — the cross-field anchor bounds (from<to, region ⊆ 0–1), asset/document
 // binding, membership and version stamping all live in CorrectionsService (single source of truth).
@@ -51,4 +52,11 @@ export class UpdateCorrectionDto implements UpdateCorrectionRequest {
   @IsOptional()
   @IsString()
   assigneeId?: string | null;
+}
+
+/** Studio 1D « Répondre » — shape only; the service trims and refuses an empty reply. */
+export class CreateCorrectionReplyDto implements CreateCorrectionReplyRequest {
+  @IsString()
+  @MaxLength(CORRECTION_REPLY_MAX)
+  text!: string;
 }

@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Module, type OnModuleInit } from '@nestjs/common';
+import { assertMailOrigins } from './origins';
 import { EmailService } from './email.service';
 import { QueueModule } from '../queue/queue.module';
 import { PreferencesModule } from '../preferences/preferences.module';
+import { PrismaService } from '../prisma/prisma.service';
 
 /**
  * F-16: Email module — provides EmailService (validate + preference-check + enqueue).
@@ -11,7 +13,12 @@ import { PreferencesModule } from '../preferences/preferences.module';
  */
 @Module({
   imports: [QueueModule, PreferencesModule],
-  providers: [EmailService],
+  providers: [EmailService, PrismaService], // PrismaService: sendToAccount reads the address
   exports: [EmailService],
 })
-export class EmailModule {}
+export class EmailModule implements OnModuleInit {
+  /** F-16: the API and the worker both load this module, so both refuse to boot with localhost mail links in production. */
+  onModuleInit(): void {
+    assertMailOrigins();
+  }
+}

@@ -17,6 +17,7 @@ let mockRedisInstance: {
 
 let mockQueueInstance: {
   add: jest.Mock;
+  addBulk: jest.Mock;
   close: jest.Mock;
   getJobCounts: jest.Mock;
 };
@@ -30,6 +31,7 @@ beforeEach(() => {
   };
   mockQueueInstance = {
     add: jest.fn().mockResolvedValue({ id: 'job-1' }),
+    addBulk: jest.fn().mockResolvedValue([]),
     close: jest.fn().mockResolvedValue(undefined),
     getJobCounts: jest.fn().mockResolvedValue({ waiting: 0, active: 0, completed: 0, failed: 0, delayed: 0 }),
   };
@@ -49,6 +51,28 @@ describe('QueueService', () => {
 
   beforeEach(() => {
     service = new QueueService();
+  });
+
+  // ── enqueueBulk (MR-7 fix round 1) ──────────────────────────────────────────
+
+  describe('enqueueBulk()', () => {
+    it('adds every job in ONE call (all or none in Redis), each with the same options as enqueue()', async () => {
+      await service.enqueueBulk('account-erasure', [
+        { name: 'subscription-cancel', data: { providerRef: 'sub_1' }, opts: { idempotencyKey: 'k1', attempts: 10, backoffMs: 30_000 } },
+        { name: 'subscription-cancel', data: { providerRef: 'sub_2' }, opts: { idempotencyKey: 'k2' } },
+      ]);
+      expect(mockQueueInstance.addBulk).toHaveBeenCalledTimes(1);
+      expect(mockQueueInstance.add).not.toHaveBeenCalled();
+      expect(mockQueueInstance.addBulk).toHaveBeenCalledWith([
+        { name: 'subscription-cancel', data: { providerRef: 'sub_1' }, opts: expect.objectContaining({ jobId: 'k1', attempts: 10, backoff: { type: 'exponential', delay: 30_000 }, removeOnFail: false }) },
+        { name: 'subscription-cancel', data: { providerRef: 'sub_2' }, opts: expect.objectContaining({ jobId: 'k2', attempts: 3 }) },
+      ]);
+    });
+
+    it('nothing to add: no call', async () => {
+      await service.enqueueBulk('account-erasure', []);
+      expect(mockQueueInstance.addBulk).not.toHaveBeenCalled();
+    });
   });
 
   // ── enqueue ───────────────────────────────────────────────────────────────

@@ -54,6 +54,7 @@ export class WorkerRunner implements OnModuleDestroy {
           connection: connectionOpts,
           concurrency: processor.concurrency ?? 5,
           prefix,
+          ...processor.workerOptions,
         },
       );
 

@@ -16,7 +16,7 @@ import { renewLapsedSimulated } from './ledger';
 jest.mock('./ledger', () => ({ ...jest.requireActual('./ledger'), renewLapsedSimulated: jest.fn().mockResolvedValue(0) }));
 
 const TIER = { id: 'tier-1', scope: 'project', scopeId: 'work-1', name: 'Mécène', priceCents: 1200 };
-const DTO = { scope: 'project' as const, scopeId: 'work-1', tierId: 'tier-1' };
+const DTO = { scope: 'project' as const, scopeId: 'work-1', tierId: 'tier-1', withdrawalWaiver: true as const };
 const SUB_ROW = {
   id: 'sub-1',
   scope: 'project',
@@ -171,7 +171,7 @@ describe('SubscriptionsService', () => {
       });
       expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
         where: { id: 'sub-1', status: 'pending', checkoutRef: null },
-        data: { checkoutRef: 'cs_new', tierId: 'tier-1' },
+        data: { checkoutRef: 'cs_new', tierId: 'tier-1', withdrawalWaivedAt: expect.any(Date) }, // MR-7: the waiver, with its checkout
       });
       expect(res).toEqual({
         subscription: { id: 'sub-1', scope: 'project', scopeId: 'work-1', tierId: 'tier-1', status: 'pending', startedAt: null, currentPeriodEnd: null },
@@ -195,7 +195,7 @@ describe('SubscriptionsService', () => {
       expect(order).toEqual(['expire cs_old', 'open']);
       expect(prisma.subscription.updateMany).toHaveBeenCalledWith({
         where: { id: 'sub-1', status: 'pending', checkoutRef: 'cs_old' },
-        data: { checkoutRef: 'cs_new', tierId: 'tier-2' },
+        data: { checkoutRef: 'cs_new', tierId: 'tier-2', withdrawalWaivedAt: expect.any(Date) },
       });
     });
 
@@ -227,7 +227,7 @@ describe('SubscriptionsService', () => {
       const { service, prisma, provider } = makeDeps();
       prisma.supportTier.findFirst.mockResolvedValue({ ...TIER, scope: 'profile', scopeId: 'acc-yuki', name: 'Atelier' });
       prisma.account.findFirst.mockResolvedValue({ displayName: 'Yuki Moreau', profileSlug: 'yuki-moreau' });
-      await service.create('acc-fan', { scope: 'profile', scopeId: 'acc-yuki', tierId: 'tier-1' });
+      await service.create('acc-fan', { scope: 'profile', scopeId: 'acc-yuki', tierId: 'tier-1', withdrawalWaiver: true });
       expect(provider.createSubscriptionCheckout).toHaveBeenCalledWith(
         expect.objectContaining({
           label: 'Atelier (Yuki Moreau)',
@@ -305,11 +305,13 @@ describe('SubscriptionsService', () => {
     const now = () => Math.floor(Date.now() / 1000);
     /** The PATCH body: the preview the supporter saw (instant, amount now, new monthly price). */
     const PRICES: Record<string, number> = { 'tier-0': 100, 'tier-1': 300, 'tier-3': 1200, 'tier-9': 900 };
-    const req = (tierId: string, over: Partial<{ prorationDate: number; expectedAmountCents: number; expectedPriceCents: number }> = {}) => ({
+    const req = (tierId: string, over: Partial<{ prorationDate: number; expectedAmountCents: number; expectedPriceCents: number; withdrawalWaiver: true }> = {}) => ({
       tierId,
       prorationDate: now(),
       expectedAmountCents: tierId === 'tier-3' ? 450 : 0,
       expectedPriceCents: PRICES[tierId],
+      // MR-7 fix round 2: an upgrade charged at once comes with the waiver (L221-28 13°).
+      ...(tierId === 'tier-3' && { withdrawalWaiver: true as const }),
       ...over,
     });
 
@@ -451,6 +453,22 @@ describe('SubscriptionsService', () => {
         expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
       });
 
+      it('MR-7 fix round 2: an upgrade charged at once needs the waiver of withdrawal (400 before any provider call), recorded with its time', async () => {
+        const { service, prisma, provider } = makeDeps();
+        prisma.subscription.findFirst.mockResolvedValue(ACTIVE);
+        prisma.supportTier.findFirst.mockResolvedValue(MECENE);
+        const { withdrawalWaiver: _, ...without } = req('tier-3', { prorationDate: now() - 30 });
+        await expect(service.changeTier('acc-fan', 'sub-1', without as never)).rejects.toThrow("Cochez la case : vous demandez l'accès immédiat et renoncez à votre droit de rétractation.");
+        expect(provider.previewTierChange).not.toHaveBeenCalled();
+        expect(provider.changeSubscriptionTier).not.toHaveBeenCalled();
+
+        prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
+        await service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() - 30 }));
+        expect(prisma.subscription.updateMany).toHaveBeenCalledWith({ where: { id: 'sub-1' }, data: { withdrawalWaivedAt: expect.any(Date) } });
+        // A downgrade charges nothing now: nothing to waive.
+        expect(req('tier-1')).not.toHaveProperty('withdrawalWaiver');
+      });
+
       it('UPGRADE: charged now at the PREVIEWED instant (required, recent); the fake sends that charge, tagged with the tier, through the webhook path', async () => {
         const { service, prisma, provider, events } = makeDeps();
         prisma.subscription.findFirst.mockResolvedValueOnce(ACTIVE).mockResolvedValueOnce(ACTIVE).mockResolvedValue({ ...ACTIVE, tierId: 'tier-3', tier: MECENE_ROW });
@@ -543,7 +561,7 @@ describe('SubscriptionsService', () => {
         const res = await service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }));
         expect(res.confirmUrl).toBe('http://localhost:3000/soutenir/paiement-simule?session=cs_sim_x');
         expect(res.subscription.tier).toEqual(TIER_ROW); // unchanged until paid
-        expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+        expect(prisma.subscription.updateMany.mock.calls.every(([q]: [{ data: object }]) => Object.keys(q.data).join() === 'withdrawalWaivedAt')).toBe(true); // the waiver only
         expect(events.ingest).not.toHaveBeenCalled();
         expect(redis.set).toHaveBeenCalledWith(
           'sim:tier-change:cs_sim_x',
@@ -647,7 +665,8 @@ describe('SubscriptionsService', () => {
         await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toMatchObject({ status: 402 });
         provider.changeSubscriptionTier.mockRejectedValueOnce(new Error('ECONNRESET'));
         await expect(service.changeTier('acc-fan', 'sub-1', req('tier-3', { prorationDate: now() }))).rejects.toBeInstanceOf(BadGatewayException);
-        expect(prisma.subscription.updateMany).not.toHaveBeenCalled();
+        // Only the waiver was recorded (given before the charge); the tier never moved.
+        expect(prisma.subscription.updateMany.mock.calls.every(([q]: [{ data: object }]) => Object.keys(q.data).join() === 'withdrawalWaivedAt')).toBe(true);
       });
 
       it('a revoked or hidden scope takes no change (the same 404 as subscribing)', async () => {

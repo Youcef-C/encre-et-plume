@@ -1,6 +1,6 @@
 import { ConflictException, Logger, ServiceUnavailableException } from '@nestjs/common';
 import Stripe from 'stripe';
-import { PayoutRejectedError, SIMULATED_SCA_FROM_CENTS, createPaymentProvider, simulatedProration, stripeProvider, webOrigin } from './payment-provider';
+import { PayoutRejectedError, RefundRejectedError, SIMULATED_SCA_FROM_CENTS, createPaymentProvider, simulatedProration, stripeProvider, webOrigin } from './payment-provider';
 
 const CHECKOUT = {
   subscriptionId: 'sub-1',
@@ -438,10 +438,23 @@ describe('payment provider seam', () => {
       const list = (rows: object[]) => jest.fn(() => ({ async *[Symbol.asyncIterator]() { yield* rows; } }));
       const stripe = {
         // Which payment intents are ours, looked up two days back (an invoice or a checkout precedes its money).
-        invoicePayments: { list: list([
-          { invoice: { id: 'in_1', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } }, payment: { payment_intent: 'pi_sub' } },
-          { invoice: { id: 'in_other', parent: null }, payment: { payment_intent: 'pi_other' } }, // not one of ours
-        ]) },
+        invoicePayments: {
+          list: jest.fn((params: { payment?: { payment_intent: string } }) => {
+            // A lookup by payment (an older charge's refund or dispute): the invoice it paid.
+            if (params.payment) {
+              const ours = params.payment.payment_intent === 'pi_sub_old';
+              return Promise.resolve({ data: ours ? [{ invoice: { id: 'in_0', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } } }] : [] });
+            }
+            return {
+              async *[Symbol.asyncIterator]() {
+                yield* [
+                  { invoice: { id: 'in_1', parent: { subscription_details: { metadata: { subscriptionId: 'sub-1' } } } }, payment: { payment_intent: 'pi_sub' } },
+                  { invoice: { id: 'in_other', parent: null }, payment: { payment_intent: 'pi_other' } }, // not one of ours
+                ];
+              },
+            };
+          }),
+        },
         checkout: { sessions: { list: list([
           { id: 'cs_1', mode: 'payment', payment_status: 'paid', payment_intent: 'pi_don', metadata: { donationId: 'don-1' } },
           { id: 'cs_3', mode: 'subscription', payment_status: 'paid', payment_intent: null, metadata: {} },
@@ -452,7 +465,13 @@ describe('payment provider seam', () => {
           { id: 'txn_3', type: 'charge', amount: 900, created: 200, source: { id: 'ch_x', payment_intent: 'pi_other' } },
           { id: 'txn_4', type: 'transfer', amount: -905, created: 300, source: { id: 'tr_1', amount: 905, metadata: { payoutId: 'po-1' } } },
           { id: 'txn_5', type: 'transfer', amount: -50, created: 300, source: { id: 'tr_x', amount: 50, metadata: {} } },
+          // MR-7: refunds and disputes, ours only (a refund of ours by its metadata, else by its payment).
+          { id: 'txn_6', type: 'refund', amount: -500, created: 250, source: { id: 're_1', amount: 500, payment_intent: 'pi_don', metadata: {} } },
+          { id: 'txn_7', type: 'refund', amount: -300, created: 250, source: { id: 're_mine', amount: 300, payment_intent: 'pi_old', metadata: { refundId: 'ref-1' } } },
+          { id: 'txn_8', type: 'refund', amount: -100, created: 250, source: { id: 're_x', amount: 100, payment_intent: 'pi_stranger', metadata: {} } },
+          { id: 'txn_9', type: 'adjustment', amount: -1200, created: 260, source: { id: 'dp_1', object: 'dispute', payment_intent: 'pi_sub_old' } },
         ]) },
+        paymentIntents: { retrieve: jest.fn().mockResolvedValue({ metadata: {} }) },
       };
       const provider = stripeProvider(stripe as never, 'whsec_1');
       await expect(provider.moneyBetween(new Date(200_000_000), new Date(300_000_000))).resolves.toEqual({
@@ -464,9 +483,16 @@ describe('payment provider seam', () => {
           { ref: 'tr_1', amountCents: 905, at: new Date(300_000), payoutId: 'po-1' },
           { ref: 'tr_x', amountCents: 50, at: new Date(300_000), payoutId: null },
         ],
+        refunds: [
+          { ref: 're_1', amountCents: 500, at: new Date(250_000) },
+          { ref: 're_mine', amountCents: 300, at: new Date(250_000) },
+        ],
+        disputes: [{ ref: 'dp_1', amountCents: -1200, at: new Date(260_000) }],
       });
       expect(stripe.balanceTransactions.list).toHaveBeenCalledWith({ created: { gte: 200_000, lt: 300_000 }, limit: 100, expand: ['data.source'] });
       expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ created: { gte: 200_000 - 2 * 86_400, lt: 300_000 }, status: 'paid', limit: 100, expand: ['data.invoice'] });
+      expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ payment: { type: 'payment_intent', payment_intent: 'pi_stranger' }, limit: 1, expand: ['data.invoice'] });
+      expect(stripe.paymentIntents.retrieve).toHaveBeenCalledWith('pi_stranger'); // not an invoice's: a donation's?
     });
 
     it('reconciliation: a subscription\'s tier tag as the provider holds it (null with the fake)', async () => {
@@ -488,5 +514,65 @@ describe('payment provider seam', () => {
   it('webOrigin takes the first configured web origin', () => {
     expect(webOrigin({ WEB_ORIGIN: 'https://encre.example, https://preview.example' })).toBe('https://encre.example');
     expect(webOrigin({})).toBe('http://localhost:3000');
+  });
+
+  describe('MR-7 refunds: once per refund id', () => {
+    const refundsOf = (existing: object[] = []) => ({
+      list: jest.fn().mockResolvedValue({ data: existing }),
+      create: jest.fn().mockResolvedValue({ id: 're_new', status: 'succeeded' }),
+    });
+
+    it('a subscription invoice: its provider payment is looked up, then refunded with the refund id as idempotency key and metadata', async () => {
+      const stripe = { invoicePayments: { list: jest.fn().mockResolvedValue({ data: [{ payment: { payment_intent: 'pi_inv' } }] }) }, refunds: refundsOf() };
+      const out = await stripeProvider(stripe as never, 'whsec_1').refund({ refundId: 'ref-1', paymentRef: 'in_1', paymentIntentRef: null, amountCents: 500 });
+      expect(stripe.invoicePayments.list).toHaveBeenCalledWith({ invoice: 'in_1', status: 'paid', limit: 1 });
+      expect(stripe.refunds.create).toHaveBeenCalledWith({ payment_intent: 'pi_inv', amount: 500, metadata: { refundId: 'ref-1' } }, { idempotencyKey: 'refund-ref-1' });
+      expect(out).toEqual({ ref: 're_new', status: 'succeeded', paymentIntentRef: 'pi_inv' });
+    });
+
+    it('a retry past the provider\'s 24 h key window finds the refund it already made (by its metadata): never twice', async () => {
+      const stripe = { refunds: refundsOf([{ id: 're_other', status: 'succeeded', metadata: {} }, { id: 're_mine', status: 'pending', metadata: { refundId: 'ref-1' } }]) };
+      const out = await stripeProvider(stripe as never, 'whsec_1').refund({ refundId: 'ref-1', paymentRef: 'pi_1', paymentIntentRef: 'pi_1', amountCents: 500 });
+      expect(out).toEqual({ ref: 're_mine', status: 'pending', paymentIntentRef: 'pi_1' });
+      expect(stripe.refunds.create).not.toHaveBeenCalled();
+    });
+
+    it('refused for good (already refunded, a disputed charge) is a RefundRejectedError; a rate limit is retried', async () => {
+      const refused = refundsOf();
+      refused.create.mockRejectedValue(new Stripe.errors.StripeInvalidRequestError({ message: 'already refunded', code: 'charge_already_refunded' } as never));
+      await expect(stripeProvider({ refunds: refused } as never, 'whsec_1').refund({ refundId: 'ref-1', paymentRef: 'pi_1', paymentIntentRef: null, amountCents: 5 })).rejects.toMatchObject({
+        constructor: RefundRejectedError,
+        code: 'charge_already_refunded',
+      });
+      const limited = refundsOf();
+      limited.create.mockRejectedValue(new Stripe.errors.StripeInvalidRequestError({ message: 'slow down', code: 'rate_limit' } as never));
+      await expect(stripeProvider({ refunds: limited } as never, 'whsec_1').refund({ refundId: 'ref-1', paymentRef: 'pi_1', paymentIntentRef: null, amountCents: 5 })).rejects.not.toBeInstanceOf(RefundRejectedError);
+    });
+
+    it('the local fake refunds at once', async () => {
+      await expect(createPaymentProvider({}).refund({ refundId: 'ref-9', paymentRef: 'pi_sim', paymentIntentRef: 'pi_sim', amountCents: 300 })).resolves.toEqual({ ref: 're_sim_ref-9', status: 'succeeded', paymentIntentRef: 'pi_sim' });
+    });
+  });
+
+  describe('MR-7 fix round 1: the provider payment behind a subscription charge, both ways', () => {
+    it('an invoice\'s payment intent (recorded with the charge), and the invoice a payment intent paid (an older charge\'s refund or dispute)', async () => {
+      const stripe = {
+        invoicePayments: {
+          list: jest
+            .fn()
+            .mockResolvedValueOnce({ data: [{ payment: { payment_intent: 'pi_inv' } }] })
+            .mockResolvedValueOnce({ data: [{ invoice: 'in_7' }] })
+            .mockResolvedValueOnce({ data: [] }),
+        },
+      };
+      const provider = stripeProvider(stripe as never, 'whsec_1');
+      await expect(provider.invoicePaymentIntent('in_1')).resolves.toBe('pi_inv');
+      expect(stripe.invoicePayments.list).toHaveBeenNthCalledWith(1, { invoice: 'in_1', status: 'paid', limit: 1 });
+      await expect(provider.paymentIntentInvoice('pi_inv')).resolves.toBe('in_7');
+      expect(stripe.invoicePayments.list).toHaveBeenNthCalledWith(2, { payment: { type: 'payment_intent', payment_intent: 'pi_inv' }, limit: 1 });
+      await expect(provider.paymentIntentInvoice('pi_don')).resolves.toBeNull();
+      await expect(createPaymentProvider({}).invoicePaymentIntent('in_sim')).resolves.toBeNull();
+      await expect(createPaymentProvider({}).paymentIntentInvoice('pi_sim')).resolves.toBeNull();
+    });
   });
 });

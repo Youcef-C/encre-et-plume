@@ -94,6 +94,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (dbAvailable && ids.work) {
+    // MR-7: the payer's side of each charge goes first (it points at the earning).
+    await prisma.refund.deleteMany({ where: { payment: { scopeId: ids.work } } });
+    await prisma.payment.deleteMany({ where: { scopeId: ids.work } });
     await prisma.earning.deleteMany({ where: { scopeId: ids.work } });
     await prisma.donation.deleteMany({ where: { scopeId: ids.work } });
     await prisma.revenueSplit.deleteMany({ where: { scopeId: ids.work } });
@@ -249,6 +252,8 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     prorationDate: p.prorationDate,
     expectedAmountCents: p.amountDueCents,
     expectedPriceCents: p.tier.priceCents,
+    // MR-7: an upgrade charged at once comes with the waiver of withdrawal (the supporter ticks it in the dialog).
+    ...(p.amountDueCents > 0 && { withdrawalWaiver: true as const }),
   });
   // The API's own action-log writes (a stand-in); the worker's go to the real table, in the event's transaction.
   const apiLog = { record: jest.fn().mockResolvedValue(undefined) };
@@ -279,7 +284,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
     expect(await prisma.earning.count({ where: { scopeId: ids.work } })).toBe(before);
     // Held while it runs: no second subscription beside it.
-    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow(/Mes abonnements/);
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier, withdrawalWaiver: true })).rejects.toThrow(/Mes abonnements/);
 
     const resumed = await service().resume(ids.fan, ids.sub);
     expect(resumed).toMatchObject({ status: 'active', cancelledAt: null });
@@ -293,6 +298,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     const preview = await service().previewTierChange(ids.fan, ids.sub, atelier.id);
     expect(preview.when).toBe('now');
     const { subscription, confirmUrl } = await service().changeTier(ids.fan, ids.sub, seen(preview));
+    expect((await prisma.subscription.findUniqueOrThrow({ where: { id: ids.sub } })).withdrawalWaivedAt).toEqual(expect.any(Date)); // its waiver, timestamped
     expect(confirmUrl).toBeNull();
     expect(subscription.tier.id).toBe(atelier.id);
     await processor.process({ eventId: lastEnqueued() }, {} as never);
@@ -359,7 +365,7 @@ describe('MR-4 subscriptions management on the same money path (real Postgres, t
     await prisma.subscription.update({ where: { id: ids.sub }, data: { currentPeriodEnd: lapsedAt } });
     eventIds.push(`evt_sim_renew_${ids.sub}_${Math.floor(lapsedAt.getTime() / 1000)}`);
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(false);
-    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier })).rejects.toThrow('Vous soutenez déjà avec un abonnement actif.');
+    await expect(service().create(ids.fan, { scope: 'project', scopeId: ids.work, tierId: ids.tier, withdrawalWaiver: true })).rejects.toThrow('Vous soutenez déjà avec un abonnement actif.');
     expect(await isActiveSupporter(prisma, ids.fan, 'project', ids.work)).toBe(true);
   });
 

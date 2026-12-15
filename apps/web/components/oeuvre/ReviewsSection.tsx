@@ -12,6 +12,7 @@ import {
   type ModerationAction,
   type ReviewAggregates,
   type ReviewDto,
+  type WorkCreatorDto,
   type WorkDetail,
 } from '@encre-et-plume/shared';
 import { ratingLabel } from '../../lib/work';
@@ -26,6 +27,7 @@ import { XIcon } from '../icons';
 import { sectionTitle } from './SynopsisBlock';
 import { dotAvatar } from './Sidebar';
 import Parts from '../Parts';
+import './oeuvre.css'; // also mounted by the Studio's Infos tab, away from the Œuvre page
 
 const messageOf = (e: unknown) => (e as Partial<ApiError>)?.message ?? 'Une erreur est survenue, réessayez.';
 
@@ -148,7 +150,13 @@ function ReviewModal({ workId, mine, onClose, onSaved }: { workId: string; mine:
   );
 }
 
-export default function ReviewsSection({ work, account }: { work: WorkDetail; account: AccountSummary | null }) {
+/** What the section reads of the work: the Studio's Infos tab mounts it from the workspace, where the
+ *  first page and the averages are not loaded (the list endpoint fills them on mount). */
+export type ReviewsWork = Pick<WorkDetail, 'id' | 'reviews' | 'ratingAvg' | 'ratingStoryAvg' | 'ratingArtAvg' | 'reviewCount'> & {
+  team: (Partial<WorkCreatorDto> & { id: string })[];
+};
+
+export default function ReviewsSection({ work, account }: { work: ReviewsWork; account: AccountSummary | null }) {
   const [modalOpen, setModalOpen] = useState(false);
   // The work payload carries the first page; the list endpoint (blocks, mine, paging) takes over on mount.
   const [reviews, setReviews] = useState<ReviewDto[]>(work.reviews.map((r) => ({ ...r, authorSlug: null, createdAt: '', updatedAt: '' })));

@@ -136,6 +136,8 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     // ✓ ArticleEvent (AD-8, actorId) — KEPT, actorId nulled (step 8)
     // ✓ Payout (MR-6, creatorId) — KEPT (accounting), a final one made for the balance (step 8)
     // ✓ PayoutMethod (MR-6, accountId) — DELETED (bank details) (step 8)
+    // ✓ Payment / Refund (MR-7, payerId / actorId) — KEPT (accounting); a staff refund's actor nulled (step 8)
+    // ✓ RefundRequest (MR-7, requesterId / decidedById) — KEPT, its free text erased; a staff decision's actor nulled (step 8)
     // ✓ ContractProposal / ContractEvent (PE-4, editorId/talentId/actorId) — KEPT (contract + billing record;
     //   the tombstoned Account keeps the FKs valid, and the API serves the party name anonymised)
     // ✓ ContractSignature / RightsAgreement / RightsConsent (CS-11) — KEPT (who signed or accepted which terms is the
@@ -274,6 +276,16 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // Donation (MR-3) → KEEP amount, status and dates (accounting: Code de commerce L123-22, 10 years);
       //   the message is personal free text and goes.
       await p.donation.updateMany({ where: { donorId: accountId }, data: { message: null } });
+      // Payment, Refund (MR-7) → KEEP whole (accounting, same retention: receipts, what went back to whom), naming the
+      //   tombstone id. RefundRequest → KEEP (the reason and the staff's decision are the refund's record), its own
+      //   free text erased like an appeal's. Where it ACTED as staff (AD-12: decided a request, started a refund) →
+      //   actor nulled, like every other audit row.
+      await p.refundRequest.updateMany({ where: { requesterId: accountId }, data: { details: null } });
+      // An issued receipt or credit note NEVER changes, its own or the ones others hold for its page (« Don : <name> »):
+      //   a pièce justificative kept 10 years (C. com. L123-22), a legal obligation the erasure does not reach (RGPD art.
+      //   17(3)(b)); the payer already holds the e-mailed copy. Receipts name no payer.
+      await p.refundRequest.updateMany({ where: { decidedById: accountId }, data: { decidedById: null } });
+      await p.refund.updateMany({ where: { actorId: accountId }, data: { actorId: null } });
       // Subscription (MR-1) → KEEP (accounting); the live ones that would keep charging stop renewing now:
       //   those it pays, those others pay to its own page, and those on the works it was the LAST live member
       //   of (live: not retired, not itself erased; nobody is left there to earn, the money would accrue to a
@@ -393,6 +405,7 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
           passwordHash: tombstoneHash,
           avatar: null,
           birthdate: null, // DR-10 PII: no purpose once the account is gone
+          unsubscribeKey: null, // F-16: no e-mail goes to a tombstone; its unsubscribe links stop resolving
           deletedAt: (row['deletedAt'] as Date | null) ?? new Date(),
         },
       });
@@ -465,9 +478,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
    * An erased account's open checkout, closed. Paid meanwhile (the provider answers 409): a donation is a
    * one-off, done; a subscription is cancelled like the others once its payment activated it (until the
    * webhook lands, the job fails and retries).
-   * The money taken in that window stays here (ruling, MR-5 fix round 2): MR-7 refunds in full and
-   * automatically any first payment that activated a subscription for an erased account, page or work.
-   * Not built here.
+   * The money taken in that window goes back (MR-7): the ledger refunds in full, idempotently, any first payment
+   * (and any gift) made by an erased payer or for a page or work nobody is left to receive, stops that subscription
+   * with no access, and its refund job ends it at the provider (ledger.ts, refunds.ts). Such a subscription is
+   * already cancelled when this job sees it.
    */
   private async expireCheckout({ sessionId, subscriptionId }: CheckoutExpireJob): Promise<void> {
     try {

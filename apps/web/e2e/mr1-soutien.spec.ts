@@ -72,6 +72,9 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     await option.focus();
     await page.keyboard.press('Enter'); // keyboard-selectable
     await expect(option).toHaveAttribute('aria-pressed', 'true');
+    // MR-7 fix round 1 (L221-28 13°): the express request for immediate access comes first.
+    await expect(chooser.getByRole('button', { name: 'Soutenir', exact: true })).toBeDisabled();
+    await chooser.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }).check();
     await chooser.getByRole('button', { name: 'Soutenir', exact: true }).click();
 
     // No payment key: the clearly-marked local stand-in for the provider's page.
@@ -89,7 +92,9 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     await choose.click();
     await expect(choose).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('button', { name: "S'abonner" }).click();
-    await page.getByRole('dialog', { name: 'Confirmer votre soutien' }).getByRole('button', { name: 'Continuer vers le paiement' }).click();
+    const confirm = page.getByRole('dialog', { name: 'Confirmer votre soutien' });
+    await confirm.getByRole('checkbox', { name: "Je demande l'accès immédiat et je renonce à mon droit de rétractation" }).check();
+    await confirm.getByRole('button', { name: 'Continuer vers le paiement' }).click();
     await expect(page).toHaveURL(/\/soutenir\/paiement-simule/);
     const secondCheckout = page.url();
     expect(secondCheckout).not.toBe(firstCheckout);
@@ -119,9 +124,11 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     const tiers = await (await page.request.get(`${API}/support/tiers?scope=project&id=${work.id}`)).json();
     expect(tiers.mySubscription.status).toBe('active');
     const second = await page.request.post(`${API}/subscriptions`, {
-      data: { scope: 'project', scopeId: work.id, tierId: tiers.tiers[0].id },
+      data: { scope: 'project', scopeId: work.id, tierId: tiers.tiers[0].id, withdrawalWaiver: true },
     });
     expect(second.status()).toBe(409);
+    // Without the waiver the server refuses it whatever the page shows (MR-7 fix round 1).
+    expect((await page.request.post(`${API}/subscriptions`, { data: { scope: 'project', scopeId: work.id, tierId: tiers.tiers[0].id } })).status()).toBe(400);
   });
 
   test('MR1-E3 the owner manages their profile tiers (create, validate, edit, delete) and cannot subscribe to themselves', async ({ page }) => {
@@ -160,7 +167,7 @@ test.describe('MR-1 « Paliers & récompenses »', () => {
     const me = await (await page.request.get(`${API}/profiles/${OWNER_SLUG}`)).json();
     const own = await (await page.request.get(`${API}/support/tiers?scope=profile&id=${me.userId}`)).json();
     expect(own.canEdit).toBe(true);
-    const self = await page.request.post(`${API}/subscriptions`, { data: { scope: 'profile', scopeId: me.userId, tierId: own.tiers[0].id } });
+    const self = await page.request.post(`${API}/subscriptions`, { data: { scope: 'profile', scopeId: me.userId, tierId: own.tiers[0].id, withdrawalWaiver: true } });
     expect(self.status()).toBe(403);
 
     // Two-step delete.
