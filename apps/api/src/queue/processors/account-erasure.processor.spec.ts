@@ -447,7 +447,7 @@ describe('AccountErasureProcessor', () => {
 
   it('AD-2: staff snapshots of reports ABOUT the account\'s content are scrubbed (one SQL statement, name bound)', async () => {
     await run();
-    const raw = callsOn('$executeRaw');
+    const raw = callsOn('$executeRaw').filter((c) => !(c.args as { sql: string }).sql.startsWith('SET LOCAL')); // the lock bound aside
     expect(raw).toHaveLength(1);
     const { sql, values } = raw[0]!.args as { sql: string; values: unknown[] };
     expect(sql).toContain('UPDATE "Report"');
@@ -850,7 +850,26 @@ describe('AccountErasureProcessor', () => {
   it('everything runs inside the ONE erasure transaction', async () => {
     await run();
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(3);
+    expect(callsOn('follow').length + callsOn('donation').length + callsOn('$executeRaw').length).toBe(4); // + SET LOCAL lock_timeout
+  });
+
+  it('fix round 1: a lock wait is bounded inside the transaction: SET LOCAL lock_timeout is its first statement, under the 60 s', async () => {
+    await run();
+    const first = prisma._txCalls[0];
+    expect(first.model).toBe('$executeRaw');
+    expect((first.args as { sql: string }).sql).toMatch(/^SET LOCAL lock_timeout = '\d+s'$/);
+    expect(Number(/'(\d+)s'/.exec((first.args as { sql: string }).sql)![1])).toBeLessThan(60);
+  });
+
+  it('fix round 1: the CS-11 void notices are queued BEFORE the after-commit jobs, whose failure (a retry) would lose them', async () => {
+    const tx = prisma._tx as unknown as Record<string, Record<string, jest.Mock>>;
+    tx.contractProposal.findMany = jest.fn().mockResolvedValue([{ id: 'k1', editorId: 'ed-1', work: null }]);
+    tx.contractProposal.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    tx.contractEvent.create = jest.fn().mockResolvedValue({});
+    prisma.payout.findMany.mockResolvedValue([{ id: 'po-final' }]);
+    queue.enqueue.mockImplementation((q: string) => (q === 'payouts' ? Promise.reject(new Error('redis down')) : Promise.resolve(undefined)));
+    await expect(run()).rejects.toThrow('redis down'); // the job fails: its retry finds the tombstone and re-queues the payout
+    expect(queue.enqueue.mock.calls.map((c) => c[1])).toEqual(['contract-void', 'payout']);
   });
 
   it('the transaction\'s time limits are deliberate: it waits on row locks (MR-4), far above Prisma\'s 5 s default', async () => {

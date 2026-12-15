@@ -146,6 +146,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
     let voided: { id: string; editorId: string; title: string | null }[] = [];
     await this.prisma.$transaction(async (tx) => {
       const p = tx as typeof this.prisma;
+      // A single lock wait is bounded well inside the 60 s (transaction-scoped: PgBouncer-safe). Tripped: the
+      // transaction rolls back and the job retries.
+      await p.$executeRaw`SET LOCAL lock_timeout = '20s'`;
 
       // 1. DataExport — drop FK to Media before deleting Media
       await p.dataExport.deleteMany({ where: { accountId } });
@@ -397,12 +400,9 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
       // ConsentRecord intentionally untouched — RGPD legal proof
     }, ERASURE_TX);
 
-    // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
-    // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
-    await this.afterCommit(accountId);
-
     // CS-11: each editor whose proposal was closed is told, after commit, best-effort: a queue outage never fails the
-    // erasure, and the log names the contract id only (no personal data).
+    // erasure, and the log names the contract id only (no personal data). BEFORE afterCommit, whose failure fails the
+    // job on purpose: its retry skips the tombstone's transaction, so these would never be sent.
     for (const c of voided) {
       try {
         await this.queues.enqueue(
@@ -415,6 +415,10 @@ export class AccountErasureProcessor implements JobProcessor<AccountErasureJob> 
         this.logger.warn(`contract ${c.id} void notice not queued`);
       }
     }
+
+    // After commit, from the transaction's own decisions (the mark, the final payout): a failure here fails the
+    // job, whose retry finds the tombstone and queues them again (same keys, a re-queue is a no-op).
+    await this.afterCommit(accountId);
 
     // AD-10: no log row for the erasure itself: its actor is the person just erased (the row would be nulled).
     this.logger.log(`AccountErasure complete for accountId=${accountId}`);
