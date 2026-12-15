@@ -66,6 +66,7 @@ export class RankingDto implements RankingRequest {
 export class ContestStatusDto implements ContestStatusRequest {
   @IsIn([...CONTEST_STATUS_ACTIONS]) status!: ContestStatusRequest['status'];
   @IsOptional() @IsString() @MaxLength(CONTEST_REJECTION_MAX) reason?: string;
+  @IsOptional() @IsDateString() submittedAt?: string;
 }
 
 export class AddReviewerDto implements AddReviewerRequest {

@@ -21,6 +21,7 @@ function setup() {
     contestVote: { groupBy: jest.fn().mockResolvedValue([]) },
     contestEntryComment: { create: jest.fn().mockResolvedValue({ id: 'cm1' }) },
     contestEntryAudit: { create: jest.fn() },
+    contestReviewer: { findMany: jest.fn().mockResolvedValue([]) },
     $executeRaw: jest.fn(),
     account: { findFirst: jest.fn(), findUnique: jest.fn().mockResolvedValue({ displayName: 'Kana' }) },
     editorVerificationRequest: { findFirst: jest.fn().mockResolvedValue({ houseName: 'Maison Kodama' }) },
@@ -143,15 +144,49 @@ describe('ContestOrganizerService', () => {
       await expect(svc.submit(actor, 'c1')).rejects.toBeInstanceOf(BadRequestException);
     });
 
-    it('approving publishes it (guarded on still pending), audits and tells the editor', async () => {
+    it('approving publishes the version the staff saw (guarded on that submission), audits and tells the editor', async () => {
       const { svc, prisma, queue } = setup();
-      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      const at = new Date('2026-12-14T09:00:00Z');
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: at }));
       prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
       prisma.contestEntryAudit.create.mockResolvedValue({ id: 'au1' });
-      await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve');
-      expect(prisma.contest.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', publishedAt: null, submittedAt: { not: null } }, data: { publishedAt: expect.any(Date) } });
+      await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined, at.toISOString());
+      expect(prisma.contest.updateMany).toHaveBeenCalledWith({ where: { id: 'c1', publishedAt: null, submittedAt: at }, data: { publishedAt: expect.any(Date) } });
       expect(prisma.contestEntryAudit.create.mock.calls[0][0].data).toMatchObject({ actorId: 'a1', action: 'approve' });
       expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'ed1', type: 'contest_review', refId: 'c1', message: 'Votre concours « T » est approuvé : il est en ligne.' }), { idempotencyKey: 'contest-review-au1' });
+    });
+
+    it('staff never approve a version they did not see: no or another submission date is a 409', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date('2026-12-14T09:00:00Z') }));
+      prisma.contest.updateMany = jest.fn();
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined, '2026-12-13T09:00:00Z')).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.contest.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('a pending contest is frozen while the staff review it: an edit is a 409', async () => {
+      const { svc, prisma } = setup();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      await expect(svc.update(actor, 'c1', brief())).rejects.toBeInstanceOf(ConflictException);
+      expect(prisma.contest.update).not.toHaveBeenCalled();
+    });
+
+    it('PE-6: the jury is told once the contest goes live (approval, or a platform publication), never on a draft', async () => {
+      const { svc, prisma, queue } = setup();
+      const at = new Date('2026-12-14T09:00:00Z');
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: at }));
+      prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+      prisma.contestEntryAudit.create.mockResolvedValue({ id: 'au1' });
+      prisma.contestReviewer.findMany.mockResolvedValue([{ id: 'rv1', accountId: 'u7' }]);
+      await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined, at.toISOString());
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'u7', type: 'contest_jury', refId: 'c1' }), { idempotencyKey: 'contest-jury-reviewer-rv1' });
+
+      queue.enqueue.mockClear();
+      prisma.contest.findFirst.mockResolvedValue(row({ organizerId: null }));
+      prisma.contest.update.mockResolvedValue(row({ organizerId: null, publishedAt: new Date() }));
+      await svc.publish({ accountId: 'a1', organizerId: null }, 'c1');
+      expect(queue.enqueue).toHaveBeenCalledWith('notifications-fanout', 'contest', expect.objectContaining({ recipientId: 'u7', type: 'contest_jury' }), { idempotencyKey: 'contest-jury-reviewer-rv1' });
     });
 
     it('refusing needs a reason; the contest goes back to draft with it, and the editor is told why', async () => {
@@ -161,7 +196,7 @@ describe('ContestOrganizerService', () => {
       prisma.contestEntryAudit.create.mockResolvedValue({ id: 'au2' });
       await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', '  ')).rejects.toBeInstanceOf(BadRequestException);
       await svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', ' Les dates se chevauchent. ');
-      expect(prisma.contest.updateMany.mock.calls[0][0].data).toEqual({ submittedAt: null, rejectionReason: 'Les dates se chevauchent.' });
+      expect(prisma.contest.updateMany.mock.calls[0][0]).toEqual({ where: { id: 'c1', publishedAt: null, submittedAt: expect.any(Date) }, data: { submittedAt: null, rejectionReason: 'Les dates se chevauchent.' } });
       expect(prisma.contestEntryAudit.create.mock.calls.at(-1)[0].data).toMatchObject({ action: 'refuse', detail: { reason: 'Les dates se chevauchent.' } });
       expect(queue.enqueue.mock.calls[0][2].message).toBe("Votre concours « T » n'a pas été approuvé : Les dates se chevauchent.");
     });
@@ -170,9 +205,10 @@ describe('ContestOrganizerService', () => {
       const { svc, prisma } = setup();
       prisma.contest.findFirst.mockResolvedValue(row());
       await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
-      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: new Date() }));
+      const at = new Date();
+      prisma.contest.findFirst.mockResolvedValue(row({ submittedAt: at }));
       prisma.contest.updateMany = jest.fn().mockResolvedValue({ count: 0 });
-      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);
+      await expect(svc.review({ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined, at.toISOString())).rejects.toBeInstanceOf(ConflictException);
     });
   });
 

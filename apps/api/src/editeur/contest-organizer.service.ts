@@ -147,6 +147,8 @@ export class ContestOrganizerService {
   async update(a: ContestActor, id: string, b: ContestBrief): Promise<OrganizerContestDto> {
     const c = await this.owned(a, id);
     if (c.resultsPublishedAt) throw new ConflictException('Les résultats sont publiés : le concours ne peut plus changer.');
+    // AD-9: what the staff review is what goes live; the submission is frozen until they decide.
+    if (!c.publishedAt && c.submittedAt) throw new ConflictException("Le concours est en cours d'examen par l'équipe : il se modifie après sa décision.");
     const next = columns(b, !c.publishedAt);
     if (c.publishedAt) {
       // A live contest is a promise to entrants: only text and a later deadline may change, never the terms.
@@ -175,6 +177,7 @@ export class ContestOrganizerService {
       await tx.contestEntryAudit.create({ data: { contestId: id, actorId: a.accountId, action: 'publish' } });
       return tx.contest.update({ where: { id }, data: { publishedAt: new Date() } });
     });
+    await this.tellJury(id, c.title);
     return toDto(row, 0);
   }
 
@@ -195,15 +198,19 @@ export class ContestOrganizerService {
    * AD-9: the staff's decision on a pending editor contest. Approve = it goes live; refuse = back to draft with the
    * reason. Guarded on « still pending », so two staff deciding at once make one decision. The editor is told either way.
    */
-  async review(a: ContestActor, id: string, decision: 'approve' | 'refuse', reason?: string): Promise<void> {
+  async review(a: ContestActor, id: string, decision: 'approve' | 'refuse', reason?: string, seenSubmittedAt?: string): Promise<void> {
     const c = await this.owned(a, id);
     if (c.publishedAt || !c.submittedAt) throw new ConflictException("Ce concours n'attend pas d'approbation.");
+    // Staff never approve a submission they did not see: a stale page (refused, then resubmitted since) is a 409.
+    if (decision === 'approve' && (!seenSubmittedAt || new Date(seenSubmittedAt).getTime() !== c.submittedAt.getTime())) {
+      throw new ConflictException('Ce concours a changé depuis votre lecture, rechargez la page.');
+    }
     const motif = reason?.trim() ?? '';
     if (decision === 'refuse' && (!motif || motif.length > CONTEST_REJECTION_MAX)) throw bad(`Indiquez le motif du refus (${CONTEST_REJECTION_MAX} caractères au plus).`);
     if (decision === 'approve') assertPublishable(c);
     const audit = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.contest.updateMany({
-        where: { id, publishedAt: null, submittedAt: { not: null } },
+        where: { id, publishedAt: null, submittedAt: c.submittedAt }, // the very submission read above
         data: decision === 'approve' ? { publishedAt: new Date() } : { submittedAt: null, rejectionReason: motif },
       });
       if (!count) throw new ConflictException('Ce concours vient de changer, rechargez la page.');
@@ -213,6 +220,13 @@ export class ContestOrganizerService {
       const message = decision === 'approve' ? `Votre concours « ${c.title} » est approuvé : il est en ligne.` : `Votre concours « ${c.title} » n'a pas été approuvé : ${motif}`;
       await this.notify(c.organizerId, id, message, `review-${audit.id}`, 'contest_review');
     }
+    if (decision === 'approve') await this.tellJury(id, c.title);
+  }
+
+  /** PE-6: the jury appointed on the draft hears of it once the contest is live (same key as an appointment's own notice). */
+  private async tellJury(contestId: string, title: string): Promise<void> {
+    const rows = await this.prisma.contestReviewer.findMany({ where: { contestId }, orderBy: { id: 'asc' }, take: 100, select: { id: true, accountId: true } }); // a jury is 100 at most
+    for (const r of rows) await this.notify(r.accountId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `jury-reviewer-${r.id}`, 'contest_jury');
   }
 
   /** AD-9: freeze entries now (the deadline becomes this instant). The owning editor is told when someone else closed it. */
@@ -582,7 +596,7 @@ export class ContestOrganizerService {
     };
   }
 
-  private async notify(recipientId: string, contestId: string, message: string, key: string, type: 'contest' | 'contest_review' = 'contest') {
+  private async notify(recipientId: string, contestId: string, message: string, key: string, type: 'contest' | 'contest_review' | 'contest_jury' = 'contest') {
     try {
       await this.queue.enqueue('notifications-fanout', 'contest', { recipientId, type, refId: contestId, message }, { idempotencyKey: `contest-${key}` });
     } catch {

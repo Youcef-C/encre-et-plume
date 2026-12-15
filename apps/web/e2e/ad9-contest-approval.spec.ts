@@ -65,8 +65,17 @@ test('staff approve a pending contest, or refuse it with a reason', async ({ pag
   state = 'pending';
   await page.reload();
   await page.getByRole('button', { name: 'Approuver' }).click();
-  await expect.poll(() => sent.at(-1)).toEqual({ status: 'approve' });
+  await expect.poll(() => sent.at(-1)).toEqual({ status: 'approve', submittedAt: '2026-12-14T09:00:00Z' }); // the submission reviewed
   await expect(page.getByText('En cours')).toBeVisible();
+});
+
+test('a pending contest is frozen for its editor while the staff review it', async ({ page }) => {
+  await as(page, 'editor');
+  await page.route(`${API}/editeur/contests/${ID}`, (r) => r.fulfill({ json: { ...CONTEST, owner: undefined } }));
+  await page.route(`${API}/editeur/contests/${ID}/entries**`, (r) => r.fulfill({ json: { items: [], nextCursor: null } }));
+  await page.goto(`/espace-editeur/concours/${ID}`);
+  await expect(page.getByText(/Il ne se modifie plus pendant l'examen/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Modifier' })).toHaveCount(0);
 });
 
 test('the editor sees the refusal reason on the draft and can submit again', async ({ page }) => {

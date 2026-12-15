@@ -139,8 +139,10 @@ describe('ContestDetailClient (PE-6)', () => {
     expect(await screen.findByText("Aucune participation pour l'instant.")).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: "Soumettre à l'approbation" }));
     expect(api.publishContest).toHaveBeenCalledWith('c1');
-    expect(await screen.findByText("En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé.")).toBeInTheDocument();
+    expect(await screen.findByText("En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé. Il ne se modifie plus pendant l'examen.")).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: "Soumettre à l'approbation" })).toBeNull();
+    // Frozen while the staff review it (the API refuses an edit too).
+    expect(screen.queryByRole('button', { name: 'Modifier' })).toBeNull();
   });
 
   it('a refused contest shows the staff\'s reason on the draft, ready to be submitted again', async () => {

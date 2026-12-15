@@ -1954,8 +1954,9 @@ export const getAdminContestCounts = () => request<import('@encre-et-plume/share
 export const getAdminContest = (id: string) => request<AdminContestDto>(`/admin/contests/${id}`);
 export const createAdminContest = (b: ContestBrief) => request<OrganizerContestDto>('/admin/contests', { method: 'POST', body: JSON.stringify(b) });
 export const updateAdminContest = (id: string, b: ContestBrief) => request<OrganizerContestDto>(`/admin/contests/${id}`, { method: 'PUT', body: JSON.stringify(b) });
-export const setAdminContestStatus = (id: string, status: ContestStatusAction, reason?: string) =>
-  request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify(reason === undefined ? { status } : { status, reason }) });
+/** AD-9: `reason` goes with `reject`; `submittedAt` with `approve` (the submission the staff member reviewed). */
+export const setAdminContestStatus = (id: string, status: ContestStatusAction, extra: { reason?: string; submittedAt?: string } = {}) =>
+  request<AdminContestDto>(`/admin/contests/${id}`, { method: 'PATCH', body: JSON.stringify({ status, ...extra }) });
 export const getJudgingEntries = (id: string, q: { type?: string; accepted?: string; cursor?: string } = {}): Promise<OrganizerEntriesResponse> => {
   const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString();
   return request<OrganizerEntriesResponse>(`/contests/${id}/judging/entries${p ? `?${p}` : ''}`);

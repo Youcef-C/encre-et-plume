@@ -7,7 +7,7 @@ type Acc = { role: string; verified: boolean; deletedAt: Date | null };
 function setup(contest: { organizerId: string | null; publishedAt: Date | null } | null, acc: Acc | null, reviewerRow: object | null = null) {
   const tx: Record<string, any> = {};
   const prisma: Record<string, any> = {
-    contest: { findUnique: jest.fn().mockResolvedValue(contest), findUniqueOrThrow: jest.fn().mockResolvedValue({ title: 'Prix' }) },
+    contest: { findUnique: jest.fn().mockResolvedValue(contest), findUniqueOrThrow: jest.fn().mockResolvedValue({ title: 'Prix', publishedAt: new Date() }) },
     account: { findUnique: jest.fn().mockResolvedValue(acc), findFirst: jest.fn().mockResolvedValue({ id: 't1' }) },
     contestReviewer: { findUnique: jest.fn().mockResolvedValue(reviewerRow), create: jest.fn().mockResolvedValue({ id: 'rrow1' }), deleteMany: jest.fn().mockResolvedValue({ count: 1 }), count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
     contestEntryAudit: { create: jest.fn() },
@@ -98,6 +98,14 @@ describe('ContestJudgingService (AD-9)', () => {
     expect(asJuror.prisma.$queryRaw).not.toHaveBeenCalled();
   });
 
+  it('PE-6: appointing a juror on a contest not yet live tells nobody yet (they hear of it when it goes live)', async () => {
+    const { svc, prisma, queue } = setup({ organizerId: 'ed1', publishedAt: null }, { role: 'admin', verified: false, deletedAt: null });
+    prisma.contest.findUniqueOrThrow.mockResolvedValue({ title: 'Prix', publishedAt: null });
+    await svc.addReviewer('a1', 'c1', 't1');
+    expect(prisma.contestReviewer.create).toHaveBeenCalled();
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
   it('a failed jury notification is logged without the recipient and the appointment still stands', async () => {
     const { svc, queue } = setup(pub, { role: 'admin', verified: false, deletedAt: null });
     queue.enqueue.mockRejectedValue(new Error('redis down'));
@@ -112,11 +120,11 @@ describe('ContestJudgingService (AD-9)', () => {
     (organizer as Record<string, jest.Mock>).review = jest.fn();
     jest.spyOn(svc, 'adminGet').mockResolvedValue({} as never);
     prisma.contest.findUnique.mockResolvedValue({ organizerId: 'ed1' });
-    await svc.setStatus('a1', 'c1', 'approve');
+    await svc.setStatus('a1', 'c1', 'approve', undefined, '2026-12-14T09:00:00.000Z');
     await svc.setStatus('a1', 'c1', 'reject', 'Trop proche du prix Tsubaki');
     expect((organizer as Record<string, jest.Mock>).review.mock.calls).toEqual([
-      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined],
-      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', 'Trop proche du prix Tsubaki'],
+      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'approve', undefined, '2026-12-14T09:00:00.000Z'],
+      [{ accountId: 'a1', organizerId: 'ed1' }, 'c1', 'refuse', 'Trop proche du prix Tsubaki', undefined],
     ]);
     prisma.contest.findUnique.mockResolvedValue({ organizerId: null });
     await expect(svc.setStatus('a1', 'c1', 'approve')).rejects.toBeInstanceOf(ConflictException);

@@ -67,7 +67,8 @@ describe('AD-9 admin console', () => {
     const { unmount } = render(<ContestDetailClient id="c1" scope="admin" />);
     expect(await screen.findByText("En attente de l'approbation de l'équipe.")).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Approuver' }));
-    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'approve');
+    // The submission the staff member read: a stale page cannot approve another version.
+    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'approve', { submittedAt: '2026-12-14T09:00:00Z' });
     unmount();
 
     vi.mocked(api.setAdminContestStatus).mockClear();
@@ -77,7 +78,7 @@ describe('AD-9 admin console', () => {
     expect(confirm).toBeDisabled();
     await user.type(screen.getByLabelText('Motif du refus'), 'Dates à revoir');
     await user.click(confirm);
-    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'reject', 'Dates à revoir');
+    expect(api.setAdminContestStatus).toHaveBeenCalledWith('c1', 'reject', { reason: 'Dates à revoir' });
   });
 
   it('closes a live contest through the status action', async () => {

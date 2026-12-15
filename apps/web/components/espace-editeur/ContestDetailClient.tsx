@@ -249,7 +249,8 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
               Rédiger l&apos;actualité du concours
             </Link>
           )}
-          {scope !== 'jury' && c.state !== 'results' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
+          {/* AD-9: a pending contest is frozen while the staff review it (the API refuses the edit too). */}
+          {scope !== 'jury' && c.state !== 'results' && c.state !== 'pending' && (scope === 'editeur' || platform) && <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setEditing(true)}>Modifier</button>}
           {staff && platform && c.state === 'draft' && (
             <button type="button" className="ep-btn-primary ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'publish')), refresh)}>{label('Publier le concours')}</button>
           )}
@@ -260,7 +261,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
           {staff && c.state === 'pending' && refusal === null && (
             <>
               <button type="button" className="ep-btn-danger-outline ed-tap" style={small} disabled={saving} onClick={() => setRefusal('')}>Refuser</button>
-              <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'approve')), refresh)}>{label('Approuver')}</button>
+              <button type="button" className="ep-btn-success ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'approve', { submittedAt: c.submittedAt ?? undefined })), refresh)}>{label('Approuver')}</button>
             </>
           )}
           {staff && c.state === 'live' && <button type="button" className="ep-btn-dark ed-tap" style={small} disabled={saving} aria-busy={saving} onClick={() => run(() => api.setAdminContestStatus(id, 'close'), () => { setOverride(null); refresh(); })}>{label('Clôturer')}</button>}
@@ -271,7 +272,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
         {error && <p role="alert" style={{ margin: 0, fontSize: 13, color: 'var(--red-text)', fontWeight: 700 }}>{error}</p>}
         {c.state === 'pending' && (
           <p role="status" className="ep-card" style={{ margin: 0, padding: '12px 16px', fontSize: 13 }}>
-            {staff ? "En attente de l'approbation de l'équipe." : "En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé."}
+            {staff ? "En attente de l'approbation de l'équipe." : "En attente d'approbation : l'équipe Encre & Plume le met en ligne dès qu'elle l'a validé. Il ne se modifie plus pendant l'examen."}
           </p>
         )}
         {scope === 'editeur' && c.state === 'draft' && c.rejectionReason && (
@@ -287,7 +288,7 @@ export default function ContestDetailClient({ id, scope = 'editeur' }: { id: str
               <input className="ep-input" value={refusal} maxLength={500} onChange={(ev) => setRefusal(ev.target.value)} style={{ padding: '8px 10px' }} />
             </label>
             <button type="button" className="ep-btn-secondary ed-tap" style={small} onClick={() => setRefusal(null)}>Annuler</button>
-            <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!refusal.trim() || saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'reject', refusal.trim())), () => { setRefusal(null); refresh(); })}>
+            <button type="button" className="ep-btn-danger ed-tap" style={small} disabled={!refusal.trim() || saving} aria-busy={saving} onClick={() => run(async () => setOverride(await api.setAdminContestStatus(id, 'reject', { reason: refusal.trim() })), () => { setRefusal(null); refresh(); })}>
               {label('Confirmer le refus')}
             </button>
           </div>

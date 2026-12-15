@@ -114,6 +114,8 @@ export interface ContestStatusRequest {
   status: ContestStatusAction;
   /** Required with `reject`: told to the editor and kept on the draft. */
   reason?: string;
+  /** Required with `approve`: the submission the staff member reviewed (a stale page cannot approve another one). */
+  submittedAt?: string;
 }
 /** GET /admin/contests/counts: the approval queue's size (the console's « Concours » badge). */
 export interface AdminContestCounts {

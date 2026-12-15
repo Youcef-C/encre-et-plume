@@ -41,6 +41,6 @@ export class AdminContestsController {
 
   @Patch(':id')
   status(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ContestStatusDto): Promise<AdminContestDto> {
-    return this.service.setStatus(req.accountId, id, dto.status, dto.reason);
+    return this.service.setStatus(req.accountId, id, dto.status, dto.reason, dto.submittedAt);
   }
 }

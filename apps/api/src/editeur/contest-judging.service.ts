@@ -93,7 +93,7 @@ export class ContestJudgingService {
     return this.organizer.update({ accountId, organizerId: null }, id, brief);
   }
 
-  async setStatus(accountId: string, id: string, action: ContestStatusAction, reason?: string): Promise<AdminContestDto> {
+  async setStatus(accountId: string, id: string, action: ContestStatusAction, reason?: string, submittedAt?: string): Promise<AdminContestDto> {
     const c = await this.prisma.contest.findUnique({ where: { id }, select: { organizerId: true } });
     if (!c) throw new NotFoundException('Ce concours est introuvable.');
     const actor = { accountId, organizerId: c.organizerId };
@@ -102,7 +102,7 @@ export class ContestJudgingService {
       await this.organizer.publish(actor, id);
     } else if (action === 'approve' || action === 'reject') {
       if (!c.organizerId) throw new ConflictException("Un concours de la plateforme se publie sans approbation.");
-      await this.organizer.review(actor, id, action === 'approve' ? 'approve' : 'refuse', reason);
+      await this.organizer.review(actor, id, action === 'approve' ? 'approve' : 'refuse', reason, submittedAt);
     } else if (action === 'close') await this.organizer.close(actor, id);
     else await this.organizer.publishResults(actor, id);
     return this.adminGet(id);
@@ -140,7 +140,7 @@ export class ContestJudgingService {
     ]);
     if (!target) throw new NotFoundException('Personne introuvable.');
     if (count >= REVIEWERS_MAX) throw new ConflictException(`Un jury compte ${REVIEWERS_MAX} membres au plus.`);
-    const title = (await this.prisma.contest.findUniqueOrThrow({ where: { id: contestId }, select: { title: true } })).title;
+    const { title, publishedAt } = await this.prisma.contest.findUniqueOrThrow({ where: { id: contestId }, select: { title: true, publishedAt: true } });
     let appointment: string;
     try {
       appointment = await this.prisma.$transaction(async (tx) => {
@@ -152,7 +152,8 @@ export class ContestJudgingService {
       if ((e as { code?: string }).code === 'P2002') throw new ConflictException('Cette personne fait déjà partie du jury.');
       throw e;
     }
-    await this.notify(targetId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `reviewer-${appointment}`); // the new row's id: a later re-appointment is a new notice
+    // PE-6: a juror hears of it once the contest is live (ContestOrganizerService.tellJury, same key), never on a draft.
+    if (publishedAt) await this.notify(targetId, contestId, `Vous faites désormais partie du jury de « ${title} ».`, `reviewer-${appointment}`); // the row's id: a re-appointment is a new notice
   }
 
   /** The roster changes for the future only: the scores and comments a juror already gave stay on the record. */
