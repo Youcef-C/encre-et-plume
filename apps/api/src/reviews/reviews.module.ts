@@ -8,13 +8,13 @@ import { BlocksModule } from '../blocks/blocks.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PrismaService } from '../prisma/prisma.service';
 import { RedisService } from '../redis/redis.service';
-import { ReviewModerationController, ReviewsController } from './reviews.controller';
+import { ProfileReviewsController, ReviewModerationController, ReviewsController } from './reviews.controller';
 import { ReviewsService } from './reviews.service';
 
 /** PUB-3: /works/:workId/reviews (list, upsert). AD-5 adds moderation on the same model. */
 @Module({
   imports: [JwtModule.register({ secret: getJwtSecret(), signOptions: { expiresIn: '7d' } }), BlocksModule, NotificationsModule],
-  controllers: [ReviewsController, ReviewModerationController],
+  controllers: [ReviewsController, ReviewModerationController, ProfileReviewsController],
   providers: [ReviewsService, AgeGateService, PrismaService, RedisService, SessionGuard, OptionalSessionGuard],
 })
 export class ReviewsModule {}

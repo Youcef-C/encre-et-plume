@@ -1,5 +1,5 @@
 import { Body, Controller, Get, HttpCode, HttpException, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import type { CreateReviewResponse, ModerationResponse, ReviewsResponse } from '@encre-et-plume/shared';
+import type { CreateReviewResponse, ModerationResponse, ProfileReviewsResponse, ReviewsResponse } from '@encre-et-plume/shared';
 import { OptionalSessionGuard } from '../auth/guards/optional-session.guard';
 import { SessionGuard, type AuthRequest } from '../auth/guards/session.guard';
 import { RedisService } from '../redis/redis.service';
@@ -57,5 +57,17 @@ export class ReviewModerationController {
   @UseGuards(SessionGuard)
   moderate(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ModerationDto): Promise<ModerationResponse> {
     return this.service.moderate(req.accountId, id, dto.action);
+  }
+}
+
+/** F-3 / PUB-3: a person's published reviews (profile « Avis » tab). Public; the optional session applies blocks and the age gate. */
+@Controller('profiles/:slug/reviews')
+export class ProfileReviewsController {
+  constructor(private readonly service: ReviewsService) {}
+
+  @Get()
+  @UseGuards(OptionalSessionGuard)
+  list(@Req() req: AuthRequest, @Param('slug') slug: string, @Query() q: ListReviewsQueryDto): Promise<ProfileReviewsResponse> {
+    return this.service.byAuthor(slug, req.accountId, q.cursor, req.identityDegraded);
   }
 }

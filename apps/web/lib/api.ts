@@ -119,6 +119,10 @@ export const getProfile = (slug: string): Promise<ProfileResponse> =>
 export const getProfilePortfolio = (slug: string): Promise<PortfolioItemResponse[]> =>
   request<PortfolioItemResponse[]>(`/profiles/${slug}/portfolio`);
 
+// F-3 / PUB-3: the profile « Avis » tab (the person's published reviews, newest first).
+export const getProfileReviews = (slug: string, cursor?: string): Promise<import('@encre-et-plume/shared').ProfileReviewsResponse> =>
+  request(`/profiles/${encodeURIComponent(slug)}/reviews${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`);
+
 export const updateMyProfile = (body: UpdateProfileRequest): Promise<ProfileResponse> =>
   request<ProfileResponse>('/profiles/me', { method: 'PATCH', body: JSON.stringify(body) });
 

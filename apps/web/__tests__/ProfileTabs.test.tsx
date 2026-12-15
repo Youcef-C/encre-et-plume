@@ -7,6 +7,7 @@ vi.mock('../lib/api', () => ({
   getProfilePortfolio: vi.fn().mockResolvedValue([]),
   // DR-12: the "Œuvres publiées" tab now renders ProfileWorks which fetches this.
   getProfileCollections: vi.fn().mockResolvedValue({ collections: [], illustrations: [] }),
+  getProfileReviews: vi.fn().mockResolvedValue({ items: [], nextCursor: null }), // F-3 « Avis »
   updateMyProfile: vi.fn(),
   signup: vi.fn(),
   login: vi.fn(),
@@ -91,6 +92,14 @@ describe('ProfileTabs', () => {
     await user.keyboard('{ArrowLeft}');
     const avisTab = screen.getByRole('tab', { name: /avis/i });
     expect(avisTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('the « Avis » tab lists the person’s published reviews (no « À venir » placeholder)', async () => {
+    const user = userEvent.setup();
+    render(<ProfileTabs {...props} />);
+    await user.click(screen.getByRole('tab', { name: 'Avis' }));
+    expect(await screen.findByText("Yuki n'a publié aucun avis pour l'instant.")).toBeInTheDocument();
+    expect(screen.queryByText('À venir')).not.toBeInTheDocument();
   });
 
   it('renders "À propos" tab content with bio when provided', async () => {
