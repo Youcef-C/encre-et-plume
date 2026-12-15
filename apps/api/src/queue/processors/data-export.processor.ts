@@ -285,7 +285,7 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
           messages: {
             where: { senderId: accountId },
             orderBy: { createdAt: 'asc' },
-            select: { id: true, body: true, attachments: true, replyToId: true, editedAt: true, createdAt: true },
+            select: { id: true, body: true, attachments: true, replyToId: true, editedAt: true, createdAt: true, removedAt: true },
           },
         },
       }),
@@ -311,7 +311,14 @@ export class DataExportProcessor implements JobProcessor<DataExportJob> {
     ]);
 
     return {
-      'messages.json': conversations.map(({ participants, ...c }) => ({ ...c, participants: participants.map((x) => x.account.displayName) })),
+      // MC-10 × AD-5: its own text stays its data, next to when the editorial staff removed it from the conversation.
+      'messages.json': conversations.map(({ participants, messages, ...c }) => ({
+        ...c,
+        participants: participants.map((x) => x.account.displayName),
+        messages: messages.map(({ removedAt, ...m }) =>
+          removedAt ? { ...m, removedAt, moderation: `retiré par la modération le ${removedAt.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Europe/Paris' })}` } : m,
+        ),
+      })),
       // A retired credit covers what it took part in: the published chapters and those begun while it was a
       // member, not the drafts the others started after it left (their work in progress, not its data).
       'works.json': works.map((c) =>
